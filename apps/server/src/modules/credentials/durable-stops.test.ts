@@ -24,6 +24,7 @@ import type { SessionRow } from '../../store/types'
 import { assignHostMachine } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
 import { DurableStops } from './durable-stops'
 import { TURN_STOP_CEILING_MS } from './health'
@@ -65,7 +66,7 @@ async function session(
   } = {},
 ): Promise<SessionId> {
   const sessionId = asSessionId(id)
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: sessionId,
     ownerUserId: owner,
     agentKind: 'claude-code',

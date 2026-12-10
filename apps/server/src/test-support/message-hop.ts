@@ -8,6 +8,7 @@ import type { MessageRow, SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { applySessionAgentState } from './machine-reports'
+import { seedSessionRow } from './session-row-seed'
 
 export const HOP_SESSION = asSessionId('hop-a')
 export const HOP_PEER = asSessionId('hop-b')
@@ -91,7 +92,7 @@ export async function seedMessageHop(store: SessionStore, machineId: MachineId):
   await hopWriter(store).commit({
     write: async (scope) => {
       for (const id of [HOP_SESSION, HOP_PEER]) {
-        await store.sessions.upsertSession(scope, {
+        await seedSessionRow(store, scope, {
           id,
           ownerUserId: asUserId(owner.id),
           agentKind: 'claude-code',
@@ -127,7 +128,7 @@ export async function runHopSession(store: SessionStore): Promise<void> {
   const row = await store.sessions.loadSession(HOP_SESSION)
   if (!row) throw new Error('hop session is missing')
   await hopWriter(store).commit({
-    write: async (scope) => await store.sessions.upsertSession(scope, { ...row, status: 'live' }),
+    write: async (scope) => await seedSessionRow(store, scope, { ...row, status: 'live' }),
   })
 }
 

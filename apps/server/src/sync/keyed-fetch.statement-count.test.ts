@@ -40,6 +40,7 @@ import type { SyncJob } from '../sync-worker/types'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { BUILD_CHUNK } from './collection-fetch'
 
 /** Every read-only handle the worker job opens while it is being counted. */
@@ -153,7 +154,7 @@ beforeAll(async () => {
         updatedAt: ago(10),
       }),
     )
-    await store.sessions.upsertSession(fixtureWriteScope(), sessionRow(`ses_k${at}`, id, machine))
+    await seedSessionRow(store, fixtureWriteScope(), sessionRow(`ses_k${at}`, id, machine))
     if (at > 0) await store.issues.addIssueDep(id as IssueId, `iss_k${at - 1}` as IssueId)
   }
 }, 600_000)

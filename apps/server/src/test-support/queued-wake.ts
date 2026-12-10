@@ -5,6 +5,7 @@ import { type SessionInboxDeps, SYSTEM_INBOX_PRINCIPAL } from '../modules/sessio
 import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedMessage } from './seed-message'
+import { seedSessionRow } from './session-row-seed'
 
 export const QUEUED_WAKE_SESSION = asSessionId('queued-wake-session')
 export const QUEUED_WAKE_ROW = 'queued-wake-message'
@@ -23,7 +24,7 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
   if (!owner || !composition) throw new Error('the queued-wake fixture needs the writing registry')
   await composition.writes.system('boot.reconcile').commit({
     write: async (scope) => {
-      await store.sessions.upsertSession(scope, {
+      await seedSessionRow(store, scope, {
         id: QUEUED_WAKE_SESSION,
         ownerUserId: asUserId(owner.id),
         agentKind: 'claude-code',

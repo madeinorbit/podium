@@ -82,13 +82,13 @@ describe('handoff pre-flight bundle-base negotiation', () => {
         return { ok: false, output: 'missing' }
       },
     )
-    const mutateSessionView = vi.fn()
+    const markHandoffTarget = vi.fn()
     const broadcastSessions = vi.fn()
     const ensureTargetRepo = vi.fn(async () => ({ path: TARGET_REPO }))
     const ports: HandoffPreflightPorts = {
       readRepo: repoOp,
       ensureTargetRepo,
-      mutateSessionView,
+      markHandoffTarget,
       broadcastSessions,
     }
     const authorized: string[] = []
@@ -106,7 +106,7 @@ describe('handoff pre-flight bundle-base negotiation', () => {
     expect(result.targetRepo.path).toBe(TARGET_REPO)
     expect(result.baseShas).toEqual([TARGET_TIP])
     expect(authorized).toEqual([SOURCE_MACHINE, TARGET_MACHINE])
-    expect(mutateSessionView).toHaveBeenCalledTimes(1)
+    expect(markHandoffTarget).toHaveBeenCalledTimes(1)
     expect(broadcastSessions).toHaveBeenCalledTimes(1)
   })
 
@@ -123,7 +123,7 @@ describe('handoff pre-flight bundle-base negotiation', () => {
       }),
 
       ensureTargetRepo: vi.fn(async () => ({ path: TARGET_REPO })),
-      mutateSessionView: vi.fn(),
+      markHandoffTarget: vi.fn(),
       broadcastSessions: vi.fn(),
     }
 
@@ -134,7 +134,7 @@ describe('handoff pre-flight bundle-base negotiation', () => {
         vi.fn(),
       ),
     ).rejects.toThrow('target repository has no verified common bundle base')
-    expect(ports.mutateSessionView).toHaveBeenCalledTimes(2)
+    expect(ports.markHandoffTarget).toHaveBeenCalledTimes(2)
     expect(ports.broadcastSessions).toHaveBeenCalledTimes(2)
   })
 })

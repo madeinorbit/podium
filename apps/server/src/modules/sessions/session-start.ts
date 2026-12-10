@@ -864,11 +864,11 @@ export class SessionStart {
     // THE ROW, ITS REF AND ITS RUN COMMAND IN ONE COMMIT. The person the start
     // is for is the command's on-behalf-of: the hand-over checks their use of
     // the machine again (the kind's `recheck`).
-    await this.ports.repository.persistDraft(this.ports.writer, session, draft, async () => {
+    await this.ports.repository.persistDraft(this.ports.writer, session, draft, async (scope) => {
       // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
       // row's own write: one still waiting on the server is never sent after the start.
       await cancelWorktreeFrees(this.ports.store, machineId, input.cwd)
-      await allocateRef?.()
+      await allocateRef?.(scope)
       await createMachineCommand(this.ports.store, {
         id: runCommandId.forFirstStart(sessionId),
         machineId,

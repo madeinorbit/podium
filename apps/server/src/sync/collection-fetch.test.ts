@@ -68,6 +68,7 @@ import { bootstrapVisibility } from '../sync-worker/visibility'
 import { ruleDialectOfStore, runCollectionStatement } from '../test-support/collection-statement'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import {
   CollectionAnswer,
   CollectionRequestError,
@@ -287,7 +288,7 @@ async function plant(store: SessionStore): Promise<{ owner: UserId }> {
     // The malformed state bypasses its schema, while the normal write path still
     // maintains asks_user on Postgres (SQLite's triggers see every write).
     const row = sessionRow(planted, who, machine)
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       ...(planted.rawAgentState === undefined
         ? {}

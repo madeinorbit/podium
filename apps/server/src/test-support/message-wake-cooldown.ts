@@ -8,6 +8,7 @@ import type { SessionRegistry } from '../relay'
 import type { MessageRow, SessionStore } from '../store'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { issueRowFixture } from './issue-row'
+import { seedSessionRow } from './session-row-seed'
 
 export const WAKE_ISSUE = asIssueId('wake-cooldown-issue')
 export const WAKE_TARGET = asSessionId('wake-cooldown-target')
@@ -79,7 +80,7 @@ async function seed(registry: SessionRegistry, { machineId }: { machineId: Machi
         }),
       )
       for (const id of [WAKE_TARGET, VISIBLE_TARGET, WAKE_SENDER, VISIBLE_SENDER]) {
-        await store.sessions.upsertSession(scope, {
+        await seedSessionRow(store, scope, {
           id,
           ownerUserId: asUserId(owner.id),
           agentKind: 'claude-code',

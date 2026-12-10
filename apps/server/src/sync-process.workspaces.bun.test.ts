@@ -29,6 +29,7 @@ import { StoreDatabase } from './store'
 import { type SyncProcessHandle, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { cookieOf } from './test-support/test-identity'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
@@ -139,7 +140,7 @@ async function writeSession(workspaceId: WorkspaceId): Promise<string> {
   const owner = await store.users.earliestAdmin()
   if (!owner) throw new Error(`${workspaceId} has no administrator`)
   const sessionId = `sess-${workspaceId}-${mintDeviceId('sw_')}`
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(sessionId),
     ownerUserId: asUserId(owner.id),
     agentKind: 'claude-code',

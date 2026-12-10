@@ -18,14 +18,13 @@
  *   - an update, delete or upsert in one workspace leaves the other's rows unchanged, both for
  *     the ids the two share and for an id only the other holds (purge, tombstone, clear,
  *     remove), which must find nothing to change;
- *   - the written-columns hint stays per repository, so a write in A forgets nothing in B.
  */
 
 import { asSessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
-import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import {
   ALICE,
@@ -319,8 +318,15 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     const ONLY_B = only('b')
 
     // Upserts of the ids both hold, and a new one.
-    await s.upsertSession(scope, session('a', 1, { title: 'a renamed', status: 'exited' }))
-    await s.upsertSessions(scope, [session('a', 2, { title: 'a renamed' }), session('a', 6)])
+    await seedSessionRow(
+      { sessions: s },
+      scope,
+      session('a', 1, { title: 'a renamed', status: 'exited' }),
+    )
+    await seedSessionRows({ sessions: s }, scope, [
+      session('a', 2, { title: 'a renamed' }),
+      session('a', 6),
+    ])
     // Updates and deletes aimed at ids only B holds: nothing in A matches them.
     await s.softDeleteSessions(scope, [ONLY_B], AT, 'standalone')
     await s.softDeleteForIssue(scope, [ONLY_B], heldBy('b'), AT)
@@ -431,38 +437,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
   })
 })
 
-// SQLite only: on Postgres the store builds the hint off (`WrittenColumns.forDialect`), so it
-// records nothing in either workspace and there is no per-workspace hint to keep apart.
-describe.skipIf(testStoreEngine() === 'pg')('the written-columns hint is per workspace', () => {
-  type Hint = { get(id: string): unknown }
-  const hintOf = (store: SessionStore): Hint =>
-    (store.sessions as unknown as { writtenColumns: Hint }).writtenColumns
-  const inSpan = async <T>(store: SessionStore, fn: () => Promise<T>): Promise<T> =>
-    await (
-      store.sessions as unknown as {
-        createOrJoinTransaction: <R>(run: () => Promise<R>) => Promise<R>
-      }
-    ).createOrJoinTransaction(fn)
-
-  it("keeps B's hint of an id when A forgets the same id, named or all", async () => {
-    const [a, b] = await twoSeeded()
-    expect(hintOf(a)).not.toBe(hintOf(b))
-    // A read outside a span records what B's row holds.
-    await b.sessions.getSession(sid(1))
-    expect(await inSpan(b, async () => hintOf(b).get(sid(1)))).toBeDefined()
-
-    // A's writes that forget: a tombstone of the same id, and two that forget every row.
-    await a.sessions.softDeleteSessions(scope, [sid(1)], AT, 'standalone')
-    await a.sessions.restoreDeletedForIssue(scope, iss(2))
-    await a.sessions.detachDanglingIssueReferences()
-    await a.sessions.getSession(sid(1))
-    await a.sessions.purgeSession(scope, sid(1))
-
-    expect(await inSpan(b, async () => hintOf(b).get(sid(1)))).toBeDefined()
-    expect(await inSpan(a, async () => hintOf(a).get(sid(1)))).toBeUndefined()
-  })
-})
-
 /**
  * THE SAME ID UPSERTED FIRST IN THE OTHER WORKSPACE (POD-7024): every ON CONFLICT target leads with workspace_id,
  * so an upsert in A of an id B already holds makes A its own row, B's row stays byte for byte
@@ -477,12 +451,12 @@ describe('the same id in both workspaces, upserted through the repository (POD-7
     const SAME = asSessionId('same-session')
     const [a, b] = await twoSeeded()
     opened = a
-    await b.sessions.upsertSession(scope, session('b', 6, { id: SAME }))
+    await seedSessionRow(b, scope, session('b', 6, { id: SAME }))
     const before = await rowsIn(b, WS.b)
-    await a.sessions.upsertSession(scope, session('a', 6, { id: SAME }))
+    await seedSessionRow(a, scope, session('a', 6, { id: SAME }))
     expect(await rowsIn(a, WS.a)).toHaveLength(1)
     expect(await rowsIn(b, WS.b)).toEqual(before)
-    await a.sessions.upsertSession(scope, session('a', 6, { id: SAME, title: 'a retitled' }))
+    await seedSessionRow(a, scope, session('a', 6, { id: SAME, title: 'a retitled' }))
     expect((await a.sessions.getSession(SAME))?.title).toBe('a retitled')
     expect((await b.sessions.getSession(SAME))?.title).toBe('b session 6')
     expect(await rowsIn(b, WS.b)).toEqual(before)

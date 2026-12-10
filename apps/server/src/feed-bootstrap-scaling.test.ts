@@ -1,4 +1,5 @@
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { seedSessionRows } from './test-support/session-row-seed'
 /**
  * THE BOOTSTRAP MUST NOT BE QUADRATIC IN THE CORPUS (POD-1614).
  *
@@ -536,7 +537,8 @@ describe('POD-6155 — feed passes read grants in one grouped query', () => {
             .writes.system('conversations.discovery')
             .commit({
               write: async (scope) =>
-                await store.sessions.upsertSessions(
+                await seedSessionRows(
+                  store,
                   scope,
                   ids.map((id) => ({
                     id,

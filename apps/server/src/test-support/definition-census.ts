@@ -249,7 +249,17 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:liveIssuesStartedBy', SIZES],
   ['apps/server/src/store/issues.ts:liveUnarchivedChildRows', SIZES],
   ['apps/server/src/store/interactions.ts:openCountsOfSessions', SIZES],
-  ['apps/server/src/store/sessions.ts:upsertSessionOfShape', ['0|id', '31|id']],
+  ['apps/server/src/store/sessions.ts:insertSessionOfShape', ['id']],
+  [
+    'apps/server/src/store/sessions.ts:updateSessionColumns',
+    [
+      'title|',
+      'name,nameSource|nameSource:!',
+      'cwd,machineId|machineId:=',
+      'refIssueId,refLetter|refDraft:null,refIssueId:null',
+      'conversationBinding|',
+    ],
+  ],
   ['apps/server/src/store/sessions.ts:offersOfIds', SIZES],
   ['apps/server/src/store/sessions.ts:draftTimesOfIds', SIZES],
   ['apps/server/src/store/observation-checkpoints.ts:boundLeasesOfIds', SIZES],
@@ -286,7 +296,6 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/sessions.ts:snoozesOfUserSessions', SIZES],
   ['apps/server/src/store/events.ts:relationshipSubscriptionFor', SIZES],
   ['apps/server/src/store/events.ts:matchingSubscriptions', ['r|1', 'a|1', 'ra|4']],
-  ['apps/server/src/store/sessions.ts:upsertSessionsOfShape', ['2|0|id', '4|1|id', '4|31|id']],
 
   ['apps/server/src/store/machines.ts:rotateCredentialOf', ['null', 'key']],
   ['apps/server/src/store/issues.ts:issuesByIds', SIZES],

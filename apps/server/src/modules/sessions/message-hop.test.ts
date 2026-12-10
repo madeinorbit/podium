@@ -14,6 +14,7 @@ import {
   seedMessageHop,
 } from '../../test-support/message-hop'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
 const MACHINE = asMachineId('message-hop-machine')
@@ -97,7 +98,7 @@ describe('the state report ends a message-triggered turn', () => {
               if (!row) throw new Error('hop session is missing')
               await hopWriter(f.store).commit({
                 write: async (scope) =>
-                  await f.store.sessions.upsertSession(scope, { ...row, status: 'hibernated' }),
+                  await seedSessionRow(f.store, scope, { ...row, status: 'hibernated' }),
               })
             }
             return f

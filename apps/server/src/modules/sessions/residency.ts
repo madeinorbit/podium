@@ -1,6 +1,6 @@
 import { createLogger } from '@podium/logger'
-import { LogRate } from '../../log-rate'
 import type { SessionId } from '@podium/model'
+import { LogRate } from '../../log-rate'
 import type { SessionRow, SessionStore } from '../../store'
 import type { Session } from './session'
 import { isRunningStatus } from './session-record'
@@ -46,7 +46,9 @@ export interface SessionResidencyPorts {
   /** Restore a parked session from its row and install it (the boot mapping). */
   materialize(row: SessionRow): Promise<Session | undefined>
   /** {@link materialize} for a set of rows, each satellite read once (POD-7036). */
-  materializeMany?(rows: readonly SessionRow[]): Promise<ReadonlyMap<SessionId, Session | undefined>>
+  materializeMany?(
+    rows: readonly SessionRow[],
+  ): Promise<ReadonlyMap<SessionId, Session | undefined>>
   /** Nothing about this resident session still waits to reach its row. */
   settled(sessionId: SessionId): boolean
   /** A client views it: an attached terminal or a transcript subscription. */
@@ -64,8 +66,25 @@ export interface SessionResidencyPorts {
 /** Why a session is held resident, for the logs. */
 export type ResidencyReason = string
 
+/** The session follower's half that a restore from a row needs (`live/session-follower.ts`). */
+export interface ResidencyFollower {
+  epoch(): number
+  materialized(sessionIds: readonly SessionId[], since: number): void
+}
+
 export class SessionResidency {
   private readonly leases = new Map<SessionId, number>()
+  /**
+   * The machine process's session follower (POD-8153): a session restored from a row read
+   * before the follower's latest pass began is read again, since that pass may have skipped a
+   * change of it while it was not resident.
+   */
+  private follower: ResidencyFollower | undefined
+
+  /** Set by the live composition once its follower runs. */
+  followWith(follower: ResidencyFollower | undefined): void {
+    this.follower = follower
+  }
   private readonly loading = new Map<SessionId, Promise<Session | undefined>>()
   private sweepTimer: ReturnType<typeof setInterval> | null = null
 
@@ -126,7 +145,10 @@ export class SessionResidency {
    * single-id satellite reads per session. The sessions that exist are
    * returned, each held; every one of them needs exactly one release.
    */
-  async acquireMany(sessionIds: readonly SessionId[], reason: ResidencyReason): Promise<Map<SessionId, Session>> {
+  async acquireMany(
+    sessionIds: readonly SessionId[],
+    reason: ResidencyReason,
+  ): Promise<Map<SessionId, Session>> {
     const ids = [...new Set(sessionIds)]
     // Counted before any await, as in `acquire`.
     for (const id of ids) this.leases.set(id, (this.leases.get(id) ?? 0) + 1)
@@ -200,6 +222,7 @@ export class SessionResidency {
   }
 
   private async load(sessionId: SessionId, reason: ResidencyReason): Promise<Session | undefined> {
+    const since = this.follower?.epoch()
     // Through the operation's loader: the access check that let this operation
     // in has usually read the row already.
     const row = await this.ports.store.sessions.loadSession(sessionId)
@@ -210,9 +233,14 @@ export class SessionResidency {
     if (isRunningStatus(row.status as Session['status'])) {
       // A running session is resident from its spawn or the boot load; a row
       // that says running without one is the boot reconcile's to settle.
-      log.warn('materializing a session whose row says it runs', { sessionId, status: row.status, reason })
+      log.warn('materializing a session whose row says it runs', {
+        sessionId,
+        status: row.status,
+        reason,
+      })
     }
     const session = await this.ports.materialize(row)
+    if (session && since !== undefined) this.follower?.materialized([sessionId], since)
     const fields = materializedLog.take()
     if (fields) log.debug('session materialized', { sessionId, reason, ...fields })
     return session
@@ -223,6 +251,7 @@ export class SessionResidency {
     sessionIds: readonly SessionId[],
     reason: ResidencyReason,
   ): Promise<Map<SessionId, Session | undefined>> {
+    const since = this.follower?.epoch()
     const rows = await this.ports.store.sessions.getSessions(sessionIds)
     const restore: SessionRow[] = []
     for (const sessionId of sessionIds) {
@@ -231,13 +260,19 @@ export class SessionResidency {
       const row = rows.get(sessionId)
       if (!row || row.deletedAt) continue
       if (isRunningStatus(row.status as Session['status'])) {
-        log.warn('materializing a session whose row says it runs', { sessionId, status: row.status, reason })
+        log.warn('materializing a session whose row says it runs', {
+          sessionId,
+          status: row.status,
+          reason,
+        })
       }
       restore.push(row)
     }
-    const restored = restore.length > 0 && this.ports.materializeMany
-      ? await this.ports.materializeMany(restore)
-      : new Map<SessionId, Session | undefined>()
+    const restored =
+      restore.length > 0 && this.ports.materializeMany
+        ? await this.ports.materializeMany(restore)
+        : new Map<SessionId, Session | undefined>()
+    if (since !== undefined) this.follower?.materialized([...restored.keys()], since)
     const out = new Map<SessionId, Session | undefined>()
     for (const sessionId of sessionIds) {
       const session = this.ports.sessions.get(sessionId) ?? restored.get(sessionId)
@@ -283,7 +318,9 @@ export class SessionResidency {
   }
 
   /** Why this resident session stays in memory, or undefined when it may leave. */
-  residentBecause(sessionId: SessionId): 'running' | 'leased' | 'loading' | 'viewed' | 'work' | 'unsettled' | undefined {
+  residentBecause(
+    sessionId: SessionId,
+  ): 'running' | 'leased' | 'loading' | 'viewed' | 'work' | 'unsettled' | undefined {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return undefined
     // A headless session is driven turn by turn for as long as its row exists,

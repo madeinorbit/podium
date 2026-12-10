@@ -30,6 +30,7 @@ import {
   seedGrantWorld,
 } from '../../test-support/live-grant-fixture'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRows } from '../../test-support/session-row-seed'
 import {
   expectArmed,
   expectConstantStatements,
@@ -68,7 +69,7 @@ async function fixture(size: number): Promise<Fixture> {
         lastActiveAt: at(i),
       }),
     )
-  if (rows.length > 0) await store.sessions.upsertSessions(fixtureWriteScope(), rows)
+  if (rows.length > 0) await seedSessionRows(store, fixtureWriteScope(), rows)
   const machines = [
     ...[M_ALICE, M_SHARED, M_PRIVATE].slice(0, size),
     ...Array.from({ length: Math.max(0, size - 3) }, (_, i) => asMachineId(`unknown-${i}`)),

@@ -123,11 +123,11 @@ describe('session naming write completion', () => {
       release = resolve
     })
     const store = reg.sessionStore.sessions
-    const upsert = store.upsertSession.bind(store)
-    const spy = vi.spyOn(store, 'upsertSession').mockImplementationOnce(async (...args) => {
+    const update = store.updateColumns.bind(store)
+    const spy = vi.spyOn(store, 'updateColumns').mockImplementationOnce(async (...args) => {
       markEntered()
       await released
-      return upsert(...args)
+      return await update(...args)
     })
     let settled = false
     const pending = (
@@ -173,7 +173,7 @@ describe('session naming write completion', () => {
     })
     const store = reg.sessionStore.sessions
     const spy = vi
-      .spyOn(store, 'upsertSession')
+      .spyOn(store, 'updateColumns')
       .mockRejectedValueOnce(new Error('naming write failed'))
     try {
       await expect(

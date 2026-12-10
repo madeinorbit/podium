@@ -2,9 +2,11 @@ import { asIssueId, asSessionId, firstAdminMemberId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { followed } from '../../test-support/followed-fields'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { storeSql } from '../../test-support/store-sql'
 import { Session } from './session'
 import { SessionMetaOps, type SessionMetaOpsPorts } from './session-meta-ops'
@@ -182,7 +184,7 @@ describe('async offer persistence', () => {
 
   it('restores materialized sessions and their settled offer map with a synchronous apply', async () => {
     const { store, ops, session, sessions, repository } = await fixture()
-    await store.sessions.upsertSession(fixtureWriteScope(), session.toRow())
+    await seedSessionRow(store, fixtureWriteScope(), session.toRow())
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
     await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
     // The offers of the restored sessions only (POD-6160), in one read.
@@ -203,7 +205,7 @@ describe('async offer persistence', () => {
 
   it('waits for row materialization and excludes an invalid restored session', async () => {
     const { store, ops, session, repository } = await fixture()
-    await store.sessions.upsertSession(fixtureWriteScope(), session.toRow())
+    await seedSessionRow(store, fixtureWriteScope(), session.toRow())
     await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
     repository.sessionFromStoredRow.mockResolvedValueOnce(null)
     const plan = await ops.prepareIssueSessionRestore(issueId)
@@ -214,7 +216,7 @@ describe('async offer persistence', () => {
 describe('issue deletion runtime preparation', () => {
   it('awaits teardown preparation and applies removal synchronously before publishing', async () => {
     const { ops, ports, sessions, session, repository } = await fixture()
-    session.issueId = issueId
+    followed(session).issueId = issueId
     sessions.set(sessionId, session)
     vi.mocked(ports.view.overlay).mockResolvedValue({ readAt: null, snoozedUntil: null })
     let finish!: (remove: () => void) => void

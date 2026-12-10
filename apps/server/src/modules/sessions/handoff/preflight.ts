@@ -19,7 +19,7 @@ import { TRPCError } from '@trpc/server'
  * three different exits take it down — so a reader who finds only one of them
  * will conclude the other paths leak an overlay. They do not:
  *
- *   pre-flight throws  → cleared here, via `mutateSessionView` + broadcast,
+ *   pre-flight throws  → cleared here, via `markHandoffTarget` + broadcast,
  *                        because the row is otherwise untouched and there is no
  *                        persist to piggyback on.
  *   transfer succeeds  → cleared by the transfer, as one field of the same
@@ -46,7 +46,7 @@ import type { AssertMachineUse, HandoffInput, HandoffPorts } from './ports'
  *  is the guarantee that it cannot stop or move anything. */
 export type HandoffPreflightPorts = Pick<
   HandoffPorts,
-  'readRepo' | 'ensureTargetRepo' | 'mutateSessionView' | 'broadcastSessions'
+  'readRepo' | 'ensureTargetRepo' | 'markHandoffTarget' | 'broadcastSessions'
 >
 
 /** The repository row on the target, as `ensureTargetRepo` reports it — derived
@@ -82,14 +82,10 @@ export class HandoffPreflight {
     // handover state, the sidebar row). Set after the synchronous eligibility
     // checks, so a refused move never flashes an overlay; cleared on every exit
     // that doesn't reach the target.
-    this.ports.mutateSessionView(session.sessionId, (current) => {
-      current.handoffTargetMachineId = targetMachine.id
-    })
+    this.ports.markHandoffTarget(session.sessionId, targetMachine.id)
     this.ports.broadcastSessions()
     const clearHandoffOverlay = (): void => {
-      this.ports.mutateSessionView(session.sessionId, (current) => {
-        current.handoffTargetMachineId = undefined
-      })
+      this.ports.markHandoffTarget(session.sessionId, undefined)
       this.ports.broadcastSessions()
     }
 

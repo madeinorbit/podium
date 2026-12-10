@@ -28,6 +28,7 @@ import { asSessionId, asUserId } from '@podium/model'
 import { users } from '../src/migrations/schema'
 import { issueRowFixture } from '../src/test-support/issue-row'
 import { openTestStore } from '../src/test-support/open-test-store'
+import { seedSessionRow } from '../src/test-support/session-row-seed'
 
 const BATCH = 200
 const SAMPLES = 25
@@ -40,7 +41,9 @@ const label = process.argv.includes('--label')
   : undefined
 
 interface Queries {
-  rootDb: { insert: (table: typeof users) => { values: (v: object) => { run: () => Promise<unknown> } } }
+  rootDb: {
+    insert: (table: typeof users) => { values: (v: object) => { run: () => Promise<unknown> } }
+  }
   createOrJoinTransaction: <T>(fn: () => Promise<T>) => Promise<T>
 }
 
@@ -48,7 +51,7 @@ const store = await openTestStore(':memory:')
 const queries = (store as unknown as { queries: Queries }).queries
 
 const SESSION = asSessionId('bench-session')
-await store.sessions.upsertSession({
+await seedSessionRow(store, {
   id: SESSION,
   ownerUserId: asUserId('user:bench-0'),
   agentKind: 'shell',
@@ -78,7 +81,13 @@ const userIds = Array.from({ length: USERS }, (_, i) => asUserId(`user:bench-${i
 for (const id of userIds) {
   await queries.rootDb
     .insert(users)
-    .values({ id, displayName: id, role: 'member', createdAt: '2026-10-15T00:00:00.000Z', disabledAt: null })
+    .values({
+      id,
+      displayName: id,
+      role: 'member',
+      createdAt: '2026-10-15T00:00:00.000Z',
+      disabledAt: null,
+    })
     .run()
 }
 const ISSUE = 'iss_bench'
@@ -86,7 +95,8 @@ await store.issues.upsertIssue(
   issueRowFixture({ id: ISSUE, parentId: null, supersededBy: null, duplicateOf: null }),
 )
 if (!(await store.issues.getIssue(ISSUE))) throw new Error('the seeded issue did not read back')
-if (!(await store.sessions.getSession(SESSION))) throw new Error('the seeded session did not read back')
+if (!(await store.sessions.getSession(SESSION)))
+  throw new Error('the seeded session did not read back')
 if (!(await store.users.get(userIds[0]!))) throw new Error('the seeded account did not read back')
 
 let u = 0
@@ -128,6 +138,8 @@ for (const [name, read] of Object.entries(reads)) {
   }
 }
 
-console.log(JSON.stringify({ label, at: new Date().toISOString(), batch: BATCH, samples: SAMPLES, result }))
+console.log(
+  JSON.stringify({ label, at: new Date().toISOString(), batch: BATCH, samples: SAMPLES, result }),
+)
 await store.close()
 process.exit(0)

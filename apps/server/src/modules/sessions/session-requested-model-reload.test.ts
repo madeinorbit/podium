@@ -1,4 +1,5 @@
 import { firstAdminMemberId } from '@podium/model'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 /**
  * THE STICKY POLICY SURVIVES A SERVER RESTART — through SQLite, not through a
  * `structuredClone` (POD-3081 review).
@@ -106,7 +107,7 @@ describe('a runtime model change survives a server restart', () => {
       const session = launched()
       expect(session.setRequestedModel({ model: 'gpt-5.1-codex-max', effort: 'high' })).toBe(true)
 
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
 
       // (1) IT REACHED THE DISK. A missing column or a mis-counted placeholder in
       // the 55-wide upsert fails here, against real SQLite and the real migration
@@ -139,7 +140,7 @@ describe('a runtime model change survives a server restart', () => {
     const db = openMigratedTestDatabase()
     try {
       const store = new SessionsRepository(stageQueries(db))
-      await store.upsertSession(fixtureWriteScope(), launched().toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), launched().toRow())
 
       const stored = await store.getSession(SID)
       const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored), 'boot')
@@ -166,9 +167,9 @@ describe('a runtime model change survives a server restart', () => {
       const store = new SessionsRepository(stageQueries(db))
       const session = launched()
       session.setRequestedModel({ model: 'gpt-5.1-codex-max' })
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
       session.setRequestedModel({ effort: 'high' })
-      await store.upsertSession(fixtureWriteScope(), session.toRow())
+      await seedSessionRow({ sessions: store }, fixtureWriteScope(), session.toRow())
 
       // The upsert's ON CONFLICT arm has to carry BOTH columns; a set-list that
       // named only one would leave the second at whatever the first INSERT wrote

@@ -33,6 +33,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { openTestStore } from '../test-support/open-test-store'
 import { censusScope, perCallBuilders } from '../test-support/prepared-census'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { createBunStoreExecutor, probeStatements, type StatementObservation } from './executor'
 import { legacyWorkspaceQueries, preparationsOf } from './executor/sync-drizzle'
 import { GrantsRepository } from './grants'
@@ -173,7 +174,8 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
     const machines = new MachinesRepository(queries)
     const grants = new GrantsRepository(queries)
     const db = queries.rootDb
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
@@ -222,7 +224,8 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
 
     await expect(
       queries.createOrJoinTransaction(async () => {
-        await sessions.upsertSession(
+        await seedSessionRow(
+          { sessions: sessions },
           fixtureWriteScope(),
           sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
         )
@@ -270,7 +273,8 @@ describe('POD-6147 — IN-list statements are bounded', () => {
   it('keeps the number of distinct SQL texts flat as list lengths grow', async () => {
     const { database, queries } = migratedStore()
     const sessions = new SessionsRepository(queries)
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )

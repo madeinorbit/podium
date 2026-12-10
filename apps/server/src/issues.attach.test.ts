@@ -19,6 +19,7 @@ import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 // issue-as-workspace: attachSession / drafts / origin persistence (spec
 // docs/internal/superpowers/specs/2026-07-06-issue-as-workspace-design.md).
@@ -883,7 +884,7 @@ describe('store: sessions.issue_id round-trip', () => {
   it('persists and reloads issueId on session rows', async () => {
     const store = await openTestStore(':memory:')
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId('sx'),
         ownerUserId: firstAdminMemberId(),
         agentKind: 'claude-code',
@@ -912,7 +913,7 @@ describe('store: sessions.issue_id round-trip', () => {
     expect(rows.find((r) => r.id === 'sx')?.issueId).toBe('iss_1')
     // clearing round-trips too
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         ...rows.find((r) => r.id === 'sx')!,
         issueId: null,
       }),

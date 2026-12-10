@@ -14,6 +14,7 @@ import type { SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
+import { followed } from '../../test-support/followed-fields'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { repositoryWriter } from '../../test-support/session-repository-writer'
@@ -103,7 +104,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
           },
         )
         // A volatile change lands after the install, inside the window.
-        session.machineId = moved
+        followed(session).machineId = moved
         f.sessions.repository.markVolatileSessionDirty(f.sessionId, ['machineId'])
         throw new Error('enclosing span failed')
       }),

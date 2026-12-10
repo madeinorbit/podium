@@ -1,5 +1,6 @@
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { memberFacts } from '../store/fixtures/test-support'
+import { seedSessionRow } from '../test-support/session-row-seed'
 /**
  * THE GATEWAY END, THROUGH THE REAL SOCKET PATH. `wsServer.daemon.test.ts` already
  * pins today's daemon behaviour and still passes unchanged over the new framing;
@@ -1038,7 +1039,7 @@ describe('legacy binding ownership handoff', () => {
         tokenHash: sha256('tok'),
         ownerUserId: owner,
       })
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId(`legacy-${machineId}`),
         ownerUserId: owner,
         agentKind: 'codex',

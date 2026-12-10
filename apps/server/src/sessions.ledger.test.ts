@@ -26,6 +26,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 
 type ProjectionEvent = {
@@ -181,7 +182,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     await expect(
       testLedgerWriter(ledger).commit({
         write: async () => {
-          await store.sessions.upsertSession(fixtureWriteScope(), {
+          await seedSessionRow(store, fixtureWriteScope(), {
             id: asSessionId('s-atomic'),
             ownerUserId: firstAdminMemberId(),
             agentKind: 'shell',
@@ -373,7 +374,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     // not on its path, and its write reaches no log.
     store.sessions.setMessageWindowWrite(async (write) => await write())
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), { ...row, name: 'changed offline' }),
+      seedSessionRow(store, fixtureWriteScope(), { ...row, name: 'changed offline' }),
     )
     // Startup streams the tables. An out-of-band writer must invalidate the
     // kind generation; boot itself never repairs the log.

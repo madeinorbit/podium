@@ -43,6 +43,7 @@ import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { countRoundTrips } from '../test-support/round-trip-count'
+import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import type { LegacyWorkspaceQueries } from './executor/sync-drizzle'
 import type { SessionRow } from './types'
@@ -134,7 +135,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
   async function upsert(id: string, over: Partial<SessionRow> = {}): Promise<void> {
     const next = { ...(rows.get(id) ?? row(id)), ...over }
     rows.set(id, next)
-    await pinned('session upsert', () => store.sessions.upsertSession(fixtureWriteScope(), next))
+    await pinned('session upsert', () => seedSessionRow(store, fixtureWriteScope(), next))
   }
 
   /** Maintenance stays in the source statement: one statement, one round trip on both engines. */
@@ -314,7 +315,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     const write = async (states: (AgentRuntimeState | undefined)[]) => {
       const next = ids.map((id, i) => ({ ...(rows.get(id) ?? row(id)), agentState: states[i] }))
       for (const r of next) rows.set(r.id, r)
-      await store.sessions.upsertSessions(fixtureWriteScope(), next)
+      await seedSessionRows(store, fixtureWriteScope(), next)
     }
     await write([state('needs_user'), state('working'), undefined])
     await follows('s-many-a', true)
@@ -354,14 +355,10 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       const batch = Array.from({ length: size }, (_, index) =>
         row(`pin-${size}-${index}`, { agentState: state('needs_user') }),
       )
-      await pinned(`${size}-row insert`, () =>
-        store.sessions.upsertSessions(fixtureWriteScope(), batch),
-      )
+      await pinned(`${size}-row insert`, () => seedSessionRows(store, fixtureWriteScope(), batch))
       expect(await column(batch[0]!.id)).toBe(1)
       const updated = batch.map((row) => ({ ...row, agentState: state('working') }))
-      await pinned(`${size}-row upsert`, () =>
-        store.sessions.upsertSessions(fixtureWriteScope(), updated),
-      )
+      await pinned(`${size}-row upsert`, () => seedSessionRows(store, fixtureWriteScope(), updated))
       expect(await column(batch[0]!.id)).toBe(0)
     }
   })
@@ -463,7 +460,7 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
             createdAt: at(-30),
           })
       }
-      await store.sessions.upsertSessions(fixtureWriteScope(), sessions(0, 304))
+      await seedSessionRows(store, fixtureWriteScope(), sessions(0, 304))
       await offers(0, 304)
       // Statistics that call both tables nearly empty while they hold 304 rows each, as they
       // stay through a transaction that grew them: no ANALYZE sees uncommitted rows, and a

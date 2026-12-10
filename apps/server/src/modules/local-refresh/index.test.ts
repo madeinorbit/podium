@@ -4,6 +4,13 @@ import { type LocalRefreshChange, LocalRefreshFeed, type LocalRefreshRef } from 
 
 const WORKSPACE = 'ws_local_refresh' as WorkspaceId
 
+/** A change without its log refs (POD-8153), which these cases do not assert on. */
+function named(change: LocalRefreshChange): LocalRefreshChange {
+  if (!('ids' in change)) return change
+  const { refs: _refs, ...rest } = change
+  return rest
+}
+
 /** A log of names, a head, and a wake-up the test fires by hand. */
 function harness(options: { head?: number; pageSize?: number } = {}) {
   const log: LocalRefreshRef[] = []
@@ -91,7 +98,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     h.commit(['session', 's0'])
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'])
@@ -138,10 +145,10 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const sessions: LocalRefreshChange[] = []
     const both: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      sessions.push(change)
+      sessions.push(named(change))
     })
     h.feed.on(['session', 'issueProjection'], (change) => {
-      both.push(change)
+      both.push(named(change))
     })
     await h.feed.settled()
     h.commit(['issueProjection', 'i1'], ['session', 's1'], ['machine', 'm1'], ['session', 's1'])
@@ -185,7 +192,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness({ pageSize: 2 })
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
@@ -224,7 +231,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session', 'issueProjection'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
@@ -246,7 +253,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session', 'issueProjection'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.skip()
@@ -272,7 +279,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     await h.feed.settled()
     h.commit(['session', 's1'])
     await h.wake()
-    expect(after).toHaveBeenCalledWith({ kind: 'session', ids: ['s1'] })
+    expect(after).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', ids: ['s1'] }))
     h.commit(['session', 's2'])
     await h.wake()
     expect(after).toHaveBeenLastCalledWith({ kind: 'session', ids: ['s2'] })
@@ -282,7 +289,7 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     const h = harness()
     const seen: LocalRefreshChange[] = []
     h.feed.on(['session'], (change) => {
-      seen.push(change)
+      seen.push(named(change))
     })
     await h.feed.settled()
     h.commit(['session', 's1'])
@@ -323,6 +330,6 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     await h.feed.settled()
     h.commit(['session', 's2'])
     await h.wake()
-    expect(listener).toHaveBeenCalledWith({ kind: 'session', ids: ['s2'] })
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', ids: ['s2'] }))
   })
 })

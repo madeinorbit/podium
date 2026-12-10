@@ -1,4 +1,5 @@
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
+import { seedSessionRow } from '../test-support/session-row-seed'
 /**
  * GOLDEN TESTS FOR THE SESSIONS AGGREGATE — written BEFORE the drizzle
  * conversion, against the synchronous code, so they are the oracle it is judged
@@ -132,7 +133,7 @@ function row(input: Omit<Partial<SessionRow>, 'id'> & { id: string }): SessionRo
 }
 
 const put = async (input: Omit<Partial<SessionRow>, 'id'> & { id: string }): Promise<void> => {
-  await sessions.upsertSession(fixtureWriteScope(), row(input))
+  await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row(input))
 }
 
 /** A stored draft history no write path produces, on `sess-1`. */
@@ -173,7 +174,8 @@ function sqliteOf(store: SliceStore): ReturnType<typeof openDatabase> {
 describe('last bound driver capabilities', () => {
   it('round-trips reported empty sets and unknown-driver fields without inference', async () => {
     const report = { configureFields: ['future-control'], attachKinds: [] }
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({
         id: 'driver-report',
@@ -185,7 +187,8 @@ describe('last bound driver capabilities', () => {
       boundDriverId: 'future-driver',
       boundDriverCapabilities: report,
     })
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({
         id: 'driver-report',
@@ -200,7 +203,8 @@ describe('last bound driver capabilities', () => {
   })
 
   it('quarantines a corrupt report without losing the session or guessing an empty set', async () => {
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row({ id: 'driver-report', boundDriverId: 'claude-sdk' }),
     )

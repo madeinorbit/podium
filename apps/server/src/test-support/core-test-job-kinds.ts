@@ -27,6 +27,7 @@ import { defineReaction } from '../modules/reactions/define'
 import { createCoreTestEffect } from './core-test-effects'
 import { codexCall } from './core-test-machine-queries'
 import { applyMailMove, MAIL_MOVE_JOB, MailMove } from './mail-move'
+import { seedSessionRow } from './session-row-seed'
 
 export const TEST_JOB = 'test.job'
 export const TEST_FLAGGED_JOB = 'test.flagged'
@@ -139,7 +140,7 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
     if (session !== undefined && ctx.store !== undefined) {
       const owner = await ctx.store.users.earliestAdmin()
       if (!owner) throw new Error('the workspace has no administrator')
-      await ctx.store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(ctx.store, fixtureWriteScope(), {
         id: asSessionId(session.sessionId),
         ownerUserId: asUserId(owner.id),
         agentKind: 'claude-code',

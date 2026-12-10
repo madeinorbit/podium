@@ -334,7 +334,9 @@ export class SessionMetaOps {
     //
     // THE DRAFT, not the session: the attachment this decides on is the one
     // assigned one line above, and it exists nowhere else until the commit.
-    const additionalWrite = issueId ? await this.ports.view.prepareRefAllocation(draft) : undefined
+    const additionalWrite = issueId
+      ? await this.ports.view.prepareRefAllocation(draft, { sessionId })
+      : undefined
     await this.ports.repository.persistDraft(writer, session, draft, additionalWrite)
     this.ports.broadcastSessions()
     // An attach lands the session on a task, which puts the task in its owner's

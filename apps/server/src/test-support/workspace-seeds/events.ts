@@ -27,6 +27,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import type { SessionRow, Subscription } from '../../store/types'
 import type { WorkflowActor, WorkflowRunRow } from '../../store/workflows'
 import type { WorkspaceEventSlice } from '../event-store-slice'
+import { seedSessionRows } from '../session-row-seed'
 
 export type Tag = 'a' | 'b'
 export const WS: Record<Tag, string> = { a: 'ws_a', b: 'ws_b' }
@@ -383,8 +384,8 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
   // One session per call: a three-row upsert pads its batch to four by repeating the last
   // row, which Postgres refuses ("ON CONFLICT DO UPDATE command cannot affect row a second
   // time"); the sessions repository is another task's (POD-6983).
-  for (const n of [1, 2, 3]) await store.sessions.upsertSessions(scope, [session(tag, n)])
-  await store.sessions.upsertSessions(scope, [session(tag, 4, only(tag))])
+  for (const n of [1, 2, 3]) await seedSessionRows(store, scope, [session(tag, n)])
+  await seedSessionRows(store, scope, [session(tag, 4, only(tag))])
   await insertIssue(store, tag, 1)
   await insertIssue(store, tag, 2)
   await insertMember(store, tag)

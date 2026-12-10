@@ -1,5 +1,6 @@
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { expect, it } from 'vitest'
+import { seedSessionRow } from '../test-support/session-row-seed'
 
 const at = '2026-07-18T12:00:00.000Z'
 
@@ -110,7 +111,7 @@ it('reads which sessions are bound from the lease, tombstones excluded (POD-7757
     const noLease = asSessionId('f-no-lease')
     const ids = [bound, reported, unbound, deleted, noLease]
     for (const id of ids) {
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'codex',

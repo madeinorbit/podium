@@ -18,6 +18,7 @@ import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { sha256 } from './modules/machines/enrollment'
 import { SessionAuthz } from './modules/sessions/session-authz'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
 type RelayRequest = Extract<DaemonMessage, { type: 'agentRelayRequest' }>
@@ -282,7 +283,7 @@ describe('authenticated daemon relay sender/session boundary', () => {
     if (!row) throw new Error('missing shared session')
     // A real repository write of placement, not a mocked lookup. Deliberately
     // leave the resident object at its old placement to expose cache-based gates.
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, machineId: f.machines.alice })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
     expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
     expect(sessions.sessions.get(sharedSession)?.machineId).toBe(f.machines.bob)
     refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))

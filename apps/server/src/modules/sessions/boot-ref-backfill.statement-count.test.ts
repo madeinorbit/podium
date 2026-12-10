@@ -25,6 +25,7 @@ import { probeStatements } from '../../store/executor/statement-probe'
 import type { SessionRow } from '../../store/types'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import {
   expectConstantStatements,
   measureAtSizes,
@@ -121,7 +122,7 @@ async function world(
       const id = asSessionId(`s-${String(i).padStart(4, '0')}`)
       ids.push(id)
       const kind = sessionAt(i, host)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',

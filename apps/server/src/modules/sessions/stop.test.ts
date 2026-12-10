@@ -533,7 +533,7 @@ describe('stopSession', () => {
     await reg.modules.sessions.residency.acquire(sessionId, 'test')
     // Hold the stop's park write (the row leaving live) inside its write turn.
     const rows = reg.sessionStore.sessions
-    const upsert = rows.upsertSession.bind(rows)
+    const update = rows.updateColumns.bind(rows)
     let entered!: () => void
     let release!: () => void
     const parking = new Promise<void>((resolve) => {
@@ -543,13 +543,13 @@ describe('stopSession', () => {
       release = resolve
     })
     let held = false
-    vi.spyOn(rows, 'upsertSession').mockImplementation(async (scope, row) => {
-      if (!held && row.id === sessionId && row.status !== 'live') {
+    vi.spyOn(rows, 'updateColumns').mockImplementation(async (scope, id, columns, condition) => {
+      if (!held && id === sessionId && columns.status !== undefined && columns.status !== 'live') {
         held = true
         entered()
         await released
       }
-      return await upsert(scope, row)
+      return await update(scope, id, columns, condition)
     })
     const effects = vi.fn()
     reg.bus.on('session.stateChanged', effects)
@@ -701,7 +701,7 @@ describe('stopSession', () => {
     await bindLive(reg, sessionId, '/r')
     // The stop's own row write fails (POD-7757: it writes nothing else about the session).
     const failure = new Error('parking row write failed')
-    vi.spyOn(reg.sessionStore.sessions, 'upsertSession').mockImplementation(async () => {
+    vi.spyOn(reg.sessionStore.sessions, 'updateColumns').mockImplementation(async () => {
       throw failure
     })
 

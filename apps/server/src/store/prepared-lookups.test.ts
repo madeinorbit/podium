@@ -51,6 +51,7 @@ import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { sessions as sessionsTable, users } from '../migrations/schema'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import {
   createBunSqliteDriver,
   createBunStoreExecutor,
@@ -141,11 +142,13 @@ describe('POD-3854 — the prepared read answers exactly what the fluent read di
           .all()
       )[0]
 
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-b', BOB, '2026-09-02T10:00:00.000Z'),
     )
@@ -253,7 +256,8 @@ describe('POD-3854 — the executor sees the same statement it saw before', () =
     const sessions = new SessionsRepository(queries)
     const repo = new UsersRepository(queries)
     const db = queries.rootDb
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
@@ -320,7 +324,8 @@ describe('POD-3854 — a prepared read follows the transaction it runs in', () =
 
     await expect(
       queries.createOrJoinTransaction(async () => {
-        await sessions.upsertSession(
+        await seedSessionRow(
+          { sessions: sessions },
           fixtureWriteScope(),
           sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
         )
@@ -338,7 +343,8 @@ describe('POD-3854 — a prepared read follows the transaction it runs in', () =
   it('serves the root again after a transaction closed, with the same query', async () => {
     const { queries } = migratedStore()
     const sessions = new SessionsRepository(queries)
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )
@@ -404,7 +410,8 @@ describe('POD-3854 — the prepared query runs on every connection role', () => 
     const { driver, prepares } = walStore()
     const owner = await driver.open('write')
     const writer = overSession(owner)
-    await writer.sessions.upsertSession(
+    await seedSessionRow(
+      writer,
       fixtureWriteScope(),
       sessionRow('sess-a', ALICE, '2026-09-01T10:00:00.000Z'),
     )

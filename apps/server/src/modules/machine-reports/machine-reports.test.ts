@@ -33,6 +33,7 @@ import {
 import { openTestStore } from '../../test-support/open-test-store'
 import { countRoundTrips } from '../../test-support/round-trip-count'
 import { seedRows } from '../../test-support/seed-rows'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { machineReportKinds } from './definitions'
 import { createReportKindRegistry, defineReportKind, type ReportKindDefinition } from './registry'
@@ -475,7 +476,7 @@ describe('ownership over the whole registry (6)', () => {
     await machineRow(otherWorkspace, machineId)
     const row = async (target: SessionStore, id: string, machine: MachineId) => {
       await seedRows(target, () =>
-        target.sessions.upsertSession(fixtureWriteScope(), {
+        seedSessionRow(target, fixtureWriteScope(), {
           id: id as SessionId,
           ownerUserId: asUserId('user-test-owner'),
           agentKind: 'claude-code',

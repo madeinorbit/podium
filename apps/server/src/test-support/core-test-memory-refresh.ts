@@ -8,6 +8,7 @@ import type { SessionRepository } from '../modules/sessions/repository'
 import type { AutoContinueSettingsRefresh } from '../modules/sessions/settings-refresh'
 import type { SessionRegistry } from '../relay'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
+import { seedSessionRow } from './session-row-seed'
 
 export type CoreMemoryRefreshOp =
   | { op: 'diagnostics' }
@@ -149,7 +150,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
       if (op.op === 'archive') {
         const row = await store.sessions.getSession(asSessionId(op.sessionId))
         if (!row) throw new Error('archive row missing')
-        await store.sessions.upsertSession(fixtureWriteScope(), { ...row, archived: true })
+        await seedSessionRow(store, fixtureWriteScope(), { ...row, archived: true })
         return null
       }
       if (op.op === 'unheldStatements') {

@@ -1760,9 +1760,6 @@ export class SessionStore {
    * ANOTHER CONNECTION COMMITTED TO THE FILE (POD-7704): a second writer on SQLite. What this
    * workspace's repositories hold of rows that writer may have changed goes:
    *
-   * - the session write hint (`WrittenColumns`) forgets every row: the next upsert of each
-   *   sets every column. Seen before the write's body runs, with the lock held, so no upsert
-   *   is shaped by a hint the other writer made wrong.
    * - the repos registry drops its held read; it also checks before it serves.
    * - the settings snapshot is read again, after the lease that saw the commit, at the
    *   ROOT scope: this runs inside that lease, often a write transaction, and the read must
@@ -1771,7 +1768,6 @@ export class SessionStore {
    * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
    */
   private forgetForeignWrites(): void {
-    this.sessions.forgetWriteHints()
     void this.repos.invalidateRegistry()
     if (this.snapshotRereadPending) return
     this.snapshotRereadPending = true

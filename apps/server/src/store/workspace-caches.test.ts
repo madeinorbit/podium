@@ -6,7 +6,6 @@
  *
  *   | What                                   | Held to                                        |
  *   |----------------------------------------|------------------------------------------------|
- *   | `WrittenColumns`, the session hint     | per workspace (repository instance)            |
  *   | the settings snapshot (`committed`)    | per workspace (repository instance)            |
  *   | model catalog snapshots                | per workspace (one catalog per settings store) |
  *   | operation loaders and memos            | per repository instance                        |
@@ -65,7 +64,7 @@ import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
 import { GreenPrefixCache, isolateShippingTrain } from '../modules/shipping/queue'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
-import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { countStatements } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
 import * as issueSeed from '../test-support/workspace-seeds/issues'
@@ -145,44 +144,6 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
 const issue = (tag: Tag): IssueRow => issueSeed.issue(tag, 1)
 
 describe('the cache table of design 2.8, each row with the same key in both workspaces', () => {
-  // The hint is SQLite's only: a Postgres store builds it off (`WrittenColumns.forDialect`),
-  // because several server processes may write one database (POD-6994).
-  it.runIf(testStoreEngine() !== 'pg')(
-    'WrittenColumns: the session hint is the repository’s, so each workspace remembers its own row',
-    async () => {
-      type Hint = { get(id: string): unknown }
-      const hintOf = (store: SessionStore): Hint =>
-        (store.sessions as unknown as { writtenColumns: Hint }).writtenColumns
-      const inSpan = async <T>(store: SessionStore, fn: () => Promise<T>): Promise<T> =>
-        await (
-          store.sessions as unknown as {
-            createOrJoinTransaction: <R>(run: () => Promise<R>) => Promise<R>
-          }
-        ).createOrJoinTransaction(fn)
-      // The hint remembers the columns an upsert may skip (not the title): the cwd differs.
-      for (const tag of TAGS) {
-        await stores[tag].sessions.upsertSession(scope, session(tag, { cwd: `/repo-${tag}/w1` }))
-      }
-      // A read outside a span records what each workspace's row holds.
-      for (const tag of TAGS) await stores[tag].sessions.getSession(SID)
-      expect(hintOf(stores.a)).not.toBe(hintOf(stores.b))
-      for (const tag of TAGS) {
-        const remembered = JSON.stringify(
-          await inSpan(stores[tag], async () => hintOf(stores[tag]).get(SID)),
-        )
-        expect(remembered).toContain(`/repo-${tag}/w1`)
-        expect(remembered).not.toContain(`/repo-${tag === 'a' ? 'b' : 'a'}/w1`)
-      }
-      // A's next upsert skips by A's hint and changes A's row; B's row and hint are as they were.
-      await stores.a.sessions.upsertSession(scope, session('a', { cwd: '/repo-a/w2' }))
-      expect((await stores.a.sessions.getSession(SID))?.cwd).toBe('/repo-a/w2')
-      expect((await stores.b.sessions.getSession(SID))?.cwd).toBe('/repo-b/w1')
-      expect(
-        JSON.stringify(await inSpan(stores.b, async () => hintOf(stores.b).get(SID))),
-      ).toContain('/repo-b/w1')
-    },
-  )
-
   it('access stop holds are the workspace store’s: a stop in A holds A’s session only', async () => {
     // The load from each store; the refresh is each store's own local refresh
     // (`access-stop-holds.test.ts`), so the same key in B is never read for A.
@@ -192,7 +153,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
       holds.stop()
       return holds
     }
-    for (const tag of TAGS) await stores[tag].sessions.upsertSession(scope, session(tag))
+    for (const tag of TAGS) await seedSessionRow(stores[tag], scope, session(tag))
     await stores.a.sessions.setStopping(SID, {
       commandId: 'stop:s1:a',
       when: 'now',
@@ -278,7 +239,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
 
   it('operation loaders and memos are the repository’s: one operation reading both workspaces gets each its own', async () => {
     for (const tag of TAGS) {
-      await stores[tag].sessions.upsertSession(scope, session(tag))
+      await seedSessionRow(stores[tag], scope, session(tag))
       await stores[tag].issues.upsertIssue(scope, issue(tag))
       await stores[tag].settings.setSettingsFor(
         ALICE,

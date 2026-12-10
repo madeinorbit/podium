@@ -34,6 +34,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { drainedRepository, seedSliceRow } from '../test-support/drained-repository'
 import { openSliceStore, type SliceStore } from '../test-support/pg-slice-tables'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { SessionsRepository } from './sessions'
 import type { SessionRow } from './types'
 
@@ -89,7 +90,7 @@ const reread = async (id: string) => await sessions.getSession(asSessionId(id))
 
 describe('session attribution pair — durable round trip', () => {
   it('round-trips a DELEGATED pair with both halves distinguishable', async () => {
-    await sessions.upsertSession(fixtureWriteScope(), row('sess-1', DELEGATED))
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row('sess-1', DELEGATED))
     const back = (await reread('sess-1'))?.createdBy
 
     // WHO ACTED: an agent, and the agent's own id — not the human's.
@@ -108,7 +109,8 @@ describe('session attribution pair — durable round trip', () => {
     // The admission that pairs with the denial above: a direct human act really
     // does put the same person in both halves, so the previous test is asserting
     // a property of DELEGATION and not an artefact of how rows are written.
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-2', { actor: actorUser(ALICE), onBehalfOf: ALICE }),
     )
@@ -118,7 +120,8 @@ describe('session attribution pair — durable round trip', () => {
   })
 
   it('stores a SYSTEM actor with an explicit null human, never the owner', async () => {
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-3', { actor: actorSystem('steward'), onBehalfOf: null }),
     )
@@ -135,7 +138,7 @@ describe('session attribution pair — durable round trip', () => {
     // The CHECK is the enforcement, so it is asserted against the real schema:
     // a system principal that acquired a delegating human is a corrupt row, not
     // a merely unusual one.
-    await sessions.upsertSession(fixtureWriteScope(), row('sess-1', DELEGATED))
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row('sess-1', DELEGATED))
     const setActor = (kind: string, human: UserId | null, id: SessionId) =>
       seedSliceRow(slice, (db, t) =>
         db
@@ -166,7 +169,7 @@ describe('session attribution pair — durable round trip', () => {
     // A row from before the columns existed. `owner_user_id` and `spawned_by`
     // are both populated and both LOOK like an answer — the point is that
     // neither is used to manufacture one.
-    await sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), {
       ...row('sess-4', undefined),
       spawnedBy: 'user',
     })
@@ -183,8 +186,8 @@ describe('session attribution pair — durable round trip', () => {
     // `createdBy` is in SESSION_IMMUTABLE_AFTER_CREATE. A status change or a
     // rename must not restamp the pair with whoever triggered it — the COALESCE
     // in the upsert is what makes that structural rather than a convention.
-    await sessions.upsertSession(fixtureWriteScope(), row('sess-5', DELEGATED))
-    await sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row('sess-5', DELEGATED))
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), {
       ...row('sess-5', {
         actor: actorUser(asUserId('user:mallory')),
         onBehalfOf: asUserId('user:mallory'),
@@ -203,9 +206,9 @@ describe('session attribution pair — durable round trip', () => {
   it('fills a pair that was never recorded, without overwriting one that was', async () => {
     // The other half of COALESCE: a legacy row CAN acquire a pair later. Without
     // this, "immutable" would be indistinguishable from "unwritable".
-    await sessions.upsertSession(fixtureWriteScope(), row('sess-6', undefined))
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row('sess-6', undefined))
     expect((await reread('sess-6'))?.createdBy).toBeUndefined()
-    await sessions.upsertSession(fixtureWriteScope(), row('sess-6', DELEGATED))
+    await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row('sess-6', DELEGATED))
     expect((await reread('sess-6'))?.createdBy?.actor).toEqual({ kind: 'agent', id: AGENT })
   })
 })

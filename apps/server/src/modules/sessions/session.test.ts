@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
+import { followed } from '../../test-support/followed-fields'
 import { Session } from './session'
 import { activityMs, storedLastInputAtMs } from './stored-activity'
 
@@ -87,7 +88,7 @@ describe('Session', () => {
     const session = makeSession()
     const idle = session.captureDurableState()
     const target = asMachineId('handoff-target')
-    session.handoffTargetMachineId = target
+    followed(session).handoffTargetMachineId = target
     const transferring = session.captureDurableState()
 
     session.restoreDurableState(idle, new Set(['handoffTargetMachineId']))

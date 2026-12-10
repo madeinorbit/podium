@@ -102,9 +102,9 @@ The reservation is portable transactional SQL; a Postgres adapter must retain it
 ambient transaction and row-lock lifetime. Schema types become BIGINT for seqs.
 Before a hosted rollout, port the remaining SQLite declarations and migrations,
 explicit `INDEXED BY` retention hint, runtime/restore setup, and query-plan audit.
-Disable or invalidate the declared WrittenColumns hint before a second process
-writes sessions; arrange catch-up from committed log rows for other serving
-processes. Those deployment changes belong to the hosted implementation.
+The session upsert's written-columns hint is gone (POD-8153): a session row is
+written column by column, so a second process writes it safely; arrange catch-up
+from committed log rows for other serving processes. Those deployment changes belong to the hosted implementation.
 
 In particular, `store/checkouts.ts` applyReach uses preparedFamily sizes 1..512
 and pads multi-row upserts by repeating the final row (POD-6806). Postgres rejects

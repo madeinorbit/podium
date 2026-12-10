@@ -15,6 +15,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionRow } from './store/types'
 import type { UserAccountRow } from './store/users'
 import { openPeopleStoreSlice, type PeopleStoreSlice } from './test-support/people-store-slice'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { expectConstantStatements, type StatementPin } from './test-support/statement-count'
 
 const ALICE = asUserId('user:alice')
@@ -64,11 +65,10 @@ const row = (id: string, owner = BOB, spawnedBy: string | null = null): SessionR
 /** `size` unrelated sessions plus a root → child → grandchild spawn chain owned by Alice. */
 async function fixture(size: number): Promise<PeopleStoreSlice> {
   const store = await openPeopleStoreSlice()
-  for (let i = 0; i < size; i++)
-    await store.sessions.upsertSession(fixtureWriteScope(), row(`other-${i}`))
-  await store.sessions.upsertSession(fixtureWriteScope(), row('root', ALICE))
-  await store.sessions.upsertSession(fixtureWriteScope(), row('child', BOB, 'session:root'))
-  await store.sessions.upsertSession(fixtureWriteScope(), row('grandchild', BOB, 'session:child'))
+  for (let i = 0; i < size; i++) await seedSessionRow(store, fixtureWriteScope(), row(`other-${i}`))
+  await seedSessionRow(store, fixtureWriteScope(), row('root', ALICE))
+  await seedSessionRow(store, fixtureWriteScope(), row('child', BOB, 'session:root'))
+  await seedSessionRow(store, fixtureWriteScope(), row('grandchild', BOB, 'session:child'))
   return store
 }
 
@@ -166,10 +166,7 @@ describe('capability → principal resolution', () => {
         const resolve = resolverOf(store.sessions)
         expect(await resolve(agent('root'))).toMatchObject({ onBehalfOf: ALICE, chain: [] })
         // The owner column is immutable on upsert; the parent link is not.
-        await store.sessions.upsertSession(
-          fixtureWriteScope(),
-          row('root', ALICE, 'session:other-1'),
-        )
+        await seedSessionRow(store, fixtureWriteScope(), row('root', ALICE, 'session:other-1'))
         expect(await resolve(agent('root'))).toMatchObject({ onBehalfOf: BOB, chain: ['other-1'] })
       })
     } finally {
@@ -180,7 +177,7 @@ describe('capability → principal resolution', () => {
   it("refuses another workspace's capability, and an agent whose root owner is not a member", async () => {
     const store = await fixture(1)
     try {
-      await store.sessions.upsertSession(fixtureWriteScope(), row('foreign-root', MALLORY))
+      await seedSessionRow(store, fixtureWriteScope(), row('foreign-root', MALLORY))
       const resolve = resolverOf(store.sessions)
       const notAMember = { code: 'FORBIDDEN', message: 'not_workspace_member' }
       await expect(

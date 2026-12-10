@@ -43,6 +43,7 @@ import type { SyncJob } from '../sync-worker/types'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { CollectionRequestError, resolveInstance } from './collection-fetch'
 
 /** Every read-only handle the worker job opens while it is being counted. */
@@ -176,7 +177,7 @@ beforeAll(async () => {
     issueIds.push(id)
     await store.issues.upsertIssue(fixtureWriteScope(), issueRow(id, at, bigParent(at)))
     if (at % ARCHIVED_EVERY === 0)
-      await store.sessions.upsertSession(fixtureWriteScope(), sessionRow(`ses_h${at}`, id, machine))
+      await seedSessionRow(store, fixtureWriteScope(), sessionRow(`ses_h${at}`, id, machine))
   }
   treeIds.push(...issueIds)
   const small: string[] = []
@@ -188,7 +189,7 @@ beforeAll(async () => {
       issueRow(id, 500 + at, at === 0 ? null : 'iss_s0'),
     )
     if (at % ARCHIVED_EVERY === 0)
-      await store.sessions.upsertSession(fixtureWriteScope(), sessionRow(`ses_s${at}`, id, machine))
+      await seedSessionRow(store, fixtureWriteScope(), sessionRow(`ses_s${at}`, id, machine))
   }
   // Outside every tree: an issue with two sub-issues, moved under the root later.
   await store.issues.upsertIssue(fixtureWriteScope(), issueRow('iss_out', 900, null))

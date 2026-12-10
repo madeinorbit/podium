@@ -35,6 +35,7 @@ import type { MessageRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectRecordLogParity } from '../../test-support/record-log-parity'
 import { logStoreRecords } from '../../test-support/record-writer'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements } from '../../test-support/statement-count'
 import { isLiveConversation, MessageFeedPublisher } from './feed'
 
@@ -82,7 +83,7 @@ async function harness(
   // Each session is on the feed as it is in the server, so its removal is a change.
   for (const id of opts.sessions ?? [S1, S2]) {
     await testLedgerWriter(ledger).commit({
-      write: async (scope) => await store.sessions.upsertSession(scope, session(id)),
+      write: async (scope) => await seedSessionRow(store, scope, session(id)),
     })
   }
   /**
@@ -120,7 +121,7 @@ async function harness(
         else if (patch === null)
           await store.sessions.softDeleteSessions(fixtureWriteScope(), [id], T, 'standalone')
         else
-          await store.sessions.upsertSession(fixtureWriteScope(), {
+          await seedSessionRow(store, fixtureWriteScope(), {
             ...(await rowOf(store, sessionId)),
             ...patch,
           })
@@ -441,7 +442,7 @@ describe('the chat message feed', () => {
     const { store, ledger, carried } = await harness()
     await confirm(store, 'msg_live')
     const cursor = await ledger.cursor()
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...(await rowOf(store, S1)),
       title: 'a new title',
     })
@@ -477,7 +478,7 @@ describe('the chat message feed', () => {
           return { ...fixture, row: await rowOf(fixture.store, S1) }
         },
         target: ({ store }) => store,
-        run: async ({ store, row }) => await store.sessions.upsertSession(fixtureWriteScope(), row),
+        run: async ({ store, row }) => await seedSessionRow(store, fixtureWriteScope(), row),
         check: async (_, { ids }) => expect((await ids()).length).toBe(2),
       },
       // The commit and its empty drain: a write that changes no column a
@@ -558,7 +559,7 @@ describe('the chat message feed', () => {
     // The final window follows the final session row in the transaction.
     await store.transact(async () => {
       await move(S1, { status: 'exited' })
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...(await rowOf(store, S1)),
         status: 'live',
       })
@@ -610,7 +611,7 @@ describe('the chat message feed', () => {
     await confirm(store, 'msg_live')
     await confirm(store, 'msg_gone', S2)
     await store.messages.addMessage(fixtureWriteScope(), chat('msg_open', { toId: S2 }))
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...(await rowOf(store, S2)),
       archived: true,
     })

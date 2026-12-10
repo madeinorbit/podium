@@ -22,6 +22,7 @@ import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedCorpusSessions } from '../../test-support/session-corpus'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { runStarted } from '../../test-support/session-run'
 import {
   durableView,
@@ -170,7 +171,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const owner = await firstAdminMemberId(store)
     const sessionId = asSessionId('headless-establish-failed')
     // What a failed establish leaves: a headless row marked exited, never bound.
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: owner,
       agentKind: 'claude-code',

@@ -7,6 +7,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { JobRunner } from '../jobs/runner'
@@ -28,7 +29,7 @@ const target = () => ({ kind: ATTENTION_PUSH.kind, key: id, workspace: store.wor
 async function change(next: AgentRuntimeState, schedule = true) {
   await store.transact(async () => {
     const row = (await store.sessions.getSession(id))!
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       status: 'live',
       agentState: next,
@@ -130,7 +131,7 @@ describe('attention push jobs', () => {
     await change(state('working'))
     await change(state('needs_user'))
     const row = (await store.sessions.getSession(id))!
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, agentStateLive: false })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, agentStateLive: false })
     await runJobNow(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(1)
   })

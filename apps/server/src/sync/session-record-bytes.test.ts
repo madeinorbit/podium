@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { TEST_MACHINE_ID } from '../test-support/machine-id'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { countResultBytes, type ResultBytesTally } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
@@ -41,7 +42,7 @@ async function world(): Promise<Fixture> {
   for (let i = 0; i < SESSIONS; i++) {
     const id = asSessionId(`bytes-${String(i).padStart(3, '0')}`)
     ids.push(id)
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id,
       ownerUserId: owner,
       agentKind: 'codex',

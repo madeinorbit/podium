@@ -10,6 +10,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SESSION_PHASE_EVENT } from '../modules/sessions/activity-history'
 import type { SessionRow, SessionStore } from '../store'
+import { seedSessionRow } from './session-row-seed'
 
 export const FOLLOW_UP_REPO = '/session-follow-ups'
 export const FOLLOW_UP_AT = '2026-12-01T00:00:00.000Z'
@@ -95,7 +96,7 @@ export async function seedPersonMessage(
   const row = await store.sessions.getSession(sessionId)
   if (row === undefined || row.ownerUserId === undefined)
     throw new Error('test session owner missing')
-  await store.sessions.upsertSession(fixtureWriteScope(), { ...row, concertmaster: true })
+  await seedSessionRow(store, fixtureWriteScope(), { ...row, concertmaster: true })
   const settings = await store.settings.getSettings()
   await store.settings.setSettings({
     ...settings,

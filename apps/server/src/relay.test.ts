@@ -40,6 +40,7 @@ import { memberFacts } from './store/fixtures/test-support'
 import { runJobNow } from './test-support/jobs'
 import { reportFoundConversations } from './test-support/machine-reports'
 import { testStoreRecords } from './test-support/record-writer'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 
 /** Every durable session row names a machine (POD-318) — there is no column default. */
@@ -1531,7 +1532,8 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(
+        await seedSessionRow(
+          store,
           fixtureWriteScope(),
           exitedRow(id, { status: 'live', exitCode: null }),
         ),
@@ -1562,7 +1564,7 @@ describe('SessionRegistry', () => {
     const id = 'orphan-1'
     await seedRows(
       store,
-      async () => await store.sessions.upsertSession(fixtureWriteScope(), exitedRow(id)),
+      async () => await seedSessionRow(store, fixtureWriteScope(), exitedRow(id)),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -1600,7 +1602,7 @@ describe('SessionRegistry', () => {
     const id = 'dead-1'
     await seedRows(
       store,
-      async () => await store.sessions.upsertSession(fixtureWriteScope(), exitedRow(id)),
+      async () => await seedSessionRow(store, fixtureWriteScope(), exitedRow(id)),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -1624,10 +1626,7 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(
-          fixtureWriteScope(),
-          exitedRow('arch-1', { archived: true }),
-        ),
+        await seedSessionRow(store, fixtureWriteScope(), exitedRow('arch-1', { archived: true })),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -2644,7 +2643,7 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('good'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -2674,7 +2673,7 @@ describe('SessionRegistry', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('bad'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -4098,7 +4097,7 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    const spy = vi.spyOn(store.sessions, 'upsertSession')
+    const spy = vi.spyOn(store.sessions, 'updateColumns')
     for (let i = 0; i < 50; i++) {
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'agentFrame',
@@ -4130,7 +4129,7 @@ describe('hibernation', () => {
       await reg.dispose()
       // Calling dispose twice must be safe (graceful-shutdown path may double-fire).
       await reg.dispose()
-      const spy = vi.spyOn(store.sessions, 'upsertSession')
+      const spy = vi.spyOn(store.sessions, 'updateColumns')
       // Advance well past the 12s flush interval — the timer is cleared, so nothing fires.
       await vi.advanceTimersByTimeAsync(60_000)
       expect(spy).not.toHaveBeenCalled()
@@ -5681,7 +5680,7 @@ describe('hibernation', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           ...stored,
           conversationBinding: null,
         }),
@@ -6640,7 +6639,7 @@ describe('SessionRegistry snooze', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('s1'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -6682,7 +6681,7 @@ describe('SessionRegistry boot over model rows at feed head 0', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('s1'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',

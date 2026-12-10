@@ -95,14 +95,11 @@ export interface SessionClientControlPorts {
 }
 
 /** Client control-plane adapter; transport framing remains in gateway/client-mux. */
-/** Frames that open a view of, or edit, one session: it is held resident while
- *  they are handled (POD-6160 D2f). */
-const HOLDING_FRAMES: ReadonlySet<string> = new Set([
-  'attach',
-  'transcriptSubscribe',
-  'setSessionDraft',
-  'draftEdit',
-])
+/** Frames that open a view of one session: it is held resident while they are
+ *  handled (POD-6160 D2f). A draft frame is not one (POD-8153): the draft is
+ *  its row's, written by row, and each draft path authorizes itself (the
+ *  `sessions.setDraft` envelope, `SessionStateService.handleDraftEdit`). */
+const HOLDING_FRAMES: ReadonlySet<string> = new Set(['attach', 'transcriptSubscribe'])
 /** Frames that close a view: the session may leave memory after them. */
 const RELEASING_FRAMES: ReadonlySet<string> = new Set(['detach', 'transcriptUnsubscribe'])
 

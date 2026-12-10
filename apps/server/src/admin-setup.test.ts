@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerAdminRoutes } from './admin-routes'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 import {
   expectArmed,
   expectConstantStatements,
@@ -54,7 +55,7 @@ async function fixture(path = ':memory:') {
 
 async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number) {
   for (let i = 0; i < size; i++) {
-    await f.store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(f.store, fixtureWriteScope(), {
       id: asSessionId(`setup-session-${i}`),
       ownerUserId: f.admin,
       agentKind: 'codex',

@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import WebSocket from 'ws'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { seedSessionRow } from '../test-support/session-row-seed'
 
 // With PODIUM_TEST_STORE_ENGINE=pg the stores are Postgres clones (POD-6994).
 const { pgBunTestRun } = await import('../test-support/pg-test-host')
@@ -619,7 +620,7 @@ it('a device holding a session record from before the row-only agent state gets 
   try {
     const sessionId = asSessionId('kept-idle')
     const idle = { phase: 'idle', since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 }
-    await f.store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(f.store, fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: principal.user,
       agentKind: 'claude-code',

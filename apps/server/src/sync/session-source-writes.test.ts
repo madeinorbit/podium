@@ -10,10 +10,12 @@ import {
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
 import { installCaptureOracle } from '../test-support/capture-oracle'
 import { installChangeLogHooks } from '../test-support/change-log-hooks'
+import { followed } from '../test-support/followed-fields'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
 import { logStoreRecords } from '../test-support/record-writer'
 import { seedRows } from '../test-support/seed-rows'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { installSessionSourceWrites } from './session-source-writes'
 
 const stores: Awaited<ReturnType<typeof openTestStore>>[] = []
@@ -51,7 +53,7 @@ async function fixture() {
   })
   const save = async () =>
     await writer.commit({
-      write: async (scope) => await store.sessions.upsertSession(scope, session.toRow()),
+      write: async (scope) => await seedSessionRow(store, scope, session.toRow()),
     })
   await save()
   const changes = async (cursor: number) =>
@@ -122,7 +124,7 @@ describe('session source writes compare before they write', () => {
 
   it('logs the repository identity a permanent draft ref derives from the registry', async () => {
     const f = await fixture()
-    f.session.refDraft = 1
+    followed(f.session).refDraft = 1
     await f.save()
     const cursor = await f.ledger.cursor()
     await f.store.repos.addRepo(
@@ -146,8 +148,8 @@ describe('session source writes compare before they write', () => {
       ownerUserId: f.session.ownerUserId,
     })
     await seedRows(f.store, () => f.store.issues.upsertIssue(fixtureWriteScope(), issue))
-    f.session.refIssueId = issue.id
-    f.session.refLetter = 'A'
+    followed(f.session).refIssueId = issue.id
+    followed(f.session).refLetter = 'A'
     await f.save()
     const repoId = asRepoId('repo-upgraded')
     await seedRows(f.store, () =>

@@ -82,7 +82,7 @@ describe('the three reports on the server', () => {
   it('N real changes write the row N times; an unchanged value writes nothing (8)', async () => {
     const s = await server()
     const id = await session(s)
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     for (let i = 0; i < 4; i++) {
       await reportToServer(s.reg, s.machineId, 'sessionModel', { sessionId: id, model: `m-${i}` })
       await reportToServer(s.reg, s.machineId, 'sessionModel', { sessionId: id, model: `m-${i}` })
@@ -121,7 +121,7 @@ describe('the three reports on the server', () => {
       ownerUserId: asUserId((await s.store.users.earliestAdmin())!.id),
       assignment: { server: false, agentExecution: true },
     })
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     expect(
       await reportToServer(s.reg, other, 'sessionModel', { sessionId: id, model: 'stolen' }),
     ).toBe('not-yours')
@@ -163,7 +163,7 @@ describe('a server restart (4)', () => {
         },
       ],
     }
-    const writes = vi.spyOn(first.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(first.store.sessions, 'updateColumns')
     await first.reg.gateway.routeDaemonFrame(machineId, batch)
     await first.reg.machineReports.settled()
     expect(writes).toHaveBeenCalledTimes(1)
@@ -173,7 +173,7 @@ describe('a server restart (4)', () => {
     await store.close()
 
     const second = await server(file)
-    const writesAfter = vi.spyOn(second.store.sessions, 'upsertSession')
+    const writesAfter = vi.spyOn(second.store.sessions, 'updateColumns')
     // The daemon states the same history and sends the batch again.
     await second.reg.gateway.routeDaemonFrame(machineId, {
       type: 'machineReportsState',

@@ -21,6 +21,7 @@ import { MachinesService } from '../modules/machines/service'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import { memberFacts } from '../store/fixtures/test-support'
+import { seedSessionRows } from './session-row-seed'
 import { session } from './workspace-seeds/sessions'
 
 /**
@@ -125,7 +126,7 @@ export async function seedGrantWorld(store: SessionStore): Promise<void> {
   await store.repos.addRepo('/alice', M_ALICE, undefined, 'ALI')
   await store.repos.addRepo('/shared', M_SHARED, undefined, 'SHA')
   await store.repos.addRepo('/secret', M_PRIVATE, undefined, 'SEC')
-  await store.sessions.upsertSessions(fixtureWriteScope(), [
+  await seedSessionRows(store, fixtureWriteScope(), [
     session('a', 1, { id: S.aliceOnHers, ownerUserId: ALICE, machineId: M_ALICE }),
     session('a', 2, { id: S.aliceOnPrivate, ownerUserId: ALICE, machineId: M_PRIVATE }),
     session('a', 3, { id: S.bobOnShared, ownerUserId: BOB, machineId: M_SHARED }),

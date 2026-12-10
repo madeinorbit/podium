@@ -9,6 +9,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
 import { drainedRepository } from '../test-support/drained-repository'
 import { openSliceStore, type SliceStore } from '../test-support/pg-slice-tables'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { SessionsRepository } from './sessions'
 import type { SessionRow } from './types'
 
@@ -68,7 +69,7 @@ describe('session upsert rebase seam', () => {
     }
 
     try {
-      await sessions.upsertSession(fixtureWriteScope(), row)
+      await seedSessionRow({ sessions: sessions }, fixtureWriteScope(), row)
       expect(await sessions.getSession(row.id)).toMatchObject({
         loginHarness: 'codex',
         selectedDriverId: 'codex-app-server',

@@ -55,6 +55,7 @@ import { seedMailboxRow } from './test-support/seed-issue-mail'
 import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
 import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { uploadMoveTestWorker } from './test-support/upload-move-worker'
 import { recordUploadClaim } from './test-support/upload-row'
 
@@ -8558,7 +8559,7 @@ describe('IssueService agent mail (#103)', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('sNew'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -8604,7 +8605,7 @@ describe('IssueService agent mail (#103)', () => {
     await seedRows(
       store,
       async () =>
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId('sLate'),
           ownerUserId: firstAdminMemberId(),
           agentKind: 'claude-code',
@@ -8906,7 +8907,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     const busy = await closedIssueWithCheckout(h, { title: 'Occupied', path: '/r/.worktrees/busy' })
     sessions.push(sess('/r/.worktrees/busy'))
-    await h.store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(h.store, fixtureWriteScope(), {
       id: asSessionId('persisted-busy'),
       ownerUserId: firstAdminMemberId(),
       agentKind: 'claude-code',

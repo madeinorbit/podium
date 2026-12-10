@@ -122,8 +122,7 @@ export interface SessionStateResult {
 }
 
 export interface SessionStateDeps {
-  sessions: Pick<SessionLifecycle, 'setSessionIssueId' | 'sessionOwner' | 'dismissOffer'> &
-    Partial<Pick<SessionLifecycle, 'residency'>>
+  sessions: Pick<SessionLifecycle, 'setSessionIssueId' | 'sessionOwner' | 'dismissOffer'>
   state: SessionStateService
   /**
    * FRAMEWORK IDEMPOTENCY (POD-382) — `@podium/sync`'s `MutationLedger`, the ONE
@@ -316,20 +315,17 @@ const REGISTRATIONS: Record<string, Registration> = {
       // The op-stream RESERVATION's one enforced rule (see the contract): a stale
       // baseRevision is REJECTED rather than applied, so a second writer's text is
       // never silently overwritten. Absent baseRevision = today's unconditional
-      // write, byte-for-byte.
+      // write, byte-for-byte. The check is the draft row's own (POD-8153): the
+      // write reads the stored revision and writes on condition that it held.
       const baseRevision = typeof input.baseRevision === 'number' ? input.baseRevision : undefined
-      if (baseRevision !== undefined) {
-        const current = await deps.state.draftRevision(sessionIdOf(input.sessionId))
-        if (current !== undefined && current !== baseRevision) {
-          return { ok: false, reason: 'stale-revision', revision: current }
-        }
-      }
       // `clientId` is what suppresses the echo to the author (see SessionStatePrincipal).
-      await deps.state.setDraft(
-        { sessionId: sessionIdOf(input.sessionId), text: edit.text },
+      const stale = await deps.state.setDraft(
+        { sessionId: sessionIdOf(input.sessionId), text: edit.text, baseRevision },
         principal.clientId,
       )
-      return undefined
+      return stale === undefined
+        ? undefined
+        : { ok: false, reason: 'stale-revision', revision: stale.staleRevision }
     },
   },
 }
@@ -402,13 +398,10 @@ export class SessionStateRegistry {
       await this.deps.mutations.apply(mutationId, name, () =>
         registration.handler(input, principal, this.deps, this.writer),
       )
-    // The command's session is resident while it runs (POD-6160 D2f): a parked
-    // one is restored from its row and may leave memory once the command settles.
-    const residency = this.deps.sessions.residency
-    const applied =
-      typeof input.sessionId === 'string' && residency
-        ? await residency.withSession(asSessionId(input.sessionId), name, run)
-        : await run()
+    // No session is made resident for the command (POD-8153): the per-user rows and the draft
+    // are written by row, and a write that still goes through a session object holds it for
+    // that write alone (`SessionLifecycle.mutateSessionMeta`).
+    const applied = await run()
     return { outcome: applied.outcome, value: applied.value }
   }
 
@@ -495,11 +488,7 @@ export function sessionStateCommandForSync(name: string):
     target: async (input, principal, deps) =>
       await targetFor(def, registration, input, principal, deps),
     handle: async (input, principal, deps, writer) => {
-      const run = async () => await registration.handler(input, principal, deps, writer)
-      const residency = deps.sessions.residency
-      return typeof input.sessionId === 'string' && residency
-        ? await residency.withSession(asSessionId(input.sessionId), name, run)
-        : await run()
+      return await registration.handler(input, principal, deps, writer)
     },
   }
 }

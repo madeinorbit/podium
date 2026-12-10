@@ -291,7 +291,7 @@ describe('oracle: activity flush and cumulative compute', () => {
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    const writes = vi.spyOn(o.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(o.store.sessions, 'updateColumns')
     for (let seq = 0; seq < 3; seq++) {
       await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
         type: 'agentFrame',

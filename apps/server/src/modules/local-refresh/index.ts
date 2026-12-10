@@ -73,7 +73,12 @@ export const LOCAL_REFRESH_RETRY_MS = 1_000
  * record of `kind` may have changed (the position fell out of the retained log).
  */
 export type LocalRefreshChange =
-  | { readonly kind: string; readonly ids: readonly string[] }
+  | {
+      readonly kind: string
+      readonly ids: readonly string[]
+      /** The log rows the ids come from, by log number (POD-8153: a listener may skip its own). */
+      readonly refs?: readonly LocalRefreshRef[]
+    }
   | { readonly kind: string; readonly all: true }
 
 export type LocalRefreshListener = (change: LocalRefreshChange) => void | Promise<void>
@@ -312,19 +317,21 @@ export class LocalRefreshFeed {
   }
 
   private async tell(names: readonly LocalRefreshRef[]): Promise<void> {
-    const byKind = new Map<string, Set<string>>()
+    const byKind = new Map<string, { ids: Set<string>; refs: LocalRefreshRef[] }>()
     for (const name of names) {
-      let ids = byKind.get(name.entity)
-      if (ids === undefined) {
-        ids = new Set()
-        byKind.set(name.entity, ids)
+      let kind = byKind.get(name.entity)
+      if (kind === undefined) {
+        kind = { ids: new Set(), refs: [] }
+        byKind.set(name.entity, kind)
       }
-      ids.add(name.entityId)
+      kind.ids.add(name.entityId)
+      kind.refs.push(name)
     }
     for (const registration of [...this.registrations]) {
       for (const kind of registration.kinds) {
-        const ids = byKind.get(kind)
-        if (ids !== undefined) await this.call(registration, { kind, ids: [...ids] })
+        const named = byKind.get(kind)
+        if (named !== undefined)
+          await this.call(registration, { kind, ids: [...named.ids], refs: named.refs })
       }
     }
   }

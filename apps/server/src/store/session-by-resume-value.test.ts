@@ -38,6 +38,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { drainedRepository } from '../test-support/drained-repository'
 import { openSliceStore, type SliceStore } from '../test-support/pg-slice-tables'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { SessionsRepository } from './sessions'
 import type { SessionRow } from './types'
 
@@ -99,11 +100,13 @@ describe('POD-1614 — findSessionByResumeValue answers exactly what the scan di
   it('picks the SAME row as the scan when two live sessions share a resume value', async () => {
     // Inserted newest-first so a query that just took "whatever sqlite returned"
     // would have a real chance of picking the wrong one.
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-new', BOB, '2026-08-03T10:00:00.000Z', SHARED),
     )
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-old', ALICE, '2026-08-01T10:00:00.000Z', SHARED),
     )
@@ -121,7 +124,8 @@ describe('POD-1614 — findSessionByResumeValue answers exactly what the scan di
   })
 
   it('agrees with the scan on a unique value, and on a value nobody holds', async () => {
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-1', ALICE, '2026-08-01T10:00:00.000Z', 'resume-unique'),
     )
@@ -139,7 +143,8 @@ describe('POD-1614 — findSessionByResumeValue answers exactly what the scan di
     // `loadSessions()` filters `deleted_at IS NULL`, so the scan could never
     // resolve a conversation onto a tombstone. A query that dropped that filter
     // would re-admit deleted sessions as a visibility input.
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-gone', ALICE, '2026-08-01T10:00:00.000Z', 'resume-gone'),
     )

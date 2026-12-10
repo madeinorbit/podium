@@ -18,6 +18,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { MessageRow, SessionRow } from '../../store/types'
 import type { WorkspaceMessageSlice } from '../message-store-slice'
+import { seedSessionRows } from '../session-row-seed'
 
 export type Tag = 'a' | 'b'
 export const WS: Record<Tag, string> = { a: 'ws_a', b: 'ws_b' }
@@ -247,7 +248,7 @@ export async function seedMessages(
  */
 export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void> {
   const at = AT_OF[tag]
-  await store.sessions.upsertSessions(scope, [session(tag, 1), session(tag, 2)])
+  await seedSessionRows(store, scope, [session(tag, 1), session(tag, 2)])
   await seedMessages(store, tag)
   const m = store.messages
   await m.recordRead(receipt(tag), sid(1), at)

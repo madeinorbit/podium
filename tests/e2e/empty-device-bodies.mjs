@@ -41,6 +41,7 @@ async function serveFixture() {
   const { startServer } = await import('../../apps/server/src/test-support/enrolled-server.ts')
   const { seedRows } = await import('../../apps/server/src/test-support/seed-rows.ts')
   const { issueRowFixture } = await import('../../apps/server/src/test-support/issue-row.ts')
+  const { seedSessionRows } = await import('../../apps/server/src/test-support/session-row-seed.ts')
   const { firstAdminMemberId } = await import('@podium/model')
   const { fixtureWriteScope } = await import('@podium/sync/testing')
   const server = await startServer({
@@ -194,7 +195,7 @@ async function serveFixture() {
         issueId: null,
         stoppedAt: old,
       }))
-      await store.sessions.upsertSessions(scope, sessions)
+      await seedSessionRows(store, scope, sessions)
     }
   })
   writeFileSync(

@@ -55,6 +55,7 @@ import { drainedRepository } from '../test-support/drained-repository'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { PG_SLICE_TABLES, type SliceStore } from '../test-support/pg-slice-tables'
 import { clonePgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { stageASeam } from '../test-support/stage-a-seam'
 import {
   expectConstantStatements,
@@ -207,7 +208,7 @@ function session(id: string): SessionRow {
 
 /** Alice's sessions `ids`, and one change per session in the feed. */
 async function seed(w: World, ids: readonly string[]): Promise<void> {
-  for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+  for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
   await w.sync.appendChanges(
     ids.map((id) => ({ entity: 'session', entityId: id, op: 'upsert', payload: '{}' })),
     1,
@@ -650,7 +651,7 @@ describe(`the collapsed delta [${ENGINE}]`, () => {
 
   /** Sessions `ids`, each changed `times` times after `from`; the first change of `s0` is Ada's command. */
   async function churn(ids: readonly string[], times: number) {
-    for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+    for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
     await w.sync.appendChanges(
       [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
       1,
@@ -730,7 +731,7 @@ describe(`the collapsed delta's statements [${ENGINE}]`, () => {
     sizes: [2, 60],
     async setup(size) {
       const world = await openWorld()
-      for (const id of RECORDS) await world.sessions.upsertSession(fixtureWriteScope(), session(id))
+      for (const id of RECORDS) await seedSessionRow(world, fixtureWriteScope(), session(id))
       await world.sync.appendChanges(
         [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
         1,
@@ -779,7 +780,7 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
     const w = await openWorld()
     try {
       const ids = Array.from({ length: RECORDS }, (_, i) => `s${i}`)
-      for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+      for (const id of ids) await seedSessionRow(w, fixtureWriteScope(), session(id))
       await w.sync.appendChanges(
         [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
         1,

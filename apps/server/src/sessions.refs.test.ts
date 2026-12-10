@@ -12,6 +12,7 @@ import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { rawSql } from './test-support/issue-corpus'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 
 async function harness() {
@@ -194,7 +195,7 @@ describe('session birth naming (#474)', () => {
     // upsert keeps non-null refs, so write via a fresh row literal).
     const seeded = (await store.sessions.loadSessions()).find((r) => r.id === a)!
     await store.sessions.purgeSession(fixtureWriteScope(), a)
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...seeded,
       refIssueId: null,
       refLetter: null,

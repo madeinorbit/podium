@@ -705,15 +705,21 @@ export class SessionStateService {
   /**
    * A server seed or `setSessionDraft` frame uses the row's current revision.
    * A competing write between its read and statement refuses it too.
+   *
+   * `baseRevision` is the `sessions.setDraft` command's STRICT guard: a stored
+   * draft at another revision refuses the write and answers it. The check is on
+   * the row, in the same read and conditional statement as the write (POD-8153),
+   * never on a session object, so any process can serve the command.
    */
   async setDraft(
-    input: { sessionId: SessionId; text: string },
+    input: { sessionId: SessionId; text: string; baseRevision?: number },
     fromClientId?: string,
-  ): Promise<void> {
-    await this.commitVersionedEdit(
+  ): Promise<{ readonly staleRevision: number } | undefined> {
+    return await this.commitVersionedEdit(
       input.sessionId,
       { text: input.text, origin: fromClientId ?? 'seed' },
       fromClientId,
+      input.baseRevision,
     )
   }
 
@@ -782,9 +788,12 @@ export class SessionStateService {
     sessionId: SessionId,
     edit: { baseRev?: number; text: string; origin: string },
     fromClientId?: string,
-  ): Promise<void> {
+    strictRev?: number,
+  ): Promise<{ readonly staleRevision: number } | undefined> {
     const owner = await this.ports.sessionOwner({ sessionId })
     const stored = await this.ports.store.sessions.draftForEdit(sessionId)
+    if (strictRev !== undefined && stored.doc && stored.doc.rev !== strictRev)
+      return { staleRevision: stored.doc.rev }
     const current = this.document(sessionId, stored.doc)
     const result = applyDraftEdit(current, {
       baseRev: edit.baseRev ?? current.rev,
@@ -794,7 +803,7 @@ export class SessionStateService {
     })
     if (result.status === 'rejected') {
       if (fromClientId) this.ports.deliverToClient(fromClientId, this.draftWire(result.doc))
-      return
+      return undefined
     }
     if (!result.changed) {
       // A restored/offline edit may already be the server's current text. It
@@ -802,7 +811,7 @@ export class SessionStateService {
       // empty document is omitted from reconnect replay. Otherwise that device
       // stays dirty and later re-offers its cache over another device's edit.
       if (fromClientId) this.ports.deliverToClient(fromClientId, this.draftWire(result.doc))
-      return
+      return undefined
     }
     const doc = result.doc
     const write = async () =>
@@ -825,8 +834,9 @@ export class SessionStateService {
       : await write()
     if (!written) {
       const latest = this.document(sessionId, await this.ports.store.sessions.draftDocOf(sessionId))
+      if (strictRev !== undefined) return { staleRevision: latest.rev }
       if (fromClientId) this.ports.deliverToClient(fromClientId, this.draftWire(latest))
-      return
+      return undefined
     }
     // TO EVERY CLIENT, THE SENDER INCLUDED (POD-2045).
     //
@@ -847,6 +857,7 @@ export class SessionStateService {
     // The audience is the replay's (`replayDrafts`): this workspace's
     // connections whose person may reach the session.
     this.broadcastDraft(doc, owner)
+    return undefined
   }
 
   private document(sessionId: SessionId, row?: StoredDraftDoc): DraftDoc {

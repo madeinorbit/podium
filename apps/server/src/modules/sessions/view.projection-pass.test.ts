@@ -19,6 +19,7 @@ import { systemPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { followed } from '../../test-support/followed-fields'
 import { openTestStore } from '../../test-support/open-test-store'
 import { residentRecords } from '../../test-support/session-records'
 import { expectConstantStatements, type StatementPin } from '../../test-support/statement-count'
@@ -105,22 +106,23 @@ async function fixture(count: number) {
       ownerUserId: i % 5 === 4 ? asUserId('other') : reader,
     })
     // Unique absent issues exercise negative caching as the corpus grows.
-    if (i % 5 === 0) session.issueId = asIssueId(`missing-${i}`)
+    const fields = followed(session)
+    if (i % 5 === 0) fields.issueId = asIssueId(`missing-${i}`)
     if (i % 5 === 1) {
-      session.refIssueId = asIssueId(`missing-ref-${i}`)
-      session.refLetter = 'a'
+      fields.refIssueId = asIssueId(`missing-ref-${i}`)
+      fields.refLetter = 'a'
     }
-    if (i % 5 === 2) session.refDraft = i + 1
+    if (i % 5 === 2) fields.refDraft = i + 1
     if (i % 5 === 3) {
-      session.issueId = asIssueId('projection-issue')
-      session.refIssueId = session.issueId
-      session.refLetter = 'b'
+      fields.issueId = asIssueId('projection-issue')
+      fields.refIssueId = fields.issueId
+      fields.refLetter = 'b'
     }
     return session
   })
   for (const [index, row] of rows.entries()) {
     if (index % 5 === 4) {
-      row.issueId = asIssueId('projection-issue')
+      followed(row).issueId = asIssueId('projection-issue')
     }
     if (index % 5 === 4)
       await store.grants.upsert({

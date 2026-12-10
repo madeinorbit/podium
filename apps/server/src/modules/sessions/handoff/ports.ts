@@ -228,7 +228,8 @@ export interface HandoffPorts {
   /** Mutate the durable half as a DRAFT and persist it [POD-3330].
    * Resolves only after the durable draft is committed and installed. */
   write(session: Session, mutate: (draft: SessionDurableState) => void): Promise<void>
-  mutateSessionView(sessionId: SessionId, mutate: (session: Session) => void): void
+  /** Show (or, `undefined`, clear) the move's overlay on the resident session (POD-8153). */
+  markHandoffTarget(sessionId: SessionId, target: MachineId | undefined): void
   broadcastSessions(): void
   /** Cancel any armed auto-continue for a session that is about to stop. */
   onSessionGone(sessionId: SessionId): void

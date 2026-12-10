@@ -7,6 +7,7 @@ import type { MessageWriter } from '../modules/messages/writer'
 import type { MessageRow, SessionStore } from '../store'
 import { spanOpen } from '../store/executor/executor'
 import { messageTestWriter } from './message-writer'
+import { seedSessionRow } from './session-row-seed'
 
 export const SPAWN_ISSUE = asIssueId('spawn-budget-issue')
 export const SPAWN_AT = '2026-12-04T00:00:00.000Z'
@@ -87,7 +88,7 @@ export async function spawnFixture(
       const sessionId = asSessionId(`${SPAWN_SESSION_PREFIX}${message.id}-${randomUUID()}`)
       await writer.commit({
         write: async (scope) =>
-          await store.sessions.upsertSession(scope, {
+          await seedSessionRow(store, scope, {
             id: sessionId,
             ownerUserId: asUserId(owner.id),
             agentKind: 'claude-code',

@@ -20,6 +20,7 @@ import {
 } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { createJobKinds } from '../jobs/kinds'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
@@ -71,7 +72,7 @@ async function runningSession(
   owner: string,
   credentialId?: ReturnType<typeof asCredentialId>,
 ) {
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(id),
     ownerUserId: asUserId(owner),
     agentKind: 'claude-code',

@@ -46,6 +46,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { startServer } from '../server'
 import { loginTestClient } from '../test-support/client-auth'
+import { followed } from '../test-support/followed-fields'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { IN_PROCESS_DAEMON_LINK } from './daemon-link-kind'
 
@@ -363,7 +364,7 @@ describe('viewer catch-up through a real server', () => {
     // The session now runs on the other machine; its new terminal binds there.
     const session = handle.registry.modules.sessions.sessions.get(sid)
     if (!session) throw new Error('no session')
-    session.machineId = other
+    followed(session).machineId = other
     onOther.length = 0
     await handle.registry.gateway.routeDaemonFrame(other, {
       type: 'bind',

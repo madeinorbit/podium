@@ -299,7 +299,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
   it('1: …and a failed row write leaves no command', async () => {
     const o = await makeOracle({ runSessionRuns: false })
     const id = newSessionId()
-    vi.spyOn(o.store.sessions, 'upsertSession').mockRejectedValueOnce(
+    vi.spyOn(o.store.sessions, 'insertSession').mockRejectedValueOnce(
       new Error('the row write failed'),
     )
     await expect(

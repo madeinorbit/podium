@@ -6,6 +6,7 @@ import type {
   SessionUserOverlay,
   UserId,
 } from '@podium/model'
+import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { userCommandPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
@@ -266,16 +267,31 @@ export class SessionView {
    * The boot backfill reads only the ref-less rows this can say yes to (an
    * existing issue, or `ReposRepository.prefixedPlaces`, POD-6222): a new way
    * to get a ref here has to be added there too.
+   *
+   * ONE REF PER SESSION, ACROSS PROCESSES (POD-8153). For a session whose row
+   * exists (`sessionId` given), the write first claims the row in the same
+   * transaction (`SessionsRepository.claimRef`: a statement that matches only
+   * while `ref_issue_id` and `ref_draft` are both NULL, and holds the row until
+   * the commit). The letter or draft number is taken only after the claim
+   * matched; a claim that did not match (another process allocated it) takes
+   * nothing and assigns nothing. The draft's ref columns are then written with
+   * the same condition by the session write that persists the draft. A new
+   * session (no row yet) cannot race and takes its ref directly.
    */
   async prepareRefAllocation(
     session: SessionDurableFields,
-  ): Promise<(() => Promise<void>) | undefined> {
+    existing?: { readonly sessionId: SessionId },
+  ): Promise<((scope: WriteScope) => Promise<void>) | undefined> {
     if (session.refIssueId || session.refDraft != null) return
+    const claim = async (scope: WriteScope): Promise<boolean> =>
+      existing === undefined ||
+      (await this.ports.store.sessions.claimRef(scope, existing.sessionId))
     const birthIssueId = session.issueId ?? null
     if (birthIssueId) {
       const issue = await readIssue(this.ports.store.issues, birthIssueId)
       if (issue) {
-        return async () => {
+        return async (scope) => {
+          if (!(await claim(scope))) return
           session.refLetter = await this.ports.store.issues.allocateSessionLetter(birthIssueId)
           session.refIssueId = birthIssueId
         }
@@ -283,7 +299,8 @@ export class SessionView {
     }
     const repoId = await this.ports.store.repos.resolveRepoIdForPath(session.cwd, session.machineId)
     if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return
-    return async () => {
+    return async (scope) => {
+      if (!(await claim(scope))) return
       session.refDraft = await this.ports.store.repos.nextDraftSeq(repoId)
     }
   }

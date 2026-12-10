@@ -20,6 +20,7 @@ import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
 import { QUEUED_WAKE_SCENARIOS } from './queued-wake'
 import { seedMessage } from './seed-message'
+import { seedSessionRow } from './session-row-seed'
 import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
@@ -97,7 +98,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
   if (!composition) throw new Error('the effect-once fixture needs the writing composition')
   await composition.writes.system('boot.reconcile').commit({
     write: async (scope) =>
-      await store.sessions.upsertSession(scope, {
+      await seedSessionRow(store, scope, {
         id: EFFECT_ONCE_SESSION,
         ownerUserId: asUserId(owner.id),
         agentKind: 'claude-code',

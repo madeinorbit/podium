@@ -7,6 +7,7 @@ import { composedLedgerOf } from '../ledger-composition'
 import type { SessionStore } from '../store'
 import { issueRowFixture } from './issue-row'
 import { seedMessage } from './seed-message'
+import { seedSessionRow } from './session-row-seed'
 
 export const MAIL_MOVE_A = asIssueId('mail-move-a')
 export const MAIL_MOVE_B = asIssueId('mail-move-b')
@@ -44,7 +45,7 @@ export async function seedMailMove(
       }),
     )
   }
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: MAIL_MOVE_SESSION,
     ownerUserId: asUserId(owner.id),
     agentKind: 'claude-code',
@@ -119,7 +120,7 @@ async function writeMailMove(
   }
   const row = await store.sessions.getSession(MAIL_MOVE_SESSION)
   if (!row) throw new Error('mail move fixture session is missing')
-  await store.sessions.upsertSession(scope, {
+  await seedSessionRow(store, scope, {
     ...row,
     issueId: move.kind === 'cwd' ? null : MAIL_MOVE_B,
     cwd: '/mail-move/b',

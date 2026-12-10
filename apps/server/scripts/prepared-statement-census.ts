@@ -15,6 +15,7 @@
  */
 
 import { asSessionId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { users } from '../src/migrations/schema'
 import { probeStatements, type StatementProbeHolder } from '../src/store/executor'
 import { issueRowFixture } from '../src/test-support/issue-row'
@@ -97,12 +98,12 @@ await op('users.list', async () => await store.users.list())
 await op('users.earliestAdmin', async () => await store.users.earliestAdmin())
 
 await op(
-  'sessions.upsertSession',
-  async () => await store.sessions.upsertSession(session('census-s1')),
+  'sessions.insertSession',
+  async () => await store.sessions.insertSession(fixtureWriteScope(), session('census-s1')),
 )
 await op(
-  'sessions.upsertSession(again)',
-  async () => await store.sessions.upsertSession(session('census-s1')),
+  'sessions.updateColumns',
+  async () => await store.sessions.updateColumns(fixtureWriteScope(), S1, { title: 'census' }),
 )
 await op('sessions.getSession', async () => await store.sessions.getSession(S1))
 await op(

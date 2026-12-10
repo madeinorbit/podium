@@ -14,6 +14,7 @@ import {
   seedSessionFollowUps,
   sessionFollowUpRows,
 } from '../../test-support/session-follow-ups'
+import { seedSessionRow, seedSessionRows } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { concertmasterRecordDelivered } from '../concertmaster/reactions'
 import { effectPublication } from '../effects/published-input'
@@ -48,7 +49,8 @@ beforeEach(async () => {
   })
   stores = recordWritingStores({ workspace: async () => store }, options)
   await stores.store(store.workspaceId)
-  await store.sessions.upsertSession(
+  await seedSessionRow(
+    store,
     fixtureWriteScope(),
     followUpSessionRow(SESSION, MACHINE, firstAdminMemberId()),
   )
@@ -62,7 +64,7 @@ afterEach(async () => {
 async function endSession(status = 'exited' as const) {
   const row = await store.sessions.getSession(SESSION)
   if (row === undefined) throw new Error('test session missing')
-  await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status })
+  await seedSessionRow(store, fixtureWriteScope(), { ...row, status })
 }
 
 /** Shorten the hold while exercising crash recovery with the real payload schema. */
@@ -122,7 +124,7 @@ describe('session end follow-ups without a relay', () => {
   it('does not schedule end follow-ups for title or agent-state changes', async () => {
     const row = await store.sessions.getSession(SESSION)
     if (!row) throw new Error('test session missing')
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       title: 'Renamed',
       agentState: { phase: 'working', since: FOLLOW_UP_AT, nativeSubagentCount: 0 },
@@ -134,7 +136,7 @@ describe('session end follow-ups without a relay', () => {
     await endSession()
     const row = await store.sessions.getSession(SESSION)
     if (!row) throw new Error('test session missing')
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status: 'live' })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'live' })
     await expectReactionsSettle(store)
     const rows = await sessionFollowUpRows(store, SESSION)
     expect(rows.locks).toHaveLength(1)
@@ -169,11 +171,12 @@ describe('session end follow-ups without a relay', () => {
   it('advances past parked/dead waiters and saves the grant notice with its finish', async () => {
     const waiter = asSessionId('session-waiter')
     const parked = asSessionId('session-parked')
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       followUpSessionRow(waiter, MACHINE, firstAdminMemberId()),
     )
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...followUpSessionRow(parked, MACHINE, firstAdminMemberId()),
       status: 'hibernated',
     })
@@ -422,13 +425,13 @@ describe('session end follow-ups without a relay', () => {
             followUpSessionRow(`batch-${size}-${i}`, MACHINE, firstAdminMemberId()),
           )
           composeLedger(store, { ...options, reactions: quiet })
-          await store.sessions.upsertSessions(fixtureWriteScope(), rows)
+          await seedSessionRows(store, fixtureWriteScope(), rows)
           const ended = rows.map((row) => ({ ...row, status: 'exited' as const }))
           const baseline = await countStatements(
             store,
-            async () => await store.sessions.upsertSessions(fixtureWriteScope(), ended),
+            async () => await seedSessionRows(store, fixtureWriteScope(), ended),
           )
-          await store.sessions.upsertSessions(fixtureWriteScope(), rows)
+          await seedSessionRows(store, fixtureWriteScope(), rows)
           composeLedger(store, { ...options, reactions: serverReactions })
           return { ended, baseline }
         },
@@ -438,7 +441,7 @@ describe('session end follow-ups without a relay', () => {
           expect(actual.statements).toBe(baseline.statements + 1)
           return { ...actual, statements: actual.statements - baseline.statements }
         },
-        run: async ({ ended }) => await store.sessions.upsertSessions(fixtureWriteScope(), ended),
+        run: async ({ ended }) => await seedSessionRows(store, fixtureWriteScope(), ended),
       },
       1,
     )

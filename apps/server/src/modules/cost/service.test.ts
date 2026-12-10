@@ -21,6 +21,7 @@ import type { SessionStore } from '../../store'
 import type { IssueRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
 import '../machines/small-queries'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
 import { CostService } from './service'
@@ -148,7 +149,7 @@ async function session(over: Partial<SessionRow> = {}): Promise<SessionRow> {
     machineId,
     ...over,
   }
-  await store.sessions.upsertSession(fixtureWriteScope(), row)
+  await seedSessionRow(store, fixtureWriteScope(), row)
   return row
 }
 

@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, type StatementPin } from '../../test-support/statement-count'
 import { SessionRecords, type SessionSubject } from './records'
 import type { Session } from './session'
@@ -38,7 +39,7 @@ async function fixture(size: number): Promise<Fixture> {
     for (let i = 0; i < size; i++) {
       const id = asSessionId(i === 0 ? PARENT : `rec-${String(i).padStart(4, '0')}`)
       ids.push(id)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',

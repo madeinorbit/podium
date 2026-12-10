@@ -60,6 +60,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import type { AppRouter } from '../../apps/server/src/router'
 import { startServer } from '../../apps/server/src/server'
+import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
 // The kernel queue alone: the engine's index also loads the decorated client
 // models, which this node lane does not transform.
@@ -283,7 +284,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     const sessionId = asSessionId('00000000-0000-4000-8000-0000000066a3')
     const store = server.registry.sessionStore
     const at = new Date().toISOString()
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: ME,
       agentKind: 'shell',

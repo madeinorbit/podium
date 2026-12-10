@@ -27,6 +27,7 @@ import { firstAdminMemberId } from '@podium/model'
 import { asMachineId, asSessionId } from '@podium/model'
 import { asCapabilityRef, asDeviceId } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import type { SessionRow } from '../../store/types'
 import { repositoryWriter } from '../../test-support/session-repository-writer'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
 import { SessionRepository } from './repository'
@@ -49,6 +50,27 @@ const makeSession = (): Session =>
     toDaemon: vi.fn(),
   })
 
+/**
+ * A stand-in sessions table (POD-8153): a session is inserted whole once, then written by
+ * column; `seen` gets the row after each write.
+ */
+function stubRows(seen: (row: SessionRow) => void) {
+  const rows = new Map<string, SessionRow>()
+  return {
+    insertSession: (_scope: unknown, row: SessionRow) => {
+      rows.set(row.id, row)
+      seen(row)
+    },
+    updateColumns: (_scope: unknown, id: string, columns: Partial<SessionRow>) => {
+      const row = { ...rows.get(id)!, ...columns }
+      rows.set(id, row)
+      seen(row)
+      return { kind: 'updated', row }
+    },
+    getSession: async (id: string) => rows.get(id),
+  }
+}
+
 function fixture() {
   const session = makeSession()
   const sessions = new Map([[session.sessionId, session]])
@@ -59,10 +81,7 @@ function fixture() {
     sessions,
     store: {
       sessions: {
-        upsertSession: (
-          _scope: unknown,
-          row: { id: string; title: string | null; name: string | null },
-        ) => upserted.push({ id: row.id, title: row.title, name: row.name }),
+        ...stubRows((row) => upserted.push({ id: row.id, title: row.title, name: row.name })),
       },
     },
     writers: ((ledger) => ({ live: ledger, boot: ledger }))({
@@ -311,8 +330,12 @@ describe('driver columns participate in draft commits', () => {
       sessions,
       store: {
         sessions: {
-          upsertSession: (_scope: unknown, next: typeof row) => {
+          insertSession: (_scope: unknown, next: typeof row) => {
             row = next
+          },
+          updateColumns: (_scope: unknown, _id: unknown, columns: Partial<typeof row>) => {
+            row = { ...row, ...columns }
+            return { kind: 'updated', row }
           },
         },
       },
@@ -410,10 +433,7 @@ describe('two successful overlapping writes of different fields [POD-3720]', () 
       sessions,
       store: {
         sessions: {
-          upsertSession: (
-            _scope: unknown,
-            row: { id: string; title: string | null; name: string | null },
-          ) => upserted.push({ id: row.id, title: row.title, name: row.name }),
+          ...stubRows((row) => upserted.push({ id: row.id, title: row.title, name: row.name })),
         },
       },
       writers: ((ledger) => ({ live: ledger, boot: ledger }))({

@@ -18,6 +18,7 @@ import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-effect'
 import type { ForWorktreeResult } from '../modules/shells/service'
 import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
+import { seedSessionRow } from './session-row-seed'
 
 export const DOCK_WORKTREE = '/repo/.worktrees/dock-claim'
 export const DOCK_MACHINE = asMachineId('dock-claim-offline')
@@ -76,7 +77,7 @@ export async function seedDockShell(registry: SessionRegistry, state: DockSeed):
         )
         if (!ended) throw new Error('the failed launch fixture did not settle')
       } else {
-        await store.sessions.upsertSession(scope, {
+        await seedSessionRow(store, scope, {
           id: DEAD_DOCK_SESSION,
           ownerUserId: owner,
           agentKind: 'shell',

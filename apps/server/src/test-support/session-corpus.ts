@@ -3,6 +3,7 @@ import { asIssueId, asSessionId, asUserId, firstAdminMemberId } from '@podium/mo
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
+import { seedSessionRow } from './session-row-seed'
 
 /**
  * THE BENCHMARK CORPUS'S SESSIONS, SEEDED INTO A STORE (POD-6160). Shared by the
@@ -148,7 +149,7 @@ export async function seedCorpusSessions(store: SessionStore) {
   await store.transact(async () => {
     for (const [index, s] of corpus.sessions.entries()) {
       if (s.resumeValue) resumes.set(s.id, s.resumeValue)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId(s.id),
         ownerUserId: index % 6 === 0 ? asUserId('user:other') : admin,
         agentKind: s.agentKind,

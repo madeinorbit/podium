@@ -12,6 +12,7 @@ import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { runJobNow, runJobTwice } from '../../test-support/jobs'
 import { addMachine } from '../../test-support/live-grant-fixture'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { JobRunner, type JobRunResult } from '../jobs/runner'
@@ -37,7 +38,7 @@ async function seed(machine: string, session: string, status: Status, rows: numb
     await addMachine(store, machineId, firstAdminMemberId())
   await seedAgentSessions(store, [session], firstAdminMemberId(), { machineId: machine })
   const row = (await store.sessions.getSession(asSessionId(session)))!
-  await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status })
+  await seedSessionRow(store, fixtureWriteScope(), { ...row, status })
   for (let i = 0; i < rows; i++) {
     rowSeq += 1
     await store.sync.enqueueMessage({

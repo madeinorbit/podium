@@ -37,6 +37,7 @@ import {
   secondWriterKeyPrefix,
   writeLayoutKeys,
 } from '../test-support/second-writer/host'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { session } from '../test-support/workspace-seeds/sessions'
 import type { SessionRow } from './types'
 
@@ -586,15 +587,15 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     })
     // The server writes the row: its hint now holds status 'live'.
     await onServer.ledger.commit(onServer.scope, {
-      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+      write: async (scope) => await seedSessionRow(server, scope, row('live')),
     })
     // The other writer changes it.
     await onWriter.ledger.commit(onWriter.scope, {
-      write: async (scope) => await writer.sessions.upsertSession(scope, row('exited')),
+      write: async (scope) => await seedSessionRow(writer, scope, row('exited')),
     })
     // The server writes 'live' again. A stale hint would leave the status column out.
     await onServer.ledger.commit(onServer.scope, {
-      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+      write: async (scope) => await seedSessionRow(server, scope, row('live')),
     })
     expect((await server.sessions.getSession(asSessionId('s-hint')))?.status).toBe('live')
   })
@@ -663,7 +664,7 @@ describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
           await ledger.commit(scope, {
             write: async (writeScope) => {
               for (let n = from; n < from + 500; n++) {
-                await server.sessions.upsertSession(writeScope, {
+                await seedSessionRow(server, writeScope, {
                   ...session('a', 1),
                   id: asSessionId(`seed-${n}`),
                   durableLabel: `seed-${n}`,

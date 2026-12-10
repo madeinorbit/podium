@@ -29,6 +29,7 @@ import { SessionRegistry } from './relay'
 import { deriveRepoId } from './repo-id'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -315,7 +316,7 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
     await expect(
       // @ts-expect-error machineId is REQUIRED (POD-318) — this is the compile-time
       // half of the same guarantee the runtime throw below is the other half of.
-      store.sessions.upsertSession(fixtureWriteScope(), row),
+      seedSessionRow(store, fixtureWriteScope(), row),
     ).rejects.toThrow()
     await store.close()
   })

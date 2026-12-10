@@ -14,6 +14,7 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportHandshake, reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import type { ChosenCredential, SessionAuthReport } from './effective-auth'
 
 const KEY = {
@@ -72,7 +73,7 @@ async function fixture(chosen: ChosenCredential | null = null) {
   if (chosen) {
     const row = (await store.sessions.getSession(sessionId))!
     await seedRows(store, () =>
-      store.sessions.upsertSession(fixtureWriteScope(), {
+      seedSessionRow(store, fixtureWriteScope(), {
         ...row,
         credentialId: chosen.credentialId,
       }),
@@ -215,7 +216,7 @@ describe('sessionAuth report judgement (3, 5)', () => {
       epoch: head.epoch,
       items: [{ seq: head.savedThrough + 1, kind: 'sessionAuth', body }],
     }
-    const writes = vi.spyOn(f.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(f.store.sessions, 'updateColumns')
     await f.reg.gateway.routeDaemonFrame(f.machineId, batch)
     await f.reg.machineReports.settled()
     expect(writes).toHaveBeenCalledTimes(1)
@@ -245,7 +246,7 @@ describe('sessionAuth report judgement (3, 5)', () => {
       ownerUserId: asUserId((await f.store.users.earliestAdmin())!.id),
       assignment: { server: false, agentExecution: true },
     })
-    const writes = vi.spyOn(f.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(f.store.sessions, 'updateColumns')
     expect(
       await reportToServer(f.reg, other, 'sessionAuth', {
         sessionId: f.sessionId,

@@ -13,6 +13,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
 import { openTestStore } from './test-support/open-test-store'
 import { relayFeed } from './test-support/relay-feed'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -126,7 +127,7 @@ async function seedSession(
   issueId: string | null = `iss_${i % ISSUE_COUNT}`,
 ): Promise<string> {
   const id = `sess_${i}`
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(id),
     ownerUserId: firstAdminMemberId(),
     agentKind: 'shell',

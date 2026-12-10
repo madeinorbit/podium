@@ -8,6 +8,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 // Draft cleanup is tied to an explicit rehome, never inferred from process or
 // session liveness. Exited drafts remain the route to resume/remove in sidebar.
@@ -287,7 +288,7 @@ describe('boot-time draft retention', () => {
     // Force-persist the row as exited behind the reaper's back (leaked state).
     const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
     if (!row) throw new Error('session row missing')
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status: 'exited' })
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'exited' })
     // A restart gives up the old writer before opening the replacement store.
     await reg1.dispose()
     await store.close()

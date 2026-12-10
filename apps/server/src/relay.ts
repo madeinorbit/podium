@@ -210,6 +210,7 @@ import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
 import './modules/machines/login-queries'
 import './modules/hibernation/settings'
+import { SessionFollower } from './live/session-follower'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
@@ -283,7 +284,6 @@ import { PersonMemoryService } from './modules/person-memory/service'
 import { memorySettingsOf } from './modules/person-memory/settings'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaReports } from './modules/quota-history/reports'
-
 import { registerRecordCommands } from './modules/records/register'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
@@ -940,6 +940,8 @@ export class SessionRegistry {
   readonly machineCommands: MachineCommandService
   /** The branches the daemons watch, and the refreshes a moved one starts (POD-7677). */
   private readonly gitRefWatchRefresh: GitRefWatchRefresh
+  /** Installs what other processes write into the resident sessions (POD-8153). */
+  readonly sessionFollower: SessionFollower
   readonly gitRefWatch: GitRefWatch
   /** The parking facts of each running session, the daemons' `hibernation-session` (POD-7681). */
   readonly parkingFacts: ParkingFacts
@@ -1000,13 +1002,21 @@ export class SessionRegistry {
   private async hydrate(rehearseBoot = false): Promise<void> {
     await this.gitRefWatchRefresh.start()
     await this.accessStopHolds?.start()
+    // THE SESSION FOLLOWER REGISTERS BEFORE THE RESIDENT SESSIONS ARE READ (POD-8153): the feed
+    // settles on the log head first, so a commit between that head and the row reads below is
+    // told to the follower and read again (`live/session-follower.ts`, THE ORDER AT LOAD).
+    if (!this.recoveryOnly || rehearseBoot) this.sessionFollower.start()
     await localRefreshOf(this.store).settled()
     await this.refreshTrustedNetworks()
     let stageStarted = performance.now()
     // Session rows must be restored before issue and message recovery
     // can inspect their targets. Recovery-only serves operations, history, action
     // and health, so it neither needs nor may run session restoration's writers.
-    if (!this.recoveryOnly || rehearseBoot) await this.modules.sessions.loadFromStore()
+    if (!this.recoveryOnly || rehearseBoot) {
+      await this.modules.sessions.loadFromStore()
+      this.sessionFollower.bind(this.modules.sessions.repository)
+      this.modules.sessions.residency.followWith(this.sessionFollower)
+    }
     bootStage('sessions recovery', stageStarted)
     stageStarted = performance.now()
     // Bootstrap streams model tables. Migrations invalidate the kinds they
@@ -2912,6 +2922,12 @@ export class SessionRegistry {
           .changed('machine', machineId, GIT_WATCHED_REFS_SETTING_KEY),
     })
     this.gitRefWatch = gitRefWatch
+    this.sessionFollower = new SessionFollower({
+      feed: localRefreshOf(this.store),
+      resident: (sessionId) => sessionsSvc.sessions.has(sessionId),
+      residentIds: () => sessionsSvc.sessions.keys(),
+      reactions: { drop: (session) => sessionsSvc.repository.evictResident(session) },
+    })
     this.gitRefWatchRefresh = new GitRefWatchRefresh({
       readDefaultBase: async () =>
         (await this.store.settings.getSettings()).gitWorkflow.defaultParentBranch,
@@ -6204,6 +6220,7 @@ export class SessionRegistry {
     this.accessStopHolds?.stop()
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
+    this.sessionFollower.close()
     await localRefreshOf(this.store).settled()
     this.modules.machines.dispose()
     this.shipping.dispose()

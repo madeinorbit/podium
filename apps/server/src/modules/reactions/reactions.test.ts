@@ -35,6 +35,7 @@ import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
+import { seedSessionRow, seedSessionRows } from '../../test-support/session-row-seed'
 import {
   countStatements,
   describeGrowth,
@@ -115,7 +116,7 @@ const sessionRow = (id: string, title = 'A session') => ({
 })
 
 const writeSession = (id: string, title?: string) =>
-  store.sessions.upsertSession(fixtureWriteScope(), sessionRow(id, title))
+  seedSessionRow(store, fixtureWriteScope(), sessionRow(id, title))
 
 const scheduled = () => scheduledReactions(store, { kinds })
 
@@ -130,7 +131,7 @@ describe('the write path', () => {
       when: (change) => (change.value as { status?: string } | undefined)?.status === 'exited',
       run: done,
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...sessionRow('eligible'),
       status: 'live',
     })
@@ -171,7 +172,7 @@ describe('the write path', () => {
         .map((row) => row.kind)
         .filter((kind) => kind.startsWith('reaction.housekeeping.'))
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...sessionRow(sessionId),
         status: 'live',
       })
@@ -184,7 +185,7 @@ describe('the write path', () => {
     expect(await housekeeping()).toEqual([])
     const stoppedAt = new Date().toISOString()
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         ...sessionRow(sessionId),
         stoppedAt,
       })
@@ -349,7 +350,8 @@ describe('the write path', () => {
       run: done,
     })
     for (let i = 0; i < 50; i++) await writeSession('s-burst', `title ${i}`)
-    await store.sessions.upsertSessions(
+    await seedSessionRows(
+      store,
       fixtureWriteScope(),
       Array.from({ length: 20 }, (_, i) => sessionRow(`s-many-${i}`)),
     )
@@ -387,7 +389,8 @@ describe('the write path', () => {
       key: (change) => `group-${Number(change.recordId.split('-').at(-1)) % 3}`,
       run: done,
     })
-    await store.sessions.upsertSessions(
+    await seedSessionRows(
+      store,
       fixtureWriteScope(),
       Array.from({ length: 200 }, (_, i) => sessionRow(`s-ws-${i}`)),
     )
@@ -444,7 +447,7 @@ describe('the write path', () => {
     // the insert's reaction; the offers' reaction takes the second.
     await writeSession('s-1', 'renamed')
     expect(await scheduled()).toEqual([])
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...sessionRow('s-1', 'renamed'),
       status: 'live',
     })
@@ -524,7 +527,7 @@ describe('column filters (POD-7844)', () => {
   }
 
   const upsert = async (id: string, over: Partial<SessionRow> = {}) =>
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(id), ...over })
+    await seedSessionRow(store, fixtureWriteScope(), { ...sessionRow(id), ...over })
 
   beforeEach(() => {
     named = CAPTURE_COLUMNS.snapshot()
@@ -730,12 +733,14 @@ describe('column filters (POD-7844)', () => {
       (column: 'title' | 'name') => async (ids: readonly string[], round: 'warm' | 'counted') => {
         const value = round === 'warm' ? 'before' : 'after'
         if (round === 'warm') {
-          await store.sessions.upsertSessions(
+          await seedSessionRows(
+            store,
             fixtureWriteScope(),
             ids.map((id) => sessionRow(id)),
           )
         }
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => ({ ...sessionRow(id), [column]: value })),
         )
@@ -1388,7 +1393,8 @@ describe('the cost', () => {
         batch += 1
         const ids = Array.from({ length: size }, (_, i) => `s-pin-${batch}-${i}`)
         // Warm the statement shapes of this size, outside the count.
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => sessionRow(`${id}-warm`)),
         )
@@ -1396,7 +1402,8 @@ describe('the cost', () => {
       },
       target: () => store,
       run: async ({ ids }) =>
-        await store.sessions.upsertSessions(
+        await seedSessionRows(
+          store,
           fixtureWriteScope(),
           ids.map((id) => sessionRow(id)),
         ),
@@ -1451,7 +1458,8 @@ describe('the cost', () => {
   it('adds exactly one statement to a commit that touches a watched kind, none otherwise', async () => {
     const write = async (prefix: string) =>
       await countStatements(store, () =>
-        store.sessions.upsertSessions(
+        seedSessionRows(
+          store,
           fixtureWriteScope(),
           Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`)),
         ),

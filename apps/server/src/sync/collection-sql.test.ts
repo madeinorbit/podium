@@ -34,6 +34,7 @@ import type { SessionRow } from '../store/types'
 import { ruleDialectOfStore, runCollectionStatement } from '../test-support/collection-statement'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import { type CollectionKind, collectionFields, collectionQuery } from './collection-sql'
 import { policyFor } from './policy'
@@ -228,7 +229,8 @@ async function plant(store: SessionStore): Promise<void> {
   }
   for (const planted of PLANTED) {
     const id = asSessionId(planted.id)
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       fixtureWriteScope(),
       sessionRow(planted, owner, asMachineId(store.hostMachine!.id)),
     )

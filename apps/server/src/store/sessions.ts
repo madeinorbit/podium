@@ -94,7 +94,6 @@ import type {
   SnoozeMap,
 } from './types'
 import { NO_LIFECYCLE, type SessionStopping } from './types'
-import { WrittenColumns } from './written-columns'
 
 const PIN_KINDS = new Set<PinKind>(['panel', 'worktree', 'repo', 'issue'])
 
@@ -680,272 +679,167 @@ const deletedSessionsForIssue = prepared((db, t) => sessionsWhere(db, t, deleted
 type SessionPlaceholders = Partial<Record<keyof typeof sessionsTable.$inferInsert, Placeholder>>
 
 type SessionInsert = typeof sessionsTable.$inferInsert
-type SessionColumnKey = keyof SessionInsert
+/** A column of the `sessions` table, by its schema key (`nameSource` is `name_source`). */
+export type SessionColumnKey = Exclude<keyof SessionInsert, 'workspaceId'>
+
+/** The values {@link SessionsRepository.updateColumns} may set: any subset of a row's columns. */
+export type SessionColumnPatch = Partial<SessionColumnValues>
 
 /**
- * THE INDEXED COLUMNS AN UPSERT SETS ONLY WHEN THEY CHANGED [POD-6234].
- *
- * SQLite rewrites every index whose columns (or partial WHERE) an UPDATE's SET
- * names, whether or not the value moved, and it rewrites the row record whole
- * either way. So naming every column rewrote all of the sessions indexes on
- * each write: about 150 us per upsert on the rename path, and most of the pages
- * a nested savepoint journals. A column no index reads costs nothing to
- * restate and stays in every set; these are set only when their group changed.
- * Grouped so a family keyed by the changed groups has at most 2^5 statements
- * per key shape: the hot `status` alone, the rest by how they move together.
+ * ONE TERM OF A CONDITIONED SESSION WRITE (POD-8153). A value: the column holds it (`= ?`, or
+ * `IS NULL` for `null`). `{ not: value }`: the column does not hold it, NULL-safe (`IS NOT` on
+ * SQLite, `IS DISTINCT FROM` on Postgres), so `{ nameSource: { not: 'user' } }` also takes a
+ * row whose `name_source` is NULL.
  */
-const INDEXED_GROUPS: readonly (readonly SessionColumnKey[])[] = [
-  ['status'],
-  ['resumeValue'],
-  ['issueId'],
-  ['cwd', 'machineId'],
-  [
-    'spawnedBy',
-    'refIssueId',
-    'refDraft',
-    'deletedAt',
-    'deletedByIssueId',
-    'revision',
-    'observedRevision',
-  ],
-]
-const INDEXED_COLUMNS = INDEXED_GROUPS.flat()
-const GROUP_BIT = new Map(
-  INDEXED_GROUPS.flatMap((group, index) => group.map((key) => [key, 1 << index] as const)),
-)
-const STATUS_GROUP = 1
-/** Every group set: the full write, for a row this store cannot vouch for. */
-const ALL_GROUPS = (1 << INDEXED_GROUPS.length) - 1
+export type SessionColumnTerm<V> = V | null | { readonly not: V | null }
 
-/** The indexed column values a write sends, in {@link INDEXED_COLUMNS} order. */
-type IndexedColumns = readonly unknown[]
-
-/** From the values a write sends or the row a read returns: the same keys, and
- *  every indexed column is text or integer, so a stored value reads back as the
- *  value that was sent. */
-function indexedColumnsOf(values: object): IndexedColumns {
-  const record = values as Record<string, unknown>
-  return INDEXED_COLUMNS.map((key) => record[key])
-}
-
-/** The groups whose values differ from what the row holds. */
-function changedGroups(
-  stored: IndexedColumns | undefined,
-  values: Record<string, unknown>,
-): number {
-  if (stored === undefined) return ALL_GROUPS
-  let groups = 0
-  INDEXED_COLUMNS.forEach((key, index) => {
-    if (stored[index] !== values[key]) groups |= GROUP_BIT.get(key)!
-  })
-  return groups
+/** The condition of {@link SessionsRepository.updateColumns}: every term holds (AND). */
+export type SessionColumnCondition = {
+  readonly [K in keyof SessionColumnValues]?: SessionColumnTerm<NonNullable<SessionColumnValues[K]>>
 }
 
 /**
- * The ON CONFLICT set both session upserts share, so the one-row and the
- * many-row forms cannot drift apart. `value(key)` names the incoming value of a
- * column: its placeholder in the one-row form, `excluded."column"` in the
- * many-row form. `id`, `ownerUserId`, `agentKind`, `createdAt` and `headless`
- * are written on insert only. An indexed column outside `groups` is left out
- * (see {@link INDEXED_GROUPS}).
+ * What {@link SessionsRepository.updateColumns} answers, as a value: the saved row, `absent`
+ * (no such row, or a tombstone: a write never reaches a deleted session) or `condition-failed`
+ * (the row is there and its columns did not hold the condition; nothing was written).
  */
-function sessionUpsertSet(
+export type SessionColumnsWrite =
+  | { readonly kind: 'updated'; readonly row: SessionRow }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'condition-failed' }
+
+const isNotTerm = (term: unknown): term is { readonly not: unknown } =>
+  typeof term === 'object' && term !== null && 'not' in term
+
+/** How a condition term renders, for the shape key: `=`, `null`, `!` or `!null`. */
+function termShape(term: unknown): string {
+  if (isNotTerm(term)) return term.not === null ? '!null' : '!'
+  return term === null ? 'null' : '='
+}
+
+/** The placeholder name of a condition term on `key`. */
+const conditionParam = (key: string): string => `c_${key}`
+
+/**
+ * THE SET OF A COLUMN WRITE (POD-8153). A plain value, except one rule kept in the statement:
+ * BINDING IS ONE-WAY (POD-2392). Once a launch is known to have had a native conversation, no
+ * later write may say it never did; the fresh-relaunch path depends on it, so a stale object
+ * must not be able to un-prove a conversation.
+ */
+function columnSet(
   t: StoreTables,
-  value: (key: SessionColumnKey) => Placeholder | SQL | undefined,
-  groups: number,
-) {
-  const set: Partial<Record<SessionColumnKey, Placeholder | SQL | undefined>> =
-    fullSessionUpsertSet(t, value)
-  for (const key of INDEXED_COLUMNS) if ((groups & GROUP_BIT.get(key)!) === 0) delete set[key]
+  keys: readonly SessionColumnKey[],
+): Partial<Record<SessionColumnKey, Placeholder | SQL>> {
+  const set: Partial<Record<SessionColumnKey, Placeholder | SQL>> = {}
+  for (const key of keys) {
+    if (key === 'conversationBinding') {
+      set.conversationBinding = sql`CASE WHEN ${t.sessions.conversationBinding} = 'bound' THEN 'bound' ELSE ${param(t.sessions.conversationBinding, key)} END`
+    } else {
+      set[key] = sql.placeholder(key)
+    }
+  }
   return set
 }
 
-function fullSessionUpsertSet(
-  t: StoreTables,
-  value: (key: SessionColumnKey) => Placeholder | SQL | undefined,
-) {
-  return {
-    cwd: value('cwd'),
-    model: value('model'),
-    effort: value('effort'),
-    requestedModel: value('requestedModel'),
-    requestedEffort: value('requestedEffort'),
-    accountId: value('accountId'),
-    credentialId: value('credentialId'),
-    effectiveAuth: value('effectiveAuth'),
-    credentialMismatch: value('credentialMismatch'),
-    loginHarness: sql`COALESCE(${t.sessions.loginHarness}, excluded."login_harness")`,
-    title: value('title'),
-    name: value('name'),
-    nameSource: value('nameSource'),
-    originKind: value('originKind'),
-    conversationId: value('conversationId'),
-    resumeKind: value('resumeKind'),
-    resumeValue: value('resumeValue'),
-    selectedDriverId: value('selectedDriverId'),
-    requestedDriverId: value('requestedDriverId'),
-    boundDriverId: value('boundDriverId'),
-    boundDriverCapabilities: value('boundDriverCapabilities'),
-    agentStateJson: value('agentStateJson'),
-    agentStateLive: value('agentStateLive'),
-    agentColor: value('agentColor'),
-    observedModel: value('observedModel'),
-    observedEffort: value('observedEffort'),
-    observedMode: value('observedMode'),
-    launchPostureJson: value('launchPostureJson'),
-    handoffTargetMachineId: value('handoffTargetMachineId'),
-    // BINDING IS ONE-WAY (POD-2392): once a launch is known to have had a
-    // native conversation, no later write may say it never did. The rule
-    // lives here rather than in the caller because it is the premise the
-    // fresh-relaunch path depends on — a caller that reconstructs a stale
-    // Session and persists it must not be able to un-prove a conversation.
-    conversationBinding: sql`CASE
-         WHEN ${t.sessions.conversationBinding} = 'bound' THEN 'bound'
-         ELSE excluded."conversation_binding"
-       END`,
-    status: value('status'),
-    exitCode: value('exitCode'),
-    spawnFailure: value('spawnFailure'),
-    durableLabel: value('durableLabel'),
-    lastActiveAt: value('lastActiveAt'),
-    terminalCols: value('terminalCols'),
-    terminalRows: value('terminalRows'),
-    workingMsTotal: value('workingMsTotal'),
-    archived: value('archived'),
-    concertmaster: value('concertmaster'),
-    titleLocked: value('titleLocked'),
-    workState: value('workState'),
-    machineId: value('machineId'),
-    lastOutputAt: value('lastOutputAt'),
-    lastInputAt: value('lastInputAt'),
-    lastHumanInputAt: value('lastHumanInputAt'),
-    active: value('active'),
-    busy: value('busy'),
-    lastResumedAt: value('lastResumedAt'),
-    spawnedBy: value('spawnedBy'),
-    issueId: value('issueId'),
-    stoppedAt: value('stoppedAt'),
-    stopReason: value('stopReason'),
-    oomKilledAt: value('oomKilledAt'),
-    desired: value('desired'),
-    desiredForce: value('desiredForce'),
-    revision: value('revision'),
-    observedRevision: value('observedRevision'),
-    lifecycleFailure: value('lifecycleFailure'),
-    desiredByUser: value('desiredByUser'),
-    desiredByAgent: value('desiredByAgent'),
-    deletedAt: value('deletedAt'),
-    deletionSource: value('deletionSource'),
-    deletedByIssueId: value('deletedByIssueId'),
-    workflowRunId: value('workflowRunId'),
-    workflowStepId: value('workflowStepId'),
-    agentProfileId: value('agentProfileId'),
-    // Birth name is PERMANENT (#474): once allocated it never changes, even
-    // when the session re-attaches to a different issue. COALESCE keeps the
-    // first non-null allocation.
-    refIssueId: sql`COALESCE(${t.sessions.refIssueId}, excluded."ref_issue_id")`,
-    refLetter: sql`COALESCE(${t.sessions.refLetter}, excluded."ref_letter")`,
-    refDraft: sql`COALESCE(${t.sessions.refDraft}, excluded."ref_draft")`,
-    // ATTRIBUTION IS IMMUTABLE AFTER CREATE (POD-365's
-    // SESSION_IMMUTABLE_AFTER_CREATE lists `createdBy`). COALESCE keeps the
-    // pair stamped at birth: an upsert from a later code path — a status
-    // change, a rename, a reattach — must not be able to re-attribute the
-    // session to whoever happened to trigger it. It can only FILL a pair
-    // that was never recorded, never overwrite one that was.
-    delegation: sql`COALESCE(${t.sessions.delegation}, excluded."delegation")`,
-    createdByActorKind: sql`COALESCE(${t.sessions.createdByActorKind}, excluded."created_by_actor_kind")`,
-    createdByActorId: sql`COALESCE(${t.sessions.createdByActorId}, excluded."created_by_actor_id")`,
-    createdByOnBehalfOf: sql`COALESCE(${t.sessions.createdByOnBehalfOf}, excluded."created_by_on_behalf_of")`,
-  }
-}
-
-/** The one-row upsert, keyed `${groups}|${shape}`: the changed groups, then the keys its values carry. */
-const upsertSessionOfShape = preparedFamily((db, t, key: string) => {
+/**
+ * THE ONE COLUMN WRITE OF A SESSION ROW (POD-8153), keyed `${set}|${condition}`: the sorted
+ * keys it sets, then each condition term as `key:shape`. A single-table UPDATE of exactly
+ * those columns, always on a row that is not a tombstone, returning the row it saved.
+ */
+const updateSessionColumns = preparedFamily((db, t, key: string) => {
   const bar = key.indexOf('|')
-  const groups = Number(key.slice(0, bar))
-  const p = placeholdersFor(key.slice(bar + 1)) as SessionPlaceholders
+  const setKeys = key.slice(0, bar).split(',') as SessionColumnKey[]
+  const terms = key.slice(bar + 1)
+  const pg = dialectOf(db) === 'pg'
+  const conditions: SQL[] = []
+  for (const term of terms === '' ? [] : terms.split(',')) {
+    const [name, shape] = term.split(':') as [SessionColumnKey, string]
+    const column = t.sessions[name]
+    if (shape === 'null') conditions.push(isNull(column))
+    else if (shape === '!null') conditions.push(isNotNull(column))
+    else if (shape === '=') conditions.push(eq(column, param(column, conditionParam(name))))
+    else {
+      const value = param(column, conditionParam(name))
+      conditions.push(
+        pg ? sql`${column} IS DISTINCT FROM ${value}` : sql`${column} IS NOT ${value}`,
+      )
+    }
+  }
   return captureWrite(
     db
-      .insert(t.sessions)
-      .values({ ...p, workspaceId: WORKSPACE } as unknown as SessionInsert)
-      .onConflictDoUpdate({
-        target: [t.sessions.workspaceId, t.sessions.id],
-        set: sessionUpsertSet(t, (name) => p[name], groups),
-      }),
-  ).prepare()
-})
-
-/**
- * At most this many rows go in one many-row upsert. A sessions row binds 57
- * values, so 256 rows bind 14592, under SQLite's 32766 bound parameters, and
- * one activity flush of up to 256 busy sessions is one statement.
- */
-const UPSERT_ROWS_PER_STATEMENT = 256
-
-/** Placeholder name of `key` in row `index` of a many-row upsert. */
-const rowParam = (index: number, key: string): string => `r${index}_${key}`
-
-/**
- * The upsert of `size` rows that all carry the keys in `shape` [POD-6175],
- * keyed `${size}|${groups}|${shape}`. `size` comes from {@link inListSize}, so
- * there are at most log2(256) + 2 sizes per shape; a shorter batch repeats its
- * last row, and an upsert of the same row twice leaves it as once (the set is
- * the incoming values, and every COALESCE and CASE in it keeps a value it
- * already wrote). `groups` is {@link manyRowGroups} of the rows' changed groups,
- * so three per size. On Postgres, which refuses a row twice in one upsert, `size`
- * is the batch's own length instead (`padsUpsertRows`).
- */
-const upsertSessionsOfShape = preparedFamily((db, t, key: string) => {
-  const [sizeKey, groupsKey] = key.split('|', 2) as [string, string]
-  const size = Number(sizeKey)
-  const groups = Number(groupsKey)
-  const shape = key.slice(sizeKey.length + groupsKey.length + 2)
-  const keys = shape === '' ? [] : shape.split(',')
-  const present = new Set<string>(keys)
-  const columns = getTableColumns(t.sessions)
-  const rows = Array.from({ length: size }, (_, index) => ({
-    ...Object.fromEntries(keys.map((name) => [name, sql.placeholder(rowParam(index, name))])),
-    workspaceId: WORKSPACE,
-  }))
-  return captureWrite(
-    db
-      .insert(t.sessions)
-      .values(rows as unknown as SessionInsert[])
-      .onConflictDoUpdate({
-        target: [t.sessions.workspaceId, t.sessions.id],
-        set: sessionUpsertSet(
-          t,
-          (name) =>
-            present.has(name) ? sql`excluded.${sql.identifier(columns[name].name)}` : undefined,
-          groups,
+      .update(t.sessions)
+      .set(columnSet(t, setKeys) as unknown as Partial<SessionInsert>)
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+          ...conditions,
         ),
-      }),
+      )
+      .returning(),
   ).prepare()
 })
 
 /**
- * The groups one many-row statement sets: what its rows changed, widened to
- * none, `status` alone or all, so a size has three statements. An activity
- * flush changes counters and times, which no index reads, and now and then a
- * status; a row whose group another row changed restates its own value, which
- * is what the full write did.
+ * THE CLAIM OF A SESSION'S BIRTH REF (POD-8153): matches the row only while it has neither an
+ * issue ref nor a draft ref, and changes nothing. On Postgres the match holds the row until the
+ * commit, so a second claimant waits and then finds the ref set; SQLite runs one writer at a
+ * time. The ref is taken after it matched and written with the same condition.
  */
-function manyRowGroups(changed: number): number {
-  return (changed & ~STATUS_GROUP) === 0 ? changed : ALL_GROUPS
-}
+const claimRefOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({ refDraft: sql`${t.sessions.refDraft}` })
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+          isNull(t.sessions.refIssueId),
+          isNull(t.sessions.refDraft),
+        ),
+      )
+      .returning({ id: t.sessions.id }),
+  ).prepare(),
+)
+
+/** Whether a session row is there to write: present and not a tombstone. */
+const liveSessionRow = prepared((db, t) =>
+  db
+    .select({ id: t.sessions.id })
+    .from(t.sessions)
+    .where(
+      inWorkspace(
+        t.sessions,
+        eq(t.sessions.id, param(t.sessions.id, 'id')),
+        isNull(t.sessions.deletedAt),
+      ),
+    )
+    .prepare(),
+)
+
+/** The one-row insert, keyed by the keys its values carry. */
+const insertSessionOfShape = preparedFamily((db, t, shape: string) => {
+  const p = placeholdersFor(shape) as SessionPlaceholders
+  return captureWrite(
+    db.insert(t.sessions).values({ ...p, workspaceId: WORKSPACE } as unknown as SessionInsert),
+  ).prepare()
+})
 
 /** The column values of one session row, refused before any write when the row
  *  is one no client could read. */
-function sessionUpsertValues(row: SessionRow) {
+export function sessionColumnValues(row: SessionRow) {
   if (!row.ownerUserId) {
-    throw new Error(`upsertSession: ownerUserId is required for ${row.id}`)
+    throw new Error(`insertSession: ownerUserId is required for ${row.id}`)
   }
   // Strict on write: never persist an out-of-enum agentKind. That value later fails
   // synced session validation on every client
   // (see relay.createSession, which resolves the 'auto' sentinel before it gets here).
   if (!AgentKind.safeParse(row.agentKind).success) {
     throw new Error(
-      `upsertSession: refusing to persist invalid agentKind ${JSON.stringify(row.agentKind)} for ${row.id}`,
+      `insertSession: refusing to persist invalid agentKind ${JSON.stringify(row.agentKind)} for ${row.id}`,
     )
   }
   const createdBy = row.createdBy ? actorColumns(row.createdBy.actor) : null
@@ -1043,6 +937,9 @@ function sessionUpsertValues(row: SessionRow) {
   }
   return values
 }
+
+/** Every column a session row's write sets, by its schema key (see {@link sessionColumnValues}). */
+export type SessionColumnValues = ReturnType<typeof sessionColumnValues>
 
 const untombstonedById = (t: StoreTables): SQL | undefined =>
   inWorkspace(
@@ -1843,10 +1740,6 @@ export class SessionsRepository {
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
-    const dialect = dialectOf(queries.db.drizzle)
-    // Off on Postgres, where more than one process writes `sessions` (written-columns.ts).
-    this.writtenColumns = WrittenColumns.forDialect(dialect, 'sessions:written-columns')
-    this.padsUpsertRows = dialect === 'sqlite'
   }
 
   /**
@@ -1957,11 +1850,8 @@ export class SessionsRepository {
 
   /** One durable row, including a tombstone, for scoped delete visibility. */
   async getSession(sessionId: SessionId): Promise<SessionRow | undefined> {
-    const mark = this.writtenColumns.mark
     const row = (await sessionById(this.db).all({ id: sessionId }))[0]
-    if (row === undefined) return undefined
-    this.writtenColumns.read([[row.id, indexedColumnsOf(row)]], mark)
-    return mapSession(row)
+    return row === undefined ? undefined : mapSession(row)
   }
 
   /**
@@ -2020,12 +1910,7 @@ export class SessionsRepository {
     const out = new Map<string, SessionRow>()
     for (const chunk of chunked(sessionIds)) {
       const size = inListSize(chunk.length)
-      const mark = this.writtenColumns.mark
       const rows = await sessionsOfIds(this.db, size).all(inListValues(chunk, size))
-      this.writtenColumns.read(
-        rows.map((row) => [row.id, indexedColumnsOf(row)] as const),
-        mark,
-      )
       for (const row of rows.map(mapSession)) {
         out.set(row.id, row)
       }
@@ -2265,11 +2150,9 @@ export class SessionsRepository {
    */
   async setStopping(id: SessionId, stopping: SessionStopping | null): Promise<void> {
     await this.writeSessionRows(async () => {
-      await this.writtenColumns.aside([id], async () => {
-        await setStoppingOfSession(this.db).run({
-          id,
-          stoppingJson: stopping ? JSON.stringify(stopping) : null,
-        })
+      await setStoppingOfSession(this.db).run({
+        id,
+        stoppingJson: stopping ? JSON.stringify(stopping) : null,
       })
       this.rowsWritten()
     })
@@ -2321,84 +2204,83 @@ export class SessionsRepository {
     return (await deletedSessionsForIssue(this.db).all({ issueId })).map(mapSession)
   }
 
-  async upsertSession(_scope: WriteScope, row: SessionRow): Promise<void> {
+  /**
+   * A NEW SESSION ROW (POD-8153). An existing row is an error: a session's row is written
+   * whole once, at its creation, and afterwards column by column ({@link updateColumns}), so a
+   * write from one process never puts back a column another process changed.
+   */
+  async insertSession(_scope: WriteScope, row: SessionRow): Promise<void> {
     await this.writeSessionRows(async () => {
-      const values = sessionUpsertValues(row)
-      const groups = changedGroups(this.writtenColumns.get(values.id), values)
-      try {
-        await upsertSessionOfShape(this.db, `${groups}|${shapeOf(values)}`).run(values)
-      } catch (error) {
-        this.writtenColumns.forget(values.id)
-        throw error
-      }
-      this.writtenColumns.wrote(values.id, indexedColumnsOf(values))
+      const values = sessionColumnValues(row)
+      await insertSessionOfShape(this.db, shapeOf(values)).run(values)
       this.rowsWritten()
     })
   }
 
-  /** The indexed columns each session row holds as this store last wrote or
-   *  read them [POD-6234], so an upsert sets only those that changed. */
-  private readonly writtenColumns: WrittenColumns<IndexedColumns>
-
-  /**
-   * Another connection committed to the database (a second writer on SQLite, POD-7704):
-   * the write hint may hold values that writer changed, so every row is unknown again.
-   */
-  forgetWriteHints(): void {
-    this.writtenColumns.forgetAll()
+  /** {@link insertSession} for each of `rows`, in order; every row is checked before the first is written. */
+  async insertSessions(scope: WriteScope, rows: readonly SessionRow[]): Promise<void> {
+    for (const row of rows) sessionColumnValues(row)
+    for (const row of rows) await this.insertSession(scope, row)
   }
 
   /**
-   * Whether a many-row upsert pads its batch to an `inListSize` by repeating its
-   * last row. SQLite applies the repeat as a second, identical update; Postgres
-   * refuses an `ON CONFLICT DO UPDATE` that reaches one row twice, so there the
-   * statement carries exactly the batch's rows (one statement still, of a size
-   * the batch has).
+   * WRITE THESE COLUMNS OF ONE SESSION ROW, AND NOTHING ELSE (POD-8153). One single-table
+   * UPDATE of exactly the keys of `columns`, on a row that is not a tombstone, and, when
+   * `condition` is given, whose columns hold it (any column of the row). It runs in the
+   * caller's transaction and its change reaches the change log through the capture, as every
+   * session write does.
+   *
+   * It answers what happened as a VALUE and throws for neither: `absent` (no row, or a
+   * tombstone) and `condition-failed` (the row is there and did not hold the condition) cost
+   * one more indexed read, only when nothing was written and a condition was given. The
+   * statement is prepared once per set of columns and condition shape.
+   *
+   * Reachable from every composition: the machine process's session writes, a machine
+   * command's end handler in an api process, the background worker.
    */
-  private readonly padsUpsertRows: boolean
-
-  /**
-   * {@link upsertSession} for many rows in one statement per 256 rows of one
-   * key shape [POD-6175]. Every row is checked before the first is written.
-   * Rows are written in the order given; pass each session once.
-   */
-  async upsertSessions(_scope: WriteScope, rows: readonly SessionRow[]): Promise<void> {
-    if (rows.length === 0) return
-    const byShape = new Map<string, ReturnType<typeof sessionUpsertValues>[]>()
-    for (const row of rows) {
-      const values = sessionUpsertValues(row)
-      const shape = shapeOf(values)
-      const group = byShape.get(shape)
-      if (group) group.push(values)
-      else byShape.set(shape, [values])
+  async updateColumns(
+    _scope: WriteScope,
+    id: SessionId,
+    columns: SessionColumnPatch,
+    condition: SessionColumnCondition = {},
+  ): Promise<SessionColumnsWrite> {
+    const setKeys = (Object.keys(columns) as (keyof SessionColumnValues)[])
+      .filter((key) => columns[key] !== undefined)
+      .sort()
+    if (setKeys.length === 0) throw new Error('updateColumns: no column to write')
+    const termKeys = (Object.keys(condition) as (keyof SessionColumnValues)[])
+      .filter((key) => condition[key] !== undefined)
+      .sort()
+    const params: Record<string, unknown> = { id }
+    for (const key of setKeys) params[key] = columns[key]
+    const shapes: string[] = []
+    for (const key of termKeys) {
+      const term = condition[key]
+      shapes.push(`${key}:${termShape(term)}`)
+      const value = isNotTerm(term) ? term.not : term
+      if (value !== null) params[conditionParam(key)] = value
     }
+    let saved: SessionSelect[] = []
     await this.writeSessionRows(async () => {
-      for (const [shape, group] of byShape) {
-        const keys = shape === '' ? [] : shape.split(',')
-        for (let start = 0; start < group.length; start += UPSERT_ROWS_PER_STATEMENT) {
-          const chunk = group.slice(start, start + UPSERT_ROWS_PER_STATEMENT)
-          const size = this.padsUpsertRows ? inListSize(chunk.length) : chunk.length
-          let changed = 0
-          for (const values of chunk)
-            changed |= changedGroups(this.writtenColumns.get(values.id), values)
-          const params: Record<string, unknown> = {}
-          for (let index = 0; index < size; index++) {
-            const values = chunk[Math.min(index, chunk.length - 1)] as Record<string, unknown>
-            for (const key of keys) params[rowParam(index, key)] = values[key]
-          }
-          try {
-            await upsertSessionsOfShape(this.db, `${size}|${manyRowGroups(changed)}|${shape}`).run(
-              params,
-            )
-          } catch (error) {
-            for (const values of chunk) this.writtenColumns.forget(values.id)
-            throw error
-          }
-          for (const values of chunk) this.writtenColumns.wrote(values.id, indexedColumnsOf(values))
-        }
-      }
-      this.rowsWritten()
+      saved = await updateSessionColumns(this.db, `${setKeys.join(',')}|${shapes.join(',')}`).all(
+        params,
+      )
+      if (saved.length > 0) this.rowsWritten()
     })
+    const row = saved[0]
+    if (row !== undefined) return { kind: 'updated', row: mapSession(row) }
+    if (termKeys.length === 0) return { kind: 'absent' }
+    const present = await liveSessionRow(this.db).all({ id })
+    return present.length > 0 ? { kind: 'condition-failed' } : { kind: 'absent' }
+  }
+
+  /**
+   * CLAIM THE SESSION'S BIRTH REF (POD-8153): true when the row has no ref yet and is now held
+   * by this transaction until its commit; false when it is gone, a tombstone, or has a ref
+   * (another process allocated it first). Take the letter or draft number only after true.
+   */
+  async claimRef(_scope: WriteScope, id: SessionId): Promise<boolean> {
+    return (await claimRefOfSession(this.db).all({ id })).length > 0
   }
 
   /** Tombstone sessions without destroying their metadata or UI satellites.
@@ -2416,12 +2298,10 @@ export class SessionsRepository {
     deletedByIssueId: IssueId | null = null,
   ): Promise<void> {
     await this.writeSessionRows(async () => {
-      await this.writtenColumns.aside(ids, async () => {
-        for (const id of ids) {
-          await stopRunningForTombstone(this.db).run({ id, deletedAt })
-          await tombstoneSession(this.db).run({ id, deletedAt, source, deletedByIssueId })
-        }
-      })
+      for (const id of ids) {
+        await stopRunningForTombstone(this.db).run({ id, deletedAt })
+        await tombstoneSession(this.db).run({ id, deletedAt, source, deletedByIssueId })
+      }
       this.rowsWritten()
     })
   }
@@ -2438,7 +2318,7 @@ export class SessionsRepository {
 
   /** Re-expose an issue's tombstoned sessions as honestly exited runtime records. */
   async restoreDeletedForIssue(_scope: WriteScope, issueId: IssueId): Promise<void> {
-    await this.writtenColumns.aside('all', () => restoreSessionsOfIssue(this.db).run({ issueId }))
+    await restoreSessionsOfIssue(this.db).run({ issueId })
     this.rowsWritten()
   }
 
@@ -2468,7 +2348,7 @@ export class SessionsRepository {
    * ref it should now get.
    */
   async detachTombstonesFromIssue(_scope: WriteScope, issueId: IssueId): Promise<void> {
-    await this.writtenColumns.aside('all', () => detachTombstones(this.db).run({ issueId }))
+    await detachTombstones(this.db).run({ issueId })
     this.rowsWritten()
   }
 
@@ -2485,9 +2365,7 @@ export class SessionsRepository {
    * reports what it changed (POD-6601).
    */
   async detachDanglingIssueReferences(): Promise<number> {
-    const result = await this.writtenColumns.aside('all', () =>
-      detachDanglingReferences(this.db).run(),
-    )
+    const result = await detachDanglingReferences(this.db).run()
     this.rowsWritten()
     return Number(result.changes)
   }
@@ -2497,7 +2375,7 @@ export class SessionsRepository {
     await this.writeSessionRows(async () => {
       await deleteCheckpointsOfSession(this.db).run({ id })
       await this.purgeObservationCheckpoint(id)
-      await this.writtenColumns.aside([id], () => deleteSessionRow(this.db).run({ id }))
+      await deleteSessionRow(this.db).run({ id })
       this.rowsWritten()
       await deletePanelPinsOf(this.db).run({ id })
       await deleteDraftOf(this.db).run({ id })

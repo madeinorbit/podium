@@ -21,6 +21,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { drainedRepository } from '../test-support/drained-repository'
 import { openSliceStore, type SliceStore } from '../test-support/pg-slice-tables'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeTables } from './executor/sync-drizzle'
 import { SessionsRepository } from './sessions'
 import type { SessionRow } from './types'
@@ -73,14 +74,16 @@ const row = (id: string, extra: Partial<SessionRow>): SessionRow => ({
 describe('an OOM death, durably', () => {
   it('writes a session the kernel killed instead of throwing on the stop-reason CHECK', async () => {
     // The regression: `stopReason: 'oom'` reaching the column at all.
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-oom', { stopReason: 'oom', oomKilledAt: DIED_AT }),
     )
   })
 
   it('keeps the kill time, and keeps the column inside its own vocabulary', async () => {
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-oom', { stopReason: 'oom', oomKilledAt: DIED_AT }),
     )
@@ -107,7 +110,8 @@ describe('an OOM death, durably', () => {
   it('leaves an ordinary exit with no kill recorded', async () => {
     // The admission that pairs with the assertion above: the column is not
     // simply always set, so the previous test measures something.
-    await sessions.upsertSession(
+    await seedSessionRow(
+      { sessions: sessions },
       fixtureWriteScope(),
       row('sess-clean', { stopReason: 'exited', exitCode: 0 }),
     )

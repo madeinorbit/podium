@@ -1,4 +1,6 @@
 import { coreTestRecurringTimer } from './core-test-recurring-timers'
+import { seedSessionRow } from './session-row-seed'
+/** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import './core-test-openai-api'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout } from 'node:timers/promises'
@@ -777,7 +779,7 @@ process.on('message', (command: CoreTestCommand) => {
     const owner = await store.users.earliestAdmin()
     if (!owner) throw new Error('Core fixture has no administrator')
     const { sessionId, machineId, status } = command.row
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: asSessionId(sessionId),
       ownerUserId: asUserId(command.row.ownerUserId ?? owner.id),
       agentKind: 'claude-code',

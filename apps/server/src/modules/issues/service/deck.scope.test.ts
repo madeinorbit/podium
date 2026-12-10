@@ -29,6 +29,7 @@ import { probeStatements, type StatementProbeHolder } from '../../../store/execu
 import { issueRowFixture } from '../../../test-support/issue-row'
 import { TEST_MACHINE_ID } from '../../../test-support/machine-id'
 import { openTestStore } from '../../../test-support/open-test-store'
+import { seedSessionRow } from '../../../test-support/session-row-seed'
 import {
   countStatements,
   expectConstantStatements,
@@ -201,13 +202,14 @@ async function fixture(
         }),
       )
     }
-    for (const row of sessions) await store.sessions.upsertSession(fixtureWriteScope(), row)
+    for (const row of sessions) await seedSessionRow(store, fixtureWriteScope(), row)
     await store.issues.upsertIssue(fixtureWriteScope(), {
       ...root,
       coordinatorSessionId: sid('coord'),
     })
     for (let n = 1; n <= unrelated; n++) {
-      await store.sessions.upsertSession(
+      await seedSessionRow(
+        store,
         fixtureWriteScope(),
         session(owner, `history-${n}`, {
           issueId: id(`unrelated-${n}`),

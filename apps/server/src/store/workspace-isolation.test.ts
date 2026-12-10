@@ -34,6 +34,7 @@ import { describe, expect, it } from 'vitest'
 import { MODEL_CATALOG_VERSION } from '../model-catalog'
 import type { SessionStore } from '../store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import * as conversations from '../test-support/workspace-seeds/conversations'
 import * as events from '../test-support/workspace-seeds/events'
@@ -214,7 +215,8 @@ const sessionsGroup: Group = {
       }),
       write: async ({ store: { sessions: s }, tag }) => {
         // A title applied from a sessionTitle report (POD-7671): the title and its lock.
-        await s.upsertSession(
+        await seedSessionRow(
+          { sessions: s },
           sessions.scope,
           sessions.session(tag, 1, { title: `${tag} renamed`, titleLocked: true }),
         )
@@ -1107,10 +1109,11 @@ const othersGroup: Group = {
   name: 'others',
   ws: sessions.WS,
   seed: async (store, tag) => {
-    await store.sessions.upsertSession(sessions.scope, sessions.session(tag, 1))
+    await seedSessionRow(store, sessions.scope, sessions.session(tag, 1))
     // POD-7916 (d64ca03fec): queued-input reads must not see the other
     // workspace's exclusive session or machine, even beside the shared ids.
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       sessions.scope,
       sessions.session(tag, 2, {
         id: sessions.only(tag),
@@ -1284,7 +1287,8 @@ const janitorGroup: Group = {
       } as never),
     )
     await store.issues.setIssueUserState(issues.scope, reader, issues.iss(6), { readAt: AT })
-    await store.sessions.upsertSession(
+    await seedSessionRow(
+      store,
       sessions.scope,
       sessions.session(tag, 7, { ownerUserId: reader, status: 'exited', stoppedAt: AT }),
     )

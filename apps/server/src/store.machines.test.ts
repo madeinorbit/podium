@@ -10,6 +10,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 // mirrors store.test.ts's own v1-migration fixture and never touches the shim.
 import { describe, expect, it } from 'vitest'
 import { openTestStore } from './test-support/open-test-store'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 async function tmpDbPath(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'podium-machines-'))
@@ -117,7 +118,7 @@ describe('machines store', () => {
       ownerUserId: firstAdminMemberId(),
     })
     await s1.repos.addRepo('/a', s1.hostMachine!.id)
-    await s1.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(s1, fixtureWriteScope(), {
       id: asSessionId('s1'),
       ownerUserId: firstAdminMemberId(),
       agentKind: 'shell',

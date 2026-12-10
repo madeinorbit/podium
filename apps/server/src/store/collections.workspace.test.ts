@@ -19,6 +19,7 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { resolveRule } from '../sync/collection-shapes'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import {
   ALICE,
@@ -164,16 +165,16 @@ describe('the collection fetch reads one workspace (POD-7118)', () => {
       }
     }
     for (const [index, tag] of (['a', 'b'] as const).entries()) {
-      await stores[index]!.sessions.upsertSession(scope, row(tag, 'working'))
+      await seedSessionRow(stores[index]!, scope, row(tag, 'working'))
     }
     try {
       for (const [index, tag] of (['a', 'b'] as const).entries()) {
         const store = stores[index]!
         const expected = { a: false, b: false, [tag]: true }
-        await store.sessions.upsertSession(scope, row(tag, 'needs_user'))
+        await seedSessionRow(store, scope, row(tag, 'needs_user'))
         await check(expected)
         // The daemon reports the session working again (POD-7682: the row holds the value).
-        await store.sessions.upsertSession(scope, row(tag, 'working'))
+        await seedSessionRow(store, scope, row(tag, 'working'))
         await check({ a: false, b: false })
         await store.sessions.setOffer(scope, id, {
           message: 'Ready',

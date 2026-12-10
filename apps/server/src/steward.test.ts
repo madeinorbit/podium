@@ -29,6 +29,7 @@ import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 /** Canonical instants for the fixtures: a timestamp column refuses anything else on Postgres. */
 const T = '2026-06-30T00:00:00.000Z'
@@ -1644,7 +1645,7 @@ describe('StewardService stored subscriptions (Phase B)', () => {
     })
     // A session subscriber anchors on the issue its STORED row is bound to:
     // the relationship read finds it through the sessions table.
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       id: 'esess',
       ownerUserId: firstAdminMemberId(),
       agentKind: 'claude-code',

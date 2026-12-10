@@ -35,6 +35,7 @@ import { exportedCorpus, seededStore } from '../../test-support/issue-corpus'
 import { openTestStore } from '../../test-support/open-test-store'
 import { corpusSessions, seedCorpusSessions } from '../../test-support/session-corpus'
 import { residentRecords } from '../../test-support/session-records'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import {
   durableView,
   isResident,
@@ -496,7 +497,7 @@ describe('durable session records: the database answers as the session does', ()
           s.issueId && seqOf.has(s.issueId) && index % 2 === 0
             ? String.fromCharCode(65 + (index % 26))
             : null
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId(s.id),
           ownerUserId: admin,
           agentKind: s.agentKind,

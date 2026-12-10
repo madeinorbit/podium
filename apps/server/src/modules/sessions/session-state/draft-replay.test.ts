@@ -15,6 +15,7 @@ import {
 import { OPERATOR } from '../../../test-support/capabilities'
 import { TransactionFault, TransactionFaultError } from '../../../test-support/effect-once'
 import { recordTestWriter } from '../../../test-support/record-writer'
+import { seedSessionRow } from '../../../test-support/session-row-seed'
 import { openWorkspaceStores } from '../../../test-support/workspace-stores'
 import { SessionClientControl, type SessionClientControlPorts } from '../client-control'
 import { type QueuedInboxMessage, SessionInbox, type SessionInboxDeps } from '../inbox'
@@ -68,7 +69,7 @@ async function world() {
       geometry: { cols: 80, rows: 24 },
       toDaemon() {},
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), session.toRow())
+    await seedSessionRow(store, fixtureWriteScope(), session.toRow())
     sessions.push(session)
   }
   const fault = new TransactionFault()

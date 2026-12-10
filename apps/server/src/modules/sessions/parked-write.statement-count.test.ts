@@ -45,6 +45,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
 interface Fixture {
@@ -64,7 +65,7 @@ async function fixture(size: number): Promise<Fixture> {
     for (let i = 0; i < size; i++) {
       const id = asSessionId(`parked-${String(i).padStart(4, '0')}`)
       ids.push(id)
-      await store.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
         agentKind: 'claude-code',

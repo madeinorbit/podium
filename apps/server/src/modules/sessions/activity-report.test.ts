@@ -106,7 +106,7 @@ describe('the sessionActivity report on the server', () => {
     const s = await shell()
     const body = { ...quiet, active: true, lastOutputAt: at(4) }
     await s.report(body)
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     await s.report(body)
     expect(writes).not.toHaveBeenCalled()
   })
@@ -186,7 +186,7 @@ describe('the sessionLastActive report on the server (POD-7678)', () => {
     expect(s.session().lastActiveAt).toBe(at(10))
     expect((await s.row()).lastActiveAt).toBe(at(10))
     const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     await lastActive(s, at(5))
     await lastActive(s, at(10))
     expect(writes).not.toHaveBeenCalled()

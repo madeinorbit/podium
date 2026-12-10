@@ -1,4 +1,3 @@
-import { firstAdminMemberId } from '@podium/model'
 /**
  * THE NARROW READ RETURNS THE FULL READ'S ANSWER [POD-1639].
  *
@@ -10,23 +9,33 @@ import { firstAdminMemberId } from '@podium/model'
  * `sessionsForIssue(list())`) so a future change to membership precedence that
  * lands on one path only turns this red.
  */
-import { asIssueId, asMachineId, asSessionId, asUserId, type IssueId, type SessionId, type SessionMeta } from '@podium/model'
+import {
+  asIssueId,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  firstAdminMemberId,
+  type IssueId,
+  type SessionId,
+  type SessionMeta,
+} from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { openTestStore } from '../../test-support/open-test-store'
-import { residentRecords } from '../../test-support/session-records'
 import { sessionsForIssue } from '../../issue-util'
 import type { StewardDeps } from '../../steward'
+import { followed } from '../../test-support/followed-fields'
+import { openTestStore } from '../../test-support/open-test-store'
+import { residentRecords } from '../../test-support/session-records'
 import type { IssueCommandDeps } from '../issues/command-ctx'
 import type { IssueDeps } from '../issues/service'
 import type { MessageGateDeps } from '../messages/gate'
 import type { MessageDeliveryDeps } from '../messages/service'
 import { SessionFactsReader } from './facts'
-import type { SessionAccessDeps } from './session-access'
-import type { SessionReadToolkitDeps } from './read-toolkit'
 import { SessionLifecycle } from './lifecycle'
+import type { SessionReadToolkitDeps } from './read-toolkit'
 import { Session } from './session'
+import type { SessionAccessDeps } from './session-access'
 import type { SessionOwnerMemo, SessionStatePrincipal } from './session-state/service'
-import { SessionView, type SessionListCaller, type SessionViewPorts } from './view'
+import { type SessionListCaller, SessionView, type SessionViewPorts } from './view'
 
 const MACHINE = asMachineId('m1')
 const PRINCIPAL = { userId: 'u1', role: 'admin' } as unknown as SessionStatePrincipal
@@ -57,7 +66,10 @@ function viewOver(sessions: Session[], hidden: Set<string> = new Set()) {
   const ports: SessionViewPorts = {
     records: residentRecords(new Map(sessions.map((s) => [s.sessionId, s]))),
     store: {
-      grants: { loadForResources: async () => new Map(), loadForResourcesOfKinds: async () => new Map() },
+      grants: {
+        loadForResources: async () => new Map(),
+        loadForResourcesOfKinds: async () => new Map(),
+      },
       sync: { queuedMessageCounts: async () => new Map() },
       sessions: { draftTimesOf: async () => new Map() },
       users: { roleOf: () => 'admin' },
@@ -70,10 +82,16 @@ function viewOver(sessions: Session[], hidden: Set<string> = new Set()) {
     } as unknown as SessionViewPorts['store'],
 
     state: {
-      async visibleSessions(principal: SessionStatePrincipal, ids: readonly SessionId[], memo: SessionOwnerMemo) {
+      async visibleSessions(
+        principal: SessionStatePrincipal,
+        ids: readonly SessionId[],
+        memo: SessionOwnerMemo,
+      ) {
         const state = this as unknown as SessionViewPorts['state']
         await state.primeOwnerMemo?.(memo, ids)
-        const verdicts = await Promise.all(ids.map(id => state.canReadSession(principal, id, memo)))
+        const verdicts = await Promise.all(
+          ids.map((id) => state.canReadSession(principal, id, memo)),
+        )
         return new Set(ids.filter((_id, i) => verdicts[i]))
       },
       canReadSession: (_p: unknown, id: string) => {
@@ -273,21 +291,38 @@ describe('displayRef implies the parts it is formatted from [POD-3857]', () => {
     const ports: SessionViewPorts = {
       records: residentRecords(new Map([[row.sessionId, row]])),
       store: {
-        grants: { loadForResources: async () => new Map(), loadForResourcesOfKinds: async () => new Map() },
+        grants: {
+          loadForResources: async () => new Map(),
+          loadForResourcesOfKinds: async () => new Map(),
+        },
         sync: { queuedMessageCounts: async () => new Map() },
         sessions: { draftTimesOf: async () => new Map() },
         users: { roleOf: async () => 'admin' },
-        issues: { getIssue: async () => ISSUE_ROW, getIssues: async (ids: string[]) => new Map(ids.map(id => [id, ISSUE_ROW])) },
-        repos: { repoIdResolver: async () => () => undefined, prefixResolver: async () => () => 'POD', prefixForPath: async () => 'POD', resolveRepoIdForPath: async () => undefined },
+        issues: {
+          getIssue: async () => ISSUE_ROW,
+          getIssues: async (ids: string[]) => new Map(ids.map((id) => [id, ISSUE_ROW])),
+        },
+        repos: {
+          repoIdResolver: async () => () => undefined,
+          prefixResolver: async () => () => 'POD',
+          prefixForPath: async () => 'POD',
+          resolveRepoIdForPath: async () => undefined,
+        },
       } as unknown as SessionViewPorts['store'],
 
       state: {
-      async visibleSessions(principal: SessionStatePrincipal, ids: readonly SessionId[], memo: SessionOwnerMemo) {
-        const state = this as unknown as SessionViewPorts['state']
-        await state.primeOwnerMemo?.(memo, ids)
-        const verdicts = await Promise.all(ids.map(id => state.canReadSession(principal, id, memo)))
-        return new Set(ids.filter((_id, i) => verdicts[i]))
-      },
+        async visibleSessions(
+          principal: SessionStatePrincipal,
+          ids: readonly SessionId[],
+          memo: SessionOwnerMemo,
+        ) {
+          const state = this as unknown as SessionViewPorts['state']
+          await state.primeOwnerMemo?.(memo, ids)
+          const verdicts = await Promise.all(
+            ids.map((id) => state.canReadSession(principal, id, memo)),
+          )
+          return new Set(ids.filter((_id, i) => verdicts[i]))
+        },
         canReadSession: async () => true,
         overlaySnapshot: async () => new Map(),
         overlay: async () => ({}),
@@ -299,8 +334,8 @@ describe('displayRef implies the parts it is formatted from [POD-3857]', () => {
 
   it('an issue-born ref carries refLetter', async () => {
     const meta = await wireWith((s) => {
-      s.refIssueId = asIssueId('iss_529')
-      s.refLetter = 'A'
+      followed(s).refIssueId = asIssueId('iss_529')
+      followed(s).refLetter = 'A'
     })
     expect(meta).not.toHaveProperty('displayRef')
     expect(meta.refLetter).toBe('A')
@@ -308,7 +343,7 @@ describe('displayRef implies the parts it is formatted from [POD-3857]', () => {
 
   it('a draft ref carries refDraft', async () => {
     const meta = await wireWith((s) => {
-      s.refDraft = 3
+      followed(s).refDraft = 3
     })
     expect(meta).not.toHaveProperty('displayRef')
     expect(meta.refDraft).toBe(3)
@@ -390,7 +425,8 @@ describe('SessionFactsReader [POD-3857]', () => {
     const map = new Map(sessions.map((row) => [row.sessionId, row]))
     return new SessionFactsReader(map, residentRecords(map))
   }
-  const byId = async (reader: SessionFactsReader, id: string) => (await reader.readByIds([asSessionId(id)]))[0]
+  const byId = async (reader: SessionFactsReader, id: string) =>
+    (await reader.readByIds([asSessionId(id)]))[0]
 
   it('reads the database only through the records it is handed (POD-6160)', async () => {
     // The cost guarantee is structural, and this is where it is stated: the
@@ -491,9 +527,9 @@ describe('SessionFactsReader [POD-3857]', () => {
       const corpus = CORPUS()
       const { view } = viewOver(corpus)
       const wired = await view.listForIssue(WORKTREE, asIssueId(ISSUE), PRINCIPAL)
-      expect((await readerOver(corpus).readByIssue(WORKTREE, asIssueId(ISSUE))).map((f) => f.sessionId)).toEqual(
-        wired.map((s) => s.sessionId),
-      )
+      expect(
+        (await readerOver(corpus).readByIssue(WORKTREE, asIssueId(ISSUE))).map((f) => f.sessionId),
+      ).toEqual(wired.map((s) => s.sessionId))
     })
 
     it('byWorktree is DELIBERATELY wider than byIssue', async () => {
@@ -504,11 +540,13 @@ describe('SessionFactsReader [POD-3857]', () => {
       expect((await reader.readByWorktree(WORKTREE)).map((f) => f.sessionId)).toContain(
         'other-issue-same-path',
       )
-      expect((await reader.readByIssue(WORKTREE, asIssueId(ISSUE))).map((f) => f.sessionId)).not.toContain(
-        'other-issue-same-path',
-      )
+      expect(
+        (await reader.readByIssue(WORKTREE, asIssueId(ISSUE))).map((f) => f.sessionId),
+      ).not.toContain('other-issue-same-path')
       // ...and the near-miss sibling path is in neither.
-      expect((await reader.readByWorktree(WORKTREE)).map((f) => f.sessionId)).not.toContain('sibling-prefix')
+      expect((await reader.readByWorktree(WORKTREE)).map((f) => f.sessionId)).not.toContain(
+        'sibling-prefix',
+      )
     })
 
     it('byWorktree of no path is empty, not everything', async () => {
@@ -574,7 +612,10 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
     const ports: SessionViewPorts = {
       records: residentRecords(new Map(sessions.map((s) => [s.sessionId, s]))),
       store: {
-        grants: { loadForResources: async () => new Map(), loadForResourcesOfKinds: async () => new Map() },
+        grants: {
+          loadForResources: async () => new Map(),
+          loadForResourcesOfKinds: async () => new Map(),
+        },
         sync: { queuedMessageCounts: async () => new Map() },
         sessions: { draftTimesOf: async () => new Map() },
         users: { roleOf: async () => 'admin' },
@@ -583,12 +624,18 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
       } as unknown as SessionViewPorts['store'],
 
       state: {
-      async visibleSessions(principal: SessionStatePrincipal, ids: readonly SessionId[], memo: SessionOwnerMemo) {
-        const state = this as unknown as SessionViewPorts['state']
-        await state.primeOwnerMemo?.(memo, ids)
-        const verdicts = await Promise.all(ids.map(id => state.canReadSession(principal, id, memo)))
-        return new Set(ids.filter((_id, i) => verdicts[i]))
-      },
+        async visibleSessions(
+          principal: SessionStatePrincipal,
+          ids: readonly SessionId[],
+          memo: SessionOwnerMemo,
+        ) {
+          const state = this as unknown as SessionViewPorts['state']
+          await state.primeOwnerMemo?.(memo, ids)
+          const verdicts = await Promise.all(
+            ids.map((id) => state.canReadSession(principal, id, memo)),
+          )
+          return new Set(ids.filter((_id, i) => verdicts[i]))
+        },
         primeOwnerMemo: async (memo: SessionOwnerMemo, ids: readonly string[]) => {
           // A REAL round trip, not a microtask. The prime reads the store twice;
           // a double that settles in one microtask settles before the verdicts
@@ -599,7 +646,9 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
           if (primeFails) throw new Error('prime failed')
           const owners = (memo.sessions ??= new Map())
           for (const id of ids) {
-            owners.set(asSessionId(id), { ownerUserId: readable.has(id) ? READER.userId : asUserId('someone-else') })
+            owners.set(asSessionId(id), {
+              ownerUserId: readable.has(id) ? READER.userId : asUserId('someone-else'),
+            })
           }
         },
         canReadSession: async (_p: unknown, id: string, memo?: SessionOwnerMemo) => {
@@ -636,7 +685,10 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
     const { view } = asyncViewOver(FLEET(), new Set(['mine']))
     expect(await view.byId(asSessionId('hidden-child'), READER)).toBeUndefined()
     expect((await view.byId(asSessionId('mine'), READER))?.sessionId).toBe('mine')
-    const all = await view.byIds(FLEET().map((s) => s.sessionId), READER)
+    const all = await view.byIds(
+      FLEET().map((s) => s.sessionId),
+      READER,
+    )
     expect(all.map((s) => s.sessionId)).toEqual(['mine'])
   })
 
@@ -669,7 +721,6 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
   })
 })
 
-
 describe('SessionView durable queue display', () => {
   it('reads the queue count from the stored rows', async () => {
     const store = await openTestStore(':memory:')
@@ -679,18 +730,46 @@ describe('SessionView durable queue display', () => {
     ports.store = store
     const countReads = vi.spyOn(store.sync, 'queuedMessageCounts')
     try {
-      for (const [id, owner] of [['first', current], ['second', current], ['other', other]] as const) {
+      for (const [id, owner] of [
+        ['first', current],
+        ['second', current],
+        ['other', other],
+      ] as const) {
         await store.sync.enqueueMessage({ id, sessionId: owner.sessionId, text: id, queuedAt: 1 })
       }
-      expect((await view.list(PRINCIPAL, 'rpc')).map((meta) => meta.queuedMessageCount)).toEqual([2, 1])
+      expect((await view.list(PRINCIPAL, 'rpc')).map((meta) => meta.queuedMessageCount)).toEqual([
+        2, 1,
+      ])
       expect(countReads).toHaveBeenCalledTimes(1)
       expect((await view.byId(current.sessionId, PRINCIPAL))?.queuedMessageCount).toBe(2)
       const draft = current.captureDurableState()
-      expect((await view.wire(current, await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]), draft)).queuedMessageCount).toBe(2)
+      expect(
+        (
+          await view.wire(
+            current,
+            await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]),
+            draft,
+          )
+        ).queuedMessageCount,
+      ).toBe(2)
       await store.sync.deleteQueuedMessage('first')
-      expect((await view.wire(current, await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]), draft)).queuedMessageCount).toBe(1)
+      expect(
+        (
+          await view.wire(
+            current,
+            await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]),
+            draft,
+          )
+        ).queuedMessageCount,
+      ).toBe(1)
       await store.sync.deleteQueuedMessage('second')
-      expect(await view.wire(current, await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]), draft)).not.toHaveProperty('queuedMessageCount')
+      expect(
+        await view.wire(
+          current,
+          await view.buildProjectionPass([{ ...draft, sessionId: current.sessionId }]),
+          draft,
+        ),
+      ).not.toHaveProperty('queuedMessageCount')
       expect((await view.list(PRINCIPAL, 'rpc'))[0]).not.toHaveProperty('queuedMessageCount')
     } finally {
       await store.close()

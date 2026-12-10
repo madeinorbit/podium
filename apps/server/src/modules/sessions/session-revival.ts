@@ -341,8 +341,8 @@ export class SessionRevival {
       ensureTargetRepo: async (sourceRepo, targetMachineId) =>
         await this.ports.workspace.ensureTargetRepo(sourceRepo, targetMachineId),
       write: (session, mutate) => this.ports.repository.write(this.ports.writer, session, mutate),
-      mutateSessionView: (sessionId, mutate) => {
-        this.ports.repository.mutateSessionView(sessionId, mutate)
+      markHandoffTarget: (sessionId, target) => {
+        this.ports.repository.markHandoffTarget(sessionId, target)
       },
       broadcastSessions: () => this.ports.broadcastSessions(),
       onSessionGone: (sessionId) => this.ports.autoContinue.onSessionGone(sessionId),

@@ -10,6 +10,7 @@ import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
 import type { SessionRegistry } from '../relay'
 import type { MessageRow } from '../store'
 import { seedMessage } from './seed-message'
+import { seedSessionRow } from './session-row-seed'
 
 export type CoreDeliveryOp =
   /** Save stored rows to these sessions or issues, with no attempt. */
@@ -78,7 +79,7 @@ export function coreTestDelivery(registry: SessionRegistry) {
           for (const id of op.sessionIds) {
             const row = await store.sessions.getSession(asSessionId(id))
             if (!row) throw new Error(`no session ${id}`)
-            await store.sessions.upsertSession(scope, {
+            await seedSessionRow(store, scope, {
               ...row,
               lastActiveAt: new Date().toISOString(),
             })

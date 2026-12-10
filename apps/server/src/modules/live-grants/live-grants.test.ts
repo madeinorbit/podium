@@ -49,6 +49,7 @@ import {
   seedGrantWorld,
 } from '../../test-support/live-grant-fixture'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRows } from '../../test-support/session-row-seed'
 import { storeSql } from '../../test-support/store-sql'
 import { session } from '../../test-support/workspace-seeds/sessions'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
@@ -178,7 +179,7 @@ describe('two workspaces in one database', () => {
     try {
       // B holds the whole world; A holds one session of its own and no machine.
       await seedGrantWorld(b)
-      await a.sessions.upsertSessions(fixtureWriteScope(), [
+      await seedSessionRows(a, fixtureWriteScope(), [
         session('a', 6, { id: asSessionId('s-only-a'), ownerUserId: ALICE, machineId: M_ALICE }),
       ])
       const request = { sessions: [...SESSIONS, asSessionId('s-only-a')], machines: MACHINES }

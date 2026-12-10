@@ -15,6 +15,7 @@ import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { endCommandAsMachine } from './test-support/machine-command-end'
+import { seedSessionRow } from './test-support/session-row-seed'
 import {
   MEMBERS,
   REPO_PATH,
@@ -248,7 +249,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       if (!row) throw new Error('missing fixture session')
       const nativeId = `shared-accounting-${who}`
       const path = `/transcripts/${nativeId}.jsonl`
-      await registry().sessionStore.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(registry().sessionStore, fixtureWriteScope(), {
         ...row,
         machineId,
         issueId: asIssueId(task.id),
@@ -342,7 +343,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       if (!row) throw new Error('missing fixture session')
       const nativeId = `${host}-${who}-usage`
       const path = `/transcripts/${nativeId}.jsonl`
-      await registry().sessionStore.sessions.upsertSession(fixtureWriteScope(), {
+      await seedSessionRow(registry().sessionStore, fixtureWriteScope(), {
         ...row,
         machineId,
         resumeKind: 'claude-code',

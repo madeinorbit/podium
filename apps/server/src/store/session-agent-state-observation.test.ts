@@ -28,6 +28,7 @@ import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 
 const T0 = Date.parse('2026-12-09T10:00:00.000Z')
@@ -126,7 +127,7 @@ describe('the source of an agent state is the one of its last real change (POD-8
         stateEvent({ ...need, source: made, confidence: confidence[made], observedAt: atMs(0) }, 0),
       )
       expect(s.session().agentState).toMatchObject({ phase: 'needs_user', stateSource: made })
-      const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+      const writes = vi.spyOn(s.store.sessions, 'updateColumns')
       // The other channel sees the same need again and again: as the terminal driver's reading
       // of the screen (a snapshot) and as a restatement on its own channel. The daemon stores
       // what changed its observation and reports none of it.
@@ -168,7 +169,7 @@ describe('a second delivery of the same agent state (POD-8052, 9)', () => {
     }
     await reportToServer(s.reg, s.machineId, 'sessionAgentState', body)
     expect(s.session().agentState).toMatchObject({ phase: 'working', stateSource: 'hook' })
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     await reportToServer(s.reg, s.machineId, 'sessionAgentState', body)
     expect(writes).not.toHaveBeenCalled()
   })
@@ -188,7 +189,7 @@ describe('a session row stored with the observation (POD-8052, 10)', () => {
     const extra = keysOutsideTheRecord(observed)
     expect(extra).toHaveLength(2)
     const row = (await s.store.sessions.getSession(sessionId))!
-    await s.store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(s.store, fixtureWriteScope(), {
       ...row,
       agentState: observed as AgentRuntimeState,
     })
