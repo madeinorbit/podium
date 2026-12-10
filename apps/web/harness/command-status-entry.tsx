@@ -1,13 +1,14 @@
 /**
  * The issue page's machine command strip (POD-8015), in every state a worktree removal shows,
- * and the states of a file save (POD-8060), with the declarations' real words. `?theme=light`
- * draws the light theme.
+ * the states of a file save (POD-8060) and of a repository clone (POD-8082), with the
+ * declarations' real words. `?theme=light` draws the light theme.
  */
 import {
   type AnyCommandStatus,
   type CommandStatusInput,
   commandStatusText,
   fileWriteStatus,
+  repoCloneStatus,
   worktreeFreeStatus,
 } from '@podium/protocol/command-status'
 import { createRoot } from 'react-dom/client'
@@ -21,7 +22,10 @@ import {
 import '@/index.css'
 import '@/styles.css'
 
-const light = new URLSearchParams(location.search).get('theme') === 'light'
+const params = new URLSearchParams(location.search)
+const light = params.get('theme') === 'light'
+/** `?only=Clone` draws only the scenes whose label starts with it. */
+const only = params.get('only')
 localStorage.setItem('podium.theme.mode', light ? 'light' : 'dark')
 document.documentElement.setAttribute('data-theme', 'podium')
 document.documentElement.classList.toggle('dark', !light)
@@ -203,12 +207,106 @@ const SCENES: { label: string; records: CommandRecordLike[]; closed?: boolean }[
     ],
     closed: false,
   },
+  ...(
+    [
+      ['Clone: waiting for the machine (offline)', 'cw', 'pending', { machineOnline: false }, true],
+      ['Clone: cloning on the machine', 'cr', 'running', { machineOnline: true }, true],
+      [
+        'Clone: done',
+        'cd',
+        'succeeded',
+        { result: { path: '/home/dev/src/project', existed: false } },
+        false,
+      ],
+      [
+        'Clone: the GitHub CLI is not signed in',
+        'cn',
+        'failed',
+        { error: { code: 'not-signed-in', message: '' } },
+        false,
+      ],
+      [
+        'Clone: git could not clone',
+        'cg',
+        'failed',
+        {
+          error: { code: 'clone', message: '' },
+          result: {
+            path: '/home/dev/src/project',
+            output:
+              "Cloning into '/home/dev/src/project'...\nfatal: repository 'https://example.test/acme/project.git/' not found",
+          },
+        },
+        false,
+      ],
+      [
+        'Clone: the folder holds something else',
+        'ce',
+        'failed',
+        { error: { code: 'exists', message: '' }, result: { path: '/home/dev/src/project' } },
+        false,
+      ],
+      [
+        'Clone: past 30 minutes',
+        'ct',
+        'failed',
+        { error: { code: 'timed-out', message: '' } },
+        false,
+      ],
+      [
+        'Clone: the machine restarted during the clone',
+        'ci',
+        'failed',
+        { error: { code: 'interrupted', message: '' } },
+        false,
+      ],
+      [
+        'Clone: the machine restarted before it began',
+        'cs',
+        'failed',
+        { error: { code: 'not-started', message: '' } },
+        false,
+      ],
+      [
+        'Clone: the folder was busy',
+        'cb',
+        'failed',
+        { error: { code: 'repo-busy', message: '' } },
+        false,
+      ],
+      [
+        'Clone: the machine may not hold it',
+        'ca',
+        'failed',
+        {
+          error: { code: 'not-allowed-here', message: '' },
+          result: {
+            path: '/home/dev/src/project',
+            detail: 'build-box runs no Podium daemon, so it cannot host repositories.',
+          },
+        },
+        false,
+      ],
+      ['Clone: cancelled', 'cc', 'cancelled', {}, false],
+    ] as const
+  ).map(([label, id, status, extra, inFlight]) => ({
+    label,
+    closed: false as const,
+    records: [
+      record(
+        id,
+        { status, cancelRequested: false, machineName: 'build-box', ...extra },
+        { inFlight, canCancel: inFlight },
+        repoCloneStatus,
+      ),
+    ],
+  })),
 ]
 
 function Harness() {
   return (
     <div className="mx-auto flex max-w-[54rem] flex-col gap-6 p-8 text-foreground">
-      {SCENES.map((scene) => (
+      {SCENES.filter((scene) => only === null || scene.label.startsWith(only)).map((scene) => (
         <div key={scene.label}>
           <p className="mb-2 text-[12px] text-muted-foreground">{scene.label}</p>
           <CommandStatusStripView
