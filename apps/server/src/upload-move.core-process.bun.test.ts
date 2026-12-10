@@ -13,6 +13,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           undefined,
           {
             roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
+            sharedStateDirectory: true,
             machineAt: 2,
             backgroundWorker: { 2: 'inline' },
             env: { 1: { PODIUM_TEST_UPLOAD_RELEASE: '1' } },

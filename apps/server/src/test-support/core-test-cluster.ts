@@ -498,13 +498,14 @@ function spawnCore(
   effectMode?: 'execute' | 'observe',
   /** More environment for this process, set last (POD-7901: a deployment's own settings). */
   extraEnv: Readonly<Record<string, string>> = {},
+  sharedStateDirectory = false,
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
   // serves the socket, every other opens it as a second writer. On Postgres each Core keeps a
   // state directory of its own, and the database is the URL's.
   const sqlite = databaseUrl === undefined
-  const stateDir = join(root, sqlite ? '0' : String(index))
+  const stateDir = join(root, sqlite || sharedStateDirectory ? '0' : String(index))
   // Keep the test runtime's live-state guard and replace the deployment settings.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('PODIUM_')),
@@ -994,8 +995,11 @@ export async function startCoreTestCluster(
     reactions = false,
     syncChild = {},
     env = {},
+    sharedStateDirectory = false,
   }: {
     postgresProcesses?: number
+    /** Share local user files on Postgres too, for one deployment with separate server roles. */
+    sharedStateDirectory?: boolean
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
     sqliteProcesses?: number
     /**
@@ -1106,6 +1110,7 @@ export async function startCoreTestCluster(
             ? 'execute'
             : 'observe',
         env[index],
+        sharedStateDirectory,
       )
     cores.set(index, core)
     try {

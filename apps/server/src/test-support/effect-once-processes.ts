@@ -23,6 +23,8 @@ export interface EffectOnceAcrossProcesses {
 
 /** Who runs what in the check; every field has the two-process default. */
 export interface EffectOnceProcessOptions {
+  /** One local file store shared by every process, including on Postgres. */
+  readonly sharedStateDirectory?: boolean
   /**
    * The server roles of each process, by index (`PODIUM_SERVER_ROLES`). Default: two
    * processes with every role. A request from a client app goes to two `api` processes
@@ -61,6 +63,7 @@ export async function expectEffectOnceAcrossProcesses(
     postgresProcesses: size,
     sqliteProcesses: size,
     roles,
+    sharedStateDirectory: options.sharedStateDirectory,
     wakeUpPollMs: 60_000,
     env: options.env,
     ...(options.backgroundWorker ? { backgroundWorker: options.backgroundWorker } : {}),
@@ -100,7 +103,9 @@ export async function expectEffectOnceAcrossProcesses(
     if (triggers.some((outcome) => outcome !== 'ok'))
       throw new Error(`${scenario}: a trigger failed: ${JSON.stringify(triggers)}`)
     if (counts.some((count) => count !== 1))
-      throw new Error(`${scenario}: the effect happened ${JSON.stringify(counts)} times, not once`)
+      throw new Error(
+        `${scenario}: the effect happened ${JSON.stringify(counts)} times, not once; answers ${JSON.stringify(settled.map((one) => one.answer))}; worker log ${cluster.output(options.machineAt ?? 0).slice(-4000)}`,
+      )
     await verify?.(cluster)
     return { counts, triggers, answers: settled.map((one) => one.answer) }
   } finally {
