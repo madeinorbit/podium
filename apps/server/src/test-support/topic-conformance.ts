@@ -503,11 +503,19 @@ export async function createTopicWorld(
   const savedReadings = new SavedReadings({
     repository: {
       saveSessionContextUse: async (sessionId, value, observedAt, machineId) => {
-        savedContext.set(sessionId, { sessionId, value, observedAt, machineId, savedAt: 0,
-          session: { status: 'live', machineId: MACHINE, deleted: false }, linkHolder: undefined })
+        savedContext.set(sessionId, {
+          sessionId,
+          value,
+          observedAt,
+          machineId,
+          savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false },
+          linkHolder: undefined,
+        })
         return true
       },
-      sessionContextUses: async (ids) => new Map(ids.flatMap((id) => savedContext.has(id) ? [[id, savedContext.get(id)!]] : [])),
+      sessionContextUses: async (ids) =>
+        new Map(ids.flatMap((id) => (savedContext.has(id) ? [[id, savedContext.get(id)!]] : []))),
       saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
         savedActivity.set(sessionId, {
           sessionId,
@@ -567,7 +575,10 @@ export async function createTopicWorld(
     ),
     'session.condition': counted('session.condition', sessionProducer('session.condition')),
     'session.activity': counted('session.activity', savedReadings.producer('session.activity')),
-    'session.contextUse': counted('session.contextUse', savedReadings.producer('session.contextUse')),
+    'session.contextUse': counted(
+      'session.contextUse',
+      savedReadings.producer('session.contextUse'),
+    ),
     'machine.condition': counted('machine.condition', {
       snapshot: (id) => conditions.snapshot(asMachineId(id)),
     }),
@@ -707,8 +718,18 @@ export async function createTopicWorld(
         )
         await savedReadings.changed('session.activity', SESSION)
         const at = new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString()
-        await savedReadings.saveReading('session.contextUse', SESSION,
-          { usedTokens: null, capacityTokens: null, percent: activityReading % 100, measuredAt: at }, at, MACHINE)
+        await savedReadings.saveReading(
+          'session.contextUse',
+          SESSION,
+          {
+            usedTokens: null,
+            capacityTokens: null,
+            percent: activityReading % 100,
+            measuredAt: at,
+          },
+          at,
+          MACHINE,
+        )
         await savedReadings.changed('session.contextUse', SESSION)
       },
     },

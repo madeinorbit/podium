@@ -95,9 +95,14 @@ interface AskWire {
   snapshot: { sessionId: SessionId; status: string; phase?: string; issueId?: IssueId } | null
 }
 
-function contextLabel(percent: number | null | undefined, reading?: StatusWire['contextUse']): string {
+function contextLabel(
+  percent: number | null | undefined,
+  reading?: StatusWire['contextUse'],
+): string {
   if (percent == null) return 'unknown'
-  return reading ? `${percent}% (${reading.state === 'lastKnown' ? 'last known' : 'live'}, observed ${reading.observedAt}, measured ${reading.value.measuredAt})` : `${percent}%`
+  return reading
+    ? `${percent}% (${reading.state === 'lastKnown' ? 'last known' : 'live'}, observed ${reading.observedAt}, measured ${reading.value.measuredAt})`
+    : `${percent}%`
 }
 
 /**

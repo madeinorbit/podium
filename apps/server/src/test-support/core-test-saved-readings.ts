@@ -22,11 +22,11 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SavedReadings } from '../modules/live-readings'
 import { LinkRows } from '../modules/machine-queries/link-rows'
-import type { SessionStore } from '../store'
-import { SessionFactsReader } from '../modules/sessions/facts'
-import { SessionRecords, subjectMeta } from '../modules/sessions/records'
 import { readSessionContextUse } from '../modules/sessions/context-reads'
+import { SessionFactsReader } from '../modules/sessions/facts'
 import { SessionReadToolkit, type SessionReadToolkitDeps } from '../modules/sessions/read-toolkit'
+import { SessionRecords, subjectMeta } from '../modules/sessions/records'
+import type { SessionStore } from '../store'
 
 import { seedSessionRow } from './session-row-seed'
 
@@ -56,7 +56,10 @@ export interface CoreSavedReadingFrame {
   readonly at: number
 }
 
-export function coreTestSavedReadings(store: SessionStore, linked: (machineId: MachineId) => boolean) {
+export function coreTestSavedReadings(
+  store: SessionStore,
+  linked: (machineId: MachineId) => boolean,
+) {
   const frames: CoreSavedReadingFrame[] = []
   const holder = `core-test-${randomUUID()}`
   const linkedHere = new Set<MachineId>()
@@ -103,7 +106,8 @@ export function coreTestSavedReadings(store: SessionStore, linked: (machineId: M
         const records = new SessionRecords({ store, sessions: new Map() })
         const facts = new SessionFactsReader(new Map(), records, readings)
         const context = await readSessionContextUse(readings, id)
-        const metadata = async () => [...(await records.resolve([id], 'facts.byIds')).values()].map(subjectMeta)
+        const metadata = async () =>
+          [...(await records.resolve([id], 'facts.byIds')).values()].map(subjectMeta)
         const toolkit = new SessionReadToolkit({
           readSessionFactsByIds: (ids) => facts.readByIds(ids),
           readSessionFactsByIdPrefix: (prefix) => facts.readByIdPrefix(prefix),
@@ -119,7 +123,11 @@ export function coreTestSavedReadings(store: SessionStore, linked: (machineId: M
           events: { appendEvent: async () => 1 },
           now: () => new Date().toISOString(),
         } as unknown as SessionReadToolkitDeps)
-        return { reading: context ?? null, facts: await facts.readByIds([id]), status: await toolkit.status(id, 'operator') }
+        return {
+          reading: context ?? null,
+          facts: await facts.readByIds([id]),
+          status: await toolkit.status(id, 'operator'),
+        }
       }
       case 'session': {
         const owner = asUserId((await store.users.earliestAdmin())?.id ?? 'user-test-owner')

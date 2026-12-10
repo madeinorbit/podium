@@ -130,7 +130,8 @@ export const sessionTitleReport = define({
  * `session.activity` (POD-8050). The long form of `defineSavedReadingKind`: its merge, the busy
  * edge and the offer (`reportActivity`).
  */
-export const sessionContextUseReport = defineSavedReadingKind<MachineReportPorts>('session.contextUse')
+export const sessionContextUseReport =
+  defineSavedReadingKind<MachineReportPorts>('session.contextUse')
 
 export const sessionActivityReport = define({
   kind: K.sessionActivity,

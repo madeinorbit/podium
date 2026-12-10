@@ -38,9 +38,9 @@ import {
   type MachineId,
   SAVED_LIVE_PARTS,
   type SavedLiveTopic,
+  type SessionContextUseSaved,
   type SessionId,
   type SessionStatus,
-  type SessionContextUseSaved,
 } from '@podium/model'
 import type { TopicValueState } from '@podium/protocol'
 import { type TopicProducer, TopicReading } from '../../gateway/topic-routing'
@@ -119,7 +119,12 @@ export type SavedReadingsPort = Pick<
 const TABLES: { readonly [K in SavedLiveTopic]: SavedTable } = {
   'session.contextUse': {
     save: (repository, id, value, observedAt, machineId) =>
-      repository.saveSessionContextUse(id as SessionId, value as SessionContextUseSaved, observedAt, machineId),
+      repository.saveSessionContextUse(
+        id as SessionId,
+        value as SessionContextUseSaved,
+        observedAt,
+        machineId,
+      ),
     read: (repository, ids) => repository.sessionContextUses(ids as SessionId[]),
     resting: (value) => value,
   },

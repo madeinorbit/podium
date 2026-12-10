@@ -15,12 +15,12 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SavedReadings } from '../modules/live-readings'
+import { storedCondition } from '../modules/sessions/live-topics'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { countStatements } from '../test-support/statement-count'
-import { SavedReadings } from '../modules/live-readings'
-import { storedCondition } from '../modules/sessions/live-topics'
 import type { SavedSessionActivity } from './saved-readings'
 
 const stores: SessionStore[] = []
@@ -169,7 +169,6 @@ describe('reading saved activity', () => {
   })
 })
 
-
 describe('saved context use', () => {
   it('writes no change-log entries with capture armed; duplicate and late saves do nothing', async () => {
     const store = await open()
@@ -180,7 +179,14 @@ describe('saved context use', () => {
     expect(await store.savedReadings.saveSessionContextUse(id, value, at(2), M1)).toBe(true)
     expect(await store.savedReadings.saveSessionContextUse(id, value, at(2), M1)).toBe(false)
     expect(await store.savedReadings.saveSessionContextUse(id, value, at(1), M1)).toBe(false)
-    expect(await store.savedReadings.saveSessionContextUse(id, { ...value, usedTokens: 1000, percent: 1 }, at(3), M1)).toBe(true)
+    expect(
+      await store.savedReadings.saveSessionContextUse(
+        id,
+        { ...value, usedTokens: 1000, percent: 1 },
+        at(3),
+        M1,
+      ),
+    ).toBe(true)
     expect((await store.savedReadings.sessionContextUses([id])).get(id)?.value.percent).toBe(1)
     expect(await store.sync.changesSince(position, 10000)).toEqual([])
   })
@@ -190,11 +196,21 @@ describe('saved context use', () => {
     const id = await sessionRow(store, 'context-rest')
     const value = { usedTokens: null, capacityTokens: null, percent: 42, measuredAt: at(1) }
     await store.savedReadings.saveSessionContextUse(id, value, at(2), M1)
-    const readings = new SavedReadings({ repository: store.savedReadings, links: { linkedHere: () => true, holder: undefined }, publish: () => {} })
+    const readings = new SavedReadings({
+      repository: store.savedReadings,
+      links: { linkedHere: () => true, holder: undefined },
+      publish: () => {},
+    })
     const row = (await store.sessions.loadSession(id))!
     await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'hibernated' })
-    expect(await readings.readSavedReading('session.contextUse', id)).toEqual({ state: 'lastKnown', value, observedAt: at(2) })
-    expect(storedCondition({ geometry: null, status: 'hibernated', exitCode: null, contextUse: value })).toEqual({ requestsGated: 0, contextUsagePercent: 42 })
+    expect(await readings.readSavedReading('session.contextUse', id)).toEqual({
+      state: 'lastKnown',
+      value,
+      observedAt: at(2),
+    })
+    expect(
+      storedCondition({ geometry: null, status: 'hibernated', exitCode: null, contextUse: value }),
+    ).toEqual({ requestsGated: 0, contextUsagePercent: 42 })
     await store.sessions.purgeSession(fixtureWriteScope(), id)
     expect(await store.savedReadings.sessionContextUses([id])).toEqual(new Map())
     expect(await readings.readSavedReading('session.contextUse', id)).toBeUndefined()

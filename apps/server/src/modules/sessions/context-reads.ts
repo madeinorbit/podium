@@ -1,5 +1,4 @@
 import { type MachineId, type SessionId, sameContextSample } from '@podium/model'
-import type { SavedReadings } from '../live-readings'
 import {
   admitContextReadResult,
   type ContextObservation,
@@ -8,6 +7,7 @@ import {
   SessionContextReadInput as Input,
   type SessionContextReadInput,
 } from '@podium/protocol/daemon'
+import type { SavedReadings } from '../live-readings'
 
 interface BoundContextSession {
   machineId: MachineId

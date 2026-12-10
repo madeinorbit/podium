@@ -11,7 +11,7 @@
  * Nothing here is captured: the table is no record source, so a write is no `captureWrite`.
  */
 
-import type { MachineId, SessionId, SessionStatus, SessionContextUseSaved } from '@podium/model'
+import type { MachineId, SessionContextUseSaved, SessionId, SessionStatus } from '@podium/model'
 import { and, eq, sql } from 'drizzle-orm'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
@@ -163,7 +163,6 @@ const deleteOfSession = prepared((db, t) =>
     .prepare(),
 )
 
-
 const saveContext = prepared((db, t) =>
   db
     .insert(contextUse(t))
@@ -194,7 +193,6 @@ const saveContext = prepared((db, t) =>
     .returning({ sessionId: contextUse(t).sessionId })
     .prepare(),
 )
-
 
 const contextByIds = preparedFamily((db, t, size: number) =>
   db
@@ -231,14 +229,14 @@ const contextByIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
-
 const deleteContextOfSession = prepared((db, t) =>
   db
     .delete(contextUse(t))
-    .where(inWorkspace(contextUse(t), eq(contextUse(t).sessionId, param(contextUse(t).sessionId, 'id'))))
+    .where(
+      inWorkspace(contextUse(t), eq(contextUse(t).sessionId, param(contextUse(t).sessionId, 'id'))),
+    )
     .prepare(),
 )
-
 
 /** Remove a session's saved readings, in the caller's transaction (`purgeSession`). */
 export async function deleteSavedReadingsOfSession(
@@ -347,7 +345,9 @@ export class SavedReadingsRepository {
     observedAt: string,
     machineId: MachineId,
   ): Promise<boolean> {
-    return (await saveContext(this.db).all({ sessionId, ...value, observedAt, machineId })).length > 0
+    return (
+      (await saveContext(this.db).all({ sessionId, ...value, observedAt, machineId })).length > 0
+    )
   }
 
   async sessionContextUses(
@@ -361,15 +361,18 @@ export class SavedReadingsRepository {
       for (const row of await contextByIds(this.db, size).all(inListValues(chunk, size))) {
         out.set(row.sessionId, {
           sessionId: row.sessionId,
-          value: { usedTokens: row.usedTokens, capacityTokens: row.capacityTokens,
-            percent: row.percent, measuredAt: row.measuredAt },
+          value: {
+            usedTokens: row.usedTokens,
+            capacityTokens: row.capacityTokens,
+            percent: row.percent,
+            measuredAt: row.measuredAt,
+          },
           ...metadataOf(row),
         })
       }
     }
     return out
   }
-
 }
 
 /**

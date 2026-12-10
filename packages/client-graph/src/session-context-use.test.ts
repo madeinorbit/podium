@@ -27,7 +27,9 @@ describe('saved context use in the client', () => {
       expect(f.model.contextState).toBe('stale')
       expect(f.model.contextLastAt).toBe(at)
       expect(f.model.contextDetailLevel).toBe('none')
-    } finally { f.pool.dispose() }
+    } finally {
+      f.pool.dispose()
+    }
   })
   it('an offline cold start has no saved value before the disk cache lands', () => {
     const f = sessionContextFixture()
@@ -35,6 +37,8 @@ describe('saved context use in the client', () => {
       f.live.online('m1', false)
       expect(f.model.contextPercent).toBeUndefined()
       expect(f.model.contextLastAt).toBeUndefined()
-    } finally { f.pool.dispose() }
+    } finally {
+      f.pool.dispose()
+    }
   })
 })

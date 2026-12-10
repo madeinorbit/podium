@@ -13,7 +13,10 @@ import { type ReportValue, reportValueKey } from './db'
 const log = createLogger('daemon:session-context-use')
 
 export interface SessionContextUseDeps {
-  readonly report?: Pick<ReportValue<SessionContextUseReport>, 'set' | 'remove' | 'retain' | 'values'>
+  readonly report?: Pick<
+    ReportValue<SessionContextUseReport>,
+    'set' | 'remove' | 'retain' | 'values'
+  >
   readonly releaseGap: (key: string) => void
   readonly now?: () => number
 }
@@ -37,8 +40,14 @@ export function createSessionContextUse(deps: SessionContextUseDeps) {
         if (context?.status !== 'available' || context.occupancy.percent === undefined) return
         value = {
           sessionId: message.sessionId,
-          usedTokens: context.occupancy.usedTokens === undefined ? null : Math.round(context.occupancy.usedTokens.value),
-          capacityTokens: context.effectiveCapacity === undefined ? null : Math.round(context.effectiveCapacity.value),
+          usedTokens:
+            context.occupancy.usedTokens === undefined
+              ? null
+              : Math.round(context.occupancy.usedTokens.value),
+          capacityTokens:
+            context.effectiveCapacity === undefined
+              ? null
+              : Math.round(context.effectiveCapacity.value),
           percent: Math.min(100, Math.max(0, Math.round(context.occupancy.percent.value))),
           measuredAt: context.sample.at,
         }
@@ -60,7 +69,8 @@ export function createSessionContextUse(deps: SessionContextUseDeps) {
     retain(sessionIds: ReadonlySet<string>): void {
       try {
         for (const { sessionId } of deps.report?.values() ?? []) {
-          if (!sessionIds.has(sessionId)) deps.releaseGap(reportValueKey('sessionContextUse', sessionId))
+          if (!sessionIds.has(sessionId))
+            deps.releaseGap(reportValueKey('sessionContextUse', sessionId))
         }
         deps.report?.retain(sessionIds)
       } catch (err) {

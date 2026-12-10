@@ -38,13 +38,17 @@ function daemonOn(socket: WebSocket) {
   }
 }
 
-
 /** Each body represents one source path's coarse saved report: a normalized token
  * measurement and a terminal-family percent-only measurement. The daemon keeper's
  * tests exercise extraction from the actual outgoing frames. */
-test.each(['sqlite', 'pg'] as const)('%s: context survives API and machine restarts with no new measurement', async (engine) => {
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: context survives API and machine restarts with no new measurement', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    sqliteProcesses: 2, postgresProcesses: 2, roles: { 0: 'api', 1: 'machine' },
+    sqliteProcesses: 2,
+    postgresProcesses: 2,
+    roles: { 0: 'api', 1: 'machine' },
   })
   try {
     const enrolled = await cluster.enrollDaemon(1)
@@ -55,23 +59,45 @@ test.each(['sqlite', 'pg'] as const)('%s: context survives API and machine resta
     const observedAt = '2026-12-10T12:00:01.000Z'
     const ids = ['context-rich', 'context-terminal']
     for (const [n, sessionId] of ids.entries()) {
-      await cluster.sessionRow(0, { op: 'seed', row: { sessionId, machineId: enrolled.machineId, status: 'live' } })
-      const before = await cluster.savedReadings(0, { op: 'context', sessionId }) as { status: { contextUsagePercent: number | null } }
+      await cluster.sessionRow(0, {
+        op: 'seed',
+        row: { sessionId, machineId: enrolled.machineId, status: 'live' },
+      })
+      const before = (await cluster.savedReadings(0, { op: 'context', sessionId })) as {
+        status: { contextUsagePercent: number | null }
+      }
       expect(before.status.contextUsagePercent).toBeNull()
-      await reports.send([{ kind: 'sessionContextUse', body: {
-        sessionId, usedTokens: n === 0 ? 42000 : null, capacityTokens: n === 0 ? 100000 : null,
-        percent: n === 0 ? 42 : 17, measuredAt, observedAt,
-      } }])
+      await reports.send([
+        {
+          kind: 'sessionContextUse',
+          body: {
+            sessionId,
+            usedTokens: n === 0 ? 42000 : null,
+            capacityTokens: n === 0 ? 100000 : null,
+            percent: n === 0 ? 42 : 17,
+            measuredAt,
+            observedAt,
+          },
+        },
+      ])
     }
     const verify = async (state: 'live' | 'lastKnown') => {
       for (const [n, sessionId] of ids.entries()) {
-        const result = await cluster.savedReadings(0, { op: 'context', sessionId }) as {
-          reading: unknown; facts: unknown[]; status: unknown
+        const result = (await cluster.savedReadings(0, { op: 'context', sessionId })) as {
+          reading: unknown
+          facts: unknown[]
+          status: unknown
         }
         const expected = { state, value: { percent: n === 0 ? 42 : 17, measuredAt }, observedAt }
         expect(result.reading).toMatchObject(expected)
-        expect(result.facts[0]).toMatchObject({ contextUsagePercent: n === 0 ? 42 : 17, contextUse: expected })
-        expect(result.status).toMatchObject({ contextUsagePercent: n === 0 ? 42 : 17, contextUse: expected })
+        expect(result.facts[0]).toMatchObject({
+          contextUsagePercent: n === 0 ? 42 : 17,
+          contextUse: expected,
+        })
+        expect(result.status).toMatchObject({
+          contextUsagePercent: n === 0 ? 42 : 17,
+          contextUse: expected,
+        })
       }
     }
     await verify('live')
@@ -87,16 +113,37 @@ test.each(['sqlite', 'pg'] as const)('%s: context survives API and machine resta
     await reports.attach(daemonOn(reconnected))
     await verify('live')
     // A lower measurement after compaction wins by observedAt. A late value cannot undo it.
-    await reports.send([{ kind: 'sessionContextUse', body: {
-      sessionId: ids[0], usedTokens: 1000, capacityTokens: 100000, percent: 1,
-      measuredAt, observedAt: '2026-12-10T12:00:02.000Z',
-    } }])
-    await reports.send([{ kind: 'sessionContextUse', body: {
-      sessionId: ids[0], usedTokens: 42000, capacityTokens: 100000, percent: 42, measuredAt, observedAt,
-    } }])
+    await reports.send([
+      {
+        kind: 'sessionContextUse',
+        body: {
+          sessionId: ids[0],
+          usedTokens: 1000,
+          capacityTokens: 100000,
+          percent: 1,
+          measuredAt,
+          observedAt: '2026-12-10T12:00:02.000Z',
+        },
+      },
+    ])
+    await reports.send([
+      {
+        kind: 'sessionContextUse',
+        body: {
+          sessionId: ids[0],
+          usedTokens: 42000,
+          capacityTokens: 100000,
+          percent: 42,
+          measuredAt,
+          observedAt,
+        },
+      },
+    ])
     expect(await cluster.savedReadings(0, { op: 'context', sessionId: ids[0]! })).toMatchObject({
       status: { contextUsagePercent: 1, contextUse: { observedAt: '2026-12-10T12:00:02.000Z' } },
     })
     reconnected.terminate()
-  } finally { await cluster.close() }
+  } finally {
+    await cluster.close()
+  }
 }, 150_000)

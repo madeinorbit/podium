@@ -415,7 +415,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
             geometry: row.geometry,
             status: row.status,
             exitCode: row.exitCode,
-            contextUse: (await deps.savedReadings.readSavedReading('session.contextUse', sessionId))?.value,
+            contextUse: (await deps.savedReadings.readSavedReading('session.contextUse', sessionId))
+              ?.value,
           }
         : undefined
     },

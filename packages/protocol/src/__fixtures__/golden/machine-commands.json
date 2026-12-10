@@ -975,6 +975,123 @@
       "encoded": "{\"path\":\"path\"}"
     },
     {
+      "schema": "WorktreeEnsureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "plan": {
+          "issueId": "plan.issueId",
+          "repoPath": "plan.repoPath",
+          "path": "plan.path",
+          "branch": "plan.branch"
+        },
+        "issueWorktree": {
+          "issueId": "issueWorktree.issueId",
+          "before": {
+            "worktreePath": null,
+            "pendingSince": null,
+            "branch": null,
+            "machineId": null,
+            "repoPath": "issueWorktree.before.repoPath",
+            "stage": "issueWorktree.before.stage"
+          },
+          "wrote": {
+            "worktreePath": null,
+            "pendingSince": null,
+            "branch": null,
+            "machineId": null,
+            "repoPath": "issueWorktree.wrote.repoPath",
+            "stage": "issueWorktree.wrote.stage"
+          }
+        },
+        "sessions": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"plan\":{\"issueId\":\"plan.issueId\",\"repoPath\":\"plan.repoPath\",\"path\":\"plan.path\",\"branch\":\"plan.branch\"},\"issueWorktree\":{\"issueId\":\"issueWorktree.issueId\",\"before\":{\"worktreePath\":null,\"pendingSince\":null,\"branch\":null,\"machineId\":null,\"repoPath\":\"issueWorktree.before.repoPath\",\"stage\":\"issueWorktree.before.stage\"},\"wrote\":{\"worktreePath\":null,\"pendingSince\":null,\"branch\":null,\"machineId\":null,\"repoPath\":\"issueWorktree.wrote.repoPath\",\"stage\":\"issueWorktree.wrote.stage\"}},\"sessions\":[]}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandBody",
+      "variant": "full",
+      "wire": {
+        "plan": {
+          "issueId": "plan.issueId",
+          "repoPath": "plan.repoPath",
+          "path": "plan.path",
+          "branch": "plan.branch",
+          "create": {
+            "startPoint": "plan.create.startPoint"
+          },
+          "commit": "plan.commit"
+        },
+        "issueWorktree": {
+          "issueId": "issueWorktree.issueId",
+          "before": {
+            "worktreePath": "issueWorktree.before.worktreePath",
+            "pendingSince": "issueWorktree.before.pendingSince",
+            "branch": "issueWorktree.before.branch",
+            "machineId": "issueWorktree.before.machineId",
+            "repoPath": "issueWorktree.before.repoPath",
+            "stage": "issueWorktree.before.stage"
+          },
+          "wrote": {
+            "worktreePath": "issueWorktree.wrote.worktreePath",
+            "pendingSince": "issueWorktree.wrote.pendingSince",
+            "branch": "issueWorktree.wrote.branch",
+            "machineId": "issueWorktree.wrote.machineId",
+            "repoPath": "issueWorktree.wrote.repoPath",
+            "stage": "issueWorktree.wrote.stage"
+          },
+          "issueStart": true
+        },
+        "sessions": [
+          {
+            "id": "sessions[0].id",
+            "cwd": "sessions[0].cwd"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"plan\":{\"issueId\":\"plan.issueId\",\"repoPath\":\"plan.repoPath\",\"path\":\"plan.path\",\"branch\":\"plan.branch\",\"create\":{\"startPoint\":\"plan.create.startPoint\"},\"commit\":\"plan.commit\"},\"issueWorktree\":{\"issueId\":\"issueWorktree.issueId\",\"before\":{\"worktreePath\":\"issueWorktree.before.worktreePath\",\"pendingSince\":\"issueWorktree.before.pendingSince\",\"branch\":\"issueWorktree.before.branch\",\"machineId\":\"issueWorktree.before.machineId\",\"repoPath\":\"issueWorktree.before.repoPath\",\"stage\":\"issueWorktree.before.stage\"},\"wrote\":{\"worktreePath\":\"issueWorktree.wrote.worktreePath\",\"pendingSince\":\"issueWorktree.wrote.pendingSince\",\"branch\":\"issueWorktree.wrote.branch\",\"machineId\":\"issueWorktree.wrote.machineId\",\"repoPath\":\"issueWorktree.wrote.repoPath\",\"stage\":\"issueWorktree.wrote.stage\"},\"issueStart\":true},\"sessions\":[{\"id\":\"sessions[0].id\",\"cwd\":\"sessions[0].cwd\"}]}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "WorktreeEnsureCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "branch": "branch",
+        "created": true,
+        "reason": "missing-repository",
+        "detail": {
+          "issueId": "detail.issueId",
+          "repoPath": "detail.repoPath",
+          "path": "detail.path",
+          "branch": "detail.branch",
+          "foundBranch": "detail.foundBranch",
+          "startPoints": ["detail.startPoints[0]"],
+          "commit": "detail.commit",
+          "lockFile": "detail.lockFile",
+          "output": "detail.output",
+          "truncated": true
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"branch\":\"branch\",\"created\":true,\"reason\":\"missing-repository\",\"detail\":{\"issueId\":\"detail.issueId\",\"repoPath\":\"detail.repoPath\",\"path\":\"detail.path\",\"branch\":\"detail.branch\",\"foundBranch\":\"detail.foundBranch\",\"startPoints\":[\"detail.startPoints[0]\"],\"commit\":\"detail.commit\",\"lockFile\":\"detail.lockFile\",\"output\":\"detail.output\",\"truncated\":true}}"
+    },
+    {
       "schema": "WorktreeFreeCommandBody",
       "variant": "minimal",
       "wire": {

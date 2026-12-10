@@ -30,7 +30,7 @@
  * forgets it when the last subscriber leaves.
  */
 
-import type { Geometry, SessionId, SessionContextUseSaved } from '@podium/model'
+import type { Geometry, SessionContextUseSaved, SessionId } from '@podium/model'
 import type { SessionConditionPayload, SessionTerminalStatePayload } from '@podium/protocol'
 import type { Session } from './session'
 
@@ -107,7 +107,10 @@ export function storedTerminalState(row: StoredSessionLive): SessionTerminalStat
 
 /** The condition of a session this process does not hold: nothing gated. */
 export function storedCondition(row: StoredSessionLive): SessionConditionPayload {
-  return { requestsGated: 0, ...(row.contextUse ? { contextUsagePercent: row.contextUse.percent } : {}) }
+  return {
+    requestsGated: 0,
+    ...(row.contextUse ? { contextUsagePercent: row.contextUse.percent } : {}),
+  }
 }
 
 /** What a session that left this process reads as, from the last value it sent. */
@@ -190,7 +193,12 @@ export class SessionLiveTopics {
     sessionId: SessionId,
   ): PayloadOf<K> | undefined | Promise<PayloadOf<K> | undefined> {
     const session = this.deps.session(sessionId)
-    if (session && (running(session.status) || kind === 'session.terminalState' || measured(session.contextObservation?.context))) {
+    if (
+      session &&
+      (running(session.status) ||
+        kind === 'session.terminalState' ||
+        measured(session.contextObservation?.context))
+    ) {
       const value = this.remember(kind, sessionId, this.live(kind, session))
       if (kind === 'session.condition') this.askTranscript(sessionId, session.status)
       return value
@@ -198,7 +206,13 @@ export class SessionLiveTopics {
     return this.deps.stored(sessionId).then((row) => {
       // It may have become resident while the row was read: the terminal wins.
       const now = this.deps.session(sessionId)
-      if (now && (running(now.status) || kind === 'session.terminalState' || measured(now.contextObservation?.context))) return this.remember(kind, sessionId, this.live(kind, now))
+      if (
+        now &&
+        (running(now.status) ||
+          kind === 'session.terminalState' ||
+          measured(now.contextObservation?.context))
+      )
+        return this.remember(kind, sessionId, this.live(kind, now))
       if (!row) return undefined
       const value = (
         kind === 'session.terminalState' ? storedTerminalState(row) : storedCondition(row)
@@ -219,7 +233,12 @@ export class SessionLiveTopics {
     if (!sent || !ask || sent.transcriptAsked || running(status)) return
     const current = (sent.value as SessionConditionPayload | undefined)?.context
     const session = this.deps.session(sessionId)
-    if ((sent.value as SessionConditionPayload | undefined)?.contextUsagePercent !== undefined || measured(current) || measured(session?.contextObservation?.context)) return
+    if (
+      (sent.value as SessionConditionPayload | undefined)?.contextUsagePercent !== undefined ||
+      measured(current) ||
+      measured(session?.contextObservation?.context)
+    )
+      return
     sent.transcriptAsked = true
     void ask(sessionId)
       .then((context) => {

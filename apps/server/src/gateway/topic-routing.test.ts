@@ -38,7 +38,7 @@ function fixture(use = true) {
     'session.terminalState': {},
     'session.condition': {},
     'session.activity': {},
-        'session.contextUse': {},
+    'session.contextUse': {},
     'session.desktop': {},
     'session.murmurLabel': {},
   }

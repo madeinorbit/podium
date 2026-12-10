@@ -1385,6 +1385,19 @@ CREATE TABLE "session_activity" (
 	CONSTRAINT "session_activity_pk" PRIMARY KEY("workspace_id","session_id")
 );
 --> statement-breakpoint
+CREATE TABLE "session_context_use" (
+	"session_id" text COLLATE "C",
+	"used_tokens" bigint,
+	"capacity_tokens" bigint,
+	"percent" bigint NOT NULL,
+	"measured_at" timestamp(3) with time zone NOT NULL,
+	"observed_at" timestamp(3) with time zone NOT NULL,
+	"machine_id" text COLLATE "C" NOT NULL,
+	"saved_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "session_context_use_pk" PRIMARY KEY("workspace_id","session_id")
+);
+--> statement-breakpoint
 CREATE TABLE "session_drafts" (
 	"session_id" text COLLATE "C",
 	"text" text COLLATE "C" NOT NULL,

@@ -1655,8 +1655,9 @@ export class SessionModel extends EntityModel {
   }
   @lazy private get contextUsingSaved(): boolean {
     const condition = this.contextReading
-    const percent = condition?.known
-      ? condition.value.context?.status === 'available' || condition.value.context?.status === 'stale'
+    const percent = condition?.known && !this.contextSessionUnavailable
+      ? condition.value.context?.status === 'available' ||
+        condition.value.context?.status === 'stale'
         ? condition.value.context.occupancy.percent?.value
         : condition.value.contextUsagePercent
       : undefined
@@ -1671,7 +1672,9 @@ export class SessionModel extends EntityModel {
   @lazy get contextMeasuredAt(): string | undefined {
     if (this.contextUsingSaved) return this.savedContextUse?.measuredAt
     const context = this.context
-    return context?.status === 'available' || context?.status === 'stale' ? context.sample.at : undefined
+    return context?.status === 'available' || context?.status === 'stale'
+      ? context.sample.at
+      : undefined
   }
   /** Original observation, including identity, model, accuracy and event time.
    * Requested model changes never relabel it. Offline is derived below. */
@@ -1783,7 +1786,8 @@ export class SessionModel extends EntityModel {
       return { code: 'session-gone', message: 'This session is no longer available' }
     if (isGone(this.contextImplementation))
       return { code: 'machine-gone', message: 'This session’s machine is no longer available' }
-    if (this.contextUsingSaved) return { code: 'last-known', message: 'Last context measurement made by the machine' }
+    if (this.contextUsingSaved)
+      return { code: 'last-known', message: 'Last context measurement made by the machine' }
     const context = this.context
     if (context && context.status !== 'available') return context.reason
     if (this.contextState === 'stale')

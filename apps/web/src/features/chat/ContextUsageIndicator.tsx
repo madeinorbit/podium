@@ -19,14 +19,22 @@ import { usePanelVisible } from '@/app/panel-visible'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
+import { useAgeNow } from '@/lib/clock-hooks'
 import { MENU_HOVER_CARD } from '@/lib/menu-surface'
 import { cn } from '@/lib/utils'
-import { useAgeNow } from '@/lib/clock-hooks'
 
-const ContextLastKnownAge = observer(function ContextLastKnownAge({ session }: { session: SessionModel }) {
+const ContextLastKnownAge = observer(function ContextLastKnownAge({
+  session,
+}: {
+  session: SessionModel
+}) {
   const at = session.contextLastAt
   const now = useAgeNow(at ?? 0, 0, at !== undefined)
-  return at === undefined ? null : <p className="text-text-dim">Last known · <time dateTime={new Date(at).toISOString()}>{relativeTime(at, now)}</time></p>
+  return at === undefined ? null : (
+    <p className="text-text-dim">
+      Last known · <time dateTime={new Date(at).toISOString()}>{relativeTime(at, now)}</time>
+    </p>
+  )
 })
 
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })

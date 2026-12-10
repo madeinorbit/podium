@@ -244,8 +244,10 @@ function declareDaemonReportKinds(
     sessionContextUse: store.value(kinds.sessionContextUse, {
       key: (body) => body.sessionId,
       minGapMs: SAVED_LIVE_PARTS.get('session.contextUse')?.source.minGapMs,
-      equals: (a, b) => a.usedTokens === b.usedTokens &&
-        a.capacityTokens === b.capacityTokens && a.percent === b.percent,
+      equals: (a, b) =>
+        a.usedTokens === b.usedTokens &&
+        a.capacityTokens === b.capacityTokens &&
+        a.percent === b.percent,
     }),
     // The time of the session's last runtime event or observation of its agent working (POD-7678,
     // POD-8052): only a newer time is a change.

@@ -2905,6 +2905,31 @@ export const sessionActivity = pgTable(
   ],
 )
 
+export const sessionContextUse = pgTable(
+  'session_context_use',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionContextUse'>['sessionId']>(),
+    usedTokens: int8('used_tokens').$type<SqliteRow<'sessionContextUse'>['usedTokens']>(),
+    capacityTokens:
+      int8('capacity_tokens').$type<SqliteRow<'sessionContextUse'>['capacityTokens']>(),
+    percent: int8('percent').notNull().$type<SqliteRow<'sessionContextUse'>['percent']>(),
+    measuredAt: isoTimestamp('measured_at')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['measuredAt']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionContextUse'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionContextUse'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionContextUse'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_context_use_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
 export const sessionDrafts = pgTable(
   'session_drafts',
   {

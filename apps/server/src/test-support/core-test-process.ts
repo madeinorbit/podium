@@ -78,6 +78,7 @@ import {
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
+import { coreTestSavedReadings } from './core-test-saved-readings'
 import {
   countIntervals,
   failHydrate,
@@ -85,7 +86,6 @@ import {
   runWorkspaceOp,
   watchHostDrops,
 } from './core-test-workspaces'
-import { coreTestSavedReadings } from './core-test-saved-readings'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -1139,7 +1139,10 @@ process.on('message', (command: CoreTestCommand) => {
 let savedReadings: ReturnType<typeof coreTestSavedReadings> | undefined
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'savedReadings') return
-  savedReadings ??= coreTestSavedReadings(store, (id) => live?.registry.modules.machines.hasDaemon(id) ?? false)
+  savedReadings ??= coreTestSavedReadings(
+    store,
+    (id) => live?.registry.modules.machines.hasDaemon(id) ?? false,
+  )
   void savedReadings(command).then(
     (value) =>
       process.send?.({ type: 'savedReadingsDone', id: command.id, value } satisfies CoreTestReply),
