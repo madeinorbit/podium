@@ -322,16 +322,6 @@ import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switc
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
 import { bridgeConfigChanged, SettingsService } from './modules/settings/service'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
-import {
-  CompatibilityShippingPolicyResolver,
-  ShippingService,
-  shippingResourceHolderId,
-} from './modules/shipping'
-import {
-  ShippingEvidenceRegistry,
-  ShipwrightService,
-  shipwrightApplyPatchThroughRelay,
-} from './modules/shipping/shipwright'
 import { SyncWriteEntry } from './modules/sync-write/entry'
 import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
@@ -729,8 +719,6 @@ export interface RegistryModules {
   issues: IssueService
   /** Named agent setups (POD-6107): the library and the launch resolver. */
   agentProfiles: AgentProfileService
-  /** Durable Shipping control plane; command registration is owned by POD-889. */
-  shipping: ShippingService
   issueCommands: IssueCommandDispatcher
   approvals: ApprovalService
   /** The PendingInteraction aggregate (POD-2020) — every blocking ask, durable
@@ -899,8 +887,6 @@ export class SessionRegistry {
   readonly clientGateway: ClientMux
   /** The issue tracker, aliased for ergonomics (≡ modules.issues). */
   readonly issues: IssueService
-  /** Restart-safe order control plane (≡ modules.shipping). */
-  readonly shipping: ShippingService
   /** In-process issue command surface (≡ modules.issueCommands) — the registry
    *  dispatcher serving the daemon relay + MCP with router-equal authz. */
   readonly issueCommands: IssueCommandDispatcher
@@ -1078,8 +1064,7 @@ export class SessionRegistry {
   /**
    * THE RECOVERY PASS (POD-8102, design 3.3): repair what a holder of this workspace left when
    * it ended without closing it. The effects left `running` with no live run here go to their
-   * executors' `recover`, which checks the world; the shipping orders resume from their saved
-   * step; the board projection drains through its cursor. It runs only on evidence: once when
+   * executors' `recover`, which checks the world; the board projection drains through its cursor. It runs only on evidence: once when
    * a self-hosted server starts, and when this registry's own effect sweep reads a record left
    * running. One pass at a time; a pass asked for during one joins it. It holds the workspace
    * for its run.
@@ -1099,9 +1084,6 @@ export class SessionRegistry {
           .catch((err: unknown) =>
             log.warn('runtime board replay paused before cursor advance', { err }),
           )
-        await this.shipping
-          .reconcile()
-          .catch((err: unknown) => log.warn('shipping recovery deferred', { err }))
       } finally {
         release()
       }
@@ -4445,17 +4427,6 @@ export class SessionRegistry {
         } catch {}
       },
     })
-    // Commands are assembled immediately before Shipping, but handlers run only
-    // after construction. Bind the narrow service port through one initialized-
-    // once cell instead of making either module construct the other. The cell
-    // is a declaration like any other, so the audit still orders this edge —
-    // a definite-assignment `!` would have hidden it (POD-1411).
-    const shippingCell: { current?: ShippingService } = {}
-    const shippingPort = (): ShippingService => {
-      const service = shippingCell.current
-      if (!service) throw new Error('shipping port used before the service was constructed')
-      return service
-    }
     const issueCommands = new IssueCommandDispatcher({
       workspaceId: this.store.workspaceId,
       // An effect record's run writes as the issue service's own work, after its
@@ -4476,12 +4447,6 @@ export class SessionRegistry {
       arbitration: issueArbitration,
       attachSession: async (caller, input) => await issueAttach.execute(caller, input),
       issues,
-      shipping: {
-        enqueueCurrent: async (writer, input) => await shippingPort().enqueueCurrent(writer, input),
-        resolveHold: async (writer, input) => await shippingPort().resolveHold(writer, input),
-        cancel: async (writer, input) => await shippingPort().cancel(writer, input),
-        deliveryReceipt: async (input) => await shippingPort().deliveryReceipt(input),
-      },
       deleteIssue: async (writer, id, by) =>
         await issueSessionLifecycle.deleteIssue(writer, id, by),
       restoreIssue: async (writer, id) => await issueSessionLifecycle.restoreIssue(writer, id),
@@ -4564,456 +4529,6 @@ export class SessionRegistry {
     })
     this.issues = issues
     this.issueCommands = issueCommands
-    const shippingWorkerIncarnation = randomUUID()
-    const shippingLocks = new Map<string, Set<string>>()
-    const shippingLockKey = (orderId: string, attemptId: string, generation: number) =>
-      `${shippingWorkerIncarnation}:${orderId}:${attemptId}:${generation}`
-    const shippingLockCaller = (
-      orderId: string,
-      attemptId: string,
-      generation: number,
-      issueId: IssueId,
-    ) => ({
-      sessionId: shippingResourceHolderId(
-        shippingWorkerIncarnation,
-        orderId,
-        attemptId,
-        generation,
-      ),
-      issueId,
-      label: `Shipping ${orderId} attempt ${generation}`,
-      workspace: null,
-    })
-    // Repo base branch → instance default → main, for the issue's repo [POD-2065].
-    const shippingPolicy = new CompatibilityShippingPolicyResolver(async (issue) => {
-      const instance = (await this.store.settings.getSettings()).gitWorkflow.defaultParentBranch
-      const repo = issue.repoPath
-        ? await this.store.repos.defaultParentBranchForIssueRepo(issue.repoPath, issue.machineId)
-        : null
-      return repo || instance.trim() || 'main'
-    })
-    const shippingEvidence = new ShippingEvidenceRegistry(this.store.shipping)
-    const shipwright = new ShipwrightService({
-      headless,
-      settingsFor: async (userId) => await settings.getSettingsFor(userId),
-      modelCatalog: async (machineId) => await settings.getModelCatalog(machineId),
-      quota: async (machineId) =>
-        (await this.store.quotaHistory.readings([machineId]))[0]?.agents ?? [],
-      nativeAccountId: async (machineId, agent, requested) =>
-        requested === `native:${agent}`
-          ? await machines.harnessLoginAccountId(machineId, agent)
-          : requested,
-      validationProfile: async (issue) => (await shippingPolicy.resolve(issue)).validationProfile,
-      evidence: {
-        materialize: async (input) => {
-          const materialized: import('@podium/model').ShipwrightEvidenceRef[] = []
-          for (const ref of input.refs) {
-            const existing = await shippingEvidence.resolve({
-              sourceRef: ref,
-              order: input.order,
-              attempt: input.attempt,
-              custody: input.custody,
-              authority: input.authority,
-            })
-            if (existing) {
-              materialized.push(existing)
-              continue
-            }
-            const resolved = await rpc.shippingEvidence(
-              input.authority,
-              ref,
-              256 * 1024,
-              input.custody.machineId,
-            )
-            if (!resolved.ok || resolved.content === undefined) {
-              throw new TRPCError({
-                code: 'PRECONDITION_FAILED',
-                message: resolved.error ?? 'shipping evidence was refused',
-              })
-            }
-            materialized.push(
-              await shippingEvidence.materialize({
-                sourceRef: ref,
-                content: resolved.content,
-                order: input.order,
-                attempt: input.attempt,
-                custody: input.custody,
-                authority: input.authority,
-              }),
-            )
-          }
-          return materialized
-        },
-      },
-      context: async (input, limits) => {
-        const content: string[] = []
-        let remaining = Math.min(limits.maxContextBytes, limits.maxFailureBytes)
-        for (const ref of input.failure.artifactRefs) {
-          if (remaining <= 0) break
-          const resolved = await shippingEvidence.read(input, ref, remaining)
-          content.push(resolved)
-          remaining -= Buffer.byteLength(resolved)
-        }
-        return { output: content.join('\n'), relevantDiff: '' }
-      },
-      applyPatch: shipwrightApplyPatchThroughRelay(rpc),
-    })
-    /** SHIPPING'S LIFECYCLE CONTRACT (design §2.2, POD-6288): every member
-     *  edits every task, but only its assignee or an admin ships it. */
-    const mayShipTask = async (
-      humanId: string,
-      role: import('@podium/model').UserRole,
-      issueId: string,
-    ): Promise<boolean> =>
-      role === 'admin' || (await readIssue(this.store.issues, issueId))?.ownerUserId === humanId
-    const shipping = new ShippingService({
-      workspaceId: this.store.workspaceId,
-      repository: this.store.shipping,
-      // The lease projection is process-owned memory installed behind a
-      // `ledger.commit` that may be a savepoint inside a wider span, so it waits
-      // for the OUTERMOST commit through the same port the ledger's commit
-      // applications do [POD-3366, spec §3.3 mechanism 1].
-      applyCommit: { spanOpen, onCommit: applyAfterCommit },
-      issues: {
-        get: async (id) => {
-          const issue = await issues.reports.get(id)
-          if (!issue) throw new TRPCError({ code: 'NOT_FOUND', message: `unknown issue ${id}` })
-          return issue
-        },
-        children: async (id, recursive) => await issues.reports.children(id, recursive),
-        shippingCommit: async (writer, id, mutation, write) =>
-          await issues.crud.shippingCommit(writer, id, mutation, write),
-        shippingCommitMany: async (writer, entries, write) =>
-          await issues.crud.shippingCommitMany(writer, entries, write),
-        takeBranchCustody: async (issue) => {
-          const stopped = await issueSessionLifecycle.stopIssue({
-            issueId: issue.id,
-            principal: systemPrincipal(this.store.workspaceId, 'shipping-custody'),
-          })
-          const live = await issues.reports.get(issue.id)
-          const freed = live?.worktreePath == null
-          return {
-            ok: stopped.ok && freed,
-            detail:
-              stopped.reason ??
-              (freed
-                ? `Podium has custody of ${issue.branch ?? issue.displayRef ?? issue.id}`
-                : 'write-capable sessions or a non-clean worktree still own the source branch'),
-          }
-        },
-      },
-      ledger: writes.system('shipping.lanes'),
-      daemon: rpc,
-      authorization: {
-        attribution: (principal) => {
-          if (principal.kind === 'user') {
-            return {
-              actor: actorUser(principal.user),
-              onBehalfOf: principal.user,
-            }
-          }
-          if (principal.kind === 'agent') {
-            return {
-              actor: actorAgent(asAgentIdentityId(principal.agentSessionId)),
-              onBehalfOf: principal.onBehalfOf,
-            }
-          }
-          return { actor: actorSystem(principal.job), onBehalfOf: null }
-        },
-        authorize: async ({ principal, action, issue, overrideScope }) => {
-          // SHIPPING IS A LIFECYCLE COMMAND (design §2.2, POD-6288): editing a
-          // task is every member's, shipping it is its assignee's or an
-          // admin's. Receipt reads are reads of a shared task.
-          const assertMayShip = async (
-            humanId: string,
-            role: import('@podium/model').UserRole,
-          ): Promise<void> => {
-            if (await mayShipTask(humanId, role, issue.id)) return
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message: `only the task's assignee or an admin may ${action} a shipping order`,
-            })
-          }
-          if (principal.kind === 'system') {
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message: `system job ${principal.job} cannot ${action} a shipping order`,
-            })
-          }
-          const humanId = onBehalfOfUser(principal)
-          if (!humanId) throw new Error('shipping command has no human authorization owner')
-          const liveRole = await this.store.users.roleOf(humanId)
-          if (!liveRole)
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message: `shipping requester ${humanId} is no longer active`,
-            })
-          // Shipping writes intersect an agent's live delegated subtree with
-          // the human owner's current rights. Receipt reads are not scoped
-          // writes: they use only the active human's current owner/grant read.
-          if (action !== 'read-receipt') {
-            await checkIssueAccess(
-              { capability: principal.capability, overrideScope },
-              issueAccess,
-              `shipping.${action}`,
-              'write',
-              issue.id,
-            )
-          }
-          // overrideScope can acknowledge a write outside the agent subtree; it
-          // never widens the human owner's current account rights.
-          await checkIssueAccess(
-            {
-              capability: userCommandPrincipal(this.store.workspaceId, humanId, liveRole)
-                .capability,
-            },
-            issueAccess,
-            `shipping.${action}.owner`,
-            action === 'read-receipt' ? 'read' : 'write',
-            issue.id,
-          )
-          if (action !== 'read-receipt') await assertMayShip(humanId, liveRole)
-        },
-        reauthorize: async ({ order, issue, machineId, effect }) => {
-          const attribution = order.requestedBy
-          const userId = attribution.onBehalfOf
-          if (!userId) throw new Error('shipping order has no human authorization owner')
-          const role = await this.store.users.roleOf(userId)
-          if (!role)
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message: `shipping requester ${userId} is no longer active`,
-            })
-          const humanPrincipal = userCommandPrincipal(this.store.workspaceId, userId, role)
-          let principal: CommandPrincipal
-          if (attribution.actor.kind === 'agent') {
-            const sessionId = asSessionId(attribution.actor.id)
-            principal = await principalForCapability(
-              await sessionsSvc.capabilityForSession(sessionId),
-            )
-            if (principal.kind !== 'agent' || principal.onBehalfOf !== userId) {
-              throw new Error('shipping requester delegation no longer matches its original actor')
-            }
-          } else if (attribution.actor.kind === 'user') {
-            if (attribution.actor.id !== userId)
-              throw new Error('shipping requester attribution no longer matches its user')
-            principal = userCommandPrincipal(this.store.workspaceId, userId, role)
-          } else {
-            throw new Error(`shipping requester actor ${attribution.actor.kind} cannot own effects`)
-          }
-          await checkIssueAccess(
-            { capability: principal.capability },
-            issueAccess,
-            `shipping.${effect}`,
-            'write',
-            issue.id,
-          )
-          if (principal.kind === 'agent') {
-            await checkIssueAccess(
-              { capability: humanPrincipal.capability },
-              issueAccess,
-              `shipping.${effect}.owner`,
-              'write',
-              issue.id,
-            )
-          }
-          if (!(await mayShipTask(userId, role, issue.id))) {
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message: `shipping requester ${userId} is no longer the task's assignee or an admin`,
-            })
-          }
-          const machineAccess = checkMachineUse(
-            principal,
-            machineId,
-            await ownershipSnapshotFromMachines(machines),
-          )
-          if (machineAccess) {
-            throw new TRPCError({
-              code: 'FORBIDDEN',
-              message:
-                machineAccess === 'absent'
-                  ? `shipping machine ${machineId} is unavailable`
-                  : `shipping requester may no longer use machine ${machineId}`,
-            })
-          }
-        },
-      },
-      evidence: {
-        rootIntegrationReceipt: async (rootIssueId, approvedHeadSha) =>
-          await this.store.shipping.rootIntegrationReceipt(rootIssueId, approvedHeadSha),
-        // Slice 1 has no accepted-review repository yet. Compatibility policy
-        // explicitly permits this typed boundary to return no accepted record.
-        acceptedReviewEvidence: async () => null,
-      },
-      policy: shippingPolicy,
-      repair: shipwright,
-      background: false,
-      // A pass, never a poll (POD-7921): every saved change of an order, a hold or
-      // a stack edge, whichever process saved it, asks for one.
-      onOrdersChanged: (listener) =>
-        localRefreshOf(this.store).on(['shipOrder', 'shipLane'], () => listener()),
-      // A run sends its steps over THIS process's machine link (POD-7921).
-      machineLinks: {
-        linked: (machineId) => machines.hasDaemon(machineId),
-        any: () => machines.onlineMachineIds().length > 0,
-      },
-      resourceAdmission: {
-        acquire: async ({ order, attempt, issue, names, ttlSeconds }) => {
-          const key = shippingLockKey(order.id, attempt.id, attempt.leaseGeneration)
-          const caller = shippingLockCaller(order.id, attempt.id, attempt.leaseGeneration, issue.id)
-          const held = shippingLocks.get(key) ?? new Set<string>()
-          shippingLocks.set(key, held)
-          for (const name of [...new Set(names)].sort()) {
-            const result = await locks.acquire(caller, {
-              repoPath: issue.repoPath,
-              name,
-              ttlSeconds,
-              note: `exact landing for ${order.id}`,
-            })
-            if (result.granted) {
-              held.add(name)
-              continue
-            }
-            // Preserve FIFO admission when the first resource is busy. If a
-            // later resource blocks, cancel that waiter before releasing the
-            // sorted prefix so a granted suffix can never deadlock the prefix.
-            if (held.size > 0) {
-              try {
-                await locks.cancel(caller, {
-                  repoPath: issue.repoPath,
-                  name,
-                })
-              } catch {}
-            }
-            for (const acquired of [...held]) {
-              try {
-                await locks.release(caller, {
-                  repoPath: issue.repoPath,
-                  name: acquired,
-                })
-              } catch {}
-              held.delete(acquired)
-            }
-            shippingLocks.delete(key)
-            return false
-          }
-          return true
-        },
-        renew: async ({ order, attempt, issue, names, ttlSeconds }) => {
-          const key = shippingLockKey(order.id, attempt.id, attempt.leaseGeneration)
-          const caller = shippingLockCaller(order.id, attempt.id, attempt.leaseGeneration, issue.id)
-          const held = shippingLocks.get(key)
-          if (!held || names.some((name) => !held.has(name))) {
-            shippingLocks.delete(key)
-            return false
-          }
-          try {
-            for (const name of [...new Set(names)].sort()) {
-              await locks.renew(caller, {
-                repoPath: issue.repoPath,
-                name,
-                ttlSeconds,
-              })
-            }
-            return true
-          } catch {
-            shippingLocks.delete(key)
-            return false
-          }
-        },
-        release: async ({ order, attempt, issue, names }) => {
-          const key = shippingLockKey(order.id, attempt.id, attempt.leaseGeneration)
-          const caller = shippingLockCaller(order.id, attempt.id, attempt.leaseGeneration, issue.id)
-          const held = shippingLocks.get(key)
-          for (const name of [...new Set(names)].sort().reverse()) {
-            if (!held?.has(name)) continue
-            await locks.release(caller, {
-              repoPath: issue.repoPath,
-              name,
-            })
-            held.delete(name)
-          }
-          if (held?.size === 0) shippingLocks.delete(key)
-        },
-      },
-      machineFor: async (issue) =>
-        issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath)),
-      machineCapabilities: async (machineId) =>
-        (await machines.listMachines()).find((machine) => machine.id === machineId)?.deliveryCaps ??
-        [],
-      resolveBranchTip: async (issue) => {
-        if (!issue.branch)
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: `issue ${issue.id} has no branch`,
-          })
-        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
-        const result = await readRepo(
-          'revParseVerify',
-          issue.repoPath,
-          { ref: `refs/heads/${issue.branch}` },
-          machineId,
-        )
-        const tip = result.ok ? result.output.trim().split(/\s+/)[0] : undefined
-        if (!tip) {
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: `could not freeze ${issue.displayRef ?? issue.id} branch tip: ${result.output}`,
-          })
-        }
-        return tip
-      },
-      resolveRefTip: async (issue, ref) => {
-        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
-        const result = await readRepo(
-          'revParseVerify',
-          issue.repoPath,
-          { ref: `refs/heads/${ref}` },
-          machineId,
-        )
-        const tip = result.ok ? result.output.trim().split(/\s+/)[0] : undefined
-        if (!tip) {
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: `could not freeze target ${ref}: ${result.output}`,
-          })
-        }
-        return tip
-      },
-      isAncestor: async (issue, ancestorSha, descendantSha) => {
-        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
-        const result = await readRepo(
-          'isMergedInto',
-          issue.repoPath,
-          { branch: ancestorSha, parentBranch: descendantSha },
-          machineId,
-        )
-        return result.ok
-      },
-      now: () => new Date(this.now()).toISOString(),
-      audit: async (kind, issueId, payload) => {
-        try {
-          await this.store.transact(async () => {
-            await this.store.events.appendEvent({
-              ts: new Date(this.now()).toISOString(),
-              kind,
-              subject: issueId,
-              repoPath: (await readIssue(this.store.issues, issueId))?.repoPath ?? null,
-              payload,
-            })
-          })
-        } catch {}
-      },
-    })
-    // Close the late-bound edge the command dispatcher above reaches through.
-    shippingCell.current = shipping
-    this.shipping = shipping
-    this.bus.on('machine.connected', () => {
-      void shipping
-        .reconcile()
-        .catch((error) => log.warn('shipping machine recovery deferred', { err: error }))
-    })
     // Layout service is composed here (not reached from tRPC via sessionStore) so
     // the transport only names familyState(ctx).modules.layout — router-triple-access.
     const layout = new LayoutService({
@@ -5545,7 +5060,6 @@ export class SessionRegistry {
       desktop,
       issues,
       agentProfiles,
-      shipping,
       issueSessionLifecycle,
       sessionLifecycleController,
       issueCommands,
@@ -5781,7 +5295,6 @@ export class SessionRegistry {
     // that is not only recovering registers its triggers; a process with no link asks
     // for no pass. Its boot recovery (`reconcile` in `hydrate`) stays the worker's.
     if (!bootOnly) {
-      shipping.start()
     }
     // The durable queued-row pass runs in `hydrate`. Called here it
     // was never awaited, so it raced the rest of boot AND the catch below it was
@@ -6223,7 +5736,6 @@ export class SessionRegistry {
     this.sessionFollower.close()
     await localRefreshOf(this.store).settled()
     this.modules.machines.dispose()
-    this.shipping.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the
     // durable change log is already complete — commits happen at persist time).
     this.configChangedBridge()

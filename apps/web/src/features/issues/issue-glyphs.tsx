@@ -30,7 +30,6 @@ const STATUS_CLASS: Record<IssueStatus, string> = {
   planning: 'text-muted-foreground',
   in_progress: 'text-blue-500',
   review: 'text-sky-500',
-  shipping: 'text-violet-500',
   done: 'text-success',
   // THE CANCELLED FAMILY IS MUTED, NEVER GREEN (POD-1074). Success is the
   // colour of work that landed. Before the split, an issue closed as `wontfix`
@@ -326,7 +325,6 @@ const CALM_TONE: Record<IssueStatus, 'idle' | 'active' | 'settled' | 'closed'> =
   planning: 'idle',
   in_progress: 'active',
   review: 'active',
-  shipping: 'active',
   done: 'settled',
   cancelled: 'closed',
   duplicate: 'closed',

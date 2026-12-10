@@ -151,10 +151,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'identity',
     text: 'id owner_user_id label type identity_fingerprint status status_reason legacy_id legacy_key workspace_id',
   },
-  delivery_receipts: {
-    timestamp: 'completed_at',
-    text: 'id order_id approved_base_sha approved_head_sha result_commit_sha tested_integration_sha landed_ref_sha destination_sha validation_profile_id validation_result destination workspace_id',
-  },
   effects: {
     json: 'input_json result_json',
     text: 'id kind target_kind target_id status error_code error_message stage decision deciders created_by actor machine_id workspace_id',
@@ -424,66 +420,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'created_at',
     json: 'detail_json redacted_paths',
     text: 'command outcome actor_kind actor_id on_behalf_of workspace_id',
-  },
-  ship_attempts: {
-    timestamp: 'started_at finished_at',
-    text: 'id order_id expected_source_base_sha approved_head_sha expected_target_sha machine_id outcome submitted_head_sha tested_integration_sha landed_ref_sha destination_sha validation_profile_id validation_result workspace_id',
-  },
-  ship_effect_envelopes: {
-    timestamp: 'recorded_at',
-    json: 'request_json result_json',
-    text: 'effect_key train_id attempt_id request_digest workspace_id',
-  },
-  ship_evidence: {
-    timestamp: 'materialized_at',
-    text: 'ref custody_digest content_digest source_ref content workspace_id',
-  },
-  ship_holds: {
-    timestamp: 'raised_at resolved_at',
-    json: 'actions',
-    text: 'id order_id reason_code headline detail evidence_refs resolution workspace_id',
-  },
-  ship_lane_revisions: {
-    timestamp: 'updated_at',
-    text: 'lane_key workspace_id',
-  },
-  ship_order_stack_edges: {
-    timestamp: 'recorded_at',
-    text: 'upper_order_id lower_order_id upper_approved_head_sha lower_approved_head_sha workspace_id',
-  },
-  ship_orders: {
-    timestamp: 'requested_at state_changed_at',
-    json: 'descendant_manifest delivery_depends_on current_integration_receipt validation_profile',
-    text: 'id issue_id repo_id repo_path machine_id target_branch destination approved_base_sha approved_head_sha evidence_manifest_ref provider_ref requested_by_actor_kind requested_by_actor_id requested_by_on_behalf_of policy_id validation_profile_digest close_mode state hold_code workspace_id',
-  },
-  ship_recovery_revision: {
-    text: 'workspace_id',
-  },
-  ship_recovery_work: {
-    json: 'payload',
-    text: 'key kind order_id workspace_id',
-  },
-  ship_repair_candidates: {
-    timestamp: 'recorded_at',
-    text: 'order_id attempt_id context_digest repair_ref candidate_head_sha result_token workspace_id',
-  },
-  ship_steps: {
-    timestamp: 'recorded_at started_at finished_at',
-    json: 'input_fence',
-    text: 'id order_id attempt_id effect_key idempotency_key kind state outcome summary artifact_ref workspace_id',
-  },
-  ship_train_active_claims: {
-    text: 'train_id order_id attempt_id workspace_id',
-  },
-  ship_train_manifests: {
-    timestamp: 'created_at released_at',
-    json: 'canonical_json provider_ref validation_profile',
-    text: 'id subset_id canonical_digest repo_id repo_path machine_id lane_key target_branch expected_target_sha destination policy_id validation_profile_digest leader_order_id leader_attempt_id release_reason workspace_id',
-  },
-  ship_train_members: {
-    timestamp: 'released_at',
-    json: 'delivery_depends_on',
-    text: 'train_id issue_id order_id attempt_id machine_id source_branch approved_base_sha approved_head_sha workspace_id',
   },
   snoozes: {
     timestamp: 'created_at',

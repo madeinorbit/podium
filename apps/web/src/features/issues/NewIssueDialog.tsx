@@ -410,9 +410,8 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
       ...(model !== AUTO ? { model } : {}),
       ...(effort !== AUTO ? { effort } : {}),
       ...(priority !== 2 ? { priority } : {}),
-      // The start reads In progress; another chosen stage is applied after it
-      // (Shipping is never chosen here: the menu offers board lanes only).
-      ...(stage !== 'backlog' && stage !== 'shipping' ? { stage } : {}),
+      // The start reads In progress; another chosen stage is applied after it.
+      ...(stage !== 'backlog' ? { stage } : {}),
     })
     if (!(await started.settled)) throw new Error("Couldn't start the task.")
   }

@@ -69,8 +69,6 @@ import {
   NewSessionId,
   Revision,
   SessionIdField,
-  ShipHoldAction,
-  ShipOrderIdField,
   SORT_KEY_MAX_LEN,
   StoredIssueDepType,
   UserIdField,
@@ -94,7 +92,6 @@ import {
   REAUTHORIZATION,
   SERVED_EVERYWHERE,
   SERVED_ON_WIRE,
-  SHIPPING_DELIVERY,
   TARGETED_ERRORS,
   UNTARGETED_ERRORS,
   WRITE_DELIVERY,
@@ -635,26 +632,6 @@ export const setNeedsHumanInput = z.object({
 export const answerQuestionInput = z.object({ id: IssueIdField, answer: z.string().trim().min(1) })
 
 export const clearNeedsHumanInput = byIssueId
-
-/** The issue id is deliberately optional: only a subtree-scoped attached caller
- * may have it resolved server-side. No branch, policy, SHA, or evidence fact is
- * accepted from this surface. */
-export const shipInput = z.object({ id: IssueIdField.optional() })
-
-/** A hold decision addresses the durable order, then resolves its delivery root
- * server-side before authorization. The generation is the service CAS fence. */
-export const resolveShipHoldInput = z.object({
-  orderId: ShipOrderIdField,
-  action: ShipHoldAction,
-  expectedGeneration: z.number().int().positive(),
-})
-
-/** Cancellation names only the durable order. Root issue, live custody and
- * cancellation generation are resolved and fenced inside Shipping. */
-export const cancelShipInput = z.object({ orderId: ShipOrderIdField })
-
-/** Immutable delivery proof is addressed through its owning order. */
-export const deliveryReceiptInput = z.object({ orderId: ShipOrderIdField })
 
 const MoveIssueRef = IssueIdField.refine((ref) => ref.trim().length > 0, 'empty issue reference')
 export const moveInput = z.object({
@@ -1468,76 +1445,6 @@ export const issueIntegrateContract = {
   conflictRule: 'local git integrate; guarded by worktree/branch state, not a revision',
 } as const satisfies MutatingCommandContract
 
-export const issueShipContract = {
-  name: 'issues.ship',
-  version: 1,
-  visibility: ISSUE_VISIBILITY,
-  input: shipInput,
-  policy: WRITE_POLICY,
-  exposure: SERVED_EVERYWHERE,
-  delivery: SHIPPING_DELIVERY,
-  redaction: ISSUE_REDACTION,
-  ownership: owns(
-    ['shipOrder'],
-    'parent',
-    'Admission creates one durable order owned with its delivery-root issue and attributed to the requesting human.',
-  ),
-  attribution: ISSUE_ATTRIBUTION,
-  errorConsistency: TARGETED_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'atomic Shipping admission; the service owns idempotent order creation and review-to-shipping custody',
-} as const satisfies MutatingCommandContract
-
-export const issueResolveShipHoldContract = {
-  name: 'issues.resolveShipHold',
-  version: 1,
-  visibility: ISSUE_VISIBILITY,
-  input: resolveShipHoldInput,
-  policy: WRITE_POLICY,
-  exposure: SERVED_EVERYWHERE,
-  delivery: SHIPPING_DELIVERY,
-  redaction: ISSUE_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: ISSUE_ATTRIBUTION,
-  errorConsistency: TARGETED_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'generation-fenced Shipping hold state machine; only the service transaction clears issue attention',
-} as const satisfies MutatingCommandContract
-
-export const issueCancelShipContract = {
-  name: 'issues.cancelShip',
-  version: 1,
-  visibility: ISSUE_VISIBILITY,
-  input: cancelShipInput,
-  policy: WRITE_POLICY,
-  exposure: SERVED_EVERYWHERE,
-  delivery: SHIPPING_DELIVERY,
-  redaction: ISSUE_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: ISSUE_ATTRIBUTION,
-  errorConsistency: TARGETED_ERRORS,
-  conflict: 'cmd',
-  conflictRule:
-    'live Shipping cancellation state machine; durable attempt generation and custody fence the service transaction',
-} as const satisfies MutatingCommandContract
-
-export const issueDeliveryReceiptContract = {
-  name: 'issues.deliveryReceipt',
-  version: 1,
-  visibility: ISSUE_VISIBILITY,
-  input: deliveryReceiptInput,
-  policy: READ_POLICY,
-  exposure: SERVED_EVERYWHERE,
-  delivery: READ_DELIVERY,
-  redaction: ISSUE_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: ISSUE_ATTRIBUTION,
-  errorConsistency: TARGETED_ERRORS,
-  conflict: 'n/a',
-} as const satisfies CommandContract
-
 export const issueAddSessionContract = {
   name: 'issues.addSession',
   version: 1,
@@ -2224,7 +2131,6 @@ export const ISSUE_CONTRACTS = {
   artifactRead: issueArtifactReadContract,
   attachSession: issueAttachSessionContract,
   blocked: issueBlockedContract,
-  cancelShip: issueCancelShipContract,
   children: issueChildrenContract,
   claim: issueClaimContract,
   cleanup: issueCleanupContract,
@@ -2240,7 +2146,6 @@ export const ISSUE_CONTRACTS = {
   depAdd: issueDepAddContract,
   depRemove: issueDepRemoveContract,
   depReport: issueDepReportContract,
-  deliveryReceipt: issueDeliveryReceiptContract,
   dismissSuggestion: issueDismissSuggestionContract,
   doctor: issueDoctorContract,
   duplicate: issueDuplicateContract,
@@ -2270,7 +2175,6 @@ export const ISSUE_CONTRACTS = {
   ready: issueReadyContract,
   refreshAssistant: issueRefreshAssistantContract,
   reparent: issueReparentContract,
-  resolveShipHold: issueResolveShipHoldContract,
   restore: issueRestoreContract,
   restoreTextRevision: issueRestoreTextRevisionContract,
   search: issueSearchContract,
@@ -2286,7 +2190,6 @@ export const ISSUE_CONTRACTS = {
   join: issueJoinContract,
   dismissAssignment: issueDismissAssignmentContract,
   collaborators: issueCollaboratorsContract,
-  ship: issueShipContract,
   stale: issueStaleContract,
   start: issueStartContract,
   stats: issueStatsContract,

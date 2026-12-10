@@ -25,7 +25,6 @@ export const ISSUE_STAGE_LABELS: Readonly<Record<IssueStage, string>> = {
   planning: ISSUE_STATUS_LABELS.planning,
   in_progress: ISSUE_STATUS_LABELS.in_progress,
   review: ISSUE_STATUS_LABELS.review,
-  shipping: ISSUE_STATUS_LABELS.shipping,
   done: ISSUE_STATUS_LABELS.done,
 }
 

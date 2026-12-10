@@ -66,10 +66,6 @@ import type {
   RuntimeLifecycleResultMessage,
   RuntimeStageAttachmentResultMessage,
   SessionContextReadInput,
-  ShippingEvidenceResultMessage,
-  ShippingJobRequestMessage,
-  ShippingJobResult,
-  ShippingRepairApplyResultMessage,
   StagedAttachmentRef,
   TurnDelivery,
   TurnReceipt,
@@ -272,9 +268,6 @@ const CONVERSATION_PREPARE = daemonRequestKind<Payload<ConversationPrepareResult
 const MACHINE_UNINSTALL = daemonRequestKind<Payload<MachineUninstallResultMessage>>('mu')
 const SERVER_TRANSFER = daemonRequestKind<Payload<ServerTransferResultMessage>>('st')
 const SERVER_ENDPOINT = daemonRequestKind<Payload<ServerEndpointResultMessage>>('sm')
-const SHIPPING_JOB = daemonRequestKind<ShippingJobResult>('sj')
-const SHIPPING_EVIDENCE = daemonRequestKind<Payload<ShippingEvidenceResultMessage>>('se')
-const SHIPPING_REPAIR_APPLY = daemonRequestKind<Payload<ShippingRepairApplyResultMessage>>('sr')
 // AGENT RUNTIME CONTRACT (POD-1761 W3). Five correlated verbs against a flagged
 // session's driver. They are ordinary RPC families because that is exactly what
 // they are — nothing about the contract needed a new transport, which is the
@@ -363,12 +356,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
   serverEndpointResult: (broker, machineId, msg) =>
     void broker.settle(SERVER_ENDPOINT, msg.requestId, machineId, payloadOf(msg)),
-  shippingJobResult: (broker, machineId, msg) =>
-    void broker.settle(SHIPPING_JOB, msg.requestId, machineId, payloadOf(msg)),
-  shippingEvidenceResult: (broker, machineId, msg) =>
-    void broker.settle(SHIPPING_EVIDENCE, msg.requestId, machineId, payloadOf(msg)),
-  shippingRepairApplyResult: (broker, machineId, msg) =>
-    void broker.settle(SHIPPING_REPAIR_APPLY, msg.requestId, machineId, payloadOf(msg)),
   oauthLoopbackResult: (broker, machineId, msg) =>
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
@@ -665,80 +652,6 @@ export class DaemonRpcService {
       (requestId) => ({ type: 'repoOpRequest', requestId, op, cwd, ...(args ? { args } : {}) }),
       target,
       async (cause) => ({ ok: false, output: await this.offlineText(target, cause) }),
-    )
-  }
-
-  /** Purpose-built shipping effect RPC. Its input is a fixed operation schema;
-   * callers cannot smuggle argv or shell text through this boundary. */
-  async shippingJob(
-    input: Omit<ShippingJobRequestMessage, 'type' | 'requestId'>,
-    machineId: MachineId,
-  ): Promise<ShippingJobResult> {
-    return await this.request(
-      SHIPPING_JOB,
-      40_000,
-      () => ({
-        jobId: input.jobId,
-        requestDigest: input.requestDigest,
-        orderId: input.orderId,
-        attemptId: input.attemptId,
-        machineId,
-        generation: input.generation,
-        operation: input.operation,
-        state: 'running',
-        classification: 'observed',
-        summary: 'shipping daemon did not answer before the RPC deadline',
-        logs: [],
-        artifactRefs: [],
-        heartbeatedAt: new Date().toISOString(),
-      }),
-      (requestId) => ({ type: 'shippingJobRequest', requestId, ...input }),
-      machineId,
-    )
-  }
-
-  async shippingEvidence(
-    authority: ShippingJobRequestMessage,
-    artifactRef: string,
-    maxBytes: number,
-    machineId: MachineId,
-  ): Promise<Payload<ShippingEvidenceResultMessage>> {
-    return await this.request(
-      SHIPPING_EVIDENCE,
-      15_000,
-      () => ({ artifactRef, ok: false, error: 'shipping evidence daemon did not answer' }),
-      (requestId) => ({
-        type: 'shippingEvidenceRequest',
-        requestId,
-        authority,
-        artifactRef,
-        maxBytes,
-      }),
-      machineId,
-    )
-  }
-
-  async shippingRepairApply(
-    input: {
-      authority: ShippingJobRequestMessage
-      contextDigest: string
-      repairBaseSha: string
-      repairRef: string
-      patch: string
-      touchedPaths: string[]
-    },
-    machineId: MachineId,
-  ): Promise<Payload<ShippingRepairApplyResultMessage>> {
-    return await this.request(
-      SHIPPING_REPAIR_APPLY,
-      40_000,
-      () => ({
-        ok: false,
-        summary: 'shipping repair daemon did not answer',
-        artifactRefs: [],
-      }),
-      (requestId) => ({ type: 'shippingRepairApplyRequest', requestId, ...input }),
-      machineId,
     )
   }
 

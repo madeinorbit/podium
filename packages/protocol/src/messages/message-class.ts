@@ -224,9 +224,6 @@ export const CONTROL_PLANE_CLASS = {
   serverEndpointCommitRequest: 'control.command',
   serverEndpointResumeRequest: 'control.command',
   serverTransferAcknowledgeRequest: 'control.command',
-  shippingJobRequest: 'control.command',
-  shippingEvidenceRequest: 'control.command',
-  shippingRepairApplyRequest: 'control.command',
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated request/reply over a live
   // path, exactly like `spawn` and every other session verb — see the argument
   // in `./runtime.ts`'s header.
@@ -360,9 +357,6 @@ export const DAEMON_PLANE_CLASS = {
   sessionOpenUrlResult: 'stream.live',
   serverTransferResult: 'control.command',
   serverEndpointResult: 'control.command',
-  shippingJobResult: 'control.command',
-  shippingEvidenceResult: 'control.command',
-  shippingRepairApplyResult: 'control.command',
   // Agent Runtime receipts are correlated replies. Coarse events are retained
   // until their durable server commit; fine token deltas have a separate live frame.
   runtimeStageAttachmentResult: 'control.command',

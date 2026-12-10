@@ -240,8 +240,6 @@ export * from './settings/secrets'
 // `fields/README.md` for the four rules that keep them useful, in particular
 // rule 2: leave room for principal-dependent projection, do not build it.
 export * from './shape'
-export * from './shipping'
-export * from './shipwright'
 // The declared state-machine helper every persisted lifecycle builds on (POD-4765).
 export * from './state-machine'
 // The per-user state family itself (POD-1076). Keyed `(userId, entityId)` over

@@ -55,7 +55,6 @@ import { IssueBriefWire, IssueDescriptionWire } from '../fields/issue-body'
 import { issueDepId } from '../ids/keys'
 import { SlimIssueProjection } from '../projections/issue-bodies'
 import { INSTANCE_PREFERENCES_ROW_ID, InstancePreferencesWire } from '../settings/instance-record'
-import { ShipLaneProjection, ShipOrderProjection } from '../shipping-projection'
 import { IssueUserStateWire, issueUserStateRowId } from '../user-state/issue-state'
 import { LayoutWire, layoutRowId } from '../user-state/layout-state'
 
@@ -135,8 +134,8 @@ const historyCollections = (time: string, key: string, what: string) =>
 // Issue and session vocabulary the rules use
 // ---------------------------------------------------------------------------
 
-/** Open stages: not done and not proposed. `shipping` is open work in system custody. */
-export const SIDEBAR_STAGES = ['backlog', 'planning', 'in_progress', 'review', 'shipping'] as const
+/** Open stages: not done and not proposed. */
+export const SIDEBAR_STAGES = ['backlog', 'planning', 'in_progress', 'review'] as const
 
 /** The sidebar: open issues that are not proposed, not archived, not deleted. */
 export const SIDEBAR_WHERE = {
@@ -470,30 +469,6 @@ const repo = defineRecord({
   group: 'always',
   collections: { all: ALL },
   why: 'A logical repository: its prefix and name.',
-})
-
-const shipOrder = defineRecord({
-  builderShape: 'row-and-reads',
-  kind: 'shipOrder',
-  replicaKind: 'shipOrders',
-  schema: ShipOrderProjection,
-  key: 'id',
-  group: 'always',
-  links: { issueId: { to: 'issueProjection' }, repoId: { to: 'repo' } },
-  collections: { all: ALL },
-  why: 'One shipping order.',
-})
-
-const shipLane = defineRecord({
-  builderShape: 'row-and-reads',
-  kind: 'shipLane',
-  replicaKind: 'shipLanes',
-  schema: ShipLaneProjection,
-  key: 'id',
-  group: 'always',
-  links: { repoId: { to: 'repo' } },
-  collections: { all: ALL },
-  why: "One delivery lane's queue.",
 })
 
 const conversation = defineRecord({
@@ -956,8 +931,6 @@ export const RECORDS = [
   issueProjection,
   issueDep,
   repo,
-  shipOrder,
-  shipLane,
   conversation,
   automation,
   automationRun,

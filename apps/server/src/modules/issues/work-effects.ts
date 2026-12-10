@@ -112,7 +112,6 @@ export const ISSUE_WORK_EFFECT_KIND = {
   addSession: 'issue.addSession',
   addShell: 'issue.addSession',
   cleanup: 'issue.cleanup',
-  ship: 'issue.ship',
   refreshAssistant: 'issue.assistant',
   /** The Tray's answer (POD-6415): the one answer kind, its target the issue
    *  (`modules/interactions/answer-effect.ts` registers it). */
@@ -150,7 +149,6 @@ const WAIT_MS: Readonly<Record<IssueWorkCommand, number>> = {
   addShell: 5 * 60 * 1000,
   stop: 5 * 60 * 1000,
   cleanup: 5 * 60 * 1000,
-  ship: 5 * 60 * 1000,
   refreshAssistant: 2 * 60 * 1000,
   answerQuestion: 60 * 1000,
 }
@@ -532,7 +530,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   // ---- issue.cleanup / issue.ship / issue.assistant: the handler as is ------
 
   const plain = (
-    name: 'cleanup' | 'ship' | 'refreshAssistant',
+    name: 'cleanup' | 'refreshAssistant',
     opts: { needsMachine: boolean; recover?: EffectExecutor<object>['recover'] },
   ): EffectExecutor<object> => ({
     kind: ISSUE_WORK_EFFECT_KIND[name],
@@ -563,7 +561,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
       },
     }),
   )
-  effects.executors.register(plain('ship', { needsMachine: true }))
   effects.executors.register(plain('refreshAssistant', { needsMachine: false }))
 
   // A machine attached: its waiting records can run now rather than at the sweep.
@@ -663,7 +660,6 @@ const NEEDS_DAEMON: ReadonlySet<IssueWorkKind> = new Set([
   ISSUE_WORK_EFFECT_KIND.start,
   ISSUE_WORK_EFFECT_KIND.addSession,
   ISSUE_WORK_EFFECT_KIND.cleanup,
-  ISSUE_WORK_EFFECT_KIND.ship,
 ])
 
 /**
@@ -725,7 +721,6 @@ const VERB: Readonly<Record<IssueWorkCommand, string>> = {
   addSession: 'add a session to this issue',
   addShell: 'add a shell to this issue',
   cleanup: "clean up this issue's worktree",
-  ship: 'ship this issue',
   stop: "stop this issue's sessions",
   refreshAssistant: "refresh this issue's assistant",
   answerQuestion: "answer this issue's question",
@@ -748,7 +743,6 @@ async function issueOf(
         : undefined
     return await modules.issues.reports.resolveRef(ref, repoPath)
   }
-  if (name === 'ship' && scope.kind === 'subtree') return scope.rootId
   throw new TRPCError({
     code: 'BAD_REQUEST',
     message: 'no issue bound to this caller; pass an issue id',

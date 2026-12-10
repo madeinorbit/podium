@@ -27,7 +27,7 @@ describe('issue lifecycle facts', () => {
   })
 
   it.each([
-    [{ stage: 'proposed' }, true], [{ stage: 'shipping' }, true],
+    [{ stage: 'proposed' }, true],
     [{ stage: 'done' }, false], [{ archived: true }, true],
     [{ deletedAt: '' }, true], [{ deletedAt: null, archived: false }, false],
     [{}, false],

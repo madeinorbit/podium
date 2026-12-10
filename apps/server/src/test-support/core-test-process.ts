@@ -75,7 +75,6 @@ import {
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
-import { coreTestShipping } from './core-test-shipping'
 import { countIntervals, failHydrate, runWorkspaceOp, watchHostDrops } from './core-test-workspaces'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
@@ -329,7 +328,6 @@ if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1' && live) {
   })
 }
 const gitWatch = live ? coreTestGitWatch(live.registry) : coreTestGitWatchOnStore(store)
-const shipping = onLive(coreTestShipping)
 let memoryRefresh: ReturnType<typeof coreTestMemoryRefresh> | undefined
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
 const effects =
@@ -1189,20 +1187,6 @@ process.send({
   workspaceId: store.workspaceId,
   ...(cookie ? { cookie } : {}),
 } satisfies CoreTestReply)
-
-process.on('message', (command: CoreTestCommand) => {
-  if (command.type !== 'shipping') return
-  void shipping(command).then(
-    (value) =>
-      process.send?.({ type: 'shippingDone', id: command.id, value } satisfies CoreTestReply),
-    (error: unknown) =>
-      process.send?.({
-        type: 'shippingDone',
-        id: command.id,
-        error: error instanceof Error ? error.message : String(error),
-      } satisfies CoreTestReply),
-  )
-})
 
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'gitWatch') return

@@ -34,8 +34,6 @@ import {
   RepoProjection,
   SessionMeta,
   SessionUserStateWire,
-  ShipLaneProjection,
-  ShipOrderProjection,
   SlimIssueProjection,
   SubscriptionWire,
   WorkflowBindingWire,
@@ -80,8 +78,6 @@ const PAYLOAD_OF_KIND: Record<string, z.ZodTypeAny> = {
   conversation: ConversationRecordWire,
   automation: AutomationWire,
   automationRun: AutomationRunWire,
-  shipOrder: ShipOrderProjection,
-  shipLane: ShipLaneProjection,
   effect: EffectRecordWire,
   // POD-6676: profiles, workflows and trigger subscriptions.
   agentProfile: AgentProfileWire,
@@ -173,44 +169,6 @@ describe('the v2 change row composes the shared vocabulary', () => {
     // The counterfactual: this is what the pre-cutover wire refused, and why the
     // shipped composition roots throw rather than degrade an evict to a remove.
     expect(MetadataChangeOp.safeParse('evict').success).toBe(false)
-  })
-
-  it('accepts a structurally valid ship-order upsert and rejects malformed projections', () => {
-    const value = {
-      id: 'ship_01J',
-      issueId: 'issue_01J',
-      repoId: 'repo_01J',
-      targetBranch: 'main',
-      destination: 'origin/main',
-      state: 'queued',
-      humanState: 'waiting',
-      activity: 'waiting',
-      queuedAt: '2026-08-13T00:00:00.000Z',
-      stateChangedAt: '2026-08-13T00:00:00.000Z',
-    }
-    expect(
-      FeedChange.safeParse({ seq: 1, entity: 'shipOrder', entityId: value.id, op: 'upsert', value })
-        .success,
-    ).toBe(true)
-    expect(
-      FeedChange.safeParse({
-        seq: 1,
-        entity: 'shipOrder',
-        entityId: value.id,
-        op: 'upsert',
-        value: { ...value, state: 'cancelled' },
-      }).success,
-    ).toBe(false)
-    const { issueId: _issueId, ...missingIssue } = value
-    expect(
-      FeedChange.safeParse({
-        seq: 1,
-        entity: 'shipOrder',
-        entityId: value.id,
-        op: 'upsert',
-        value: missingIssue,
-      }).success,
-    ).toBe(false)
   })
 })
 

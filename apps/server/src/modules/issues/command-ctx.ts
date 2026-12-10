@@ -36,7 +36,6 @@ import {
   type MessageSendResult,
   senderFromPrincipal,
 } from '../messages/service'
-import type { ShippingService } from '../shipping'
 import type { SyncWriteEntry } from '../sync-write/entry'
 import type { IssueArtifactEffectPort } from './artifact-effect-record'
 import type { IssueAuthorityArbitration } from './authority-arbitration'
@@ -132,9 +131,6 @@ export interface IssueCommandDeps {
   artifactEffects?: IssueArtifactEffectPort
   /** Fully constructed tracker; command dispatch is activated after features. */
   issues: IssueTrackerCapabilities
-  /** Cross-aggregate Shipping application port. Command handlers may nominate
-   * or resolve once; atomic issue/order mutation stays inside the service. */
-  shipping: Pick<ShippingService, 'enqueueCurrent' | 'resolveHold' | 'cancel' | 'deliveryReceipt'>
   /** Request-local bridge that binds exp-rev commands to their issue commit. */
   arbitration: Pick<IssueAuthorityArbitration, 'run'>
   /**
@@ -355,11 +351,6 @@ const ATTENTION_WRITES = [
   'markIssueUnread',
   'setIssueTucked',
 ] as const satisfies readonly (keyof IssueAttentionCapability)[]
-const SHIPPING_WRITES = [
-  'enqueueCurrent',
-  'resolveHold',
-  'cancel',
-] as const satisfies readonly (keyof IssueCommandDeps['shipping'])[]
 const WORKFLOW_WRITES = [
   'rehome',
   'createAndMaybeStart',
@@ -412,10 +403,6 @@ export class IssueCommandCtx {
   }
   get reports(): IssueReportsCapability {
     return this.deps.issues.reports
-  }
-  /** The ship commands, bound to this command's writer like the capabilities. */
-  get shipping(): Bound<IssueCommandDeps['shipping'], (typeof SHIPPING_WRITES)[number]> {
-    return bindWriter(this.deps.shipping, () => this.writer, SHIPPING_WRITES)
   }
   get access(): IssueCommandAccess {
     return commandAccess(this.deps.issues)
@@ -628,26 +615,6 @@ export class IssueCommandCtx {
   mailOwnIssue(id?: string): string {
     if (id) return id
     if (this.caller.capability.scope.kind === 'subtree') return this.caller.capability.scope.rootId
-    throw new TRPCError({
-      code: 'BAD_REQUEST',
-      message: 'no issue bound to this caller; pass an issue id',
-    })
-  }
-
-  /** Resolve `issues.ship`'s optional target only from authenticated server
-   * scope. Operators and unattached agents have no implicit issue. */
-  async shipIssue(id?: string): Promise<IssueId> {
-    if (id) {
-      const scopeRepoPath =
-        this.caller.capability.scope.kind === 'subtree'
-          ? ((await this.reports.getMeta(this.caller.capability.scope.rootId))?.repoPath ??
-            undefined)
-          : undefined
-      return await this.reports.resolveRef(id, scopeRepoPath)
-    }
-    if (this.caller.capability.scope.kind === 'subtree') {
-      return this.caller.capability.scope.rootId
-    }
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: 'no issue bound to this caller; pass an issue id',

@@ -348,14 +348,6 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
-    'apps/server/src/modules/shipping/service.ts',
-    {
-      sites: 12,
-      disposition:
-        'Two claims install through the staged LeaseProjection with per-order version checks. Cancellation, step, envelope, effect-result and recovery-debt writes are durable; audit appends durable event rows. Daemon acknowledgements occur at the existing owned effect/recovery boundary.',
-    },
-  ],
-  [
     'packages/sync/src/ledger.ts',
     {
       sites: 1,

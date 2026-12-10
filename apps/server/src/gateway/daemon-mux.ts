@@ -190,9 +190,6 @@ const DISPATCH: Dispatcher = {
 
   serverTransferResult: toRpc,
   serverEndpointResult: toRpc,
-  shippingJobResult: toRpc,
-  shippingEvidenceResult: toRpc,
-  shippingRepairApplyResult: toRpc,
   // AGENT RUNTIME CONTRACT (POD-1761 W3) — six request flows, one
   // correlator; interrupt completes through the event stream, not a receipt.
   runtimeStageAttachmentResult: toRpc,

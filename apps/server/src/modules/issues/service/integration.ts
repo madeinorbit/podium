@@ -3,12 +3,12 @@ import {
   type DescendantTip,
   type IssueId,
   type IssueProjection,
-  integrationReceiptMatchesOrder,
+  integrationReceiptMatches,
   joinMachinePath,
 } from '@podium/model'
 import type { CommandAttribution, CommandPrincipal } from '../../../command-principal'
 import type { IssueRow } from '../../../store'
-import type { RootIntegrationReceiptStore } from '../../../store/shipping'
+import type { RootIntegrationReceiptStore } from '../../../store/issue-integration'
 import type { IssueAttentionModule } from './attention'
 import type { IssueStore } from './core'
 import type { IssueCommentsMailModule } from './mail'
@@ -189,7 +189,7 @@ export class IssueEpicIntegrationModule {
         )
         if (
           !childReceipt ||
-          !integrationReceiptMatchesOrder(childReceipt, {
+          !integrationReceiptMatches(childReceipt, {
             issueId: child.id,
             approvedHeadSha,
             descendantManifest: nestedTips,

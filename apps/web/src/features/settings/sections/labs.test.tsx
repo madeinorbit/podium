@@ -142,12 +142,10 @@ describe('LabsSection', () => {
     ).toBe('false')
   })
 
-  it('omits hidden Shipwright even in dev mode and keeps the dev-only badge', () => {
+  it('keeps the dev-only badge in dev mode', () => {
     state.features = getFeatureStates(DEFAULT_SETTINGS, {}, { PODIUM_APP_VERSION: 'dev' })
     render(<LabsSection settings={DEFAULT_SETTINGS} patch={vi.fn()} />)
 
-    expect(state.features.flags.find((flag) => flag.id === 'shipwright')?.listed).toBe(true)
-    expect(screen.queryByText('Shipwright')).toBeNull()
     const workflows = screen.getByText('Workflows').closest<HTMLDivElement>('.settings-row')
     if (!workflows) throw new Error('Missing Workflows row')
     expect(within(workflows).getByText('Dev')).toBeTruthy()

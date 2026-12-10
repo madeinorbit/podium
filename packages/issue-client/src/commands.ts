@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import {
-  type DeliveryReceipt,
   HOST_REPOS,
   ISSUE_TYPES,
   type IssueDeck,
@@ -1128,81 +1127,6 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       return {
         text: `closed #${i.seq}${a.note ? ' (completion note recorded)' : ''}${done ? acceptanceReminder(i) : ''}`,
         data: i,
-      }
-    },
-  },
-  {
-    name: 'ship',
-    summary:
-      'Hand an approved top-level issue to Shipping: ship [<id>] [--outside-scope]. An attached agent may omit id for its own issue; operator/unattached callers and slice-1 operator MCP must name it.',
-    args: z.strictObject({ id: idArg.optional() }),
-    positionals: ['id'],
-    async run(c, a) {
-      const accepted = (await c.issues.ship.mutate(a.id != null ? { id: a.id as string } : {})) as {
-        order: { id: string; issueId: string; destination: string }
-        created: boolean
-      }
-      return {
-        text: `shipping ${a.id ?? accepted.order.issueId} → ${accepted.order.destination}\nPodium owns it now.`,
-        data: accepted,
-      }
-    },
-  },
-  {
-    name: 'cancel-ship',
-    summary:
-      'Cancel a live Shipping order through its durable custody path: cancel-ship <orderId> [--outside-scope].',
-    args: z.strictObject({ orderId: z.string().min(1) }),
-    positionals: ['orderId'],
-    async run(c, a) {
-      const order = (await c.issues.cancelShip.mutate({
-        orderId: a.orderId as string,
-      })) as { id: string; issueId: string; state: string }
-      return { text: `shipping order ${order.id} → ${order.state}`, data: order }
-    },
-  },
-  {
-    name: 'resolve-ship-hold',
-    summary:
-      'Resolve a Shipping hold with its generation fence: resolve-ship-hold <orderId> <action> <expectedGeneration> [--outside-scope].',
-    args: z.strictObject({
-      orderId: z.string().min(1),
-      action: z.enum(['retry', 'open-repair', 'return-to-issue']),
-      expectedGeneration: z.coerce.number().int().positive(),
-    }),
-    positionals: ['orderId', 'action', 'expectedGeneration'],
-    async run(c, a) {
-      const resolved = (await c.issues.resolveShipHold.mutate({
-        orderId: a.orderId as string,
-        action: a.action as 'retry' | 'open-repair' | 'return-to-issue',
-        expectedGeneration: a.expectedGeneration as number,
-      })) as { order: { id: string; state: string } }
-      return {
-        text: `shipping hold ${resolved.order.id} → ${resolved.order.state}`,
-        data: resolved,
-      }
-    },
-  },
-  {
-    name: 'delivery-receipt',
-    summary: 'Read immutable delivery proof: delivery-receipt <orderId>.',
-    args: z.strictObject({ orderId: z.string().min(1) }),
-    positionals: ['orderId'],
-    async run(c, a) {
-      const receipt = (await c.issues.deliveryReceipt.query({
-        orderId: a.orderId as string,
-      })) as DeliveryReceipt | null
-      if (!receipt) return { text: `no delivery receipt for ${a.orderId}`, data: null }
-      return {
-        text: [
-          `${receipt.id} (${receipt.orderId})`,
-          `approved: ${receipt.approvedBaseSha}..${receipt.approvedHeadSha}`,
-          `tested: ${receipt.testedIntegrationSha}`,
-          `landed: ${receipt.landedRefSha}`,
-          `destination: ${receipt.destinationSha}`,
-          `validation: ${receipt.validationResult} (${receipt.validationProfileId})`,
-        ].join('\n'),
-        data: receipt,
       }
     },
   },

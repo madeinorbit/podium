@@ -6,10 +6,7 @@ import { SHELL_RELATIONS, type ShellEntity, type ShellRows } from './shell-schem
 import { defineSource, type PoolSource } from './source-registry'
 import type { Loaded } from './worklist/rollup'
 
-const EMPTY_IDS: readonly string[] = Object.freeze([])
-
-/** Read-side attachment. Locals are already authoritative engine values;
- * replica deltas read just the addressed lane, not the legacy ship collection. */
+/** Read-side attachment of the existing local shell control owners. */
 export class ShellSource implements PoolSource<ShellEntity> {
   private readonly window = Object.defineProperties(
     {},
@@ -40,7 +37,6 @@ export class ShellSource implements PoolSource<ShellEntity> {
     {
       files: { enumerable: true, get: () => this.fileIds },
       workspaces: { enumerable: true, get: () => this.workspaceIds },
-      lanes: { enumerable: true, get: () => this.orders.get('shellShipLane') ?? EMPTY_IDS },
     },
   ) as ShellRows['shellCatalog']
 
@@ -54,52 +50,16 @@ export class ShellSource implements PoolSource<ShellEntity> {
     readById: this.readById.bind(this),
     release: this.release.bind(this),
   })
-  private get disposed(): boolean {
-    return this.source.disposed
-  }
-  readonly counts = { locals: 0, laneCollections: 0, laneRows: 0 }
+  readonly counts = { locals: 0 }
 
   constructor(
     private readonly runtime: Pick<
       ClientRuntime,
-      'ui' | 'palette' | 'autoContinueDialog' | 'replica'
+      'ui' | 'palette' | 'autoContinueDialog'
     >,
   ) {
-    const lanes = () => {
-      this.counts.laneCollections++
-      this.replace(
-        'shellShipLane',
-        runtime.replica.rows('shipLanes').map((row) => [row.id, row]),
-      )
-      this.catalog()
-    }
-    runInAction(lanes)
-    if (!runtime.replica.row || !runtime.replica.subscribeAddressedBatch)
-      throw new Error('Shell controls require the existing addressed replica')
-    this.stops = [
-      runtime.replica.subscribeAddressedBatch((batch) => {
-        if (this.disposed) return
-        runInAction(() => {
-          if (batch.type === 'replace') {
-            lanes()
-            return
-          }
-          for (const address of batch.rows)
-            if (address.kind === 'shipLanes') {
-              this.change(
-                'shellShipLane',
-                address.id,
-                runtime.replica.row!('shipLanes', address.id),
-              )
-              this.counts.laneRows++
-            }
-          const laneIds = this.orders.get('shellShipLane') ?? []
-          const ordered = [...laneIds].sort()
-          if (!compareStructural(laneIds, ordered)) this.orders.set('shellShipLane', ordered)
-          this.catalog()
-        })
-      }),
-    ]
+    this.stops = []
+    runInAction(() => this.catalog())
   }
 
   private change(entity: ShellEntity, id: string, next: object | undefined): void {
@@ -126,19 +86,10 @@ export class ShellSource implements PoolSource<ShellEntity> {
       )
     }
   }
-  private replace(entity: ShellEntity, entries: readonly (readonly [string, object])[]): void {
-    const next = entries.map(([id]) => id),
-      keep = new Set(next)
-    for (const id of this.orders.get(entity) ?? [])
-      if (!keep.has(id)) this.change(entity, id, undefined)
-    for (const [id, row] of entries) this.change(entity, id, row)
-    if (!compareStructural(this.orders.get(entity), next)) this.orders.set(entity, next)
-  }
   private catalog(): void {
     this.change('shellCatalog', 'catalog', {
       files: this.orders.get('shellFile') ?? [],
       workspaces: this.orders.get('shellWorkspace') ?? [],
-      lanes: this.orders.get('shellShipLane') ?? [],
     })
   }
   read<E extends ShellEntity>(entity: E, id: string): Loaded<ShellRows[E]> {

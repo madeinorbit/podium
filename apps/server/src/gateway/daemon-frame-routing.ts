@@ -122,9 +122,6 @@ export const DAEMON_FRAME_PORTS = {
   credentialRemoveResult: ['rpc'],
   serverTransferResult: ['rpc'],
   serverEndpointResult: ['rpc'],
-  shippingJobResult: ['rpc'],
-  shippingEvidenceResult: ['rpc'],
-  shippingRepairApplyResult: ['rpc'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
   // correlated receipts settle by `requestId` through the one correlator. The
   // interrupt flow completes through the event stream rather than a receipt.
@@ -226,9 +223,6 @@ export const MACHINE_SCOPE_CARRIER = {
   desktopHomeResult: 'request-correlated',
   repoOpResult: 'request-correlated',
   transcriptMirrorResult: 'request-correlated',
-  shippingJobResult: 'request-correlated',
-  shippingEvidenceResult: 'request-correlated',
-  shippingRepairApplyResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.

@@ -107,10 +107,6 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: 'an effect record the server itself asks for, with no caller (the connect-scan job)',
     kind: 'server',
   },
-  'shipping.lanes': {
-    what: "the order plane's lane machine: train claims, attempts, transitions, effects, holds, repairs and the boot reconcile",
-    kind: 'server',
-  },
   steward: {
     what: "the steward's issue notices: an unblocked dependent, a parent's nudge",
     kind: 'server',

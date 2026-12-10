@@ -340,13 +340,6 @@ export async function seedMessageExpiry(store: SessionStore): Promise<void> {
 /**
  * Stop the registry's periodic background passes before counting.
  *
- * The Shipping passes, and finish its recovery pass [POD-6183]. A registry asks
- * for a shipping pass on every saved order change and a recovery pass when the
- * host daemon connects (POD-7921: no interval any more), and awaits neither. Their
- * order reads fell inside the counted window on some runs and not others. The
- * operations these pins count never ship, so a fixture stops the triggers and
- * awaits one pass (which runs after the connect pass on the executor's queue).
- *
  * The machine nudge hub's healing poll [POD-7688]: every few seconds it reads
  * the connected machines' counters, and a long counted operation caught one of
  * those reads at one size and not the other. The operations these pins count
@@ -362,7 +355,6 @@ export async function seedMessageExpiry(store: SessionStore): Promise<void> {
  */
 export async function quietBackgroundWork(
   reg: {
-    readonly shipping: { dispose(): void; reconcile(): Promise<void> }
     readonly machineNudges: { stopPolling(): void }
     readonly memberAccess: { stopPolling(): void }
     readonly sessionStore: LocalRefreshStore
@@ -373,6 +365,4 @@ export async function quietBackgroundWork(
   reg.machineNudges.stopPolling()
   reg.memberAccess.stopPolling()
   if (!options.keepLocalRefresh) await localRefreshOf(reg.sessionStore).stopReading()
-  reg.shipping.dispose()
-  await reg.shipping.reconcile()
 }

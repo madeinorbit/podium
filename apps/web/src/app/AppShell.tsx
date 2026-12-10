@@ -734,13 +734,11 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   const commandPaletteEnabled = useFeature('command-palette')
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
-  const shippingEnabled = useFeature('shipping')
   const concertmasterEnabled = useFeature('concertmaster')
   const panelAllowed = (panel: RightPanelTab | null): boolean =>
     rightPanelAllowed(panel, {
       git: gitPanelEnabled,
       messages: messagesPanelEnabled,
-      shipping: shippingEnabled,
       concertmaster: concertmasterEnabled,
     })
   const visibleRightPanel = panelAllowed(responsiveRightPanel) ? responsiveRightPanel : null

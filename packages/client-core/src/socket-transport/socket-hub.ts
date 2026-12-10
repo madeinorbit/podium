@@ -6,8 +6,6 @@ import type {
   MessageRecordWire,
   RepoProjection,
   SessionId,
-  ShipLaneProjection,
-  ShipOrderProjection,
   SlimIssueProjection,
   TranscriptItem,
 } from '@podium/model'
@@ -349,9 +347,6 @@ export interface HubEvents {
   /** People's chat message records after any change (POD-4764, entity kind
    *  `message`), matched on the composite id the Authority logs. */
   messageRecords: [records: MessageRecordWire[]]
-  /** Compact shipping read rows, joined to issues by `issueId`. */
-  shipOrders: [orders: ShipOrderProjection[]]
-  shipLanes: [lanes: ShipLaneProjection[]]
   /**
    * Per-user layout rows after any change (POD-1350, entity kind `userLayout`).
    * Feed demux only — POD-403's ui-state module is the hydrate/write owner; this
@@ -461,8 +456,6 @@ export class SocketHub {
 
   private pendingInteractionList: PendingInteractionWire[] = []
   private messageRecordList: MessageRecordWire[] = []
-  private shipOrderList: ShipOrderProjection[] = []
-  private shipLaneList: ShipLaneProjection[] = []
   /** Per-user layout rows (POD-1350). Empty until the feed carries userLayout. */
   private userLayoutList: LayoutWire[] = []
   private intentionalClose = false
@@ -1202,8 +1195,6 @@ export class SocketHub {
     issueProjections?: SlimIssueProjection[]
     issueDeps?: IssueDepProjection[]
     repos?: RepoProjection[]
-    shipOrders?: ShipOrderProjection[]
-    shipLanes?: ShipLaneProjection[]
   }): void {
     // The three POD-796/POD-822 kinds [POD-822]: seed the hub's in-memory lists
     // from the persisted replica so a warm-reload DELTA applies onto them rather
@@ -1212,8 +1203,6 @@ export class SocketHub {
     this.issueProjectionList = seed.issueProjections ?? []
     this.issueDepList = seed.issueDeps ?? []
     this.repoList = seed.repos ?? []
-    this.shipOrderList = seed.shipOrders ?? []
-    this.shipLaneList = seed.shipLanes ?? []
     // Emit-only-when-non-empty, unlike sessions/issues above: consumers default
     // these three kinds to empty, so an empty seed emit is a no-op — and after a
     // server-side flag rollback a stale persisted replica gets its emptying
@@ -1221,8 +1210,6 @@ export class SocketHub {
     if (this.issueProjectionList.length > 0) this.emit('issueProjections', this.issueProjectionList)
     if (this.issueDepList.length > 0) this.emit('issueDeps', this.issueDepList)
     if (this.repoList.length > 0) this.emit('repos', this.repoList)
-    if (this.shipOrderList.length > 0) this.emit('shipOrders', this.shipOrderList)
-    if (this.shipLaneList.length > 0) this.emit('shipLanes', this.shipLaneList)
   }
 
   /**

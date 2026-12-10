@@ -480,7 +480,6 @@ async function measureScreenCells(
           })
     })
     add('header.folded', ['FoldedFlightDeckBar'], () => headerView(pool).folded())
-    add('header.shipping', ['useShippingCounts'], () => headerView(pool).shipping())
     add('header.fleet', ['FleetOverview'], () => ({
       aggregate: headerView(pool).aggregate(undefined),
       history: headerView(pool).history(),

@@ -2,8 +2,7 @@ import type { IssueViewModel } from '@podium/client-core/replica'
 import type { ScreenState } from '@podium/client-core/ui'
 
 /** Window controls are borrowed from the existing mutation owner. The shared
- * header owns machine/repository/order rows; this extension supplies missing
- * controls and authoritative shipping lanes, never another runtime or outbox. */
+ * header owns machine/repository rows; this extension supplies window controls. */
 export interface ShellRows {
   shellWindow: Pick<
     ScreenState,
@@ -17,11 +16,9 @@ export interface ShellRows {
   shellCatalog: {
     files: readonly string[]
     workspaces: readonly string[]
-    lanes: readonly string[]
   }
   shellFile: ScreenState['fileTabs'][number]
   shellWorkspace: ScreenState['workspaces'][string]
-  shellShipLane: import('@podium/model').ShipLaneProjection
 }
 declare module './source-registry' {
   interface PoolSourceRows extends ShellRows {}
@@ -45,14 +42,12 @@ export const SHELL_SCHEMA = {
   shellCatalog: { key: 'catalog', source: 'resident:membership', order: 'owner order' },
   shellFile: { key: 'id', source: 'engine:fileTabs', cold: 'never' },
   shellWorkspace: { key: 'workspaceKey', source: 'engine:workspaces', cold: 'never' },
-  shellShipLane: { key: 'id', source: 'replica:shipLanes', cold: 'never' },
 } as const satisfies Record<ShellEntity, object>
 export const SHELL_ENTITIES = Object.keys(SHELL_SCHEMA) as ShellEntity[]
 /** Only resident rows enter these buckets. Cold core facts are read through
  * declared summaries; artifact manifests demand the full row in one batch. */
 export const SHELL_RELATIONS = [
   { from: 'shellFile', to: 'issue', name: 'files', key: 'issueId' },
-  { from: 'shellShipLane', to: 'repo', name: 'shipLanes', key: 'repoId' },
 ] as const
 export const SHELL_SUMMARIES = {
   issue: [

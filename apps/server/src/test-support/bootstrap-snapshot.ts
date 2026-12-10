@@ -26,8 +26,6 @@ type Snapshot = {
   issueGitStates: Model.IssueGitStateProjection[]
   issueDeps: Model.IssueDepProjection[]
   repos: Model.RepoProjection[]
-  shipOrders: Model.ShipOrderProjection[]
-  shipLanes: Model.ShipLaneProjection[]
   conversations: Model.ConversationRecordWire[]
   automations: Model.AutomationWire[]
   automationRuns: Model.AutomationRunWire[]
@@ -73,8 +71,6 @@ export async function snapshotFromBootstrap(
     issueGitStates: values('issueGitState'),
     issueDeps: values('issueDep'),
     repos: values('repo'),
-    shipOrders: values('shipOrder'),
-    shipLanes: values('shipLane'),
     conversations: values('conversation'),
     automations: values('automation'),
     automationRuns: values('automationRun'),

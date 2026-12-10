@@ -219,10 +219,6 @@ describe('taskWord (D6)', () => {
     expect(taskWord({ ...open, stage: 'review' }, { sessions: ['needs-you'] })).toBe('needs-you')
   })
 
-  it('shipping reads Working: the system is landing it', () => {
-    expect(taskWord({ ...open, stage: 'shipping' })).toBe('working')
-  })
-
   it('Not started: nothing taken up, nothing below', () => {
     expect(taskWord(open)).toBe('not-started')
     expect(taskWord({ ...open, stage: 'proposed' })).toBe('not-started')

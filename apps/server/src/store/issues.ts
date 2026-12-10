@@ -1691,7 +1691,6 @@ export class IssuesRepository {
    */
   private readonly issueWrites: {
     upsert?: (db: WorkspaceDb, shape: string) => IssueRowsWrite
-    shippingStage?: (db: WorkspaceDb) => IssueRowsWrite
     remove?: (db: WorkspaceDb) => IssueRowsWrite
     seq?: (db: WorkspaceDb) => IssueRowsWrite
     repoIdAndSeq?: (db: WorkspaceDb) => IssueRowsWrite
@@ -1998,59 +1997,6 @@ export class IssuesRepository {
     // On a skipped upsert, the draft returned to the caller carries the same
     // revision as the stored row.
     if (written.changes === 0 && current) row.revision = current.revision ?? undefined
-  }
-
-  /** Internal Shipping custody seam. Ordinary issue CRUD never calls this.
-   * Callers bind it to ship-order create/settlement with SessionStore.transact;
-   * the expected-stage predicate is the admission/settlement CAS. */
-  async transitionShippingStage(
-    id: IssueId,
-    expectedStage: Extract<IssueStage, 'review' | 'shipping'>,
-    nextStage: Extract<IssueStage, 'shipping' | 'review' | 'done'>,
-    updatedAt: string,
-  ): Promise<IssueRow> {
-    const legal =
-      (expectedStage === 'review' && nextStage === 'shipping') ||
-      (expectedStage === 'shipping' && (nextStage === 'review' || nextStage === 'done'))
-    if (!legal) {
-      throw new Error(`illegal shipping issue-stage transition ${expectedStage} → ${nextStage}`)
-    }
-    await this.invalidateRowCache()
-    // ONE statement, and it stays one: the fence (`stage = expectedStage` plus
-    // `deleted_at IS NULL`) and the write are the compare-and-swap. Splitting the
-    // read out would turn the CAS into a race. `revision` is bumped from its own
-    // stored value, so the expression references the column rather than a bound
-    // parameter.
-    const transition = (this.issueWrites.shippingStage ??= prepared((db, t) =>
-      captureWrite(
-        db
-          .update(t.issues)
-          .set({
-            stage: sql.placeholder('nextStage'),
-            updatedAt: sql.placeholder('updatedAt'),
-            revision: sql`COALESCE(${t.issues.revision}, 0) + 1`,
-          })
-          .where(
-            inWorkspace(
-              t.issues,
-              eq(t.issues.id, param(t.issues.id, 'id')),
-              eq(t.issues.stage, param(t.issues.stage, 'expectedStage')),
-              isNull(t.issues.deletedAt),
-            ),
-          )
-          .returning(),
-      ).prepare(),
-    ))
-    const result = await this.writeRows(
-      async () => await transition(this.db).all({ id, expectedStage, nextStage, updatedAt }),
-      'upsert',
-    )
-    if (result.changes !== 1) {
-      throw new Error(`issue ${id} shipping stage fence failed: expected ${expectedStage}`)
-    }
-    const row = await this.getIssue(id)
-    if (!row) throw new Error(`issue ${id} disappeared after shipping transition`)
-    return row
   }
 
   async getIssue(id: string): Promise<IssueRow | null> {

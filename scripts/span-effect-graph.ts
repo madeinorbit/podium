@@ -1285,10 +1285,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the repository's cached prepared sequence write, run on the store's own database inside the span; rollback undoes it",
   },
-  'apps/server/src/store/issues.ts#IssuesRepository.shippingStage': {
-    kind: 'contained',
-    why: "the repository's cached prepared shipping-stage transition, run on the store's own database inside the span; rollback undoes it",
-  },
   'apps/server/src/store/issues.ts#IssuesRepository.repoIdAndSeq': {
     kind: 'contained',
     why: "the repository's cached prepared repo-id and sequence backfill, run on the store's own database inside the span; rollback undoes it",

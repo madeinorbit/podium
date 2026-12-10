@@ -978,8 +978,7 @@ export class IssueModel extends EntityModel {
       this.worktreePath ||
       this.stage === 'planning' ||
       this.stage === 'in_progress' ||
-      this.stage === 'review' ||
-      this.stage === 'shipping'
+      this.stage === 'review'
     )
       return true
     const ids = this.host.sessionSeatIds('pageSessions', this.id, false)

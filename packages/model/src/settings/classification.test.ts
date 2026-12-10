@@ -100,19 +100,20 @@ describe('settingsLeafPaths — the instrument, probed first', () => {
 
 describe('the classification is TOTAL over the split shapes', () => {
   it('classifies every leaf of every tier, and the count is non-trivial', () => {
-    // A cardinality a broken walk cannot reach: 35 personal + 23 instance + 2 secret.
+    // A cardinality a broken walk cannot reach: 29 personal + 23 instance + 1 secret.
     // The redesign removed sidebar.groupByRepo and gitWorkflow.mergeStyle;
     // daemonLink.trustedNetworks (credential management §8) added one instance leaf,
     // credentialDefaults (§9) one personal leaf, and RoleBackend.credentialId one per
-    // role (coding, background, shipwright). Notice preferences added
+    // role (coding, background). Notice preferences added
     // three personal leaves, and managed installs (POD-7281) a fourth; provider API
     // keys now belong to managed credentials. Concertmaster activity labels
     // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
     // another, the person's memory switch and budget (POD-7746) two more, and the
     // server-health push switch (POD-7765) one more. Removing the retired
-    // notification route and token drops one personal leaf and one secret.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(58)
-    expect(settingsPathsInTier('personal-preference').length).toBe(34)
+    // notification route and token drops one personal leaf and one secret;
+    // removing the repair role drops five personal leaves.
+    expect(SETTINGS_CLASSIFICATION.length).toBe(53)
+    expect(settingsPathsInTier('personal-preference').length).toBe(29)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(1)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
@@ -128,7 +129,7 @@ describe('the classification is TOTAL over the split shapes', () => {
     // satisfy the cardinality pin perfectly.
     expect(classifySettingsPath('sidebar.repoSort')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('notifications.ntfyTopic')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('roles.shipwright.accountId')?.tier).toBe('personal-preference')
+    expect(classifySettingsPath('roles.coding.accountId')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('gitWorkflow.defaultParentBranch')?.tier).toBe(
       'instance-preference',
     )

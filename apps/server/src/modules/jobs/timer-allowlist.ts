@@ -247,18 +247,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: safety poll of commands for machine sockets held by this process.',
   },
   {
-    file: 'modules/shipping/service.ts',
-    name: 'ShippingService.armLeaseDeadline:this.leaseDeadline',
-    reason:
-      'stays: one single-shot timer of the process that runs shipping (a lease deadline or a failed pass’s retry).',
-  },
-  {
-    file: 'modules/shipping/service.ts',
-    name: 'ShippingService.acquireResources:lease.timer',
-    reason:
-      'stays: heartbeat of the locks a shipping run in this process holds; dies with the run.',
-  },
-  {
     file: 'modules/credentials/chatgpt-plan/session-renewal.ts',
     name: 'realTimer:timer',
     reason: 'owned by POD-7829: renew the token on the session’s machine.',

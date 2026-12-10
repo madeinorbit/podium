@@ -246,10 +246,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'One cost row per transcript segment: the usage history people read back.',
   ),
 
-  delivery_receipts: unbounded(
-    'One receipt per delivered message, which the delivery ledger reads back; grows with messages.',
-  ),
-
   // ---- issues and their per-issue state ---------------------------------------------
   issues: unbounded(RECORD_OF_WORK),
   issue_comments: unbounded(RECORD_OF_WORK),
@@ -296,24 +292,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
   member_window_presence: bounded(
     'One row per member with a window open on some edge: its window leases are pruned on each update.',
-  ),
-
-  // ---- shipping ---------------------------------------------------------------------
-  ship_orders: unbounded('Every ship order: the landing history of each task.'),
-  ship_attempts: unbounded('Every attempt of every ship order: the landing history.'),
-  ship_steps: unbounded('Every step of every ship attempt: the landing history.'),
-  ship_evidence: unbounded('The evidence each landing recorded.'),
-  ship_effect_envelopes: unbounded('The proofs each landing step recorded.'),
-  ship_order_stack_edges: unbounded('The stacking of every ship order.'),
-  ship_lane_revisions: bounded('One revision counter per lane.'),
-  ship_recovery_revision: bounded('One revision counter.'),
-  ship_recovery_work: bounded('Recovery work in flight; deleted when done.'),
-  ship_repair_candidates: unbounded('Repair candidates the landing found, kept with its history.'),
-  ship_train_manifests: unbounded('Every train manifest: the landing history.'),
-  ship_train_members: unbounded('The members of every train: the landing history.'),
-  ship_train_active_claims: bounded('Claims of open trains; deleted when released.'),
-  ship_holds: unbounded(
-    'Every hold placed on a landing, resolved ones included: the landing history.',
   ),
 
   // ---- workflows and automations runs ---------------------------------------------------

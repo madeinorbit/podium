@@ -134,7 +134,6 @@ import { SessionToolTokensRepository } from './store/session-tool-tokens'
 import { SessionsRepository } from './store/sessions'
 import { SettingsRepository } from './store/settings'
 import { SettingsAuditRepository } from './store/settings-audit'
-import { ShippingRepository } from './store/shipping'
 import { SignInCarryOverRepository } from './store/sign-in-carry-over'
 import { TableWrites } from './store/table-writes'
 import { TranscriptCostsRepository } from './store/transcript-costs'
@@ -1484,7 +1483,6 @@ export class SessionStore {
   /** One-shot effects as data (ADR 12 D5 E2, POD-6357). */
   readonly effects: EffectsRepository
   /** Normalized, restart-safe Shipping aggregate family. */
-  readonly shipping: ShippingRepository
   /** Durable long-running operations (POD-2097) — updates now, server moves later. */
   readonly updateRecovery: UpdateRecoveryStore
   readonly operations: OperationStore
@@ -1695,7 +1693,6 @@ export class SessionStore {
     this.effects = new EffectsRepository(this.queries, (ids) =>
       database.wakeUps.publishEffects(workspaceId, ids),
     )
-    this.shipping = new ShippingRepository(this.queries)
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
     this.operations = new OperationStore(this.queries)
   }

@@ -123,12 +123,6 @@ describe('FEATURES registry', () => {
           visibility: 'edge',
         },
         {
-          id: 'shipping',
-          name: 'Shipping',
-          description: 'Release trains for landed tasks.',
-          visibility: 'edge',
-        },
-        {
           id: 'session-handoff',
           name: 'Session handoff',
           description: 'Move a running session to another agent.',

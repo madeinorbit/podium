@@ -67,8 +67,6 @@ const PoolSessionContextMenu = lazy(() =>
     default: module.PoolSessionContextMenu,
   })),
 )
-
-const isSystemOwnedIssueStage = (stage: IssueStage): boolean => stage === 'shipping'
 const NO_SESSIONS: SessionView[] = []
 
 /**
@@ -589,25 +587,6 @@ export const IssueCompactControls = observer(function IssueCompactControls({
     const source = edgeIssue(resolve(origin))
     return discoveredPlacement(issue, source ? new Map([[source.id, source]]) : undefined)
   }, [action?.kind, issue, resolve])
-
-  if (isSystemOwnedIssueStage(issue.stage)) {
-    return (
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled
-          aria-label="Shipping controls are managed by the shipping service"
-          className={STATUS_PILL}
-        >
-          <CalmStatusMark status={issue.stage} size={10} decorative />
-          {statusLabel}
-        </Button>
-        {meta}
-      </div>
-    )
-  }
 
   /** The one way this panel asks for a close (POD-1278) — the Done button and
    *  the context menu land here; the status menu picks through the same apply. */

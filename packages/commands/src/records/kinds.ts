@@ -1114,8 +1114,6 @@ export const NOT_YET_GENERIC: Readonly<
   },
   issueDep: { reason: 'Graph edges with cycle rules (`cmd`).', by: 'POD-6359' },
   repo: { reason: 'Repo config moves with the repos family.', by: 'POD-6359' },
-  shipOrder: { reason: 'Shipping is system-owned.', by: 'POD-6359' },
-  shipLane: { reason: 'Shipping is system-owned.', by: 'POD-6359' },
   conversation: { reason: 'Titles convert with the conversations family.', by: 'POD-6359' },
   automation: {
     reason:

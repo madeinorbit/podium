@@ -179,8 +179,6 @@ const DEMO_SLICE_KINDS = [
   'repos',
   'pendingInteractions',
   'messageRecords',
-  'shipOrders',
-  'shipLanes',
   'conversations',
   'automations',
   'automationRuns',

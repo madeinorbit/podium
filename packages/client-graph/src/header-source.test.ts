@@ -8,7 +8,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { headerEntities } from './header-entities'
 import { headerRequests } from './header-requests'
-import type { HeaderRows } from './header-schema'
 import { HeaderSessions } from './header-sessions'
 import { attachHeaderSource } from './header-source'
 import { headerView } from './header-views'
@@ -26,17 +25,11 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       root: `/repo/${index}`,
       kind: 'repository' as const,
     }))
-    const orders = new Map(
-      Array.from({ length: 128 * scale }, (_, index) => [
-        `o${index}`,
-        { id: `o${index}`, repoId: 'repo', humanState: 'needs_you' } as HeaderRows['shipOrder'],
-      ]),
-    )
     let batch: (batch: ReplicaAddressedBatch) => void = () => {}
     const replicaRows = vi.fn((kind: string) =>
-        kind === 'checkouts' ? checkouts : [...orders.values()],
+        kind === 'checkouts' ? checkouts : [],
       ),
-      replicaRow = vi.fn((_kind: string, id: string) => orders.get(id))
+      replicaRow = vi.fn(() => undefined)
     const runtime = {
       readLocal: (key: string) =>
         ({ view: 'workspace', paneA: null, fileTabs: [], outboxSize: 0 })[key as 'view'],
@@ -76,10 +69,6 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       // A whole-scope installation is ingest, outside the scalar update guard.
       await Promise.resolve()
       expect(headerEntities(pool).tables.repository.size).toBe(128 * scale)
-      expect(headerEntities(pool).shippingCounts('repo')).toEqual({
-        unfinishedCount: 128 * scale,
-        decisionCount: 128 * scale,
-      })
       replicaRows.mockClear()
       replicaRow.mockClear()
       repositoryWrites.mockClear()
@@ -97,15 +86,6 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       expect(
         headerEntities(pool).get('repository', JSON.stringify(['m0', '/repo/0'])),
       ).toMatchObject({ branch: 'changed' })
-      const shipping = await measure('one header shipping order', () => {
-        orders.set('o0', { ...orders.get('o0')!, humanState: 'waiting' })
-        batch({ type: 'update', rows: [{ kind: 'shipOrders', id: 'o0' }] })
-      })
-      expect(replicaRow.mock.calls).toEqual([['shipOrders', 'o0']])
-      expect(headerEntities(pool).shippingCounts('repo')).toEqual({
-        unfinishedCount: 128 * scale,
-        decisionCount: 128 * scale - 1,
-      })
       replicaRow.mockClear()
       replicaRows.mockClear()
       const unrelated = await measure('unrelated replica header update', () =>
@@ -113,25 +93,7 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       )
       expect(replicaRow).not.toHaveBeenCalled()
       expect(replicaRows).not.toHaveBeenCalled()
-      const removed = await measure('remove one shipping order', () => {
-        orders.delete('o0')
-        batch({ type: 'update', rows: [{ kind: 'shipOrders', id: 'o0' }] })
-      })
-      expect(replicaRow.mock.calls).toEqual([['shipOrders', 'o0']])
-      expect(headerEntities(pool).shippingCounts('repo')).toEqual({
-        unfinishedCount: 128 * scale - 1,
-        decisionCount: 128 * scale - 1,
-      })
       replicaRow.mockClear()
-      const added = await measure('add one shipping order', () => {
-        orders.set('added', { ...orders.get('o1')!, id: 'added' } as HeaderRows['shipOrder'])
-        batch({ type: 'update', rows: [{ kind: 'shipOrders', id: 'added' }] })
-      })
-      expect(replicaRow.mock.calls).toEqual([['shipOrders', 'added']])
-      expect(headerEntities(pool).shippingCounts('repo')).toEqual({
-        unfinishedCount: 128 * scale,
-        decisionCount: 128 * scale,
-      })
       // A removed checkout leaves the header, and a replacement re-reads everything.
       checkouts = checkouts.slice(1)
       batch({
@@ -141,28 +103,20 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       expect(
         headerEntities(pool).get('repository', JSON.stringify(['m0', '/repo/0'])),
       ).toBeUndefined()
-      orders.clear()
       batch({ type: 'replace', reason: 'rescope' })
-      expect(headerEntities(pool).tables.shipOrder.size).toBe(0)
-      expect(headerEntities(pool).shippingCounts('repo')).toEqual({
-        unfinishedCount: 0,
-        decisionCount: 0,
-      })
+      expect(headerEntities(pool).tables.repository.size).toBe(checkouts.length)
       stop()
       replicaRow.mockClear()
       replicaRows.mockClear()
       const closed = await measure('header source detached', () => {
-        batch({ type: 'update', rows: [{ kind: 'shipOrders', id: 'o1' }] })
+        batch({ type: 'update', rows: [{ kind: 'checkouts', id: checkoutRowId(asMachineId('m0'), '/repo/1') }] })
       })
       expect(replicaRow).not.toHaveBeenCalled()
       expect(replicaRows).not.toHaveBeenCalled()
       samples.push({
         scale,
         repository: repository.work,
-        shipping: shipping.work,
         unrelated: unrelated.work,
-        removed: removed.work,
-        added: added.work,
         closed: closed.work,
       })
     } finally {
@@ -172,7 +126,7 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
     }
   }
   console.info('[header source work1x4x]', JSON.stringify(samples))
-  for (const name of ['shipping', 'unrelated', 'removed', 'added', 'closed'] as const)
+  for (const name of ['unrelated', 'closed'] as const)
     for (const counter of ['rows', 'derivations', 'elements', 'visits'] as const)
       expect(samples[1]![name][counter], `${name}:${counter}`).toBe(samples[0]![name][counter])
   // A checkout change derives the repositories again (one pass), but writes one row.

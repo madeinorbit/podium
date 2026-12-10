@@ -18,7 +18,6 @@ import {
   isAbsoluteMachinePath,
   isIssueStage,
   isSortKey,
-  isSystemOwnedIssueStage,
   type MachineId,
   machinePathBasename,
   machinePathRelativeToRoot,
@@ -177,24 +176,6 @@ export interface IssueLifecyclePlan {
   publish(): Promise<void>
 }
 
-/** Internal custody mutation used only by the shipping control plane. The
- * normalized repository write and its compact shipOrder row ride the same
- * outer Ledger transaction as any issue stage/attention change. */
-export interface ShippingIssueMutation {
-  expectedStage: 'review' | 'shipping' | 'done' | readonly ('review' | 'shipping' | 'done')[]
-  nextStage?: 'shipping' | 'review' | 'done'
-  nextStageForResult?: (result: unknown) => 'shipping' | 'review' | 'done' | undefined
-  needsHuman?: boolean
-  event?:
-    | { kind: string; payload: Record<string, unknown> }
-    | ((
-        result: unknown,
-      ) =>
-        | { kind: string; payload: Record<string, unknown> }
-        | undefined
-        | Promise<{ kind: string; payload: Record<string, unknown> } | undefined>)
-}
-
 /**
  * CRUD and stage-machine capability:
  * create/update and every close/reopen path, dependency + hierarchy edits,
@@ -224,137 +205,6 @@ export class IssueCrudModule {
     private readonly gitWorkflow: () => IssueCrudGitWorkflowPort,
     private readonly onIssueClosed?: IssueDeps['onIssueClosed'],
   ) {}
-
-  async shippingCommit<T>(
-    writer: IssueWriter,
-    id: IssueId,
-    mutation: ShippingIssueMutation,
-    write: (scope: WriteScope) => T | Promise<T>,
-  ): Promise<{ issue: IssueProjection; result: T }> {
-    const row = await this.store.draftOrThrow(await this.store.resolveRef(id))
-    const expectedStages = Array.isArray(mutation.expectedStage)
-      ? mutation.expectedStage
-      : [mutation.expectedStage]
-    const needsHumanBefore = row.needsHuman
-    let result: T | undefined
-    const issue = await this.store.persistWith(writer, row, async (scope) => {
-      if (!(expectedStages as readonly string[]).includes(row.stage)) {
-        throw new IssueRefusal(
-          `issue ${row.id} shipping stage fence failed: expected ${expectedStages.join(' or ')}`,
-        )
-      }
-      result = await write(scope)
-      const nextStage = mutation.nextStageForResult?.(result as T) ?? mutation.nextStage
-      if (nextStage) {
-        const legal =
-          (row.stage === 'review' && nextStage === 'shipping') ||
-          (row.stage === 'shipping' &&
-            (nextStage === 'review' || nextStage === 'done' || nextStage === 'shipping'))
-        if (!legal) {
-          throw new Error(`illegal shipping issue-stage transition ${row.stage} → ${nextStage}`)
-        }
-        row.stage = nextStage
-      }
-      if (mutation.needsHuman !== undefined) {
-        row.needsHuman = mutation.needsHuman
-        // A ship hold is typed on ShipOrderProjection, never a fake session question.
-        row.humanQuestion = null
-        row.humanQuestionOptions = null
-        row.humanQuestionAskedBy = null
-        row.humanQuestionAskedAt = null
-        row.humanQuestionAttribution = null
-      }
-    })
-    const event =
-      typeof mutation.event === 'function' ? await mutation.event(result as T) : mutation.event
-    if (event) await this.store.emitEvent(event.kind, row.id, event.payload)
-    if (!needsHumanBefore && mutation.needsHuman === true) {
-      await this.store.emitEvent('issue.needs_human', row.id, { seq: row.seq, kind: 'ship-hold' })
-    } else if (needsHumanBefore && mutation.needsHuman === false) {
-      await this.store.emitEvent('issue.needs_human_cleared', row.id, {
-        seq: row.seq,
-        kind: 'ship-hold',
-      })
-    }
-    return { issue, result: result as T }
-  }
-
-  async shippingCommitMany<T>(
-    writer: IssueWriter,
-    entries: readonly { id: IssueId; mutation: ShippingIssueMutation }[],
-    write: (scope: WriteScope) => T | Promise<T>,
-  ): Promise<{ issues: IssueProjection[]; result: T }> {
-    if (entries.length === 0) throw new Error('shipping batch requires an affected issue')
-    const rows = await Promise.all(
-      entries.map(async ({ id }) => await this.store.draftOrThrow(await this.store.resolveRef(id))),
-    )
-    if (new Set(rows.map((row) => row.id)).size !== rows.length) {
-      throw new Error('shipping batch contains a duplicate issue')
-    }
-    const needsHumanBefore = new Map(rows.map((row) => [row.id, row.needsHuman] as const))
-    for (const [index, row] of rows.entries()) {
-      const mutation = entries[index]!.mutation
-      const expectedStages = Array.isArray(mutation.expectedStage)
-        ? mutation.expectedStage
-        : [mutation.expectedStage]
-      if (!(expectedStages as readonly string[]).includes(row.stage)) {
-        throw new IssueRefusal(
-          `issue ${row.id} shipping stage fence failed: expected ${expectedStages.join(' or ')}`,
-        )
-      }
-      const nextStage = mutation.nextStage
-      if (nextStage) {
-        const legal =
-          (row.stage === 'review' && nextStage === 'shipping') ||
-          (row.stage === 'shipping' &&
-            (nextStage === 'review' || nextStage === 'done' || nextStage === 'shipping'))
-        if (!legal) {
-          throw new Error(`illegal shipping issue-stage transition ${row.stage} → ${nextStage}`)
-        }
-      }
-    }
-    for (const [index, row] of rows.entries()) {
-      const mutation = entries[index]!.mutation
-      if (mutation.nextStage) row.stage = mutation.nextStage
-      if (mutation.needsHuman === undefined) continue
-      row.needsHuman = mutation.needsHuman
-      row.humanQuestion = null
-      row.humanQuestionOptions = null
-      row.humanQuestionAskedBy = null
-      row.humanQuestionAskedAt = null
-      row.humanQuestionAttribution = null
-    }
-    const committed = await this.store.persistManyWith(writer, rows, write, async (result) =>
-      (
-        await Promise.all(
-          entries.map(async ({ mutation }, index) => {
-            const row = rows[index]!
-            const event =
-              typeof mutation.event === 'function' ? await mutation.event(result) : mutation.event
-            const attention =
-              !needsHumanBefore.get(row.id) && mutation.needsHuman === true
-                ? {
-                    kind: 'issue.needs_human',
-                    subject: row.id,
-                    payload: { seq: row.seq, kind: 'ship-hold' },
-                  }
-                : needsHumanBefore.get(row.id) && mutation.needsHuman === false
-                  ? {
-                      kind: 'issue.needs_human_cleared',
-                      subject: row.id,
-                      payload: { seq: row.seq, kind: 'ship-hold' },
-                    }
-                  : undefined
-            return [
-              ...(event ? [{ ...event, subject: row.id }] : []),
-              ...(attention ? [attention] : []),
-            ]
-          }),
-        )
-      ).flat(),
-    )
-    return committed
-  }
 
   /** Agent-posted "where things stand" — writes activityNotes directly (the same
    *  field the assistant digest maintains; an explicit agent post is fresher truth
@@ -1168,11 +1018,6 @@ export class IssueCrudModule {
       }
       if (row.id === anchor.id)
         throw new IssueRefusal('an issue cannot be moved relative to itself')
-      if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-        throw new IssueRefusal(
-          'shipping stage is system-owned and cannot be changed by an issue move',
-        )
-      }
       const keySpace = async () =>
         await this.sortKeySpaceRows(row.repoId, row.repoPath, row.parentId ?? null)
       let scope = await keySpace()
@@ -1366,18 +1211,6 @@ export class IssueCrudModule {
     const row = await this.store.draft(await this.store.resolveRef(id))
     if (!row) throw new IssueNotFound(id)
     if (row.deletedAt) throw new IssueRefusal(`issue ${id} is deleted and cannot be updated`)
-    // `shipping` is lifecycle custody, not an ordinary board value. The
-    // purpose-built Shipping service owns both directions; every existing
-    // update/claim/start path converges here and is therefore unable to enter or
-    // leave the stage accidentally.
-    if (
-      (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) ||
-      patch.stage === 'shipping'
-    ) {
-      throw new IssueRefusal(
-        'shipping stage is system-owned and cannot be changed by an issue update',
-      )
-    }
     if (opts?.repoPath !== undefined) row.repoPath = opts.repoPath
     if (opts?.clearSuggestion) {
       row.suggestedStage = null
@@ -2196,9 +2029,6 @@ export class IssueCrudModule {
 
   async applySuggestion(writer: IssueWriter, id: string): Promise<IssueProjection> {
     const row = await this.store.draftOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot apply an issue suggestion')
-    }
     const stage = row.suggestedStage
     // Route the stage move through update() so the #24 closed-state normalization
     // (and its closed/reopened event flips) applies — a suggested reopen must not
@@ -2219,11 +2049,6 @@ export class IssueCrudModule {
   }
   async dismissSuggestion(writer: IssueWriter, id: string): Promise<IssueProjection> {
     const row = await this.store.draftOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal(
-        'shipping stage is system-owned and cannot dismiss an issue suggestion',
-      )
-    }
     row.suggestedStage = null
     row.suggestedReason = null
     return await this.store.persistRow(writer, row)

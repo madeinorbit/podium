@@ -266,7 +266,7 @@ function legacyDock(pool: MobxPool, views: ReturnType<typeof shellViews>) {
   const attached = attachedId ? (issue(attachedId) as Loaded<IssueViewModel>) : containing
   if (attached === LOADING) return LOADING
   const discovered = active
-    ? headerEntities(pool).shippingScope(active.cwd, active.machineId)
+    ? headerEntities(pool).repositoryScope(active.cwd, active.machineId)
     : undefined
   let scope: { repoId: RepoId | null; repoPath: string } | null = discovered
     ? { repoId: discovered.repoId as RepoId | null, repoPath: discovered.repoPath }
@@ -283,10 +283,7 @@ function legacyDock(pool: MobxPool, views: ReturnType<typeof shellViews>) {
     gitIssue: explicitGitIssue ?? containing,
     mailIssueId: activeSession?.issueId ?? containing?.id,
     issues: [],
-    shipOrders: [],
-    shipLanes: [],
     coarseNow: pool.clock.peekNow(),
-    shipping: headerEntities(pool).shippingCounts(scope?.repoId ?? null),
   }
 }
 
@@ -299,7 +296,6 @@ function dockAnswers(dock: Dock) {
     scope: dock.scope,
     gitIssue: id(dock.gitIssue),
     mailIssueId: dock.mailIssueId,
-    shipping: dock.shipping,
   }
 }
 function oldAnswers(pool: MobxPool, views: ReturnType<typeof shellViews>) {

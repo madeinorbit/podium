@@ -191,7 +191,7 @@ export function createHeaderRepositoryRelations() {
     groupRoots: (id: string) => roots.get(id)?.map(root => root.id) ?? EMPTY,
     groupId: (id: string) => facts.get(id)?.group,
     flush,
-    shippingScope(
+    repositoryScope(
       cwd: string,
       machineId?: string,
     ): { order: number; repoId: string | null; repoPath: string; handoff: { repositoryId: string; repoPath: string; worktreePath: string } | undefined } | undefined {
@@ -205,9 +205,9 @@ export function createHeaderRepositoryRelations() {
         for (const candidate of [exact, wildcard]) {
           if (!candidate) continue
           // Handoff uses the longest containing worktree across repositories;
-          // shipping retains its existing first-group precedence. Both read
+          // repository selection retains its first-group precedence. Both read
           // the same maintained slots, including headless senders. A known
-          // sender machine needs an exact peer; shipping still accepts wildcard facts.
+          // sender machine needs an exact peer; repository lookup accepts wildcard facts.
           if (candidate === exact && (!handoff || path.length > handoffPath.length ||
             (path.length === handoffPath.length && scopeOrder(candidate, handoff) < 0))) {
             handoff = candidate

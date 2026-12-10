@@ -63,7 +63,7 @@ export function inputFixture(scale: 1 | 4) {
           cursors.delete(wake)
         }
       },
-      rows: () => state.shipOrders,
+      rows: () => [],
       exitKind: () => undefined,
       subscribeAddressedBatch: (wake: typeof addressed extends Set<infer T> ? T : never) => {
         addressed.add(wake)
@@ -139,7 +139,7 @@ export async function inputMechanisms(scale: 1 | 4) {
     const row = omitGone(f.pool.row('shellWindow', 'window'))
     return row && row !== LOADING ? row.paneA : row
   })
-  watch('header.shipping', () => {
+  watch('header.window', () => {
     const row = omitGone(f.pool.row('window', 'window')) as HeaderRows['window'] | undefined
     return row?.paneA
   })

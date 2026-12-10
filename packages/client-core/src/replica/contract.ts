@@ -28,8 +28,6 @@ import type {
   RepoProjection,
   SessionMeta,
   SessionUserStateWire,
-  ShipLaneProjection,
-  ShipOrderProjection,
   SlimIssueProjection,
   SubscriptionWire,
   TabOrderWire,
@@ -106,10 +104,6 @@ export interface ReplicaRows {
    *  window of recently confirmed ones. Bounded by the server: the transcript is
    *  the history, and this collection only carries what a chat bubble needs. */
   messageRecords: MessageRecordWire
-  /** Compact Shipping rows, keyed by order and joined locally through issueId. */
-  shipOrders: ShipOrderProjection
-  /** Canonical shipping lanes, carrying server-owned train positions. */
-  shipLanes: ShipLaneProjection
   conversations: ConversationRecordWire
   automations: AutomationWire
   automationRuns: AutomationRunWire
@@ -190,8 +184,6 @@ export interface ReplicaHydrateResult {
 
   pendingInteractions: PendingInteractionWire[]
   messageRecords: MessageRecordWire[]
-  shipOrders: ShipOrderProjection[]
-  shipLanes: ShipLaneProjection[]
   conversations: ConversationRecordWire[]
   automations: AutomationWire[]
   automationRuns: AutomationRunWire[]

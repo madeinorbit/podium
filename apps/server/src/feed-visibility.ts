@@ -26,7 +26,6 @@ import { readIssue, readIssueAccess, readIssues } from './modules/issues/issue-r
 
 import {
   asIssueId,
-  canonicalShippingDestination,
   checkoutRowId,
   ISSUE_BODY_KINDS,
   ISSUE_PANEL_KINDS,
@@ -54,7 +53,6 @@ import {
   parseTabOrderRowId,
   parseUserPreferencesRowId,
   parseWorkflowBindingRowId,
-  shipLaneId,
   type UserId,
   withoutHiddenExecutionFields,
 } from '@podium/model'
@@ -90,12 +88,6 @@ type BootstrapVisibilityPrefetch = {
   readonly issueIds: ReadonlySet<string>
   /** What the sharing rules read of each issue, never its bodies (POD-7153). */
   readonly issues: ReadonlyMap<string, IssueAccessRow>
-  readonly shipOrderIds: ReadonlySet<string>
-  readonly issueIdsByShipOrder: ReadonlyMap<string, string>
-  /** POD-4974 O2: each prefetched lane's member issues, read from the lane's
-   * queued orders after the commit. */
-  readonly shipLaneIds: ReadonlySet<string>
-  readonly issueIdsByShipLane: ReadonlyMap<string, readonly string[]>
   readonly sessionIds: ReadonlySet<string>
   readonly sessions: ReadonlyMap<string, SessionRow>
   readonly resumeValues: ReadonlySet<string>
@@ -155,16 +147,6 @@ const NO_WORKFLOW_FACTS: WorkflowVisibilityFacts = {
 
 type IssueDepSubject = {
   entity: 'issueDep'
-  entityId: string
-}
-
-type ShipOrderSubject = {
-  entity: 'shipOrder'
-  entityId: string
-}
-
-type ShipLaneSubject = {
-  entity: 'shipLane'
   entityId: string
 }
 
@@ -359,10 +341,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           // person who sent it and the owner of the session it went to, both
           // named in its row id — see the `message` arm of `mayRead`.
           entity === 'message' ||
-          entity === 'shipOrder' ||
-          // A delivery lane (POD-4974 O2). `personal`: readable by whoever may
-          // read at least one order in it (decision 2), the `mayRead` arm below.
-          entity === 'shipLane' ||
           entity === 'conversation' ||
           entity === 'automation' ||
           entity === 'automationRun' ||
@@ -410,17 +388,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (ref.entity === 'issueDep') {
           const dep = parseIssueDepId(ref.entityId)
           return dep !== null && mayReadIssueFromSnapshot(userId, dep.fromId, prefetch)
-        }
-        if (ref.entity === 'shipOrder') {
-          if (!prefetch.shipOrderIds.has(ref.entityId)) return false
-          const issueId = prefetch.issueIdsByShipOrder.get(ref.entityId)
-          return issueId !== undefined && mayReadIssueFromSnapshot(userId, issueId, prefetch)
-        }
-        if (ref.entity === 'shipLane') {
-          if (!prefetch.shipLaneIds.has(ref.entityId)) return false
-          return (prefetch.issueIdsByShipLane.get(ref.entityId) ?? []).some((issueId) =>
-            mayReadIssueFromSnapshot(userId, issueId, prefetch),
-          )
         }
         if (ref.entity === 'pendingInteraction') {
           try {
@@ -656,8 +623,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         issueIds.add(record.issueId)
       }
     }
-    const shipOrderIds = new Set<string>()
-    const shipLaneIds = new Set<string>()
     const sessionIds = new Set<string>()
     const resumeValues = new Set<string>()
     const automationIds = new Set<string>()
@@ -699,10 +664,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         } catch {
           // Unparseable ids are refused by `mayRead`; nothing to prefetch.
         }
-      } else if (ref.entity === 'shipOrder') {
-        shipOrderIds.add(ref.entityId)
-      } else if (ref.entity === 'shipLane') {
-        shipLaneIds.add(ref.entityId)
       } else if (ref.entity === 'session') {
         sessionIds.add(ref.entityId)
       } else if (ref.entity === 'conversation') {
@@ -759,18 +720,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     )
       ? await store.users.activeAdminIds()
       : new Set()
-    const issueIdsByShipOrder =
-      shipOrderIds.size === 0
-        ? new Map<string, string>()
-        : await store.shipping.issueIdsForOrders([...shipOrderIds])
-    for (const issueId of issueIdsByShipOrder.values()) issueIds.add(issueId)
-    // One read for every lane (POD-6149); like ship orders, lanes resolve to
-    // issues before the grant read.
-    const issueIdsByShipLane: ReadonlyMap<string, readonly string[]> =
-      shipLaneIds.size === 0 ? new Map() : await store.shipping.laneMemberIssueIdsMany(shipLaneIds)
-    for (const members of issueIdsByShipLane.values()) {
-      for (const issueId of members) issueIds.add(issueId)
-    }
     const issues =
       issueIds.size === 0
         ? new Map<string, IssueAccessRow>()
@@ -914,10 +863,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       panelParents,
       issueIds,
       issues,
-      shipOrderIds,
-      issueIdsByShipOrder,
-      shipLaneIds,
-      issueIdsByShipLane,
       sessionIds,
       sessions,
       resumeValues,
@@ -966,25 +911,20 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
   const issueEdgeRows = async (issueIds: readonly string[]) => {
     const sessionsByIssue = new Map<string, SessionRow[]>()
     const depsByIssue = new Map<string, IssueDepSubject[]>()
-    const ordersByIssue = new Map<string, ShipOrderSubject[]>()
-    const lanesByIssue = new Map<string, ShipLaneSubject[]>()
     const effectsByIssue = new Map<string, EffectSubject[]>()
 
     if (issueIds.length === 0) {
       return {
         sessionsByIssue,
         depsByIssue,
-        ordersByIssue,
-        lanesByIssue,
         effectsByIssue,
       }
     }
     const wanted = new Set(issueIds)
-    const [sessionRows, depRows, orderIds] = await Promise.all([
+    const [sessionRows, depRows] = await Promise.all([
       store.sessions.findSessionsByIssueIds(issueIds.map((id) => asIssueId(id))),
       // The issues' edges, from the edge table (POD-6770).
       store.issues.depsFromIssues(issueIds),
-      store.shipping.orderIdsForIssues(issueIds),
     ])
     for (const row of sessionRows) {
       if (row.issueId == null) continue
@@ -1008,18 +948,12 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         placeOfTarget.set(`session\u0000${session.id}`, { issueId, rank: index + 1 })
       }
     }
-    const [orderRows, effectRows] = await Promise.all([
-      orderIds.length === 0
-        ? []
-        : // The orders' own rows (POD-6770); a cancelled order has no record.
-          store.shipping.ordersByIds(orderIds),
-      store.effects.liveOnTargets([
+    const effectRows = await store.effects.liveOnTargets([
         ...issueIds.map((id) => ({ kind: 'issue', id })),
         ...[...sessionsByIssue.values()]
           .flat()
           .map((session) => ({ kind: 'session', id: session.id })),
-      ]),
-    ])
+      ])
     const placed = effectRows.flatMap((row) => {
       const place = placeOfTarget.get(`${row.targetKind}\u0000${row.targetId}`)
       return place === undefined ? [] : [{ id: row.id, ...place }]
@@ -1030,100 +964,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       subjects.push({ entity: 'effect', entityId: id })
       effectsByIssue.set(issueId, subjects)
     }
-    // In order-id order, which `orderIdsForIssues` answers in.
-    const orderById = new Map(orderRows.map((order) => [order.id as string, order]))
-    for (const orderId of orderIds) {
-      const order = orderById.get(orderId)
-      if (order === undefined || order.state === 'cancelled') continue
-      if (!wanted.has(order.issueId)) continue
-      const subjects = ordersByIssue.get(order.issueId) ?? []
-      subjects.push({ entity: 'shipOrder', entityId: order.id })
-      ordersByIssue.set(order.issueId, subjects)
-      if (order.state === 'queued') {
-        const lanes = lanesByIssue.get(order.issueId) ?? []
-        lanes.push({
-          entity: 'shipLane',
-          entityId: shipLaneId(
-            order.repoId,
-            canonicalShippingDestination(order.destination, order.targetBranch),
-          ),
-        })
-        lanesByIssue.set(order.issueId, lanes)
-      }
-    }
     return {
       sessionsByIssue,
       depsByIssue,
-      ordersByIssue,
-      lanesByIssue,
       effectsByIssue,
     }
-  }
-
-  /**
-   * WHO LOST A LANE when an order left its queue (POD-4974 O2).
-   *
-   * A lane is readable by whoever may read one of its queued orders, so an order
-   * that ships, starts, is held or is cancelled can take the LAST readable
-   * member away from someone. The lane's own change cannot reach them — they no
-   * longer pass `mayRead` — so the order's change anchors an evict for exactly
-   * the people who could read this order and can read no order left in the
-   * lane. Everyone else is left out of the audience: telling them the lane moved
-   * would only re-send a row they already receive.
-   *
-   * Every order of a batch at once, in a fixed number of grouped reads
-   * (POD-6156): the orders, their issues' owners and audiences, every lane's
-   * members, and those members' rows and grants.
-   */
-  const laneDepartureEdges = async (
-    orderIds: readonly string[],
-  ): Promise<Map<string, VisibilityEdge | null>> => {
-    const out = new Map<string, VisibilityEdge | null>(orderIds.map((id) => [id, null]))
-    if (orderIds.length === 0) return out
-    const departed = (await store.shipping.ordersByIds(orderIds)).filter(
-      (order) => order.state !== 'queued',
-    )
-    if (departed.length === 0) return out
-    const departedIssueIds = [...new Set(departed.map((order) => order.issueId))]
-    const [owners, audiences] = await Promise.all([
-      readIssues(store.issues, departedIssueIds),
-      deps.audiencesFor('issue', departedIssueIds),
-    ])
-    const laneOf = new Map(
-      departed.map((order) => [
-        order.id,
-        shipLaneId(
-          order.repoId,
-          canonicalShippingDestination(order.destination, order.targetBranch),
-        ),
-      ]),
-    )
-    const membersByLane = await store.shipping.laneMemberIssueIdsMany(laneOf.values())
-    const memberIds = [...new Set([...membersByLane.values()].flat())]
-    const memberRows =
-      memberIds.length === 0
-        ? new Map<string, IssueRow>()
-        : await readIssues(store.issues, memberIds)
-    for (const order of departed) {
-      const owner = owners.get(order.issueId)?.ownerUserId
-      const candidates = [
-        ...new Set([...(owner ? [owner] : []), ...(audiences.get(order.issueId) ?? [])]),
-      ]
-      if (candidates.length === 0) continue
-      const laneId = laneOf.get(order.id) as string
-      const members = membersByLane.get(laneId) ?? []
-      const audience: string[] = []
-      for (const userId of candidates) {
-        // Every member reads every task (POD-6288), so a lane stays readable
-        // while it holds any task; an empty lane is removed by its own change.
-        const readable = members.some((issueId) => memberRows.has(issueId))
-        if (!readable) audience.push(userId)
-      }
-      if (audience.length > 0) {
-        out.set(order.id, { audience, subjects: [{ entity: 'shipLane', entityId: laneId }] })
-      }
-    }
-    return out
   }
 
   /**
@@ -1227,9 +1072,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           refs.filter((ref) => ref.entity === 'issueProjection').map((ref) => ref.entityId),
         ),
       ]
-      const orderIds = [
-        ...new Set(refs.filter((ref) => ref.entity === 'shipOrder').map((ref) => ref.entityId)),
-      ]
       // A machine's row and its members' access rows are rewritten on every
       // machine report (version, services, harness sign-in). Only a write that
       // moved the custodian or the member's checkout reach moves anyone's view;
@@ -1258,12 +1100,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           }),
         ),
       ]
-      const [audiences, departures, custody, checkoutPaths, checkoutReach, checkoutLost] =
+      const [audiences, custody, checkoutPaths, checkoutReach, checkoutLost] =
         await Promise.all([
           issueIds.length === 0
             ? new Map<string, readonly string[]>()
             : deps.audiencesFor('issue', issueIds),
-          laneDepartureEdges(orderIds),
           custodyEdges(machineIds),
           accessMachines.length === 0
             ? new Map<string, { path: string; root: boolean }[]>()
@@ -1289,7 +1130,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       }
       return refs.map((ref, index): VisibilityEdge | null => {
         if (unmoved[index]) return null
-        if (ref.entity === 'shipOrder') return departures.get(ref.entityId) ?? null
         if (ref.entity === 'machine') return custody.get(ref.entityId) ?? null
         if (ref.entity === 'machineAccess') {
           let key: ReturnType<typeof parseMachineAccessRowId>
@@ -1345,10 +1185,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             // The issue's feed history rides its audience (POD-1772): a grant that
             // hands somebody the issue and none of its events would give them a
             // chat pane that starts at the moment they were let in.
-            ...(rows.ordersByIssue.get(ref.entityId) ?? []),
             // The lanes of its queued orders: a grant can make a lane readable and a
             // revoke can take the last readable order in it away (POD-4974 O2).
-            ...(rows.lanesByIssue.get(ref.entityId) ?? []),
             // Its effect records and its sessions' (POD-6401): a merge's status is
             // read by whoever reads the issue, so a grant hands it over at once.
             ...(rows.effectsByIssue.get(ref.entityId) ?? []),

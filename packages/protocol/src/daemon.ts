@@ -43,7 +43,6 @@ export * from './messages/session-cwd'
 export * from './messages/session-facts'
 export * from './messages/session-run'
 export * from './messages/session-title'
-export * from './messages/shipping'
 
 type DaemonWireMessage =
   | ClientMessage

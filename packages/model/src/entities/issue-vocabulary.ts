@@ -34,16 +34,13 @@ import { LABEL_COLOR_SLOTS } from './label-color'
 // Issue vocabularies
 // ---------------------------------------------------------------------------
 
-// Every durable lifecycle stage. `shipping` is system-owned custody: it is a
-// real issue stage so search/history can name it, but it is deliberately absent
-// from the ordinary board and human-settable vocabularies below.
+// Every durable lifecycle stage.
 export const ALL_ISSUE_STAGES = [
   'proposed',
   'backlog',
   'planning',
   'in_progress',
   'review',
-  'shipping',
   'done',
 ] as const
 export const IssueStage = z.enum(ALL_ISSUE_STAGES)
@@ -54,15 +51,11 @@ export function isIssueStage(value: unknown): value is IssueStage {
   return typeof value === 'string' && (ALL_ISSUE_STAGES as readonly string[]).includes(value)
 }
 
-/** Lifecycle custody owned by a system service, never an ordinary issue edit. */
-export const isSystemOwnedIssueStage = (stage: IssueStage): boolean => stage === 'shipping'
-
-/** A stage may participate in human/agent ready queues only outside system custody. */
+/** Proposed work does not participate in ready queues. */
 export const isReadyIssueStage = (stage: IssueStage): boolean =>
-  stage !== 'proposed' && !isSystemOwnedIssueStage(stage)
+  stage !== 'proposed'
 
-/** Stages rendered as ordinary task-board lanes. Shipping has its own compact
- * order projection and never becomes another human-managed board column. */
+/** Stages rendered as ordinary task-board lanes. */
 export const ISSUE_BOARD_STAGES = [
   'proposed',
   'backlog',
@@ -74,8 +67,7 @@ export const ISSUE_BOARD_STAGES = [
 export const IssueBoardStage = z.enum(ISSUE_BOARD_STAGES)
 export type IssueBoardStage = z.infer<typeof IssueBoardStage>
 
-/** Direct stage edits may choose only these values. `proposed` has its dedicated
- * promotion flow; `shipping` is entered and settled only by Shipping. */
+/** Direct stage edits may choose only these values. `proposed` has its dedicated promotion flow. */
 export const HUMAN_SETTABLE_ISSUE_STAGES = [
   'backlog',
   'planning',

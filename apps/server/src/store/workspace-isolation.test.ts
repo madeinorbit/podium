@@ -43,7 +43,6 @@ import * as messages from '../test-support/workspace-seeds/messages'
 import * as people from '../test-support/workspace-seeds/people'
 import * as remaining from '../test-support/workspace-seeds/remaining'
 import * as sessions from '../test-support/workspace-seeds/sessions'
-import * as shipping from '../test-support/workspace-seeds/shipping'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { TABLE_MANIFEST, type TableOrigin } from './workspace-manifest'
 
@@ -1078,31 +1077,6 @@ const conversationsGroup: Group = {
   },
 }
 
-type ShippingSlice = Parameters<typeof shipping.seed>[0]
-const shippingGroup: Group = {
-  name: 'shipping',
-  ws: shipping.WS,
-  seed: async (store, tag) => await shipping.seed(asSlice<ShippingSlice>(store), tag),
-  exercises: {
-    shipping: {
-      read: async ({ store }) => ({
-        orders: await store.shipping.listOrders(),
-        holds: await store.shipping.listHolds(),
-        receipts: await store.shipping.listReceipts(),
-        edges: await store.shipping.listNativeStackEdges(),
-        leaders: await store.shipping.shippedLeadersOfOpenTrains(),
-      }),
-      write: async ({ store, seeded }) => {
-        const mine = seeded as Awaited<ReturnType<typeof shipping.seed>>
-        const at = '2026-11-17T11:00:00.000Z'
-        await store.shipping.cancelAttemptAndOrder(shipping.scope, mine.queued.id, 'queued', at)
-        await store.shipping.releaseTrain(shipping.scope, mine.manifest.id, at, 'done')
-        await store.shipping.resolveHold(shipping.scope, mine.one.id, 2, 'retry', 'queued', at)
-      },
-    },
-  },
-}
-
 /** The repositories no group seeds: one small seed from the sessions and issues seeds' rows. */
 const MACHINE = sessions.MACHINE
 const othersGroup: Group = {
@@ -1409,7 +1383,6 @@ const GROUPS: readonly Group[] = [
   eventsGroup,
   remainingGroup,
   conversationsGroup,
-  shippingGroup,
   othersGroup,
   machineReportsGroup,
 ]

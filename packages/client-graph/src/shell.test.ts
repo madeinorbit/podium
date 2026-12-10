@@ -112,12 +112,12 @@ describe('shell pool', () => {
     }
   })
 
-  it('matches window, file, close, chrome, dock, shipping, machine and link inputs', () => {
+  it('matches window, file, close, chrome, dock, machine and link inputs', () => {
     const f = shellFixture()
     try {
       expect(settled(f)).toMatchObject({ differences: 0, pending: 0, first: null })
       // The shell lists no sessions or issues any more (POD-7088): the
-      // window, files, chrome, dock, shipping, orders, lanes and machines.
+      // window, files, chrome, dock and machines.
       expect(settled(f).positions).toBeGreaterThan(10)
     } finally {
       f.pool.dispose()
@@ -145,7 +145,7 @@ describe('shell pool', () => {
         expect(report).toMatchObject({
           differences: 1,
           pending: 0,
-          first: { sectionIndex: 8, rowIndex: 0, field: `value.${Object.keys(patch)[0]}` },
+          first: { sectionIndex: 5, rowIndex: 0, field: `value.${Object.keys(patch)[0]}` },
         })
         expect(JSON.stringify(report)).not.toContain('private-machine-name')
         headerEntities(f.pool).apply(seedFixtureMachines(f.pool, [machine]) as never)
@@ -167,7 +167,6 @@ describe('shell pool', () => {
         paletteOpen: false,
       })
       expect(settled(f).differences).toBe(0)
-      expect(f.source.counts.laneCollections).toBe(1)
     } finally {
       f.pool.dispose()
     }
@@ -253,42 +252,20 @@ describe('shell pool', () => {
       f.pool.dispose()
     }
   })
-  it('reads authoritative lane trains, maintains resident relations, and handles deletion without collection rescans', () => {
-    const f = shellFixture()
-    try {
-      settled(f)
-      const id = f.shipLanes[0]!.id
-      expect(f.pool.sources.related('shellShipLane', 'shell-repo', 'shipLanes')).toEqual([id])
-      f.lane({ ...f.shipLanes[0]!, trains: [], blockedOrderIds: [f.shipOrders[0]!.id] })
-      expect(settled(f).differences).toBe(0)
-      expect(f.source.counts).toMatchObject({ laneCollections: 1, laneRows: 1 })
-      f.lane(undefined)
-      expect(f.pool.sources.related('shellShipLane', 'shell-repo', 'shipLanes')).toEqual([])
-      expect(settled(f).differences).toBe(0)
-    } finally {
-      f.pool.dispose()
-    }
-  })
-  it('never borrows derived session/issue/shipping arrays while updating local controls', () => {
+  it('never borrows derived session/issue arrays while updating local controls', () => {
     const f = shellFixture()
     try {
       const state = f.state()
-      for (const key of ['sessions', 'issueProjections', 'shipOrders', 'shipLanes'])
+      for (const key of ['sessions', 'issueProjections'])
         Object.defineProperty(state, key, {
           get() {
             throw new Error('legacy collection read')
           },
         })
-      // The replica remains the authoritative lane read seam.
       f.source.dispose()
       const runtime = withKeyedInputs({
         getSnapshot: () => state,
         subscribe: () => () => {},
-        replica: {
-          rows: () => f.shipLanes,
-          row: () => undefined,
-          subscribeAddressedBatch: () => () => {},
-        },
       })
       const source = new ShellSource(runtime as never)
       expect(source.read('shellWindow', 'window')).toMatchObject({ paletteOpen: true })
@@ -297,18 +274,15 @@ describe('shell pool', () => {
       f.pool.dispose()
     }
   })
-  it('isolates unchanged chrome, shipping and file observers and disposes every source subscription', () => {
+  it('isolates unchanged chrome and file observers and disposes every source subscription', () => {
     const f = shellFixture()
     settled(f)
     const read = vi.fn(() => shellViews(f.pool).files()),
       stop = autorun(read)
     const chrome = vi.fn(() => shellViews(f.pool).chrome()),
       stopChrome = autorun(chrome)
-    const shipping = vi.fn(() => shellViews(f.pool).dock.shipping),
-      stopShipping = autorun(shipping)
     try {
       const previous = chrome.mock.results[0]!.value
-      const previousShipping = shipping.mock.results[0]!.value
       expect(previous).not.toBe(LOADING)
       f.change({
         paneA: f.sessions[1]!.sessionId,
@@ -317,8 +291,6 @@ describe('shell pool', () => {
       })
       expect(chrome).toHaveBeenCalledTimes(1)
       expect(shellViews(f.pool).chrome()).toBe(previous)
-      expect(shipping).toHaveBeenCalledTimes(1)
-      expect(shellViews(f.pool).dock.shipping).toBe(previousShipping)
       f.change({ paletteOpen: false })
       expect(read).toHaveBeenCalledTimes(1)
       expect(chrome).toHaveBeenCalledTimes(2)
@@ -331,7 +303,6 @@ describe('shell pool', () => {
     } finally {
       stop()
       stopChrome()
-      stopShipping()
       f.pool.dispose()
     }
   })
@@ -358,13 +329,6 @@ describe('shell pool', () => {
         expect(result.first?.sectionIndex).toBe(index)
         expect(JSON.stringify(result)).not.toContain('private-content-must-not-leak')
       })
-      const changed = {
-        ...actual,
-        sections: actual.sections.map((section) =>
-          section.key === 'orders' ? { ...section, rows: [...section.rows].reverse() } : section,
-        ),
-      }
-      expect(compareShellSnapshots(expected, changed).differences).toBe(f.shipOrders.length)
     } finally {
       f.pool.dispose()
     }

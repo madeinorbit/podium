@@ -343,7 +343,7 @@ export class LaunchOrigin {
     private readonly machineId?: string,
   ) {}
   @lazy private get source() {
-    const handoff = headerEntities(this.pool).shippingScope(this.path, this.machineId)?.handoff
+    const handoff = headerEntities(this.pool).repositoryScope(this.path, this.machineId)?.handoff
     return handoff ? here(this.pool.model('repository', handoff.repositoryId)) : undefined
   }
   @lazy get repo() {

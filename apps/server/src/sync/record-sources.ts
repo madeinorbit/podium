@@ -41,7 +41,6 @@
 
 import {
   asMachineId,
-  canonicalShippingDestination,
   ISSUE_PANEL_KINDS,
   type IssueId,
   interactionRowId,
@@ -49,7 +48,6 @@ import {
   messageRecordRowId,
   type SessionId,
   sessionUserStateRowId,
-  shipLaneId,
   type UserId,
   userPreferencesRowId,
 } from '@podium/model'
@@ -60,7 +58,6 @@ import {
   concertmasterEntries,
   conversationSegments,
   conversations,
-  deliveryReceipts,
   grants,
   issueGitStates,
   issueLabels,
@@ -84,9 +81,6 @@ import {
   sessionObservationCheckpoints,
   sessions,
   sessionUserState,
-  shipHolds,
-  shipOrderStackEdges,
-  shipOrders,
   snoozes,
   userPreferences,
   users,
@@ -452,43 +446,6 @@ async function machineGrantAccessIds(
   return out
 }
 
-/** The ship lanes of these orders, and of the queued orders that depend on them. */
-async function lanesOfOrders(
-  changes: readonly SourceChange[],
-  reads: RecordReads,
-): Promise<string[]> {
-  const out: string[] = []
-  const laneOf = (repoId: unknown, destination: unknown, targetBranch: unknown) => {
-    if (typeof repoId !== 'string' || repoId === '') return
-    const lane = canonicalShippingDestination(
-      typeof destination === 'string' ? destination : '',
-      typeof targetBranch === 'string' ? targetBranch : '',
-    )
-    if (lane !== '') out.push(shipLaneId(repoId as never, lane))
-  }
-  for (const key of keysOf(changes)) laneOf(key[1], key[2], key[3])
-  const ids = firstKeys(changes)
-  for (const order of await reads.store.shipping.queuedDependentsOf(ids))
-    laneOf(order.repoId, order.destination, order.targetBranch)
-  return unique(out)
-}
-
-/** The lanes of the orders these rows belong to (first key column: an order id). */
-async function lanesOfUpperOrders(
-  changes: readonly SourceChange[],
-  reads: RecordReads,
-): Promise<string[]> {
-  const orders = await reads.store.shipping.ordersByIds(firstKeys(changes))
-  return lanesOfOrders(
-    orders.map((order) => ({
-      op: 'u',
-      old: null,
-      new: [order.id, order.repoId, order.destination, order.targetBranch],
-    })),
-    reads,
-  )
-}
-
 // ---------------------------------------------------------------------------
 // The kinds
 // ---------------------------------------------------------------------------
@@ -846,23 +803,6 @@ export const RECORD_SOURCES: RecordSources = {
   issueDep: ROW_RECORDS.issueDep.sources,
   issueUserState: ROW_RECORDS.issueUserState.sources,
   subscription: ROW_RECORDS.subscription.sources,
-  shipOrder: [
-    byId(shipOrders, shipOrders.id),
-    own(shipHolds, [shipHolds.orderId], (key) => str(key[0])),
-    own(deliveryReceipts, [deliveryReceipts.orderId], (key) => str(key[0])),
-  ],
-  shipLane: [
-    via(
-      shipOrders,
-      [shipOrders.id, shipOrders.repoId, shipOrders.destination, shipOrders.targetBranch],
-      'all',
-      lanesOfOrders,
-    ),
-    via(shipOrderStackEdges, [shipOrderStackEdges.upperOrderId], 'all', lanesOfUpperOrders),
-    // A lane's plan reads its orders' open holds and delivery receipts.
-    via(shipHolds, [shipHolds.orderId], 'all', lanesOfUpperOrders),
-    via(deliveryReceipts, [deliveryReceipts.orderId], 'all', lanesOfUpperOrders),
-  ],
   // A run before its automation: a fire's commit finalizes the run, then
   // re-arms the automation, and one commit's rows come out in this order.
   automationRun: ROW_RECORDS.automationRun.sources,

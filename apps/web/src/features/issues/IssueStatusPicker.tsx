@@ -1,7 +1,6 @@
 import { mergeProps } from '@base-ui/react/merge-props'
 import {
   type IssueStatusFields,
-  isSystemOwnedIssueStage,
   issueStatusControlLabel,
   issueStatusLabel,
   issueStatusMenuEntries,
@@ -109,24 +108,6 @@ export const IssueStatusPicker = observer(function IssueStatusPicker({
   const status = issueStatusOf(issue)
   const label = issueStatusControlLabel(issue)
   const detail = issueStatusLabel(issue)
-  // Shipping custody is the service's, not the operator's — the same rule the
-  // panel dock states by disabling its status pill. The row still shows its
-  // status; it just is not a door, and saying so in the tooltip beats opening a
-  // menu that would refuse every pick in it.
-  if (isSystemOwnedIssueStage(issue.stage)) {
-    return (
-      <span
-        className={cn('grid flex-none place-items-center', className)}
-        title={`${detail} · handled by the shipping service`}
-      >
-        {calm ? (
-          <CalmStatusMark status={status} size={size} />
-        ) : (
-          <StatusGlyph status={status} size={size} />
-        )}
-      </span>
-    )
-  }
   const current = issueStatusValueOf(issue)
   const trigger = (
     // biome-ignore lint/a11y/useSemanticElements: a native button here would nest inside the row's own button (invalid markup) — this is the span-trigger pattern the list's disclosure chevron already uses

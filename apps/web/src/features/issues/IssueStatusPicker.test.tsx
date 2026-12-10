@@ -180,11 +180,4 @@ describe('IssueStatusPicker', () => {
       'Duplicate',
     ])
   })
-
-  it('leaves shipping custody alone — a readout, not a door', () => {
-    render(<Row stage="shipping" onPick={vi.fn()} onRowClick={vi.fn()} />)
-    expect(screen.queryByTestId('issue-status-picker')).toBeNull()
-    expect(screen.getByLabelText('Shipping')).toBeTruthy()
-    expect(roots.mounts).toBe(0)
-  })
 })

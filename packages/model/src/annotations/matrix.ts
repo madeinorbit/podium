@@ -1172,48 +1172,6 @@ const ISSUE_ROWS: readonly MatrixRow[] = [
     open: [],
   },
   {
-    id: ROW.shippingAggregate,
-    section: 'issues-and-tracker',
-    title: 'Shipping aggregate family (orders, attempts, steps, holds, delivery receipts)',
-    sites: [
-      'packages/model/src/shipping.ts',
-      'apps/server/src/migrations/schema.ts',
-      'apps/server/src/store/shipping.ts',
-    ],
-    home: 'server',
-    idMinting:
-      'Branded UUID ids per normalized entity; every child is joined through orderId to the owning issue',
-    writers: ['system'],
-    replication: 'server-to-clients',
-    replicationNote:
-      'Only the compact ShipOrderProjection replicates; attempts, steps, holds, and receipts remain independently addressable server records.',
-    conflict: 'cmd',
-    conflictNote:
-      'Admission, state transitions, generation fences, append-only journal events, and receipt completion are invariant-bearing service commands.',
-    tombstone: 'never-delete',
-    tombstoneNote:
-      'Terminal orders and their proof records are immutable audit evidence; issue deletion is restricted while they exist.',
-    offline: 'observe-only',
-    secret: 'public',
-    owner: { kind: 'inherits', from: ROW.issueCore, note: 'Resolved through ShipOrder.issueId.' },
-    visibility: 'personal',
-    grants: { kind: 'inherits', from: ROW.issueCore },
-    attribution: {
-      actor: 'required',
-      onBehalfOf: 'required',
-      note: 'The order records request attribution; later system journal rows inherit that accountable request through orderId.',
-    },
-    systemWriter: 'may-write',
-    systemWriterRule: SYSTEM_WRITER_RULE,
-    inheritanceOnCreate: { kind: 'parent', from: ROW.issueCore },
-    visibilityMutability: {
-      mutable: true,
-      verbs: ['share', 'unshare', 'revoke'],
-      note: 'No independent grant surface: visibility follows the issue for the entire family.',
-    },
-    open: [],
-  },
-  {
     id: ROW.issueDocumentFields,
     section: 'issues-and-tracker',
     title: 'Issue document field (`description`)',

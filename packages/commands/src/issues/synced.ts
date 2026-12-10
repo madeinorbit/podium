@@ -63,15 +63,13 @@ export const STRUCTURE_ISSUE_COMMANDS = [
 ] as const satisfies readonly IssueContractName[]
 
 /**
- * The session and shipping writes that touch only the database (POD-6414). The
- * rest of that family (start, stop, sessions, cleanup, ship, the assistant,
+ * The session writes that touch only the database (POD-6414). The
+ * rest of that family (start, stop, sessions, cleanup, the assistant,
  * the git actions) run as effect records, which the old commands create
  * through the entry point.
  */
 export const SESSION_ISSUE_COMMANDS = [
   'attachSession',
-  'cancelShip',
-  'resolveShipHold',
 ] as const satisfies readonly IssueContractName[]
 
 /**

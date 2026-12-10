@@ -25,7 +25,6 @@ import type { ServerReapIo } from '../runtime/server-reap'
 import type { SessionRegistry } from '../session/registry'
 import type { SessionBinding } from '../session-binding'
 import type { SessionObservers } from '../session-observers'
-import type { ShippingExecutionPlane } from '../shipping/executor'
 import type { DiscoveryWorkerClient } from '../worker-client'
 import type { SessionCwdTracker } from '../worktree-resolve'
 
@@ -209,8 +208,6 @@ export interface DaemonContext {
 
   /** Process-wide admission/drain fence for daemon-owned portable-state mutations. */
   portableStateFence: PortableStateFence
-  /** Restart-safe, purpose-built shipping jobs; never a generic process runner. */
-  shipping: ShippingExecutionPlane
   /** Machine commands (POD-7688): stored, run once and reported from the daemon database. */
   machineCommands?: MachineCommandRunner
   /** Machine queries (POD-8022): answered from memory only, never stored. */

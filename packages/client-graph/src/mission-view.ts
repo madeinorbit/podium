@@ -1342,7 +1342,7 @@ class MissionIssueReader {
   }
 }
 const underway = (stage: string) =>
-  stage === 'planning' || stage === 'in_progress' || stage === 'shipping'
+  stage === 'planning' || stage === 'in_progress'
 const leftMission = (issue: IssueNavigationModel) =>
   !['proposed', 'backlog'].includes(issue.stage) &&
   Boolean(issue.deps.find((dep) => dep.type === 'discovered-from'))
@@ -2242,8 +2242,6 @@ export class MissionViewReader {
           : 'Waiting for your review · no agent on it',
         attention: false,
       }
-    if (issue.stage === 'shipping')
-      return { kind: 'shipping', text: 'Shipping service has custody', attention: false }
     if (issue.stage === 'planning' || issue.stage === 'backlog')
       return { kind: 'ready', text: 'Ready to start', attention: false }
     if (issue.stage === 'in_progress')
@@ -2335,12 +2333,12 @@ export function readMissionActionInputs(
   // Handoff needs its containing lane and the issue's drift fallback. Other
   // worktrees in the same repository are hidden and remain unread.
   const source = subject
-    ? headerEntities(view.pool).shippingScope(subject.cwd, subject.machineId)?.handoff
+    ? headerEntities(view.pool).repositoryScope(subject.cwd, subject.machineId)?.handoff
     : undefined
   const anchorPath =
     source && machinePathsEqual(source.worktreePath, source.repoPath) && selected[0]?.worktreePath
   const anchorScope = anchorPath
-    ? headerEntities(view.pool).shippingScope(anchorPath, subject?.machineId)?.handoff
+    ? headerEntities(view.pool).repositoryScope(anchorPath, subject?.machineId)?.handoff
     : undefined
   const anchor =
     anchorScope &&

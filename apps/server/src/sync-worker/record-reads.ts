@@ -39,7 +39,6 @@ import { QuotaHistoryRepository } from '../store/quota-history'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
-import { ShippingRepository } from '../store/shipping'
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
 
@@ -73,7 +72,6 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
       conversations: new ConversationsRepository(q),
       sessions: new SessionsRepository(q),
       users: new UsersRepository(q),
-      shipping: new ShippingRepository(q),
       automations: new AutomationsRepository(q),
       layout: new UserLayoutRepository(q),
 

@@ -77,7 +77,6 @@ import * as sessionCwd from '../messages/session-cwd'
 import * as sessionFacts from '../messages/session-facts'
 import * as sessionRun from '../messages/session-run'
 import * as sessionTitle from '../messages/session-title'
-import * as shipping from '../messages/shipping'
 import * as sync from '../messages/sync'
 import * as terminal from '../messages/terminal'
 import * as transcript from '../messages/transcript'
@@ -159,12 +158,6 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   // The folder a session works in (POD-8004): a machine report body.
   ['session-cwd', sessionCwd],
   ['session-run', sessionRun],
-  // Registered late (the module shipped before its family did), which is why
-  // `shippingJobRequest` / `shippingJobResult` reached ControlMessage and
-  // DaemonMessage with no fixture and the arm-coverage assertions failed. The
-  // registry is mechanical about a module's SCHEMAS, not about the module list —
-  // so a new message file still has to be named here once.
-  ['shipping', shipping],
   ['sync', sync],
   ['terminal', terminal],
   // Topics on the stream plane (ADR 7 Am.2 D23, POD-5800): their frames are arms of

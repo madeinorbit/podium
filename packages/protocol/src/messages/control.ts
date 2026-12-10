@@ -66,11 +66,6 @@ import {
 import { SessionAccessRefreshMessage } from './session-access'
 import { SessionStartMaterialMessage } from './session-run'
 import {
-  ShippingEvidenceRequestMessage,
-  ShippingJobRequestMessage,
-  ShippingRepairApplyRequestMessage,
-} from './shipping'
-import {
   InputMessage,
   KillMessage,
   ReattachMessage,
@@ -139,9 +134,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ServerEndpointProbeRequestMessage,
   ServerEndpointCommitRequestMessage,
   ServerEndpointResumeRequestMessage,
-  ShippingJobRequestMessage,
-  ShippingEvidenceRequestMessage,
-  ShippingRepairApplyRequestMessage,
   // The Agent Runtime contract's write path (POD-1761 W3). One correlated verb
   // per frame, reaching the flagged session's driver and nothing else — the
   // legacy `input`/`kill` frames above stay exactly as they are for every

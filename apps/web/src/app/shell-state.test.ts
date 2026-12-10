@@ -11,9 +11,8 @@ describe('desktop shell persistence readers', () => {
   it('accepts only a known right-dock panel', () => {
     expect(readRightPanel('git')).toBe('git')
     expect(readRightPanel('merge-queue')).toBeNull()
-    expect(readRightPanel('shipping')).toBe('shipping')
     expect(readRightPanel('concertmaster')).toBe('concertmaster')
-    const flags = { git: true, messages: true, shipping: true }
+    const flags = { git: true, messages: true }
     expect(rightPanelAllowed('concertmaster', flags)).toBe(false)
     expect(rightPanelAllowed('concertmaster', { ...flags, concertmaster: true })).toBe(true)
     expect(readRightPanel('unknown')).toBeNull()
@@ -30,11 +29,9 @@ describe('desktop shell persistence readers', () => {
   })
 
   it('gates experimental dock panels independently', () => {
-    const features = { git: true, messages: true, shipping: false }
+    const features = { git: true, messages: true }
     expect(rightPanelAllowed('files', features)).toBe(true)
     expect(rightPanelAllowed('git', features)).toBe(true)
-    expect(rightPanelAllowed('shipping', features)).toBe(false)
-    expect(rightPanelAllowed('shipping', { ...features, shipping: true })).toBe(true)
   })
 })
 

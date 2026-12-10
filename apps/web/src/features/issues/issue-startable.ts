@@ -35,7 +35,6 @@ export function isIssueStartable(issue: StartableIssueLike): boolean {
     !issue.worktreePath &&
     !isFinished(issue) &&
     !issue.archived &&
-    !issue.deletedAt &&
-    (!issue.stage || issue.stage !== 'shipping')
+    !issue.deletedAt
   )
 }

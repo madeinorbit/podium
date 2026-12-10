@@ -271,7 +271,6 @@ import { storedSessionPosture, useSessionPostureRecords } from './session-postur
 import { sessionModelSize, terminalScreenFor } from './session-screens'
 import { createSessionTitles, type SessionTitlesDeps } from './session-titles'
 import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
-import { ShippingExecutionPlane } from './shipping/executor'
 import { writeHeadedInput } from './terminal/headed-input.js'
 import { registerCheckoutWatch } from './topics/checkout-watch'
 import { createHostMetricsSampling, hostMetricsFrame } from './topics/host-metrics-sampling'
@@ -651,7 +650,6 @@ export async function createDaemonHostRuntime(args: {
     : loadIdentity({ dir: identityStateDir })
   const machineId = opts.machineId ?? identity.machineId
   const portableStateFence = new PortableStateFence()
-  const shipping = new ShippingExecutionPlane(join(instance.runtimeDir, 'shipping'), machineId)
   opts.localLink?.attachPortableState?.(portableStateFence)
   await mkdir(instance.runtimeDir, { recursive: true })
   const bindingStore = await BindingStore.open({
@@ -1525,7 +1523,6 @@ export async function createDaemonHostRuntime(args: {
     }),
     usageMemo: {},
     portableStateFence,
-    shipping,
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
     // Machine queries (POD-8022): answered from memory, ended with the link.
     machineQueries: new MachineQueryRunner({

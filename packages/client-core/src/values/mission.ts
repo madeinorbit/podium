@@ -191,7 +191,7 @@ export function missionTaskBucket(
   if (taskHidden(issue)) return null
   if (issueClosed(issue)) return 'done'
   if (issue.stage === 'proposed') return null
-  if (issue.stage === 'shipping' || working) return 'working'
+  if (working) return 'working'
   if (issue.stage === 'backlog' && !hasSessions) return 'todo'
   return 'waiting'
 }
@@ -535,7 +535,7 @@ const UNSTARTED = new Set(['proposed', 'backlog'])
  *
  * — and none of them may land in the `wait` remainder, whose word is `to go`.
  */
-const UNDERWAY = new Set(['planning', 'in_progress', 'shipping'])
+const UNDERWAY = new Set(['planning', 'in_progress'])
 
 /**
  * A spin-off the operator has STARTED has left the mission that discovered it.
@@ -1703,7 +1703,6 @@ export function operationalState(
   // that (the dim tier, the sort) is right about it. Only the WORD was wrong.
   if (issueClosed(issue))
     return { state: 'done', label: issueAbandoned(issue) ? 'Cancelled' : 'Done' }
-  if (issue.stage === 'shipping') return { state: 'working', label: 'Shipping' }
   if (issue.blocked) return { state: 'waiting', label: blockedByLabel(issue, byId) }
   if (active.length === 0 && sessions.length > 0)
     return { state: 'retired', label: 'Agent retired' }
@@ -2035,7 +2034,6 @@ export type PresenceKind =
   | 'review'
   | 'ready'
   | 'attention'
-  | 'shipping'
 
 export interface PresenceNote {
   kind: PresenceKind
@@ -2195,9 +2193,6 @@ export function presenceNote(
       ? 'Waiting for your review · agent stopped'
       : 'Waiting for your review · no agent on it'
     return { kind: 'review', text, attention: false }
-  }
-  if (issue.stage === 'shipping') {
-    return { kind: 'shipping', text: 'Shipping service has custody', attention: false }
   }
   if (issue.stage === 'planning' || issue.stage === 'backlog') {
     return { kind: 'ready', text: 'Ready to start', attention: false }

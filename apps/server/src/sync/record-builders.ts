@@ -5,7 +5,6 @@ import {
   parseMachineAccessRowId,
   parseMessageRecordRowId,
   parseSessionUserStateRowId,
-  parseShipLaneId,
   parseUserPreferencesRowId,
   RECORD_KINDS,
   recordOf,
@@ -46,12 +45,6 @@ import {
 } from '../modules/message-feed/feed'
 import { SessionRecords } from '../modules/sessions/records'
 import { sessionProjectionPass, wireRecord } from '../modules/sessions/view'
-import {
-  laneDependencyIds,
-  scheduledShippingProjection,
-  shipOrderProjectionRows,
-} from '../modules/shipping/projection'
-import { shipLaneSchedule, withNativeStackEdges } from '../modules/shipping/queue'
 
 import { workflowRunRecordOf } from '../modules/workflows/records'
 import type { SessionStore } from '../store'
@@ -68,7 +61,6 @@ export interface RecordReads {
     | 'issues'
     | 'sessions'
     | 'users'
-    | 'shipping'
     | 'automations'
     | 'layout'
     | 'events'
@@ -473,64 +465,6 @@ const sessionUserState: Builder = {
 }
 
 // ---------------------------------------------------------------------------
-// Shipping, automations, effects, checkouts
-// ---------------------------------------------------------------------------
-
-const shipOrder: Builder = {
-  kind: 'shipOrder',
-  shape: 'row-and-reads',
-  async build({ store }, ids) {
-    const orders = await store.shipping.ordersByIds(ids)
-    const orderIds = orders.map((order) => order.id)
-    const holds = await store.shipping.openHoldsForOrders(orderIds)
-    const receipts = await store.shipping.receiptsForOrders(orderIds)
-    return shipOrderProjectionRows(orders, holds.values(), receipts.values())
-  },
-  async *streamAll({ store }) {
-    const orders = await store.shipping.listOrders()
-    const holds = await store.shipping.listHolds()
-    const receipts = await store.shipping.listReceipts()
-    yield* pagesOf(shipOrderProjectionRows(orders, holds, receipts))
-  },
-}
-
-/**
- * A ship lane: the queue of one repo and destination, as its scheduler sees
- * it. A lane is no row of its own: its record is the per-lane plan
- * (`shipLaneSchedule`) over the lane's queued orders, their recorded
- * native-stack edges, and the orders they depend on outside the lane, the same
- * inputs the tick schedules with. A lane with no queued order has no record.
- * A few reads per lane; a write names the one or two lanes it moves.
- */
-const shipLane: Builder = {
-  kind: 'shipLane',
-  shape: 'row-and-reads',
-  async build({ store }, ids) {
-    const out: BuiltRecord[] = []
-    for (const lane of parsed(ids, parseShipLaneId)) {
-      const queued = await store.shipping.queuedLaneOrders(lane.repoId, lane.destination)
-      if (queued.length === 0) continue
-      const edges = await store.shipping.nativeStackEdgesFrom(queued.map((order) => order.id))
-      const merged = withNativeStackEdges(queued, edges)
-      const dependencies = await store.shipping.ordersByIds(laneDependencyIds(merged))
-      const scheduled = shipLaneSchedule({ ...lane, queued: merged, dependencies })
-      out.push({ id: scheduled.lane.id, value: scheduled.lane })
-    }
-    return out
-  },
-  async *streamAll({ store }) {
-    yield* pagesOf(
-      scheduledShippingProjection(
-        await store.shipping.listOrders(),
-        await store.shipping.listHolds(),
-        await store.shipping.listReceipts(),
-        await store.shipping.listNativeStackEdges(),
-      ).lanes,
-    )
-  },
-}
-
-// ---------------------------------------------------------------------------
 // Library records: agent profiles, workflows, instance preferences
 // ---------------------------------------------------------------------------
 
@@ -635,8 +569,6 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.issueDep.builder,
   ROW_RECORDS.issueUserState.builder,
   ROW_RECORDS.subscription.builder,
-  shipOrder,
-  shipLane,
   ROW_RECORDS.automation.builder,
   ROW_RECORDS.automationRun.builder,
   ROW_RECORDS.userLayout.builder,

@@ -2302,10 +2302,6 @@ describe('harness-vendor-boundary (POD-4467)', () => {
       }
     }
 
-    const defaults = HARNESS_BOUNDARY_ALLOWLIST.find(
-      (e) => e.file === 'packages/runtime/src/harness-defaults.ts',
-    )
-    expect(defaults?.category).toBe('policy')
     // Runtime settings was the one SPLIT file (POD-4601): five
     // provider-namespace 'codex' literals stay leak, while
     // DEFAULT_HARNESS_KIND 'claude-code' was product policy. POD-4737 moved

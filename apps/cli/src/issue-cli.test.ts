@@ -61,15 +61,6 @@ describe('parseIssueArgs', () => {
     expect(positionals).toEqual(['2602'])
     expect(args.terminalEvidence).toBe(true)
   })
-
-  it('parses ship with an optional positional id and outside-scope confirmation', () => {
-    expect(parseIssueArgs(['ship'])).toMatchObject({ command: 'ship', positionals: [] })
-    expect(parseIssueArgs(['ship', 'POD-830', '--outside-scope'])).toMatchObject({
-      command: 'ship',
-      positionals: ['POD-830'],
-      args: { outsideScope: true },
-    })
-  })
 })
 
 describe('runIssueCli', () => {
@@ -127,12 +118,6 @@ describe('runIssueCli', () => {
     }
   })
 
-  it('ship help renders the optional id and shared outside-scope convention', async () => {
-    const out = await runIssueCli(['ship', '--help'], client)
-    expect(out).toContain('podium issue ship [<id>]')
-    expect(out).toContain('--outside-scope')
-  })
-
   it('artifact help names the sanctioned terminal screenshot path', async () => {
     const out = await runIssueCli(['artifact', '--help'], client)
     expect(out).toContain('--terminal-evidence')
@@ -182,86 +167,6 @@ describe('runIssueCli', () => {
       )
       expect(panelApply).not.toHaveBeenCalled()
     }
-  })
-
-  it('ship forwards no client-derived target when omitted and renders service custody', async () => {
-    const ship = vi.fn(async () => ({
-      created: true,
-      order: {
-        id: 'ship_order',
-        issueId: 'iss_attached',
-        destination: 'local:main',
-      },
-    }))
-    const c = { issues: { ship: { mutate: ship } } } as any
-    const out = await runIssueCli(['ship'], c)
-    expect(ship).toHaveBeenCalledWith({})
-    expect(out).toBe('shipping iss_attached → local:main\nPodium owns it now.')
-  })
-
-  it('ship maps an explicit positional id while outside-scope stays on the transport', async () => {
-    const ship = vi.fn(async () => ({
-      created: false,
-      order: { id: 'ship_order', issueId: 'iss_root', destination: 'local:main' },
-    }))
-    const c = { issues: { ship: { mutate: ship } } } as any
-    await runIssueCli(['ship', 'POD-830', '--outside-scope'], c)
-    expect(ship).toHaveBeenCalledWith({ id: 'POD-830' })
-  })
-
-  it('cancel and hold commands forward only durable order identity and typed generation action', async () => {
-    const cancelShip = vi.fn(async () => ({
-      id: 'ship_order',
-      issueId: 'iss_root',
-      state: 'cancelled',
-    }))
-    const resolveShipHold = vi.fn(async () => ({
-      order: { id: 'ship_order', state: 'queued' },
-    }))
-    const c = {
-      issues: {
-        cancelShip: { mutate: cancelShip },
-        resolveShipHold: { mutate: resolveShipHold },
-      },
-    } as any
-
-    await runIssueCli(['cancel-ship', 'ship_order', '--outside-scope'], c)
-    expect(cancelShip).toHaveBeenCalledWith({ orderId: 'ship_order' })
-    await runIssueCli(['resolve-ship-hold', 'ship_order', 'retry', '4'], c)
-    expect(resolveShipHold).toHaveBeenCalledWith({
-      orderId: 'ship_order',
-      action: 'retry',
-      expectedGeneration: 4,
-    })
-  })
-
-  it('delivery-receipt exposes the full immutable proof by order identity', async () => {
-    const receipt = {
-      id: 'receipt_order',
-      orderId: 'ship_order',
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      resultCommitSha: 'landed',
-      testedIntegrationSha: 'tested',
-      landedRefSha: 'landed',
-      destinationSha: 'destination',
-      validationProfileId: 'lean',
-      validationResult: 'passed',
-      destination: 'origin/main',
-      completedAt: '2026-08-13T10:00:00.000Z',
-    }
-    const deliveryReceipt = vi.fn(async () => receipt)
-    const c = { issues: { deliveryReceipt: { query: deliveryReceipt } } } as any
-
-    const out = await runIssueCli(['delivery-receipt', 'ship_order'], c)
-    expect(deliveryReceipt).toHaveBeenCalledWith({ orderId: 'ship_order' })
-    expect(out).toContain('approved: base..head')
-    expect(out).toContain('tested: tested')
-    expect(out).toContain('landed: landed')
-    expect(out).toContain('destination: destination')
-    expect(out).toContain('validation: passed (lean)')
-
-    await expect(runIssueCli(['delivery-receipt'], c)).rejects.toThrow(/orderId/)
   })
 
   it('help for an unknown command throws', async () => {

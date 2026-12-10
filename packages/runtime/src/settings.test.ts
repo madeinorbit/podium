@@ -48,17 +48,16 @@ describe('settings harness choices', () => {
 describe('optional role harness persistence', () => {
   it('an absent harness survives a JSON round trip', () => {
     const settings = normalizeSettings({
-      roles: { shipwright: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
+      roles: { coding: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
     })
     const saved = JSON.parse(JSON.stringify(settings))
-    expect(saved.roles.shipwright).not.toHaveProperty('harness')
-    expect(normalizeSettings(saved).roles.shipwright).toEqual(settings.roles.shipwright)
+    expect(saved.roles.coding).not.toHaveProperty('harness')
+    expect(normalizeSettings(saved).roles.coding).toEqual(settings.roles.coding)
   })
 
   it.each([
     'coding',
     'background',
-    'shipwright',
   ] as const)('reads an older %s harness null as absent without losing other settings', (role) => {
     const raw = {
       roles: {
@@ -76,7 +75,7 @@ describe('optional role harness persistence', () => {
 
   it('still rejects a non-null invalid harness', () => {
     expect(() =>
-      normalizeSettings({ roles: { shipwright: { harness: 'invalid-harness' } } }),
+      normalizeSettings({ roles: { coding: { harness: 'invalid-harness' } } }),
     ).toThrow()
   })
 })
@@ -398,8 +397,8 @@ describe('normalizeSettings — experimental', () => {
 
   it('keeps known and unknown feature ids as-is', () => {
     const s = normalizeSettings({
-      experimental: { shipping: true, 'future-flag': false },
+      experimental: { workflows: true, 'future-flag': false },
     })
-    expect(s.experimental).toEqual({ shipping: true, 'future-flag': false })
+    expect(s.experimental).toEqual({ workflows: true, 'future-flag': false })
   })
 })

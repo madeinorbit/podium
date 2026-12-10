@@ -12,13 +12,11 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import type { ComponentProps, JSX } from 'react'
-import { Suspense, useMemo, useState } from 'react'
+import type { JSX } from 'react'
+import { Suspense, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { WaitingForServer } from '@/components/WaitingForServer'
 import { ConcertmasterDock } from '@/features/concertmaster/dock/ConcertmasterDock'
-import { PerspectiveRoad } from '@/features/shipping/PerspectiveRoad'
-import type { ShippingPanelCommands } from '@/features/shipping/ShippingPanel'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { lazy } from '@/lib/lazy-surface'
 import { DockHeaderSlotProvider } from './DockHeaderSlot'
@@ -53,11 +51,6 @@ const DockShellPanel = lazy(() =>
     default: module.DockShellPanel,
   })),
 )
-const ShippingPanel = lazy(() =>
-  throughRestarts(() => import('@/features/shipping/ShippingPanel')).then((module) => ({
-    default: module.ShippingDockPanel,
-  })),
-)
 const MessageLedgerView = lazy(() =>
   throughRestarts(() => import('@/features/messages/MessageLedgerView')).then((module) => ({
     default: module.MessageLedgerView,
@@ -68,13 +61,6 @@ const MessageLedgerView = lazy(() =>
 function shown<T>(value: Loaded<T> | undefined): T | undefined {
   return value === LOADING ? undefined : value
 }
-
-/** Time belongs to the mounted wait labels inside the shipping panel. */
-const ShippingDockPanel = observer(function ShippingDockPanel(
-  props: Omit<ComponentProps<typeof ShippingPanel>, 'now'>,
-): JSX.Element {
-  return <ShippingPanel {...props} now={0} />
-})
 
 function DockPanelFallback(): JSX.Element {
   return <WaitingForServer className="flex min-h-0 flex-1" />
@@ -122,7 +108,6 @@ export const RIGHT_PANELS: { id: RightPanelTab; label: string; icon: LucideIcon 
   // The message ledger (#237) — the active session's and
   // its issue's delivery ledger ("what happened to my message").
   { id: 'mail', label: 'Messages', icon: Mail },
-  { id: 'shipping', label: 'Shipping', icon: PerspectiveRoad },
 ]
 
 export const RightDock = observer(function RightDock({
@@ -136,14 +121,6 @@ export const RightDock = observer(function RightDock({
   // The dock's routing fields, each read where a panel shows it.
   const dock = useShellDock()
   const active = shown(dock?.active) ?? null
-  const shippingCommands = useMemo<ShippingPanelCommands>(
-    () => ({
-      resolveHold: (input) => trpc.issues.resolveShipHold.mutate(input),
-      cancelOrder: (input) => trpc.issues.cancelShip.mutate(input),
-      getReceipt: (input) => trpc.issues.deliveryReceipt.query(input),
-    }),
-    [trpc],
-  )
   const panel = RIGHT_PANELS.find((p) => p.id === tab) ?? {
     id: tab,
     label: 'Panel',
@@ -244,12 +221,7 @@ export const RightDock = observer(function RightDock({
             ) : (
               <div className="p-3 text-xs text-muted-foreground/70">No active worktree.</div>
             ))}
-          {tab === 'shipping' && (
-            <ShippingDockPanel
-              repoId={shown(dock?.scope)?.repoId ?? null}
-              commands={shippingCommands}
-            />
-          )}
+
         </Suspense>
       </div>
     </DockHeaderSlotProvider>

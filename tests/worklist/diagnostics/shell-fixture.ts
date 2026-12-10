@@ -18,7 +18,6 @@ import { createPoolNavigationProvider } from '@podium/client-graph/navigation-pr
 import { MobxPool } from '@podium/client-graph/pool'
 import { SHELL_ENTITIES } from '@podium/client-graph/shell-schema'
 import { ShellSource } from '@podium/client-graph/shell-source'
-import { type ShipLaneProjection, type ShipOrderProjection, shipLaneId } from '@podium/model'
 import {
   asIssueId,
   asMachineId,
@@ -111,32 +110,6 @@ export function shellFixture(count = 40) {
     ),
     sessions[0]!.sessionId,
   )
-  const shipOrders = ['waiting', 'needs_you', 'in_progress', 'shipped'].map(
-    (humanState, index) => ({
-      id: `shell-order-${index}`,
-      issueId: issues[index]!.id,
-      repoId,
-      targetBranch: `issue/synthetic-${index}`,
-      destination: 'main',
-      humanState,
-      state: humanState === 'waiting' ? 'queued' : humanState === 'shipped' ? 'completed' : 'held',
-      activity:
-        humanState === 'waiting' ? 'waiting' : humanState === 'shipped' ? 'shipped' : 'held',
-      queuedAt: stamp,
-      stateChangedAt: stamp,
-      ...(humanState === 'shipped' ? { receiptId: 'shell-receipt' } : {}),
-      queueRank: 99,
-    }),
-  ) as unknown as ShipOrderProjection[]
-  const shipLanes: ShipLaneProjection[] = [
-    {
-      id: shipLaneId(repoId, 'main'),
-      repoId,
-      destination: 'main',
-      trains: [{ orderIds: [shipOrders[0]!.id] }],
-      blockedOrderIds: [],
-    },
-  ]
   let state = {
     view: 'workspace',
     paneA: sessions[0]!.sessionId,
@@ -149,8 +122,6 @@ export function shellFixture(count = 40) {
     fileTabs,
     workspaces: { [workspace.key]: workspace },
     sessions,
-    shipOrders,
-    shipLanes,
     machines: [
       {
         id: machineId,
@@ -184,7 +155,7 @@ export function shellFixture(count = 40) {
   } as unknown as Store
   const listeners = new Set<() => void>(),
     addressed = new Set<
-      (batch: { type: 'update' | 'replace'; rows: { kind: 'shipLanes'; id: string }[] }) => void
+      (batch: { type: 'update' | 'replace'; rows: { kind: string; id: string }[] }) => void
     >()
   const runtime = withKeyedInputs({
     getSnapshot: () => state,
@@ -195,8 +166,8 @@ export function shellFixture(count = 40) {
       }
     },
     replica: {
-      rows: () => state.shipLanes,
-      row: (_kind: string, id: string) => state.shipLanes.find((lane) => lane.id === id),
+      rows: () => [],
+      row: () => undefined,
       subscribeAddressedBatch: (listener: typeof addressed extends Set<infer T> ? T : never) => {
         addressed.add(listener)
         return () => {
@@ -254,7 +225,6 @@ export function shellFixture(count = 40) {
       state.repos.map((value) => JSON.stringify([value.machineId ?? '', value.path])),
     )
     const keepMachines = new Set<string>(state.machines.map((value) => value.id))
-    const keepOrders = new Set<string>(state.shipOrders.map((value) => value.id))
     headerEntities(pool).apply([
       ...[...headerEntities(pool).tables.repository.keys()]
         .filter((id) => !keepRepos.has(id))
@@ -262,16 +232,12 @@ export function shellFixture(count = 40) {
       ...[...headerEntities(pool).tables.machine.keys()]
         .filter((id) => !keepMachines.has(id))
         .map((id) => ({ kind: 'machine' as const, id, value: undefined })),
-      ...[...headerEntities(pool).tables.shipOrder.keys()]
-        .filter((id) => !keepOrders.has(id))
-        .map((id) => ({ kind: 'shipOrder' as const, id, value: undefined })),
       ...state.repos.map((value) => ({
         kind: 'repository' as const,
         id: JSON.stringify([value.machineId ?? '', value.path]),
         value,
       })),
       ...(seedFixtureMachines(pool, state.machines) as never[]),
-      ...state.shipOrders.map((value) => ({ kind: 'shipOrder' as const, id: value.id, value })),
     ])
     headerEntities(pool).order(
       'repository',
@@ -281,10 +247,7 @@ export function shellFixture(count = 40) {
       'machine',
       state.machines.map((value) => value.id),
     )
-    headerEntities(pool).order(
-      'shipOrder',
-      state.shipOrders.map((value) => value.id),
-    )
+
   }
   syncHeader()
   // Online and presence are a LiveStore condition (ADR 12 D1, POD-5798), not
@@ -296,8 +259,6 @@ export function shellFixture(count = 40) {
     issues,
     sessions,
     fileTabs,
-    shipOrders,
-    shipLanes,
     pool,
     live,
     source,
@@ -309,14 +270,6 @@ export function shellFixture(count = 40) {
       state = patchFixtureScreen(state, patch)
       syncHeader()
       for (const listener of listeners) listener()
-    },
-    lane(value: ShipLaneProjection | undefined, id = shipLanes[0]!.id) {
-      state = {
-        ...state,
-        shipLanes: [...state.shipLanes.filter((row) => row.id !== id), ...(value ? [value] : [])],
-      }
-      for (const listener of addressed)
-        listener({ type: 'update', rows: [{ kind: 'shipLanes', id }] })
     },
   }
 }

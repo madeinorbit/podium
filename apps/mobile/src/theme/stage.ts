@@ -21,7 +21,6 @@ export const STAGE_COLOR: Readonly<Record<IssueStatus, string>> = {
   planning: color.textDim,
   in_progress: adaptiveColor('#1d4ed8', '#3b82f6', '#173ead', '#95bcfa'),
   review: adaptiveColor('#0369a1', '#0ea5e9', '#024d76', '#65c5f1'),
-  shipping: adaptiveColor('#6d28d9', '#a78bfa', '#5720ae', '#c1aefc'),
   done: color.successText,
   // The cancelled family is DIM, never green (POD-1074). Success is the colour
   // of work that landed; an issue closed as cancelled, duplicate or superseded

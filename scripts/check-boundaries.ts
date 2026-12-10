@@ -3258,20 +3258,6 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
         derivedBy: 'apps/server/src/store/machines-sentinel-scan.test.ts',
       },
     ],
-    // The shipping active-order term (POD-5612): `queuedDependentsOf` repeats
-    // the partial index's own WHERE as a module constant, because SQLite takes
-    // a partial index only for a query that repeats that term literally — a
-    // bound parameter would not match and would scan shipped/cancelled history.
-    // The deriving test reads the index SQL out of sqlite_master, asserts it
-    // contains the constant, and asserts the EXPLAIN plan for the constant's
-    // shape uses the index; any drift on either side fails it.
-    [
-      'apps/server/src/store/shipping.ts',
-      {
-        token: 'CONSTANT-IDENTIFIER STATEMENT POD-5612',
-        derivedBy: 'apps/server/src/store/shipping-lane-reads.test.ts',
-      },
-    ],
     // The collection fetch (POD-7085): each statement's text is compiled from
     // the record declarations and the schema (`sync/collection-shapes.ts`),
     // one prepared statement per shape, and every value an instance carries is
@@ -3283,16 +3269,6 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
       {
         token: 'CONSTANT-IDENTIFIER STATEMENT POD-7085',
         derivedBy: 'apps/server/src/sync/collection-fetch.test.ts',
-      },
-    ],
-    // The same test's own plan probe (POD-5612): the EXPLAIN interpolates the
-    // verified constant to prove the index serves that exact shape. Derived by
-    // the assertions around it in the same file.
-    [
-      'apps/server/src/store/shipping-lane-reads.test.ts',
-      {
-        token: 'CONSTANT-IDENTIFIER STATEMENT POD-5612',
-        derivedBy: 'apps/server/src/store/shipping-lane-reads.test.ts',
       },
     ],
   ])
@@ -3505,15 +3481,6 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
     derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
     reason:
       'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/shipping.ts',
-    owner: 'insertedRow',
-    argument: 'type',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping.workspace.test.ts',
-    reason:
-      'The cast type comes only from the addressed static schema column; the inserted value is a bound parameter.',
   },
   {
     file: 'apps/server/src/store/conversations/search-pg.ts',

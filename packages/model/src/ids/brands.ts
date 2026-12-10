@@ -315,44 +315,6 @@ export type CredentialId = z.infer<typeof CredentialId>
 export const CredentialIdField = idField<'CredentialId'>()
 export const asCredentialId = (s: string): CredentialId => s as CredentialId
 
-// Shipping aggregate family. These are independently addressable durable rows,
-// not issue ids wearing a prefix; each gets the validating/field schema pair
-// every Podium-minted entity identity uses.
-export const ShipOrderId = z.string().min(1).brand<'ShipOrderId'>()
-export type ShipOrderId = z.infer<typeof ShipOrderId>
-export const ShipOrderIdField = idField<'ShipOrderId'>()
-export const asShipOrderId = (s: string): ShipOrderId => s as ShipOrderId
-
-export const ShipAttemptId = z.string().min(1).brand<'ShipAttemptId'>()
-export type ShipAttemptId = z.infer<typeof ShipAttemptId>
-export const ShipAttemptIdField = idField<'ShipAttemptId'>()
-export const asShipAttemptId = (s: string): ShipAttemptId => s as ShipAttemptId
-
-export const ShipTrainId = z.string().min(1).brand<'ShipTrainId'>()
-export type ShipTrainId = z.infer<typeof ShipTrainId>
-export const ShipTrainIdField = idField<'ShipTrainId'>()
-export const asShipTrainId = (s: string): ShipTrainId => s as ShipTrainId
-
-export const ShipTrainSubsetId = z.string().min(1).brand<'ShipTrainSubsetId'>()
-export type ShipTrainSubsetId = z.infer<typeof ShipTrainSubsetId>
-export const ShipTrainSubsetIdField = idField<'ShipTrainSubsetId'>()
-export const asShipTrainSubsetId = (s: string): ShipTrainSubsetId => s as ShipTrainSubsetId
-
-export const ShipStepId = z.string().min(1).brand<'ShipStepId'>()
-export type ShipStepId = z.infer<typeof ShipStepId>
-export const ShipStepIdField = idField<'ShipStepId'>()
-export const asShipStepId = (s: string): ShipStepId => s as ShipStepId
-
-export const ShipHoldId = z.string().min(1).brand<'ShipHoldId'>()
-export type ShipHoldId = z.infer<typeof ShipHoldId>
-export const ShipHoldIdField = idField<'ShipHoldId'>()
-export const asShipHoldId = (s: string): ShipHoldId => s as ShipHoldId
-
-export const DeliveryReceiptId = z.string().min(1).brand<'DeliveryReceiptId'>()
-export type DeliveryReceiptId = z.infer<typeof DeliveryReceiptId>
-export const DeliveryReceiptIdField = idField<'DeliveryReceiptId'>()
-export const asDeliveryReceiptId = (s: string): DeliveryReceiptId => s as DeliveryReceiptId
-
 // ---------------------------------------------------------------------------
 // Branded KSUIDs — the workspace member family (spec, hosted sign-in §9.1; A1)
 // ---------------------------------------------------------------------------

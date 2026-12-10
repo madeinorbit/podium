@@ -171,7 +171,6 @@ const STARTED_STAGES: ReadonlySet<unknown> = new Set([
   'planning',
   'in_progress',
   'review',
-  'shipping',
 ])
 
 /**
@@ -180,12 +179,11 @@ const STARTED_STAGES: ReadonlySet<unknown> = new Set([
  *  - Done only when the issue is closed; see {@link taskHidden} for the closes
  *    that also hide the row. A phase only groups (D1, POD-2178): it is also
  *    Done once it has sub-issues, all of them Done, and nothing on it (a
- *    session, its own request, a `shipping` stage) errs, asks or works,
+ *    session or its own request) errs, asks or works,
  *    whether or not anyone closed the phase itself.
  *  - Error > Needs you > Working come from any session or sub-issue. The
  *    task's own requests ({@link taskOwnAsks}: an open decision, an explicit
- *    `needs-human` flag) are Needs you, except in its `delegated` word. A task in `shipping` is Working: the system is
- *    landing it.
+ *    `needs-human` flag) are Needs you, except in its `delegated` word.
  *  - A live Idle (an idle session, or a sub-issue that reads Idle) outranks
  *    Blocked. Blocked is an unmet dependency (own or a sub-issue's) with
  *    nothing running.
@@ -197,7 +195,7 @@ export function taskWord(task: TaskWordFacts, parts: TaskWordParts = {}): TaskWo
   if (isFinished(task)) return 'done'
   let error = false
   let asks = false
-  let working = task.stage === 'shipping'
+  let working = false
   let idle = false
   let blocked = task.blocked === true
   let started = STARTED_STAGES.has(task.stage)

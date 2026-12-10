@@ -16,7 +16,6 @@ import {
   PER_USER_VISIBILITY,
   SERVED_EVERYWHERE,
   SERVED_ON_WIRE,
-  SHIPPING_DELIVERY,
 } from './cells'
 import type { IssueContractName } from './contracts'
 import { eventsInput, ISSUE_COMMAND_NAMES, ISSUE_CONTRACT_LIST, ISSUE_CONTRACTS } from './contracts'
@@ -204,45 +203,6 @@ describe('transport exposure', () => {
       expect(ISSUE_CONTRACTS[name].delivery, name).toBe(MACHINE_WORK_DELIVERY)
       expect(ISSUE_CONTRACTS[name].exposure, name).not.toContain('outbox')
     }
-  })
-
-  it('Shipping commands are live-only, typed, and share the command handler surfaces', () => {
-    expect(ISSUE_CONTRACTS.ship.input.parse({})).toEqual({})
-    expect(ISSUE_CONTRACTS.ship.input.parse({ id: 'iss_root' })).toEqual({ id: 'iss_root' })
-    expect(ISSUE_CONTRACTS.ship.policy).toBe(ISSUE_CONTRACTS.update.policy)
-    expect(ISSUE_CONTRACTS.ship.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.ship.exposure).toEqual(SERVED_EVERYWHERE)
-
-    expect(
-      ISSUE_CONTRACTS.resolveShipHold.input.parse({
-        orderId: 'ship_order',
-        action: 'retry',
-        expectedGeneration: 2,
-      }),
-    ).toEqual({ orderId: 'ship_order', action: 'retry', expectedGeneration: 2 })
-    expect(ISSUE_CONTRACTS.resolveShipHold.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.resolveShipHold.exposure).toEqual(SERVED_EVERYWHERE)
-    expect(
-      ISSUE_CONTRACTS.resolveShipHold.input.safeParse({
-        orderId: 'ship_order',
-        action: 'not-a-hold-action',
-        expectedGeneration: 2,
-      }).success,
-    ).toBe(false)
-
-    expect(ISSUE_CONTRACTS.cancelShip.input.parse({ orderId: 'ship_order' })).toEqual({
-      orderId: 'ship_order',
-    })
-    expect(ISSUE_CONTRACTS.cancelShip.delivery).toBe(SHIPPING_DELIVERY)
-    expect(ISSUE_CONTRACTS.cancelShip.exposure).toEqual(SERVED_EVERYWHERE)
-
-    expect(ISSUE_CONTRACTS.deliveryReceipt.input.parse({ orderId: 'ship_order' })).toEqual({
-      orderId: 'ship_order',
-    })
-    expect(ISSUE_CONTRACTS.deliveryReceipt.input.safeParse({}).success).toBe(false)
-    expect(
-      ISSUE_CONTRACTS.deliveryReceipt.input.safeParse({ receiptId: 'receipt_order' }).success,
-    ).toBe(false)
   })
 
   it('nothing is exposed on `outbox`, and the two exposure cells are distinct', () => {

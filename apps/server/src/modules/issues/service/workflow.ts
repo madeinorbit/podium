@@ -13,7 +13,6 @@ import {
   type IssueRehomeTarget,
   isAgentFieldSet,
   isIssueStage,
-  isSystemOwnedIssueStage,
   issueRefsPattern,
   joinMachinePath,
   type MachineId,
@@ -156,7 +155,7 @@ export class IssueGitWorkflowModule {
       store,
       commentsMail,
       attention,
-      store.d.store.shipping,
+      store.d.store.issueIntegration,
     )
     // Capability methods are also handed to lifecycle ports as callbacks. Keep
     // the module as the receiver so its per-instance timers and git-attribution
@@ -222,9 +221,6 @@ export class IssueGitWorkflowModule {
   ): Promise<IssueProjection | null> {
     const row = await this.store.row(await this.store.resolveRef(id))
     if (!row) return null
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot rehome issue work')
-    }
     if (!(await this.isSameRepoIdentity(row, to.repoPath))) return null
     // The repo move rides update()'s own draft [POD-3259]. It used to be
     // assigned onto the map's row here, which left the new repoPath standing on
@@ -431,11 +427,9 @@ export class IssueGitWorkflowModule {
     const row = await this.store.rowOrThrow(await this.store.resolveRef(id))
     switch (command) {
       case 'start':
-        this.refuseSystemOwned(row, 'start issue work')
         return await this.startedNoOp(row, opts)
       case 'addSession':
       case 'addShell':
-        this.refuseSystemOwned(row, 'add a session')
         if (!row.worktreePath && !row.branch) throw new IssueRefusal('issue not started')
         return undefined
       case 'cleanup': {
@@ -443,12 +437,6 @@ export class IssueGitWorkflowModule {
         if (refusal === undefined) return undefined
         return { ok: false, output: refusal, issue: await this.store.projection(row) }
       }
-    }
-  }
-
-  private refuseSystemOwned(row: IssueRow, what: string): void {
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal(`shipping stage is system-owned and cannot ${what}`)
     }
   }
 
@@ -472,7 +460,6 @@ export class IssueGitWorkflowModule {
     // `let`, because this draft does NOT survive the worktree phase below — see the
     // re-draft after it (POD-3373).
     let row = await this.store.draftOrThrow(id)
-    this.refuseSystemOwned(row, 'start issue work')
     /**
      * A WORKTREE AND NO SESSION AT ALL is a start that cut the worktree and then
      * failed to spawn (POD-6119). Reporting that as "already started" told a retry
@@ -1513,12 +1500,6 @@ export class IssueGitWorkflowModule {
     | { readonly ok: false; readonly reason: string }
   > {
     const at = await this.store.rowOrThrow(id)
-    if (isIssueStage(at.stage) && isSystemOwnedIssueStage(at.stage)) {
-      return {
-        ok: false,
-        reason: 'shipping stage is system-owned and cannot create an issue worktree',
-      }
-    }
     const branch = at.branch
     if (!branch) return { ok: false, reason: 'no branch recorded — cannot recreate worktree' }
     const pinnedMachineId = requestedMachineId ?? at.machineId ?? undefined
@@ -1636,9 +1617,6 @@ export class IssueGitWorkflowModule {
      * RAN against rather than re-reading it, so the sentence describes what was done.
      */
     const at = await this.store.rowOrThrow(id)
-    if (isIssueStage(at.stage) && isSystemOwnedIssueStage(at.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot create an issue worktree')
-    }
     // Preserve an explicit request/pin as-is. An unpinned operation is resolved at
     // its actual cwd immediately before the operation, then that exact id is reused
     // for routing and persisted if the operation establishes a worktree.
@@ -1677,10 +1655,7 @@ export class IssueGitWorkflowModule {
         // probe, and the null test re-read with it — another writer may have homed
         // this issue while the status ran, and its answer is the one that counts.
         const confirmed = await this.store.draftOrThrow(id)
-        if (
-          confirmed.machineId === null &&
-          !(isIssueStage(confirmed.stage) && isSystemOwnedIssueStage(confirmed.stage))
-        ) {
+        if (confirmed.machineId === null) {
           confirmed.machineId = statusMachineId
           await this.store.persistRow(this.store.serverWriter, confirmed)
         }
@@ -1705,9 +1680,6 @@ export class IssueGitWorkflowModule {
     // Re-read after the probe above: a `start()` in the gap may have minted the
     // branch this recreate needs, and the copy taken before it would not show it.
     const current = await this.store.rowOrThrow(id)
-    if (isIssueStage(current.stage) && isSystemOwnedIssueStage(current.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot create an issue worktree')
-    }
     const originalBranch = current.branch
     if (!originalBranch) {
       return {
@@ -2122,9 +2094,6 @@ export class IssueGitWorkflowModule {
     opts?: AddSessionOptions,
   ): Promise<IssueProjection | Promise<IssueProjection>> {
     const row = await this.store.rowOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot add a session')
-    }
     // The credential it named, before the worktree is rebuilt or anything spawns.
     if (opts?.credential !== undefined && agentKind !== 'shell') {
       const credentialId = await this.launchCredential(
@@ -2155,9 +2124,6 @@ export class IssueGitWorkflowModule {
     opts?: AddSessionOptions,
   ): Promise<IssueProjection> {
     const row = await this.store.rowOrThrow(id)
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) {
-      throw new IssueRefusal('shipping stage is system-owned and cannot add a session')
-    }
     if (!row.worktreePath) throw new IssueRefusal('issue not started')
     // The person this session runs for, whose preferences fill every default.
     const starter = sessionOwnerFor(row, opts).ownerUserId

@@ -90,14 +90,6 @@ export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[
     policy: 'packages/harness/src/registry.ts',
   },
   {
-    file: 'packages/runtime/src/harness-defaults.ts',
-    count: 6,
-    category: 'policy',
-    reason:
-      'shipwright eval choice are Podium policy, stay; must not move into an adapter (spec §5)',
-    policy: 'packages/runtime/src/harness-defaults.ts',
-  },
-  {
     file: 'packages/runtime/src/settings.ts',
     count: 5,
     category: 'leak',

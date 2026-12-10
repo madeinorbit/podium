@@ -157,9 +157,6 @@ describe('the podium issue CLI table renders over the real surface', () => {
     'stop',
     'delete',
     'restore',
-    'ship',
-    'cancel-ship',
-    'resolve-ship-hold',
   ])
 
   it('every CLI verb names a real command and a summary the help screen can print', () => {
@@ -300,10 +297,6 @@ describe('the podium issue CLI table renders over the real surface', () => {
       'cleanup',
       'stop',
       'integrate',
-      'ship',
-      'cancelShip',
-      'resolveShipHold',
-      'deliveryReceipt',
     ]) {
       expect(issues[proc], proc).toBeDefined()
     }

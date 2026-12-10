@@ -11,10 +11,7 @@ import {
   reposToViews,
   resolveActiveWorktree,
   selectedMissionRoot,
-  shippingPanelModel,
 } from '@podium/client-core/values'
-import { headerIds } from '@podium/client-graph/enumerate'
-import { here } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { SHELL_SCHEMA, SHELL_SUMMARIES } from '@podium/client-graph/shell-schema'
 import { shellViews } from '@podium/client-graph/shell-views'
@@ -48,31 +45,6 @@ function closeFields(
     activeTabId: focusedPane(value).activeTabId,
     openTabIds: allTabIds(value),
     fileIds: files.map((file) => file.id),
-  }
-}
-function shippingFields(
-  orders: Store['shipOrders'],
-  issues: readonly IssueViewModel[],
-  repoId: string | null,
-  lanes: Store['shipLanes'],
-) {
-  const model = shippingPanelModel(orders, issues, repoId, lanes)
-  const values = (rows: typeof model.needsYou) =>
-    rows.map((row) => ({
-      id: row.order.id,
-      issueId: row.issue?.id ?? null,
-      queueRank: row.queueRank ?? null,
-    }))
-  return {
-    unfinishedCount: model.unfinishedCount,
-    decisionCount: model.decisionCount,
-    needsYou: values(model.needsYou),
-    inProgress: values(model.inProgress),
-    waiting: model.waiting.map((lane) => ({
-      destination: lane.destination,
-      rows: values(lane.rows),
-    })),
-    recentlyShipped: values(model.recentlyShipped),
   }
 }
 export function legacyShellSnapshot(
@@ -145,13 +117,6 @@ export function legacyShellSnapshot(
         rows: [],
       },
       {
-        key: 'shipping',
-        fields: shippingFields(state.shipOrders, issues, scope?.repoId ?? null, state.shipLanes),
-        rows: [],
-      },
-      { key: 'orders', fields: {}, rows: state.shipOrders.map((value) => row(value.id, value)) },
-      { key: 'lanes', fields: {}, rows: state.shipLanes.map((value) => row(value.id, value)) },
-      {
         key: 'machines',
         fields: {},
         rows: state.machines.map((value) => row(value.id, machineFields(value))),
@@ -167,17 +132,15 @@ export function dockSnapshot(views: ReturnType<typeof shellViews>) {
   const active = dock.active,
     scope = dock.scope,
     gitIssue = dock.gitIssue,
-    mailIssueId = dock.mailIssueId,
-    shipping = dock.shipping
+    mailIssueId = dock.mailIssueId
   if (
     active === LOADING ||
     scope === LOADING ||
     gitIssue === LOADING ||
-    mailIssueId === LOADING ||
-    shipping === LOADING
+    mailIssueId === LOADING
   )
     return LOADING
-  return { active, scope, gitIssue, mailIssueId, shipping }
+  return { active, scope, gitIssue, mailIssueId }
 }
 export function poolShellSnapshot(pool: MobxPool): SidebarSnapshot {
   const views = shellViews(pool),
@@ -185,25 +148,14 @@ export function poolShellSnapshot(pool: MobxPool): SidebarSnapshot {
     files = views.files(),
     close = views.close(),
     chrome = views.chrome(),
-    dock = dockSnapshot(views),
-    shipping = dock === LOADING ? LOADING : dock.shipping,
-    // POD-7088: the shell no longer lists every session or issue; the
-    // shipping fields read the issues the pool holds.
-    issues = [...pool.tables.issue.values()] as unknown as IssueViewModel[],
-    lanes = views.lanes(),
-    shipOrders = headerIds(pool, 'shipOrder').flatMap((id) => {
-      const order = here(pool.row('shipOrder', id)) as Store['shipOrders'][number] | undefined
-      return order ? [order] : []
-    })
+    dock = dockSnapshot(views)
   if (
     !state ||
     state === LOADING ||
     files === LOADING ||
     close === LOADING ||
     chrome === LOADING ||
-    dock === LOADING ||
-    shipping === LOADING ||
-    lanes === LOADING
+    dock === LOADING
   )
     return { pending: 1, sections: [] }
   return {
@@ -240,22 +192,6 @@ export function poolShellSnapshot(pool: MobxPool): SidebarSnapshot {
           : {},
         rows: [],
       },
-      {
-        key: 'shipping',
-        fields: dock
-          ? {
-              ...shippingFields(shipOrders, issues ?? [], dock.scope?.repoId ?? null, lanes ?? []),
-              ...shipping,
-            }
-          : {},
-        rows: [],
-      },
-      {
-        key: 'orders',
-        fields: {},
-        rows: shipOrders.map((value) => row(value.id, value)),
-      },
-      { key: 'lanes', fields: {}, rows: (lanes ?? []).map((value) => row(value.id, value)) },
       {
         key: 'machines',
         fields: {},

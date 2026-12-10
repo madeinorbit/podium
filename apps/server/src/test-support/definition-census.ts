@@ -153,16 +153,6 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
 
   ['apps/server/src/store/effects.ts:effectsByIds', [...SIZES, 1024]],
   ['apps/server/src/store/effects.ts:liveEffectsOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:queuedOrdersOfLane', SIZES],
-  ['apps/server/src/store/shipping.ts:ordersOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:shippedPredecessorsPage', [0, 1, 4]],
-  ['apps/server/src/store/shipping.ts:queuedDependentsOfIds', SIZES],
-  ['apps/server/src/store/shipping.ts:stackEdgesFromUppers', SIZES],
-  ['apps/server/src/store/shipping.ts:openHoldsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:receiptsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:issueIdsOfOrders', SIZES],
-  ['apps/server/src/store/shipping.ts:orderIdsOfIssues', SIZES],
-  ['apps/server/src/store/shipping.ts:queuedOrdersOfLanes', ['1x1', '1x4', '4x4']],
   ['apps/server/src/store/automations.ts:automationOwnersOfIds', SIZES],
   ['apps/server/src/store/automations.ts:runOwnersOfIds', SIZES],
   ['apps/server/src/store/effects.ts:audiencesOfIds', SIZES],
@@ -212,7 +202,6 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ['fts|current', 'fts|all', 'substring|current', 'substring|all'],
   ],
   ['apps/server/src/store/grants.ts:grantsOfResourceKeys', ['1x1', '2x4', '4x512']],
-  ['apps/server/src/store/shipping.ts:activeOrdersOfLane', SIZES],
   ['apps/server/src/store/grants.ts:audiencesOf', SIZES],
   ['apps/server/src/store/machines.ts:machinesByIds', SIZES],
   ['apps/server/src/store/machines.ts:logLevelTargetsOf', ['all', 'one']],
@@ -576,14 +565,6 @@ export async function reachMethodDefinitions(
     repoId: 'repo_audit',
   })
   await attempt(() => target.issues.upsertIssue(fixtureWriteScope(), issue))
-  await attempt(() =>
-    target.issues.transitionShippingStage(
-      asIssueId('iss_audit'),
-      'review',
-      'shipping',
-      issue.createdAt,
-    ),
-  )
   // Two rows with no repo id and one seq: the legacy collision `renumberCollidingIssueSeqs`
   // repairs. A write through the repository resolves the repo id, so they are planted.
   database.exec(`

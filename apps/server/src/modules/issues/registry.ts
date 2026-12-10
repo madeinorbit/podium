@@ -37,7 +37,6 @@ import { checkIssueAccess } from '../../issue-authz'
 import type { IssueMessageRow } from '../../store'
 import { withReadScope } from '../../store/executor/read-scope'
 import { CONCERTMASTER_ASK_USER_REFUSAL } from '../concertmaster/briefing'
-import { ShippingOrderAccessError } from '../shipping/service'
 import { artifactEffectCommitOf } from './artifact-effect-record'
 import type { IssueCaller, IssueCommandAccess, IssueCommandCtx } from './command-ctx'
 import { eventsForMember } from './event-visibility'
@@ -642,17 +641,6 @@ function def<N extends IssueContractName, K extends IssueCommandKind, Out>(
   >
 }
 
-async function shippingOrderResult<T>(operation: () => T | Promise<T>): Promise<T> {
-  try {
-    return await operation()
-  } catch (error) {
-    if (error instanceof ShippingOrderAccessError) {
-      throw new TRPCError({ code: 'NOT_FOUND', message: error.message })
-    }
-    throw error
-  }
-}
-
 // ---------------------------------------------------------------------------
 // The target extractor the shipped table used on every `id`-keyed command. The
 // input SCHEMAS it used to sit beside now live on the contracts.
@@ -786,19 +774,6 @@ const defs = {
   preflight: def('preflight', {
     kind: 'query',
     handler: async (ctx, input) => await ctx.reports.preflight(input.repoPath, ctx.issueReader()),
-  }),
-  deliveryReceipt: def('deliveryReceipt', {
-    kind: 'query',
-    // Shipping resolves order -> root and authorizes before revealing whether a
-    // receipt exists. Collapse inaccessible/absent orders at this command edge.
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.deliveryReceipt({
-            orderId: input.orderId,
-            principal: ctx.requirePrincipal(),
-          }),
-      ),
   }),
   search: def('search', {
     kind: 'query',
@@ -1374,50 +1349,6 @@ const defs = {
     target: targetId,
     // An effect record (POD-6394), like `action`.
     handler: async (ctx, input) => await gitEffectsOf(ctx).run(ctx.caller, 'integrate', input.id),
-  }),
-  ship: def('ship', {
-    kind: 'mutation',
-    // Optional by design. An explicit raw id is guarded before parsing; an
-    // omission is resolved only from the authenticated subtree in the handler.
-    target: targetId,
-    handler: async (ctx, input) =>
-      await ctx.shipping.enqueueCurrent({
-        issueId: await ctx.shipIssue(input.id),
-        principal: ctx.requirePrincipal(),
-        overrideScope: ctx.caller.overrideScope === true,
-      }),
-  }),
-  cancelShip: def('cancelShip', {
-    kind: 'mutation',
-    // The input names an ORDER. Shipping resolves order -> delivery root before
-    // authorization and owns every durable generation/custody fence.
-    target: () => undefined,
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.cancel({
-            orderId: input.orderId,
-            principal: ctx.requirePrincipal(),
-            overrideScope: ctx.caller.overrideScope === true,
-          }),
-      ),
-  }),
-  resolveShipHold: def('resolveShipHold', {
-    kind: 'mutation',
-    // The input names an ORDER. The Shipping service loads order -> root issue
-    // and runs the same live issue authorization there.
-    target: () => undefined,
-    handler: async (ctx, input) =>
-      await shippingOrderResult(
-        async () =>
-          await ctx.shipping.resolveHold({
-            orderId: input.orderId,
-            action: input.action,
-            expectedGeneration: input.expectedGeneration,
-            principal: ctx.requirePrincipal(),
-            overrideScope: ctx.caller.overrideScope === true,
-          }),
-      ),
   }),
   addSession: def('addSession', {
     kind: 'mutation',

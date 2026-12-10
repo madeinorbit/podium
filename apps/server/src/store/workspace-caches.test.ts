@@ -31,10 +31,6 @@
  *   - `FeedIdentityRegistry` (`packages/sync/src/feed/identity.ts`, `cached`): the feed's id and
  *     epoch, from `sync_feed`. Workspace data, one registry per relay over its store's sync
  *     repository; the feed identity case below holds it.
- *   - `GreenPrefixCache` (`modules/shipping/queue.ts`), a field of `ShippingService`: green
- *     train prefixes. Per workspace by construction (one shipping service per workspace's
- *     graph), and since POD-7105 also keyed by the workspace (its validation scope leads with
- *     it), so a cache shared across workspaces stays correct too; the case below holds it.
  *   - `PictureCache` (`modules/sessions/picture-cache.ts`): one per terminal, filled from the
  *     daemon's output stream, not from a table. No workspace key to get wrong.
  *   - Code-derived, holding no rows: `sync/capture-pg.ts` (`tableCache`, `sourceCache`,
@@ -61,7 +57,6 @@ import { ModelCatalog } from '../model-catalog'
 import { perfPrincipal } from '../modules/perf/principal'
 import { PerfRegistry } from '../modules/perf/registry'
 import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
-import { GreenPrefixCache, isolateShippingTrain } from '../modules/shipping/queue'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
 import { seedSessionRow } from '../test-support/session-row-seed'
@@ -408,57 +403,6 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(again).toEqual(first)
     expect(other.digest).not.toBe(first.digest)
     expect(first.digest).not.toContain(stores.a.workspaceId)
-  })
-
-  it('the green-prefix cache (not in the table) is keyed by workspace: the same repo, target, destination and prefix id', async () => {
-    const shipOrder = {
-      id: 'order-1',
-      repoId: 'repo-1',
-      targetBranch: 'main',
-      destination: 'local:main',
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      deliveryDependsOn: [],
-    } as never
-    const scopeIn = (tag: Tag) => ({
-      workspaceId: stores[tag].workspaceId,
-      repoId: 'repo-1' as never,
-      targetBranch: 'main',
-      targetSha: 'base',
-      destination: 'local:main',
-      provider: null,
-      validationProfile: { id: 'podium-agent' },
-      repair: null,
-      members: [
-        {
-          orderId: 'order-1' as never,
-          attemptId: 'attempt-1',
-          generation: 1,
-          approvedHeadSha: 'head',
-        },
-      ],
-    })
-    // One cache for both, as if one shipping service served both workspaces.
-    const cache = new GreenPrefixCache()
-    const validated: Tag[] = []
-    const run = async (tag: Tag) =>
-      await isolateShippingTrain(
-        [shipOrder],
-        async () => {
-          validated.push(tag)
-          return { passed: true }
-        },
-        cache,
-        scopeIn(tag),
-      )
-    await run('a')
-    // A's green does not stand for B's identical prefix: B validates its own.
-    await run('b')
-    expect(validated).toEqual(['a', 'b'])
-    // And each workspace's green is held for it.
-    await run('a')
-    await run('b')
-    expect(validated).toEqual(['a', 'b'])
   })
 
   it('update coordinator state is the install’s: both workspaces read and write the one checkpoint', async () => {

@@ -13,15 +13,10 @@ import {
   HANDOFF_HARNESS_KINDS,
   HarnessAgent,
 } from '@podium/model'
-import {
-  SHIPWRIGHT_EVAL_SUPPORTED_HARNESS,
-  SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS,
-} from '@podium/runtime'
 import { describe, expect, it } from 'vitest'
-import { harnessSupportsNoTools } from './harness-manifest'
 
 describe('POD-4539 derived harness enums — wire identity', () => {
-  it('keeps the full closed set byte-identical (harness identities, shipwright find)', () => {
+  it('keeps the full closed set byte-identical (harness identities)', () => {
     expect([...HarnessAgent.options]).toEqual([
       'claude-code',
       'codex',
@@ -52,10 +47,4 @@ describe('POD-4539 derived harness enums — wire identity', () => {
     expect([...HANDOFF_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
   })
 
-  it('keeps the shipwright eval harness policy on a no-tools / no-no-tools pair', () => {
-    expect(SHIPWRIGHT_EVAL_SUPPORTED_HARNESS).toBe('claude-code')
-    expect(SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS).toBe('grok')
-    expect(harnessSupportsNoTools(SHIPWRIGHT_EVAL_SUPPORTED_HARNESS)).toBe(true)
-    expect(harnessSupportsNoTools(SHIPWRIGHT_EVAL_UNSUPPORTED_HARNESS)).toBe(false)
-  })
 })

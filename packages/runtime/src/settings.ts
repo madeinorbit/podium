@@ -419,7 +419,6 @@ export interface ResolvedRole {
 const DEFAULT_ACCOUNT: Record<RoleName, AccountId> = {
   coding: nativeAccountId(DEFAULT_HARNESS_AGENT),
   background: managedAccountId('openrouter'),
-  shipwright: nativeAccountId(DEFAULT_HARNESS_AGENT),
 }
 
 const BACKGROUND_API_PROVIDERS: Partial<Record<HarnessAgent, ApiProvider>> = {

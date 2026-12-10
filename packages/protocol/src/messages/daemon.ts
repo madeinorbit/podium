@@ -45,11 +45,6 @@ import {
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
 import { SessionStartMaterialRequestMessage } from './session-run'
 import {
-  ShippingEvidenceResultMessage,
-  ShippingJobResultMessage,
-  ShippingRepairApplyResultMessage,
-} from './shipping'
-import {
   AgentContextMessage,
   AgentExitMessage,
   AgentFrameBatchMessage,
@@ -130,9 +125,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionOpenUrlResultMessage,
   ServerTransferResultMessage,
   ServerEndpointResultMessage,
-  ShippingJobResultMessage,
-  ShippingEvidenceResultMessage,
-  ShippingRepairApplyResultMessage,
   // The Agent Runtime contract's six request flows and read/receipt path
   // (POD-1761 W3). Correlated `*Result` frames settle through the one RPC
   // correlator by `requestId`; interrupt completes through the event stream.

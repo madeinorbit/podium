@@ -116,7 +116,7 @@ export class ShellDockSession {
 /** The right dock's routing: which checkout it serves and the issues it
  * shows for it, one question per field. A session is read through its scalar
  * fields, so its heartbeat re-resolves nothing; the recent-session fallback
- * stays live by design. Catalogues stay with the queue/shipping panels. */
+ * stays live by design. Catalogues stay with the queue panels. */
 export class ShellDock {
   private readonly session = companion(
     (session: SessionModel) => new ShellDockSession(session, this.pool),
@@ -196,7 +196,7 @@ export class ShellDock {
     const active = this.active
     if (active === LOADING) return LOADING
     if (!active) return null
-    const discovered = headerEntities(this.pool).shippingScope(active.cwd, active.machineId)
+    const discovered = headerEntities(this.pool).repositoryScope(active.cwd, active.machineId)
     if (discovered)
       return { repoId: discovered.repoId as RepoId | null, repoPath: discovered.repoPath }
     const attached = this.attached
@@ -219,12 +219,6 @@ export class ShellDock {
     const containing = this.containing
     return containing === LOADING ? LOADING : containing ? asIssueId(containing.id) : undefined
   }
-  @lazy get shipping(): Loaded<{ unfinishedCount: number; decisionCount: number }> {
-    const scope = this.scope
-    return scope === LOADING
-      ? LOADING
-      : headerEntities(this.pool).shippingCounts(scope?.repoId ?? null)
-  }
 
   private known(id: string): Loaded<IssueModel> {
     const issue = this.pool.issueObject(id),
@@ -245,7 +239,7 @@ function createShellViews(pool: MobxPool) {
   const memo = <T>(key: string, read: () => T): T => cache(key, read) as T
   const window = () => omitGone(pool.row('shellWindow', 'window'))
   const catalog = () => omitGone(pool.row('shellCatalog', 'catalog'))
-  function records<E extends 'shellFile' | 'shellShipLane'>(
+  function records<E extends 'shellFile'>(
     entity: E,
     ids: readonly string[],
   ): Loaded<ShellRows[E][]> {
@@ -324,10 +318,6 @@ function createShellViews(pool: MobxPool) {
     const keys = catalog()
     return !keys || keys === LOADING ? LOADING : records('shellFile', keys.files)
   }
-  function lanes() {
-    const keys = catalog()
-    return !keys || keys === LOADING ? LOADING : records('shellShipLane', keys.lanes)
-  }
   function workspaceKey(): Loaded<string> {
     const state = window()
     if (!state || state === LOADING) return LOADING
@@ -373,7 +363,6 @@ function createShellViews(pool: MobxPool) {
   return {
     window: windowSnapshot,
     files,
-    lanes,
     session,
     linkedIssue,
     linkedSession,

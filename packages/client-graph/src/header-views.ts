@@ -316,78 +316,6 @@ function createHeaderViews(pool: MobxPool) {
       loading,
     }
   }
-  function shipping() {
-    return memo('shipping', () => {
-      const state = row('window', 'window')
-      let active: { cwd: string; machineId?: string; issueId?: string } | undefined
-      if (state?.paneA) {
-        const selected = sessionSummary(state.paneA)
-        if (selected?.cwd)
-          active = {
-            cwd: selected.cwd,
-            machineId: selected.machineId,
-            issueId: selected.issueId ?? undefined,
-          }
-        else {
-          const tab = state.fileTabs.find((tab) => tab.id === state.paneA)
-          if (tab?.worktreePath)
-            active = {
-              cwd: tab.worktreePath,
-              machineId: tab.scope.kind === 'worktree' ? tab.scope.machineId : undefined,
-              issueId: tab.issueId,
-            }
-        }
-      }
-      if (!active) {
-        let latest: ReturnType<typeof sessionSummary>
-        let latestId: string | undefined
-        const excluded = new Set<string>()
-        for (;;) {
-          const before = excluded.size
-          for (const id of pool.queries.ids({
-            kind: 'headerRecentSession',
-            excluded: [...excluded],
-          })) {
-            const member = sessionSummary(id)
-            if (!member || member.archived) {
-              excluded.add(id)
-              continue
-            }
-            if (
-              !latest ||
-              (member.lastActiveAt ?? '') > (latest.lastActiveAt ?? '') ||
-              ((member.lastActiveAt ?? '') === (latest.lastActiveAt ?? '') && id < latestId!)
-            ) {
-              latest = member
-              latestId = id
-            }
-          }
-          if (excluded.size === before) break
-        }
-        if (latest?.cwd)
-          active = {
-            cwd: latest.cwd,
-            machineId: latest.machineId,
-            issueId: latest.issueId ?? undefined,
-          }
-      }
-      let repoId: string | null = null,
-        scanned = false
-      if (active) {
-        const scope = headerEntities(pool).shippingScope(active.cwd, active.machineId)
-        if (scope) {
-          repoId = scope.repoId
-          scanned = true
-        }
-        if (!scanned && active.issueId) repoId = issueSummary(active.issueId)?.repoId ?? null
-        if (!scanned && !active.issueId) {
-          const id = pool.queries.containingIssueId(active.cwd)
-          repoId = id ? (issueSummary(id)?.repoId ?? null) : null
-        }
-      }
-      return headerEntities(pool).shippingCounts(repoId)
-    })
-  }
   /** My fleet: the machines I may see, those with my own access row
    *  (POD-6644). A machine record alone (every member has it) is not one. */
   const fleetIds = (): readonly string[] =>
@@ -408,7 +336,6 @@ function createHeaderViews(pool: MobxPool) {
     aggregate,
     occupancyKey,
     folded,
-    shipping,
     repositoryCount: () => headerEntities(pool).count('repository'),
     worktreeCount: () => worktreeCount.get(),
     repository: (path: string) =>

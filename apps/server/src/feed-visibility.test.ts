@@ -63,12 +63,6 @@ async function fixture() {
       findSessionsByResumeValues: async () => new Map([['conversation', session]]),
       findSessionsByIssueIds: async (ids) => (ids.includes(issue.id) ? [session] : []),
     },
-    shipping: {
-      issueIdsForOrders: async () => new Map(),
-      laneMemberIssueIdsMany: async (ids) => new Map([...ids].map((id) => [id, []])),
-      ordersByIds: async () => [],
-      orderIdsForIssues: async () => [],
-    },
     automations: { ownersOf: async () => new Map(), runOwnersOf: async () => new Map() },
     // The workflow kinds' owners (POD-6676): one workflow, its revision, a
     // binding and a run, all the owner's.

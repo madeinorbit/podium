@@ -202,8 +202,6 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     for (const { store, workspaceIndex } of workspaceStores) {
       const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       await attachHostDaemon(registry)
-      registry.shipping.dispose()
-      await registry.shipping.reconcile()
       const owner = await model.firstAdminMemberId(store)
       const repos = new RepoRegistry(registry, store)
       const call = appRouter.createCaller({

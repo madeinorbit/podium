@@ -312,9 +312,6 @@ export default defineConfig(({ command, mode }) => {
         '@podium/model/browser': fileURLToPath(
           new URL('../../packages/model/src/browser.ts', import.meta.url),
         ),
-        '@podium/model/shipping-projection': fileURLToPath(
-          new URL('../../packages/model/src/shipping-projection.ts', import.meta.url),
-        ),
         '@podium/model/pending-interaction': fileURLToPath(
           new URL('../../packages/model/src/entities/pending-interaction.ts', import.meta.url),
         ),

@@ -24,7 +24,6 @@ import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
-import { shippingHandlers } from './shipping'
 import { topicHandlers } from './topics'
 import { transcriptHandlers } from './transcripts'
 import { uninstallHandlers } from './uninstall'
@@ -75,7 +74,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...machineSettingsHandlers,
   ...serverTransferHandlers,
   ...serverEndpointHandlers,
-  ...shippingHandlers,
   ...uninstallHandlers,
   ...machineCommandHandlers,
   ...machineQueryHandlers,

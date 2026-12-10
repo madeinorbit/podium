@@ -16,15 +16,11 @@ import {
   type HeaderEntity,
   type HeaderRecord,
   type HeaderRows,
-  type ShippingCounts,
 } from './header-schema'
-import { createShippingIndex } from './header-shipping-index'
 import type { MobxPool } from './pool'
 import { createKeyedAnswer } from './query-result'
 import { RelationBuckets } from './relations'
 import type { PoolTables } from './tables'
-
-const EMPTY_SHIPPING: ShippingCounts = { unfinishedCount: 0, decisionCount: 0 }
 /** What the offline list reads of a machine's live condition. */
 export interface MachineLiveCondition {
   readonly online: boolean
@@ -66,8 +62,6 @@ export function createHeaderEntities(
   const orders = observable.map<HeaderEntity, readonly string[]>(undefined, { deep: false })
   const relations = new RelationBuckets({ trackedForward: true })
   const sessionIds = observable.map<string, true>(undefined, { deep: false })
-  const shipping = observable.map<string, ShippingCounts>(undefined, { deep: false })
-  const shippingIndex = createShippingIndex()
   const repositoryPathsRevision = observable.box(0)
   // Scalar source membership, including expired candidates. Window reads skip
   // history through subtree deadline bounds and never open historical rows.
@@ -151,26 +145,6 @@ export function createHeaderEntities(
   // Kernel facade rows use ascending canonical IDs. Membership changes alone
   // invalidate this order; per-session activity never sorts the whole fleet.
   const sessionOrder = computed(() => [...sessionIds.keys()].sort(), { equals: compareStructural })
-  function shippingContribution(value: object | undefined) {
-    const order = value as HeaderRows['shipOrder'] | undefined
-    if (!order?.repoId) return undefined
-    const counts = HEADER_SCHEMA.shipOrder.counts
-    return {
-      repoId: order.repoId,
-      unfinishedCount: (counts.unfinished as readonly string[]).includes(order.humanState) ? 1 : 0,
-      decisionCount: order.humanState === counts.decision ? 1 : 0,
-    }
-  }
-  function adjustShipping(value: ReturnType<typeof shippingContribution>, delta: 1 | -1): void {
-    if (!value || (!value.unfinishedCount && !value.decisionCount)) return
-    const previous = shipping.get(value.repoId) ?? EMPTY_SHIPPING
-    const next = {
-      unfinishedCount: previous.unfinishedCount + delta * value.unfinishedCount,
-      decisionCount: previous.decisionCount + delta * value.decisionCount,
-    }
-    if (next.unfinishedCount || next.decisionCount) shipping.set(value.repoId, next)
-    else shipping.delete(value.repoId)
-  }
 
   function change(entity: string, id: string, next: object | undefined): void {
     if (entity === 'session') {
@@ -227,16 +201,13 @@ export function createHeaderEntities(
       relations.one(`${entity}:${id}:${relation}`),
     members: (entity: string, id: string, relation: string) =>
       relations.many(`${entity}:${id}:${relation}`),
-    shippingCounts: (repoId: string | null) => (repoId && shipping.get(repoId)) || EMPTY_SHIPPING,
-    shippingUnfinished: shippingIndex.unfinished,
-    recentShipped: shippingIndex.recentShipped,
     repositoryPathsRevision: () => repositoryPathsRevision.get(),
     repositoryGroup: (path: string) => repositories.group(path),
     repositoryRootIds: () => repositories.rootIds(),
     repositoryGroupIds: () => repositories.groupIds(),
     repositoryGroupRoots: (id: string) => repositories.groupRoots(id),
     repositoryGroupId: (id: string) => repositories.groupId(id),
-    shippingScope: (cwd: string, machineId?: string) => repositories.shippingScope(cwd, machineId),
+    repositoryScope: (cwd: string, machineId?: string) => repositories.repositoryScope(cwd, machineId),
     offlineMachineIds: function* (now: number): Generator<string> {
       let value = offlineOrder.firstBounded(-now, 'atMost')
       while (value) {
@@ -290,19 +261,6 @@ export function createHeaderEntities(
             else if (!record.value) machineArrival.delete(record.id)
             offlineChanges.add(record.id)
           }
-          if (record.kind === 'shipOrder') {
-            const before = shippingContribution(previous),
-              after = shippingContribution(record.value)
-            if (!compareStructural(before, after)) {
-              adjustShipping(before, -1)
-              adjustShipping(after, 1)
-            }
-            shippingIndex.move(
-              record.id,
-              previous as HeaderRows['shipOrder'] | undefined,
-              record.value as HeaderRows['shipOrder'] | undefined,
-            )
-          }
           if (record.kind === 'repository') {
             repositories.set(record.id, record.value as HeaderRows['repository'] | undefined)
             const key = HEADER_SCHEMA.repository.revisionFields.paths
@@ -332,8 +290,6 @@ export function createHeaderEntities(
       relations.clear()
       orders.clear()
       sessionIds.clear()
-      shipping.clear()
-      shippingIndex.clear()
       repositories.clear()
       offline.clear()
       offlineOrder = createKeyedAnswer<OfflineMachine>(undefined, (value) => -value.expires)
