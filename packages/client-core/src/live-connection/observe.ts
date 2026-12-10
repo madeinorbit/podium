@@ -105,8 +105,9 @@ export function observeLiveConnection(
   if (options.onDisconnected) {
     let observedInitialHealth = false
     stops.push(
-      hub.onConnectionHealth(() => {
-        if (observedInitialHealth && !hub.connected) options.onDisconnected?.()
+      hub.onConnectionHealth((health) => {
+        if (observedInitialHealth && !hub.connected && health.reason === undefined)
+          options.onDisconnected?.()
         observedInitialHealth = true
       }),
     )

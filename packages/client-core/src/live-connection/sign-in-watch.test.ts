@@ -57,6 +57,23 @@ function watch(answers: LiveAuthCheck[] | (() => Promise<LiveAuthCheck>)) {
 }
 
 describe('a sign-in the server ended is not an outage (POD-6910)', () => {
+  it('a workspace move supersedes an auth answer asked during an earlier loss', async () => {
+    let finish!: (answer: LiveAuthCheck) => void
+    const h = watch(
+      () =>
+        new Promise<LiveAuthCheck>((resolve) => {
+          finish = resolve
+        }),
+    )
+    h.hub.lost()
+    h.hub.lost(4503)
+    finish(expired())
+    await settle()
+    expect(h.reasons).toEqual([])
+    expect(h.check).toHaveBeenCalledOnce()
+    h.stop()
+  })
+
   it('a device sign-out: the server closes with signed_out and says not signed in', async () => {
     const { hub, reasons, check } = watch([expired()])
     hub.lost(SIGN_IN_ENDED_CLOSE.signedOut.code)

@@ -231,15 +231,20 @@ describe('workspace close decisions on both live sockets', () => {
         const before = h.count(path)
         const check = vi.fn(),
           signedOut = vi.fn(),
-          refused = vi.fn()
+          refused = vi.fn(),
+          disconnected = vi.fn()
         const stopAuth = watchSignIn(h.connection.hub, { check, onSignedOut: signedOut })
-        const stopObserve = observeLiveConnection(h.connection.hub, { onReconnectRefused: refused })
+        const stopObserve = observeLiveConnection(h.connection.hub, {
+          onReconnectRefused: refused,
+          onDisconnected: disconnected,
+        })
         h.newest(path).closedBy(close.code, close.reason)
         expect(h.state()).toBe('connecting')
         expect(h.live.connection.reason).toBe('redial-now')
         expect(check).not.toHaveBeenCalled()
         expect(signedOut).not.toHaveBeenCalled()
         expect(refused).not.toHaveBeenCalled()
+        expect(disconnected).not.toHaveBeenCalled()
         vi.advanceTimersByTime(500)
         expect(h.count(path)).toBe(before + 1)
         for (const socketPath of ['/client', '/feed'] as const) {

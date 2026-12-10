@@ -153,7 +153,12 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
       again = false
       return
     }
-    if (workspaceCloseOf(cause) !== undefined) return
+    if (workspaceCloseOf(cause) !== undefined) {
+      epoch++
+      closeHint = undefined
+      again = false
+      return
+    }
     closeHint = signedOutReasonOfClose(cause) ?? closeHint
     if (checking) {
       again = true
