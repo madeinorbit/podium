@@ -24,6 +24,7 @@
 import { openDatabase, type SqlDatabase, type SqlParam } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TABLE_MANIFEST } from '../store/workspace-manifest'
+import removedChatStorage from './drizzle/20261210064003_remove-chat-bridge/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 
@@ -71,11 +72,8 @@ const CREATED_AFTER_M1 = new Set([
   // Created already keyed by workspace: message side-effect and hop counters (POD-7911).
   'message_spawn_budgets',
   'session_message_hops',
-  // Created already keyed by workspace: durable Telegram polling (POD-7296).
-  'telegram_inbox',
-  'telegram_poll_state',
-  'telegram_replies',
-  'telegram_setups',
+  // Historical tables created already keyed by workspace and removed later.
+  ...removedChatStorage.lateTables,
   // Created already keyed by workspace: machine pairing codes (POD-7998).
   'machine_pairing_codes',
   // Created already keyed by workspace: ChatGPT sign-in attempts (POD-7999).
@@ -91,6 +89,7 @@ const WORKSPACE_TABLES = Object.entries(TABLE_MANIFEST)
 
 /** Workspace tables M1 gave the column that a later migration dropped (POD-7757). */
 const DROPPED_AFTER_M1 = [
+  ...removedChatStorage.earlyTables,
   'session_terminal_candidates',
   'superagent_threads',
   'superagent_messages',

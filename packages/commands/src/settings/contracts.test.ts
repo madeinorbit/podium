@@ -33,8 +33,6 @@ import {
   type SettingsContractName,
   settingsClearSecretInput,
   settingsSetSecretInput,
-  settingsTelegramSetupPollInput,
-  settingsTelegramSetupStartInput,
   TIER_COMMAND,
   WRITABLE_PREFERENCE_PATHS,
 } from './contracts'
@@ -43,23 +41,8 @@ const NAMES = SETTINGS_COMMAND_NAMES
 const ALL = NAMES.map((name) => SETTINGS_CONTRACTS[name])
 
 describe('the family is complete and classified', () => {
-  it('declares the secret arms, bot availability and Telegram connection commands', () => {
-    // SEVEN as of POD-421, which added `settings.secretPresence` — the presence
-    // READ POD-420 recorded as this issue's ("`settings.get` is deliberately
-    // absent … what it returns is POD-419's question and POD-421's"). The number
-    // rose because a surface became CLASSIFIED, not because one was absorbed:
-    // the read existed as `SettingsService.secretPresenceList()` with its
-    // `roleFloor` decided nowhere. Widening a pin is only a defect when the
-    // commit does not say why.
-    expect(NAMES).toEqual([
-      'settings.clearSecret',
-      'settings.secretPresence',
-      'settings.setSecret',
-      'settings.telegramBotPresence',
-      'settings.telegramDisconnect',
-      'settings.telegramSetupPoll',
-      'settings.telegramSetupStart',
-    ])
+  it('declares the secret writes and presence read', () => {
+    expect(NAMES).toEqual(['settings.clearSecret', 'settings.secretPresence', 'settings.setSecret'])
   })
 
   it('passes the L1 classification lint with no errors', () => {
@@ -121,7 +104,6 @@ describe('the secret arms are never queueable, and the matrix says so too', () =
       // answer "is a key configured" from before it was cleared.
       'settings.secretPresence',
       'settings.setSecret',
-      'settings.telegramBotPresence',
     ])
   })
 

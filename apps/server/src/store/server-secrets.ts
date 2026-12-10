@@ -243,9 +243,7 @@ export class ServerSecretsRepository {
   private readonly unopenedReported = new Set<string>()
 
   /** One workspace's queries: its secrets are that workspace's (POD-7013). */
-  constructor(
-    queries: WorkspaceQueries,
-  ) {
+  constructor(queries: WorkspaceQueries) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
   }

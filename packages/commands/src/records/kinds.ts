@@ -621,8 +621,7 @@ export const USER_PREFERENCES_RECORD = defineSyncedKind({
     reviewed: true,
     inputPaths: [],
     outputPaths: [],
-    note:
-      'Personal preferences only: the classification keeps every server secret out of this tier.',
+    note: 'Personal preferences only: the classification keeps every server secret out of this tier.',
   },
   attribution: ISSUE_ATTRIBUTION,
   errorConsistency: OWN_ROW_ERRORS,

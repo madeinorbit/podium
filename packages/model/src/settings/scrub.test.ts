@@ -84,19 +84,15 @@ describe('it FINDS material — at every depth a store can hold it', () => {
       input: {
         settings: {
           integrations: { linearApiKey: 'lin_api_queued' },
-          notifications: { telegramBotToken: 'bot:queued', telegramChatId: '12345' },
+          notifications: { ntfyTopic: 'private-topic' },
         },
       },
     }
     const { value, removed } = scrubSecretMaterial(record)
 
-    expect([...removed].sort()).toEqual([
-      'input.settings.integrations.linearApiKey',
-      'input.settings.notifications.telegramBotToken',
-    ])
-    // The ROUTING sibling in the same nested object survives: telegramChatId is
-    // per-user routing (readiness §3.1.6 S4), not secret material.
-    expect(value.input.settings.notifications).toEqual({ telegramChatId: '12345' })
+    expect([...removed].sort()).toEqual(['input.settings.integrations.linearApiKey'])
+    // Notification routing survives the credential scrub.
+    expect(value.input.settings.notifications).toEqual({ ntfyTopic: 'private-topic' })
     expect(value.mutationId).toBe('mut_1')
   })
 

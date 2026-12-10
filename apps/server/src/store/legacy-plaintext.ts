@@ -4,7 +4,7 @@
  * plan Task 21).
  *
  * Before the vault, provider keys sat in plain text in `accounts.credential` and
- * in the `apiKeys.*` server secrets; the Linear key and the Telegram token sat in
+ * in the `apiKeys.*` server secrets; the Linear key sat in
  * plain text in `server_secrets` (since the workspace split, `workspace_secrets`) until they were sealed in place; a native login
  * transfer could leave a login file there. The boot moves each key into the
  * vault (`importLegacyCredentials`); this step then:
@@ -179,7 +179,7 @@ export function applyLegacyDestruction(
         db.prepare("DELETE FROM accounts WHERE id = ? AND credential = ''").run(id)
       }
       // A first pass compacts even with nothing to delete: sealing the Linear key
-      // and the Telegram token in place, and the transfer sweep, left old bytes.
+      // in place, and the transfer sweep, left old bytes.
       const state = readLegacyPlaintextState(db)
       if (deleted > 0 || state === undefined || state === 'compaction-pending') {
         writeLegacyPlaintextState(db, 'compaction-pending')

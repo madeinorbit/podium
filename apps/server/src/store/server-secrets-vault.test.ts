@@ -12,10 +12,9 @@ import { connectPgTest, testStoreEngine } from '../test-support/pg-test-database
 
 /** Obviously fake values. */
 const LINEAR = 'FAKE-lin_api_vault_canary_0001'
-const TELEGRAM = 'FAKE-123456:telegram-vault-canary-0002'
 const OLD_STAMP = '2026-01-02T03:04:05.000Z'
 
-describe('the Linear and Telegram secrets in the vault', () => {
+describe('the Linear secret in the vault', () => {
   const open: SessionStore[] = []
 
   afterEach(async () => {
@@ -83,21 +82,17 @@ describe('the Linear and Telegram secrets in the vault', () => {
       const { dbPath, keyPath } = place()
       await close(await openAt(dbPath, keyPath))
       plantPlain(dbPath, 'integrations.linearApiKey', LINEAR)
-      plantPlain(dbPath, 'notifications.telegramBotToken', TELEGRAM)
       plantPlain(dbPath, 'apiKeys.openai', 'FAKE-sk-plain-openai')
       // Canary: the search finds the planted values before the start that seals them.
       expect(JSON.stringify(await rawSecrets(dbPath))).toContain(LINEAR)
-      expect(JSON.stringify(await rawSecrets(dbPath))).toContain(TELEGRAM)
 
       const store = await openAt(dbPath, keyPath)
       expect(await store.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
-      expect(await store.secrets.getOrEmpty('notifications.telegramBotToken')).toBe(TELEGRAM)
       await close(store)
 
       const raw = await rawSecrets(dbPath)
       const text = JSON.stringify(raw)
       expect(text).not.toContain(LINEAR)
-      expect(text).not.toContain(TELEGRAM)
       expect(text).not.toContain(Buffer.from(LINEAR).toString('base64'))
       const byKey = new Map(raw.map((r) => [r.key, r]))
       expect(byKey.get('integrations.linearApiKey')?.value).toMatch(/^vault:v1:/)
@@ -127,17 +122,16 @@ describe('the Linear and Telegram secrets in the vault', () => {
   it('a sealed value reads as absent while the vault is locked, and a write is refused', async () => {
     const { dbPath, keyPath } = place()
     const first = await openAt(dbPath, keyPath)
-    await first.secrets.set('notifications.telegramBotToken', TELEGRAM, OLD_STAMP)
+    await first.secrets.set('integrations.linearApiKey', LINEAR, OLD_STAMP)
     await close(first)
     const before = await rawSecrets(dbPath)
     rmSync(keyPath)
 
     const store = await openAt(dbPath, keyPath)
     expect(store.vault.state()).toBe('locked')
-    expect(await store.secrets.get('notifications.telegramBotToken')).toBeUndefined()
+    expect(await store.secrets.get('integrations.linearApiKey')).toBeUndefined()
     expect(
-      (await store.secrets.presence()).find((p) => p.key === 'notifications.telegramBotToken')
-        ?.present,
+      (await store.secrets.presence()).find((p) => p.key === 'integrations.linearApiKey')?.present,
     ).toBe(true)
     const refusal = await store.secrets
       .set('integrations.linearApiKey', LINEAR, OLD_STAMP)
@@ -152,16 +146,15 @@ describe('the Linear and Telegram secrets in the vault', () => {
   it('a vault reset deletes the sealed server secrets', async () => {
     const { dbPath, keyPath } = place()
     const first = await openAt(dbPath, keyPath)
-    await first.secrets.set('notifications.telegramBotToken', TELEGRAM, OLD_STAMP)
+    await first.secrets.set('integrations.linearApiKey', LINEAR, OLD_STAMP)
     await close(first)
     rmSync(keyPath)
     const store = await openAt(dbPath, keyPath)
     await store.vault.reset()
     expect(
-      (await store.secrets.presence()).find((p) => p.key === 'notifications.telegramBotToken')
-        ?.present,
+      (await store.secrets.presence()).find((p) => p.key === 'integrations.linearApiKey')?.present,
     ).toBe(false)
-    await store.secrets.set('notifications.telegramBotToken', TELEGRAM, OLD_STAMP)
-    expect(await store.secrets.get('notifications.telegramBotToken')).toBe(TELEGRAM)
+    await store.secrets.set('integrations.linearApiKey', LINEAR, OLD_STAMP)
+    expect(await store.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
   })
 })

@@ -111,13 +111,7 @@ const Harness = observer(function Harness() {
             ) : scene === 'projects' ? (
               <WorkflowSection settings={settings} patch={patch} />
             ) : scene === 'notifications' ? (
-              <NotificationsSection
-                settings={settings}
-                patch={patch}
-                telegramSetup={{ status: 'idle' }}
-                onStartTelegramSetup={() => {}}
-                onResetTelegramSetup={() => {}}
-              />
+              <NotificationsSection settings={settings} patch={patch} />
             ) : scene === 'privacy' ? (
               <PrivacySection settings={settings} patch={patch} />
             ) : scene === 'labs' ? (

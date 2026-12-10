@@ -126,7 +126,7 @@ describe('the classification is TOTAL over the split shapes', () => {
     // Named members, not just a count: a walk that produced 39 wrong paths would
     // satisfy the cardinality pin perfectly.
     expect(classifySettingsPath('sidebar.repoSort')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('notifications.telegramChatId')?.tier).toBe('personal-preference')
+    expect(classifySettingsPath('notifications.ntfyTopic')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('roles.shipwright.accountId')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('gitWorkflow.defaultParentBranch')?.tier).toBe(
       'instance-preference',
@@ -136,7 +136,7 @@ describe('the classification is TOTAL over the split shapes', () => {
     expect(classifySettingsPath('integrations.linearApiKey')?.tier).toBe('server-secret')
     expect(classifySettingsPath('apiKeys.anthropic')).toBeUndefined()
     expect(classifySettingsPath('notifications.notices.mention')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('notifications.telegramBotToken')?.tier).toBe('server-secret')
+    expect(classifySettingsPath('integrations.linearApiKey')?.tier).toBe('server-secret')
   })
 
   it('derives the secret paths structurally AND matches the closed vocabulary', () => {

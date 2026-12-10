@@ -147,7 +147,6 @@
     "audit:browser-reach": "bun scripts/audit-browser-reach.ts --probe && bun scripts/audit-browser-reach.ts",
     "audit:harness-entries": "bun scripts/audit-harness-entries.ts --probe && bun scripts/audit-harness-entries.ts",
     "audit:client-secrets": "bun scripts/audit-client-secrets.ts --probe && bun scripts/audit-client-secrets.ts",
-    "audit:telegram-binding": "bun scripts/audit-telegram-binding.ts --probe && bun scripts/audit-telegram-binding.ts",
     "audit:daemon-db": "bun scripts/audit-daemon-db.ts --probe && bun scripts/audit-daemon-db.ts",
     "lint:architecture": "bun scripts/check-boundaries.ts --manifest-only",
     "lint:no-nul": "bun scripts/check-no-nul-bytes.ts",

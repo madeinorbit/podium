@@ -92,8 +92,6 @@ const TASK_OF_FILE: ReadonlyMap<string, string> = new Map([
   // Not in design section 5; an issue's artifact uploads go with the issue bindings.
   ['apps/server/src/store/artifact-uploads.ts', 'POD-6984'],
   ['apps/server/src/store/messages.ts', 'POD-6985'],
-  ['apps/server/src/store/messaging-', 'POD-6985'],
-  ['apps/server/src/store/telegram-bindings.ts', 'POD-6985'],
   ['apps/server/src/store/notification-facts.ts', 'POD-6985'],
   ['apps/server/src/store/shipping.ts', 'POD-6986'],
   ['apps/server/src/store/guarded-move.ts', 'POD-6986'],

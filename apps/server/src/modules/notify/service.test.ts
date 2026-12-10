@@ -1,8 +1,4 @@
-import {
-  type AgentRuntimeState,
-  asSessionId,
-  asUserId,
-} from '@podium/model'
+import { type AgentRuntimeState, asSessionId, asUserId } from '@podium/model'
 import { PodiumSettings } from '@podium/runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../bus'
@@ -31,7 +27,7 @@ const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
 function harness(input: { cwd?: string } = {}) {
   const web: Array<{ title?: string }> = []
   const settings = PodiumSettings.parse({
-    notifications: { web: true, ntfyTopic: '', },
+    notifications: { web: true, ntfyTopic: '' },
   })
   const deps: NotifyDeps = {
     getSettings: async () => settings,

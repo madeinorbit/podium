@@ -59,12 +59,6 @@ const typeOf = (name: string): string | undefined => procedures[name]?._def?.typ
  * the reason each is still hand-written. Named individually, because "the rest"
  * is how an unaccounted-for write hides.
  *
- *  - the two telegram procedures WERE here and are now CONTRACTED (POD-1080,
- *    ADR 3 Amendment 1 D22): the binding ceremony is an authentication surface,
- *    so they moved into `DERIVED` below under unchanged wire keys. They are the
- *    one kind of removal this guard is meant to admit — POD-420 deferred them to
- *    that issue by name — and the whole-map equality still fails if they vanish
- *    from the ROUTER, because `DERIVED` is read off the contract table.
  */
 const HAND_WRITTEN: Record<string, 'query' | 'mutation'> = {
   // POD-421. `viewer` answers WHICH SETTINGS COMMANDS THIS CALLER MAY ATTEMPT,
@@ -165,15 +159,11 @@ describe('this guard can say NO', () => {
   it('the contract table is NOT empty — the derived half has content', () => {
     // Without this, "every contract declaring trpc is served" passes perfectly
     // against a table naming nothing, which is the emptiness POD-732 named.
-    expect(SETTINGS_COMMAND_NAMES.length).toBe(7)
+    expect(SETTINGS_COMMAND_NAMES.length).toBe(3)
     expect(Object.keys(DERIVED).sort()).toEqual([
       'settings.clearSecret',
       'settings.secretPresence',
       'settings.setSecret',
-      'settings.telegramBotPresence',
-      'settings.telegramDisconnect',
-      'settings.telegramSetupPoll',
-      'settings.telegramSetupStart',
     ])
   })
 
@@ -204,10 +194,8 @@ describe('this guard can say NO', () => {
   })
 
   it('the equality check notices a REMOVED procedure — POD-386s mutant', () => {
-    // POD-386 mutation-verified its guard by deleting settings.telegramSetupStart.
-    // The converted form must survive the same mutant: removing any member of
-    // the expected map breaks the whole-map equality.
-    const { 'settings.telegramSetupStart': _gone, ...without } = EXPECTED_SURFACE
+    // Removing any procedure breaks the whole-map equality.
+    const { 'settings.secretPresence': _gone, ...without } = EXPECTED_SURFACE
     expect(without).not.toEqual(EXPECTED_SURFACE)
     const { 'settings.setSecret': _alsoGone, ...withoutContract } = EXPECTED_SURFACE
     expect(withoutContract).not.toEqual(EXPECTED_SURFACE)

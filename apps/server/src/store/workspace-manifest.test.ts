@@ -362,16 +362,16 @@ describe('workspace table manifest', () => {
     await raw.run(sql`INSERT INTO meta (key, value) VALUES ('model_catalog:planted', '{}')`)
     await raw.run(
       sql`INSERT INTO server_secrets (key, value, updated_at)
-          VALUES ('notifications.telegramBotToken', 'planted', ${'2026-07-01T00:00:00.000Z'})`,
+          VALUES ('integrations.linearApiKey', 'planted', ${'2026-07-01T00:00:00.000Z'})`,
     )
     try {
       expect(await strayKeys('meta', INSTALL_META_KEYS)).toEqual(['model_catalog:planted'])
       expect(await strayKeys('server_secrets', INSTALL_SECRET_KEYS)).toEqual([
-        'notifications.telegramBotToken',
+        'integrations.linearApiKey',
       ])
     } finally {
       await raw.run(sql`DELETE FROM meta WHERE key = 'model_catalog:planted'`)
-      await raw.run(sql`DELETE FROM server_secrets WHERE key = 'notifications.telegramBotToken'`)
+      await raw.run(sql`DELETE FROM server_secrets WHERE key = 'integrations.linearApiKey'`)
     }
   })
 

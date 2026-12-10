@@ -83,7 +83,6 @@ beforeEach(() => {
           },
         }),
       },
-      telegramBotPresence: { query: vi.fn().mockResolvedValue(true) },
       secretPresence: { query: vi.fn().mockRejectedValue(new Error('no surface')) },
       set: { mutate: vi.fn().mockResolvedValue({ settings, refusals: [] }) },
     },
@@ -131,7 +130,6 @@ afterEach(() => {
 })
 
 describe('Settings save on change', () => {
-
   it('keeps typing local, commits once on Enter, and restores only that leaf with Undo', async () => {
     storeState.settingsTab = 'machines'
     const pool = useWorklistPool()!

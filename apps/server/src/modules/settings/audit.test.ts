@@ -97,10 +97,10 @@ describe('the material never reaches the trail — and the removal is NAMED', ()
       command: 'settings.clearSecret',
       outcome: 'applied',
       principal: person,
-      input: { key: 'notifications.telegramBotToken' },
+      input: { key: 'integrations.linearApiKey' },
     })
     expect((p.rows[0]?.detail as { input: { key: string } }).input.key).toBe(
-      'notifications.telegramBotToken',
+      'integrations.linearApiKey',
     )
   })
 

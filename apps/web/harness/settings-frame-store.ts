@@ -113,7 +113,6 @@ const answers: Record<string, unknown> = {
     },
   },
   'settings.secretPresence.query': [],
-  'settings.telegramBotPresence.query': false,
   'credentials.list.query': [],
   'credentials.serverAiStatus.query': undefined,
   'auth.profile.query': { email: member ? 'member@example.com' : 'admin@example.com' },

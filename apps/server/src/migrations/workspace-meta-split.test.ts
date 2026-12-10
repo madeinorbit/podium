@@ -121,7 +121,7 @@ describe('meta and secrets split', () => {
     expect(applied).toEqual([DRIZZLE_MIGRATIONS[SPLIT]?.name])
     // Non-vacuous: the lists are the design's, not empty.
     expect(keysOf(WORKSPACE_META_KEYS)).toContain('settings')
-    expect(keysOf(WORKSPACE_SECRET_KEYS)).toContain('notifications.telegramBotToken')
+    expect(keysOf(WORKSPACE_SECRET_KEYS)).toContain('integrations.linearApiKey')
     expect(keysOf(WORKSPACE_SECRET_KEYS)).toContain('settings.fingerprintKey')
   })
 

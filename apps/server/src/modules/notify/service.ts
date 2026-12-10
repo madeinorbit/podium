@@ -2,11 +2,7 @@ import type { AgentRuntimeState, SessionId, SessionMeta, UserId } from '@podium/
 import { machinePathBasename } from '@podium/model'
 import type { AgentObservation, LiveServerMessage, ServerMessage } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
-import {
-  type AttentionNotice,
-  attentionNotice,
-  pushNtfy,
-} from '../../notify'
+import { type AttentionNotice, attentionNotice, pushNtfy } from '../../notify'
 import type { EventBus } from '../bus'
 import { NotificationDelivery, type NotificationPushers } from './delivery'
 

@@ -40,7 +40,7 @@ describe('all-provider owner-scoped needs-attention', () => {
         sessionStates: () => [],
         notificationsEnabled: () => true,
       },
-      { ntfy: vi.fn(), },
+      { ntfy: vi.fn() },
       bus,
     )
 

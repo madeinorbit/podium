@@ -142,7 +142,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     {
       sites: 2,
       disposition:
-        'Preference patch and Telegram route writes return stored settings. emitSettingsChanged defers network/session reactions through afterCommit whenever a span remains open.',
+        'Preference patch writes return stored settings. emitSettingsChanged defers network/session reactions through afterCommit whenever a span remains open.',
     },
   ],
   [

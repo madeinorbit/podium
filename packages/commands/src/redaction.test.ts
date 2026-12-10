@@ -38,18 +38,18 @@ describe('applyRedaction — the removal half', () => {
 
   it('replaces a declared NESTED path and leaves its siblings alone', () => {
     const out = applyRedaction(
-      policy({ outputPaths: ['settings.notifications.telegramBotToken'] }),
+      policy({ outputPaths: ['settings.integrations.linearApiKey'] }),
       'output',
       {
         settings: {
-          notifications: { telegramBotToken: 'bot:123', telegramChatId: '42' },
+          integrations: { linearApiKey: 'bot:123', displayLabel: '42' },
           other: 'kept',
         },
       },
     )
     expect(out).toEqual({
       settings: {
-        notifications: { telegramBotToken: REDACTED, telegramChatId: '42' },
+        integrations: { linearApiKey: REDACTED, displayLabel: '42' },
         other: 'kept',
       },
     })
@@ -226,12 +226,15 @@ describe('the report — the redactor must NAME what it removed', () => {
   })
 
   it('reports both paths when both resolve', () => {
-    const contract = SETTINGS_CONTRACTS['settings.telegramSetupStart'] as AnyCommandContract
+    const contract = {
+      ...SETTINGS_CONTRACTS['settings.setSecret'],
+      redaction: policy({ outputPaths: ['first', 'nested.second'] }),
+    } as AnyCommandContract
     const report = redactReport(contract, 'output', {
-      code: 'PODIUMABCD1234',
-      telegramUrl: 'https://t.me/bot?start=PODIUMABCD1234',
+      first: 'private value',
+      nested: { second: 'another private value' },
     })
-    expect([...report.redactedPaths].sort()).toEqual(['code', 'telegramUrl'])
+    expect([...report.redactedPaths].sort()).toEqual(['first', 'nested.second'])
   })
 
   it('reports a path whose value is undefined but PRESENT, which value-equality would miss', () => {

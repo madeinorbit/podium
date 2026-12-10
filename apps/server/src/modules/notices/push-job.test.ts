@@ -354,7 +354,7 @@ describe('durable inbox notice pushes', () => {
     }
     await runNoticePush(
       { store, attempt: 3, recordId: row!.key, signal: new AbortController().signal },
-      { ntfy, },
+      { ntfy },
     )
     expect(ntfy).toHaveBeenCalledTimes(2)
   })

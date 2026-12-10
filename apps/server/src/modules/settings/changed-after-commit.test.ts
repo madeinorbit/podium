@@ -2,7 +2,7 @@
  * `settings.changed` FIRES AFTER THE COMMIT, NEVER INSIDE IT (POD-6349).
  *
  * `settings.updatePersonal` writes the preference row and then tells its
- * subscribers: the Telegram adapter reconfigures (network), notify replays to
+ * subscribers: notify replays to
  * its targets (network) and auto-continue re-arms sessions. Once the command
  * runs inside one unit of work (POD-6241 Task 10), those reactions must wait for
  * the commit, or they act on a change that can still roll back.

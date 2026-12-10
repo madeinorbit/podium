@@ -200,15 +200,12 @@ describe('online, the commands are issued — one per tier, one per secret', () 
     const next = {
       ...base,
       sidebar: { ...base.sidebar, repoSort: 'alphabetical' as const },
-      notifications: { ...base.notifications, telegramBotToken: 'sk-live-new' },
       integrations: { ...base.integrations, linearApiKey: 'lin_api_x' },
     }
     await save(trpc, base, next, { online: true })
     for (const spy of [updatePersonal, updateInstance]) {
       for (const call of spy.mock.calls) {
-        expect(JSON.stringify(call)).not.toContain('sk-live-new')
         expect(JSON.stringify(call)).not.toContain('lin_api_x')
-        expect(JSON.stringify(call)).not.toContain('telegramBotToken')
       }
     }
     // …and the spies were actually called, so the loop above is not empty.

@@ -58,12 +58,9 @@ beforeEach(async () => {
   ntfy.mockClear()
   kinds = createJobKinds()
   // A short hold makes the real database-clock crash test quick.
-  const production = defineAttentionPushJob(
-    createJobKinds(),
-    {
-      ntfy,
-    },
-  )
+  const production = defineAttentionPushJob(createJobKinds(), {
+    ntfy,
+  })
   kinds.define({ ...production, holdMs: 300 })
 })
 afterEach(async () => {

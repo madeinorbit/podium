@@ -617,14 +617,6 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     argument:
       'HTTP server startup: bind-host resolution, port-in-use classification, route registration and the returned handle. A handful of short helpers plus one `startServer` that wires every surface the process exposes, no owned state. Its length comes from the number of routes the server registers (auth, setup, files, artifacts, MCP, tRPC, maintenance, version, mobile/web static, the local-daemon link), and each registration is independently readable. Splitting route registration from lifecycle would separate `startServer` from the routes whose failures it must classify and report through `PortInUseError`.',
   },
-  {
-    file: 'apps/server/src/modules/settings/service.ts',
-    kind: 'operation-surface',
-    budget: 850,
-    review: 'POD-1385',
-    argument:
-      'The settings surface: 32 short accessors and mutators over the settings store, plus the Telegram setup handshake and its one in-flight map. Half of the file — 354 of its 713 physical lines — is the written record of why the handshake polls the way it does and which principal each setting resolves for; the code itself is 359 lines, comfortably under the threshold. Removing that record to make a number smaller would delete the only explanation of a protocol nobody else in the tree implements.',
-  },
 
   {
     file: 'apps/server/src/modules/sessions/command-plane.ts',

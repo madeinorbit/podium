@@ -86,7 +86,7 @@ const ALL_SECRETS = Object.values(SECRET)
  * bit — IndexedDB stores it through structured clone, and `{...date}` is `{}`.
  */
 const SURVIVORS = {
-  telegramChatId: '-1001234567890',
+  ntfyTopic: '-1001234567890',
   experimental: { 'feature.flag': true },
   nested: [1, [2, [3]], { deep: 'value' }],
   unicode: 'héllo — ünicode ✓',
@@ -101,8 +101,7 @@ const payloadWith = (secret: string): Record<string, unknown> => ({
   },
   integrations: { linearApiKey: `${secret}-linear` },
   notifications: {
-    telegramChatId: SURVIVORS.telegramChatId,
-    telegramBotToken: `${secret}-telegram`,
+    ntfyTopic: SURVIVORS.ntfyTopic,
   },
   experimental: SURVIVORS.experimental,
   nested: SURVIVORS.nested,
@@ -131,7 +130,7 @@ function expectScrubbedButIntact(serialized: string, payload: Record<string, unk
   for (const secret of ALL_SECRETS) expect(serialized).not.toContain(secret)
   expect(payload.apiKeys).toEqual({})
   expect(payload.integrations).toEqual({})
-  expect(payload.notifications).toEqual({ telegramChatId: SURVIVORS.telegramChatId })
+  expect(payload.notifications).toEqual({ ntfyTopic: SURVIVORS.ntfyTopic })
   expect(payload.experimental).toEqual(SURVIVORS.experimental)
   expect(payload.nested).toEqual(SURVIVORS.nested)
   expect(payload.unicode).toBe(SURVIVORS.unicode)
@@ -254,7 +253,6 @@ describe('IndexedDB: a replica written by an earlier build is scrubbed at open',
           `${region}.apiKeys.openai`,
           `${region}.apiKeys.openrouter`,
           `${region}.integrations.linearApiKey`,
-          `${region}.notifications.telegramBotToken`,
         ])
         .sort(),
     )
@@ -414,7 +412,6 @@ describe('mobile SQLite: a replica written by an earlier build is scrubbed at op
           `${region}.apiKeys.openai`,
           `${region}.apiKeys.openrouter`,
           `${region}.integrations.linearApiKey`,
-          `${region}.notifications.telegramBotToken`,
         ])
         .sort(),
     )

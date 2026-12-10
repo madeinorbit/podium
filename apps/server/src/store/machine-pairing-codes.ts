@@ -109,7 +109,7 @@ const expiredKeys = prepared((db, t) =>
 )
 
 // Select bounded keys, then delete those exact keys under the same workspace write lock
-// (`store/telegram-poll.ts`): a padded point-key list has a known, small cardinality.
+// using a padded point-key list with a known, small cardinality.
 const deleteKeys = preparedFamily((db, t, size: number) =>
   db
     .delete(t.machinePairingCodes)

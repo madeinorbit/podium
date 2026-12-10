@@ -52,11 +52,7 @@ afterEach(async () => {
 async function harness() {
   const store: SessionStore = await openTestStore(':memory:')
   const ntfy = vi.fn()
-  const reg = await SessionRegistry.create(
-    store,
-    { ntfy, },
-    { instanceId: 'default' },
-  )
+  const reg = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
   registries.push(reg)
   const sent: ControlMessage[] = []
   await attachHostDaemon(reg, (msg) => sent.push(msg))

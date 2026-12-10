@@ -40,10 +40,6 @@ const PLAIN_COMMANDS = [
   'settings.clearSecret',
   'settings.secretPresence',
   'settings.setSecret',
-  'settings.telegramBotPresence',
-  'settings.telegramDisconnect',
-  'settings.telegramSetupPoll',
-  'settings.telegramSetupStart',
   'setup.activate',
   'setup.complete',
   'setup.connect',
@@ -158,9 +154,7 @@ describe('every non-sync command goes through the front door', () => {
     const expected = Object.fromEntries(
       PLAIN_COMMANDS.map((name) => [
         name,
-        name === 'settings.secretPresence' || name === 'settings.telegramBotPresence'
-          ? 'NOT_FOUND'
-          : 'FORBIDDEN',
+        name === 'settings.secretPresence' ? 'NOT_FOUND' : 'FORBIDDEN',
       ]),
     )
     expect(codes).toEqual(expected)

@@ -39,7 +39,6 @@ const API_KEYS = {
   'apiKeys.openrouter': 'FAKE-sk-or-destroy-workspace-0005',
 } as const
 const LINEAR = 'FAKE-lin_api_destroy_0006'
-const TELEGRAM = 'FAKE-123456:telegram-destroy-0007'
 /** A login file as an old propagation parked it (`PortableCredentialBundle`). */
 const LOGIN_FILE_BASE64 = Buffer.from(
   JSON.stringify({ tokens: { refresh_token: 'FAKE-refresh-destroy-login-file-0008' } }),
@@ -57,7 +56,6 @@ const PLANTED = [
   CLAUDE_TOKEN,
   ...Object.values(API_KEYS),
   LINEAR,
-  TELEGRAM,
   LOGIN_FILE_BASE64,
   FREED,
 ]
@@ -152,7 +150,7 @@ describe('the old plaintext keys after the move into the vault', () => {
   /**
    * A database as a version before the vault left it: an API-key row and a
    * Claude-token row of the first admin, a member's key, the three `apiKeys.*`
-   * secrets, the Linear key and Telegram token in plain text, and a native
+   * secrets, the Linear key in plain text, and a native
    * login transfer row. The schema is made by a first start; the rows are
    * written raw, and the step's state row is removed, as before this release.
    */
@@ -216,7 +214,6 @@ describe('the old plaintext keys after the move into the vault', () => {
       for (const [key, value] of Object.entries(API_KEYS))
         secret.run(key, value, '2026-01-01T00:00:00.000Z')
       secret.run('integrations.linearApiKey', LINEAR, '2026-01-01T00:00:00.000Z')
-      secret.run('notifications.telegramBotToken', TELEGRAM, '2026-01-01T00:00:00.000Z')
       db.exec('PRAGMA secure_delete = OFF')
       secret.run(
         'native-login-transfer:freed',
@@ -419,7 +416,6 @@ describe('the old plaintext keys after the move into the vault', () => {
       [ACCOUNT_KEY, CLAUDE_TOKEN, MEMBER_KEY, ...Object.values(API_KEYS)].sort(),
     )
     expect(await store.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
-    expect(await store.secrets.get('notifications.telegramBotToken')).toBe(TELEGRAM)
   })
 
   it('destroys an old value only after its credential opens to the same value', async () => {

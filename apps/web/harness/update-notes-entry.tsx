@@ -24,7 +24,6 @@ const NOTES = `**One flight deck for the whole mission, a calmer chat, and a ser
 - **Attachments that stay.** Files and images you attach are stored on the server and saved with the task. They work with every agent and survive a reload.
 - **A calmer workspace.** The sidebar lists only your tasks, grouped by repository, on web and phone. Markdown opens in a full-height reading view with an outline and reading progress.
 - **Repositories.** Settings → Projects lists each repository once, by one name. You can set the branch that new tasks start from and land on. A landed task shows as landed.
-- **Telegram.** Attach a Telegram chat to one of your sessions with \`/attach\`, and talk to that session from your phone. \`/detach\` disconnects the session.
 - **First Flights.** New users get short tips the first time something appears: the first prompt, the first offer, the first artifact and the first proposal.
 - **Less memory, faster start.** The server no longer keeps a copy of all your data in memory. In our benchmark of a large workspace it used about 330 MB instead of about 1.2 GB, memory stopped growing with the data, and it started 8–52% faster.
 - **More reliable updates.** Large update downloads no longer fail when a machine pauses, and no update step can wait forever.

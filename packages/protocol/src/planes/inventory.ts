@@ -133,9 +133,7 @@ export const NON_WS_SURFACE_INVENTORY = [
  *, with NO tRPC on the external edge, and the in-process
  * `EventBus` is not a wire plane at all — features translate bus → plane sends.
  */
-export const OUTSIDE_THE_PLANES = [
-  'In-process EventBus (apps/server/src/modules/bus.ts)',
-] as const
+export const OUTSIDE_THE_PLANES = ['In-process EventBus (apps/server/src/modules/bus.ts)'] as const
 
 /** Every post-auth WS table, keyed by the union it is total over. */
 export const POST_AUTH_PLANE_CLASS_TABLES = {

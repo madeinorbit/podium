@@ -8,7 +8,7 @@ import { familyState } from '../derived-family'
 
 /**
  * THE DERIVED SETTINGS SURFACE (POD-420) — `settings.setSecret`,
- * `settings.clearSecret`, the presence read and the Telegram ceremony, produced
+ * `settings.clearSecret`, the presence read, produced
  * from the joined table in `registry.ts` rather than written out in `router.ts`.
  * (The preference tiers are synced records written by generic edits: POD-6673,
  * POD-6677.)
@@ -23,9 +23,6 @@ import { familyState } from '../derived-family'
  *    dialog and the engine still call it, and now refusing a secret change
  *    (`SettingsService.assertNoSecretChange`). Retiring it belongs with the
  *    client scrub that stops the blob carrying secrets at all.
- *  - `telegramSetupStart` / `telegramSetupPoll` — a stateful pairing ceremony
- *    over a third-party API, not a settings write with a payload. Named in the
- *    contract table's own note, so the exception is visible rather than assumed.
  *
  * ---------------------------------------------------------------------------
  * MEMBERSHIP IS READ OFF THE TABLE, IN BOTH DIRECTIONS
@@ -145,7 +142,7 @@ async function runSettingsCommand(
 
 /**
  * THE PLAIN SETTINGS COMMANDS (ADR 12 D8, POD-6360): the secret pair, the presence
- * read and the Telegram ceremony. Their data is not synced, so they take the plain
+ * read. Their data is not synced, so they take the plain
  * path: the shared front door (coarse check, then parse), then the family's gate,
  * handler and trail inside the plain scope.
  *

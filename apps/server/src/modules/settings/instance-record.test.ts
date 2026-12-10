@@ -140,14 +140,14 @@ describe('records.instancePreferences', () => {
     expect(replay.outcome === 'applied' && replay.replayed).toBe(true)
     expect(await trailOf(o)).toHaveLength(1)
 
-    for (const path of ['apiKeys.openai', 'notifications.telegramBotToken', 'sidebar.repoSort']) {
+    for (const path of ['apiKeys.openai', 'integrations.linearApiKey', 'sidebar.repoSort']) {
       const reply = await submit(
         o,
         envelope('records.instancePreferences.edit', { id: ID, patch: { [path]: SECRET } }, path),
       )
       expect(refusalOf(reply)?.kind, path).toBe('invalid')
     }
-    expect(await o.store.secrets.getOrEmpty('notifications.telegramBotToken')).toBe('')
+    expect(await o.store.secrets.getOrEmpty('integrations.linearApiKey')).toBe('')
   })
 
   it('only an admin writes it: a member and a disabled admin are refused, and the refusal is trailed', async () => {

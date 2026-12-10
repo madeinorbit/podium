@@ -35,7 +35,7 @@ const base = {
   gitWorkflow: { defaultParentBranch: '' },
   experimental: { someFlag: true },
   integrations: { linearApiKey: 'linear-old' },
-  notifications: { telegramChatId: '', telegramBotToken: '' },
+  notifications: {},
 }
 
 const edit = (patch: Record<string, unknown>): Record<string, unknown> => ({ ...base, ...patch })
@@ -358,10 +358,6 @@ describe('the online-only set is derived and non-empty', () => {
       'settings.clearSecret',
       'settings.secretPresence',
       'settings.setSecret',
-      'settings.telegramBotPresence',
-      'settings.telegramDisconnect',
-      'settings.telegramSetupPoll',
-      'settings.telegramSetupStart',
     ])
   })
 

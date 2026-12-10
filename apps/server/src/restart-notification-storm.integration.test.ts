@@ -128,25 +128,16 @@ describe('isolated restart notification-storm acceptance', () => {
       roots.push(root)
       const dbPath = join(root, 'state', 'podium.db')
       const ntfy = vi.fn()
-      const telegram = vi.fn()
-      const telegramRequest = vi.fn()
       const web: ServerMessage[] = []
       // A server restart reopens the same owned host machine; reminting here
       // would model a replacement machine and invalidate every durable binding.
       const hostMachineId = asMachineId(randomUUID())
       let store = await openTestStore(dbPath, hostMachineId)
-      let registry = await SessionRegistry.create(
-        store,
-        { ntfy, telegram },
-        { instanceId: 'default' },
-      )
-      registry.bus.on('notification.telegramRequested', telegramRequest)
+      let registry = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       // External attention pushes run as a background job in the worker, not in the serving
       // process (b12a031f1a): a state write schedules one per session and the worker sends it.
       const kinds = createJobKinds()
-      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
-        telegramRequest(request)
-      })
+      const pushJob = defineAttentionPushJob(kinds, { ntfy })
       /** The worker's turn: run the session's push job if a state write scheduled one. */
       const runScheduledPushes = async (): Promise<void> => {
         for (const sessionId of [parentId, childId]) {
@@ -205,21 +196,6 @@ describe('isolated restart notification-storm acceptance', () => {
           autoContinue: { enabled: true, promptDismissed: true },
         }),
       )
-      // The bot token is a server-owned secret and the blob write refuses one
-      // (POD-420): configuring it is `setSecret`'s job, which is the only path
-      // authorized to write credential material.
-      await registry.modules.settings.setSecret('notifications.telegramBotToken', 'fixture-token')
-      // Outbound routing is usable only after the same owner's chat has passed
-      // the binding ceremony; a preference string alone is intentionally inert.
-      await store.telegramBindings.upsert({
-        chatId: 'fixture-chat',
-        userId: firstAdminMemberId(),
-        boundAt: at(0),
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
       attachTestClient(registry.clientGateway, (message) => web.push(message))
       const parentId = `parent-${provider}`
       const childId = asSessionId(`child-${provider}`)
@@ -337,12 +313,7 @@ describe('isolated restart notification-storm acceptance', () => {
           await registry.dispose()
           await store.close()
           store = await openTestStore(dbPath, hostMachineId)
-          registry = await SessionRegistry.create(
-            store,
-            { ntfy, telegram },
-            { instanceId: 'default' },
-          )
-          registry.bus.on('notification.telegramRequested', telegramRequest)
+          registry = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
           attachTestClient(registry.clientGateway, (message) => web.push(message))
           await attach()
         }
@@ -421,8 +392,6 @@ describe('isolated restart notification-storm acceptance', () => {
       ).toBe(originalRecency)
       expect(await store.sync.listQueuedMessages(childId)).toEqual([])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy)
-      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram)
-      expect(telegram).not.toHaveBeenCalled()
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         baseline.attention,
       )
@@ -479,15 +448,6 @@ describe('isolated restart notification-storm acceptance', () => {
         'errored',
       ])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy + 1)
-      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram + 1)
-      expect(telegramRequest).toHaveBeenCalledWith({
-        ownerUserId: firstAdminMemberId(),
-        sessionId: childId,
-        text: expect.any(String),
-      })
-      // Owner-routed requests are consumed by MessagingService at the server
-      // composition root; the legacy ambient pusher must remain unused.
-      expect(telegram).not.toHaveBeenCalled()
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         baseline.attention + 1,
       )
@@ -521,7 +481,6 @@ describe('isolated restart notification-storm acceptance', () => {
       await registry.runStewardTick()
       await runScheduledPushes()
       expect(ntfy).toHaveBeenCalledTimes(effectsBeforeFinalRestart.ntfy)
-      expect(telegram).toHaveBeenCalledTimes(effectsBeforeFinalRestart.telegram)
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
         effectsBeforeFinalRestart.web,
       )

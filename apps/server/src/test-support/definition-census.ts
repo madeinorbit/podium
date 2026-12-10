@@ -148,11 +148,6 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/checkouts.ts:checkoutsOfMachines', SIZES],
   // The counters of this process's connected machines (POD-7688).
   ['apps/server/src/store/machine-nudges.ts:ofMachines', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:insertInbound', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:insertReplies', SIZES],
-  ['apps/server/src/store/telegram-poll.ts:deleteReplies', [1, 2, 4, 8, 16, 32, 64, 128]],
-  ['apps/server/src/store/telegram-poll.ts:deleteInbox', [1, 2, 4, 8, 16, 32, 64, 128]],
-  ['apps/server/src/store/telegram-poll.ts:deleteSetups', [1, 2, 4, 8, 16, 32, 64, 128]],
   ['apps/server/src/store/machine-pairing-codes.ts:deleteKeys', [1, 2, 4, 8, 16, 32, 64, 128]],
   ['apps/server/src/store/chatgpt-sign-in-attempts.ts:deleteKeys', [1, 2, 4, 8, 16, 32, 64, 128]],
 

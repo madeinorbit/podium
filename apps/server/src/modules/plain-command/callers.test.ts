@@ -249,30 +249,6 @@ const CALLERS: readonly {
     caller: 'Settings → AI accounts → API keys',
     expect: 'floor',
   },
-  {
-    command: 'settings.telegramBotPresence',
-    who: 'member',
-    caller: 'Settings → Notifications',
-    expect: 'ok',
-  },
-  {
-    command: 'settings.telegramDisconnect',
-    who: 'member',
-    caller: 'Settings → Notifications',
-    expect: 'ok',
-  },
-  {
-    command: 'settings.telegramSetupStart',
-    who: 'member',
-    caller: 'Settings → Notifications',
-    expect: 'ok',
-  },
-  {
-    command: 'settings.telegramSetupPoll',
-    who: 'member',
-    caller: 'Settings → Notifications',
-    expect: 'ok',
-  },
   // ---- first-run setup ----
   ...[
     'setup.complete',

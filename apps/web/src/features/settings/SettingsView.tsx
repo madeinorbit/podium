@@ -136,10 +136,7 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
   ),
   notifications: (ctx) => (
     <SettingsPageSection id="notifications">
-      <NotificationsSection
-        settings={ctx.settings}
-        patch={ctx.patch}
-      />
+      <NotificationsSection settings={ctx.settings} patch={ctx.patch} />
     </SettingsPageSection>
   ),
   account: ({ trpc, openNetworkSettings }) => (
@@ -426,63 +423,63 @@ const SettingsViewBody = observer(function SettingsViewBody({
   }
 
   return (
-      <SettingsFrame
-        page={tab}
-        selectedPage={settingsTab !== null}
-        onPageChange={setSettingsTab}
-        onClose={onClose}
-        viewer={adminViewer}
-        controls={settings ? { settings, permitted, feedback } : undefined}
-      >
-        {awaitingAdmin ? (
-          <p role="status" className="settings-prose text-muted-foreground">
-            {adminViewer.status === 'loading'
-              ? 'Checking administrator access…'
-              : 'Administrator access is unavailable.'}
-          </p>
-        ) : settings ? (
-          // The tab body is a whole surface, and a lazy section that
-          // cannot be fetched leaves it blank — which is what the
-          // operator is staring at during a handover (POD-2762). It says
-          // so, and only when it is true.
-          <Suspense fallback={<WaitingForServer className="flex min-h-24" />}>
-            {tab === 'projects' && permitted['records.instancePreferences.edit'] !== true && (
-              <p className="settings-prose mb-4">
-                Only admins can change these. You can see what is set.
-              </p>
-            )}
-            {SECTION_VIEWS[tab]({
-              settings,
-              patch,
-              trpc,
-              openNetworkSettings: () => setSettingsTab('access'),
-              secrets,
-              canManageSecrets: permitted['settings.setSecret'] === true,
-              secretBusy,
-              secretError,
-              setSecret: (key, value) =>
-                writeSecret(() => trpc.settings.setSecret.mutate({ key, value })),
-              clearSecret: (key) => writeSecret(() => trpc.settings.clearSecret.mutate({ key })),
-            })}
-          </Suspense>
-        ) : (
-          // The skeleton is the row grammar at rest: same 14px padding,
-          // same control column, so nothing shifts when the blob lands.
-          <div className="animate-pulse" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div
-                key={i}
-                className="flex items-center justify-between gap-9 border-hairline-soft/50 border-b py-4 last:border-b-0"
-              >
-                <div className="min-w-0 space-y-2">
-                  <div className="h-3.5 w-40 rounded bg-chip" />
-                  {i % 2 === 0 && <div className="h-2.5 w-64 max-w-full rounded bg-chip/60" />}
-                </div>
-                <div className="h-8 w-[var(--settings-control-w)] flex-none rounded-md bg-chip/80" />
+    <SettingsFrame
+      page={tab}
+      selectedPage={settingsTab !== null}
+      onPageChange={setSettingsTab}
+      onClose={onClose}
+      viewer={adminViewer}
+      controls={settings ? { settings, permitted, feedback } : undefined}
+    >
+      {awaitingAdmin ? (
+        <p role="status" className="settings-prose text-muted-foreground">
+          {adminViewer.status === 'loading'
+            ? 'Checking administrator access…'
+            : 'Administrator access is unavailable.'}
+        </p>
+      ) : settings ? (
+        // The tab body is a whole surface, and a lazy section that
+        // cannot be fetched leaves it blank — which is what the
+        // operator is staring at during a handover (POD-2762). It says
+        // so, and only when it is true.
+        <Suspense fallback={<WaitingForServer className="flex min-h-24" />}>
+          {tab === 'projects' && permitted['records.instancePreferences.edit'] !== true && (
+            <p className="settings-prose mb-4">
+              Only admins can change these. You can see what is set.
+            </p>
+          )}
+          {SECTION_VIEWS[tab]({
+            settings,
+            patch,
+            trpc,
+            openNetworkSettings: () => setSettingsTab('access'),
+            secrets,
+            canManageSecrets: permitted['settings.setSecret'] === true,
+            secretBusy,
+            secretError,
+            setSecret: (key, value) =>
+              writeSecret(() => trpc.settings.setSecret.mutate({ key, value })),
+            clearSecret: (key) => writeSecret(() => trpc.settings.clearSecret.mutate({ key })),
+          })}
+        </Suspense>
+      ) : (
+        // The skeleton is the row grammar at rest: same 14px padding,
+        // same control column, so nothing shifts when the blob lands.
+        <div className="animate-pulse" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="flex items-center justify-between gap-9 border-hairline-soft/50 border-b py-4 last:border-b-0"
+            >
+              <div className="min-w-0 space-y-2">
+                <div className="h-3.5 w-40 rounded bg-chip" />
+                {i % 2 === 0 && <div className="h-2.5 w-64 max-w-full rounded bg-chip/60" />}
               </div>
-            ))}
-          </div>
-        )}
-      </SettingsFrame>
+              <div className="h-8 w-[var(--settings-control-w)] flex-none rounded-md bg-chip/80" />
+            </div>
+          ))}
+        </div>
+      )}
+    </SettingsFrame>
   )
 })

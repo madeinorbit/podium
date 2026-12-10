@@ -59,7 +59,6 @@ const LIFTED_KEYS = [
   'apiKeys.anthropic',
   'apiKeys.openai',
   'integrations.linearApiKey',
-  'notifications.telegramBotToken',
 ] as const
 
 /** DISTINCT per key, and recognisable in a failure message: a swapped pair is
@@ -69,7 +68,6 @@ const SEEDED: Readonly<Record<(typeof LIFTED_KEYS)[number], string>> = {
   'apiKeys.anthropic': 'sk-ant-DISTINCT-anthropic',
   'apiKeys.openai': 'sk-DISTINCT-openai',
   'integrations.linearApiKey': 'lin_api_DISTINCT-linear',
-  'notifications.telegramBotToken': '1234:DISTINCT-telegram',
 }
 
 /** Preferences from all three of the blob's other homes, seeded beside the
@@ -79,7 +77,7 @@ const PREFERENCES = {
   sidebar: { repoSort: 'name', groupByRepo: true },
   hibernation: { memoryPct: 73 },
   experimental: { 'feature.someFlag': true },
-  notifications: { telegramChatId: '99887766', web: true },
+  notifications: { ntfyTopic: 'keep-topic', web: true },
   integrations: { linearWorkspace: 'acme' },
 }
 
@@ -96,7 +94,7 @@ const cutIndex = () => {
  *
  * These cases used to apply the WHOLE manifest, which made them a function of
  * whatever landed afterwards — and POD-1213 landed afterwards: it moves the
- * personal preference leaves (`sidebar`, `notifications.telegramChatId`, …) out
+ * personal preference leaves (`sidebar`, `notifications.ntfyTopic`, …) out
  * of the blob into `user_preferences`, so the "every preference is untouched"
  * assertions below would fail for a reason that has nothing to do with the
  * secret lift they are about.
@@ -253,9 +251,7 @@ describe('the CLEAR happens, and takes exactly the secrets', () => {
     // POD-352's drift refresh: `experimental` is intentionally-replicated
     // preference data and must not be caught by the scrub.
     expect(blob.experimental).toEqual(PREFERENCES.experimental)
-    // The two nested groups the secrets were REMOVED FROM keep their preference
-    // members: `telegramChatId` is per-user routing that sat in the same object
-    // as the bot token, and losing it would silently unroute every notification.
+    // Nested notification routing and integration preferences survive the scrub.
     expect(blob.notifications).toEqual(PREFERENCES.notifications)
     expect(blob.integrations).toEqual(PREFERENCES.integrations)
   })
@@ -308,7 +304,7 @@ describe('the repository reads what the migration wrote', () => {
     const db = preMigrationDb({
       ...PREFERENCES,
       integrations: { linearApiKey: SEEDED['integrations.linearApiKey'] },
-      notifications: { ...PREFERENCES.notifications, telegramBotToken: '' },
+      notifications: PREFERENCES.notifications,
     })
     runDrizzleMigrations(db, throughThisMigration())
     const secrets = repositoryAfterSplit(db)
@@ -316,8 +312,6 @@ describe('the repository reads what the migration wrote', () => {
     // The POSITIVE control beside the negative: a repository that returned
     // `undefined` for everything would satisfy the absence assertion alone.
     expect(await secrets.get('integrations.linearApiKey')).toBe(SEEDED['integrations.linearApiKey'])
-    expect(await secrets.get('notifications.telegramBotToken')).toBeUndefined()
-    expect(await secrets.getOrEmpty('notifications.telegramBotToken')).toBe('')
   })
 
   it('reports presence for every key in the vocabulary, values for none', async () => {
@@ -337,20 +331,20 @@ describe('the repository reads what the migration wrote', () => {
     const db = preMigrationDb()
     runDrizzleMigrations(db, throughThisMigration())
     const secrets = repositoryAfterSplit(db)
-    const present = async (key: 'integrations.linearApiKey' | 'notifications.telegramBotToken') =>
+    const present = async (key: 'integrations.linearApiKey') =>
       (await secrets.presence()).find((p) => p.key === key)?.present
 
     // The positive control first: both rows are there, so the absences below
     // are not those of a store that never held anything.
     expect(await present('integrations.linearApiKey')).toBe(true)
-    expect(await present('notifications.telegramBotToken')).toBe(true)
 
     await secrets.clear('integrations.linearApiKey')
     expect(await secrets.get('integrations.linearApiKey')).toBeUndefined()
     expect(await present('integrations.linearApiKey')).toBe(false)
 
     // A blank must not leave a row that reads as configured.
-    await secrets.set('notifications.telegramBotToken', '', '2026-07-31T00:00:00.000Z')
-    expect(await present('notifications.telegramBotToken')).toBe(false)
+    await secrets.set('integrations.linearApiKey', 'replacement', '2026-07-31T00:00:00.000Z')
+    await secrets.set('integrations.linearApiKey', '', '2026-07-31T00:00:00.000Z')
+    expect(await present('integrations.linearApiKey')).toBe(false)
   })
 })

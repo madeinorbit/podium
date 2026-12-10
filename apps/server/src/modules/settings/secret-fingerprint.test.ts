@@ -81,7 +81,7 @@ describe('the fingerprint is a truncated KEYED mac', () => {
   })
 
   it('REFUSES empty material — an absent secret has no fingerprint', () => {
-    expect(() => secretFingerprint('notifications.telegramBotToken', '', SERVER_KEY)).toThrow(
+    expect(() => secretFingerprint('integrations.linearApiKey', '', SERVER_KEY)).toThrow(
       /no fingerprint/,
     )
   })
@@ -90,21 +90,21 @@ describe('the fingerprint is a truncated KEYED mac', () => {
 describe('the presence projection carries presence, a mac and a time — and no material', () => {
   it('a configured secret is present with a fingerprint', () => {
     const wire = secretPresence(
-      'notifications.telegramBotToken',
+      'integrations.linearApiKey',
       MATERIAL,
       SERVER_KEY,
       '2026-07-30T00:00:00.000Z',
     )
     expect(wire).toEqual({
-      key: 'notifications.telegramBotToken',
+      key: 'integrations.linearApiKey',
       present: true,
-      fingerprint: secretFingerprint('notifications.telegramBotToken', MATERIAL, SERVER_KEY),
+      fingerprint: secretFingerprint('integrations.linearApiKey', MATERIAL, SERVER_KEY),
       updatedAt: '2026-07-30T00:00:00.000Z',
     })
   })
 
   it('has exactly the three members plus the join key — no value key to strip', () => {
-    const wire = secretPresence('notifications.telegramBotToken', MATERIAL, SERVER_KEY)
+    const wire = secretPresence('integrations.linearApiKey', MATERIAL, SERVER_KEY)
     expect(Object.keys(wire).sort()).toEqual(['fingerprint', 'key', 'present', 'updatedAt'])
     // The material is consumed and never returned, at any nesting.
     expect(JSON.stringify(wire)).not.toContain(MATERIAL)
@@ -112,9 +112,9 @@ describe('the presence projection carries presence, a mac and a time — and no 
 
   it("today's `''` spelling of absence is present:false with BOTH nullables null", () => {
     expect(
-      secretPresence('notifications.telegramBotToken', '', SERVER_KEY, '2026-07-30T00:00:00.000Z'),
+      secretPresence('integrations.linearApiKey', '', SERVER_KEY, '2026-07-30T00:00:00.000Z'),
     ).toEqual({
-      key: 'notifications.telegramBotToken',
+      key: 'integrations.linearApiKey',
       present: false,
       fingerprint: null,
       updatedAt: null,
@@ -155,15 +155,15 @@ describe('database fingerprint key migration', () => {
     const { root, db, path } = fixture()
     writeFileSync(path, raw)
     const before = secretFingerprint(
-      'notifications.telegramBotToken',
+      'integrations.linearApiKey',
       MATERIAL,
       Buffer.from(raw.trim(), 'hex'),
     )
     importFingerprintKey(db, SELF_HOSTED_WORKSPACE_ID, root)
-    expect(secretFingerprint('notifications.telegramBotToken', MATERIAL, key(db))).toBe(before)
+    expect(secretFingerprint('integrations.linearApiKey', MATERIAL, key(db))).toBe(before)
     expect(existsSync(path)).toBe(false)
     importFingerprintKey(db, SELF_HOSTED_WORKSPACE_ID, root)
-    expect(secretFingerprint('notifications.telegramBotToken', MATERIAL, key(db))).toBe(before)
+    expect(secretFingerprint('integrations.linearApiKey', MATERIAL, key(db))).toBe(before)
   })
 
   it('retains the file and rolls back the marker if the database write fails', () => {
@@ -220,13 +220,13 @@ describe('database fingerprint key migration', () => {
       const { root, path } = fixture()
       writeFileSync(path, SERVER_KEY.toString('hex'))
       const dbPath = join(root, 'podium.db')
-      const before = secretFingerprint('notifications.telegramBotToken', MATERIAL, SERVER_KEY)
+      const before = secretFingerprint('integrations.linearApiKey', MATERIAL, SERVER_KEY)
       for (let n = 0; n < 2; n++) {
         const store = await openTestStore(dbPath)
         try {
           expect(
             secretFingerprint(
-              'notifications.telegramBotToken',
+              'integrations.linearApiKey',
               MATERIAL,
               await store.secrets.fingerprintKey(),
             ),

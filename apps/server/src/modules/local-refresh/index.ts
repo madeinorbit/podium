@@ -88,12 +88,7 @@ export interface LocalRefreshRef {
 export interface LocalRefreshDeps {
   readonly workspaceId: WorkspaceId
   readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-    Partial<
-      Pick<
-        WorkspaceWakeUps,
-        'subscribeEffects' | 'subscribeCredentials'
-      >
-    >
+    Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeCredentials'>>
   /** The workspace's log head: the highest log number assigned. */
   readonly readHead: () => Promise<number>
   /** The workspace's log floor: the lowest log number still retained (`head + 1` when empty). */
@@ -359,12 +354,7 @@ export interface LocalRefreshStore {
   readonly workspaceId: WorkspaceId
   readonly database: {
     readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-      Partial<
-        Pick<
-          WorkspaceWakeUps,
-          'subscribeEffects' | 'subscribeCredentials'
-        >
-      >
+      Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeCredentials'>>
   }
   readonly sync: {
     maxChangeSeq(): Promise<number>

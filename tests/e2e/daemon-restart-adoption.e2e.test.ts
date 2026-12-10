@@ -523,7 +523,7 @@ describe.skipIf(!live)('e2e: an opencode session outlives its daemon', () => {
       // edges*, and the two halves fail differently: a second snapshot is a
       // double fold, whereas a retroactive LIVE edge is history being replayed
       // as if it had just happened. Only the second one wakes a parent, emits
-      // `session.phase`, fires a Telegram notification and advances live
+      // `session.phase`, fires an external notification and advances live
       // recency — which is why the design names those effects specifically.
       //
       // Counting `adopted` events cannot see either failure. Everything below

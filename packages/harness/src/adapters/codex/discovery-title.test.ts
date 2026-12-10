@@ -12,8 +12,8 @@ describe('cleanCodexTitle', () => {
   })
 
   it('prefers the first sentence when it ends early', () => {
-    expect(cleanCodexTitle('Add telegram notifications next. Then wire the UI and test it.')).toBe(
-      'Add telegram notifications next.',
+    expect(cleanCodexTitle('Add push notifications next. Then wire the UI and test it.')).toBe(
+      'Add push notifications next.',
     )
   })
 

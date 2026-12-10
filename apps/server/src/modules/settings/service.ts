@@ -489,5 +489,4 @@ export class SettingsService {
   private nowIso(): string {
     return new Date(this.now()).toISOString()
   }
-
 }

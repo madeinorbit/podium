@@ -90,10 +90,9 @@ const LOW_SELECTIVITY: ReadonlySet<string> = new Set([
   // every row: a search constrained by the workspace alone reads the whole table. Without
   // statistics SQLite takes it as selective (and SQLite does not carry the workspace into the
   // branches of an OR unless statistics say it pays), so the audit models it as what it is.
-  // `sync_feed` and `telegram_poll_state` are keyed by workspace alone (one row
-  // per workspace): on those tables it is the full primary key.
+  // `sync_feed` is keyed by workspace alone: it is the full primary key there.
   ...[...WORKSPACE_TABLES]
-    .filter((table) => table !== 'sync_feed' && table !== 'telegram_poll_state')
+    .filter((table) => table !== 'sync_feed')
     .map((table) => `${table}.workspace_id`),
 ])
 
@@ -161,7 +160,6 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['users', 'One row per member of the team.'],
   ['user_credentials', 'One row per member credential.'],
   ['member_invites', 'Open invitations, a few per member.'],
-  ['telegram_chat_bindings', 'One row per person who bound a chat.'],
   ['workflows', 'Workflow definitions people write by hand.'],
   ['workflow_revisions', 'Revisions of the workflows people write by hand.'],
   ['workflow_bindings', 'One binding per workflow target, set by hand.'],
@@ -1305,14 +1303,7 @@ describe('POD-6148 — every repository query is served by an index', () => {
  * below `PLANNER_STATISTICS_ROW_FLOOR`; from the floor up they stay.
  */
 describe('POD-6223 — statistics of tables analysed while tiny', () => {
-  const STATISTICS_SORTS = new Map([
-    [
-      'apps/server/src/store/telegram-poll.ts:pendingReplies',
-      "Large-table statistics sort one bot/chat's pending replies by update_id and ordinal " +
-        '(POD-7296), while the default plan reads them in order. Sending empties this live ' +
-        'reply queue, and the state predicate excludes sent reply history. Only its sort is accepted.',
-    ],
-  ])
+  const STATISTICS_SORTS = new Map<string, string>()
   /** Every index as ANALYZE describes it on a table of `rows` rows. */
   const analysedAt =
     (rows: number) =>

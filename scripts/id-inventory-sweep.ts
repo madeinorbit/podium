@@ -355,8 +355,6 @@ const EXTERNAL_IDS = new Set([
   'bot_token',
   'messageThreadId',
   'message_thread_id',
-  'telegramChatId',
-  'telegram_chat_id',
 ])
 /**
  * Bare tags that name a Podium ENTITY, so `tag:${value}` is a tagged identity

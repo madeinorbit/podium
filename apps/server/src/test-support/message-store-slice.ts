@@ -3,7 +3,7 @@
  * design 2.10].
  *
  * The group's repositories (messages, messaging topics, messaging session attachments,
- * Telegram bindings, notification facts) built as `store.ts` builds them, over the
+ * notification facts) built as `store.ts` builds them, over the
  * two-engine slice's store (`openSliceStore`): a migrated in-memory SQLite database on
  * the store shard, a clone of the run's Postgres template on the `server-store-pg`
  * lane. Their tests open this instead of a whole `SessionStore`, which cannot boot on

@@ -81,7 +81,6 @@ const LIFTED_KEYS = [
   'autoContinue.promptDismissed',
   'notifications.web',
   'notifications.ntfyTopic',
-  'notifications.telegramChatId',
 ] as const
 
 /** Added after the one-shot lift shipped. These keys never existed in the old
@@ -167,7 +166,6 @@ const SEEDED: Readonly<Record<(typeof LIFTED_KEYS)[number], unknown>> = {
   // exists" check and fails `JSON.parse` round-tripping.
   'notifications.web': true,
   'notifications.ntfyTopic': 'DISTINCT-ntfy-topic',
-  'notifications.telegramChatId': '-100DISTINCT',
 }
 
 /** INSTANCE-tier preferences, seeded beside the personal ones so "the migration
@@ -282,7 +280,7 @@ describe('the migration moves the keys the model classifies — no second list',
     ).toEqual([...settingsPathsInTier('personal-preference')].sort())
     // Twenty-four, asserted, so a classification that collapsed to a handful
     // would not make this suite pass by checking almost nothing.
-    expect(LIFTED_KEYS).toHaveLength(24)
+    expect(LIFTED_KEYS).toHaveLength(23)
   })
 
   it('the fixture can SEE a swap: every string is distinct, and sibling booleans differ', () => {

@@ -63,7 +63,6 @@ describe('settings page classification', () => {
       pages.filter((page) => TAB_PATHS[page].some((prefix) => pathIsUnder(path, prefix)))
     const expectedHomes = {
       'integrations.linearApiKey': 'projects',
-      'notifications.telegramBotToken': 'notifications',
     }
     for (const entry of SETTINGS_CLASSIFICATION.filter((entry) => entry.tier === 'server-secret')) {
       if (entry.path.startsWith('apiKeys.')) {

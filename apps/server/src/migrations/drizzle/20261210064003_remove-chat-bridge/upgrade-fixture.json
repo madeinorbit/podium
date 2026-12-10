@@ -1,0 +1,18 @@
+{
+  "secretKey": "notifications.telegramBotToken",
+  "routeKey": "notifications.telegramChatId",
+  "secretLeaf": "telegramBotToken",
+  "routeLeaf": "telegramChatId",
+  "jobKind": "telegram.poll",
+  "procedure": "settings.telegramSetupStart",
+  "earlyTables": ["messaging_session_attachments", "telegram_chat_bindings"],
+  "lateTables": ["telegram_inbox", "telegram_poll_state", "telegram_replies", "telegram_setups"],
+  "tables": {
+    "messaging_session_attachments": { "chat_id": "chat", "thread_ref": "", "user_id": "member", "session_id": "session", "attached_at": "2026-12-10" },
+    "telegram_chat_bindings": { "chat_id": "chat", "user_id": "member", "bound_at": "2026-12-10", "actor_kind": "user", "actor_id": "member" },
+    "telegram_poll_state": { "bot_id": "bot", "next_offset": 2 },
+    "telegram_inbox": { "bot_id": "bot", "update_id": 1, "chat_id": "chat", "update_json": "{}", "received_at": "2026-12-10" },
+    "telegram_replies": { "bot_id": "bot", "update_id": 1, "ordinal": 0, "method": "sendMessage", "body_json": "{}", "state": "pending" },
+    "telegram_setups": { "setup_id": "setup", "bot_id": "bot", "user_id": "member", "code": "claim", "created_at": "2026-12-10", "expires_at": "2026-12-11" }
+  }
+}

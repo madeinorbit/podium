@@ -351,10 +351,7 @@ const IDENTITY_ROWS: readonly MatrixRow[] = [
     id: ROW.pairingToken,
     section: 'identity-and-deployment-scope',
     title: 'Pairing token / client session token',
-    sites: [
-      '`machines.token_hash`',
-      '`client_sessions.token_hash`',
-    ],
+    sites: ['`machines.token_hash`', '`client_sessions.token_hash`'],
     home: 'server',
     idMinting: 'Server mints at pair / login; hashed at rest',
     writers: ['system'],
@@ -1911,18 +1908,15 @@ const SETTINGS_ROWS: readonly MatrixRow[] = [
   perUserState({
     id: ROW.preferencesPersonal,
     section: 'settings-secrets-accounts',
-    title:
-      'Preferences — PERSONAL keys (session defaults, sidebar, autoContinue, ntfy topic, …)',
+    title: 'Preferences — PERSONAL keys (session defaults, sidebar, autoContinue, ntfy topic, …)',
     sites: [
       'packages/model/src/settings/preferences.ts (`PersonalPreferences` — keyed `(userId)`, POD-418)',
       "`user_preferences` — the VALUES at rest, keyed `(user_id, key)` (POD-1213). They were members of the instance-wide `meta['settings']` blob until then, which is why this row read as a claim about a shape rather than about storage.",
       'packages/runtime/src/settings.ts (`PodiumSettings` — the blob the wire still uses, COMPOSED from the split groups; its personal members are resolved PER READER and no longer stored on it)',
     ],
-    conflictNote:
-      'Moved out of field-LWW by Amendment 1 D10.',
+    conflictNote: 'Moved out of field-LWW by Amendment 1 D10.',
     secret: 'preference',
-    secretNote:
-      'Notification routing is a personal preference.',
+    secretNote: 'Notification routing is a personal preference.',
   }),
   {
     id: ROW.preferencesInstance,
@@ -1967,8 +1961,7 @@ const SETTINGS_ROWS: readonly MatrixRow[] = [
   {
     id: ROW.serverSecrets,
     section: 'settings-secrets-accounts',
-    title:
-      'Server-owned secrets (`apiKeys.*`, `integrations.linearApiKey`)',
+    title: 'Server-owned secrets (`apiKeys.*`, `integrations.linearApiKey`)',
     sites: [
       '`server_secrets`',
       'packages/model/src/settings/secrets.ts (`ServerSecret` at rest; `SecretPresenceWire` on the wire, POD-418)',

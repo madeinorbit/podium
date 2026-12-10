@@ -195,11 +195,7 @@ describe('settings frame', () => {
 
 describe('settings search catalog', () => {
   it.each([
-    [
-      'sign in claude',
-      'Subscription logins on your machines',
-      'settings-section-credentials',
-    ],
+    ['sign in claude', 'Subscription logins on your machines', 'settings-section-credentials'],
     ['add an api key', 'Your credentials', 'settings-section-credentials'],
     ['let someone run agents', 'Let someone run agents on a machine', 'settings-section-machines'],
     ['adopt an unowned machine', 'Adopt an unowned machine', 'settings-section-machines'],
@@ -225,9 +221,9 @@ describe('settings search catalog', () => {
         (r) => r.label === 'Pause sooner when load is above',
       ),
     ).toBe(true)
-    expect(
-      searchSettings('telegram chat', SETTINGS_PAGES).some((r) => r.label === 'Telegram'),
-    ).toBe(true)
+    expect(searchSettings('ntfy topic', SETTINGS_PAGES).some((r) => r.label === 'ntfy topic')).toBe(
+      true,
+    )
     for (const page of SETTINGS_PAGES)
       expect(searchSettings(page.label, [page]).length).toBeGreaterThan(0)
   })

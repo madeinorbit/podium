@@ -72,7 +72,9 @@ async function openSettings(page: Page, tab: string): Promise<void> {
   await page.goto(`/settings/${tab}?server=${RELAY}&e2e=1`)
   // POD-365 rebuilt the shell: Settings is an inset AppSheet (role=dialog),
   // not a content region.
-  await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'visible', timeout: 20_000 })
+  await page
+    .getByRole('dialog', { name: 'Settings' })
+    .waitFor({ state: 'visible', timeout: 20_000 })
 }
 
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' })
@@ -243,26 +245,5 @@ test.describe('the secrets surface, as a MEMBER', () => {
     // remaining proof the screen rendered.)
     await openSettings(page, 'notifications')
     await expect(settings(page).getByRole('heading', { name: 'Notifications' })).toBeVisible()
-  })
-})
-
-test.describe('the Telegram surface offers no ambient routing affordance', () => {
-  test('the chat id is displayed, not editable', async ({ page }) => {
-    await openSettings(page, 'notifications')
-    // It was a free-text input; typing an address into it configured delivery
-    // with no ceremony behind it, which is the operator fallback ADR 3
-    // Amendment 1 D22 removed. The only honest control is the one that STARTS
-    // the ceremony.
-    await expect(settings(page).getByTestId('telegram-chat-id')).toBeVisible()
-    await expect(settings(page).getByLabel('Telegram chat ID')).toHaveCount(0)
-    await expect(settings(page).getByRole('button', { name: /Connect Telegram/ })).toBeVisible()
-  })
-
-  test('the bot token is NOT on the notifications tab', async ({ page }) => {
-    await openSettings(page, 'notifications')
-    // It is `secret-value` on a different matrix row from `telegramChatId`, and
-    // it sat beside it in one form. It lives on the Secrets surface now.
-    const text = (await settings(page).textContent()) ?? ''
-    expect(text).not.toContain('Telegram bot token')
   })
 })

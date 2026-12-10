@@ -332,7 +332,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     ])
     // B still reads all of its own rows of the same keys.
     expect(await b.notificationFacts.hasActive(fact(1), TARGET, NOW)).toBe(true)
-
   })
 
   it('A’s own deletes of the keys both hold take A’s rows and no others', async () => {

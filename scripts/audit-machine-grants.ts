@@ -104,11 +104,6 @@ export const SOLE_OWNER_ALLOWLIST: ReadonlySet<string> = new Set([
   'apps/server/src/machine-access.ts',
   // `ensureHostMachine` — provisioned at boot with no principal in scope.
   'apps/server/src/modules/machines/service.ts',
-  // POD-1080: the user a Telegram claim code is minted FOR. Not a machine
-  // owner, and deliberately the same placeholder rather than a fourth spelling
-  // of "this build cannot tell two humans apart" — one name means one deletion
-  // when POD-315 lands, and this list is the census of what that deletion has
-  // to visit.
   'apps/server/src/relay.ts',
 ])
 
@@ -218,10 +213,7 @@ export function fleetGateDerived(trpcSource: string, handlersSource: string): Fi
  * being replaced with a wider annotation, and because this gate runs in a
  * checkout where nothing is built.
  */
-export function targetsCoverContracts(
-  contractsSource: string,
-  targetsSource: string,
-): Finding[] {
+export function targetsCoverContracts(contractsSource: string, targetsSource: string): Finding[] {
   const findings: Finding[] = []
   const declared = [...contractsSource.matchAll(/^\s*name:\s*'([\w.]+)',$/gm)].map((m) => m[1])
   if (declared.length === 0) {
@@ -391,7 +383,8 @@ function probe(): Finding[] {
     if (findings.length > 0)
       broken.push({ check, where: '<probe>', detail: 'fired on a clean fixture' })
   }
-  const one = (source: string): Map<string, string> => new Map([['apps/server/src/planted.ts', source]])
+  const one = (source: string): Map<string, string> =>
+    new Map([['apps/server/src/planted.ts', source]])
 
   expectFinds(
     'sole-owner-sites',
@@ -418,7 +411,9 @@ function probe(): Finding[] {
   )
   expectClean(
     'bare-sole-owner',
-    bareFirstAdminOwnerSites(one('upsertMachine({ ownerUserId: pairingGrant.ownerUserId ?? null })')),
+    bareFirstAdminOwnerSites(
+      one('upsertMachine({ ownerUserId: pairingGrant.ownerUserId ?? null })'),
+    ),
   )
 
   expectFinds(
@@ -438,7 +433,10 @@ function probe(): Finding[] {
 
   expectFinds(
     'targets-cover-contracts',
-    targetsCoverContracts("  name: 'machines.rename',\n  name: 'machines.newThing',\n", "'machines.rename'"),
+    targetsCoverContracts(
+      "  name: 'machines.rename',\n  name: 'machines.newThing',\n",
+      "'machines.rename'",
+    ),
     'contract with no target entry',
   )
   expectFinds(
@@ -460,13 +458,17 @@ function probe(): Finding[] {
 
   expectFinds(
     'owner-on-wire',
-    ownerOnMachineWire('export const MachineWire = z.object({\n  id: z.string(),\n  ownerUserId: z.string(),\n})'),
+    ownerOnMachineWire(
+      'export const MachineWire = z.object({\n  id: z.string(),\n  ownerUserId: z.string(),\n})',
+    ),
     'owner field on the machine wire',
   )
   expectFinds('owner-on-wire', ownerOnMachineWire('nothing here'), 'missing MachineWire block')
   expectClean(
     'owner-on-wire',
-    ownerOnMachineWire('export const MachineWire = z.object({\n  id: z.string(),\n  name: z.string(),\n})'),
+    ownerOnMachineWire(
+      'export const MachineWire = z.object({\n  id: z.string(),\n  name: z.string(),\n})',
+    ),
   )
   // POD-1495's amendment, PINNED: the viewer-relative boolean is clean, and it
   // sits next to the planted `ownerUserId` above which is still a finding. An
@@ -487,7 +489,9 @@ function main(): void {
 
   const probeFailures = probe()
   if (probeFailures.length > 0) {
-    console.error('Machine-grants audit: THE INSTRUMENT IS BROKEN — a check cannot say YES or NO.\n')
+    console.error(
+      'Machine-grants audit: THE INSTRUMENT IS BROKEN — a check cannot say YES or NO.\n',
+    )
     for (const f of probeFailures) console.error(`  ${f.check}  ${f.where}\n      ${f.detail}`)
     process.exit(2)
   }
@@ -510,7 +514,7 @@ function main(): void {
         '  · the device-grade owner placeholder has a small, declared set of homes — in BOTH spellings\n' +
         "  · the fleet gate is DERIVED from each contract's roleFloor/machineVerb, and no handler copies it\n" +
         '  · every fleet contract says which machine it is about\n' +
-        '  · a fleet-wide fan-out carries the principal\'s `use` filter\n' +
+        "  · a fleet-wide fan-out carries the principal's `use` filter\n" +
         '  · ownership never travels on the machine wire\n' +
         '  (whether the gate actually REFUSES is apps/server/src/modules/fleet/authz.test.ts, which\n' +
         '   builds the real appRouter — a source scan cannot see that)\n',

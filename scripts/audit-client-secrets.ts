@@ -88,8 +88,7 @@ export const SECRET_PATHS: readonly string[] = settingsPathsInTier('server-secre
  * `apiKeys` catches `settings.apiKeys[provider]` and `['apiKeys']` and a
  * destructure, which naming the three leaves would miss (`openai` is also a
  * provider id, an account kind and a model prefix — hunting it would drown the
- * gate in false positives); the LEAF is what catches `linearApiKey` and
- * `telegramBotToken`, whose groups (`integrations`, `notifications`) hold
+ * gate in false positives); the LEAF is what catches `linearApiKey`, whose group (`integrations`) holds
  * preferences too and cannot be hunted as groups at all.
  *
  * This is the "enumerate how the CONCEPT can be written" rule rather than
@@ -185,8 +184,7 @@ export const NAMED_SITES: readonly { readonly file: string; readonly why: string
   // off the settings blob, each recorded by POD-419 with POD-421 as its owner.
   // All four are gone: the first two are DELETED (their entire content was
   // password inputs bound to blob members), and the other two stopped naming a
-  // secret member when the bot token moved to the presence surface and the
-  // Telegram precondition started reading presence instead of the blob.
+  // secret member when secrets moved to the presence surface.
   //
   // The census ratcheted 5 → 1, and this gate is what made that a REQUIREMENT
   // rather than a nicety: it fails on a NAMED_SITE that no longer names a
@@ -201,15 +199,15 @@ export const NAMED_SITES: readonly { readonly file: string; readonly why: string
  * The first draft hunted the token anywhere and its own probe failed on a CLEAN
  * fixture: `store.secrets.get('apiKeys.anthropic')` — the CORRECT keyed-store
  * call — contains the token, and so does every dependency named for the secret
- * it carries (`telegramBotToken(): string`). A gate that flags the fix as
+ * it carries (`linearApiKey(): string`). A gate that flags the fix as
  * loudly as the defect is a gate someone silences.
  *
  * What is actually being hunted is a MEMBER ACCESS on a settings-shaped value,
  * so the forms are enumerated (the "cover the CONCEPT, not one syntax" rule) and
  * each has its own probe:
  *
- *   F1  `.apiKeys`, `.telegramBotToken`      dot access, NOT a call — a call is a
- *                                            dependency (`deps.telegramBotToken()`),
+ *   F1  `.apiKeys`, `.linearApiKey`      dot access, NOT a call — a call is a
+ *                                            dependency (`deps.linearApiKey()`),
  *                                            which is how the material is supposed
  *                                            to arrive.
  *   F2  `['apiKeys']`                        computed access, the spelling F1 misses.
@@ -225,8 +223,8 @@ export interface BlobReadForm {
    * Evaluate against text whose string-literal CONTENTS have been blanked.
    *
    * This is the distinction between the fix and the defect.
-   * `store.secrets.get('notifications.telegramBotToken')` is the CORRECT keyed
-   * store call and it contains the character sequence `.telegramBotToken` — the
+   * `store.secrets.get('integrations.linearApiKey')` is the CORRECT keyed
+   * store call and it contains the character sequence `.linearApiKey` — the
    * first draft of this gate flagged all six rewired consumers and the SQL of
    * the migration that moved the material. A string is not a member access.
    *
@@ -469,12 +467,12 @@ const BLOB_CONSUMER_FORMS: readonly string[] = [
   "const k = settings['apiKeys']['openai']",
   'const { apiKeys } = settings',
   'const k = settings.integrations.linearApiKey',
-  'const k = s.notifications.telegramBotToken',
+  'const k = s.integrations.linearApiKey',
 ]
 /** A comment must NOT trip the gate — every file in this family documents the
  *  vocabulary it is removing. */
 const COMMENTED_CONSUMER = `
-  // the material used to live at settings.apiKeys.openai and telegramBotToken
+  // the material used to live at settings.apiKeys.openai and linearApiKey
   /* and integrations.linearApiKey, historically */
   const key = store.secrets.get('apiKeys.anthropic')
 `
@@ -507,11 +505,11 @@ function probe(): Finding[] {
     return failures
   }
   const tokens = secretTokens()
-  if (!tokens.includes('apiKeys') || !tokens.includes('telegramBotToken')) {
+  if (!tokens.includes('linearApiKey')) {
     failures.push({
       check: 'vocabulary',
       where: '<derived>',
-      detail: `token derivation produced ${JSON.stringify(tokens)} — expected the group for the provider keys and the leaf for the bot token`,
+      detail: `token derivation produced ${JSON.stringify(tokens)} — expected the remaining integration key leaf`,
     })
   }
 

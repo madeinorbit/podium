@@ -115,10 +115,10 @@ describe('sentences for security events', () => {
     expect(
       auditEventSentence(
         event('settings.setSecret', {
-          target: { kind: 'secret', id: null, name: 'notifications.telegramBotToken' },
+          target: { kind: 'secret', id: null, name: 'integrations.linearApiKey' },
         }),
       ),
-    ).toBe('Mike Wirth set the Telegram bot token')
+    ).toBe('Mike Wirth set the Linear API key')
     expect(auditEventSentence(event('machines.aFutureCommand'))).toBe(
       'Mike Wirth made a security-related change',
     )

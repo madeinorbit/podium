@@ -83,7 +83,7 @@ async function harness(
   const issues = await IssueService.create(issueDeps)
   const sendNotice = vi.fn()
   // The external-notification seam (#470) — injected, so the unit
-  // tests assert the call without ever reaching ntfy/Telegram.
+  // tests assert the call without ever reaching ntfy.
   const notify = vi.fn()
   const deps: StewardDeps = {
     principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'steward'),

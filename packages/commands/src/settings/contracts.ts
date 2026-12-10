@@ -563,7 +563,6 @@ export function contractMatrixRow(name: SettingsContractName): ReturnType<typeof
   const tier = CONTRACT_TIER[name]
   if (!tier) throw new Error(`settings contract ${name} has no settings tier`)
   return settingsTierRow(tier)
-
 }
 
 /** Every classified path this family can write, across both preference tiers.

@@ -27,14 +27,8 @@ import {
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
-import {
-  TELEGRAM_POLL,
-  TELEGRAM_REPLIES,
-  telegramChatJobKey,
-} from './modules/messaging/telegram-job-refs'
 import { noticePushReaction } from './modules/notices/reactions'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
-import { telegramBotId } from './store/telegram-poll'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
@@ -72,78 +66,6 @@ const alive = (pid: number): boolean => {
     return true
   } catch {
     return false
-  }
-}
-
-/** Fake Telegram enforces the real API's single-consumer rule, including long polls. */
-function fakeTelegram() {
-  const updates: {
-    update_id: number
-    message: { date: number; text: string; chat: { id: string; type: string } }
-  }[] = []
-  const replies: { text?: string; chat_id?: string }[] = []
-  const polls: { pid: number; offset: number }[] = []
-  let active = 0
-  let conflicts = 0
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const method = new URL(request.url).pathname.split('/').at(-1)
-      const body = (await request.json().catch(() => ({}))) as {
-        offset?: number
-        text?: string
-        chat_id?: string
-      }
-      if (method === 'getUpdates') {
-        if (active) {
-          conflicts++
-          return Response.json({ ok: false, description: 'another consumer' }, { status: 409 })
-        }
-        active++
-        polls.push({ pid: Number(request.headers.get('x-test-process')), offset: body.offset ?? 0 })
-        try {
-          // A short real long poll lets SIGKILL close its socket well before the hold expires.
-          if (!updates.some((update) => update.update_id >= (body.offset ?? 0)))
-            await delay(150, undefined, { signal: request.signal }).catch(() => {})
-          return Response.json({
-            ok: true,
-            result: updates.filter((update) => update.update_id >= (body.offset ?? 0)),
-          })
-        } finally {
-          active--
-        }
-      }
-      if (method === 'sendMessage') replies.push(body)
-      return Response.json({
-        ok: true,
-        result: method === 'getMe' ? { username: 'test_bot' } : true,
-      })
-    },
-  })
-  return {
-    origin: server.url.origin,
-    replies,
-    polls,
-    get conflicts() {
-      return conflicts
-    },
-    get active() {
-      return active
-    },
-    add(id: number, text: string, ageMs = 0, chatId = '42') {
-      updates.push({
-        update_id: id,
-        message: {
-          date: Math.floor((Date.now() - ageMs) / 1000),
-          text,
-          chat: { id: chatId, type: 'private' },
-        },
-      })
-    },
-    close() {
-      server.stop(true)
-    },
   }
 }
 

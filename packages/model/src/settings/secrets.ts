@@ -76,9 +76,7 @@ import { z } from 'zod'
  * management §18: "the secret-key list loses those three"); the one-time move
  * reads their old rows by name (`store/credentials.ts`, `legacyApiKeySecrets`).
  */
-export const SERVER_SECRET_KEYS = [
-  'integrations.linearApiKey',
-] as const
+export const SERVER_SECRET_KEYS = ['integrations.linearApiKey'] as const
 
 export const ServerSecretKey = z.enum(SERVER_SECRET_KEYS)
 export type ServerSecretKey = (typeof SERVER_SECRET_KEYS)[number]

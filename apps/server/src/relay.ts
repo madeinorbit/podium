@@ -321,10 +321,7 @@ import {
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
-import {
-  bridgeConfigChanged,
-  SettingsService,
-} from './modules/settings/service'
+import { bridgeConfigChanged, SettingsService } from './modules/settings/service'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import {
   CompatibilityShippingPolicyResolver,

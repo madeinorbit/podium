@@ -45,8 +45,7 @@ describe('the blob walk, probed before it is believed', () => {
     expect(blobLeaves()).toContain('roles.coding.model')
     expect(blobLeaves()).toContain('roles.background.accountId')
     expect(blobLeaves()).toContain('roles.shipwright.accountId')
-    expect(blobLeaves()).toContain('notifications.telegramBotToken')
-    expect(blobLeaves()).toContain('notifications.telegramChatId')
+    expect(blobLeaves()).toContain('notifications.ntfyTopic')
     expect(blobLeaves()).toContain('experimental')
   })
 })
@@ -123,22 +122,14 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     })
   }
 
-  it('`notifications` composes both groups member-by-member, keeping key order', () => {
+  it('`notifications` composes personal routing fields in order', () => {
     const notif = unwrapDefault(shape.notifications) as z.AnyZodObject
     // Key ORDER, not just membership: reordering a persisted blob's JSON is an
     // invisible change with a real diff surface.
-    expect(Object.keys(notif.shape)).toEqual([
-      'web',
-      'ntfyTopic',
-      'telegramBotToken',
-      'telegramChatId',
-      'notices',
-    ])
+    expect(Object.keys(notif.shape)).toEqual(['web', 'ntfyTopic', 'notices'])
     expect(notif.shape.web).toBe(model.NotificationRouting.shape.web)
     expect(notif.shape.ntfyTopic).toBe(model.NotificationRouting.shape.ntfyTopic)
-    expect(notif.shape.telegramChatId).toBe(model.NotificationRouting.shape.telegramChatId)
     expect(notif.shape.notices).toBe(model.NotificationRouting.shape.notices)
-    expect(notif.shape.telegramBotToken).toBe(model.NotificationSecrets.shape.telegramBotToken)
   })
 
   it('re-exports the model bindings rather than redeclaring them', async () => {
@@ -188,8 +179,6 @@ describe('the composed blob still parses exactly as before', () => {
       notifications: {
         web: true,
         ntfyTopic: '',
-        telegramBotToken: '',
-        telegramChatId: '',
         // POD-6881: which notice kinds are pushed.
         notices: {
           mention: true,
@@ -241,13 +230,7 @@ describe('the composed blob still parses exactly as before', () => {
       'timeZone',
       'memory',
     ])
-    expect(Object.keys(parsed.notifications)).toEqual([
-      'web',
-      'ntfyTopic',
-      'telegramBotToken',
-      'telegramChatId',
-      'notices',
-    ])
+    expect(Object.keys(parsed.notifications)).toEqual(['web', 'ntfyTopic', 'notices'])
   })
 
   it('still enforces the bounds that live on the moved schemas', () => {
