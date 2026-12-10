@@ -65,7 +65,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `worktree.ensure` makes or adopts an issue's worktree for the sessions it has (POD-8068);
  * `session.deliver` hands one queued message to the session's agent, `session.retract` pulls one
  * back before it is typed (POD-8062);
- * `home.ensure` makes the harness home a sign-in on the machine signs in to (POD-8117).
+ * `home.ensure` makes the harness home a sign-in on the machine signs in to (POD-8117);
+ * `session.remove` ends a deleted session's process and, for a standalone delete, retires its
+ * binding (POD-8066).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -106,6 +108,7 @@ export const MACHINE_COMMAND_KINDS = [
   'peek.import',
   'peek.clean',
   'home.ensure',
+  'session.remove',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -190,6 +193,38 @@ export const SessionParkCommandResult = z.object({
   waited: z.enum(SESSION_STOP_WAITS).optional(),
 })
 export type SessionParkCommandResult = z.infer<typeof SessionParkCommandResult>
+
+/**
+ * THE BODY OF A `session.remove` COMMAND (POD-8066): the server stored the session's delete; the
+ * daemon stops holding the session and ends its process, the durable host under `durableLabel`
+ * included. With `retire` (a standalone delete, which no restore undoes) it also retires the
+ * session's binding, at `retiredAt`; without it (an issue's delete, which a restore undoes) the
+ * binding stays. Every field is read from the session's row before its tombstone. The partition
+ * is the session. The command waits for an offline machine: it has no latest start.
+ */
+export const SessionRemoveCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  durableLabel: z.string().min(1).max(512).optional(),
+  retire: z.object({ retiredAt: z.string().min(1).max(64) }).optional(),
+})
+export type SessionRemoveCommandBody = z.infer<typeof SessionRemoveCommandBody>
+
+/**
+ * How a `session.remove` ended: `wasRunning`, a process of the session ran when the command
+ * started; `retired`, the binding was retired (always false without `retire`). A session with no
+ * process and no held row is a success too.
+ */
+export const SessionRemoveCommandResult = z.object({
+  wasRunning: z.boolean(),
+  retired: z.boolean(),
+})
+export type SessionRemoveCommandResult = z.infer<typeof SessionRemoveCommandResult>
+
+/**
+ * How long a `session.remove` waits on the daemon for the session's process to end before it
+ * ends itself `failed` `still-running`.
+ */
+export const SESSION_REMOVE_LIMIT_MS = 30_000
 
 /** The most sessions a `worktree.free` body names. */
 export const WORKTREE_FREE_SESSIONS_MAX = 500

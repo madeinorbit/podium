@@ -3207,6 +3207,59 @@ async function reapDurableHost(
     return alive === false
   }
 }
+/**
+ * A STANDALONE DELETE ENDS HERE (POD-8066, the `session.remove` command with `retire`): the
+ * server tombstoned the row, and no restore brings it back. The daemon stops holding the
+ * session, ends its process (a terminal-family session through its handle's `kill()`), retires
+ * its binding at `retiredAt`, and reaps what is left the way a retirement does. Every step is
+ * safe to repeat: a gone process, a released row and a retired binding change nothing.
+ *
+ * `ended`: the process's end is confirmed (false also when there was none to measure; the
+ * command reads that with whether one ran). `retired`: the binding transition was accepted.
+ */
+export async function retireDeletedSession(
+  ctx: DaemonContext,
+  msg: { sessionId: SessionId; durableLabel?: string; retiredAt: string },
+): Promise<{ ended: boolean; retired: boolean }> {
+  ctx.heldSessions?.release(msg.sessionId)
+  const handle = handleFor(ctx, msg.sessionId)
+  const killed =
+    handle?.binding.family === 'terminal'
+      ? await handle.kill().then(
+          () => true,
+          (err: unknown) => {
+            log.warn('could not end the process of a deleted session', {
+              err,
+              sessionId: msg.sessionId,
+            })
+            return false
+          },
+        )
+      : undefined
+  let retired = false
+  try {
+    const outcome = await ctx.sessionBinding.transition({
+      event: 'retire',
+      transitionId: `retire:${msg.sessionId}`,
+      sessionId: msg.sessionId,
+      retiredAt: msg.retiredAt,
+    })
+    const failure = bindingFailureMessage(outcome)
+    if (failure) log.warn('could not retire the binding', { sessionId: msg.sessionId, failure })
+    else retired = true
+  } catch (err) {
+    log.warn('could not retire the binding', { err, sessionId: msg.sessionId })
+  }
+  const stopped = await stopSessionProcess(
+    ctx,
+    { sessionId: msg.sessionId, ...(msg.durableLabel ? { durableLabel: msg.durableLabel } : {}) },
+    { retire: true },
+  )
+  forgetSessionPosture(msg.sessionId)
+  announcedDrivers.delete(msg.sessionId)
+  return { ended: killed ?? stopped, retired }
+}
+
 /** A reattach or a recovery threw: reap what it acquired, and report it failed. */
 function reattachThrew(ctx: DaemonContext, msg: ReattachControl, error: unknown): void {
   // A refused writer lease belongs to another/newer owner: nothing was
@@ -3241,7 +3294,6 @@ export const sessionHandlers: Pick<
   | 'spawn'
   | 'reattach'
   | 'kill'
-  | 'sessionBindingRetire'
   | 'sessionResumeRefConflict'
   | 'input'
   | 'resize'
@@ -3265,31 +3317,6 @@ export const sessionHandlers: Pick<
     // The server stopped the session: the daemon no longer holds it (POD-7684).
     ctx.heldSessions?.release(msg.sessionId)
     stopSessionProcess(ctx, msg)
-  },
-  sessionBindingRetire: (ctx, msg) => {
-    ctx.heldSessions?.release(msg.sessionId)
-    void ctx.sessionBinding
-      .transition({
-        event: 'retire',
-        transitionId: msg.transitionId,
-        sessionId: msg.sessionId,
-        retiredAt: msg.retiredAt,
-      })
-      .then((outcome) => {
-        const failure = bindingFailureMessage(outcome)
-        if (failure) {
-          log.warn('could not retire the binding', { sessionId: msg.sessionId, reason: failure })
-        }
-        stopSessionProcess(ctx, msg, { retire: true })
-        forgetSessionPosture(msg.sessionId)
-        announcedDrivers.delete(msg.sessionId)
-      })
-      .catch((err) => {
-        log.warn('could not retire the binding', { err, sessionId: msg.sessionId })
-        stopSessionProcess(ctx, msg, { retire: true })
-        forgetSessionPosture(msg.sessionId)
-        announcedDrivers.delete(msg.sessionId)
-      })
   },
   sessionResumeRefConflict: (ctx, msg) => {
     void ctx.sessionBinding

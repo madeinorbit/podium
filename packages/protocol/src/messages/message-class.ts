@@ -187,7 +187,6 @@ export const CONTROL_PLANE_CLASS = {
   kill: 'control.command',
   // Deliberate writer-lease takeover (POD-4434): one frame that changes what
   // the daemon does, and it carries no records.
-  sessionBindingRetire: 'control.command',
   sessionResumeRefAck: 'control.command',
   sessionResumeRefConflict: 'control.command',
   transcriptMirrorRead: 'bulk.bulk',

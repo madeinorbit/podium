@@ -651,15 +651,6 @@ export const KillMessage = z.object({
   sessionId: SessionIdField,
   durableLabel: z.string().optional(),
 })
-/** Terminal Session deletion. Unlike `kill`, this ends the binding delegation
- * after the server has durably tombstoned the Session row. */
-export const SessionBindingRetireMessage = z.object({
-  type: z.literal('sessionBindingRetire'),
-  sessionId: SessionIdField,
-  transitionId: z.string().min(1),
-  retiredAt: z.string().min(1),
-  durableLabel: z.string().optional(),
-})
 // Server→daemon: relay priority for one session (0=focused,1=visible,2=attached,
 // 3=unwatched), plus whether any visible client is rendering its native surface.
 // The latter activates an on-demand harness TUI for server-family sessions.

@@ -948,7 +948,7 @@ export const RuntimeLifecycleRequestMessage = z.object({
   type: z.literal('runtimeLifecycleRequest'),
   requestId: z.string(),
   sessionId: z.string().min(1).pipe(SessionIdField),
-  verb: z.enum(['stop', 'hibernate', 'kill']),
+  verb: z.enum(['stop', 'hibernate']),
 })
 export type RuntimeLifecycleRequestMessage = z.infer<typeof RuntimeLifecycleRequestMessage>
 

@@ -24,7 +24,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { memoryAgentStateOwner } from '../agent-state/testing'
 import { memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
-import { sessionHandlers, stopSessionProcess } from '../control/session'
+import { retireDeletedSession, sessionHandlers, stopSessionProcess } from '../control/session'
 import { testSessions } from '../session/testing.js'
 import { runtimeHandlers } from './handlers'
 import { beginServerDriverReap, type ServerReapIo } from './server-reap'
@@ -976,19 +976,17 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
     expect(calls).toEqual(['kill'])
   })
 
-  it('the RETIRE FRAME carries retire through the handler — a delete must never soften to a park', async () => {
+  it('a deleted session’s retirement (session.remove with retire) carries retire through — a delete must never soften to a park', async () => {
     const { handle, calls } = fakeHandle({})
     const { ctx, sent } = wiringCtx(handle, {
       transition: async () => ({ status: 'applied' }),
     })
 
-    sessionHandlers.sessionBindingRetire(ctx, {
-      type: 'sessionBindingRetire',
+    await retireDeletedSession(ctx, {
       sessionId: SESSION,
-      transitionId: `retire:${SESSION}`,
       retiredAt: '2026-08-17T00:00:00.000Z',
-    } as never)
-    await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
+    })
+    expect(killResult(sent)).toBeDefined()
 
     expect(calls).toEqual(['kill'])
   })
@@ -1001,13 +999,11 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
       },
     })
 
-    sessionHandlers.sessionBindingRetire(ctx, {
-      type: 'sessionBindingRetire',
+    await retireDeletedSession(ctx, {
       sessionId: SESSION,
-      transitionId: `retire:${SESSION}`,
       retiredAt: '2026-08-17T00:00:00.000Z',
-    } as never)
-    await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
+    })
+    expect(killResult(sent)).toBeDefined()
 
     expect(calls).toEqual(['kill'])
   })

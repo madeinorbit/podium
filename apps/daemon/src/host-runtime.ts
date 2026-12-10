@@ -152,6 +152,7 @@ import {
   recoverHeldSession,
   relayClientFrame,
   reportLaunchTerms,
+  retireDeletedSession,
   sendBind,
   sessionProcessEnv,
   startSessionProcess,
@@ -239,6 +240,7 @@ import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
 import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
+import { sessionRemoveCommand } from './runtime/session-remove-command'
 import { sessionRunCommand } from './runtime/session-run-command'
 import { SessionStartMaterialClient } from './runtime/session-start-material'
 import {
@@ -2408,6 +2410,23 @@ export async function createDaemonHostRuntime(args: {
       // An access stop that lets the turn end (POD-7880) waits on this daemon's turn marker.
       state: (sessionId) => agentStateOwner?.current(sessionId),
       onStateChange: (listener) => agentStateOwner?.onChange(listener) ?? (() => undefined),
+    }),
+  )
+  // A deleted session's end is a machine command this daemon runs (POD-8066): stop holding the
+  // session and end its process; a standalone delete also retires its binding.
+  args.machineCommandKinds?.register(
+    'session.remove',
+    sessionRemoveCommand({
+      holds: (sessionId) => heldSessions?.holds(sessionId) ?? false,
+      release: (sessionId) => heldSessions?.release(sessionId),
+      alive: (sessionId) => sessionProcessAlive(sessionId),
+      endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
+      retire: (sessionId, durableLabel, retiredAt) =>
+        retireDeletedSession(ctx, {
+          sessionId,
+          retiredAt,
+          ...(durableLabel ? { durableLabel } : {}),
+        }),
     }),
   )
   // A closed issue's worktree is freed by one machine command this daemon runs to its end

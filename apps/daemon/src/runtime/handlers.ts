@@ -359,7 +359,7 @@ export const runtimeHandlers: Pick<
       })
     }
     // Refusal is checked before touching any process. Registry loss is not
-    // proof of death: stop/kill must still reach the host's orphan reapers.
+    // proof of death: a stop must still reach the host's orphan reapers.
     if (msg.verb === 'hibernate' && !handle?.binding.resume) {
       answer({ reason: handle ? 'no_resume_ref' : 'not_running' })
       return
@@ -367,17 +367,10 @@ export const runtimeHandlers: Pick<
     void (async () => {
       const retired =
         handle?.binding.family === 'terminal'
-          ? await (msg.verb === 'hibernate'
-              ? handle.hibernate()
-              : msg.verb === 'kill'
-                ? handle.kill()
-                : handle.stop()
-            ).then((result) => !result || 'ok' in result)
-          : await stopSessionProcess(
-              ctx,
-              { sessionId: msg.sessionId },
-              { retire: msg.verb === 'kill' },
+          ? await (msg.verb === 'hibernate' ? handle.hibernate() : handle.stop()).then(
+              (result) => !result || 'ok' in result,
             )
+          : await stopSessionProcess(ctx, { sessionId: msg.sessionId })
       answer(
         retired
           ? { ok: true, retirement: 'confirmed' }
