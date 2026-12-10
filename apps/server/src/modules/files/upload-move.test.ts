@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composedLedgerOf, recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
-import { TransactionFault } from '../../test-support/effect-once'
+import { TransactionFault, TransactionFaultError } from '../../test-support/effect-once'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -273,7 +273,7 @@ describe('durable chat upload moves', () => {
     f.hook(async (op) => {
       if (op === 'delete') f.fault.arm()
     })
-    await expect(f.run()).rejects.toThrow('transaction')
+    await expect(f.run()).rejects.toBeInstanceOf(TransactionFaultError)
     expect((await f.store.pendingUploads.get(f.row.id))?.move).toBe('claiming')
     expect((await f.store.issues.panel.read(ISSUE)).artifacts).toHaveLength(0)
     expect(await f.places()).toBe(1)

@@ -445,7 +445,7 @@ describe('held chat uploads (POD-2148)', () => {
     expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
   })
 
-  it('a send claims its uploads into the session’s issue, once, and queues the ref without a path', async () => {
+  it('the resident send entry refuses a file wait before scheduling or moving it', async () => {
     const o = await makeOracle()
     await provisionHost(o)
     const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
@@ -474,12 +474,17 @@ describe('held chat uploads (POD-2148)', () => {
     const first = await o.call.sessions.sendText(send)
     const again = await o.call.sessions.sendText(send)
 
-    expect(first).toMatchObject({ ok: true })
-    expect(again).toMatchObject({ ok: true })
-    const artifacts = (await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []
-    expect(artifacts.filter((artifact) => artifact.chatUploadId === ref.id)).toHaveLength(1)
-    const queued = await o.store.sync.listQueuedMessages(sessionId)
-    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([[ref]])
+    expect(first).toMatchObject({
+      ok: false,
+      reason: 'file attachments must be claimed outside the message write',
+    })
+    expect(again).toMatchObject({
+      ok: false,
+      reason: 'file attachments must be claimed outside the message write',
+    })
+    expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []).toEqual([])
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(await o.store.pendingUploads.get(ref.id)).not.toHaveProperty('claimed')
   })
 
   it('a session with no issue has nowhere to keep a file, so the send is refused', async () => {
