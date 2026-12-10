@@ -23,16 +23,22 @@ type IndexerDeps = ConstructorParameters<typeof TranscriptIndexer>[0]
 
 /** Hold completed lake reads outside the write transaction until the race is arranged. */
 function holdReads(readItems: IndexerDeps['readItems'], count = 1) {
-  const ready = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
+  let markReady = () => {}
+  let release = () => {}
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve
+  })
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
   let reads = 0
   return {
-    ready: ready.promise,
-    release: () => release.resolve(),
+    ready,
+    release,
     readItems: vi.fn<IndexerDeps['readItems']>(async (...args) => {
       const result = await readItems(...args)
-      if (++reads === count) ready.resolve()
-      await release.promise
+      if (++reads === count) markReady()
+      await released
       return result
     }),
   }
