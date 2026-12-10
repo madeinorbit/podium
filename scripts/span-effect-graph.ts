@@ -428,8 +428,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 1210,
-    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation. Then 1201: POD-8089's per-workspace health and effect tracking above it. Then 1210: POD-8093 adds workspace read-lease configuration above it.)",
+    line: 1212,
+    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation. Then 1201: POD-8089's per-workspace health and effect tracking above it. Then 1210: POD-8093 adds workspace read-lease configuration above it. Then 1212: POD-8103's workspace scope check above it.)",
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
@@ -503,8 +503,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/reports.ts',
-    line: 154,
-    why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
+    line: 157,
+    why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives. (Was 154; POD-8054's at-once report mark and its doc moved it to 157.)",
   },
   {
     file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
@@ -674,6 +674,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/messages.ts#MessageDeliveryJobs.inserted': {
     kind: 'contained',
     why: "The send's safety net (POD-7917): the message store's insert hook schedules the target's messages.deliver job row 30 s ahead through jobs.schedule in the insert transaction, so a rollback discards it; a job due later publishes no wake-up, and the runners' poll finds it.",
+  },
+  'apps/server/src/store/credentials.ts#CredentialsRepository.vault': {
+    kind: 'contained',
+    why: "The workspace's opened vault, read through a getter: a credential read asks it only `canOpen(keyId)`, an in-memory check of the data keys it holds. It writes nothing and publishes nothing.",
   },
   'apps/server/src/store/credentials.ts#CredentialsRepository.expiryChanged': {
     kind: 'contained',
@@ -1361,6 +1365,50 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/sessions/session-start.ts#SessionStart.withStart': {
     kind: 'opaque',
     why: "The caller's additional write inside the session start's commit; its callback body is supplied and analysed at the call site.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionSpawn.withStart': {
+    kind: 'opaque',
+    why: "The rows-only spawn's (POD-8117) additional write of the caller inside the start's commit; its callback body is supplied and analysed at the call site.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.now': {
+    kind: 'contained',
+    why: "The start's injected clock (Date.now or a test clock) for the row's and the run's timestamps; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.durableLabelFor': {
+    kind: 'contained',
+    why: "The session's durable process label, computed from its id and the instance id (durableSessionLabel); pure, it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.defaultMachine': {
+    kind: 'contained',
+    why: 'The machine a start without one runs on: the rows-only shell spawn answers the machine it was given, the session module reads the machine records and the connected-daemon map and refuses when none fits. A read; it contacts no machine.',
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.machineName': {
+    kind: 'contained',
+    why: "The machine's label for the spawn result, read from its machine row; it writes nothing and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.ownerMayUseMachine': {
+    kind: 'contained',
+    why: "Whether the owner may use the machine (POD-7758), the machine-command hand-over's own decision over the machine access rows; a read, it sends nothing to the machine.",
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStartPorts.recordIssueParticipation': {
+    kind: 'contained',
+    why: "The issue attention module records the member's participation (POD-6290) through the start's own writer, so the row joins the start's transaction and a rollback discards it; the Ledger publishes after the outermost commit.",
+  },
+  'apps/server/src/modules/credentials/attach-access.ts#AttachAccessDeps.daemonSupports': {
+    kind: 'contained',
+    why: "Whether the machine's connected daemon negotiated a capability: a lookup in the machines service's in-memory capability map (the rows-only shell spawn binds a refusal that throws). It sends nothing over the link.",
+  },
+  'apps/server/src/modules/credentials/attach-access.ts#AttachAccessDeps.daemonLinkKind': {
+    kind: 'contained',
+    why: "The server's judgement of the machine's daemon connection, from the held link and the workspace's trusted networks read now (the rows-only shell spawn binds a refusal that throws). It writes nothing and sends nothing over the link.",
+  },
+  'apps/server/src/modules/sessions/session-rows.ts#SessionRows.plan': {
+    kind: 'opaque',
+    why: "A login switch's move decision (POD-8118), handed to SessionRows.switchCredential with the row's stored move; its callback body is supplied and analysed at the call site.",
+  },
+  'packages/harness/src/adapters/codex/plan-provider.ts#<module>.readTypes': {
+    kind: 'opaque',
+    why: "The credential-type reader codexModelProviderChange calls for a Codex move: planConversationMove supplies two credential reads on the caller's store; its body is supplied and analysed at the call site.",
   },
   'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.sessionRecordWrite': {
     kind: 'opaque',
