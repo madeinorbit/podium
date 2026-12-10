@@ -86,6 +86,8 @@ export type CoreWorkspaceOp =
   | { op: 'slowAfterCommit'; workspaceId: string; ms: number }
   /** Whether the workspace's pairing code row for `code` is still there (read only). */
   | { op: 'peekPairingCode'; workspaceId: string; code: string }
+  /** Seal a secret in the workspace's vault, which stores its data key wrapped by this process's key. */
+  | { op: 'sealSecret'; workspaceId: string }
   /** What this process holds now. */
   | { op: 'hosts' }
 

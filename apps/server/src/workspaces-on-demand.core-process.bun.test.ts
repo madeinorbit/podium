@@ -19,7 +19,7 @@
  * - acceptance 5: a clean reload of A runs no recovery pass and leaves no `machine_links` row;
  * - acceptance 6: A's live load fails at the end of `hydrate` 20 times; every caller is refused
  *   with `workspace_unavailable`, B loads meanwhile, and no interval, wake-up listener or store
- *   of A is left;
+ *   of A is left; a process whose vault key cannot open A's data key refuses A the same way;
  * - acceptance 7: with `idleDropMs: 0`, a `/sync` page read slowly, a daemon's detach at its
  *   close, and a slow after-commit effect each finish on an open composition;
  * - acceptance 8: one device sign-in with a socket in A and in B, signed out: both close;
@@ -827,6 +827,47 @@ test.each(
     await cluster.close()
   }
 }, 180_000)
+
+test.each(
+  ENGINES,
+)("%s: a process whose key cannot open A's vault does not serve A; B is served (acceptance 6)", async (engine) => {
+  const dir = await mkdtemp(join(tmpdir(), 'podium-vault-'))
+  const env = { [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`, [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000' }
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 2,
+    sqliteProcesses: 2,
+    roles: { [P]: 'api', [M]: 'machine' },
+    // M has a key file of its own: it cannot unwrap the data key P stores for A.
+    env: { [P]: env, [M]: { ...env, PODIUM_VAULT_KEY_FILE: join(dir, 'other-vault.key') } },
+  })
+  const sockets: WebSocket[] = []
+  try {
+    const ownerA = await memberIn(cluster, A, 'vault-a')
+    const ownerB = await memberIn(cluster, B, 'vault-b')
+    await cluster.workspace(P, { op: 'sealSecret', workspaceId: A })
+    const refusal = await clientIn(cluster, M, A, ownerA.cookie).then(
+      (client) => {
+        sockets.push(client.socket)
+        return 'admitted'
+      },
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    console.log(`[POD-8102] ${engine}: A on M with another vault key: ${refusal}`)
+    expect(refusal).toContain('503')
+    expect(refusal).toContain('workspace_unavailable')
+    const hosts = await hostsOf(cluster, M)
+    expect(hosts.data.ids).not.toContain(A)
+    expect(hosts.live?.ids ?? []).not.toContain(A)
+    expect(hosts.registriesConstructed).toBe(0)
+    const clientB = await clientIn(cluster, M, B, ownerB.cookie)
+    sockets.push(clientB.socket)
+    expect((await hostsOf(cluster, M)).live?.ids).toEqual([B])
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await cluster.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 120_000)
 
 test.each(
   ENGINES,

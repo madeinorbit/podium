@@ -134,7 +134,8 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     op.op === 'createScanEffect' ||
     op.op === 'getEffect' ||
     op.op === 'linkRow' ||
-    op.op === 'peekPairingCode'
+    op.op === 'peekPairingCode' ||
+    op.op === 'sealSecret'
   ) {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
@@ -153,6 +154,13 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       if (op.op === 'getMachineCommand') return await getMachineCommand(store, op.commandId)
       if (op.op === 'peekPairingCode')
         return (await store.machinePairingCodes.peek(op.code, Date.now())) !== undefined
+      if (op.op === 'sealSecret') {
+        await store.vault.seal(
+          { credentialId: 'core-test', type: 'core-test', version: 1 },
+          Buffer.from('core-test'),
+        )
+        return null
+      }
       if (op.op === 'getEffect') return (await store.effects.get(op.effectId)) ?? null
       if (op.op === 'linkRow')
         return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
