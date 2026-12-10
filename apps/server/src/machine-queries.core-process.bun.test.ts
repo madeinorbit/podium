@@ -283,6 +283,19 @@ test.each([
     const runs = (await cluster.jobRuns(0)).filter((run) => run.key.startsWith('relay-ask'))
     expect(runs.map((run) => run.pid)).toEqual([cluster.route(2).pid])
 
+    await cluster.scheduleTestJob(0, {
+      key: 'worker-checkout',
+      payload: { checkoutScan: { machineId, roots: ['/core-test'] } },
+    })
+    await until(
+      async () => (await cluster.jobRuns(0)).some((run) => run.key === 'worker-checkout=0'),
+      'the worker asked checkout.scan',
+      30_000,
+    )
+    expect((await cluster.jobRuns(0)).find((run) => run.key === 'worker-checkout=0')?.pid).toBe(
+      cluster.route(2).pid,
+    )
+
     // (10) The pipe is not reachable through the link holder's public listener.
     const publicCall = await fetch(`${cluster.route(1).httpUrl}/machine-query`, {
       method: 'POST',
@@ -639,9 +652,12 @@ test.each([
   const cluster = await startCoreTestCluster(engine, { roles, env: await pipeEnv(engine, roles) })
   let socket: WebSocket | undefined
   try {
-    const daemon = await cluster.enrollDaemon(1)
+    const daemon = await pairedThrough(cluster, 1)
     const machineId = daemon.machineId as MachineId
-    socket = await cluster.connectDaemon(1, daemon)
+    socket = await cluster.connectDaemon(1, daemon, [
+      CAP_MACHINE_QUERIES_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
     const repository: GitRepositoryWire = {
       path: '/checkout-test/project',
       kind: 'repository',
@@ -650,7 +666,7 @@ test.each([
       worktrees: [{ path: '/checkout-test/feature', branch: 'feature' }],
     }
     const machine = answering(socket, [repository])
-    await reportInventoryOverSocket(socket, fixtureInventory())
+    await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
     await until(
       async () => (await linkRow(cluster, 0, machineId)) !== null,
       'checkout link is visible to the api',

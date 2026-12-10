@@ -544,27 +544,34 @@ if (process.env.PODIUM_E2E_HANDOFF === '1' || process.env.PODIUM_E2E_MULTI_MACHI
   })
   await harnessStore.repos.updateRepoOrigin(hostMachineId(), SCRATCH_REPO, E2E_ORIGIN)
   await harnessStore.repos.addRepo(E2E_TARGET_REPO, targetId, E2E_ORIGIN)
-  await server.registry.gateway.attachDaemon(targetId, (msg) => {
-    if (msg.type === 'scanReposRequest') {
-      void server.registry.gateway.routeDaemonFrame(targetId, {
-        type: 'scanReposResult',
-        requestId: msg.requestId,
-        repositories: [
-          {
-            path: E2E_TARGET_REPO,
-            kind: 'repository',
-            branch: 'main',
-            headSha: execFileSync('git', ['-C', E2E_TARGET_REPO, 'rev-parse', 'HEAD'], {
-              encoding: 'utf8',
-            }).trim(),
-            originUrl: E2E_ORIGIN,
-            worktrees: [],
+  await server.registry.gateway.attachDaemon(
+    targetId,
+    (msg) => {
+      if (msg.type === 'machineQuery' && msg.kind === 'checkout.scan') {
+        void server.registry.gateway.routeDaemonFrame(targetId, {
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: {
+            repositories: [
+              {
+                path: E2E_TARGET_REPO,
+                kind: 'repository',
+                branch: 'main',
+                headSha: execFileSync('git', ['-C', E2E_TARGET_REPO, 'rev-parse', 'HEAD'], {
+                  encoding: 'utf8',
+                }).trim(),
+                originUrl: E2E_ORIGIN,
+                worktrees: [],
+              },
+            ],
+            diagnostics: [],
           },
-        ],
-        diagnostics: [],
-      })
-    }
-  })
+        })
+      }
+    },
+    ['machine.queries.v1'],
+  )
   await reportInventoryToServer(server.registry, targetId, {
     os: 'linux',
     arch: 'x64',

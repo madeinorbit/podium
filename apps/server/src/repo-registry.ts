@@ -48,16 +48,9 @@ export function isBranchName(name: string): boolean {
     .every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
 }
 
-/** Persisted list of absolute repo-root paths, backed by SessionStore. Shared by all
- *  clients so the repo list survives and shows on every device (desktop + phone).
- *
- *  Multi-machine: repos are keyed (machine_id, path). The optional `machineId`
- *  parameter on `list`/`add`/`remove` selects a specific machine's repos; omitting
- *  it returns/uses all machines (back-compat for callers that don't know the machine),
- *  except `add` which defaults to the registry's default machine so a single-machine
- *  install attributes the repo to its one machine. `rescanUsable()` asks the checkout query of each
- *  eligible machine and stamps each returned `GitRepositoryWire`
- *  with the responding machine's id. */
+/** Registered repository paths, scoped to their machine. An omitted machine
+ * lists every workspace machine; adding resolves the default machine. Refresh
+ * asks the checkout query of each eligible machine and publishes checkout rows. */
 /** What a repo write commits on (ADR 12 D9). */
 export type RepoWriter = IssueWriter
 

@@ -469,8 +469,8 @@ it.each([
     }),
   ).rejects.toThrow(expected)
   const scans = (await records(o)).filter(
-    (row) => row.kind === FOLDER_SCAN_KIND || row.kind === MACHINE_SCAN_KIND,
+    (row) => row?.kind === FOLDER_SCAN_KIND || row?.kind === MACHINE_SCAN_KIND,
   )
   expect(scans).toHaveLength(2)
-  expect(scans.every((row) => row.status === 'failed')).toBe(true)
+  expect(scans.every((row) => row?.status === 'failed')).toBe(true)
 })

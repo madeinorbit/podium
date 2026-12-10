@@ -11,6 +11,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 const TEST_PRINCIPAL = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
@@ -75,11 +76,12 @@ describe('appRouter', () => {
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
-    await call.sessions.create({
+    const { sessionId } = await call.sessions.create({
       agentKind: 'grok',
       cwd: '/p',
       initialPrompt: 'do the thing',
     })
+    await runStarted(registry, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',

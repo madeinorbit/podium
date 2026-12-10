@@ -488,14 +488,14 @@ describe('work outside the database runs once after the commit, never after a ro
     await o.store.repos.addRepo('/abs/branches-6417', host)
     const store = vi.spyOn(o.store.repos, 'setRepoDefaultParentBranch')
     const asked: boolean[] = []
-    vi.spyOn(o.reg.modules.rpc, 'repoOp').mockImplementation((async (
-      _op: string,
-      _path: string,
-      input: { ref?: string },
-    ) => {
-      asked.push(spanOpen())
-      return { ok: input.ref !== 'refs/heads/missing', output: '' }
-    }) as never)
+    vi.mocked(o.reg.modules.machineQueries.ask).mockImplementation(
+      async (kind, _machineId, request) => {
+        if (kind.kind === 'checkout.scan') return { repositories: [], diagnostics: [] }
+        const input = request as { args?: { ref?: string } }
+        asked.push(spanOpen())
+        return { ok: input.args?.ref !== 'refs/heads/missing', output: '' }
+      },
+    )
 
     const refused = await submit(
       o,

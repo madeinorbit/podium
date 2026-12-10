@@ -15,7 +15,7 @@
  *   with the key `reaction:<session id>`; any other session's run does nothing.
  */
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
-import { TEST_ECHO_QUERY } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, TEST_ECHO_QUERY } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { composedLedgerOf } from '../ledger-composition'
@@ -41,6 +41,7 @@ export const TestJobPayload = z
   .object({
     /** Keep the loop busy this long before the write. */
     computeMs: z.number().optional(),
+    checkoutScan: z.object({ machineId: z.string(), roots: z.array(z.string()) }).optional(),
     /** Save an effect record from inside the worker's real job commit. */
     effectId: z.string().optional(),
     /** Wait this long (ended early by the abort signal) before the write. */
@@ -56,7 +57,7 @@ export const TestJobPayload = z
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session, effectId, issue, ask } = ctx.payload
+  const { computeMs, sleepMs, session, effectId, issue, ask, checkoutScan } = ctx.payload
   let echoed = ''
   if (ask !== undefined) {
     if (ctx.machineQueries === undefined) throw new Error('the run has no machine queries')
@@ -67,6 +68,16 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
       { signal: ctx.signal },
     )
     echoed = `=${answer.text}`
+  }
+  if (checkoutScan !== undefined) {
+    if (!ctx.machineQueries) throw new Error('the run has no machine queries')
+    const result = await ctx.machineQueries.ask(
+      MACHINE_QUERY_KINDS.checkoutScan,
+      asMachineId(checkoutScan.machineId),
+      { roots: checkoutScan.roots, includeHome: false, maxDepth: 0 },
+      { signal: ctx.signal },
+    )
+    echoed = `=${result.repositories.length}`
   }
   if (computeMs !== undefined) {
     const until = performance.now() + computeMs

@@ -147,20 +147,4 @@ describe('checkout.scan', () => {
     expect(two.sent).toEqual([])
   })
 
-  it.each([
-    'machine-offline',
-    'timeout',
-    'link-lost',
-  ] as const)('uses registered memory roots when the scan is %s', async (reason) => {
-    const roots = await memoryBreakdownRoots({
-      repos: { list: async () => ['/repo'] } as never,
-      machines: { defaultMachine: async () => MACHINE },
-      machineQueries: {
-        ask: async () => {
-          throw new MachineQueryRefused(reason)
-        },
-      } as never,
-    })
-    expect(roots).toEqual(['/repo'])
-  })
 })

@@ -87,17 +87,7 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
     if (op.op === 'checkoutFacts') {
       const machineId = asMachineId(op.machineId)
-      return {
-        roots: await memoryBreakdownRoots(store, machineId),
-        repos: new RepoRegistry(registry, store),
-            machines: registry.modules.machines,
-            machineQueries: registry.modules.machineQueries,
-          },
-          machineId,
-        ),
-        repos: await store.repos.listRepos(machineId),
-        checkouts: await store.checkouts.ofMachine(machineId),
-      }
+      return { roots: await memoryBreakdownRoots(store, machineId), repos: await store.repos.listRepos(machineId), checkouts: await store.checkouts.ofMachine(machineId) }
     }
     if (op.op === 'ask') {
       const ask = async () => {

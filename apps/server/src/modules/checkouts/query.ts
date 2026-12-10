@@ -28,7 +28,15 @@ defineQueryKind({
     const machine = await store.machines.getMachine(machineId)
     // Unknown machines are left to the route, which answers machine-offline.
     if (machine) {
-      const rejection = structuralEligibility({ ...machine, online: false }, HOST_REPOS)
+      const rejection = structuralEligibility(
+        {
+          id: machine.id,
+          revokedAt: machine.revokedAt,
+          serviceAssignment: machine.serviceAssignment,
+          online: false,
+        },
+        HOST_REPOS,
+      )
       if (rejection) {
         throw new MachineQueryRefused(
           'forbidden',

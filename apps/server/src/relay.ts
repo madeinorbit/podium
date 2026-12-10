@@ -1750,7 +1750,7 @@ export class SessionRegistry {
     // A worktree the server created or removed (an issue start, a handoff
     // import, POD-821) is a change of that machine's checkouts: it is scanned,
     // and what moved reaches every device as `checkout` records (POD-6644).
-    // The service is composed below the daemon RPC it scans through.
+    // The service is composed below the machine query service it scans through.
     let checkouts: CheckoutsService | undefined
     const broadcastWorktreesChanged = (_repoPath: string, machineId?: MachineId): void => {
       void (async () => {

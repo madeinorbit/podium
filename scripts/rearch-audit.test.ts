@@ -489,7 +489,7 @@ describe('inventory checks', () => {
     const ctx = ctxOf({
       'apps/server/src/router.ts': [
         'mods(ctx).sessions.list()',
-        'ctx.registry.modules.rpc.scanRepos([])',
+        'ctx.registry.modules.machineQueries.ask(kind, machineId, { roots: [] })',
         'const s = sessionStore',
       ].join('\n'),
     })
