@@ -93,15 +93,15 @@ it('maintains canonical web session concerns without counting archives, shells o
     expect(f.pool.queries.collapsed('z-twin')).toBe(false)
     expect(issuePages(f.pool).closeFacts('target')).not.toBe(LOADING)
     expect(issuePages(f.pool).closeFacts('absent')).toBeUndefined()
-    // Only live working + headless are green; offers and parked phases are not.
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
+    // Only the live working session is green; offers and parked phases are not.
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 1 })
     f.publish({
       type: 'update',
       rows: [
         session('a-twin', { status: 'live', resume: { kind: 'codex-thread', value: 'twins' } }),
       ],
     })
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 3 })
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
   } finally {
     f.pool.dispose()
   }

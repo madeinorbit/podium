@@ -416,7 +416,7 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
     args: { issueId: 'i1' },
     expect: ['s1', 's10'],
   },
-  { rule: 'issueProjection.tree > session.ofIssue', args: { issueId: 'i3' }, expect: ['s6'] },
+  { rule: 'issueProjection.tree > session.ofIssue', args: { issueId: 'i3' }, expect: ['s6', 's7'] },
   // A tree's archived roster seats, not a shell's (POD-7580). The tree's edges come
   // whole (no where of their own), so `issueDep.toIssue` below answers them.
   {
