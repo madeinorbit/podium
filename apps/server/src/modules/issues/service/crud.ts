@@ -879,7 +879,8 @@ export class IssueCrudModule {
     const bytes = found ? new Uint8Array(await new Response(found.body).arrayBuffer()) : undefined
     const current = await this.store.deps.store.pendingUploads.get(uploadId)
     if (current?.move) return 'moving'
-    return current?.claimed?.issueId === issueId ? bytes : undefined
+    // The day-old pending row may have expired while its permanent panel artifact stays.
+    return current && current.claimed?.issueId !== issueId ? undefined : bytes
   }
 
   /** artifact-remove that also deletes the snapshot's store dir.

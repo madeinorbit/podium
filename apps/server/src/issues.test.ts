@@ -7662,6 +7662,22 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     }
   })
 
+  it('delivers a permanent panel artifact after its pending row expires', async () => {
+    const { base, svc, issue, owner, upload } = await claimHarness()
+    try {
+      await svc.crud.panelChatUploadClaim(svc.reports.store.serverWriter, issue.id, {
+        uploadId: upload.id,
+        ownerUserId: owner,
+      })
+      await svc.reports.store.deps.store.pendingUploads.delete(upload.id)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toEqual(
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      )
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it('moves the upload into the issue as a chat-upload artifact, once', async () => {
     const { base, svc, issue, owner, upload, pending } = await claimHarness()
     try {

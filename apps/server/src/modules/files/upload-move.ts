@@ -21,8 +21,10 @@ export interface UploadClaim {
 
 /** No waiting or storage I/O in a workspace write, including a caller's enclosing write. */
 function outsideWrite(): void {
-  if (spanOpen())
-    throw new IssueRefusal('file attachments must be claimed outside the message write')
+  if (spanOpen()) {
+    log.error('upload move wait attempted inside a workspace write')
+    throw new IssueRefusal(UPLOAD_MOVE_TIMEOUT)
+  }
 }
 
 /** Begin every file together, then await ONE bounded result for the whole message or launch. */

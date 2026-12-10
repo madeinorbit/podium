@@ -1,5 +1,5 @@
 /**
- * THE ONLY CHAT UPLOAD MOVER. A jobs hold orders storage effects across processes. Copies
+ * THE ONLY CHAT UPLOAD MOVER. A job's hold orders storage effects across processes. Copies
  * and deletes run outside every database transaction; the panel and row finish together.
  *
  * Remaining window: a holder cut off from the database, but not storage, for longer than a

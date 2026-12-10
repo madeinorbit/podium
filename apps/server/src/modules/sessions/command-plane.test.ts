@@ -476,11 +476,11 @@ describe('held chat uploads (POD-2148)', () => {
 
     expect(first).toMatchObject({
       ok: false,
-      reason: 'file attachments must be claimed outside the message write',
+      reason: UPLOAD_MOVE_TIMEOUT,
     })
     expect(again).toMatchObject({
       ok: false,
-      reason: 'file attachments must be claimed outside the message write',
+      reason: UPLOAD_MOVE_TIMEOUT,
     })
     expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []).toEqual([])
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])

@@ -383,7 +383,7 @@ describe('durable chat upload moves', () => {
 
   it('refuses waiting inside a write before scheduling anything', async () => {
     const f = await fixture()
-    await expect(f.store.transact(() => f.claim())).rejects.toThrow('outside the message write')
+    await expect(f.store.transact(() => f.claim())).rejects.toThrow(UPLOAD_MOVE_TIMEOUT)
     expect((await f.store.pendingUploads.get(f.row.id))?.move).toBeUndefined()
   })
 
