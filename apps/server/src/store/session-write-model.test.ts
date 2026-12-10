@@ -46,9 +46,7 @@ async function until(check: () => boolean | Promise<boolean>, ms: number, what: 
   return performance.now() - started
 }
 
-async function openMachine(path: string) {
-  const store = await openTestStore(path, MACHINE)
-  stores.push(store)
+async function openMachine(store: SessionStore) {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, () => {})
@@ -77,7 +75,13 @@ async function openApi(path: string) {
 
 async function twoProcesses() {
   const path = join(root, `podium-${++files}.db`)
-  const m = await openMachine(path)
+  // The api processes open before M's registry runs: a second writer of a SQLite file takes the
+  // file's lock to open, which M's writes would hold.
+  const store = await openTestStore(path, MACHINE)
+  stores.push(store)
+  const a = await openApi(path)
+  const b = await openApi(path)
+  const m = await openMachine(store)
   const { sessionId } = await m.reg.modules.sessions.createSession({
     agentKind: 'claude-code',
     cwd: '/write-model',
@@ -90,10 +94,9 @@ async function twoProcesses() {
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  const a = await openApi(path)
   const id = sessionId as SessionId
   const resident = () => m.reg.modules.sessions.sessions.get(id)
-  return { path, m, a, id, resident }
+  return { path, m, a, b, id, resident }
 }
 
 let since = 0
@@ -124,7 +127,7 @@ describe('a rename by an api process and a machine write of the same row (1)', (
     const row = await t.a.store.sessions.getSession(t.id)
     expect(row?.name).toBe('renamed by A')
     expect(row?.nameSource).toBe('user')
-    expect(row?.agentStateJson).toContain('working')
+    expect(row?.agentState).toMatchObject({ phase: 'working' })
   })
 
   it('keeps exited when A renames after M saved the exit', async () => {
@@ -163,7 +166,7 @@ describe('the machine side writes its own columns only (2)', () => {
       named.filter((key) => SESSION_COLUMN_OWNER[key as SessionsColumn] === 'request'),
     ).toEqual([])
     const row = await t.a.store.sessions.getSession(t.id)
-    expect(row?.agentStateJson).toContain('working')
+    expect(row?.agentState).toMatchObject({ phase: 'working' })
     expect(row?.title).toBe('Fixing the parser')
   })
 
@@ -306,10 +309,12 @@ describe('a late cwd report after a move (5a)', () => {
           { machineId: MACHINE },
         ),
     )
-    await reportToServer(t.m.reg, MACHINE, 'sessionCwd', {
-      sessionId: t.id,
-      cwd: '/late-report',
-      kind: 'main',
+    // The report passed its machine check before the move committed: its write is in flight.
+    const daemon = (
+      t.m.reg.modules.sessions as unknown as { deps: { writers: { daemon: SessionWriter } } }
+    ).deps.writers.daemon
+    await t.m.reg.modules.sessions.repository.write(daemon, t.resident()!, (draft) => {
+      draft.cwd = '/late-report'
     })
     const row = await t.a.store.sessions.getSession(t.id)
     expect(row).toMatchObject({ cwd: '/moved', machineId: target })
@@ -321,12 +326,11 @@ describe('the birth ref, allocated once across processes (6)', () => {
   it('gives one draft ref and takes one draft number, either order', async () => {
     for (const first of ['a', 'b'] as const) {
       const t = await twoProcesses()
-      const b = await openApi(t.path)
       const repoPath = `/repo-${first}`
       await t.m.store.repos.addRepo(repoPath, MACHINE)
       const repoId = (await t.m.store.repos.listRepos()).find((repo) => repo.path === repoPath)!
         .repoId!
-      const [x, y] = first === 'a' ? [t.a, b] : [b, t.a]
+      const [x, y] = first === 'a' ? [t.a, t.b] : [t.b, t.a]
       const answers = await Promise.all([
         x.write((rows, scope) => rows.allocateRef(scope, t.id, { repoId })),
         y.write((rows, scope) => rows.allocateRef(scope, t.id, { repoId })),
