@@ -98,4 +98,14 @@ describe('agentActivityAt (POD-8052)', () => {
     expect(confirmed(iso(NOW - CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS))).toBe(true)
     expect(confirmed(iso(NOW - CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS - 1))).toBe(false)
   })
+
+  it('(12) the activity reading time counts too: newer confirms, older or absent changes nothing', () => {
+    const old = iso(NOW - 2 * CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
+    const quiet = row({ lastActiveAt: old, agentState: { phase: 'working', since: old } })
+    expect(isAgentConfirmedComputing(quiet, NOW)).toBe(false)
+    expect(isAgentConfirmedComputing(quiet, NOW, iso(NOW - 60_000))).toBe(true)
+    expect(isAgentConfirmedComputing(quiet, NOW, null)).toBe(false)
+    expect(isAgentConfirmedComputing(quiet, NOW, 'garbage')).toBe(false)
+    expect(agentActivityAt(row(), iso(NOW - 60_000))).toBe(NOW)
+  })
 })

@@ -39,15 +39,18 @@ export const CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS = 15 * 60 * 1_000
 
 /**
  * The time a working phase is confirmed from (POD-8052): the newest of the phase's start
- * (`agentState.since`) and the session's last activity (`lastActiveAt`, which the machine moves
- * on every runtime event and while it observes the agent working). `undefined` when neither
- * parses. The one rule of {@link isAgentConfirmedComputing} and of every reader that needs the
- * moment the confirmation runs out.
+ * (`agentState.since`), the session's last activity (`lastActiveAt`, which the machine moves
+ * on every runtime event and while it observes the agent working) and, when the reader has one,
+ * the fine activity time of the session's activity reading (`readingActivityAt`, POD-8049: the
+ * last value, live or last known). `undefined` when none parses. An absent or unknown reading
+ * only leaves the record's times to judge from. The one rule of {@link isAgentConfirmedComputing}
+ * and of every reader that needs the moment the confirmation runs out.
  */
 export function agentActivityAt(
   row: Pick<AgentComputingFields, 'agentState' | 'lastActiveAt'>,
+  readingActivityAt?: string | null,
 ): number | undefined {
-  const times = [row.agentState?.since, row.lastActiveAt]
+  const times = [row.agentState?.since, row.lastActiveAt, readingActivityAt]
     .map((stamp) => Date.parse(stamp ?? ''))
     .filter(Number.isFinite)
   return times.length > 0 ? Math.max(...times) : undefined
@@ -76,10 +79,18 @@ export function isAgentComputing(row: AgentComputingFields): boolean {
  * longer knows that the preserved working phase still describes the process.
  * Counting that row until some later lifecycle event arrives turns an outage
  * into an ever-growing "agents working" headline.
+ *
+ * `readingActivityAt` is the last value of the session's activity reading (POD-8049), so a
+ * silently working agent whose record time stands still stays confirmed while its machine keeps
+ * reporting.
  */
-export function isAgentConfirmedComputing(row: AgentComputingFields, nowMs: number): boolean {
+export function isAgentConfirmedComputing(
+  row: AgentComputingFields,
+  nowMs: number,
+  readingActivityAt?: string | null,
+): boolean {
   if (row.status !== 'live' || row.reconnecting) return false
   if (!isAgentComputing(row)) return false
-  const activityAt = agentActivityAt(row)
+  const activityAt = agentActivityAt(row, readingActivityAt)
   return activityAt !== undefined && nowMs - activityAt <= CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS
 }

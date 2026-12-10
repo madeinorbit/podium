@@ -1,4 +1,9 @@
-import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asMachineId,
+  asSessionId,
+  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
+} from '@podium/model'
 import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
@@ -39,6 +44,7 @@ function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
 }
 
 interface FakeSession {
+  sessionId: Session['sessionId']
   status: Session['status']
   machineId: Session['machineId']
   archived: boolean
@@ -48,8 +54,13 @@ interface FakeSession {
   agentState: AgentRuntimeState
 }
 
-function live(phase: AgentRuntimeState['phase']): FakeSession {
+let nextFake = 0
+function live(
+  phase: AgentRuntimeState['phase'],
+  sessionId = asSessionId(`concurrency-${++nextFake}`),
+): FakeSession {
   return {
+    sessionId,
     status: 'live',
     machineId: CONNECTED,
     archived: false,
@@ -172,6 +183,76 @@ describe('AgentConcurrencyHistory', () => {
 
     expect(rows.map((row) => row.payload)).toEqual([{ count: 1 }, { count: 0 }])
     history.dispose()
+  })
+})
+
+describe('the saved activity time in the count (POD-8049)', () => {
+  const recorder = (sessions: FakeSession[], reads: (readonly string[])[], activityAt: string) => {
+    const rows: PodiumEventRecord[] = []
+    const history = new AgentConcurrencyHistory({
+      sessions: () => sessions,
+      readActivityAt: async (ids) => {
+        reads.push(ids)
+        return new Map(ids.map((id) => [id, activityAt]))
+      },
+      events: {
+        async appendEventGrouped(
+          input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null },
+        ) {
+          rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
+          return rows.length
+        },
+        listKindSubjectSinceWithPrior: async () => rows,
+        listEventsSince: async () => [],
+      },
+      bus: new EventBus(),
+      now: () => NOW,
+    })
+    return { history, rows }
+  }
+  /** Working, but the record's times are older than the evidence window. */
+  const quietRecord = (sessionId: string): FakeSession => {
+    const old = new Date(NOW - 2 * CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS).toISOString()
+    return {
+      ...live('working', asSessionId(sessionId)),
+      lastActiveAt: old,
+      agentState: { ...state('working'), since: old },
+    }
+  }
+
+  it('(12) a fresh reading time confirms a turn whose record time is old; none does not', () => {
+    const session = quietRecord('s-quiet')
+    const fresh = new Date(NOW - 1_000).toISOString()
+    expect(workingAgentCount([session], NOW)).toBe(0)
+    expect(workingAgentCount([session], NOW, undefined, () => fresh)).toBe(1)
+    // An older reading than the record never lowers it.
+    expect(workingAgentCount([live('working')], NOW, undefined, () => session.lastActiveAt)).toBe(1)
+  })
+
+  it('(12) a sample reads the activity once, for the live working and compacting sessions only', async () => {
+    const reads: (readonly string[])[] = []
+    const sessions = [
+      quietRecord('s-working'),
+      { ...quietRecord('s-compacting'), agentState: state('compacting') },
+      { ...quietRecord('s-idle'), agentState: state('idle') },
+      { ...quietRecord('s-exited'), status: 'exited' as const },
+    ]
+    const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
+    expect(await history.capture()).toBe(2)
+    expect(reads).toEqual([['s-working', 's-compacting']])
+    expect(rows.map((row) => row.payload)).toEqual([{ count: 2 }])
+    history.dispose()
+  })
+
+  it('(12b) the history read never samples: no activity read, no row, with or without sessions', async () => {
+    for (const sessions of [[], [quietRecord('s-api')]]) {
+      const reads: (readonly string[])[] = []
+      const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
+      await history.history()
+      expect(reads).toEqual([])
+      expect(rows).toEqual([])
+      history.dispose()
+    }
   })
 })
 
