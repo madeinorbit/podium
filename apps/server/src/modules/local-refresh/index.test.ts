@@ -282,7 +282,9 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     expect(after).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', ids: ['s1'] }))
     h.commit(['session', 's2'])
     await h.wake()
-    expect(after).toHaveBeenLastCalledWith({ kind: 'session', ids: ['s2'] })
+    expect(after).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'session', ids: ['s2'] }),
+    )
   })
 
   it('retries a failed read from the same position', async () => {

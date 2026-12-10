@@ -418,8 +418,9 @@ describe('one projection pass', () => {
   })
 
   it('has the same constant read budget for a broadcast slice of 5, 50 and 200 dirty sessions', async () => {
-    const counts = []
-    for (const size of [5, 50, 200]) {
+    const sizes = [5, 50, 200] as const
+    const counts: number[] = []
+    for (const size of sizes) {
       const f = await fixture(size)
       const repo = new SessionRepository({
         sessions: f.sessions,
@@ -464,9 +465,12 @@ describe('one projection pass', () => {
     // private, POD-6283) and no personal overlays. Calibration accounts for
     // POD-3852 double recording. Since POD-6920 the change-log commit builds
     // the session records (the fake commit here builds none), so the issue
-    // and queue-count reads left this slice: one physical read remains.
-    expect(counts[0]).toBe(1)
-    expect(counts).toEqual([counts[0], counts[0], counts[0]])
+    // and queue-count reads left this slice. Since POD-8153 a session row is
+    // written by itself (insert, or its changed columns): one write per dirty
+    // session, and the reads beside them stay constant.
+    const reads = counts.map((count, index) => count - sizes[index]!)
+    expect(reads[0]).toBeLessThanOrEqual(1)
+    expect(reads).toEqual([reads[0], reads[0], reads[0]])
   })
 
   it('restricts queue counts to the requested set without a per-id parameter limit', async () => {

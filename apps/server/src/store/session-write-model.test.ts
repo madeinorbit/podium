@@ -251,47 +251,48 @@ describe('the follower around loads and failed writes (3, 4)', () => {
     expect((await t.a.store.sessions.getSession(t.id))?.name).toBe('kept')
   })
 
-  it('has a rename committed between the load's row read and its install', async () => {
-  const t = await twoProcesses()
-  await t.m.reg.dispose()
-  registries.splice(registries.indexOf(t.m.reg), 1)
-  const read = t.m.store.sessions.sessionsWithStatuses.bind(t.m.store.sessions)
-  vi.spyOn(t.m.store.sessions, 'sessionsWithStatuses').mockImplementationOnce(async (statuses) => {
-    const rows = await read(statuses)
-    // After the row read: the rows the load installs hold the old name.
-    await t.a.write((r, scope) => r.rename(scope, t.id, { name: 'renamed during the load' }))
-    return rows
-  })
-  const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
-  registries.push(reg)
-  await until(
+  it('has a rename committed between the row read of the load and its install', async () => {
+    const t = await twoProcesses()
+    await t.m.reg.dispose()
+    registries.splice(registries.indexOf(t.m.reg), 1)
+    const read = t.m.store.sessions.sessionsWithStatuses.bind(t.m.store.sessions)
+    vi.spyOn(t.m.store.sessions, 'sessionsWithStatuses').mockImplementationOnce(
+      async (statuses) => {
+        const rows = await read(statuses)
+        // After the row read: the rows the load installs hold the old name.
+        await t.a.write((r, scope) => r.rename(scope, t.id, { name: 'renamed during the load' }))
+        return rows
+      },
+    )
+    const reg = await SessionRegistry.create(t.m.store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    await until(
       () => reg.modules.sessions.sessions.get(t.id)?.name === 'renamed during the load',
       3_000,
       'the follower reads the session again',
     )
+  })
+
+  it('has a rename committed between the row read of a restore and its install', async () => {
+    const t = await twoProcesses()
+    t.m.reg.modules.sessions.repository.evictResident(t.resident()!)
+    expect(t.resident()).toBeUndefined()
+    const load = t.m.store.sessions.loadSession.bind(t.m.store.sessions)
+    vi.spyOn(t.m.store.sessions, 'loadSession').mockImplementationOnce(async (id) => {
+      const row = await load(id)
+      await t.a.write((r, scope) => r.rename(scope, t.id, { name: 'renamed during the restore' }))
+      return row
+    })
+    await t.m.reg.modules.sessions.residency.withSession(t.id, 'test', async () => undefined)
+    await until(
+      () => t.resident()?.name === 'renamed during the restore',
+      3_000,
+      'the follower reads the restored session again',
+    )
+  })
 })
 
-it('has a rename committed between a materialize's row read and its install', async () => {
-const t = await twoProcesses()
-t.m.reg.modules.sessions.repository.evictResident(t.resident()!)
-expect(t.resident()).toBeUndefined()
-const load = t.m.store.sessions.loadSession.bind(t.m.store.sessions)
-vi.spyOn(t.m.store.sessions, 'loadSession').mockImplementationOnce(async (id) => {
-  const row = await load(id)
-  await t.a.write((r, scope) => r.rename(scope, t.id, { name: 'renamed during the restore' }))
-  return row
-})
-await t.m.reg.modules.sessions.residency.withSession(t.id, 'test', async () => undefined)
-await until(
-  () => t.resident()?.name === 'renamed during the restore',
-  3_000,
-  'the follower reads the restored session again',
-)
-})
-})
-
-describe('a late cwd report after a move (5a)', () =>
-{
+describe('a late cwd report after a move (5a)', () => {
   it('answers condition-failed: the row keeps the move and the object installs it', async () => {
     const t = await twoProcesses()
     t.m.reg.sessionFollower.close()
@@ -314,11 +315,9 @@ describe('a late cwd report after a move (5a)', () =>
     expect(row).toMatchObject({ cwd: '/moved', machineId: target })
     expect(t.resident()).toMatchObject({ cwd: '/moved', machineId: target })
   })
-}
-)
+})
 
-describe('the birth ref, allocated once across processes (6)', () =>
-{
+describe('the birth ref, allocated once across processes (6)', () => {
   it('gives one draft ref and takes one draft number, either order', async () => {
     for (const first of ['a', 'b'] as const) {
       const t = await twoProcesses()
@@ -343,11 +342,9 @@ describe('the birth ref, allocated once across processes (6)', () =>
       await t.m.reg.dispose()
     }
   })
-}
-)
+})
 
-describe('updateColumns (8)', () =>
-{
+describe('updateColumns (8)', () => {
   it('writes one session change for a rename, and answers absent and condition-failed as values', async () => {
     const t = await twoProcesses()
     const before = (await t.a.store.sync.changesSince(0, 100_000)).at(-1)?.seq ?? 0
@@ -392,11 +389,9 @@ describe('updateColumns (8)', () =>
     })
     expect((await t.a.store.sessions.getSession(t.id))?.name).toBe('the person')
   })
-}
-)
+})
 
-describe('a restart of the machine process (9)', () =>
-{
+describe('a restart of the machine process (9)', () => {
   it('reads the resident sessions from rows: a rename made while it was down is in its copy', async () => {
     const t = await twoProcesses()
     await t.m.reg.dispose()
@@ -411,5 +406,4 @@ describe('a restart of the machine process (9)', () =>
     )
     expect(name).toBe('renamed while down')
   })
-}
-)
+})
