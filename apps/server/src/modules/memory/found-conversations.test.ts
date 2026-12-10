@@ -19,7 +19,7 @@ async function fixture() {
     rehearseBoot: true,
   })
   opened.push(registry)
-  await store.machines.registerMachine({
+  await store.machines.upsertMachine({
     id: machineId,
     name: 'Found machine',
     hostname: 'machine.example.invalid',
