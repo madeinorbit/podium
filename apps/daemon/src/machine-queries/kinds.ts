@@ -21,6 +21,7 @@ import type {
   QueryParsedRequest,
 } from '@podium/protocol'
 import type { DaemonContext } from '../control/context'
+import type { ManagementAccount } from '../harness-management.js'
 
 /** What a handler gets besides the request. */
 export interface QueryRunContext {
@@ -41,6 +42,8 @@ export interface QueryRunContext {
   readonly harnessInstalls?: DaemonContext['harnessInstalls']
   /** The ports the login copy reads and writes the machine's own login through (POD-8027). */
   readonly credentials?: () => CredentialHandlerPorts
+  /** The account the machine's own logins live in (POD-6534), for `codex.complete` (POD-8028). */
+  readonly managementAccount?: () => Promise<ManagementAccount | undefined>
 }
 
 /** An outcome of the question a person should read: answered `failed` with this message. */

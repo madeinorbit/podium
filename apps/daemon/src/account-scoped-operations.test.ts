@@ -57,7 +57,7 @@ vi.mock('@podium/harness/store', async (original) => {
   }
 })
 
-import { codexHandlers } from './control/codex'
+import { answerCodexTurn } from './control/codex'
 import { execHandlers } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
 import { readTranscript } from './control/transcripts'
@@ -407,16 +407,14 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Codex Responses call (stubbed fetch): whose token goes out.
   await block(rows, 'codex responses', async () => {
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    codexHandlers.codexCompleteRequest(asAny(ctx), {
-      type: 'codexCompleteRequest',
-      requestId: 'cx',
-      model: 'gpt-fixture',
-      messages: [{ role: 'user', content: 'hi' }],
-      tools: [],
-      effort: 'low',
-    })
-    await waitFor(sent, 'codexCompleteResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    await answerCodexTurn(
+      { model: 'gpt-fixture', messages: [{ role: 'user', content: 'hi' }], tools: [], effort: 'low' },
+      {
+        signal: new AbortController().signal,
+        managementAccount: async () => await resolveManagementAccount(asAny(ctx)),
+      },
+    )
     rows['codex responses token'] = bearerLabel(seen.get(CODEX_RESPONSES_URL))
     vi.unstubAllGlobals()
   })

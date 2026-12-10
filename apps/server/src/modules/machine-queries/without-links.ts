@@ -1,5 +1,6 @@
 import '../checkouts/query'
 import '../files/asset-query'
+import '../inference/codex-query'
 /**
  * THE MACHINE QUERY SERVICE OF A PROCESS THAT HOLDS NO DAEMON LINK (POD-8030; design POD-8009
  * section 6): the background worker, and a worker's job of a workspace this process did not

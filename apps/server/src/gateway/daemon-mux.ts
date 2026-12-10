@@ -169,9 +169,6 @@ const DISPATCH: Dispatcher = {
   githubCliResult: toRpc,
   repoOpResult: toRpc,
   usageResult: toRpc,
-  // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750) — a correlated
-  // reply like every other daemon verb: one correlator, told who answered.
-  codexCompleteResult: toRpc,
   imageUploadResult: toRpc,
   transcriptReadResult: toRpc,
   dirListResult: toRpc,

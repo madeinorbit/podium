@@ -20,10 +20,12 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { composedLedgerOf } from '../ledger-composition'
 import { sessions } from '../migrations/schema'
+import { onMachineTransport } from '../modules/inference/on-machine'
 import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
 import { defineReaction } from '../modules/reactions/define'
 import { createCoreTestEffect } from './core-test-effects'
+import { codexCall } from './core-test-machine-queries'
 import { applyMailMove, MAIL_MOVE_JOB, MailMove } from './mail-move'
 
 export const TEST_JOB = 'test.job'
@@ -52,13 +54,29 @@ export const TestJobPayload = z
     session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
     /** Ask the machine `test.echo` with this text before the write (POD-8030). */
     ask: z.object({ machineId: z.string(), text: z.string() }).optional(),
+    /** Podium's own model call on a ChatGPT login, asked as `codex.complete` (POD-8028). */
+    codex: z
+      .object({ credentialId: z.string(), actingUserId: z.string(), text: z.string() })
+      .optional(),
   })
   .strict()
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session, effectId, issue, ask, checkoutScan } = ctx.payload
+  const { computeMs, sleepMs, session, effectId, issue, ask, checkoutScan, codex } = ctx.payload
   let echoed = ''
+  if (codex !== undefined) {
+    if (!ctx.machineQueries || !ctx.store) throw new Error('the run has no machine queries')
+    const store = ctx.store
+    const outcome = await codexCall(
+      {
+        store,
+        onMachine: onMachineTransport({ store, queries: ctx.machineQueries, signal: ctx.signal }),
+      },
+      codex,
+    )
+    echoed = `=${outcome.ok ? outcome.text : `refused:${outcome.error}`}`
+  }
   if (ask !== undefined) {
     if (ctx.machineQueries === undefined) throw new Error('the run has no machine queries')
     const answer = await ctx.machineQueries.ask(

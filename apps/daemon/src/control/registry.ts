@@ -1,3 +1,4 @@
+import './codex'
 import './credentials'
 import './git-queries'
 import { createLogger } from '@podium/logger'
@@ -13,7 +14,6 @@ import { contextReadHandlers } from '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
 import { approvalHandlers } from './approvals'
-import { codexHandlers } from './codex'
 import type { ControlHandlers, DaemonContext } from './context'
 import { discoveryHandlers } from './discovery'
 import { execHandlers } from './exec'
@@ -62,7 +62,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...sessionHandlers,
   ...runtimeHandlers,
   ...contextReadHandlers,
-  ...codexHandlers,
   ...discoveryHandlers,
   ...transcriptHandlers,
   ...fileHandlers,

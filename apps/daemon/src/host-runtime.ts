@@ -1539,6 +1539,7 @@ export async function createDaemonHostRuntime(args: {
         workerClient: ctx.workerClient,
         ...(ctx.harnessInstalls ? { harnessInstalls: ctx.harnessInstalls } : {}),
         credentials: () => credentialPorts(ctx),
+        managementAccount: async () => await resolveManagementAccount(ctx),
       }),
     }),
     ...(args.agentState ? { agentState: args.agentState } : {}),

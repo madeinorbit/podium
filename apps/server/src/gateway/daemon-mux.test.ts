@@ -293,9 +293,8 @@ describe('machine scope and the writer class', () => {
     // reply on top of what POD-3070 already absorbed.
     // 39 after direct server cutover adds the correlated serverEndpointResult reply.
     // The draft contract adds one correlated get/set reply.
-    // 42 with the server-side Codex LLM reply (POD-4750) — the correlated
-    // codexCompleteResult answering a daemon-side Responses turn, settled by
-    // the same correlator for the same reason.
+    // 42 with the server-side Codex LLM reply (POD-4750), a correlated reply
+    // settled by the same correlator; since POD-8028 a machine query instead.
     // 47 with the credential management epic's five correlated replies:
     // `oauthLoopbackResult` and the `oauthLoopbackCallback` it relays (Sign in
     // with ChatGPT, POD-6901), and `homeEnsureResult`, `homeRemoveResult` and
@@ -331,8 +330,9 @@ describe('machine scope and the writer class', () => {
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
     // File reads, git state and model enumeration answer through the shared machine-query port.
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
-    // machine queries.
-    expect(rpcFrames.length).toBe(52)
+    // machine queries. 51 once the Codex completion became the `codex.complete` machine query
+    // (POD-8028).
+    expect(rpcFrames.length).toBe(51)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

@@ -5,11 +5,13 @@
  * reads it, the statements a process runs on that table, and a search of every table for a
  * marker. Defined in every Core and in every background worker child before they start.
  */
-import { asMachineId } from '@podium/model'
+import { asMachineId, asUserId, type CredentialId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
+import { complete } from '../modules/inference/complete'
+import { onMachineTransport } from '../modules/inference/on-machine'
 import { defineQueryKind, isMachineQueryRefused } from '../modules/machine-queries'
 import type { LinkRows } from '../modules/machine-queries/link-rows'
 import type { SessionRegistry } from '../relay'
@@ -73,6 +75,13 @@ export type CoreMachineQueriesOp =
   | { op: 'search'; marker: string }
   /** What this process's machines service holds of the machine's credential: {@link CredentialHeld}. */
   | { op: 'credentialHeld'; machineId: string }
+  /** A ChatGPT login credential of the machine's custodian, with the login's fingerprint. */
+  | { op: 'codexLogin'; machineId: string; fingerprint: string }
+  /**
+   * Podium's own model call on that credential, wired as `relay.ts` wires it (POD-8028): the
+   * answer's text or the error's sentence, and how long it took.
+   */
+  | { op: 'codexComplete'; credentialId: string; actingUserId: string; text: string }
 
 /**
  * What one process's `MachinesService` holds in memory of a machine's credential (POD-8107):
@@ -205,7 +214,54 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
         revoked: machines.revokedMachines.has(machineId),
       } satisfies CredentialHeld
     }
+    if (op.op === 'codexLogin') {
+      const owner = await store.machines.custodian(asMachineId(op.machineId))
+      if (!owner) throw new Error(`machine ${op.machineId} has no custodian`)
+      const credential = await store.credentials.insert({
+        ownerUserId: owner,
+        label: 'ChatGPT login',
+        type: 'openai.chatgpt-login',
+        identity: { fingerprint: op.fingerprint },
+      })
+      return { credentialId: credential.id, actingUserId: owner }
+    }
+    if (op.op === 'codexComplete') {
+      return await codexCall(
+        {
+          store,
+          onMachine: onMachineTransport({
+            store,
+            queries: registry.modules.machineQueries,
+            linked: (machineId) => registry.modules.machines.hasDaemon(machineId),
+          }),
+        },
+        op,
+      )
+    }
     return await search(registry, op.marker)
+  }
+}
+
+/** One model call on the on-machine route; never throws, so a test reads the outcome. */
+export async function codexCall(
+  deps: Parameters<typeof complete>[0],
+  op: { credentialId: string; actingUserId: string; text: string },
+): Promise<{ ok: boolean; text?: string; error?: string; ms: number }> {
+  const started = performance.now()
+  try {
+    const result = await complete(deps, {
+      credentialId: op.credentialId as CredentialId,
+      model: 'gpt-fixture',
+      messages: [{ role: 'user', content: op.text }],
+      actingUserId: asUserId(op.actingUserId),
+    })
+    return { ok: true, text: result.text, ms: performance.now() - started }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      ms: performance.now() - started,
+    }
   }
 }
 

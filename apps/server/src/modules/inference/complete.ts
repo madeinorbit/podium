@@ -10,7 +10,9 @@
  *  - `http`: the server calls the provider with the secret, read through
  *    `withSecret` for the length of the call and never kept, logged or thrown;
  *  - `on-machine`: the machine whose harness home holds the login runs the
- *    call and only the answer comes back (`codex-machine.ts`, POD-4750).
+ *    call and only the answer comes back (`codex-machine.ts`, POD-4750), as the
+ *    machine query `codex.complete` (`on-machine.ts`, POD-8028). A refusal of
+ *    the query is this route's own error, asked once and never retried.
  *  - `http` with `openai-responses`: a ChatGPT plan signed in to Podium (§11);
  *    the keeper hands out a fresh access token and the server calls OpenAI.
  *
@@ -63,6 +65,7 @@ import {
 import { classifyCredentialFailure, httpStatusOf } from '../credentials/health'
 import { credentialIdFromLegacy } from '../credentials/legacy-ids'
 import { SecretUnavailableError, withSecret } from '../credentials/vault'
+import { isMachineQueryRefused, type MachineQueryRefused } from '../machine-queries/refusal'
 import { CredentialRefusal } from '../sessions/launch-config'
 
 const log = createLogger('server:inference')
@@ -90,15 +93,17 @@ export interface CompleteResult {
 }
 
 /**
- * How an `on-machine` call reaches the machine that holds the login. Built
- * by the composition root over the daemon RPC; absent, an on-machine
- * credential is not configured here.
+ * How an `on-machine` call reaches the machine that holds the login
+ * (`onMachineTransport` in `on-machine.ts`, over the machine query
+ * `codex.complete`). Absent, an on-machine credential is not configured here.
  */
 export interface OnMachineTransport {
   listMachines(): Promise<readonly CodexLoginMachineSource[]>
-  isOnline(id: MachineId): boolean
+  /** Some server process holds the machine's link: read from stored facts. */
+  isOnline(id: MachineId): Promise<boolean>
   /** The fleet default, preferred when it holds the login. */
   defaultMachineId(): Promise<MachineId | undefined>
+  /** One `codex.complete` query, asked once. A refusal throws `MachineQueryRefused`. */
   codexComplete(
     machineId: MachineId,
     input: {
@@ -422,8 +427,10 @@ async function runOnMachine(deps: CompleteDeps, call: RouteCall): Promise<Served
       allowed.push(machine)
     }
   }
+  const online = new Set<MachineId>()
+  for (const machine of allowed) if (await transport.isOnline(machine.id)) online.add(machine.id)
   const picked = pickLoginMachine(allowed, {
-    isOnline: (id) => transport.isOnline(id),
+    isOnline: (id) => online.has(id),
     defaultMachineId: await transport.defaultMachineId(),
     label: call.credential.label,
   })
@@ -436,17 +443,42 @@ async function runOnMachine(deps: CompleteDeps, call: RouteCall): Promise<Served
       `no model catalog for ${harness} — pick an explicit model in Settings → Agents → Background model.`,
     )
   }
-  const result = await transport.codexComplete(picked.machineId, {
-    model,
-    messages: call.messages,
-    tools: call.tools,
-    effort: effortOf(call.effort),
-  })
+  let result: CodexTurnResult
+  try {
+    result = await transport.codexComplete(picked.machineId, {
+      model,
+      messages: call.messages,
+      tools: call.tools,
+      effort: effortOf(call.effort),
+    })
+  } catch (err) {
+    // One more way for this route to fail, as a missing reply was: its own error, never a
+    // second ask (a machine that went offline is not asked again in a loop).
+    if (isMachineQueryRefused(err)) throw new LlmConfigError(refusalText(picked.machineName, err))
+    throw err
+  }
   if (!result.ok) throw new LlmConfigError(result.error ?? 'The model call on the machine failed.')
   return {
     answer: { text: result.text ?? '', toolCalls: result.toolCalls ?? [] },
     model,
     machineId: picked.machineId,
+  }
+}
+
+/** What the person reads when the machine query of an on-machine call is refused. */
+function refusalText(machineName: string, refusal: MachineQueryRefused): string {
+  switch (refusal.reason) {
+    case 'machine-offline':
+      return `${machineName} is offline. Start Podium on it, then retry.`
+    case 'machine-too-old':
+    case 'unknown-kind':
+      return `${machineName} runs an older Podium that cannot make this model call. Update Podium there, then retry.`
+    case 'timeout':
+      return `${machineName} did not answer the model call in time.`
+    case 'link-lost':
+      return `The connection to ${machineName} dropped during the model call. Retry.`
+    default:
+      return `The model call on ${machineName} was refused: ${refusal.message}`
   }
 }
 

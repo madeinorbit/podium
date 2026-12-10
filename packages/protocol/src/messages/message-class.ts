@@ -275,10 +275,6 @@ export const CONTROL_PLANE_CLASS = {
   runtimeWatch: 'control.command',
   // FLEET DAEMON LOG CAPTURE (POD-3156). A command, not a stream: it is one
   // frame that changes what the daemon does, and it carries no records.
-  // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750). A correlated
-  // request/reply like every other daemon verb: a lost one is a failed RPC
-  // the caller already handles.
-  codexCompleteRequest: 'control.command',
   // Topic demand (ADR 7 Amendment 2 D21): a desired state the daemon ACTS on,
   // so control · command for the same reason as runtimeWatch above.
   topicWatch: 'control.command',
@@ -422,10 +418,6 @@ export const DAEMON_PLANE_CLASS = {
   // dropped and says how many on the next batch, so a transport that silently
   // shed frames would put a second, invisible drop point behind the counted one.
   daemonLogBatch: 'control.command',
-  // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750). The correlated
-  // reply to a codexCompleteRequest — the same class for the same reason as
-  // every other verb's reply.
-  codexCompleteResult: 'control.command',
   // A daemon-produced topic value (ADR 7 Amendment 2 D21): live like hostMetrics,
   // which it replaces on a topics.v1 link; a lost one is superseded by the next.
   topicPublish: 'stream.live',

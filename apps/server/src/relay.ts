@@ -188,8 +188,8 @@ import {
   type CompleteResult,
   complete,
   InferenceNotConfigured,
-  type OnMachineTransport,
 } from './modules/inference/complete'
+import { onMachineTransport } from './modules/inference/on-machine'
 import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
 import { InteractionService } from './modules/interactions/service'
@@ -2608,13 +2608,13 @@ export class SessionRegistry {
     // Podium's own model calls (credential management §9). A ChatGPT login's
     // calls run on the machine whose Codex home holds it (POD-4750): that
     // machine's daemon performs the Responses call, so the login never leaves
-    // it and never crosses this interface.
-    const onMachine: OnMachineTransport = {
-      listMachines: async () => await machines.listMachines(),
-      isOnline: (id) => machines.hasDaemon(id),
-      defaultMachineId: () => machines.defaultMachine().catch(() => undefined),
-      codexComplete: async (machineId, input) => await rpc.codexComplete(machineId, input),
-    }
+    // it and never crosses this interface. The call is the machine query
+    // `codex.complete` (POD-8028), asked here or through the link holder.
+    const onMachine = onMachineTransport({
+      store: this.store,
+      queries: machineQueries,
+      linked: (id) => machines.hasDaemon(id),
+    })
     // Podium's own model calls outside the issue service (activity labels, POD-7528).
     topicLate.complete = async (input) =>
       await complete(

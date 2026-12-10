@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { ApprovalExecRequestMessage } from './approvals'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
-import { CodexCompleteRequestMessage } from './codex'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
@@ -177,10 +176,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  `RuntimeCommandMessage`: the golden corpus samples arms by index. */
   RuntimeConfigureRequestMessage,
   RuntimeDurableSendRequestMessage,
-  /** Server-side LLM over a catalog Codex login (POD-4750). Appended at the
-   *  END for the same index-stability reason — an older daemon that does not
-   *  know this frame is answered by the frame-guard's payload-rejection arm. */
-  CodexCompleteRequestMessage,
   /** Topic demand, a desired state (ADR 7 Amendment 2 D21). Appended at the
    *  END for index stability; sent only to a daemon that accepted topics.v1. */
   TopicWatchMessage,

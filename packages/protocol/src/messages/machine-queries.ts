@@ -31,6 +31,7 @@ import {
   SessionIdField,
 } from '@podium/model'
 import { z } from 'zod'
+import { CodexTurnAnswer, CodexTurnRequest } from './codex'
 import {
   LoginExportAnswer,
   LoginExportRequest,
@@ -253,6 +254,14 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 15_000,
     askedBy: ['server'],
     secret: true,
+  }),
+  codexComplete: machineQueryKind({
+    kind: 'codex.complete',
+    request: CodexTurnRequest,
+    answer: CodexTurnAnswer,
+    maxAnswerBytes: 1024 * 1024,
+    timeoutMs: 125_000,
+    askedBy: ['server'],
   }),
   sessionSnapshot: machineQueryKind({
     kind: 'session.snapshot',

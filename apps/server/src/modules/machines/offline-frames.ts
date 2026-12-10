@@ -134,7 +134,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   runtimeCompactRequest: 'refuse',
   runtimeContextReadRequest: 'refuse',
   runtimeContextReadCancel: 'refuse',
-  codexCompleteRequest: 'refuse',
   homeEnsureRequest: 'refuse',
   homeRemoveRequest: 'refuse',
   credentialRemoveRequest: 'refuse',

@@ -15,17 +15,17 @@ import {
   truncateCodexError,
 } from '@podium/harness'
 import { HarnessAgent } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import type { HarnessManagementContext } from '../harness-management.js'
-import { resolveManagementAccount } from '../harness-management.js'
-import type { ControlHandlers } from './context'
+import { MACHINE_QUERY_KINDS, type QueryAnswer, type QueryParsedRequest } from '@podium/protocol'
+import { type QueryRunContext, registerQueryKind } from '../machine-queries/kinds'
 
 /**
- * Server-side LLM over this machine's Codex login (POD-4750).
+ * Server-side LLM over this machine's Codex login (POD-4750), the machine query
+ * `codex.complete` (POD-8028).
  *
  * The server names the machine from its login catalog; THIS daemon performs
  * the Codex Responses API call with the CLI-maintained token and returns ONLY
- * the model's reply. The token never leaves this machine.
+ * the model's reply. The token never leaves this machine. The prompt and the
+ * answer are in the query's request and answer only: never logged, never saved.
  *
  * Read-only on purpose. OAuth refresh tokens are single-use (rotated on every
  * refresh), so a second refresher racing the Codex CLI over the same auth.json
@@ -49,9 +49,8 @@ export interface CodexDaemonAuth {
 
 /**
  * The daemon's own HTTPS budget (POD-4750 coordinator review: TWO TIMEOUTS).
- * Shorter than the server broker's 125 s so a slow model comes back as this
- * machine's clear "model timed out" error instead of the server wrongly
- * reporting the machine offline.
+ * Shorter than the query's 125 s time limit so a slow model comes back as this
+ * machine's clear "model timed out" answer instead of a `timeout` refusal.
  */
 export const CODEX_DAEMON_HTTP_TIMEOUT_MS = 110_000
 
@@ -151,11 +150,14 @@ export async function runCodexComplete(
     codexHome?: string
     fetchImpl?: FetchLike
     timeoutMs?: number
+    /** The query's own signal: its time limit, the server's cancel, the end of the link. */
+    signal?: AbortSignal
   },
-  msg: Extract<ControlMessage, { type: 'codexCompleteRequest' }>,
+  msg: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.codexComplete>,
 ): Promise<CodexCompleteOutcome> {
   const fetchImpl = deps.fetchImpl ?? fetch
   const timeoutMs = deps.timeoutMs ?? CODEX_DAEMON_HTTP_TIMEOUT_MS
+  const signal = deps.signal
   const effort: CodexEffort = msg.effort
   let auth: CodexDaemonAuth
   try {
@@ -173,6 +175,7 @@ export async function runCodexComplete(
         body: JSON.stringify(buildCodexResponsesBody(msg.model, msg.messages, msg.tools, effort)),
       },
       timeoutMs,
+      signal,
     )
     if (!res.ok) {
       throw new CodexHttpError(
@@ -213,9 +216,14 @@ async function fetchWithDaemonTimeout(
   url: string,
   init: RequestInit,
   ms: number,
+  stop: AbortSignal | undefined,
 ): Promise<Response> {
+  const timeout = AbortSignal.timeout(ms)
   try {
-    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(ms) })
+    return await fetchImpl(url, {
+      ...init,
+      signal: stop ? AbortSignal.any([timeout, stop]) : timeout,
+    })
   } catch (err) {
     if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
       throw new Error(`codex model timed out after ${Math.round(ms / 1000)}s — ${url}`)
@@ -224,31 +232,25 @@ async function fetchWithDaemonTimeout(
   }
 }
 
-async function handleCodexComplete(
-  ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'codexCompleteRequest' }>,
-): Promise<void> {
-  // The account context's home (POD-6534): the credential home, else the
-  // snapshot's machine home — never the daemon's own `homedir()`.
-  const account = await resolveManagementAccount(ctx)
+/**
+ * THE QUERY (POD-8028). The account's home (POD-6534): the credential home, else the snapshot's
+ * machine home, never the daemon's own `homedir()`. A failure of the model call is the answer's
+ * `ok: false` with its sentence, as the old frame carried it.
+ */
+export async function answerCodexTurn(
+  request: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.codexComplete>,
+  ctx: Pick<QueryRunContext, 'managementAccount' | 'signal'>,
+): Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.codexComplete>> {
+  const account = await ctx.managementAccount?.()
   const outcome: CodexCompleteOutcome = account
     ? await runCodexComplete(
-        { credentialHome: account.home, codexHome: account.ownLoginHomes?.codex },
-        msg,
+        { credentialHome: account.home, codexHome: account.ownLoginHomes?.codex, signal: ctx.signal },
+        request,
       )
     : { ok: false, error: 'Codex call refused: no account home on this machine' }
-  ctx.send({
-    type: 'codexCompleteResult',
-    requestId: msg.requestId,
-    ok: outcome.ok,
-    ...(outcome.ok
-      ? { text: outcome.text, toolCalls: outcome.toolCalls }
-      : { error: outcome.error }),
-  })
+  return outcome.ok
+    ? { ok: true, text: outcome.text, toolCalls: outcome.toolCalls }
+    : { ok: false, error: outcome.error }
 }
 
-export const codexHandlers: Pick<ControlHandlers, 'codexCompleteRequest'> = {
-  codexCompleteRequest: (ctx, msg) => {
-    void handleCodexComplete(ctx, msg)
-  },
-}
+registerQueryKind(MACHINE_QUERY_KINDS.codexComplete, answerCodexTurn)

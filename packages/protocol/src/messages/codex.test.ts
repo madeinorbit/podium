@@ -1,18 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { encodeDaemonMessage as encode, parseControlMessage, parseDaemonMessage } from '../daemon'
-import {
-  CodexCompleteRequestMessage,
-  CodexCompleteResultMessage,
-  type CodexLlmMessageWire,
-} from './codex'
+import { parseControlMessage } from '../daemon'
+import type { CodexLlmMessageWire } from './codex'
+import { MACHINE_QUERY_KINDS } from './machine-queries'
 
 /**
- * Server-side LLM over a catalog Codex login (POD-4750): the new daemon
- * request/reply frames. Additive by construction — appended at the END of both
- * unions — so an older frame still parses and an older daemon's silence falls
- * back to the server's deadline message rather than a dropped frame.
+ * Server-side LLM over a catalog Codex login (POD-4750) is the machine query `codex.complete`
+ * (POD-8028): asked by server code only, not secret, 125 s, answers up to 1 MiB. The request and
+ * answer keep the old frames' fields, less `type` and `requestId`.
  */
-describe('codex frames (POD-4750)', () => {
+describe('codex.complete (POD-8028)', () => {
+  const kind = MACHINE_QUERY_KINDS.codexComplete
   const messages: CodexLlmMessageWire[] = [
     { role: 'system', content: 'You are an orchestrator.' },
     { role: 'user', content: 'status please' },
@@ -24,52 +21,40 @@ describe('codex frames (POD-4750)', () => {
     { role: 'tool', content: 'clean', toolCallId: 'c1', name: 'git' },
   ]
 
-  it('round-trips a codexCompleteRequest through the ControlMessage union', () => {
-    const msg = {
-      type: 'codexCompleteRequest' as const,
-      requestId: 'cc-1',
+  it('is declared as the design says', () => {
+    expect(kind.kind).toBe('codex.complete')
+    expect(kind.askedBy).toEqual(['server'])
+    expect(kind.secret).toBe(false)
+    expect(kind.timeoutMs).toBe(125_000)
+    expect(kind.maxAnswerBytes).toBe(1024 * 1024)
+  })
+
+  it('parses the request and both answers', () => {
+    const request = {
       model: 'gpt-5.5',
       messages,
       tools: [{ name: 'git', description: 'run git', parameters: { type: 'object' } }],
       effort: 'medium' as const,
     }
-    expect(CodexCompleteRequestMessage.parse(msg)).toEqual(msg)
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
+    expect(kind.request.parse(request)).toEqual(request)
+    const ok = { ok: true, text: 'all clean', toolCalls: [] }
+    expect(kind.answer.parse(ok)).toEqual(ok)
+    const failed = { ok: false, error: 'Codex is not logged in on this machine — run `codex login`.' }
+    expect(kind.answer.parse(failed)).toEqual(failed)
   })
 
-  it('round-trips success and failure codexCompleteResults through DaemonMessage', () => {
-    const ok = {
-      type: 'codexCompleteResult' as const,
-      requestId: 'cc-1',
-      ok: true as const,
-      text: 'all clean',
-      toolCalls: [],
-    }
-    expect(CodexCompleteResultMessage.parse(ok)).toEqual(ok)
-    expect(parseDaemonMessage(encode(ok))).toEqual(ok)
-    const failed = {
-      type: 'codexCompleteResult' as const,
-      requestId: 'cc-2',
-      ok: false as const,
-      error: 'Codex is not logged in on this machine — run `codex login`.',
-    }
-    expect(parseDaemonMessage(encode(failed))).toEqual(failed)
-  })
-
-  it('a newer request carrying an unknown extra field still parses (strips it)', () => {
-    // Zod strips unknown keys by default: a future field rides without
-    // breaking this build's parser.
-    const base = {
-      type: 'codexCompleteRequest' as const,
-      requestId: 'cc-3',
-      model: 'gpt-5.5',
-      messages: [{ role: 'user' as const, content: 'hi' }],
-      tools: [],
-      effort: 'low' as const,
-    }
-    const msg = { ...base, futureField: 'ignored' }
-    const parsed = parseControlMessage(encode(msg))
-    expect(parsed.type).toBe('codexCompleteRequest')
-    expect('futureField' in parsed).toBe(false)
+  it('is no frame of its own: the old request type is not a control message', () => {
+    expect(() =>
+      parseControlMessage(
+        JSON.stringify({
+          type: ['codex', 'Complete', 'Request'].join(''),
+          requestId: 'cc-1',
+          model: 'gpt-5.5',
+          messages: [],
+          tools: [],
+          effort: 'low',
+        }),
+      ),
+    ).toThrow()
   })
 })

@@ -2,7 +2,9 @@
  * The on-machine route (POD-4750, credential management §9): a direct call on
  * a ChatGPT login runs on the machine whose Codex home holds that login, and
  * only the answer comes back. Since credentials, the login is chosen by the
- * credential (its fingerprint), not by "any Codex login on the fleet".
+ * credential (its fingerprint), not by "any Codex login on the fleet". Since
+ * POD-8028 the call is the machine query `codex.complete`: a refusal is the
+ * route's own error, asked once.
  */
 
 import { mkdtempSync } from 'node:fs'
@@ -18,12 +20,16 @@ import {
   type UserId,
 } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MACHINE_QUERY_KINDS, type MachineQueryReason } from '@podium/protocol'
 import type { CodexLoginMachineSource, CodexTurnResult } from './codex-machine'
 import { LlmConfigError } from './llm'
 import { complete, type OnMachineTransport } from './modules/inference/complete'
+import { onMachineTransport } from './modules/inference/on-machine'
+import { MachineQueryRefused } from './modules/machine-queries/refusal'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { openTestStore } from './test-support/open-test-store'
+import { countStatements } from './test-support/statement-count'
 
 const OWNER = asUserId('user:codex-owner')
 const OTHER = asUserId('user:codex-other')
@@ -113,7 +119,7 @@ function stubTransport(stub: Stub) {
   const calls: { machineId: string; model: string; effort: string }[] = []
   const transport: OnMachineTransport = {
     listMachines: async () => stub.records,
-    isOnline: (id: MachineId) => stub.online.includes(String(id)),
+    isOnline: async (id: MachineId) => stub.online.includes(String(id)),
     defaultMachineId: async () => (stub.defaultId ? asMachineId(stub.defaultId) : undefined),
     codexComplete: async (machineId, input) => {
       calls.push({ machineId: String(machineId), model: input.model, effort: input.effort })
@@ -313,5 +319,90 @@ describe('on-machine route: the login chosen by credential (POD-4750)', () => {
     )
     expect(result.servedBy).toBe(mine)
     expect(calls.map((c) => c.machineId)).toEqual(['desk'])
+  })
+
+  it.each([
+    ['machine-offline', /desk is offline/],
+    ['link-lost', /connection to desk dropped/],
+    ['timeout', /desk did not answer/],
+    ['machine-too-old', /older Podium/],
+  ] as const)('a %s refusal is the route's own error: one ask, no retry', async (reason, words) => {
+    const records = [record('desk')]
+    const s = await openWith(records)
+    const id = await chatgptLogin(s)
+    const { transport, calls } = stubTransport({
+      records,
+      online: ['desk'],
+      complete: async () => {
+        throw new MachineQueryRefused(reason as MachineQueryReason)
+      },
+    })
+    const err = await complete(
+      { store: s, onMachine: transport },
+      { credentialId: id, model: 'm', messages: hi, actingUserId: OWNER },
+    ).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(LlmConfigError)
+    expect(String((err as Error).message)).toMatch(words)
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('the transport over the machine query (POD-8028)', () => {
+  function asking(answer: () => Promise<CodexTurnResult>) {
+    const asks: { kind: string; machineId: string; request: unknown }[] = []
+    return {
+      asks,
+      queries: {
+        ask: (async (kind: { kind: string }, machineId: MachineId, request: unknown) => {
+          asks.push({ kind: kind.kind, machineId: String(machineId), request })
+          return await answer()
+        }) as never,
+      },
+    }
+  }
+
+  it('asks codex.complete of the picked machine; online and the default come from stored rows', async () => {
+    const records = [record('a-box'), record('z-box')]
+    const s = await openWith(records)
+    for (const r of records) {
+      await s.machines.setMachineInventory(String(r.id), JSON.stringify(r.inventory))
+    }
+    const id = await chatgptLogin(s)
+    // No process holds a link: offline, and nothing is asked.
+    const { asks, queries } = asking(async () => ({ ok: true, text: 'from z', toolCalls: [] }))
+    const transport = onMachineTransport({ store: s, queries })
+    await expect(
+      complete(
+        { store: s, onMachine: transport },
+        { credentialId: id, model: 'm', messages: hi, actingUserId: OWNER },
+      ),
+    ).rejects.toThrow(/offline/)
+    expect(asks).toEqual([])
+    // Another process holds z-box's link (its row): online there, and the fleet default.
+    await s.machineLinks.hold(asMachineId('z-box'), 'other-process', 'local:other', Date.now())
+    expect(await transport.isOnline(asMachineId('z-box'))).toBe(true)
+    expect(await transport.isOnline(asMachineId('a-box'))).toBe(false)
+    expect(await transport.defaultMachineId()).toBe(asMachineId('z-box'))
+    // The ask writes nothing: no statement of the call inserts, updates or deletes.
+    const counted = await countStatements(s, () =>
+      complete(
+        { store: s, onMachine: transport },
+        { credentialId: id, model: 'gpt-5.5', messages: hi, actingUserId: OWNER },
+      ),
+    )
+    expect(counted.result.text).toBe('from z')
+    expect(
+      [...counted.byQuery.keys()].filter((key) => /^\s*(insert|update|delete|replace)\b/i.test(key)),
+    ).toEqual([])
+    expect(asks).toEqual([
+      {
+        kind: MACHINE_QUERY_KINDS.codexComplete.kind,
+        machineId: 'z-box',
+        request: { model: 'gpt-5.5', messages: hi, tools: [], effort: 'medium' },
+      },
+    ])
+    // A link held in this process counts too.
+    const here = onMachineTransport({ store: s, queries, linked: (m) => String(m) === 'a-box' })
+    expect(await here.isOnline(asMachineId('a-box'))).toBe(true)
   })
 })

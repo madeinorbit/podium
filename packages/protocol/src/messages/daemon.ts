@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { ApprovalExecResultMessage } from './approvals'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
-import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
@@ -166,10 +165,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  golden corpus's index-sampled arms stay byte-identical. */
   RuntimeConfigureResultMessage,
   DaemonLogBatchMessage,
-  /** The outcome of a server-side LLM turn on this machine's Codex login
-   *  (POD-4750), appended at the END so the golden corpus's index-sampled
-   *  arms stay byte-identical. */
-  CodexCompleteResultMessage,
   /** A daemon-produced topic value (ADR 7 Amendment 2 D21), appended at the END
    *  so the golden corpus's index-sampled arms stay byte-identical. */
   TopicPublishMessage,
