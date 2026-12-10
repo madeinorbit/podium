@@ -36246,18 +36246,18 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "SessionConversationBody/SessionConversationBody/attachments",
       "rule": "reader-summary",
-      "tokens": "8fdfed9802c31f113f39b3ec462301d504fda64c5f8c1d7cb8dc4bc3e103c2af",
+      "tokens": "13464fc7f387142c3a023843a8d881aaf430908428f904d4f75cbd170025142e",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "64a1a6f833499581a932a15c402e6ae593dc7a81096ea64492856192bf6f6b6a",
+      "fingerprint": "54b786fc90ea6ad1e6098b96d105645f4cc04bf5ce7e4608e28da91004bf61b7",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of SessionConversationBody/SessionConversationBody/attachments",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 9687cdb4833a12007ee7dc6eabde1cbe82b55ebd8b3c130c19a1b8499e07727f. Predecessor: 9d571c2b00599bd48341ef94374f583f16106a4b6d805d96a1a01922db8c4a69.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 9687cdb4833a12007ee7dc6eabde1cbe82b55ebd8b3c130c19a1b8499e07727f. Predecessor: 9d571c2b00599bd48341ef94374f583f16106a4b6d805d96a1a01922db8c4a69. POD-8063 preserves refusal detail on local attachment chips; origins, multiplicity, owner and existing collection debt are unchanged. Predecessor: 64a1a6f833499581a932a15c402e6ae593dc7a81096ea64492856192bf6f6b6a.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -40547,18 +40547,18 @@
       "file": "apps/mobile/src/screens/NewIssueScreen.tsx",
       "holder": "NewIssueScreen/NewIssueScreen/attachments",
       "rule": "reader-summary",
-      "tokens": "b2b3badaaa59339315873300cd253cc05d2b48e43fd41a37c17f0609c674fa96",
+      "tokens": "cfe67e1c1e25d349525502a8461edbe97c4d3b755adbf1bdbd45dccb7307fe29",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "37e0529b54e55be77d7dfa980d110fd404dae04488293e9a37b5fc0dc9d97479",
+      "fingerprint": "062fc72dbe967f21fa23d0eaff34631aa6a952e3df492edb97d12ad73fdce277",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-2441",
       "trigger": "The visible New Task compose sheet reads its existing shared catalog and local attachment intake.",
       "bound": "Current compose attachment chips and the existing upload procedure; no new global attachment enumeration is introduced.",
-      "reason": "The pending upload option reuses useComposerAttachments and its existing reader-summary taint. It adds no record store or new global read, and no repair of inherited collection debt is claimed. POD-2577: synchronous local intake reservations and live Send guards change the shared hook summary; existing origins, multiplicity, classification, owners and inherited collection debt are retained. Predecessor: c6ea3e5b7bca90bf7c66917385c10edfe01b2c83e5cf22702b9ea85c7bf90767. Predecessor: c278116e74e6563293664fe4ce55bb45cee6d464dd76df13b264443b07afa8b9. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. Predecessor: e81cce2220af36a7831c94b33fc7856f62a15ec9cb65c5247e4b0600783fd91f.",
+      "reason": "The pending upload option reuses useComposerAttachments and its existing reader-summary taint. It adds no record store or new global read, and no repair of inherited collection debt is claimed. POD-2577: synchronous local intake reservations and live Send guards change the shared hook summary; existing origins, multiplicity, classification, owners and inherited collection debt are retained. Predecessor: c6ea3e5b7bca90bf7c66917385c10edfe01b2c83e5cf22702b9ea85c7bf90767. Predecessor: c278116e74e6563293664fe4ce55bb45cee6d464dd76df13b264443b07afa8b9. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. Predecessor: e81cce2220af36a7831c94b33fc7856f62a15ec9cb65c5247e4b0600783fd91f. POD-8063 preserves refusal detail on local attachment chips; origins, multiplicity, owner and existing collection debt are unchanged. Predecessor: 37e0529b54e55be77d7dfa980d110fd404dae04488293e9a37b5fc0dc9d97479.",
       "guard": "NewIssueScreen.selectors.test.tsx covers dismissal, submit paths and held attachment refs; useComposerAttachments.test.tsx compares issue and unchanged chat payloads."
     },
     {
