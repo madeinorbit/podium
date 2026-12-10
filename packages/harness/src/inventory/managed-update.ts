@@ -140,6 +140,8 @@ export interface CheckForUpdateOptions extends ManagedInstallHostOptions {
   target?: ManagedInstallTarget
   /** @internal Passed through to `installRelease`. */
   beforeStep?: InstallReleaseOptions['beforeStep']
+  /** The machine command that asked for this check (POD-8074), passed to its install. */
+  commandId?: string
 }
 
 export type CheckForUpdateResult =

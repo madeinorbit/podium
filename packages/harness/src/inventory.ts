@@ -111,6 +111,12 @@ export {
   VENDOR_ORIGINS_ENV,
   vendorOriginsFromEnv,
 } from './inventory/managed-install.js'
+export {
+  type CommandInstallTrace,
+  findCommandInstall,
+  removeCommandStaging,
+  STAGING_COMMAND_FILE,
+} from './inventory/command-install.js'
 export { managedInstallsReader, readManagedInstalls } from './inventory/managed-installs.js'
 export {
   finishPendingRemovals,

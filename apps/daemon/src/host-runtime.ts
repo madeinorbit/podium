@@ -190,6 +190,7 @@ import { HomeRegistry, homeDiscoveryRoots } from './homes/registry'
 import { homeExecutable, stopHome, systemProcessPorts } from './homes/stop'
 import { createHostDiskSampler, sampleHostLoad, sampleHostMemory } from './host-metrics'
 import { loadIdentity } from './identity'
+import { registerHarnessCommandKinds } from './installs/commands'
 import { HarnessInstalls } from './installs/service'
 import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
@@ -1607,6 +1608,10 @@ export async function createDaemonHostRuntime(args: {
       report: () => reportInventory(ctx, { rebuild: true }),
       reportProgress: () => reportInventory(ctx, { settled: true }),
     })
+  // Installing, checking and every other harness action a person asks for is a machine command
+  // this daemon runs to its end (POD-8074).
+  if (args.machineCommandKinds)
+    registerHarnessCommandKinds(args.machineCommandKinds, { installs: () => ctx.harnessInstalls })
   // A wave that settled before the service existed: catch up on it now.
   const settledAtStart = harnessRuntime?.settled()
   if (settledAtStart?.managed && settledAtStart.managed.size > 0) {

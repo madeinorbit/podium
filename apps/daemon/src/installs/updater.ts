@@ -100,13 +100,19 @@ export class HarnessUpdater {
   /**
    * Check now: `kind`, or every harness Podium manages here. Joins a check of
    * the same harness that is already running. Never rejects for a vendor,
-   * release or disk failure; each result says what happened.
+   * release or disk failure; each result says what happened. `commandId` names
+   * the machine command that asked (POD-8074): an install the check makes
+   * carries it in its staging marker and receipt. A joined check carries the
+   * id of the one that started it.
    */
-  async checkNow(kind?: BuiltinHarnessKind): Promise<CheckForUpdateResult[]> {
+  async checkNow(
+    kind?: BuiltinHarnessKind,
+    options: { readonly commandId?: string } = {},
+  ): Promise<CheckForUpdateResult[]> {
     const kinds = kind ? [kind] : this.managedKinds()
     const results: CheckForUpdateResult[] = []
     // One harness after another: two installs would meet at the install lock anyway.
-    for (const each of kinds) results.push(await this.checkOne(each))
+    for (const each of kinds) results.push(await this.checkOne(each, options.commandId))
     if (results.some((result) => result.outcome !== 'not-managed')) this.report()
     return results
   }
@@ -140,17 +146,20 @@ export class HarnessUpdater {
     return result
   }
 
-  private checkOne(kind: BuiltinHarnessKind): Promise<CheckForUpdateResult> {
+  private checkOne(kind: BuiltinHarnessKind, commandId?: string): Promise<CheckForUpdateResult> {
     const running = this.inFlight.get(kind)
     if (running) return running
-    const started = this.runCheck(kind).finally(() => {
+    const started = this.runCheck(kind, commandId).finally(() => {
       if (this.inFlight.get(kind) === started) this.inFlight.delete(kind)
     })
     this.inFlight.set(kind, started)
     return started
   }
 
-  private async runCheck(kind: BuiltinHarnessKind): Promise<CheckForUpdateResult> {
+  private async runCheck(
+    kind: BuiltinHarnessKind,
+    commandId?: string,
+  ): Promise<CheckForUpdateResult> {
     try {
       const [commandEnv, currentFailed] = await Promise.all([
         this.options.commandEnv(),
@@ -162,6 +171,7 @@ export class HarnessUpdater {
         ...(currentFailed !== undefined ? { currentFailed } : {}),
         lockLabel: `update ${kind} (daemon)`,
         note: (message) => log.warn(message, { kind }),
+        ...(commandId !== undefined ? { commandId } : {}),
       })
       logResult(result)
       return result

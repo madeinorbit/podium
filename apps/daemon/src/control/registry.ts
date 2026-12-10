@@ -1,12 +1,13 @@
 import './codex'
 import './credentials'
 import './git-queries'
+// The harness reads, as machine queries (POD-8026); the actions are machine commands (POD-8074).
+import '../installs/control'
 import { createLogger } from '@podium/logger'
 import type { DesktopHomeResultMessage, DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { heldSessionHandlers } from '../held-sessions/control'
 import { conversationHandlers } from '../homes/conversation'
-import { installHandlers } from '../installs/control'
 import { machineCommandHandlers } from '../machine-commands/control'
 import { machineQueryHandlers } from '../machine-queries/control'
 import { machineReportHandlers } from '../machine-reports/control'
@@ -71,7 +72,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...workspaceHandlers,
   ...approvalHandlers,
   ...homeHandlers,
-  ...installHandlers,
   ...conversationHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,

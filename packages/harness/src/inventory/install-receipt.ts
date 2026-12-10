@@ -71,6 +71,11 @@ export const InstallReceipt = z.object({
   updater: z.literal('cannot-stop').optional(),
   /** ISO time the release was published into its folder. */
   installedAt: z.string().datetime({ offset: true }),
+  /**
+   * The machine command that installed it (POD-8074), when one did: after a daemon restart the
+   * command's check finds its own release by this.
+   */
+  commandId: z.string().min(1).max(512).optional(),
 })
 export type InstallReceipt = z.infer<typeof InstallReceipt>
 
