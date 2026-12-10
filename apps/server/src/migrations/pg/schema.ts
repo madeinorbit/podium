@@ -732,6 +732,12 @@ export const credentialPlacements = pgTable(
       .notNull()
       .$type<SqliteRow<'credentialPlacements'>['createdAt']>(),
     removedAt: isoTimestamp('removed_at').$type<SqliteRow<'credentialPlacements'>['removedAt']>(),
+    removalSeq: int8('removal_seq')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'credentialPlacements'>['removalSeq']>(),
+    removalReason:
+      textC('removal_reason').$type<SqliteRow<'credentialPlacements'>['removalReason']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'credentialPlacements'>['workspaceId']>(),
@@ -750,7 +756,10 @@ export const credentialPlacements = pgTable(
       foreignColumns: [credentials.workspaceId, credentials.id],
     }).onDelete('cascade'),
     check('credential_placements_kind', sql`kind IN ('home', 'propagated-file')`),
-    check('credential_placements_state', sql`state IN ('present', 'removal-pending', 'removed')`),
+    check(
+      'credential_placements_state',
+      sql`state IN ('present', 'removal-pending', 'removal-failed', 'removed')`,
+    ),
   ],
 )
 
