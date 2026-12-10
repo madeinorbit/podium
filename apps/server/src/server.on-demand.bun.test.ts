@@ -262,6 +262,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             )
             const resident = new Session({
               sessionId,
+              durableLabel: 'shared-cache-session',
               ownerUserId: memberId,
               agentKind: 'codex',
               cwd: root,
@@ -364,9 +365,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(snapshot).not.toHaveProperty('phases')
         expect(snapshot.loop).not.toHaveProperty('server')
         expect(snapshot.loop?.daemons[machineId]?.utilizationPct).toBe(71)
-        await callers[1]!.perf.reset()
         expect(perf.snapshotFor(refA)?.clientSwitches[0]?.switchId).toBe('a-switch')
-        expect(perf.snapshotFor(refB)).toBeUndefined()
+        expect(perf.snapshotFor(refB)?.clientSwitches[0]?.switchId).toBe('b-switch')
         await live.drain(A, 'moved')
         await server.hosts.data.drain(A, 'moved')
         expect(perf.snapshotFor(refA)).toBeUndefined()

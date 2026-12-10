@@ -22,15 +22,15 @@ import {
  * this run to drive it. These tests instead run two paired machines with
  * SCRIPTED daemons against the real SessionLifecycle, which is where the
  * orchestration being characterized actually lives (the daemons only answer
- * export/import/repoOp RPCs). The real-hardware transfer path — bundle apply,
+ * export/import RPCs and git queries). The real-hardware transfer path — bundle apply,
  * git worktree add, credential install — stays the iso harness's job.
  */
 
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asAgentIdentityId, asMachineId, asUserId, type MachineId } from '@podium/model'
-import type { UserId } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS, type UserId } from '@podium/protocol'
 import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
@@ -115,16 +115,22 @@ interface HandoffFixture {
 
 const built: SessionRegistry[] = []
 let priorStateDir: string | undefined
+let testStateDir: string
 
 beforeEach(() => {
   priorStateDir = process.env.PODIUM_STATE_DIR
-  process.env.PODIUM_STATE_DIR = mkdtempSync(join(tmpdir(), 'podium-oracle-handoff-'))
+  testStateDir = mkdtempSync(join(tmpdir(), 'podium-oracle-handoff-'))
+  process.env.PODIUM_STATE_DIR = testStateDir
 })
 
 afterEach(async () => {
-  for (const reg of built.splice(0)) await reg.dispose()
-  if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
-  else process.env.PODIUM_STATE_DIR = priorStateDir
+  try {
+    for (const reg of built.splice(0)) await reg.dispose()
+  } finally {
+    if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
+    else process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(testStateDir, { recursive: true, force: true })
+  }
 })
 
 /**
@@ -220,13 +226,14 @@ async function handoffFixture(
         release.releasedBeforeExport = release.releasedAt
         release.killToExportMs = Date.now() - release.killedAt
       }
-      if (msg.type === 'repoOpRequest') {
-        const ok = msg.args?.ref === 'main'
+      if (msg.type === 'machineQuery' && msg.kind === MACHINE_QUERY_KINDS.gitRead.kind) {
+        const request = MACHINE_QUERY_KINDS.gitRead.request.parse(msg.request)
+        const ok = request.args?.ref === 'main'
         reg.gateway.routeDaemonFrame('m1', {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok,
-          output: ok ? SHA : 'missing',
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: { ok, output: ok ? SHA : 'missing' },
         })
       }
       if (msg.type === 'handoffExportRequest') {
@@ -310,7 +317,7 @@ async function handoffFixture(
             : {}),
         })
     }),
-    [CAP_MACHINE_COMMANDS_V1],
+    [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_QUERIES_V1],
   )
   await reg.gateway.routeDaemonFrame('m1', {
     type: 'machineCommandsReceived',
@@ -325,17 +332,18 @@ async function handoffFixture(
     runningSessionRuns(reg, 'm2', (msg) => {
       target.push(msg)
       timeline.push({ machine: 'm2', type: msg.type, msg })
-      if (msg.type === 'repoOpRequest') {
+      if (msg.type === 'machineQuery' && msg.kind === MACHINE_QUERY_KINDS.gitRead.kind) {
         // The bundle-base handshake: the target proves which of the source's SHAs
         // it already has. `targetHasBase: false` is the d73e9121 shape — a target
         // that shares no verified commit with the source.
         opts.onTargetProbe?.()
-        const ok = opts.targetHasBase === false ? false : msg.args?.ref === SHA
+        const request = MACHINE_QUERY_KINDS.gitRead.request.parse(msg.request)
+        const ok = opts.targetHasBase === false ? false : request.args?.ref === SHA
         reg.gateway.routeDaemonFrame('m2', {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok,
-          output: ok ? SHA : 'missing',
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: { ok, output: ok ? SHA : 'missing' },
         })
       }
       if (msg.type === 'handoffImportChunk')
@@ -364,7 +372,7 @@ async function handoffFixture(
           observationGeneration: 2,
         })
     }),
-    [CAP_MACHINE_COMMANDS_V1],
+    [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_QUERIES_V1],
   )
   await reg.gateway.routeDaemonFrame('m2', {
     type: 'machineCommandsReceived',
@@ -598,11 +606,11 @@ describe('oracle: handoff success across two machines', () => {
     // for: killing the source before the target has proven it shares a base.
     expect(f.timeline.map((e) => `${e.machine}:${e.type}`)).toEqual([
       // source rev-parses the candidate refs (parentBranch/main/origin-main/branch)
-      'm1:repoOpRequest',
-      'm1:repoOpRequest',
-      'm1:repoOpRequest',
+      'm1:machineQuery',
+      'm1:machineQuery',
+      'm1:machineQuery',
       // target proves which of them it already has — the bundle-base handshake
-      'm2:repoOpRequest',
+      'm2:machineQuery',
       // ONLY NOW is the live process stopped
       'm1:runtimeLifecycleRequest',
       'm1:handoffExportRequest',
@@ -618,11 +626,13 @@ describe('oracle: handoff success across two machines', () => {
     ])
     // Stated as the cross-machine inequality too, so the intent survives a
     // legitimate future change to the number of rev-parse probes.
-    expect(f.at('m2', 'repoOpRequest')).toBeGreaterThanOrEqual(0)
-    expect(f.at('m2', 'repoOpRequest')).toBeLessThan(f.at('m1', 'runtimeLifecycleRequest'))
+    expect(f.at('m2', 'machineQuery')).toBeGreaterThanOrEqual(0)
+    expect(f.at('m2', 'machineQuery')).toBeLessThan(f.at('m1', 'runtimeLifecycleRequest'))
     expect(f.at('m1', 'runtimeLifecycleRequest')).toBeLessThan(f.at('m1', 'handoffExportRequest'))
     expect(f.at('m1', 'handoffExportRequest')).toBeLessThan(f.at('m2', 'handoffImportRequest'))
     expect(f.at('m2', 'handoffImportRequest')).toBeLessThan(f.at('m2', 'spawn'))
+    expect(readdirSync(join(testStateDir, 'handoff'))).toEqual([SELF_HOSTED_WORKSPACE_ID])
+    expect(readdirSync(join(testStateDir, 'handoff', SELF_HOSTED_WORKSPACE_ID))).toEqual([])
   })
 
   /**
@@ -1273,7 +1283,7 @@ describe('oracle: duplicate dispatch', () => {
     await expect(second).rejects.toThrow('session handoff already in progress')
     await expect(first).resolves.toEqual({ ok: true, newCwd: '/target/repo/.worktrees/x' })
     // m3 was never asked for anything: not a rev-parse, not an import.
-    expect(f.count('m3', 'repoOpRequest')).toBe(0)
+    expect(f.count('m3', 'machineQuery')).toBe(0)
     expect(f.count('m3', 'handoffImportRequest')).toBe(0)
     expect(await meta(f)).toMatchObject({ machineId: 'm2' })
   })

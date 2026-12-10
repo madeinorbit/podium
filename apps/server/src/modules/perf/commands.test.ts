@@ -48,6 +48,20 @@ function trace(switchId: string, sessionId: string): ClientSwitchTrace {
 }
 
 describe('perf.report attribution [POD-1230]', () => {
+  it('resets only the selected workspace on a hosted server', () => {
+    const reg = new PerfRegistry()
+    const inA = perfPrincipal(WS, ALICE)
+    const inB = perfPrincipal(OTHER_WS, ALICE)
+    reg.pushClientTrace(trace('a-switch', 'same-session'), inA)
+    reg.pushClientTrace(trace('b-switch', 'same-session'), inB)
+    PERF_COMMANDS_TRPC.reset.handler(
+      { perf: reg, workspaceId: OTHER_WS, hosted: true, loopMinutes: noLoopMinutes },
+      undefined,
+    )
+    expect(reg.snapshotFor(inA)?.clientSwitches.map((t) => t.switchId)).toEqual(['a-switch'])
+    expect(reg.snapshotFor(inB)).toBeUndefined()
+    expect(reg.snapshot().clientSwitches.map((t) => t.switchId)).toEqual(['a-switch'])
+  })
   it('partitions a reported trace under the transport principal, not the trace sessionId', () => {
     const reg = new PerfRegistry()
     // Bob reports a trace that names Alice's session. If attribution came from
