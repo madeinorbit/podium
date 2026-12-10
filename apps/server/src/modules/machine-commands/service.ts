@@ -218,6 +218,9 @@ export class MachineCommandService {
       now,
     })
     if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
+    // A command the server ended before the machine's result (a person stopped waiting for it,
+    // POD-8060): the result is dropped, and its cancel need not go out again.
+    else await this.store.machineCommands.cancelSettled(report.id, machineId, now)
   }
 
   /** The machine's socket in this process closed. */

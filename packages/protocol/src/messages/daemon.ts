@@ -7,7 +7,7 @@ import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
-import { DirListResultMessage, FileWriteResultMessage, ImageUploadResultMessage } from './files'
+import { DirListResultMessage, ImageUploadResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { GitHubCliResultMessage } from './github'
 import {
@@ -56,6 +56,7 @@ import {
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
+import { MachineCommandFileReadMessage } from './machine-command-files'
 import { SessionStartMaterialRequestMessage } from './session-run'
 import {
   ShippingEvidenceResultMessage,
@@ -140,7 +141,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   HostMetricsMessage,
   TranscriptDeltaMessage,
   TranscriptReadResultMessage,
-  FileWriteResultMessage,
   DirListResultMessage,
   SessionOpenUrlMessage,
   SessionOpenUrlResultMessage,
@@ -225,6 +225,9 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** The one answer to a machine query (POD-8022), appended at the END for index stability; sent
    *  only to a server that accepted `CAP_MACHINE_QUERIES_V1`. */
   MachineQueryAnswerMessage,
+  /** A server call of a running machine command (POD-8060): a chunk of one of its files.
+   *  Appended at the END for index stability. */
+  MachineCommandFileReadMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

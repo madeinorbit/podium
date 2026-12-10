@@ -29,6 +29,7 @@ export {
   MachineQuotaReport,
   machineDiagnosticKey,
 } from './messages/host'
+export * from './messages/machine-command-files'
 export * from './messages/machine-commands'
 export * from './messages/machine-reports'
 export * from './messages/machine-sessions-held'

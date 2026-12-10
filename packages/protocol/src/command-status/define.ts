@@ -11,8 +11,17 @@
  * This file imports nothing: the web app and the phone load it without the wire schema.
  */
 
-/** When a person may cancel a command of the kind. */
-export type CommandCancelRule = 'never' | 'before-start' | 'any-time'
+/**
+ * When a person may cancel a command of the kind:
+ * - `never`;
+ * - `before-start`: while it waits; once the machine has it, no more;
+ * - `any-time`;
+ * - `abandon` (POD-8060): while it waits, as `before-start`; once the machine has it, only while
+ *   the machine is offline, and then the cancel is "Stop waiting": the record ends at once,
+ *   `unknown` with the reason `abandoned` (the machine may still do it when it is back), and the
+ *   cancel still reaches the machine at its next connect.
+ */
+export type CommandCancelRule = 'never' | 'before-start' | 'any-time' | 'abandon'
 
 export interface CommandStatusDeclaration<Result = unknown, Reason extends string = string> {
   /** The machine command kind, which is also the effect record's kind. */

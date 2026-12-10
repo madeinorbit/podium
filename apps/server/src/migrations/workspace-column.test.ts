@@ -53,6 +53,8 @@ const CREATED_AFTER_M1 = new Set([
   'machine_command_heads',
   'machine_commands',
   'machine_nudges',
+  // Created already keyed by workspace: the files of machine commands (POD-8060).
+  'machine_command_files',
   // Created already keyed by workspace: the machine reports' numbers and parked reports
   // (POD-7725).
   'machine_report_heads',

@@ -32,6 +32,7 @@ import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectSettlement } from '../../store/effects'
 import type { MachineCommandRow } from '../../store/machine-commands'
+import type { StagedFile } from './command-files'
 import { withWriteProvenance } from '../../write-provenance'
 import type { SyncWriteTarget } from '../sync-write/registry'
 import type { MachineCommandView, ServerCommandKind } from './kinds'
@@ -68,6 +69,12 @@ export interface CommandRequestContext {
   readonly modules: RegistryModules
 }
 
+/** What a request's `build` reads with: the context, and the files its `stage` stored. */
+export interface CommandBuildContext extends CommandRequestContext {
+  /** The files `stage` returned, stored in file storage before the unit of work (POD-8060). */
+  readonly staged: Readonly<Record<string, StagedFile>>
+}
+
 /**
  * A kind a person may ask for directly, through `effects.create` with its kind name (the "Remove
  * worktree" action). No effect executor is registered for it: the command does the work.
@@ -84,12 +91,19 @@ export interface CommandStatusRequest<Body, Input = unknown> {
     principal: CommandPrincipal,
     context: CommandRequestContext,
   ): Promise<SyncWriteTarget>
+  /**
+   * THE BYTES THE COMMAND CARRIES (POD-8060): by the names its kind declares (`files.in`). The
+   * mechanism stores each in the workspace's file storage BEFORE the request's unit of work, and
+   * `build` receives them in `context.staged`; a create that is refused deletes them again. A
+   * refusal here (too large) is the create's answer.
+   */
+  stage?(input: Input): Readonly<Record<string, Uint8Array>> | SyncSubmitRefusal
   /** The command for this target, read now; a refusal is the create's answer. */
   build(
     input: Input,
     target: EffectTarget,
     principal: CommandPrincipal,
-    context: CommandRequestContext,
+    context: CommandBuildContext,
   ): Promise<RequestedCommand<Body> | SyncSubmitRefusal>
 }
 
@@ -98,7 +112,7 @@ export interface ServerCommandStatus<Body> {
   /** The shared declaration (`@podium/protocol/command-status`). */
   readonly view: AnyCommandStatus
   /** What the command is about: the record's target, which decides who sees it. */
-  about(body: Body): EffectTarget
+  about(body: Body, machineId: MachineId): EffectTarget
   /**
    * A new record of the kind on a target removes the ENDED records of the kind on that target,
    * in its transaction: one closed issue does not collect a failed removal per session ended.
@@ -179,7 +193,7 @@ export async function insertCommandRecord(
   now: number,
   writer?: CommitWriter,
 ): Promise<EffectRow> {
-  const target = status.about(record.body)
+  const target = status.about(record.body, record.machineId)
   const write = async (scope: WriteScope): Promise<EffectRow> => {
     const row = await store.effects.insert(
       scope,

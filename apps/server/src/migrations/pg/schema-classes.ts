@@ -205,6 +205,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'payload_json',
     text: 'workspace_id kind job_key lane holder last_error',
   },
+  machine_command_files: {
+    text: 'command_id name sha256 storage_key workspace_id',
+  },
   machine_commands: {
     json: 'body_json run_if_json result_json',
     text: 'id machine_id kind partition_key on_behalf_of state reason workspace_id',

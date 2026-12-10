@@ -11,7 +11,11 @@ import {
   type WorkspaceQueries,
 } from './executor/sync-drizzle'
 
-export type FileAuditRoot = 'artifacts' | 'pending-uploads' | 'transcripts'
+export type FileAuditRoot =
+  | 'artifacts'
+  | 'pending-uploads'
+  | 'machine-command-files'
+  | 'transcripts'
 
 /** Only identities from one bounded storage page; never file or panel contents. */
 export interface FileAuditReference {
@@ -24,6 +28,8 @@ export interface FileAuditReference {
   native?: string
   sequence?: number
   offset?: number
+  /** A command file's whole storage key (POD-8060). */
+  key?: string
 }
 
 /** First stored write owes an audit. Further writes cannot replace its live cursor. */
@@ -94,7 +100,9 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
       ? ['issue', 'artifact', 'upload']
       : root === 'pending-uploads'
         ? ['id', 'entry']
-        : ['machine', 'native', 'sequence', 'offset']
+        : root === 'machine-command-files'
+          ? ['key']
+          : ['machine', 'native', 'sequence', 'offset']
   const rows = sql.join(
     Array.from(
       { length: size },
@@ -150,6 +158,17 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
           ),
         ),
       ),
+    )
+  } else if (root === 'machine-command-files') {
+    // Through `idx_machine_command_files_key`.
+    const f = t.machineCommandFiles
+    referenced = exists(
+      db
+        .select({ one: sql`1` })
+        .from(f)
+        .where(inWorkspace(f, eq(f.storageKey, text(2))))
+        .limit(1)
+        .offset(0),
     )
   } else if (root === 'pending-uploads') {
     const u = t.pendingUploads
@@ -236,7 +255,16 @@ export class FileAuditRepository {
     const values: Record<string, string | number> = {}
     for (let n = 0; n < size; n++) {
       const r = refs[n]
-      for (const f of ['issue', 'artifact', 'upload', 'id', 'entry', 'machine', 'native'] as const)
+      for (const f of [
+        'issue',
+        'artifact',
+        'upload',
+        'id',
+        'entry',
+        'machine',
+        'native',
+        'key',
+      ] as const)
         values[`${f}${n}`] = r?.[f] ?? ''
       values[`sequence${n}`] = r?.sequence ?? 0
       values[`offset${n}`] = r?.offset ?? 0

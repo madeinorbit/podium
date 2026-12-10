@@ -102,6 +102,7 @@ import {
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
 import { LocksRepository } from './store/locks'
+import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
 import { MachineLinksRepository } from './store/machine-links'
 import { MachineNudgesRepository } from './store/machine-nudges'
@@ -1440,6 +1441,8 @@ export class SessionStore {
   readonly machineSettingState: MachineSettingStateRepository
   /** Machine commands and each machine's command numbers (POD-7688). */
   readonly machineCommands: MachineCommandsRepository
+  /** The files machine commands name (POD-8060). */
+  readonly machineCommandFiles: MachineCommandFilesRepository
   readonly machineReports: MachineReportsRepository
   /** The refs each machine watches and their last reported tips (POD-7677). */
   readonly gitWatch: GitWatchRepository
@@ -1657,6 +1660,7 @@ export class SessionStore {
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)
+    this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)
     this.parkingFacts = new ParkingFactsRepository(this.queries)

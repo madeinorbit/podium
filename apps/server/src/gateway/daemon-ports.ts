@@ -191,6 +191,11 @@ export interface MachineCommandsDaemonPort {
     machineId: MachineId,
     msg: DaemonFrame<'sessionStartMaterialRequest'>,
   ): void | Promise<void>
+  /** A server call of a running command (POD-8060): a chunk of one of its files, by machine. */
+  onCommandFileRead(
+    machineId: MachineId,
+    msg: DaemonFrame<'machineCommandFileRead'>,
+  ): void | Promise<void>
 }
 
 /**

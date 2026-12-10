@@ -14,8 +14,6 @@ import type {
 } from '@podium/model'
 import {
   asMachineId,
-  machinePathSegments,
-  machinePathSeparator,
   machinePathsEqual,
   resolveMachinePath,
 } from '@podium/model'
@@ -34,7 +32,6 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   DirOp,
-  FileWriteResultMessage,
   GitHubCliResultMessage,
   HandoffBindingExportInstruction,
   HandoffBindingFinalizeResultMessage,
@@ -283,7 +280,6 @@ const CODEX_COMPLETE_TIMEOUT_MS = 125_000
 const CODEX_COMPLETE = daemonRequestKind<Payload<CodexCompleteResultMessage>>('cc')
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
-const FILE_WRITE = daemonRequestKind<Payload<FileWriteResultMessage>>('fw')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
@@ -404,8 +400,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       ...(msg.tail === undefined ? {} : { tail: msg.tail }),
       hasMore: msg.hasMore,
     }),
-  fileWriteResult: (broker, machineId, msg) =>
-    void broker.settle(FILE_WRITE, msg.requestId, machineId, payloadOf(msg)),
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
   handoffExportResult: (broker, machineId, msg) =>
@@ -2020,46 +2014,6 @@ export class DaemonRpcService {
     )
   }
 
-  async writeFile(
-    input:
-      | { sessionId: SessionId; path: string; content: string; baseHash?: string }
-      | { machineId?: MachineId; root: string; path: string; content: string; baseHash?: string },
-  ): Promise<Omit<FileWriteResultMessage, 'type' | 'requestId'>> {
-    const build = (requestId: string, cwd: string, repoRoot?: string) => ({
-      type: 'fileWriteRequest' as const,
-      requestId,
-      cwd,
-      path: input.path,
-      content: input.content,
-      ...(input.baseHash ? { baseHash: input.baseHash } : {}),
-      ...(repoRoot !== undefined ? { repoRoot } : {}),
-    })
-    if ('sessionId' in input) {
-      const session = await this.deps.getSession(input.sessionId)
-      if (!session) return await Promise.resolve({ ok: false, error: 'no session' })
-      return await this.request(
-        FILE_WRITE,
-        FILE_RPC_TIMEOUT_MS,
-        () => ({ ok: false, error: 'timeout' }),
-        (requestId) => build(requestId, session.cwd),
-        session.machineId,
-        async (cause) => ({ ok: false, error: await this.offlineText(session.machineId, cause) }),
-      )
-    }
-    if (writesIntoGitDir(input.root, input.path)) return { ok: false, error: GIT_DIR_WRITE }
-    return await this.rootRequest(
-      {
-        kind: FILE_WRITE,
-        timeoutMs: FILE_RPC_TIMEOUT_MS,
-        onTimeout: () => ({ ok: false, error: 'timeout' }),
-        refuse: (error) => ({ ok: false, error }),
-        root: input.root,
-        machineId: await this.fileMachine(input.machineId),
-      },
-      (requestId, repoRoot) => build(requestId, input.root, repoRoot),
-    )
-  }
-
   serverEndpointProbe(
     input: {
       transferId: string
@@ -2446,30 +2400,3 @@ export class DaemonRpcService {
   }
 }
 
-/** What a root-addressed save into a `.git` folder answers, here and on the daemon. */
-const GIT_DIR_WRITE = 'refusing to write inside .git'
-
-/**
- * A ROOT-ADDRESSED SAVE INTO A `.git` FOLDER (POD-7505), judged on the text.
- *
- * Git takes instructions from there: `.git/config` (`core.fsmonitor` runs a
- * program on the next `git status`, `core.worktree` moves the working tree),
- * `.git/hooks`, and a `.git` file in a subfolder points git at another
- * repository. A save from the app has no business there. The daemon judges the
- * resolved path again (a symlink can hide the segment from this text); this
- * refusal only keeps the request from leaving. Compared as Windows compares
- * names: case-insensitively, cut at an NTFS stream suffix, without trailing
- * dots and spaces, and with the 8.3 short name `GIT~1` on a Windows root.
- */
-export function writesIntoGitDir(root: string, path: string): boolean {
-  // Every segment, the root's too: a root may itself name `<repo>/.git`. No
-  // repository is registered under a folder named `.git`.
-  const windows = machinePathSeparator(root) === '\\'
-  return machinePathSegments(resolveMachinePath(root, path), root).some((segment) => {
-    // A Windows name ends at its first `:` (an NTFS stream: `.git::$DATA` is
-    // `.git`, as git's `is_ntfs_dotgit` reads it).
-    const cut = windows ? (segment.split(':')[0] ?? '') : segment
-    const name = cut.toLowerCase().replace(/[. ]+$/u, '')
-    return name === '.git' || (windows && /^git~\d+$/u.test(name))
-  })
-}

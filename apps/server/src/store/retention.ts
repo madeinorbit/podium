@@ -58,6 +58,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_commands: pruned(
     'The machine-command removal job (modules/machine-commands/sweep-jobs.ts), due when the earliest ended command is 7 days old (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.',
   ),
+  machine_command_files: pruned(
+    'Deleted in the transaction that ends its command (or its flow, `deleteCommandFiles`), and with its command by the machine-command removal job (modules/machine-commands/command-files.ts).',
+  ),
   telegram_inbox: pruned(
     'The deadline-driven telegram.prune job: handled updates at seven days, at most 100 per run. Unhandled updates and inbox rows with pending or ambiguous replies are kept.',
   ),

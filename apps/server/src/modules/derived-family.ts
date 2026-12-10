@@ -325,7 +325,7 @@ export type DerivedQueryFamily<Svc, Q extends Record<string, AnyDerivedQuery>> =
  */
 export function assertSurfaceMatchesDeclarations(
   family: string,
-  commands: Record<string, AnyDerivedCommand>,
+  commands: Record<string, Pick<AnyDerivedCommand, 'contract'>>,
   queries: Record<string, AnyDerivedQuery>,
   built: Record<string, unknown>,
 ): void {

@@ -7,6 +7,7 @@
  */
 import type { SessionStore } from '../../store'
 import { type JobKind, type JobKinds, type JobOutcome, jobKinds } from '../jobs/kinds'
+import { purgedCommandFiles } from './command-files'
 import { announceEnded, commandEndedContext } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 import {
@@ -44,6 +45,8 @@ export async function purgeEndedCommands(
 ): Promise<JobOutcome> {
   const cutoff = (deps.now ?? Date.now)() - MACHINE_COMMAND_RETENTION_MS
   const removed = await store.machineCommands.purgeEnded(cutoff, maxItems)
+  // A file row a flow never deleted goes with its command (POD-8060).
+  if (removed > 0) await purgedCommandFiles(store)
   if (removed >= maxItems) return 'more'
   const oldest = await store.machineCommands.oldestEnded()
   return oldest === undefined ? 'done' : { again: { at: oldest + MACHINE_COMMAND_RETENTION_MS } }

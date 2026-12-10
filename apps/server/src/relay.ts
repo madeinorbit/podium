@@ -171,7 +171,6 @@ import {
 import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
-import { registerFileWriteEffect } from './modules/files/write-effect'
 import { registerDiscoveryEffects } from './modules/fleet/discovery-effects'
 import { registerFolderEffects } from './modules/fleet/folder-effects'
 import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
@@ -238,6 +237,7 @@ import type { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { WorkspaceLogIngest } from './modules/logs/service'
 import {
+  answerCommandFileRead,
   cancelMachineCommand,
   getMachineCommand,
   MachineCommandService,
@@ -5507,6 +5507,8 @@ export class SessionRegistry {
       now: this.now,
       store: this.store,
       modules: () => this.modules,
+      // A request's staged command files (POD-8060) go to the workspace's file storage.
+      files: workspaceFiles,
     })
     // The effect kinds (POD-6394..6396): each family registers its executors.
     registerIssueGitEffects({ modules: () => this.modules })
@@ -5576,14 +5578,6 @@ export class SessionRegistry {
       engine: operationsModule.engine,
       modules: () => this.modules,
       roleOf: async (userId) => await this.store.users.roleOf(userId),
-    })
-    // Saving a file from the app (POD-6395).
-    registerFileWriteEffect({
-      modules: () => this.modules,
-      repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
-      repoMachines: async (root) => await fleetRepos.machinesForRoot(root),
-      sessionMachine: async (sessionId) =>
-        (await this.store.sessions.loadSession(sessionId))?.machineId,
     })
     // Scans and clones on a machine (POD-6396).
     this.repoDiscovery = new MachineRepoDiscovery({
@@ -6018,6 +6012,22 @@ export class SessionRegistry {
             await sessionsSvc.sessionRun.startMaterial(machineId, msg).catch((err) => {
               log.warn('a start material request failed', { machineId, err })
             })
+          },
+          // A chunk of a running command's file (POD-8060), read from the database and the
+          // workspace's file storage; nothing is held between two frames. Returned, so a routed
+          // frame settles once it is answered. An answer that cannot go is asked for again after
+          // the next connect.
+          onCommandFileRead: async (machineId, msg) => {
+            try {
+              const answer = await answerCommandFileRead(
+                { store: this.store, files: workspaceFiles },
+                machineId,
+                msg,
+              )
+              await machines.toMachine(machineId, answer)
+            } catch (err) {
+              log.warn('a command file read was not answered', { machineId, err })
+            }
           },
         },
         machineQueries: {

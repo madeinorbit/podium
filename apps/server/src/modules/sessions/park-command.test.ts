@@ -361,6 +361,7 @@ describe('how a park ended', () => {
     reason: state === 'failed' ? 'the session’s process did not confirm its end' : null,
     result: { wasRunning: true },
     cancelRequested: false,
+    handedOver: true,
     createdAt: 0,
     endedAt: 1,
   })

@@ -59,6 +59,7 @@ import {
   withoutHiddenExecutionFields,
 } from '@podium/model'
 import type { MetadataEntityKind } from '@podium/protocol'
+import { commandStatusOf } from '@podium/protocol/command-status'
 import type {
   AnchorRef,
   EntityRef,
@@ -123,6 +124,12 @@ type BootstrapVisibilityPrefetch = {
   readonly effectAudiences: ReadonlyMap<string, EffectAudience>
   /** The admins who can act, read only when an instance-wide effect is asked (POD-6358). */
   readonly adminIds: ReadonlySet<string>
+  /**
+   * For the machine of each asked machine command's record on a machine (POD-8060, rule 20 at
+   * row level): the members who may MANAGE it, who read the record with the member who asked.
+   * Absent when the batch holds none; the record's body and result are not split per reader.
+   */
+  readonly commandMachineManagers?: ReadonlyMap<string, ReadonlySet<string>>
   /** The owners the workflow kinds are decided by (POD-6676), every asked id
    *  present when it has a row. */
   readonly workflowFacts: WorkflowVisibilityFacts
@@ -479,7 +486,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         }
         if (ref.entity === 'effect') {
           // Its creator, and the readers of what it acts on. A machine target
-          // admits the creator alone until the machine kinds define more.
+          // admits the creator, and for a machine command's record the
+          // machine's managers (below).
           const audience = prefetch.effectAudiences.get(ref.entityId)
           if (audience === undefined) return false
           // An instance-wide effect (a software update, a server move) is every
@@ -493,6 +501,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             return mayReadIssueFromSnapshot(userId, audience.targetId, prefetch)
           }
           if (audience.targetKind === 'session') return maySeeSession(userId, audience.targetId)
+          // A machine command's record about a machine (a save into a registered repository):
+          // those who may manage the machine read it too (POD-8060).
+          if (audience.targetKind === 'machine') {
+            return prefetch.commandMachineManagers?.get(audience.targetId)?.has(userId) === true
+          }
           return false
         }
         if (ref.entity === 'subscription') {
@@ -728,9 +741,14 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     // for the reason ship orders do (one read for the whole batch).
     const effectAudiences: ReadonlyMap<string, EffectAudience> =
       effectIds.size === 0 ? new Map() : await store.effects.audiencesOf([...effectIds])
+    // The machines of machine command records about a machine: their managers read them.
+    const commandMachineIds = new Set<string>()
     for (const audience of effectAudiences.values()) {
       if (audience.targetKind === 'issue') issueIds.add(audience.targetId)
       else if (audience.targetKind === 'session') sessionIds.add(audience.targetId)
+      else if (audience.targetKind === 'machine' && commandStatusOf(audience.kind) !== undefined) {
+        commandMachineIds.add(audience.targetId)
+      }
     }
     // A software update or a server move is every admin's (POD-6358): one read
     // of the admins, and only for a batch that holds one.
@@ -839,6 +857,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       ...new Set([
         ...[...issues.values()].flatMap((row) => (row.machineId ? [row.machineId] : [])),
         ...checkoutMachineIds,
+        ...commandMachineIds,
       ]),
     ]
     const found: ReadonlyMap<
@@ -880,6 +899,15 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       machineUsers.set(machineId, new Set(readers.users))
       machineManagers.set(machineId, new Set(readers.managers))
     }
+    // The admins manage every machine: read once, and only for a batch that holds such a record.
+    const commandMachineManagers = new Map<string, ReadonlySet<string>>()
+    if (commandMachineIds.size > 0) {
+      const admins = adminIds.size > 0 ? adminIds : await store.users.activeAdminIds()
+      for (const machineId of commandMachineIds) {
+        const readers = checkoutReaders(found.get('machine')?.get(machineId) ?? [], admins)
+        commandMachineManagers.set(machineId, readers.managers)
+      }
+    }
     return makeVisibilityState({
       panelParents,
       issueIds,
@@ -900,6 +928,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       automationRunOwners,
       effectAudiences,
       adminIds,
+      commandMachineManagers,
       workflowFacts,
       workflowReadGrants,
       workflowAdminIds,

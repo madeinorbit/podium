@@ -15,18 +15,6 @@ import { z } from 'zod'
 export const CAP_REPO_ROOT_CHECK = 'files.repoRoot.v1'
 
 // ---- Daemon <-> server: file/directory ops on a session's host ----
-export const FileWriteRequestMessage = z.object({
-  type: z.literal('fileWriteRequest'),
-  requestId: z.string(),
-  cwd: z.string(),
-  path: z.string(),
-  content: z.string(),
-  baseHash: z.string().optional(),
-  /** Registered repository matched by the server; the daemon verifies its real path. */
-  repoRoot: z.string().optional(),
-})
-export type FileWriteRequestMessage = z.infer<typeof FileWriteRequestMessage>
-
 export const DirListRequestMessage = z.object({
   type: z.literal('dirListRequest'),
   requestId: z.string(),
@@ -79,16 +67,6 @@ export type FileReadAnswer = z.infer<typeof FileReadAnswer>
 /** Text reads keep the file viewer's existing 2 MiB limit, within the 4 MiB query cap. */
 export const FILE_READ_MAX_BYTES = 2 * 1024 * 1024
 export const FILE_READ_TOO_LARGE = 'File is too large to show (max 2 MiB).'
-
-export const FileWriteResultMessage = z.object({
-  type: z.literal('fileWriteResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  baseHash: z.string().optional(),
-  conflict: z.boolean().optional(),
-  error: z.string().optional(),
-})
-export type FileWriteResultMessage = z.infer<typeof FileWriteResultMessage>
 
 export const DirEntry = z.object({ name: z.string(), isDir: z.boolean() })
 export type DirEntry = z.infer<typeof DirEntry>

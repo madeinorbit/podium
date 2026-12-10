@@ -13,6 +13,9 @@ import { makeEffectFeedCapture } from './modules/effects/feed'
 import { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { registerCommandStatusWriter } from './modules/machine-commands/command-status'
+// Machine command kinds whose ends any role may run (POD-8060): the background worker's expiry
+// deletes a save's file rows, so its kind is known wherever a store is composed.
+import './modules/files/write-command'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

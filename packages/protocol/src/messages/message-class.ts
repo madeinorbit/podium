@@ -222,7 +222,6 @@ export const CONTROL_PLANE_CLASS = {
   redraw: 'control.command',
   updateGrant: 'control.command',
   transcriptRead: 'bulk.bulk',
-  fileWriteRequest: 'control.command',
   dirListRequest: 'control.command',
   approvalExecRequest: 'control.command',
   sessionOpenUrlCallback: 'control.command',
@@ -310,6 +309,9 @@ export const CONTROL_PLANE_CLASS = {
   // THE START MATERIAL OF A RUN (POD-7680). The answer to a server call the daemon made, settled
   // by request id; never saved, asked again after a reconnect: control · command.
   sessionStartMaterial: 'control.command',
+  // A CHUNK OF A COMMAND'S FILE (POD-8060). The answer to a server call the daemon made, settled
+  // by request id; never saved, asked again after a reconnect: control · command.
+  machineCommandFileData: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -380,7 +382,6 @@ export const DAEMON_PLANE_CLASS = {
   hostMetrics: 'stream.live',
   transcriptDelta: 'stream.live',
   transcriptReadResult: 'bulk.bulk',
-  fileWriteResult: 'control.command',
   dirListResult: 'control.command',
   approvalExecResult: 'control.command',
   sessionOpenUrl: 'stream.live',
@@ -450,6 +451,9 @@ export const DAEMON_PLANE_CLASS = {
   // The one answer to a machine query (POD-8022): matched to its query by id, and lost with the
   // link, which ends the query: control · command.
   machineQueryAnswer: 'control.command',
+  // A SERVER CALL of a running machine command (POD-8060): a chunk of one of its files. Neither
+  // side saves it; a lost one is asked again after the next connect: control · command.
+  machineCommandFileRead: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

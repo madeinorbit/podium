@@ -10,6 +10,7 @@ import type { MachineId, UserId } from '@podium/model'
 import type { MachineCommandKind, MachineCommandState } from '@podium/protocol/daemon'
 import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { type CommandFilesDeclaration, checkCommandFilesDeclaration } from './command-files'
 import type { ServerCommandStatus } from './command-status'
 
 /** A body's shape: a zod schema fits. */
@@ -30,6 +31,11 @@ export interface MachineCommandView {
   readonly reason: string | null
   readonly result: unknown
   readonly cancelRequested: boolean
+  /**
+   * The command was handed to its machine (`sent_at` is set, POD-8060). A flow that branches on
+   * "did the machine get it" reads this, never the reason.
+   */
+  readonly handedOver: boolean
   readonly createdAt: number
   readonly endedAt: number | null
 }
@@ -73,6 +79,16 @@ export interface ServerCommandKind<Body = unknown> {
    * transactions (`command-status.ts`). Its id is `effect:<effect id>`.
    */
   readonly status?: ServerCommandStatus<Body>
+  /**
+   * The bytes a command of the kind names, too large for its row (POD-8060,
+   * `command-files.ts`): each file's name, largest size, source and when its rows go.
+   */
+  readonly files?: CommandFilesDeclaration
+  /**
+   * The body holds a person's text (a message, an answer): the transaction that ends the command
+   * replaces the stored body by `{}`, AFTER the `onCommandEnded` handlers ran (they read it).
+   */
+  readonly scrubOnEnd?: true
 }
 
 /**
@@ -124,6 +140,7 @@ export function createMachineCommandKinds(): MachineCommandKinds {
       if (kinds.has(definition.kind)) {
         throw new Error(`machine command kind '${definition.kind}' is defined twice`)
       }
+      checkCommandFilesDeclaration(definition.kind, definition.files)
       kinds.set(definition.kind, definition as ServerCommandKind)
     },
     get: (kind) => kinds.get(kind),

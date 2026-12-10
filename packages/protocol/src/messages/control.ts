@@ -6,7 +6,7 @@ import { CodexCompleteRequestMessage } from './codex'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
-import { DirListRequestMessage, FileWriteRequestMessage, ImageUploadRequestMessage } from './files'
+import { DirListRequestMessage, ImageUploadRequestMessage } from './files'
 import { GitHubCliRequestMessage } from './github'
 import {
   HandoffBindingFinalizeRequestMessage,
@@ -77,6 +77,7 @@ import {
   ServerTransferValidateRequestMessage,
 } from './server-transfer'
 import { SessionAccessRefreshMessage } from './session-access'
+import { MachineCommandFileDataMessage } from './machine-command-files'
 import { SessionStartMaterialMessage } from './session-run'
 import {
   ShippingEvidenceRequestMessage,
@@ -141,7 +142,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ResizeMessage,
   RedrawMessage,
   TranscriptReadRequestMessage,
-  FileWriteRequestMessage,
   DirListRequestMessage,
   SessionOpenUrlCallbackMessage,
   SessionOpenUrlDismissMessage,
@@ -254,6 +254,9 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  queued. */
   MachineQueryMessage,
   MachineQueryCancelMessage,
+  /** The answer to the daemon's `machineCommandFileRead` (POD-8060): a chunk of a command's
+   *  file, or why not. Appended at the END for index stability; never queued. */
+  MachineCommandFileDataMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

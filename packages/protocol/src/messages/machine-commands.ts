@@ -38,7 +38,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675);
  * `session.park` ends a session's process for a park the server stored (POD-7756);
  * `session.run` makes a parked session run again (POD-7680, `session-run.ts`);
- * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674).
+ * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674);
+ * `file.write` saves a file from the editor (POD-8060).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -46,6 +47,7 @@ export const MACHINE_COMMAND_KINDS = [
   'session.park',
   'session.run',
   'worktree.free',
+  'file.write',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -181,6 +183,41 @@ export const WorktreeFreeCommandResult = z.object({
   reason: z.string().max(4096).optional(),
 })
 export type WorktreeFreeCommandResult = z.infer<typeof WorktreeFreeCommandResult>
+
+/** The largest text a `file.write` command saves, in bytes of its UTF-8. */
+export const FILE_WRITE_MAX_BYTES = 10 * 1024 * 1024
+
+/** The name of a `file.write` command's one file: the text to save. */
+export const FILE_WRITE_TEXT_FILE = 'text'
+
+/**
+ * THE BODY OF A `file.write` COMMAND (POD-8060): save the text of the command's file
+ * {@link FILE_WRITE_TEXT_FILE} at `path`, inside `cwd`. The body holds no text: the daemon reads
+ * it from the server while the command runs. For a repository root, `repoRoot` is the registered
+ * repository the server matched it to, and the daemon checks the real path against it. With
+ * `baseHash` (`"<mtimeMs>:<size>"` of the file the editor opened) a file that changed since is
+ * not written. `size` is the text's size in bytes. The partition is the file (`file:<cwd>/<path>`):
+ * two saves of one file run in order.
+ */
+export const FileWriteCommandBody = z.object({
+  sessionId: z.string().min(1).max(512).optional(),
+  cwd: z.string().min(1).max(4096),
+  repoRoot: z.string().min(1).max(4096).optional(),
+  path: z.string().min(1).max(4096),
+  baseHash: z.string().min(1).max(128).optional(),
+  size: z.number().int().nonnegative().max(FILE_WRITE_MAX_BYTES),
+})
+export type FileWriteCommandBody = z.infer<typeof FileWriteCommandBody>
+
+/**
+ * What a `file.write` command ends with: the file's `"<mtimeMs>:<size>"` after the save (or, on a
+ * conflict, now), and on a refusal or a failed write the machine's own words in `error`.
+ */
+export const FileWriteCommandResult = z.object({
+  baseHash: z.string().max(128).optional(),
+  error: z.string().max(2000).optional(),
+})
+export type FileWriteCommandResult = z.infer<typeof FileWriteCommandResult>
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024

@@ -83,6 +83,7 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   sessionOpenUrlCallback: 'refuse',
   // The daemon asks again after its reconnect.
   sessionStartMaterial: 'refuse',
+  machineCommandFileData: 'refuse',
   // Machine commands live in the database; the daemon's next mark sends what is missing.
   machineCommand: 'refuse',
   machineCommandCancel: 'refuse',
@@ -108,7 +109,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   transcriptMirrorRead: 'refuse',
   dirOpRequest: 'refuse',
   transcriptRead: 'refuse',
-  fileWriteRequest: 'refuse',
   dirListRequest: 'refuse',
   serverTransferPrepareRequest: 'refuse',
   serverTransferChunkRequest: 'refuse',

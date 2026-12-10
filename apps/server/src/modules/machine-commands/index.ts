@@ -4,6 +4,7 @@
  */
 
 export {
+  type CommandBuildContext,
   type CommandRequestContext,
   type CommandStatusRequest,
   commandIdOfEffect,
@@ -16,6 +17,22 @@ export {
   type ServerCommandStatus,
 } from './command-status'
 export {
+  answerCommandFileRead,
+  type CommandFileReadDeps,
+} from './command-file-reads'
+export {
+  COMMAND_FILES_ROOT,
+  type CommandFileDeclaration,
+  type CommandFileRemoval,
+  type CommandFileSource,
+  type CommandFilesDeclaration,
+  deleteCommandFiles,
+  discardStagedFiles,
+  type StagedFile,
+  stageCommandFile,
+} from './command-files'
+export {
+  abandonMachineCommand,
   announceEnded,
   type CreatedMachineCommand,
   type CreateMachineCommandInput,

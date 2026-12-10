@@ -103,7 +103,6 @@ export const DAEMON_FRAME_PORTS = {
   codexCompleteResult: ['rpc'],
   imageUploadResult: ['rpc'],
   transcriptReadResult: ['rpc'],
-  fileWriteResult: ['rpc'],
   dirListResult: ['rpc'],
   handoffExportResult: ['rpc'],
   handoffChunkReadResult: ['rpc'],
@@ -165,6 +164,8 @@ export const DAEMON_FRAME_PORTS = {
   machineCommandsReceived: ['machineCommands'],
   // The start material of a `session.run` command (POD-7680): a server call, by machine.
   sessionStartMaterialRequest: ['machineCommands'],
+  // A chunk of a running command's file (POD-8060): a server call, by machine.
+  machineCommandFileRead: ['machineCommands'],
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
@@ -249,6 +250,8 @@ export const MACHINE_SCOPE_CARRIER = {
   machineCommandsReceived: 'principal',
   // Answered only for a command of the AUTHENTICATED machine (POD-7680).
   sessionStartMaterialRequest: 'principal',
+  // Answered only for a command of the AUTHENTICATED machine (POD-8060).
+  machineCommandFileRead: 'principal',
   // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',

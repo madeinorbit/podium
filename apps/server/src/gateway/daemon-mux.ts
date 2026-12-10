@@ -174,7 +174,6 @@ const DISPATCH: Dispatcher = {
   codexCompleteResult: toRpc,
   imageUploadResult: toRpc,
   transcriptReadResult: toRpc,
-  fileWriteResult: toRpc,
   dirListResult: toRpc,
   handoffExportResult: toRpc,
   handoffChunkReadResult: toRpc,
@@ -241,6 +240,8 @@ const DISPATCH: Dispatcher = {
     ports.machineCommands.onCommandsReceived(principal.machine, msg),
   sessionStartMaterialRequest: (ports, principal, msg) =>
     ports.machineCommands.onStartMaterialRequest(principal.machine, msg),
+  machineCommandFileRead: (ports, principal, msg) =>
+    ports.machineCommands.onCommandFileRead(principal.machine, msg),
 
   // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
   machineReportsState: (ports, principal, msg) =>

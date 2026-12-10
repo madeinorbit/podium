@@ -54,12 +54,12 @@ export const EFFECT_PUBLISHED_INPUT = {
   'session.answer': { fields: { via: 'via', interactionId: defined('interactionId') } },
   // The task's long texts are on the task, not on its start.
   'issue.start': { omit: ['description', 'brief'] },
-  // A save shows where and how much, never the bytes.
+  // A save (a machine command since POD-8060) shows where and how much, never the bytes: the
+  // body holds none, and its folders stay on the server.
   'file.write': {
     fields: {
       path: 'path',
-      size: { lengthOf: 'content' },
-      root: { from: 'root', when: 'present' },
+      size: 'size',
       baseHash: { from: 'baseHash', when: 'truthy' },
     },
   },

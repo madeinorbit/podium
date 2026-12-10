@@ -4359,6 +4359,37 @@ export const machineCommands = sqliteTable(
 )
 
 /**
+ * COMMAND FILES (POD-8060): the bytes a machine command names, too large for its row. One row
+ * per file of a command, named by the kind's declaration (`[a-z0-9.-]`, at most 64 chars). The
+ * bytes are one object in the workspace's file storage under `storage_key`
+ * (`machine-command-files/<random id>`), written before the command's transaction; the row is
+ * written in it. A row goes in the transaction that ends its command (`removeAt: command-end`)
+ * or its flow (`flow-end`), or with its command at retention; the object goes after that commit,
+ * or by the orphan audit, which reads this table through `idx_machine_command_files_key`.
+ * Never synced.
+ */
+export const machineCommandFiles = sqliteTable(
+  'machine_command_files',
+  {
+    commandId: text('command_id').notNull(),
+    name: text().notNull(),
+    size: integer().notNull(),
+    sha256: text().notNull(),
+    storageKey: text('storage_key').notNull(),
+    createdAt: integer('created_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.commandId, table.name],
+      name: 'machine_command_files_pk',
+    }),
+    // The orphan audit's reference read, and "does another row still name this object?".
+    index('idx_machine_command_files_key').on(table.workspaceId, table.storageKey),
+  ],
+)
+
+/**
  * NUDGES FOR THE PROCESS THAT HOLDS A MACHINE'S SOCKET (POD-7688; design POD-7667 section 7).
  *
  * One row per machine and topic (`machine-commands`, `machine-settings`, ...): a counter raised

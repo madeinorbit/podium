@@ -24,6 +24,15 @@
  * cancelled in the unit of work; a command never handed over ends at once, and
  * its record with it. Its target check, for create, cancel, dismiss and the
  * wait, is the request's `allowed`.
+ *
+ * A REQUEST THAT CARRIES BYTES (POD-8060): a kind whose request declares
+ * `stage` has its files stored in the workspace's file storage BEFORE the unit
+ * of work (the entry point's `beforeWrite` step, which a receipt replay skips),
+ * never inside it; `build` receives them, and the creation names them. A create
+ * that is refused or rolls back deletes them again (best effort; the orphan
+ * audit removes what is left). A cancel under the rule `abandon` of a command
+ * the machine already has, while the machine is offline, is "Stop waiting": the
+ * record ends `unknown`, `abandoned`, in the unit of work.
  */
 
 import {
@@ -34,8 +43,10 @@ import {
   effectsCreateContract,
   effectsDismissContract,
 } from '@podium/commands'
+import type { BlobStore } from '@podium/blob-store'
 import type { EffectTarget } from '@podium/model'
-import { commandReasonText } from '@podium/protocol/command-status'
+import type { SyncSubmitRefusal } from '@podium/protocol'
+import { ABANDONED_REASON, commandReasonText } from '@podium/protocol/command-status'
 import type { MachineCommandKind } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
@@ -43,14 +54,19 @@ import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import {
+  abandonMachineCommand,
   cancelMachineCommand,
   commandIdOfEffect,
   createMachineCommand,
+  discardStagedFiles,
+  getMachineCommand,
   isRefusal,
   type MachineCommandKinds,
   MachineCommandRefusedError,
   machineCommandKinds,
   type ServerCommandStatus,
+  type StagedFile,
+  stageCommandFile,
 } from '../machine-commands'
 import { SyncWriteRefused } from '../sync-write/entry'
 import type {
@@ -90,6 +106,69 @@ export interface EffectCommandDeps {
   readonly modules: () => RegistryModules
   /** The machine command kinds; default the server's own. */
   readonly kinds?: MachineCommandKinds
+  /** The workspace's file storage: a request's staged command files (POD-8060). */
+  readonly files?: BlobStore
+}
+
+/**
+ * The files a create's `stage` stored before its unit of work, by its parsed input: the entry
+ * point hands the same input object to `beforeWrite`, `handle` and `rolledBack`.
+ */
+const stagedByInput = new WeakMap<object, Readonly<Record<string, StagedFile>>>()
+
+/** The parsed client input of a kind's request, or a refusal. */
+function parseRequestInput(
+  status: ServerCommandStatus<unknown>,
+  input: EffectsCreateInput,
+): { ok: true; data: unknown } | { ok: false; refusal: SyncWriteRefused } {
+  const request = status.request
+  if (request === undefined) {
+    return { ok: false, refusal: new SyncWriteRefused({ kind: 'unauthorized' }) }
+  }
+  const parsed = request.input.safeParse(input.input)
+  if (parsed.success) return { ok: true, data: parsed.data }
+  return {
+    ok: false,
+    refusal: new SyncWriteRefused({
+      kind: 'invalid',
+      details: [...new Set(parsed.error.issues.map((issue) => ['input', ...issue.path].join('.')))],
+    }),
+  }
+}
+
+/**
+ * The `beforeWrite` step of a create whose request stages bytes: store them, outside any unit
+ * of work, and keep what was stored for the handler.
+ */
+function stageStep(
+  deps: EffectCommandDeps,
+  input: EffectsCreateInput,
+): (() => Promise<undefined>) | undefined {
+  if (deps.executors.get(input.kind) !== undefined) return undefined
+  const status = statusOf(deps, input.kind)
+  if (status?.request?.stage === undefined) return undefined
+  return async () => {
+    const parsed = parseRequestInput(status, input)
+    if (!parsed.ok) throw parsed.refusal
+    const bytes = status.request?.stage?.(parsed.data) ?? {}
+    // A refusal names its kind; a file's value is bytes, never a string.
+    if (typeof (bytes as { kind?: unknown }).kind === 'string') {
+      throw new SyncWriteRefused(bytes as SyncSubmitRefusal)
+    }
+    const files = deps.files
+    if (files === undefined) throw new Error(`effects: no file storage to stage ${input.kind}`)
+    const staged: Record<string, StagedFile> = {}
+    try {
+      for (const [name, data] of Object.entries(bytes as Readonly<Record<string, Uint8Array>>)) {
+        staged[name] = await stageCommandFile(deps.store, files, data)
+      }
+    } catch (error) {
+      await discardStagedFiles(files, staged)
+      throw error
+    }
+    stagedByInput.set(input, staged)
+    return undefined
+  }
 }
 
 /** The status of a machine command kind, when the kind has one. */
@@ -167,20 +246,23 @@ async function createCommandRecord(
   const request = status.request
   // The target step found it; a kind does not lose its request in between.
   if (request === undefined) throw new SyncWriteRefused({ kind: 'unauthorized' })
-  const parsed = request.input.safeParse(input.input)
-  if (!parsed.success) {
-    throw new SyncWriteRefused({
-      kind: 'invalid',
-      details: [...new Set(parsed.error.issues.map((issue) => ['input', ...issue.path].join('.')))],
-    })
-  }
+  const parsed = parseRequestInput(status, input)
+  if (!parsed.ok) throw parsed.refusal
   if ((await deps.repo.get(input.id)) !== undefined) {
     throw new SyncWriteRefused({ kind: 'conflict' })
   }
-  const built = await request.build(parsed.data, input.target, ctx.principal, requestContext(deps))
+  // A request that stages bytes stored them before this unit (`stageStep`).
+  const staged = stagedByInput.get(input) ?? {}
+  if (request.stage !== undefined && !stagedByInput.has(input)) {
+    throw new Error(`effects: the files of ${input.kind} were not staged before its unit of work`)
+  }
+  const built = await request.build(parsed.data, input.target, ctx.principal, {
+    ...requestContext(deps),
+    staged,
+  })
   if (isRefusal(built)) throw new SyncWriteRefused(built)
   // The command is about what the person named: a build for another target is a fault.
-  if (!sameTarget(status.about(built.body), input.target)) {
+  if (!sameTarget(status.about(built.body, built.machineId), input.target)) {
     throw new SyncWriteRefused({ kind: 'invalid', details: ['target'] })
   }
   const onBehalfOf = onBehalfOfUser(ctx.principal)
@@ -197,6 +279,7 @@ async function createCommandRecord(
         ...(onBehalfOf === null ? {} : { onBehalfOf }),
         ...(built.startBy === undefined ? {} : { startBy: built.startBy }),
         ...(built.runIf === undefined ? {} : { runIf: built.runIf }),
+        ...(Object.keys(staged).length === 0 ? {} : { files: staged }),
       },
       {
         ...(deps.kinds === undefined ? {} : { kinds: deps.kinds }),
@@ -229,6 +312,10 @@ async function cancelCommandRecord(
   const rule = statusOf(deps, row.kind)?.view.cancel ?? 'never'
   const ended = row.status !== 'pending' && row.status !== 'running'
   if (ended || row.cancelRequested) return resultOf(row)
+  if (rule === 'abandon') {
+    const abandoned = await abandonCommandRecord(deps, row)
+    if (abandoned !== undefined) return abandoned
+  }
   if (rule === 'never' || (rule === 'before-start' && row.status === 'running')) {
     throw new SyncWriteRefused({
       kind: 'conflict',
@@ -250,6 +337,37 @@ async function cancelCommandRecord(
   return resultOf(now)
 }
 
+/**
+ * THE RULE `abandon` (POD-8060), for a command its machine already has. While the machine is
+ * offline (its saved availability: an api process holds no link), the cancel is "Stop waiting":
+ * the command and its record end `unknown`, `abandoned`, in this unit of work, its files go, and
+ * the cancel still reaches the machine at its next connect. While the machine is online it is
+ * refused: the machine is doing it now. `undefined`: the machine does not have it yet, and the
+ * cancel is the ordinary one.
+ */
+async function abandonCommandRecord(
+  deps: EffectCommandDeps,
+  row: EffectRow,
+): Promise<EffectCommandResult | undefined> {
+  const id = commandIdOfEffect(row.id)
+  const command = await getMachineCommand(deps.store, id)
+  if (command === undefined || !command.handedOver) return undefined
+  const machine = await deps.store.machines.getMachine(command.machineId)
+  if (machine?.availability?.daemon !== false) {
+    throw new SyncWriteRefused({
+      kind: 'conflict',
+      message: 'The machine has it now, so it can no longer be cancelled.',
+    })
+  }
+  await abandonMachineCommand(deps.store, id, ABANDONED_REASON, {
+    ...(deps.kinds === undefined ? {} : { kinds: deps.kinds }),
+    now: deps.now(),
+  })
+  const now = await deps.repo.get(row.id)
+  if (now === undefined) throw new SyncWriteRefused({ kind: 'target-not-found' })
+  return resultOf(now)
+}
+
 export function registerEffectCommands(registry: SyncWriteRegistry, deps: EffectCommandDeps): void {
   registry.register({
     contract: effectsCreateContract,
@@ -263,6 +381,16 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
           : await request.allowed(input.target, ctx.principal, requestContext(deps))
       }
       return await executor.target(input.target, ctx.principal)
+    },
+    // A request that carries bytes stores them before the unit of work (POD-8060).
+    beforeWrite: (_ctx, input: EffectsCreateInput) => stageStep(deps, input),
+    // A create that did not commit leaves nothing it staged behind (best effort).
+    rolledBack: async (_ctx, input: EffectsCreateInput) => {
+      const staged = stagedByInput.get(input)
+      stagedByInput.delete(input)
+      if (staged !== undefined && deps.files !== undefined) {
+        await discardStagedFiles(deps.files, staged)
+      }
     },
     handle: async (ctx, input: EffectsCreateInput): Promise<EffectCommandResult> => {
       const status = statusOf(deps, input.kind)

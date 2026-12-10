@@ -491,14 +491,73 @@ const openOfKind = prepared((db, t) =>
     .prepare(),
 )
 
-/** A machine's handed-over commands that have not ended and whose cancel was asked for. */
+/**
+ * A machine's handed-over commands whose cancel was asked for and that the machine may still
+ * run: those that have not ended, and those a person stopped waiting for (POD-8060: ended
+ * `unknown` here, still held by the daemon until it reports).
+ */
 const cancelsOfMachine = prepared((db, t) =>
   db
     .select({ id: mc(t).id })
     .from(mc(t))
     .where(
-      inWorkspace(mc(t), machineIs(t), open(t), handedOver(t), eq(mc(t).cancelRequested, true)),
+      inWorkspace(
+        mc(t),
+        machineIs(t),
+        inArray(mc(t).state, [...OPEN_MACHINE_COMMAND_STATES, 'unknown']),
+        handedOver(t),
+        eq(mc(t).cancelRequested, true),
+      ),
     )
+    .prepare(),
+)
+
+/**
+ * Stop waiting for a handed-over command that has not ended (POD-8060): it ends `unknown` with
+ * the reason, and its cancel is asked for, so the machine still hears it.
+ */
+const abandonSent = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({
+      state: 'unknown',
+      reason: P('reason'),
+      cancelRequested: true,
+      endedAt: P('now'),
+      updatedAt: P('now'),
+    })
+    .where(inWorkspace(mc(t), idIs(t), open(t), handedOver(t)))
+    .returning()
+    .prepare(),
+)
+
+/**
+ * The machine reported the end of a command the server had already ended (a person stopped
+ * waiting for it): its cancel need not be sent again.
+ */
+const cancelSettled = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ cancelRequested: false, updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        idIs(t),
+        machineIs(t),
+        handedOver(t),
+        eq(mc(t).cancelRequested, true),
+        inArray(mc(t).state, [...ENDED_MACHINE_COMMAND_STATES]),
+      ),
+    )
+    .prepare(),
+)
+
+/** A body that held a person's text, emptied at the command's end (POD-8060, `scrubOnEnd`). */
+const scrubBody = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ bodyJson: '{}' })
+    .where(inWorkspace(mc(t), idIs(t)))
     .prepare(),
 )
 
@@ -731,6 +790,26 @@ export class MachineCommandsRepository {
 
   async cancelsOfMachine(machineId: MachineId): Promise<string[]> {
     return (await cancelsOfMachine(this.db).all({ machineId })).map((row) => row.id)
+  }
+
+  /** End a handed-over open command `unknown` and ask for its cancel; `undefined` when not. */
+  async abandonSent(
+    id: string,
+    reason: string,
+    now: number,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await abandonSent(this.db).all({ id, reason, now })
+    return row ? toRow(row) : undefined
+  }
+
+  /** The machine reported an end the server already had: stop sending its cancel. */
+  async cancelSettled(id: string, machineId: MachineId, now: number): Promise<void> {
+    await cancelSettled(this.db).run({ id, machineId, now })
+  }
+
+  /** Replace the stored body by `{}`. */
+  async scrubBody(id: string): Promise<void> {
+    await scrubBody(this.db).run({ id })
   }
 
   /** The newest command of `kind` in `partition` that has not ended (POD-7680). */

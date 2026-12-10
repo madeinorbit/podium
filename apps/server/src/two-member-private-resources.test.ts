@@ -10,7 +10,7 @@ import {
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { writesIntoGitDir } from './modules/machines/rpc'
+import { writesIntoGitDir } from './modules/files/git-dir'
 import { fileApproval } from './test-support/approvals'
 import {
   MEMBERS,

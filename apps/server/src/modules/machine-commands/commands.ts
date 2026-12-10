@@ -19,6 +19,12 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { nudgeMachine } from '../machine-nudges'
 import {
+  commandFilesEnded,
+  commandFilesProblem,
+  insertCommandFiles,
+  type StagedFile,
+} from './command-files'
+import {
   commandEnded,
   commandIdOfEffect,
   insertCommandRecord,
@@ -108,6 +114,11 @@ export interface CreateMachineCommandInput {
   readonly startBy?: number
   /** The condition the machine checks with its own facts just before the start. */
   readonly runIf?: unknown
+  /**
+   * The staged files the command names (POD-8060, `stageCommandFile`), by the names its kind
+   * declares. Only rows are written here; the bytes were stored before the transaction.
+   */
+  readonly files?: Readonly<Record<string, StagedFile>>
 }
 
 export interface CreatedMachineCommand {
@@ -145,6 +156,7 @@ export function viewOf(row: MachineCommandRow): MachineCommandView {
     reason: row.reason,
     result: parseJson(row.resultJson),
     cancelRequested: row.cancelRequested,
+    handedOver: row.sentAt !== null,
     createdAt: row.createdAt,
     endedAt: row.endedAt,
   }
@@ -192,6 +204,9 @@ export async function announceEnded(
     await commandEnded(store, kind, view)
     for (const handler of handlers) await handler(view, ctx)
   }
+  // After every handler of the batch read them: the command's files go, and a body holding a
+  // person's text is emptied (POD-8060).
+  await commandFilesEnded(store, kinds, rows)
 }
 
 /**
@@ -242,6 +257,13 @@ export async function createMachineCommand(
         `the body of a '${input.kind}' command does not have its kind's shape`,
       )
     }
+    const files = commandFilesProblem(kind.files, input.files)
+    if (files !== undefined) {
+      throw new MachineCommandRefusedError(
+        files.refusal,
+        `the files of a '${input.kind}' command do not fit its kind: ${files.why}`,
+      )
+    }
     if (
       jsonByteLength(input.body) > MACHINE_COMMAND_JSON_MAX_BYTES ||
       jsonByteLength(input.runIf) > MACHINE_COMMAND_JSON_MAX_BYTES
@@ -288,6 +310,7 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
+    await insertCommandFiles(store, id, input.files, now)
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).
     if (row.startBy !== null) await scheduleCommandExpiry(store, row.startBy)
@@ -310,6 +333,29 @@ export async function createMachineCommand(
     }
     await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
     return { command: viewOf(row), created: true, ...(effectId === undefined ? {} : { effectId }) }
+  })
+}
+
+/**
+ * STOP WAITING FOR A HANDED-OVER COMMAND (POD-8060, the cancel rule `abandon`): the command ends
+ * at once, `unknown` with `reason`, in the caller's transaction, and its end runs there (its
+ * record, its handlers, its files). The cancel is still stored on the row and sent to the machine
+ * at its next connect; a late result of the machine is dropped. `undefined` when the command was
+ * never handed over or has ended: the caller cancels or leaves it.
+ */
+export async function abandonMachineCommand(
+  store: SessionStore,
+  id: string,
+  reason: string,
+  opts: { readonly kinds?: MachineCommandKinds; readonly now?: number } = {},
+): Promise<MachineCommandView | undefined> {
+  const now = opts.now ?? Date.now()
+  return await store.transact(async () => {
+    const ended = await store.machineCommands.abandonSent(id, reason, now)
+    if (!ended) return undefined
+    await announceEnded(store, [ended], opts.kinds)
+    await nudgeMachine(store, ended.machineId, MACHINE_COMMANDS_NUDGE, now)
+    return viewOf(ended)
   })
 }
 

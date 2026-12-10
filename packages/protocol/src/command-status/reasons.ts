@@ -34,7 +34,17 @@ export const COMMAND_REASONS = {
   'result-too-large':
     '{machine} finished, but its answer was too large to keep. Check the result on {machine}.',
   skipped: '{machine} skipped it: something else needed the same thing at that moment.',
+  abandoned:
+    'You stopped waiting. {machine} may still do it when it is back; check, then try again if needed.',
 } as const
+
+/**
+ * The reason of a command a person stopped waiting for after its machine had it (the cancel
+ * rule `abandon`, POD-8060).
+ */
+export const ABANDONED_REASON = 'abandoned' satisfies CommandReasonName
+
+type CommandReasonName = keyof typeof COMMAND_REASONS
 
 export type CommandReason = keyof typeof COMMAND_REASONS
 

@@ -27,6 +27,12 @@ import { isPendingUploadId } from '../issues/pending-uploads'
  * process dies, its reservation stays spent, even if some deletes never ran:
  * retries cannot spend the whole-root ceiling again. Missed deletes are found
  * by the next daily audit. Storage I/O never runs in a database transaction.
+ *
+ * The roots, in their order: artifacts, pending uploads, the files of machine
+ * commands (POD-8060, `machine-command-files/<id>`, named by
+ * `machine_command_files.storage_key`), then the transcript lake when mirroring
+ * is on. Payload version 2 added the command files; a version 1 cursor saved
+ * before it is read as version 2 (its transcript root moves one place on).
  */
 const log = createLogger('server:orphan-audit')
 export const ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000
@@ -35,7 +41,12 @@ export const ORPHAN_DELETE_CEILING_SHARE = 0.2
 export const ORPHAN_DELETE_FLOOR = 10
 export const ORPHAN_AUDIT_BATCH = 100
 const REFUSAL_SAMPLES = 5
-export const AUDITED_ROOTS = ['artifacts', 'pending-uploads', 'transcripts'] as const
+export const AUDITED_ROOTS = [
+  'artifacts',
+  'pending-uploads',
+  'machine-command-files',
+  'transcripts',
+] as const
 export type AuditedRoot = (typeof AUDITED_ROOTS)[number]
 const ID_RE = /^(?!\.)[A-Za-z0-9._-]+$/
 const LAKE_DIGITS = 8
@@ -66,9 +77,7 @@ const rootReport = z.object({
   samples: z.array(z.string().max(160)).max(REFUSAL_SAMPLES),
 })
 export type OrphanAuditRootReport = z.infer<typeof rootReport>
-const stateSchema = z.object({
-  version: z.literal(1),
-  root: z.number().int().min(0).max(2),
+const stateFields = {
   phase: z.enum(['count', 'delete']),
   cutoff: z.number().finite(),
   after: key.optional(),
@@ -78,13 +87,41 @@ const stateSchema = z.object({
   lake: z.boolean(),
   /** A storage write behind an earlier page still owes a fresh daily pass. */
   written: z.boolean().optional(),
+}
+const stateSchema = z.object({
+  ...stateFields,
+  version: z.literal(2),
+  root: z.number().int().min(0).max(AUDITED_ROOTS.length - 1),
+  roots: z.object({
+    artifacts: rootReport,
+    'pending-uploads': rootReport,
+    'machine-command-files': rootReport,
+    transcripts: rootReport,
+  }),
+})
+// LEGACY(remove-after: 2027-03): a version 1 cursor, saved before the command-files root (POD-8060); removing it restarts such a run's audit from its first root.
+const stateSchemaV1 = z.object({
+  ...stateFields,
+  version: z.literal(1),
+  root: z.number().int().min(0).max(2),
   roots: z.object({
     artifacts: rootReport,
     'pending-uploads': rootReport,
     transcripts: rootReport,
   }),
 })
-export const ORPHAN_AUDIT_PAYLOAD = stateSchema.optional()
+/** A version 1 cursor as version 2: its root 2 (transcripts) is now root 3. */
+function fromVersion1(state: z.infer<typeof stateSchemaV1>): OrphanAuditState {
+  return {
+    ...state,
+    version: 2,
+    root: state.root === 2 ? 3 : state.root,
+    roots: { ...state.roots, 'machine-command-files': emptyRoot() },
+  }
+}
+export const ORPHAN_AUDIT_PAYLOAD = z
+  .union([stateSchema, stateSchemaV1.transform(fromVersion1)])
+  .optional()
 export type OrphanAuditState = z.infer<typeof stateSchema>
 export interface OrphanAuditReport {
   workspaceId: WorkspaceId
@@ -155,7 +192,7 @@ export class OrphanAudit {
     const state: OrphanAuditState = payload
       ? structuredClone(payload)
       : {
-          version: 1,
+          version: 2,
           root: 0,
           phase: 'count',
           spent: 0,
@@ -164,6 +201,7 @@ export class OrphanAudit {
           roots: {
             artifacts: emptyRoot(),
             'pending-uploads': emptyRoot(),
+            'machine-command-files': emptyRoot(),
             transcripts: emptyRoot(),
           },
         }
@@ -254,7 +292,8 @@ export class OrphanAudit {
   }
 
   private next(state: OrphanAuditState, report: OrphanAuditReport): OrphanAuditBatch {
-    if (state.root === (state.lake ? 2 : 1)) return { report }
+    const last = AUDITED_ROOTS.indexOf(state.lake ? 'transcripts' : 'machine-command-files')
+    if (state.root === last) return { report }
     state.root++
     state.phase = 'count'
     state.spent = 0
@@ -280,6 +319,11 @@ function reference(
           sequence: part.incarnation,
           offset: part.part * partBytes,
         }
+  }
+  if (root === 'machine-command-files') {
+    // `machine-command-files/<id>`: named by a row's storage key, or an orphan.
+    const [, id] = parts
+    return parts.length === 2 && id !== undefined && ID_RE.test(id) ? { key } : undefined
   }
   if (root === 'pending-uploads') {
     const [, id, dir, entry] = parts

@@ -225,6 +225,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "a report of one machine of the workspace whose apply failed (POD-7725), keyed by the machine's id and the report's number",
   ),
+  machine_command_files: workspace(
+    'natural',
+    "the bytes a machine command of the workspace names (POD-8060), keyed by the command's id and the file's name; the bytes are in the workspace's file storage",
+  ),
   machine_commands: workspace(
     'natural',
     'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',
