@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `pending_conversation_move_json` text;

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "418ab342-d6a5-4579-8af3-66d9863443cf",
+  "id": "a489af95-f8ff-4875-8c86-8a89ebd4bdea",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -15557,6 +15557,19 @@
       "generated": null,
       "identity": null,
       "name": "start_run_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "pending_conversation_move_json",
       "entityType": "columns",
       "schema": "public",
       "table": "sessions"
