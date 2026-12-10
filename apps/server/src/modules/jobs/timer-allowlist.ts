@@ -58,14 +58,15 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: clock adapter for flow control on this process’s client socket.',
   },
   {
-    file: 'gateway/topic-routing.ts',
-    name: 'setTimeout:handle',
-    reason: 'stays: coalesce and retry live topic values for this process’s subscribers.',
+    file: 'live/live-census.ts',
+    name: 'liveInterval:timer',
+    reason: 'stays: the one way a file under live/ arms an interval, so the live census counts it.',
   },
   {
-    file: 'gateway/topic-routing.ts',
-    name: 'TopicRouting.publish:state.timer',
-    reason: 'stays: coalesce and retry live topic values for this process’s subscribers.',
+    file: 'gateway/rate-gate.ts',
+    name: 'setTimeout:handle',
+    reason:
+      'stays: clock adapter for the rate limit of this process’s outgoing streams (topic keys, the activity feed).',
   },
   {
     file: 'gateway/topic-routing.ts',

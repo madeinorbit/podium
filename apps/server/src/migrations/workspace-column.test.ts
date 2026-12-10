@@ -109,6 +109,8 @@ const DROPPED_AFTER_M1 = [
   'superagent_queued_inputs',
   'messaging_issue_topics',
   'user_read_position',
+  // Dropped with the epic integration (POD-8264).
+  'root_integration_receipts',
 ]
 
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
