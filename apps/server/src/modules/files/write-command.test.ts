@@ -255,6 +255,13 @@ describe('the machine is offline', () => {
     const first = await save(r, 'a.txt', 'one')
     await startAsMachine(r, first.commandId)
     expect((await r.store.effects.get(first.id))?.status).toBe('running')
+    // The machine's link went down: its saved availability says so (an api process reads that).
+    await r.store.machines.setAvailability(r.host, {
+      epoch: 'e1',
+      server: true,
+      daemon: false,
+      supervisor: false,
+    })
     const reply = await submitAs(r, r.owner, 'effects.cancel', { id: first.id })
     expect(reply.outcome).toBe('applied')
     expect(await getMachineCommand(r.store, first.commandId)).toMatchObject({
@@ -279,6 +286,12 @@ describe('the machine is online', () => {
     const r = await makeRegistry({ daemon: true })
     const { id, commandId } = await save(r, 'a.txt', 'text')
     await startAsMachine(r, commandId)
+    await r.store.machines.setAvailability(r.host, {
+      epoch: 'e1',
+      server: true,
+      daemon: true,
+      supervisor: false,
+    })
     const reply = await submitAs(r, r.owner, 'effects.cancel', { id })
     expect(reply.outcome).toBe('rejected')
     expect(JSON.stringify(reply)).toMatch(/can no longer be cancelled/)
