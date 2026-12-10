@@ -30,13 +30,15 @@ export class IssueWorktreeGcModule {
     principal: CommandPrincipal,
     job?: string,
   ): Promise<ReleaseWorktreeResult> {
+    return await this.store.d.store.transact(async () => {
     const row = await this.store.rowOrThrow(id)
     const worktreePath = row.worktreePath
     // A planned worktree is not made yet (POD-8068): nothing to release.
-    if (!worktreePath || row.worktreePendingSince) return { asked: false }
+    if (!worktreePath || row.worktreePendingSince || !this.store.isClosed(row)) return { asked: false }
     const result = await this.freeWorktreeKeepBranch(row.id, principal, job ? { job } : undefined)
     if (result.ok && result.worktreeFreed) return { asked: true }
     return await this.refuseRelease(row, worktreePath, result.output)
+    })
   }
 
   private isCandidate(row: IssueRow, nowMs: number, afterDays: number): boolean {

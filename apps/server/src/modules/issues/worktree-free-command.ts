@@ -119,8 +119,11 @@ async function openFrees(
 ): Promise<{ id: string; kind: string; issueId: string | undefined; worktreePath: string | undefined }[]> {
   return (
     await Promise.all(
-      [WORKTREE_FREE_KIND, 'issue.cleanup'].map((kind) =>
-        store.machineCommands.openOfKind(machineId, kind),
+      [WORKTREE_FREE_KIND, 'issue.cleanup'].map(async (kind) =>
+        (await store.machineCommands.openOfKind(machineId, kind)).map((command) => ({
+          ...command,
+          kind,
+        })),
       ),
     )
   )
@@ -134,7 +137,7 @@ async function openFrees(
 }
 
 /**
- * The free command a closed issue's worktree needs now, read from the database, or why there is
+ * The free command an issue's worktree needs now, read from the database, or why there is
  * none. `machineId` is the machine to use when the issue records none (a session's, at its end).
  */
 async function planFree(

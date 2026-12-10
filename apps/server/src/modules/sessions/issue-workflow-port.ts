@@ -1,5 +1,4 @@
 import type { IssueId, IssueProjection, IssueRehomeTarget, MachineId } from '@podium/model'
-import type { CommandPrincipal } from '../../command-principal'
 
 /**
  * Narrow issue capability used only by the L3 issue/session application

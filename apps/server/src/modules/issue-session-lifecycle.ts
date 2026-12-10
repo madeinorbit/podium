@@ -1,4 +1,3 @@
-import { createLogger } from '@podium/logger'
 import {
   type IssueId,
   type IssueProjection,
@@ -18,8 +17,6 @@ import type { HandoffCaller } from './sessions/handoff/ports'
 import type { SessionIssueWorkflowPort } from './sessions/issue-workflow-port'
 import type { SessionLifecycle, SessionLifecycleDeps } from './sessions/lifecycle'
 import { ISSUE_SESSION_MOVING_TEXT, SessionMovingError } from './sessions/session-remove-command'
-
-const log = createLogger('server:closed-issue-reaper')
 
 export interface DeleteIssueResult {
   issue: IssueProjection

@@ -64,7 +64,6 @@ import {
   asMutationId,
   type EffectTarget,
   type IssueId,
-  type MachineId,
   type MutationId,
   mintDeviceId,
   NewSessionId,
@@ -91,8 +90,8 @@ import {
   writingAgentOf,
 } from '../effects/writer'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import { commandAccess, type IssueCaller } from './command-ctx'
-import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './registry'
+import type { IssueCaller } from './command-ctx'
+import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueForbidden, isIssueRefusal } from './service/refusal'
 import { issueTarget } from './sync-write'
@@ -454,22 +453,13 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 }
 
 /**
- * One member's `desired: stopped`, written through `records.session.edit` as
- * the writer, and the lifecycle controller's answer for that revision. The edit's
- * mutation id is the record's and the session's, so a re-run of the same record
- * replays the same edit instead of writing a second one.
- */
-/**
- * The writing agent's own stop, after its reply is on the wire (the relay's
- * reply hook, for an `issues.stop` answered with `deferredKill`): its own
- * `desired: stopped`, as itself. The controller parks it and, as for any
- * self-stop (POD-6422), leaves the process to whoever holds the reply: here
- * that is this function, so it ends the process once the row is parked.
+ * Store the writing agent's deferred park after its stop reply is on the wire.
+ * The stop already saved its row and the worktree intent is copied to that park.
  */
 export async function finishSelfStop(
   modules: RegistryModules,
   sessionId: SessionId,
-  force: boolean,
+  _force: boolean,
 ): Promise<void> {
   const principal = await agentCommandPrincipal(modules, sessionId)
   if (principal === undefined) return
@@ -492,13 +482,11 @@ const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
   ISSUE_WORK_EFFECT_KIND.addSession,
 ])
 
-/** The issue a command names, resolved as its handler resolves it (`shipIssue`):
- *  a display ref within the caller's repo, or a bound agent's own issue for a
- *  ship that names none. */
+/** Resolve the command's issue ref within the caller's repository. */
 async function issueOf(
   modules: RegistryModules,
   caller: IssueCaller,
-  name: IssueWorkCommand,
+  _name: IssueWorkCommand,
   ref: string | undefined,
 ): Promise<IssueId> {
   const scope = caller.capability.scope

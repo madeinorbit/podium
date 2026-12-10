@@ -2,7 +2,7 @@ import { mockGitReadQueries } from '../../test-support/git-queries'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * session/issue stop: park process, free worktree keep branch,
- * resume recreates worktree; unsaved guard + force.
+ * resume recreates worktree; unsaved changes are kept unless forced.
  */
 
 import { asIssueId, asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
@@ -722,14 +722,22 @@ describe('stopSession', () => {
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    await endCommandAsMachine(reg.sessionStore, (await parksOf(reg, sessionId))[0]!, {
+      state: 'succeeded',
+    })
+    await endCommandAsMachine(reg.sessionStore, (await openFreeCommands(reg.sessionStore))[0]!, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/5-resume' },
+    })
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
 
     daemon.length = 0
     repoOps.length = 0
     const woke = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
     expect(woke).toMatchObject({ ok: true, requested: true })
-    await started(daemon)
-    expect(runOf(daemon, sessionId)?.setup?.workFolder).toMatchObject({
+    await runStarted(reg, sessionId)
+    const command = await nextRunCommand(daemon, sessionId)
+    expect((command.body as SessionRunCommandBody).setup?.workFolder).toMatchObject({
       repoPath: '/r',
       path: wt,
       branch: 'issue/5-resume',
@@ -843,8 +851,9 @@ describe('stopSession', () => {
     daemon.length = 0
     const woke = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
     expect(woke).toMatchObject({ ok: true, requested: true })
-    await started(daemon)
-    expect(runOf(daemon, sessionId)?.setup?.workFolder).toBeUndefined()
+    await runStarted(reg, sessionId)
+    const command = await nextRunCommand(daemon, sessionId)
+    expect((command.body as SessionRunCommandBody).setup?.workFolder).toBeUndefined()
     expect(daemon.find((message) => message.type === 'spawn')).toMatchObject({
       type: 'spawn',
       sessionId,

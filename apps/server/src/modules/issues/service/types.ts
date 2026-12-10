@@ -10,15 +10,14 @@ import type {
   SessionMeta,
   UserId,
 } from '@podium/model'
-import type { GitReadOp, MetadataChange, RepoChangeOp } from '@podium/protocol'
+import type { GitReadOp, RepoChangeOp } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
-import type { EntityChangeSpec, LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
+import type { LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'
 import type { IssueRow, SessionStore } from '../../../store'
 import type { CompleteInput, CompleteResult } from '../../inference/complete'
 import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
 import type { SeatFactsQuery } from '../../sessions/records'
-import type { SessionActivity } from '../../sessions/session-activity'
 import type { PendingUploadStore } from '../pending-uploads'
 
 /**
