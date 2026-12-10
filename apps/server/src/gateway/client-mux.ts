@@ -317,7 +317,7 @@ export class ClientMux {
   ): void {
     const conn = this.deps.registry.get(id)
     if (!conn) return
-    this.deps.mobileVersions?.disconnected(id)
+    this.deps.mobileVersions?.disconnected(this.deps.workspaceId, id)
     // TOPICS FIRST. Presence forgets EVERY registry key this subscriber holds,
     // topic keys included, without running the topic producer rule; releasing
     // the topic keys first is what stops a daemon sampler nobody watches.
@@ -378,7 +378,7 @@ export class ClientMux {
   routeClientFrame(id: string, msg: ClientMessage): Promise<void> {
     const conn = this.deps.registry.get(id)
     if (!conn) return Promise.resolve()
-    if (msg.type === 'hello') this.deps.mobileVersions?.connected(id, msg.origin)
+    if (msg.type === 'hello') this.deps.mobileVersions?.connected(this.deps.workspaceId, id, msg.origin)
     if (msg.type === 'hello' && !msg.caps?.includes(CAP_SYNC_HTTP_V1)) {
       // The attach URL already returned 426 to ordinary old clients. Refuse a
       // peer that advertised the cap there but omits it from the actual hello.

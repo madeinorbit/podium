@@ -69,7 +69,7 @@ repository) and `docs/design/POD-6958-postgres-store-design.md` (branches
 | Hosted routing | The hosted router reads the workspace from a header, `?workspace=` or the `/files/artifact/workspace/<ws>/` path segment, before auth, so an artifact's relative sibling URLs stay in its workspace | hosted deployment `workspace-router.ts` |
 | Transfer | `PortableStateFence` gates every writer during a server-transfer snapshot, in process; the snapshot walks every regular file under `transcripts`, `artifacts`, `uploads`, `pending-uploads` and hashes each; the daemon restores the same roots | `modules/server-transfer/portable-fence.ts`, `modules/server-transfer/snapshot.ts:21`, `apps/daemon/src/server-transfer.ts:50` |
 | `uploads/` | The daemon's chat-attachment staging dir (`<state>/uploads/<session>/<id>.<ext>`); the server only validates refs into it | `modules/sessions/receipt-send.ts:130-140` |
-| Handoff | `<state>/handoff/<token>-<ms>.tgz` is a stage file that lives for one call and is removed in `finally` | `modules/sessions/handoff-transfer.ts:121` |
+| Handoff | `<state>/handoff/<workspaceId>/<token>-<ms>.tgz` is a stage file that lives for one call and is removed in `finally` | `modules/sessions/handoff-transfer.ts` |
 | Hosted object storage | The hosted deployment already writes a daily state archive to an R2 bucket with a SigV4 `curl` | hosted deployment `docker/state-archive.sh` |
 | Runtime | Bun 1.4.4 (`mise.toml`), which ships a built-in S3 client (`Bun.S3Client`) | `mise.toml:27` |
 
@@ -503,7 +503,7 @@ workspaces create no recurring audit.
 
 - The server's own state files (keys, secrets, instance record, update journal, logs, perf
   dumps, snapshots): POD-6974.
-- `<state>/handoff`: a stage file that lives for one call. It stays on the process's local
+- `<state>/handoff/<workspaceId>`: a stage file that lives for one call. It stays on the process's local
   scratch disk on every backend.
 - `<state>/uploads`: the daemon's attachment staging, not server storage.
 - Transcript search on Postgres (`transcript_text`): POD-6958. The lake feeds it the same way on

@@ -1,6 +1,8 @@
-import { asSessionId } from '@podium/model'
-import type { ClientSwitchTrace, PerfPrincipalRef } from '@podium/protocol'
+import { asSessionId, asWorkspaceId } from '@podium/model'
+import type { ClientSwitchTrace } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import type { WorkspacePerfPrincipal } from './principal'
 import { DEPLOYMENT, PerfRegistry } from './registry'
 
 function trace(id: string): ClientSwitchTrace {
@@ -89,10 +91,31 @@ describe('PerfRegistry', () => {
 // POD-736 — the two dimensions that make a post-cutover A/B mean anything
 // ---------------------------------------------------------------------------
 
-const ALICE: PerfPrincipalRef = { digest: 'aaaa0000aaaa0000', kind: 'user' }
-const BOB: PerfPrincipalRef = { digest: 'bbbb1111bbbb1111', kind: 'agent' }
+const ALICE: WorkspacePerfPrincipal = { workspaceId: SELF_HOSTED_WORKSPACE_ID, digest: 'aaaa0000aaaa0000', kind: 'user' }
+const BOB: WorkspacePerfPrincipal = { workspaceId: SELF_HOSTED_WORKSPACE_ID, digest: 'bbbb1111bbbb1111', kind: 'agent' }
 
 describe('PerfRegistry per-principal dimension [POD-736]', () => {
+  it('selects workspace before digest and keeps a separate bounded workspace trace ring', () => {
+    const reg = new PerfRegistry()
+    const other = { ...ALICE, workspaceId: asWorkspaceId('ws_other_perf') }
+    reg.record('rpc', 'a-only', 13, ALICE)
+    reg.record('rpc', 'b-only', 71, other)
+    reg.pushClientTrace(trace('a-switch'), ALICE)
+    for (let n = 0; n < 150; n++) reg.pushClientTrace(trace(`b-${n}`), other)
+    expect(reg.snapshotFor(ALICE)?.rpc['a-only']?.lastMs).toBe(13)
+    expect(reg.snapshotFor(other)?.rpc['b-only']?.lastMs).toBe(71)
+    expect(reg.snapshotForWorkspace(ALICE.workspaceId).clientSwitches.map((t) => t.switchId)).toEqual(['a-switch'])
+    const b = reg.snapshotForWorkspace(other.workspaceId)
+    expect(b.clientSwitches).toHaveLength(100)
+    expect(b.clientSwitches[0]?.switchId).toBe('b-50')
+    expect(JSON.stringify(b)).not.toContain('a-only')
+    expect(b).not.toHaveProperty('rpc')
+    expect(b).not.toHaveProperty('phases')
+    expect(b.byPrincipal[ALICE.digest]?.principal).toEqual({ digest: ALICE.digest, kind: 'user' })
+    reg.dropWorkspace(ALICE.workspaceId)
+    expect(reg.snapshotFor(ALICE)).toBeUndefined()
+    expect(reg.snapshotFor(other)?.rpc['b-only']?.lastMs).toBe(71)
+  })
   it('partitions samples by principal while leaving the deployment-wide aggregate whole', () => {
     const reg = new PerfRegistry()
     reg.record('phase', 'feedPublish.total', 10, ALICE)

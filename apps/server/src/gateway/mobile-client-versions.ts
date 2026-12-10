@@ -1,7 +1,9 @@
 /** Server-side release evidence. Self-reported versions never authorize a client. */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { WorkspaceId } from '@podium/model'
 import type { ClientLogOrigin } from '@podium/protocol'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 
 const DAY = 86_400_000
 export const MOBILE_OBSERVATION_MAX_GAP_MS = 120_000
@@ -13,10 +15,45 @@ export interface MobileVersionObservation {
   connected: number
 }
 export interface MobileVersionHistory {
-  schema: 1
   observedSince: number
   updatedAt: number
   versions: MobileVersionObservation[]
+}
+
+export interface MobileVersionFile {
+  schema: 2
+  workspaces: (MobileVersionHistory & { workspaceId: string })[]
+}
+
+function validHistory(value: MobileVersionHistory): boolean {
+  return (
+    Number.isFinite(value.observedSince) &&
+    Number.isFinite(value.updatedAt) &&
+    Array.isArray(value.versions) &&
+    value.versions.length <= 256 &&
+    value.versions.every(
+      (row) =>
+        typeof row.appVersion === 'string' &&
+        Number.isFinite(row.firstSeenAt) &&
+        Number.isFinite(row.lastSeenAt) &&
+        Number.isFinite(row.connections),
+    )
+  )
+}
+
+/** A file reader must select a workspace before producing an adoption report. */
+export function mobileVersionHistory(
+  file: MobileVersionFile,
+  workspaceId: string,
+): MobileVersionHistory | undefined {
+  if (file.schema !== 2 || !Array.isArray(file.workspaces)) return undefined
+  const history = file.workspaces.find((row) => row.workspaceId === workspaceId)
+  if (!history || !validHistory(history)) return undefined
+  return {
+    observedSince: history.observedSince,
+    updatedAt: history.updatedAt,
+    versions: history.versions.map((row) => ({ ...row })),
+  }
 }
 
 /** Unknown native/web-mobile builds and unidentified connections fail the gate closed. */
@@ -79,8 +116,8 @@ export function mobileVersionReport(
 
 /** A bounded summary survives disconnects and server restarts. Coverage restarts after a gap. */
 export class MobileClientVersions {
-  private history: MobileVersionHistory
-  private readonly clients = new Map<string, string>()
+  private readonly histories = new Map<string, MobileVersionHistory>()
+  private readonly clients = new Map<string, Map<string, string>>()
   private readonly timer: ReturnType<typeof setInterval>
   private persistedAt: number
   private healthy = true
@@ -91,33 +128,25 @@ export class MobileClientVersions {
     interval = 60_000,
   ) {
     const time = now()
-    let previous: MobileVersionHistory | undefined
     try {
-      const value = JSON.parse(readFileSync(path, 'utf8')) as MobileVersionHistory
-      if (
-        value.schema === 1 &&
-        Number.isFinite(value.observedSince) &&
-        Number.isFinite(value.updatedAt) &&
-        Array.isArray(value.versions) &&
-        value.versions.length <= 256 &&
-        value.versions.every(
-          (row) =>
-            typeof row.appVersion === 'string' &&
-            Number.isFinite(row.firstSeenAt) &&
-            Number.isFinite(row.lastSeenAt) &&
-            Number.isFinite(row.connections),
-        )
-      )
-        previous = value
+      const value = JSON.parse(readFileSync(path, 'utf8')) as
+        | MobileVersionFile
+        | (MobileVersionHistory & { schema: 1 })
+      // Adopt the old self-hosted file once; the checkpoint below always writes schema 2.
+      const previous = value.schema === 1 && validHistory(value)
+        ? [{ ...value, workspaceId: SELF_HOSTED_WORKSPACE_ID }]
+        : value.schema === 2 && Array.isArray(value.workspaces) ? value.workspaces : []
+      for (const history of previous) {
+        if (typeof history.workspaceId !== 'string' || !validHistory(history)) continue
+        // Restart is a coverage boundary: no previous socket is still connected here.
+        this.histories.set(history.workspaceId, {
+          observedSince: time,
+          updatedAt: time,
+          versions: history.versions.map((row) => ({ ...row, connected: 0 })),
+        })
+      }
     } catch {
       /* Missing/corrupt evidence starts a new observation window. */
-    }
-    // Restart is a coverage boundary: no previous socket is still connected here.
-    this.history = {
-      schema: 1,
-      observedSince: time,
-      updatedAt: time,
-      versions: (previous?.versions ?? []).map((row) => ({ ...row, connected: 0 })),
     }
     this.persistedAt = time
     this.checkpoint()
@@ -125,64 +154,88 @@ export class MobileClientVersions {
     this.timer.unref?.()
   }
 
-  connected(clientId: string, origin: ClientLogOrigin | undefined): void {
+  /** Copies only this workspace's evidence; callers cannot mutate the writer's records. */
+  snapshot(workspaceId: WorkspaceId): MobileVersionHistory {
+    const history = this.histories.get(workspaceId)
+    return history
+      ? { ...history, versions: history.versions.map((row) => ({ ...row })) }
+      : { observedSince: this.now(), updatedAt: this.now(), versions: [] }
+  }
+
+  connected(workspaceId: WorkspaceId, clientId: string, origin: ClientLogOrigin | undefined): void {
     const version =
       origin?.role === 'mobile'
         ? origin.v?.trim() || 'unknown'
         : origin === undefined
           ? 'unidentified'
           : undefined
-    const previous = this.clients.get(clientId)
+    let clients = this.clients.get(workspaceId)
+    const previous = clients?.get(clientId)
     if (previous === version) return
-    if (previous !== undefined) this.disconnected(clientId)
+    if (previous !== undefined) this.disconnected(workspaceId, clientId)
     if (version === undefined) return
     const time = this.now()
-    let row = this.history.versions.find((item) => item.appVersion === version)
+    clients = this.clients.get(workspaceId) ?? new Map()
+    this.clients.set(workspaceId, clients)
+    let history = this.histories.get(workspaceId)
+    if (history === undefined) {
+      history = { observedSince: time, updatedAt: time, versions: [] }
+      this.histories.set(workspaceId, history)
+    }
+    let row = history.versions.find((item) => item.appVersion === version)
     if (!row) {
       // Overflow remains an unsupported observation, never an untracked connection.
-      const key = this.history.versions.length >= 255 ? 'overflow' : version
-      row = this.history.versions.find((item) => item.appVersion === key)
+      const key = history.versions.length >= 255 ? 'overflow' : version
+      row = history.versions.find((item) => item.appVersion === key)
       if (!row) {
         row = { appVersion: key, firstSeenAt: time, lastSeenAt: time, connections: 0, connected: 0 }
-        this.history.versions.push(row)
+        history.versions.push(row)
       }
     }
     row.connections++
     row.lastSeenAt = time
-    this.clients.set(clientId, row.appVersion)
+    clients.set(clientId, row.appVersion)
     this.checkpoint()
   }
 
-  disconnected(clientId: string): void {
-    const version = this.clients.get(clientId)
+  disconnected(workspaceId: WorkspaceId, clientId: string): void {
+    const clients = this.clients.get(workspaceId)
+    const version = clients?.get(clientId)
     if (version === undefined) return
-    const row = this.history.versions.find((item) => item.appVersion === version)
+    const row = this.histories.get(workspaceId)?.versions.find((item) => item.appVersion === version)
     if (row) row.lastSeenAt = this.now()
-    this.clients.delete(clientId)
+    clients?.delete(clientId)
+    if (clients?.size === 0) this.clients.delete(workspaceId)
     this.checkpoint()
   }
 
   /** Heartbeat records long-lived older clients, including ones that send no further frames. */
   checkpoint(): void {
     const time = this.now()
-    if (
+    const gap =
       !this.healthy ||
       time < this.persistedAt ||
       time - this.persistedAt > MOBILE_OBSERVATION_MAX_GAP_MS
-    ) {
-      this.history.observedSince = time
+    for (const [workspaceId, history] of this.histories) {
+      if (gap) history.observedSince = time
+      const counts = new Map<string, number>()
+      for (const version of this.clients.get(workspaceId)?.values() ?? []) {
+        counts.set(version, (counts.get(version) ?? 0) + 1)
+      }
+      for (const row of history.versions) {
+        row.connected = counts.get(row.appVersion) ?? 0
+        if (row.connected > 0) row.lastSeenAt = time
+      }
+      history.updatedAt = time
     }
-    const counts = new Map<string, number>()
-    for (const version of this.clients.values()) counts.set(version, (counts.get(version) ?? 0) + 1)
-    for (const row of this.history.versions) {
-      row.connected = counts.get(row.appVersion) ?? 0
-      if (row.connected > 0) row.lastSeenAt = time
-    }
-    this.history.updatedAt = time
     try {
       mkdirSync(dirname(this.path), { recursive: true })
       const temporary = `${this.path}.tmp`
-      writeFileSync(temporary, JSON.stringify(this.history), { mode: 0o600 })
+      const file: MobileVersionFile = {
+        schema: 2,
+        workspaces: [...this.histories].map(([workspaceId, history]) => ({ workspaceId, ...history })),
+      }
+      writeFileSync(temporary, JSON.stringify(file), { mode: 0o600 })
       renameSync(temporary, this.path)
       this.persistedAt = time
       this.healthy = true

@@ -161,7 +161,7 @@ const pickPhases = (
 ): Record<string, { count: number; p50Ms: number; p90Ms: number; p99Ms: number }> => {
   const out: Record<string, { count: number; p50Ms: number; p90Ms: number; p99Ms: number }> = {}
   for (const name of SWITCH_PHASES) {
-    const summary = phases[name]
+    const summary = phases?.[name]
     if (summary === undefined) continue
     out[name] = {
       count: summary.count,

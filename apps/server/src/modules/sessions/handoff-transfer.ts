@@ -1,6 +1,6 @@
 import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 
@@ -112,6 +112,7 @@ export const stageTokenAsFrozenWireField = (token: HandoffStageToken): SessionId
   token as SessionId
 
 export async function transferHandoffPackage(input: {
+  workspaceId: WorkspaceId
   rpc: HandoffTransferRpc
   stageToken: HandoffStageToken
   sourceMachineId: MachineId
@@ -119,7 +120,7 @@ export async function transferHandoffPackage(input: {
   sourceStagePath: string
   sizeBytes: number
 }): Promise<void> {
-  const dir = join(stateDir(), 'handoff')
+  const dir = join(stateDir(), 'handoff', input.workspaceId)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, `${input.stageToken}-${Date.now()}.tgz`)
   const file = await open(path, 'w+')

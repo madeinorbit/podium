@@ -66,6 +66,7 @@ const log = createLogger('server:sessions')
  *  answered by the placement phase and are not re-asked mid-transfer. */
 export type HandoffTransferPorts = Pick<
   HandoffPorts,
+  | 'workspaceId'
   | 'rpc'
   | 'sessionsOnMachine'
   | 'write'
@@ -189,6 +190,7 @@ export class HandoffTransfer {
         })
       }
       await transferHandoffPackage({
+        workspaceId: this.ports.workspaceId,
         rpc: this.ports.rpc,
         stageToken: session.sessionId,
         sourceMachineId: source.machineId,

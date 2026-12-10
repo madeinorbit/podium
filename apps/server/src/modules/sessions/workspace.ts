@@ -314,6 +314,7 @@ export class SessionWorkspace {
     }
 
     await transferHandoffPackage({
+      workspaceId: this.ports.store.workspaceId,
       rpc,
       stageToken: token,
       sourceMachineId,
@@ -574,6 +575,7 @@ export class SessionWorkspace {
       })
     }
     await transferHandoffPackage({
+      workspaceId: this.ports.store.workspaceId,
       rpc: this.ports.rpc,
       stageToken: fetchId,
       sourceMachineId: source.machineId,

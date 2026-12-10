@@ -37,6 +37,7 @@ import type {
   RepoId,
   ResumeRef,
   SessionId,
+  WorkspaceId,
 } from '@podium/model'
 import type {
   HandoffBindingExportInstruction,
@@ -206,6 +207,7 @@ export type AssertMachineUse = (machineId: MachineId) => void
 
 /** Everything the handoff choreography does to the world, as one surface. */
 export interface HandoffPorts {
+  readonly workspaceId: WorkspaceId
   readonly rpc: HandoffRpcPort
   readonly readRepo: (
     op: 'revParseVerify',

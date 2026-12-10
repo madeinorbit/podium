@@ -138,6 +138,8 @@ import { LOCAL_PIPE_SECRET_ENV, linkHolderPipeFor } from './modules/machine-quer
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { memberMachineQueriesFromStore } from './modules/machine-queries/stored-access'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { dropPerfPrincipalCache } from './modules/perf/principal'
+import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerPlacement } from './modules/updates/service'
@@ -864,6 +866,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       ? {}
       : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
     ...(opts.drainWaitMs === undefined ? {} : { drainWaitMs: opts.drainWaitMs }),
+  })
+  dataHost.onDropped((id) => {
+    perf.dropWorkspace(id)
+    dropPerfPrincipalCache(id)
   })
   // THE LIVE HOST, only with the `machine` role: a workspace's live composition holds its data
   // composition (a `'live'` hold) and builds the registry and its repos on it.

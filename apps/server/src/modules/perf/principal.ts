@@ -8,7 +8,7 @@
  *
  * `principalRoutingId` spells an agent principal as `agent:<agentIdentity>:<delegation>`.
  * An agent identity and a delegation ref are both content from somebody's slice,
- * and `perf.snapshot` is a deployment-wide
+ * and `perf.snapshot` is a workspace-wide
  * read — so keying the partitions by the raw id would put one principal's
  * identifiers into another principal's read, which is exactly the leak
  * `docs/multi-user-readiness.md` §3.1 forbids and exactly the thing this harness
@@ -61,7 +61,17 @@ import { type PerfPrincipalRef, type Principal, principalRoutingId } from '@podi
  *  principal count, and short enough to read in a report. */
 const DIGEST_CHARS = 16
 
-const digestCache = new Map<string, string>()
+/** Internal attribution includes the workspace; wire snapshots expose only digest and kind. */
+export interface WorkspacePerfPrincipal extends PerfPrincipalRef {
+  readonly workspaceId: WorkspaceId
+}
+
+const digestCache = new Map<WorkspaceId, Map<string, WorkspacePerfPrincipal>>()
+
+/** Called when the data host drops this workspace, after its work has settled. */
+export function dropPerfPrincipalCache(workspaceId: WorkspaceId): void {
+  digestCache.delete(workspaceId)
+}
 
 /**
  * The perf partition key for one feed principal of one workspace.
@@ -70,7 +80,10 @@ const digestCache = new Map<string, string>()
  * `DEVICE_GRADE_PRINCIPAL` here produces the device-grade digest because that IS
  * the principal, not because this function knows about it.
  */
-export const perfPrincipal = (workspaceId: WorkspaceId, principal: Principal): PerfPrincipalRef => {
+export const perfPrincipal = (
+  workspaceId: WorkspaceId,
+  principal: Principal,
+): WorkspacePerfPrincipal => {
   // A machine or system principal is not perf-sampled and PerfPrincipalRef has
   // never carried one. REFUSED rather than folded into 'user': widening the wire
   // type would put a kind on a report that no consumer expects, and collapsing
@@ -80,10 +93,19 @@ export const perfPrincipal = (workspaceId: WorkspaceId, principal: Principal): P
   }
   // Length-prefixed, so no workspace id and routing id pair spells another's.
   const key = `${workspaceId.length}:${workspaceId}:${principalRoutingId(principal)}`
-  let digest = digestCache.get(key)
-  if (digest === undefined) {
-    digest = createHash('sha256').update(key).digest('hex').slice(0, DIGEST_CHARS)
-    digestCache.set(key, digest)
+  let workspace = digestCache.get(workspaceId)
+  if (workspace === undefined) {
+    workspace = new Map()
+    digestCache.set(workspaceId, workspace)
   }
-  return { digest, kind: principal.kind }
+  let ref = workspace.get(key)
+  if (ref === undefined) {
+    ref = {
+      workspaceId,
+      digest: createHash('sha256').update(key).digest('hex').slice(0, DIGEST_CHARS),
+      kind: principal.kind,
+    }
+    workspace.set(key, ref)
+  }
+  return ref
 }

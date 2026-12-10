@@ -1,14 +1,20 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { asWorkspaceId } from '@podium/model'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import {
   MobileClientVersions,
+  type MobileVersionFile,
   type MobileVersionHistory,
+  mobileVersionHistory,
   mobileVersionReport,
 } from './mobile-client-versions'
 
 const DAY = 86_400_000
+const A = asWorkspaceId('ws_versions_a')
+const B = asWorkspaceId('ws_versions_b')
 const start = Date.parse('2026-10-01T00:00:00Z')
 const roots: string[] = []
 const trackers: MobileClientVersions[] = []
@@ -29,12 +35,12 @@ function fixture() {
     setNow: (time: number) => {
       now = time
     },
-    read: () => JSON.parse(readFileSync(path, 'utf8')) as MobileVersionHistory,
+    read: () => mobileVersionHistory(JSON.parse(readFileSync(path, 'utf8')) as MobileVersionFile, A) ?? tracker.snapshot(A),
   }
 }
 
 function quiet(now: number): MobileVersionHistory {
-  return { schema: 1, observedSince: start, updatedAt: now, versions: [] }
+  return { observedSince: start, updatedAt: now, versions: [] }
 }
 
 describe('mobile release adoption evidence', () => {
@@ -109,11 +115,11 @@ describe('mobile release adoption evidence', () => {
 
   it('retains the last connection after disconnect, and reports simultaneous versions', () => {
     const { tracker, read, setNow } = fixture()
-    tracker.connected('old', { role: 'mobile', v: '1.0.0+12' })
-    tracker.connected('new', { role: 'mobile', v: '1.0.0+13' })
-    tracker.connected('desktop', { role: 'web', v: 'dev' })
+    tracker.connected(A, 'old', { role: 'mobile', v: '1.0.0+12' })
+    tracker.connected(A, 'new', { role: 'mobile', v: '1.0.0+13' })
+    tracker.connected(A, 'desktop', { role: 'web', v: 'dev' })
     setNow(start + 30_000)
-    tracker.disconnected('old')
+    tracker.disconnected(A, 'old')
     expect(read().versions).toEqual([
       {
         appVersion: '1.0.0+12',
@@ -134,7 +140,7 @@ describe('mobile release adoption evidence', () => {
 
   it('heartbeats a quiet older socket, rather than aging it out after hello', () => {
     const { tracker, read, setNow } = fixture()
-    tracker.connected('old', { role: 'mobile', v: '1.0.0+12' })
+    tracker.connected(A, 'old', { role: 'mobile', v: '1.0.0+12' })
     setNow(start + 60_000)
     tracker.checkpoint()
     expect(read().versions[0]).toMatchObject({ lastSeenAt: start + 60_000, connected: 1 })
@@ -145,7 +151,7 @@ describe('mobile release adoption evidence', () => {
 
   it('keeps historical distribution over restart, but starts a new coverage window', () => {
     const { tracker, read, path, setNow } = fixture()
-    tracker.connected('old', { role: 'mobile', v: 'dev' })
+    tracker.connected(A, 'old', { role: 'mobile', v: 'dev' })
     tracker.close()
     setNow(start + DAY)
     const replacement = new MobileClientVersions(path, () => start + DAY)
@@ -159,8 +165,59 @@ describe('mobile release adoption evidence', () => {
   it('records unidentified connections conservatively and keeps instance files separate', () => {
     const one = fixture()
     const two = fixture()
-    one.tracker.connected('unknown', undefined)
+    one.tracker.connected(A, 'unknown', undefined)
     expect(one.read().versions[0]?.appVersion).toBe('unidentified')
     expect(two.read().versions).toEqual([])
+  })
+
+  it('keeps the same client id in two workspaces on separate version histories', () => {
+    const { tracker, path, setNow } = fixture()
+    tracker.connected(A, 'same-client', { role: 'mobile', v: '1.0.0+12' })
+    tracker.connected(B, 'same-client', { role: 'mobile', v: '1.0.0+13' })
+    expect(tracker.snapshot(B).versions).toEqual([
+      expect.objectContaining({ appVersion: '1.0.0+13', connected: 1, connections: 1 }),
+    ])
+    setNow(start + 10_000)
+    tracker.disconnected(A, 'same-client')
+    expect(tracker.snapshot(A).versions[0]?.connected).toBe(0)
+    expect(tracker.snapshot(B).versions[0]?.connected).toBe(1)
+    tracker.connected(B, 'same-client', { role: 'mobile', v: '1.0.0+14' })
+    expect(tracker.snapshot(B).versions).toEqual([
+      expect.objectContaining({ appVersion: '1.0.0+13', connected: 0 }),
+      expect.objectContaining({ appVersion: '1.0.0+14', connected: 1 }),
+    ])
+    const file = JSON.parse(readFileSync(path, 'utf8')) as MobileVersionFile
+    expect(mobileVersionHistory(file, B)).toEqual(tracker.snapshot(B))
+    expect(mobileVersionHistory(file, 'ws_missing')).toBeUndefined()
+    const copy = tracker.snapshot(B)
+    copy.versions.length = 0
+    expect(tracker.snapshot(B).versions).toHaveLength(2)
+  })
+
+  it('adopts an old self-hosted fixture once and rewrites only the workspace format', () => {
+    const { path, tracker } = fixture()
+    tracker.close()
+    const old = {
+      schema: 1,
+      observedSince: start,
+      updatedAt: start,
+      versions: [{ appVersion: '1.0.0+12', firstSeenAt: start, lastSeenAt: start, connections: 3, connected: 1 }],
+    }
+    writeFileSync(path, JSON.stringify(old))
+    const migrated = new MobileClientVersions(path, () => start + DAY)
+    trackers.push(migrated)
+    const file = JSON.parse(readFileSync(path, 'utf8')) as MobileVersionFile
+    expect(file.schema).toBe(2)
+    expect(file).not.toHaveProperty('versions')
+    expect(file.workspaces).toEqual([
+      { workspaceId: SELF_HOSTED_WORKSPACE_ID, observedSince: start + DAY, updatedAt: start + DAY, versions: [{ ...old.versions[0], connected: 0 }] },
+    ])
+    expect(migrated.snapshot(B).versions).toEqual([])
+    migrated.connected(B, 'same-client', { role: 'mobile', v: '1.0.0+13' })
+    migrated.close()
+    const reopened = new MobileClientVersions(path, () => start + 2 * DAY)
+    trackers.push(reopened)
+    expect(reopened.snapshot(SELF_HOSTED_WORKSPACE_ID).versions[0]).toMatchObject({ appVersion: '1.0.0+12', connections: 3 })
+    expect(reopened.snapshot(B).versions[0]).toMatchObject({ appVersion: '1.0.0+13', connections: 1 })
   })
 })

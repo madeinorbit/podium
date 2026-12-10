@@ -37,9 +37,9 @@
  * {@link PerfPrincipalSlice}, which cannot hold a summary without also holding
  * the principal it was measured for and the size of that principal's slice.
  *
- * The pre-existing top-level `rpc`/`phases` maps are DELIBERATELY unchanged and
- * un-rescoped: they are the shape the recorded POD-701 samples are in, and a
- * historical baseline must stay readable. The dimensions are ADDED beside them.
+ * Self-hosted snapshots retain the deployment `rpc`/`phases` maps used by recorded
+ * POD-701 baselines. Hosted snapshots omit them and return only the selected
+ * workspace's principal partitions and client switches.
  */
 
 import {
@@ -199,10 +199,10 @@ export interface PerfPrincipalSlice {
 
 /** Snapshot returned by perf.snapshot: everything needed to read a switch. */
 export interface PerfSnapshot {
-  /** Per tRPC procedure path, e.g. "sessions.transcriptRead". */
-  rpc: Record<string, PerfOpSummary>
-  /** Named internal server phases, e.g. "broadcastSessions.stringify". */
-  phases: Record<string, PerfOpSummary>
+  /** Deployment timings, present only on a self-hosted server. */
+  rpc?: Record<string, PerfOpSummary>
+  /** Deployment phases, present only on a self-hosted server. */
+  phases?: Record<string, PerfOpSummary>
   /** Most recent client switch traces, newest last (bounded ring). */
   clientSwitches: ClientSwitchTrace[]
   /** Epoch ms the server-side registry was last reset. */
@@ -280,7 +280,7 @@ export interface PerfLoopSection {
    *  carries its own `level` and a reader should trust that, not this. */
   level: LoopProfileLevelWire
   /** This process's rings, newest last: 120 seconds and 60 minutes. */
-  server: {
+  server?: {
     windows: LoopWindowWire[]
     minutes: LoopMinuteWire[]
   }

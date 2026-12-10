@@ -41,7 +41,7 @@ export const PERF_QUERIES = {
     // already sees both halves of the answer.
     const accounting = state.loopAccounting?.snapshot()
     return {
-      ...state.perf.snapshot(),
+      ...state.perf.snapshotForWorkspace(state.workspaceId, !state.hosted),
       workspaceWrites: workspaceWriteMetrics.snapshot(state.workspaceId),
       // ABSENT, not empty, when nothing is accounting: at level `off` no timer
       // runs and no ring exists, so there is no measurement to report and a
@@ -50,7 +50,9 @@ export const PERF_QUERIES = {
         ? {
             loop: {
               level: accounting.level,
-              server: { windows: accounting.windows, minutes: accounting.minutes },
+              ...(state.hosted
+                ? {}
+                : { server: { windows: accounting.windows, minutes: accounting.minutes } }),
               daemons: state.loopMinutes(),
             },
           }

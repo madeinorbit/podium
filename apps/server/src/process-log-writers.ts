@@ -8,9 +8,7 @@
  * `ServerProcess`, and every workspace's registry takes them: a process with many workspaces
  * must not run one writer per workspace over the same files.
  *
- * The files are not keyed by workspace yet: POD-8104 keys the log files, POD-8181 the versions
- * file. Until then a process with several workspaces shares them, which only the hosted shape
- * does, and it is not deployed.
+ * Version records and connected client ids are keyed by workspace. POD-8104 keys the log files.
  */
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'

@@ -322,6 +322,7 @@ export class SessionRevival {
   handoffs(issues: SessionIssueWorkflowPort): HandoffCoordinator {
     if (this.handoffCoordinator) return this.handoffCoordinator
     const ports: HandoffPorts = {
+      workspaceId: this.ports.store.workspaceId,
       rpc: this.ports.rpc,
       readRepo: this.ports.readRepo,
       getSession: (sessionId) => this.ports.sessions.get(sessionId),

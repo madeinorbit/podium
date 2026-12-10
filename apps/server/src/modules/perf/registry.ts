@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '@podium/model'
 import type {
   ClientSwitchTrace,
   PerfOpSummary,
@@ -6,6 +7,7 @@ import type {
   PerfSliceSize,
   PerfSnapshot,
 } from '@podium/protocol'
+import type { WorkspacePerfPrincipal } from './principal'
 
 /**
  * Switch-latency perf registry [POD-701]: permanent, always-on, in-memory
@@ -91,28 +93,33 @@ function summarize(stats: OpStats): PerfOpSummary {
  * compaction. A named answer to "whose slice is this", never a fallback.
  */
 export const DEPLOYMENT = 'deployment' as const
-export type PerfAttribution = PerfPrincipalRef | typeof DEPLOYMENT
-
-/** The partition key. `DEPLOYMENT` gets a reserved one that no digest can collide
- *  with, because a digest is hex and this is not. */
-const partitionKey = (attribution: PerfAttribution): string =>
-  attribution === DEPLOYMENT ? DEPLOYMENT : attribution.digest
+export type PerfAttribution = WorkspacePerfPrincipal | typeof DEPLOYMENT
 
 interface Partition {
-  principal: PerfPrincipalRef | typeof DEPLOYMENT
+  principal: PerfPrincipalRef
   rpc: Map<string, OpStats>
   phases: Map<string, OpStats>
   clientSwitches: ClientSwitchTrace[]
   slice: { last: number; min: number; max: number; samples: number }
 }
 
-const newPartition = (principal: PerfAttribution): Partition => ({
-  principal,
+const newPartition = (principal: WorkspacePerfPrincipal): Partition => ({
+  principal: { digest: principal.digest, kind: principal.kind },
   rpc: new Map(),
   phases: new Map(),
   clientSwitches: [],
   slice: { last: 0, min: 0, max: 0, samples: 0 },
 })
+
+interface WorkspacePerf {
+  principals: Map<string, Partition>
+  clientSwitches: ClientSwitchTrace[]
+}
+
+type DeploymentSnapshot = PerfSnapshot & {
+  rpc: Record<string, PerfOpSummary>
+  phases: Record<string, PerfOpSummary>
+}
 
 function bump(map: Map<string, OpStats>, name: string, ms: number, bytes: number): void {
   let stats = map.get(name)
@@ -137,16 +144,25 @@ const summarizeAll = (map: Map<string, OpStats>): Record<string, PerfOpSummary> 
 export class PerfRegistry {
   private rpc = new Map<string, OpStats>()
   private phases = new Map<string, OpStats>()
-  private clientSwitches: ClientSwitchTrace[] = []
-  private partitions = new Map<string, Partition>()
+  private clientSwitches: { trace: ClientSwitchTrace; workspaceId: WorkspaceId | undefined }[] = []
+  private partitions = new Map<WorkspaceId, WorkspacePerf>()
   private sinceAt = Date.now()
 
-  private partition(attribution: PerfAttribution): Partition {
-    const key = partitionKey(attribution)
-    let existing = this.partitions.get(key)
+  private workspace(id: WorkspaceId): WorkspacePerf {
+    let workspace = this.partitions.get(id)
+    if (workspace === undefined) {
+      workspace = { principals: new Map(), clientSwitches: [] }
+      this.partitions.set(id, workspace)
+    }
+    return workspace
+  }
+
+  private partition(attribution: WorkspacePerfPrincipal): Partition {
+    const workspace = this.workspace(attribution.workspaceId)
+    let existing = workspace.principals.get(attribution.digest)
     if (!existing) {
       existing = newPartition(attribution)
-      this.partitions.set(key, existing)
+      workspace.principals.set(attribution.digest, existing)
     }
     return existing
   }
@@ -168,6 +184,7 @@ export class PerfRegistry {
     bytes = 0,
   ): void {
     bump(kind === 'rpc' ? this.rpc : this.phases, name, ms, bytes)
+    if (attribution === DEPLOYMENT) return
     const partition = this.partition(attribution)
     bump(kind === 'rpc' ? partition.rpc : partition.phases, name, ms, bytes)
   }
@@ -179,7 +196,7 @@ export class PerfRegistry {
    * enumerated — a delta batch's size is churn, not working set, and reporting it
    * as slice size is the mistake that makes an A/B look like a speedup.
    */
-  observeSliceSize(principal: PerfPrincipalRef, rows: number): void {
+  observeSliceSize(principal: WorkspacePerfPrincipal, rows: number): void {
     const slice = this.partition(principal).slice
     slice.last = rows
     slice.min = slice.samples === 0 ? rows : Math.min(slice.min, rows)
@@ -198,50 +215,71 @@ export class PerfRegistry {
    * sample in the deployment-wide ring (no partition invented for it).
    */
   pushClientTrace(trace: ClientSwitchTrace, attribution: PerfAttribution): void {
-    this.clientSwitches.push(trace)
+    this.clientSwitches.push({
+      trace,
+      workspaceId: attribution === DEPLOYMENT ? undefined : attribution.workspaceId,
+    })
     if (this.clientSwitches.length > CLIENT_TRACE_RING_SIZE) this.clientSwitches.shift()
     if (attribution === DEPLOYMENT) return
+    const workspace = this.workspace(attribution.workspaceId)
+    workspace.clientSwitches.push(trace)
+    if (workspace.clientSwitches.length > CLIENT_TRACE_RING_SIZE) workspace.clientSwitches.shift()
     const partition = this.partition(attribution)
     partition.clientSwitches.push(trace)
     if (partition.clientSwitches.length > CLIENT_TRACE_RING_SIZE) partition.clientSwitches.shift()
   }
 
   /** Aggregate view — percentiles are computed here, not on the record path. */
-  snapshot(): PerfSnapshot {
+  snapshot(): DeploymentSnapshot {
     const byPrincipal: Record<string, PerfPrincipalSlice> = {}
-    for (const [key, partition] of this.partitions) {
-      if (partition.principal === DEPLOYMENT) continue
-      byPrincipal[key] = this.slice(partition)
+    for (const workspace of this.partitions.values()) {
+      for (const [key, partition] of workspace.principals) byPrincipal[key] = this.slice(partition)
     }
     return {
       rpc: summarizeAll(this.rpc),
       phases: summarizeAll(this.phases),
-      clientSwitches: [...this.clientSwitches],
+      clientSwitches: this.clientSwitches.map(({ trace }) => trace),
       sinceAt: this.sinceAt,
       byPrincipal,
     }
   }
 
+  /** Hosted reads select a workspace before reading any traces or principal diagnostics. */
+  snapshotForWorkspace(workspaceId: WorkspaceId, deployment = false): PerfSnapshot {
+    const workspace = this.partitions.get(workspaceId)
+    const byPrincipal: Record<string, PerfPrincipalSlice> = {}
+    for (const [key, partition] of workspace?.principals ?? []) {
+      byPrincipal[key] = this.slice(partition)
+    }
+    return {
+      ...(deployment ? { rpc: summarizeAll(this.rpc), phases: summarizeAll(this.phases) } : {}),
+      clientSwitches: [...(workspace?.clientSwitches ?? [])],
+      sinceAt: this.sinceAt,
+      byPrincipal,
+    }
+  }
+
+  /** Nothing in the dropped workspace remains in the workspace or aggregate trace rings. */
+  dropWorkspace(workspaceId: WorkspaceId): void {
+    this.partitions.delete(workspaceId)
+    this.clientSwitches = this.clientSwitches.filter((entry) => entry.workspaceId !== workspaceId)
+  }
+
   /**
    * ONE principal's partition, or `undefined` if it has none.
    *
-   * The scoped read, expressible by SELECTION. Nothing on the tRPC surface calls
-   * it yet and that is stated rather than hidden: `perf.snapshot` is declared
-   * `deployment-substrate` (admin-grade) and the transport does not enforce
-   * grades today — see the flag in `packages/commands/src/perf/contracts.ts`.
-   * What this method buys is that serving a scoped read is a call-site change,
-   * not a re-architecture, the day a grade is enforced.
+   * Workspace selection comes first, even when two workspaces use the same digest.
    */
-  snapshotFor(principal: PerfPrincipalRef): PerfPrincipalSlice | undefined {
-    const partition = this.partitions.get(principal.digest)
-    if (partition === undefined || partition.principal === DEPLOYMENT) return undefined
+  snapshotFor(principal: WorkspacePerfPrincipal): PerfPrincipalSlice | undefined {
+    const partition = this.partitions.get(principal.workspaceId)?.principals.get(principal.digest)
+    if (partition === undefined) return undefined
     return this.slice(partition)
   }
 
   private slice(partition: Partition): PerfPrincipalSlice {
     const sliceSize: PerfSliceSize = { ...partition.slice }
     return {
-      principal: partition.principal as PerfPrincipalRef,
+      principal: partition.principal,
       sliceSize,
       rpc: summarizeAll(partition.rpc),
       phases: summarizeAll(partition.phases),

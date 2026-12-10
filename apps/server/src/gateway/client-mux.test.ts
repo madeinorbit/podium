@@ -675,8 +675,8 @@ describe('mobile version observation at the real gateway boundary', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
       origin,
     })
-    expect(mobileVersions.connected).toHaveBeenCalledWith(h.id, origin)
+    expect(mobileVersions.connected).toHaveBeenCalledWith(SELF_HOSTED_WORKSPACE_ID, h.id, origin)
     h.mux.detachClient(h.id)
-    expect(mobileVersions.disconnected).toHaveBeenCalledWith(h.id)
+    expect(mobileVersions.disconnected).toHaveBeenCalledWith(SELF_HOSTED_WORKSPACE_ID, h.id)
   })
 })

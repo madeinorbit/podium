@@ -53,6 +53,8 @@ export interface PerfState {
   readonly perf: PerfRegistry
   /** The workspace of this /trpc call's store: a report's partition is keyed by it. */
   readonly workspaceId: WorkspaceId
+  /** Hosted callers may read and reset diagnostics of this workspace only. */
+  readonly hosted?: boolean
   readonly feedPrincipal?: Principal
   /**
    * THIS PROCESS's event-loop rings, absent at profile level `off` (loop design
@@ -134,7 +136,8 @@ export const PERF_COMMANDS_TRPC = {
   reset: {
     contract: PERF_CONTRACTS.reset,
     handler: ((state) => {
-      state.perf.reset()
+      if (state.hosted) state.perf.dropWorkspace(state.workspaceId)
+      else state.perf.reset()
       return { ok: true as const }
     }) satisfies PerfHandler<z.infer<(typeof PERF_CONTRACTS)['reset']['input']>, unknown>,
   },

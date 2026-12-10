@@ -196,7 +196,8 @@ shared release:
   results and version distribution to POD-4286.
 
 The server writes a bounded version summary in its own state directory as
-`mobile-client-versions.json`. It records mobile hello/disconnect events and
+`mobile-client-versions.json`. Its records carry their workspace id; reports select one workspace.
+It records mobile hello/disconnect events and
 heartbeats connected sockets every minute. Unknown versions and unidentified
 clients block the gate. Restart, an observation gap, or a persistence failure
 starts a new seven-day coverage window; disconnected builds remain in the history.
@@ -209,6 +210,7 @@ After the shared TestFlight build containing both steps is available, run on the
 ```bash
 timeout 30s bun scripts/mobile-adoption-report.ts \
   --state-root <server-state-directory> \
+  --workspace <workspace-id> \
   --release <shared-marketing-version+build> \
   --released-at <shared-TestFlight-availability-ISO>
 ```
