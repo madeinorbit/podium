@@ -180,8 +180,6 @@ export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) =>
  */
 export const SERVED_EFFECT_KINDS: readonly string[] = [
   'approval',
-  'file.write',
-  'upload.place',
   'folder.scan',
   'issue.addSession',
   'issue.artifactAdd',
