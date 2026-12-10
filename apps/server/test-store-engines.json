@@ -240,6 +240,7 @@
     "apps/server/src/modules/machines/diagnostic-reports.test.ts": "Saved diagnostic reports and their worker jobs must create the same issues and mail on SQLite and Postgres (POD-8006).",
     "apps/server/src/modules/machines/diagnostics.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/facts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/machines/harness-commands.test.ts": "Harness actions as machine commands (POD-8074): the record and command stored together, the manage check, and every end from rows alone must hold on both store engines.",
     "apps/server/src/modules/machines/install-notices.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/login-propagation.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/machine-read-parity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
