@@ -231,7 +231,9 @@ export async function deleteCommandFiles(
 /** The staged files of `kind` that go when its command ends. */
 function removedAtCommandEnd(kinds: MachineCommandKinds, kind: string): string[] {
   return Object.entries(kinds.get(kind)?.files?.in ?? {})
-    .filter(([, file]) => file.from === undefined && (file.removeAt ?? 'command-end') === 'command-end')
+    .filter(
+      ([, file]) => file.from === undefined && (file.removeAt ?? 'command-end') === 'command-end',
+    )
     .map(([name]) => name)
 }
 

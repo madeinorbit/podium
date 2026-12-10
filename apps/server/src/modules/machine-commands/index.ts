@@ -4,19 +4,6 @@
  */
 
 export {
-  type CommandBuildContext,
-  type CommandRequestContext,
-  type CommandStatusRequest,
-  commandIdOfEffect,
-  effectIdOfCommand,
-  isRefusal,
-  type RecordEnd,
-  type RequestedCommand,
-  recordEndOf,
-  registerCommandStatusWriter,
-  type ServerCommandStatus,
-} from './command-status'
-export {
   answerCommandFileRead,
   type CommandFileReadDeps,
 } from './command-file-reads'
@@ -31,6 +18,19 @@ export {
   type StagedFile,
   stageCommandFile,
 } from './command-files'
+export {
+  type CommandBuildContext,
+  type CommandRequestContext,
+  type CommandStatusRequest,
+  commandIdOfEffect,
+  effectIdOfCommand,
+  isRefusal,
+  type RecordEnd,
+  type RequestedCommand,
+  recordEndOf,
+  registerCommandStatusWriter,
+  type ServerCommandStatus,
+} from './command-status'
 export {
   abandonMachineCommand,
   announceEnded,

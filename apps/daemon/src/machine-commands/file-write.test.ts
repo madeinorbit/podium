@@ -4,7 +4,14 @@
  * after its own 120 s (here shortened) `timed-out` with nothing written. A daemon restart in the
  * middle ends it by `check`: written, not written, or `unknown`.
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FileWriteCommandBody } from '@podium/protocol/daemon'
@@ -91,8 +98,15 @@ describe('file.write runs', () => {
     const f = folder()
     const opened = sig(f.path)
     writeFileSync(f.path, 'changed on the machine, longer\n')
-    const outcome = await fileWriteCommand().run(body(f, 'mine\n', { baseHash: opened }), context('mine\n'))
-    expect(outcome).toEqual({ state: 'failed', reason: 'conflict', result: { baseHash: sig(f.path) } })
+    const outcome = await fileWriteCommand().run(
+      body(f, 'mine\n', { baseHash: opened }),
+      context('mine\n'),
+    )
+    expect(outcome).toEqual({
+      state: 'failed',
+      reason: 'conflict',
+      result: { baseHash: sig(f.path) },
+    })
     expect(readFileSync(f.path, 'utf8')).toBe('changed on the machine, longer\n')
   })
 
@@ -110,14 +124,23 @@ describe('file.write runs', () => {
   it('a path outside the folder is refused', async () => {
     const f = folder()
     const other = folder()
-    const outcome = await fileWriteCommand().run({ cwd: f.cwd, path: other.path, size: 2 }, context('x\n'))
-    expect(outcome).toMatchObject({ state: 'failed', reason: 'refused', result: { error: 'outside workspace' } })
+    const outcome = await fileWriteCommand().run(
+      { cwd: f.cwd, path: other.path, size: 2 },
+      context('x\n'),
+    )
+    expect(outcome).toMatchObject({
+      state: 'failed',
+      reason: 'refused',
+      result: { error: 'outside workspace' },
+    })
     expect(readFileSync(other.path, 'utf8')).toBe('old text\n')
   })
 
   it('a text the server will not give ends not-written; a cancel ends cancelled', async () => {
     const f = folder()
-    expect(await fileWriteCommand().run(body(f, 'x'), context('x', { read: 'refused' }))).toMatchObject({
+    expect(
+      await fileWriteCommand().run(body(f, 'x'), context('x', { read: 'refused' })),
+    ).toMatchObject({
       state: 'failed',
       reason: 'not-written',
     })
@@ -130,7 +153,10 @@ describe('file.write runs', () => {
   it('(C) after the hand-over it ends itself after its own limit, timed-out, nothing written', async () => {
     const f = folder()
     const started = Date.now()
-    const outcome = await fileWriteCommand({ limitMs: 50 }).run(body(f, 'x'), context('x', { read: 'hang' }))
+    const outcome = await fileWriteCommand({ limitMs: 50 }).run(
+      body(f, 'x'),
+      context('x', { read: 'hang' }),
+    )
     expect(outcome).toEqual({ state: 'failed', reason: 'timed-out' })
     expect(Date.now() - started).toBeLessThan(5000)
     expect(readFileSync(f.path, 'utf8')).toBe('old text\n')
@@ -164,12 +190,17 @@ describe('a daemon restart in the middle of a save ends by check', () => {
 
   it('untouched: failed not-written', async () => {
     const f = folder()
-    expect(await check()(body(f, 'saved\n', { baseHash: sig(f.path) }), context('saved\n'))).toEqual({
+    expect(
+      await check()(body(f, 'saved\n', { baseHash: sig(f.path) }), context('saved\n')),
+    ).toEqual({
       state: 'failed',
       reason: 'not-written',
     })
     const absent = { cwd: f.cwd, path: join(f.cwd, 'new.txt'), size: 6 }
-    expect(await check()(absent, context('saved\n'))).toEqual({ state: 'failed', reason: 'not-written' })
+    expect(await check()(absent, context('saved\n'))).toEqual({
+      state: 'failed',
+      reason: 'not-written',
+    })
   })
 
   it('changed by someone else, or the text unreadable: unknown, check the file', async () => {
@@ -181,7 +212,10 @@ describe('a daemon restart in the middle of a save ends by check', () => {
       reason: 'check-file',
     })
     expect(
-      await check()(body(f, 'saved\n', { baseHash: base }), context('saved\n', { read: 'refused' })),
+      await check()(
+        body(f, 'saved\n', { baseHash: base }),
+        context('saved\n', { read: 'refused' }),
+      ),
     ).toEqual({ state: 'unknown', reason: 'check-file' })
   })
 })

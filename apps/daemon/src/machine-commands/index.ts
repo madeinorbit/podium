@@ -6,8 +6,8 @@ export {
 } from './command-files'
 export {
   type CommandBodySchema,
-  type CommandFileReadOptions,
   type CommandCheckOutcome,
+  type CommandFileReadOptions,
   type CommandKindDefinition,
   type CommandKinds,
   type CommandRestartRule,

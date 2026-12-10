@@ -551,7 +551,14 @@ describe('the orphan audit of command files', () => {
     await f.put('machine-command-files/not/a-file')
     await f.store.machineCommandFiles.insert(
       'effect:eff-1',
-      [{ name: 'text', size: 1, sha256: '0'.repeat(64), storageKey: 'machine-command-files/named' }],
+      [
+        {
+          name: 'text',
+          size: 1,
+          sha256: '0'.repeat(64),
+          storageKey: 'machine-command-files/named',
+        },
+      ],
       0,
     )
     f.at(DAY + HOUR)
@@ -617,7 +624,14 @@ describe('the orphan audit statement count', () => {
           await f.put(`machine-command-files/c${n}`)
           await f.store.machineCommandFiles.insert(
             `cmd-${n}`,
-            [{ name: 'text', size: 1, sha256: '0'.repeat(64), storageKey: `machine-command-files/c${n}` }],
+            [
+              {
+                name: 'text',
+                size: 1,
+                sha256: '0'.repeat(64),
+                storageKey: `machine-command-files/c${n}`,
+              },
+            ],
             0,
           )
           await f.pending.put({

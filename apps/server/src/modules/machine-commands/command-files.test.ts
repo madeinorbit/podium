@@ -22,8 +22,8 @@ import type { SessionStore } from '../../store'
 import { currentStoreContext } from '../../store/executor/context'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
-import { OrphanAudit } from '../files/orphan-audit'
 import { bindFileJobStorage } from '../files/job-storage'
+import { OrphanAudit } from '../files/orphan-audit'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import { answerCommandFileRead } from './command-file-reads'
@@ -40,7 +40,11 @@ import {
   MACHINE_COMMAND_RETENTION_MS,
   MachineCommandRefusedError,
 } from './commands'
-import { createMachineCommandKinds, type MachineCommandKinds, type MachineCommandView } from './kinds'
+import {
+  createMachineCommandKinds,
+  type MachineCommandKinds,
+  type MachineCommandView,
+} from './kinds'
 import { MachineCommandService } from './service'
 import { defineMachineCommandSweepJobs } from './sweep-job-kinds'
 import { MACHINE_COMMAND_EXPIRE_JOB, MACHINE_COMMAND_PURGE_JOB } from './sweep-jobs'
@@ -264,10 +268,16 @@ const mark = async (machineId: MachineId, value = 0): Promise<void> => {
 }
 
 const handedTo = (machineId: MachineId) =>
-  (h.frames.get(machineId) ?? []).filter((m): m is MachineCommandMessage => m.type === 'machineCommand')
+  (h.frames.get(machineId) ?? []).filter(
+    (m): m is MachineCommandMessage => m.type === 'machineCommand',
+  )
 
 /** The machine's start and result, in one report batch's transaction. */
-const result = async (machineId: MachineId, id: string, state: 'succeeded' | 'failed' = 'succeeded') => {
+const result = async (
+  machineId: MachineId,
+  id: string,
+  state: 'succeeded' | 'failed' = 'succeeded',
+) => {
   await h.store.transact(async () => {
     await h.service.reportStarted(machineId, { epoch: 0, id })
     await h.service.reportResult(machineId, { epoch: 0, id, state })
@@ -293,7 +303,12 @@ const read = async (
   })
 
 /** The whole file, chunk by chunk, as the daemon reads it. */
-const readAll = async (machineId: MachineId, commandId: string, name: string, chunk = 1024 * 1024) => {
+const readAll = async (
+  machineId: MachineId,
+  commandId: string,
+  name: string,
+  chunk = 1024 * 1024,
+) => {
   const parts: Buffer[] = []
   let offset = 0
   for (;;) {
@@ -316,7 +331,9 @@ describe('staging and creation', () => {
     })
     expect(staged.storageKey).toMatch(/^machine-command-files\/[0-9a-f-]{36}$/)
     // The audit is owed before the object exists.
-    expect(await h.store.database.jobs.get(h.store.workspaceId, 'files.orphan-audit', '')).toBeDefined()
+    expect(
+      await h.store.database.jobs.get(h.store.workspaceId, 'files.orphan-audit', ''),
+    ).toBeDefined()
     await create('c1', { text: staged })
     expect(await h.store.machineCommandFiles.get('c1', 'text')).toMatchObject({
       size: data.byteLength,
@@ -344,8 +361,9 @@ describe('staging and creation', () => {
     await result(M1, 'c1')
     expect(h.calls).toContain('put')
     expect(h.calls).toContain('get')
-    expect(h.calls).toContain('delete')
+    // The object is deleted after the commit, outside it: the guard would have thrown inside.
     await objectsBecome([])
+    expect(h.calls).toContain('delete')
   })
 })
 
@@ -359,7 +377,10 @@ describe('handedOver (rule 21)', () => {
       kind: MACHINE_COMMAND_EXPIRE_JOB.kind,
       workspace: h.store.workspaceId,
     })
-    expect(await getMachineCommand(h.store, 'waits')).toMatchObject({ state: 'expired', handedOver: false })
+    expect(await getMachineCommand(h.store, 'waits')).toMatchObject({
+      state: 'expired',
+      handedOver: false,
+    })
     expect(await getMachineCommand(h.store, 'cancelled')).toMatchObject({
       state: 'cancelled',
       handedOver: false,
@@ -373,28 +394,40 @@ describe('handedOver (rule 21)', () => {
 
 describe('removeAt: command-end', () => {
   const ends: Array<[string, (id: string) => Promise<void>]> = [
-    ['the machine’s result', async (id) => {
-      await mark(M1)
-      await result(M1, id)
-    }],
-    ['a cancel while it waits', async (id) => {
-      await cancelMachineCommand(h.store, id, { kinds: h.kinds, now: h.clock })
-      await settle()
-    }],
-    ['the background worker’s expiry', async (id) => {
-      h.clock = START + 2 * 60_000
-      await runJobNow(h.store.database, h.jobs, {
-        kind: MACHINE_COMMAND_EXPIRE_JOB.kind,
-        workspace: h.store.workspaceId,
-      })
-      await settle()
-    }],
-    ['a deleted machine', async (id) => {
-      await mark(M1)
-      expect((await getMachineCommand(h.store, id))?.handedOver).toBe(true)
-      await h.service.onMachineDeleted(M1)
-      await settle()
-    }],
+    [
+      'the machine’s result',
+      async (id) => {
+        await mark(M1)
+        await result(M1, id)
+      },
+    ],
+    [
+      'a cancel while it waits',
+      async (id) => {
+        await cancelMachineCommand(h.store, id, { kinds: h.kinds, now: h.clock })
+        await settle()
+      },
+    ],
+    [
+      'the background worker’s expiry',
+      async (id) => {
+        h.clock = START + 2 * 60_000
+        await runJobNow(h.store.database, h.jobs, {
+          kind: MACHINE_COMMAND_EXPIRE_JOB.kind,
+          workspace: h.store.workspaceId,
+        })
+        await settle()
+      },
+    ],
+    [
+      'a deleted machine',
+      async (id) => {
+        await mark(M1)
+        expect((await getMachineCommand(h.store, id))?.handedOver).toBe(true)
+        await h.service.onMachineDeleted(M1)
+        await settle()
+      },
+    ],
   ]
   for (const [how, end] of ends) {
     it(`the rows go in the ending transaction and the object after it: ${how}`, async () => {
@@ -553,17 +586,26 @@ describe('a server restart', () => {
 
 describe('the orphan audit and command files', () => {
   const audit = async () =>
-    await new OrphanAudit(files(), h.store.workspaceId, {
-      references: h.store.fileAudit,
-      lake: false,
-    }, { now: () => h.clock }).run()
+    await new OrphanAudit(
+      files(),
+      h.store.workspaceId,
+      {
+        references: h.store.fileAudit,
+        lake: false,
+      },
+      { now: () => h.clock },
+    ).run()
 
   it('keeps the file of a command that waits a day for its machine, and it is still readable', async () => {
     const data = bytes(40)
     await create('c1', { text: await stage(data) })
     h.clock = START + DAY + 60_000
     const report = await audit()
-    expect(report.roots['machine-command-files']).toMatchObject({ listed: 1, referenced: 1, deleted: 0 })
+    expect(report.roots['machine-command-files']).toMatchObject({
+      listed: 1,
+      referenced: 1,
+      deleted: 0,
+    })
     await mark(M1)
     const got = await readAll(M1, 'c1', 'text')
     expect('bytes' in got && got.bytes.byteLength).toBe(40)
@@ -574,7 +616,11 @@ describe('the orphan audit and command files', () => {
     await stage(bytes(8))
     h.clock = START + DAY + 60_000
     const report = await audit()
-    expect(report.roots['machine-command-files']).toMatchObject({ listed: 1, orphans: 1, deleted: 1 })
+    expect(report.roots['machine-command-files']).toMatchObject({
+      listed: 1,
+      orphans: 1,
+      deleted: 1,
+    })
     await objectsBecome([])
   })
 })

@@ -125,7 +125,10 @@ async function buildSave(
       startBy: Date.now() + FILE_WRITE_START_BY_MS,
     }
   }
-  if (target.kind !== 'machine' || (input.machineId !== undefined && input.machineId !== target.id)) {
+  if (
+    target.kind !== 'machine' ||
+    (input.machineId !== undefined && input.machineId !== target.id)
+  ) {
     return { kind: 'invalid', details: ['target'] }
   }
   const machineId = asMachineId(target.id)

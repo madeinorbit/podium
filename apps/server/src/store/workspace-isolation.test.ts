@@ -765,11 +765,20 @@ const remainingGroup: Group = {
       write: async ({ store, tag }) => {
         // Each removal sees only its own workspace's rows and names only its own objects.
         expect(
-          await store.machineCommandFiles.deleteFiles([{ commandId: remaining.COMMAND_ID, name: 'text' }]),
+          await store.machineCommandFiles.deleteFiles([
+            { commandId: remaining.COMMAND_ID, name: 'text' },
+          ]),
         ).toEqual([`machine-command-files/${tag}-object`])
         await store.machineCommandFiles.insert(
           remaining.COMMAND_ID,
-          [{ name: 'text', size: 4, sha256: '0'.repeat(64), storageKey: `machine-command-files/${tag}-new` }],
+          [
+            {
+              name: 'text',
+              size: 4,
+              sha256: '0'.repeat(64),
+              storageKey: `machine-command-files/${tag}-new`,
+            },
+          ],
           remaining.SEEN + 1,
         )
         expect(await store.machineCommandFiles.deleteOfCommands([remaining.COMMAND_ID])).toEqual([

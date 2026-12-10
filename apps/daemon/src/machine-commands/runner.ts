@@ -21,6 +21,8 @@
  * Nothing about a command lives only in memory here: what is held in memory (the runs going on
  * now) is rebuilt from the database after a restart.
  */
+
+import { open } from 'node:fs/promises'
 import { createLogger } from '@podium/logger'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -33,7 +35,6 @@ import {
   type MachineCommandMessage,
   type MachineCommandsResumeMessage,
 } from '@podium/protocol/daemon'
-import { open } from 'node:fs/promises'
 import type { HeldMachineCommand, MachineCommandEnd, MachineCommandStore } from '../db'
 import type { CommandFileClient } from './command-files'
 import {

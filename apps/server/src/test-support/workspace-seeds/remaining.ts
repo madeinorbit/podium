@@ -260,7 +260,14 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   // Its file (POD-8060): the same command and name, each workspace's own object.
   await store.machineCommandFiles.insert(
     COMMAND_ID,
-    [{ name: 'text', size: 3, sha256: tag.repeat(64), storageKey: `machine-command-files/${tag}-object` }],
+    [
+      {
+        name: 'text',
+        size: 3,
+        sha256: tag.repeat(64),
+        storageKey: `machine-command-files/${tag}-object`,
+      },
+    ],
     SEEN,
   )
   await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)

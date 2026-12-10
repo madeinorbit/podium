@@ -121,7 +121,12 @@ const SCENES: { label: string; records: CommandRecordLike[]; closed?: boolean }[
     records: [
       record(
         'fs',
-        { status: 'running', cancelRequested: false, machineOnline: true, machineName: 'build-box' },
+        {
+          status: 'running',
+          cancelRequested: false,
+          machineOnline: true,
+          machineName: 'build-box',
+        },
         { inFlight: true, canCancel: false },
         fileWriteStatus,
       ),
@@ -151,7 +156,12 @@ const SCENES: { label: string; records: CommandRecordLike[]; closed?: boolean }[
     records: [
       record(
         'fa',
-        { status: 'running', cancelRequested: false, machineOnline: false, machineName: 'build-box' },
+        {
+          status: 'running',
+          cancelRequested: false,
+          machineOnline: false,
+          machineName: 'build-box',
+        },
         { inFlight: true, canCancel: true, cancelLabel: 'Stop waiting' },
         fileWriteStatus,
       ),

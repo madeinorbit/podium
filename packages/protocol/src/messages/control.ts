@@ -35,6 +35,7 @@ import {
   HarnessTakeSettingsRequestMessage,
 } from './installs'
 import { AgentRelayResultMessage } from './issues'
+import { MachineCommandFileDataMessage } from './machine-command-files'
 import {
   MachineCommandCancelMessage,
   MachineCommandMessage,
@@ -77,7 +78,6 @@ import {
   ServerTransferValidateRequestMessage,
 } from './server-transfer'
 import { SessionAccessRefreshMessage } from './session-access'
-import { MachineCommandFileDataMessage } from './machine-command-files'
 import { SessionStartMaterialMessage } from './session-run'
 import {
   ShippingEvidenceRequestMessage,

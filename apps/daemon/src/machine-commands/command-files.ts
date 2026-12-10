@@ -144,17 +144,26 @@ export class CommandFileClient implements CommandFileReader {
           throw new CommandFileReadError(reason, `the server refused the file '${name}': ${reason}`)
         }
         if (answer.size === undefined || answer.dataBase64 === undefined) {
-          throw new CommandFileReadError('bad-answer', `the server's answer for '${name}' is incomplete`)
+          throw new CommandFileReadError(
+            'bad-answer',
+            `the server's answer for '${name}' is incomplete`,
+          )
         }
         if (size === undefined) {
           size = answer.size
           sha256 = answer.sha256
         } else if (answer.size !== size) {
-          throw new CommandFileReadError('size-changed', `the file '${name}' changed size while read`)
+          throw new CommandFileReadError(
+            'size-changed',
+            `the file '${name}' changed size while read`,
+          )
         }
         const bytes = Buffer.from(answer.dataBase64, 'base64')
         if (bytes.byteLength === 0 && offset < size) {
-          throw new CommandFileReadError('short', `the file '${name}' ended at ${offset} of ${size}`)
+          throw new CommandFileReadError(
+            'short',
+            `the file '${name}' ended at ${offset} of ${size}`,
+          )
         }
         if (offset + bytes.byteLength > size) {
           throw new CommandFileReadError('long', `the file '${name}' is longer than ${size}`)
@@ -164,7 +173,10 @@ export class CommandFileClient implements CommandFileReader {
         offset += bytes.byteLength
       } while (offset < size)
       if (sha256 !== undefined && hash.digest('hex') !== sha256) {
-        throw new CommandFileReadError('hash-mismatch', `the file '${name}' does not match its hash`)
+        throw new CommandFileReadError(
+          'hash-mismatch',
+          `the file '${name}' does not match its hash`,
+        )
       }
       return size
     } finally {

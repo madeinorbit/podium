@@ -38,15 +38,29 @@ interface Served {
 }
 
 /** The server: files by `<command>/<name>`, refusals by the same key, and what it was asked. */
-function server(files: Record<string, Served>, refusals: Record<string, MachineCommandFileRefusal> = {}) {
+function server(
+  files: Record<string, Served>,
+  refusals: Record<string, MachineCommandFileRefusal> = {},
+) {
   const asked: MachineCommandFileReadMessage[] = []
   const answer = (msg: MachineCommandFileReadMessage): MachineCommandFileDataMessage => {
     const key = `${msg.commandId}/${msg.name}`
     const refused = refusals[key]
-    if (refused) return { type: 'machineCommandFileData', requestId: msg.requestId, ok: false, reason: refused }
+    if (refused)
+      return {
+        type: 'machineCommandFileData',
+        requestId: msg.requestId,
+        ok: false,
+        reason: refused,
+      }
     const file = files[key]
     if (!file) {
-      return { type: 'machineCommandFileData', requestId: msg.requestId, ok: false, reason: 'no-such-file' }
+      return {
+        type: 'machineCommandFileData',
+        requestId: msg.requestId,
+        ok: false,
+        reason: 'no-such-file',
+      }
     }
     const slice = file.data.subarray(msg.offset, msg.offset + msg.length)
     return {
@@ -225,10 +239,12 @@ describe('a file transfer does not hold up the link', () => {
     const data = bytes(10 * MiB)
     const srv = server({ 'c1/text': { data } })
     // The server's side of the link: one FIFO, drained one frame per step.
-    const link: Array<{ kind: 'chunk'; msg: MachineCommandFileDataMessage } | { kind: 'other' }> = []
+    const link: Array<{ kind: 'chunk'; msg: MachineCommandFileDataMessage } | { kind: 'other' }> =
+      []
     const c = new CommandFileClient({
       send: (message) => {
-        if (message.type === 'machineCommandFileRead') link.push({ kind: 'chunk', msg: srv.answer(message) })
+        if (message.type === 'machineCommandFileRead')
+          link.push({ kind: 'chunk', msg: srv.answer(message) })
       },
       // The protocol's own chunk: 1 MiB.
     })

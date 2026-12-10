@@ -41,7 +41,13 @@ describe('file RPC messages', () => {
       size: 1,
       content: 'x',
     })
-    expect(body).toEqual({ cwd: '/repo', repoRoot: '/repo', path: '/repo/a.ts', baseHash: '1:1', size: 1 })
+    expect(body).toEqual({
+      cwd: '/repo',
+      repoRoot: '/repo',
+      path: '/repo/a.ts',
+      baseHash: '1:1',
+      size: 1,
+    })
   })
 
   it('TranscriptItem accepts optional toolPaths', () => {
@@ -67,8 +73,10 @@ describe('command file frames (POD-8060)', () => {
     }
     expect(DaemonMessage.parse(read)).toEqual(MachineCommandFileReadMessage.parse(read))
     expect(
-      MachineCommandFileReadMessage.safeParse({ ...read, length: MACHINE_COMMAND_FILE_CHUNK_BYTES + 1 })
-        .success,
+      MachineCommandFileReadMessage.safeParse({
+        ...read,
+        length: MACHINE_COMMAND_FILE_CHUNK_BYTES + 1,
+      }).success,
     ).toBe(false)
     expect(MachineCommandFileReadMessage.safeParse({ ...read, name: '../x' }).success).toBe(false)
     const data = {
@@ -80,7 +88,12 @@ describe('command file frames (POD-8060)', () => {
       dataBase64: 'eA==',
     }
     expect(ControlMessage.parse(data)).toEqual(MachineCommandFileDataMessage.parse(data))
-    const refused = { type: 'machineCommandFileData', requestId: 'r1', ok: false, reason: 'not-yours' }
+    const refused = {
+      type: 'machineCommandFileData',
+      requestId: 'r1',
+      ok: false,
+      reason: 'not-yours',
+    }
     expect(ControlMessage.parse(refused)).toMatchObject({ ok: false, reason: 'not-yours' })
     expect(
       MachineCommandFileDataMessage.safeParse({ ...refused, reason: 'something-else' }).success,

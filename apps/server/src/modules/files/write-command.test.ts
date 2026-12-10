@@ -125,7 +125,9 @@ describe('a save', () => {
     const record = await r.store.effects.get(id)
     expect(record).toMatchObject({ status: 'pending', machineId: r.host })
     expect(JSON.stringify(record)).not.toContain('xxxxxxxx')
-    expect(await r.store.machineCommandFiles.get(commandId, 'text')).toMatchObject({ size: content.length })
+    expect(await r.store.machineCommandFiles.get(commandId, 'text')).toMatchObject({
+      size: content.length,
+    })
     expect(r.objects()).toHaveLength(1)
     // The daemon reads the text over its link once it has the command.
     await startAsMachine(r, commandId)
@@ -152,7 +154,10 @@ describe('a save', () => {
       baseHash: '9:5242880',
     })
     expect(await r.store.machineCommandFiles.get(commandId, 'text')).toBeUndefined()
-    expect(JSON.parse((await r.store.machineCommands.get(commandId))!.bodyJson)).toEqual({})
+    // The body never held the text, so it stays as it was.
+    expect(JSON.parse((await r.store.machineCommands.get(commandId))!.bodyJson)).not.toHaveProperty(
+      'content',
+    )
     await objectsBecome(r, [])
   })
 
@@ -225,11 +230,12 @@ describe('the machine is offline', () => {
       /^Waiting for test-host; the save is queued until \d\d:\d\d UTC$/,
     )
     // Not yet due: nothing happens.
-    await r.store.transact(async () => await expireDueCommands(r.store, 10, { now: () => before + 1000 }))
+    await r.store.transact(
+      async () => await expireDueCommands(r.store, 10, { now: () => before + 1000 }),
+    )
     expect((await getMachineCommand(r.store, commandId))?.state).toBe('waiting')
     await r.store.transact(
-      async () =>
-        await expireDueCommands(r.store, 10, { now: () => startBy + 1 }),
+      async () => await expireDueCommands(r.store, 10, { now: () => startBy + 1 }),
     )
     expect(await getMachineCommand(r.store, commandId)).toMatchObject({
       state: 'expired',

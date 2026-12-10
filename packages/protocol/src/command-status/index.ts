@@ -15,6 +15,7 @@ export {
   commandStatusOf,
   defineCommandStatus,
 } from './define'
+export { fileWriteStatus } from './file-write'
 export {
   ABANDONED_REASON,
   COMMAND_REASONS,
@@ -29,5 +30,4 @@ export {
   commandReasonText,
   commandStatusText,
 } from './text'
-export { fileWriteStatus } from './file-write'
 export { worktreeFreeStatus } from './worktree-free'

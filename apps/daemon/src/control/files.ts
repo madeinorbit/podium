@@ -5,11 +5,7 @@ import { createLogger } from '@podium/logger'
 import { FILE_READ_TOO_LARGE, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
-import {
-  listDirSandboxed,
-  readAssetSandboxed,
-  readFileSandboxed,
-} from '../file-access'
+import { listDirSandboxed, readAssetSandboxed, readFileSandboxed } from '../file-access'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { uploadFilePath } from '../upload'
 import type { ControlHandlers, DaemonContext } from './context'

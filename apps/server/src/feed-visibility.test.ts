@@ -156,10 +156,7 @@ const EFFECT_AUDIENCES = new Map([
     'eff_update',
     { kind: 'server.update', targetKind: 'machine', targetId: 'host', createdBy: firstAdmin },
   ],
-  [
-    'eff_save',
-    { kind: 'file.write', targetKind: 'machine', targetId: 'm1', createdBy: creator },
-  ],
+  ['eff_save', { kind: 'file.write', targetKind: 'machine', targetId: 'm1', createdBy: creator }],
   [
     'eff_move',
     { kind: 'server.move', targetKind: 'machine', targetId: 'm2', createdBy: firstAdmin },

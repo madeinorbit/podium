@@ -12,11 +12,7 @@ import type {
   UsageBucketWire,
   UsageSourceWire,
 } from '@podium/model'
-import {
-  asMachineId,
-  machinePathsEqual,
-  resolveMachinePath,
-} from '@podium/model'
+import { asMachineId, machinePathsEqual, resolveMachinePath } from '@podium/model'
 import type {
   AccessField,
   CodexCompleteResultMessage,
@@ -2399,4 +2395,3 @@ export class DaemonRpcService {
     settle(this.broker, machineId, msg)
   }
 }
-

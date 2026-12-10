@@ -80,7 +80,9 @@ export function fileWriteCommand(
     if (context.signal.aborted) return { state: 'cancelled' }
     if (limit.aborted) return failed('timed-out')
     if (text.byteLength !== body.size) {
-      return failed('not-written', { error: `the text has ${text.byteLength} bytes, not ${body.size}` })
+      return failed('not-written', {
+        error: `the text has ${text.byteLength} bytes, not ${body.size}`,
+      })
     }
     const written = await writeFileSandboxed({
       cwd: body.cwd,

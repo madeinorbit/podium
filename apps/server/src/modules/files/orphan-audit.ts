@@ -91,7 +91,11 @@ const stateFields = {
 const stateSchema = z.object({
   ...stateFields,
   version: z.literal(2),
-  root: z.number().int().min(0).max(AUDITED_ROOTS.length - 1),
+  root: z
+    .number()
+    .int()
+    .min(0)
+    .max(AUDITED_ROOTS.length - 1),
   roots: z.object({
     artifacts: rootReport,
     'pending-uploads': rootReport,

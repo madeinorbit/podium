@@ -25,7 +25,13 @@ const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expec
   {
     // The record's input is the command body (POD-8060): no text, and no folders.
     kind: 'file.write',
-    input: { cwd: '/repo', repoRoot: '/repo', path: '/repo/note.txt', size: 13, baseHash: 'before' },
+    input: {
+      cwd: '/repo',
+      repoRoot: '/repo',
+      path: '/repo/note.txt',
+      size: 13,
+      baseHash: 'before',
+    },
     expected: { path: '/repo/note.txt', size: 13, baseHash: 'before' },
   },
   {

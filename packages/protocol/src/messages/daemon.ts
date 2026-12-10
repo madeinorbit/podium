@@ -36,6 +36,7 @@ import {
   HarnessTakeSettingsResultMessage,
 } from './installs'
 import { AgentRelayRequestMessage } from './issues'
+import { MachineCommandFileReadMessage } from './machine-command-files'
 import { MachineCommandsReceivedMessage } from './machine-commands'
 import { MachineQueryAnswerMessage } from './machine-queries'
 import { MachineReportsMessage, MachineReportsStateMessage } from './machine-reports'
@@ -56,7 +57,6 @@ import {
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
-import { MachineCommandFileReadMessage } from './machine-command-files'
 import { SessionStartMaterialRequestMessage } from './session-run'
 import {
   ShippingEvidenceResultMessage,

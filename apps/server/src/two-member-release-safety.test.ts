@@ -85,7 +85,10 @@ describe('direct file effects preserve private sessions and machine roots', () =
     })
     expect(reply.outcome).toBe('applied')
     const store = registry().sessionStore
-    expect(await store.effects.get(id)).toMatchObject({ createdBy: MEMBERS.bob.id, status: 'pending' })
+    expect(await store.effects.get(id)).toMatchObject({
+      createdBy: MEMBERS.bob.id,
+      status: 'pending',
+    })
     // The command for Bob's machine; the text is a staged file, not part of the body.
     const command = await store.machineCommands.get(`effect:${id}`)
     expect(command).toMatchObject({ machineId: f.machines.bob, kind: 'file.write' })
