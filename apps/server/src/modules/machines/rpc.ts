@@ -587,7 +587,6 @@ export class DaemonRpcService {
     }
   }
 
-
   /**
    * Token-usage buckets from the daemon's transcript harvest (empty on timeout).
    *

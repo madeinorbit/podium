@@ -53,6 +53,82 @@
       "encoded": "{\"baseHash\":\"baseHash\",\"error\":\"error\"}"
     },
     {
+      "schema": "FolderCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "FolderCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "error": "error",
+        "registered": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"error\":\"error\",\"registered\":true}"
+    },
+    {
+      "schema": "FolderCreateCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "FolderCreateCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "FolderRenameCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name",
+        "currentName": "currentName"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
+    },
+    {
+      "schema": "FolderRenameCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name",
+        "currentName": "currentName"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
+    },
+    {
       "schema": "MachineCommandCancelMessage",
       "variant": "minimal",
       "wire": {
@@ -329,6 +405,32 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"path\":\"path\",\"originUrl\":\"originUrl\",\"head\":\"head\",\"existed\":true,\"output\":\"output\",\"truncated\":true,\"error\":\"error\",\"detail\":\"detail\"}"
+    },
+    {
+      "schema": "RepoCreateCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "RepoCreateCommandBody",
+      "variant": "full",
+      "wire": {
+        "machineId": "machineId",
+        "parentPath": "parentPath",
+        "name": "name"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
     },
     {
       "schema": "SessionInterruptCommandBody",
