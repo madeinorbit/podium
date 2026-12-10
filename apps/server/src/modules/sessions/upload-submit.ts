@@ -68,7 +68,10 @@ export async function shellImageUploadAnswer(
 
 export function shellImageUploads(deps: {
   readonly store: SessionStore
-  readonly submit: (principal: CommandPrincipal, input: Parameters<SyncWriteEntry['submitDetailed']>[0]) => Promise<DetailedSubmit>
+  readonly submit: (
+    principal: CommandPrincipal,
+    input: Parameters<SyncWriteEntry['submitDetailed']>[0],
+  ) => Promise<DetailedSubmit>
   readonly waitMs?: number
 }): {
   place(principal: CommandPrincipal, input: ShellImageUploadInput): Promise<ShellImageUploadAnswer>

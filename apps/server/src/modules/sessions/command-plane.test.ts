@@ -598,7 +598,9 @@ describe('held chat uploads (POD-2148)', () => {
         holdUpload,
         claimUploads: async () => {},
         isAgentDriven: async () => true,
-        placeShellImage: async () => { throw new Error('shell upload not expected') },
+        placeShellImage: async () => {
+          throw new Error('shell upload not expected')
+        },
       } as unknown as SessionCommandDeps,
       human(firstAdminMemberId()),
     )
@@ -1640,7 +1642,9 @@ describe('session id prefix (POD-4536)', () => {
         attachDraftArtifacts: async () => {},
         discardUnlaunchedDraft: async () => false,
         access,
-        placeShellImage: async () => { throw new Error('shell upload not expected') },
+        placeShellImage: async () => {
+          throw new Error('shell upload not expected')
+        },
         ownership: { rowFor: () => undefined, delegatedMachines: () => undefined },
         mutations: {
           once: async (_id: never, _proc: never, fn: () => unknown) => await fn(),

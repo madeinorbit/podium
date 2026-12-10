@@ -59,7 +59,14 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   const sessionId = asSessionId('shell-row')
   if (options.session) {
     if (options.handoff) {
-      await store.machines.upsertMachine({ id: asMachineId('other-machine'), name: 'Other machine', hostname: 'other-machine', tokenHash: 'test', ownerUserId: owner, assignment: { server: false, agentExecution: true } })
+      await store.machines.upsertMachine({
+        id: asMachineId('other-machine'),
+        name: 'Other machine',
+        hostname: 'other-machine',
+        tokenHash: 'test',
+        ownerUserId: owner,
+        assignment: { server: false, agentExecution: true },
+      })
     }
     await store.sessions.upsertSession(fixtureWriteScope(), {
       id: sessionId,
