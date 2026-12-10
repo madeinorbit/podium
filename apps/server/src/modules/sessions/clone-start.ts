@@ -45,6 +45,7 @@ import {
 } from '../machine-commands'
 import type { CloneFollowUp, CloneOutcome } from '../repos/clone-follow-ups'
 import type { SourceRepo } from '../repos/ensure-on-machine'
+import { ensureDeliverCommands } from './deliver-command'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 
 /**
@@ -159,7 +160,11 @@ async function writeAfterClone(
   )
   if (placed.kind !== 'updated') return
   const refusal = await createPlannedRun(store, command.machineId, sessionId, plan)
-  if (refusal === undefined) return
+  if (refusal === undefined) {
+    // The first prompt was queued while the start waited: it goes now, behind the run.
+    await ensureDeliverCommands(store, sessionId)
+    return
+  }
   const machine = await machineNameOf(store, command.machineId)
   await writeFailure(store, scope, placed.row, `Couldn't start on ${machine}: ${refusal}`, now, {
     machineId: command.machineId,

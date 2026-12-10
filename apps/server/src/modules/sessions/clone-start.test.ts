@@ -132,6 +132,9 @@ const clonesOn = async (store: SessionStore, machineId: MachineId = TARGET) =>
 const runOf = async (store: SessionStore, sessionId: SessionId) =>
   await store.machineCommands.newestOfKindInPartition(`session:${sessionId}`, SESSION_RUN_KIND)
 
+const deliverOf = async (store: SessionStore, sessionId: SessionId) =>
+  await store.machineCommands.openOfKindInPartition(`session:${sessionId}`, 'session.deliver')
+
 const clonedTo = (folder: string, existed = false) => ({
   state: 'succeeded' as const,
   result: { path: folder, originUrl: ORIGIN, head: 'a'.repeat(40), existed },
@@ -194,6 +197,8 @@ describe('1: a session pinned to a machine without its repository', () => {
     expect(plan.runId).toBe(firstStartRunId(sessionId))
     expect(plan.run.wish.firstStart?.initialPrompt).toBeUndefined()
     expect(waiting?.startRunJson).not.toContain('look at the repository')
+    // Its queued first prompt does not go to the machine before the session has a run.
+    expect(await deliverOf(r.store, sessionId)).toBeUndefined()
 
     await endCommandAsMachine(r.store, clone!.id, clonedTo(folder))
 
@@ -213,6 +218,10 @@ describe('1: a session pinned to a machine without its repository', () => {
     expect(
       (JSON.parse(run?.bodyJson ?? '{}') as SessionRunCommandBody).wish.firstStart,
     ).toBeDefined()
+    // The first prompt goes now, behind the run, in the session's partition.
+    const deliver = await deliverOf(r.store, sessionId)
+    expect(deliver).toBeDefined()
+    expect(deliver!.seq).toBeGreaterThan((await r.store.machineCommands.get(run!.id))!.seq)
   })
 
   it('2a: a machine with no saved inventory yet is accepted: the daemon answers in its run', async () => {

@@ -394,6 +394,9 @@ const WAITS_FOR_RETRY = (view: MachineCommandView): boolean =>
 async function sessionTakesInput(store: SessionStore, session: SessionRow): Promise<boolean> {
   if (session.deletedAt || session.archived || session.agentKind === 'shell') return false
   if (session.handoffTargetMachineId) return false
+  // A start that waits for its repository's clone has no run yet (POD-8115): the clone's end
+  // creates the run, then calls {@link ensureDeliverCommands}, so the first prompt follows it.
+  if (session.startWaitsOn) return false
   if (stopHolds(session)) return false
   if (session.status === 'live') return true
   const partition = sessionPartition(session.id)
