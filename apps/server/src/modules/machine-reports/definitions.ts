@@ -125,14 +125,15 @@ export const sessionTitleReport = define({
   apply: (body, ctx) => ctx.ports.sessions.title(ctx.machineId, body),
 })
 
+/** The machine's last real context measurement, saved by the generic kind (POD-8046). */
+export const sessionContextUseReport =
+  defineSavedReadingKind<MachineReportPorts>('session.contextUse')
+
 /**
  * The daemon's activity facts of a session (POD-7679), the source of the saved reading
  * `session.activity` (POD-8050). The long form of `defineSavedReadingKind`: its merge, the busy
  * edge and the offer (`reportActivity`).
  */
-export const sessionContextUseReport =
-  defineSavedReadingKind<MachineReportPorts>('session.contextUse')
-
 export const sessionActivityReport = define({
   kind: K.sessionActivity,
   subject: 'session',

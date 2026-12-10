@@ -264,11 +264,7 @@ export const TOPIC_KINDS = {
     id: SessionId,
     payload: SessionConditionPayload,
   },
-  /**
-   * A session's terminal activity (POD-8050), a SAVED reading: busy, active and the last input
-   * and output times as the daemon last reported them. Its frames say whether the value is live
-   * or last known, with the reporting machine's observation time.
-   */
+  /** The machine's last context measurement, live or last known with its observation time. */
   'session.contextUse': {
     style: 'value',
     producer: 'server',
@@ -277,6 +273,11 @@ export const TOPIC_KINDS = {
     id: SessionId,
     payload: recordOf('session').liveReadings['session.contextUse'].schema,
   },
+  /**
+   * A session's terminal activity (POD-8050), a SAVED reading: busy, active and the last input
+   * and output times as the daemon last reported them. Its frames say whether the value is live
+   * or last known, with the reporting machine's observation time.
+   */
   'session.activity': {
     style: 'value',
     producer: 'server',

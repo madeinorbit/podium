@@ -251,13 +251,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
   })
-  // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
-  // the daemon and where every observation of a working agent is stored (POD-8052); the server
-  // stamps no time of its own on an event.
+  // The last real context measurement, beside the unchanged rich runtime path (POD-8046).
   const contextUse = createSessionContextUse({
     report: machineReportsOf(reportStore).kinds.sessionContextUse,
     releaseGap: (key) => machineReports.releaseGap(key),
   })
+  // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
+  // the daemon and where every observation of a working agent is stored (POD-8052); the server
+  // stamps no time of its own on an event.
   const lastActive = createSessionLastActive({
     report: machineReportsOf(reportStore).kinds.sessionLastActive,
     releaseGap: (valueKey) => machineReports.releaseGap(valueKey),

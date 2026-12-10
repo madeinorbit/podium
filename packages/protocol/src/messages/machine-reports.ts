@@ -305,16 +305,17 @@ export const MACHINE_REPORT_KINDS = {
     body: SessionActivityReport,
     maxBytes: SESSION_ACTIVITY_REPORT_MAX_BYTES,
   }),
-  /**
-   * The time of the session's last runtime event, whole seconds (POD-7678): at most one per
-   * `SESSION_LAST_ACTIVE_MIN_GAP_MS`, the last one always.
-   */
+  /** The machine's last real context measurement (POD-8046), with nullable token counts. */
   sessionContextUse: machineReportKind({
     kind: 'sessionContextUse',
     form: 'value',
     body: SessionContextUseReport,
     maxBytes: 1024,
   }),
+  /**
+   * The time of the session's last runtime event, whole seconds (POD-7678): at most one per
+   * `SESSION_LAST_ACTIVE_MIN_GAP_MS`, the last one always.
+   */
   sessionLastActive: machineReportKind({
     kind: 'sessionLastActive',
     form: 'value',
