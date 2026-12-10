@@ -205,7 +205,7 @@ export interface RpcSessionView {
 /** Prefix of the retired runtime-history cursor namespace (POD-4783). The
  *  encoder/decoder are gone; only this prefix check remains so a client
  *  holding an old cursor gets a clean first page instead of an error. */
-const RETIRED_TRANSCRIPT_CURSOR_PREFIX = 'runtime-history:'
+const LEGACY_RUNTIME_HISTORY_PREFIX = 'runtime-history:'
 
 function withRuntimeTranscriptItems(
   slice: TranscriptSlice,
@@ -1922,7 +1922,7 @@ export class DaemonRpcService {
     // holding one gets a clean first page (latest window + reset) rather than
     // an error or a silently appended foreign source.
     let sourceReset = false
-    if (input.anchor?.startsWith(RETIRED_TRANSCRIPT_CURSOR_PREFIX)) {
+    if (input.anchor?.startsWith(LEGACY_RUNTIME_HISTORY_PREFIX)) {
       input = { sessionId: input.sessionId, direction: 'before', limit: input.limit }
       sourceReset = true
     }
