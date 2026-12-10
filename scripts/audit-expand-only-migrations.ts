@@ -579,6 +579,15 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210145257_drop-queued-retract-request/migration.sql',
+  {
+    reason:
+      "Coordinator decision 2026-12-10 (POD-6951, for POD-8062): a queued message's withdraw is the machine command session.retract, so the row no longer stores a pending retract request; no code reads or writes the column since this release. The message ledger's own retract column stays.",
+    admits: [{ kind: 'drop-column', table: 'queued_messages', column: 'retract_requested_at' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [

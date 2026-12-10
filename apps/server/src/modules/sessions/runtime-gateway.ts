@@ -6,7 +6,6 @@ import type {
   SessionPosture,
 } from '@podium/protocol'
 import {
-  type DeliveryCancelResult,
   isRuntimeFineEvent,
   type Refusal,
   type RuntimeAttachmentRef,
@@ -106,13 +105,6 @@ export interface RuntimeDaemonRpcPort {
   runtimeSend(
     input: {
       sessionId: SessionId
-      rowId?: string
-      deliveryRecovery?: boolean
-      /** On a recovery: the program holds the row durably (POD-4886). */
-      held?: 'durable'
-      /** On a recovery: the daemon database the row was first handed to (POD-7957). */
-      deliveryJournal?: string
-      initialPrompt?: boolean
       turnId?: string
       text: string
       origin: ObservationInputOrigin
@@ -145,12 +137,6 @@ export interface RuntimeDaemonRpcPort {
     },
     machineId: MachineId,
   ): Promise<{ result: StagedAttachmentRef | Refusal }>
-  /** Pull a daemon-held delivery back; stopping a turn is a machine command (POD-7675). */
-  runtimeInterrupt(
-    sessionId: SessionId,
-    machineId: MachineId,
-    cancelRowId: string,
-  ): Promise<{ result: { ok: true } | Refusal }>
   runtimeAnswer(
     input: {
       sessionId: SessionId
@@ -249,13 +235,6 @@ export class SessionRuntimeGateway {
    */
   async send(input: {
     sessionId: SessionId
-    rowId?: string
-    deliveryRecovery?: boolean
-    /** On a recovery: the program holds the row durably (POD-4886). */
-    held?: 'durable'
-    /** On a recovery: the daemon database the row was first handed to (POD-7957). */
-    deliveryJournal?: string
-    initialPrompt?: boolean
     turnId?: string
     text: string
     origin: ObservationInputOrigin
@@ -299,13 +278,10 @@ export class SessionRuntimeGateway {
     /** The sender's writer, for a turn queued here (see the queue branch). */
     writer?: SessionWriter
   }): Promise<TurnReceipt> {
-    // A TURN THAT IS NOT A ROW YET becomes one here. A row the durable queue
-    // is forwarding already is one (it carries its `rowId`), whatever its mode:
-    // it goes to its machine, or a `steer` row would be queued again as a new
-    // row and forwarded back here without end (POD-5855).
-    if (input.rowId === undefined && (input.delivery === 'queue' || input.delivery === 'steer')) {
-      // A turn that is not a row yet is its sender's write (POD-6602). The
-      // durable queue's own forwards always carry their row, so none reach here.
+    // A QUEUED OR STEERED TURN becomes a row of the durable queue here; the queue hands it to
+    // its machine as a `session.deliver` machine command (POD-8062), never through this send.
+    if (input.delivery === 'queue' || input.delivery === 'steer') {
+      // A turn queued here is its sender's write (POD-6602).
       if (input.writer === undefined) {
         throw new Error("runtime gateway: a turn queued here needs its sender's writer")
       }
@@ -379,12 +355,6 @@ export class SessionRuntimeGateway {
       }
       throw error
     }
-  }
-
-  async cancelDelivery(sessionId: SessionId, rowId: string): Promise<DeliveryCancelResult> {
-    const machineId = this.ports.machineOf(sessionId)
-    if (!machineId) return { reason: 'not_running' }
-    return (await this.ports.rpc.runtimeInterrupt(sessionId, machineId, rowId)).result
   }
 
   async answer(input: {

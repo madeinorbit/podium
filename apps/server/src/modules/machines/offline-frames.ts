@@ -118,9 +118,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   serverEndpointResumeRequest: 'refuse',
   runtimeStageAttachmentRequest: 'refuse',
   runtimeSendRequest: 'refuse',
-  // The durable inbox keeps the row and forwards it again on the next bind.
-  runtimeDurableSendRequest: 'refuse',
-  runtimeInterruptRequest: 'refuse',
   runtimeAnswerRequest: 'refuse',
   runtimeLifecycleRequest: 'refuse',
   runtimeContextReadRequest: 'refuse',

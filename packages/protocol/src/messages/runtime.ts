@@ -924,16 +924,6 @@ export const RuntimeSendRequestMessage = z.object({
 })
 export type RuntimeSendRequestMessage = z.infer<typeof RuntimeSendRequestMessage>
 
-/** A distinct command prevents old daemons from stripping recovery metadata
- * and treating a migration import as permission to type again. */
-export const RuntimeDurableSendRequestMessage = RuntimeSendRequestMessage.extend({
-  type: z.literal('runtimeDurableSendRequest'),
-  rowId: z.string().min(1),
-  deliveryRecovery: z.boolean(),
-  initialPrompt: z.boolean(),
-})
-export type RuntimeDurableSendRequestMessage = z.infer<typeof RuntimeDurableSendRequestMessage>
-
 export const RuntimeStageAttachmentRequestMessage = z.object({
   type: z.literal('runtimeStageAttachmentRequest'),
   requestId: z.string(),
@@ -943,19 +933,6 @@ export const RuntimeStageAttachmentRequestMessage = z.object({
 export type RuntimeStageAttachmentRequestMessage = z.infer<
   typeof RuntimeStageAttachmentRequestMessage
 >
-
-/**
- * server → daemon: pull a daemon-held delivery back before it is typed (`cancelRowId`), without
- * stopping any turn. Stopping a turn is the `session.interrupt` machine command (POD-7675); this
- * frame stays until sends are redesigned.
- */
-export const RuntimeInterruptRequestMessage = z.object({
-  type: z.literal('runtimeInterruptRequest'),
-  cancelRowId: z.string().min(1),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-})
-export type RuntimeInterruptRequestMessage = z.infer<typeof RuntimeInterruptRequestMessage>
 
 export const RuntimeAnswerRequestMessage = z.object({
   type: z.literal('runtimeAnswerRequest'),
@@ -1139,7 +1116,6 @@ export type RuntimeWatchMessage = z.infer<typeof RuntimeWatchMessage>
 export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   RuntimeStageAttachmentRequestMessage,
   RuntimeSendRequestMessage,
-  RuntimeInterruptRequestMessage,
   RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
@@ -1148,7 +1124,6 @@ export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   // APPENDED, and the position matters: the golden corpus samples union arms by
   // index, so a new arm at the END leaves every existing sample byte-identical
   // while one inserted mid-list re-indexes the ones after it.
-  RuntimeDurableSendRequestMessage,
   RuntimeContextReadRequestMessage,
   RuntimeContextReadCancelMessage,
 ])
@@ -1357,8 +1332,6 @@ export type RuntimeMessage = z.infer<typeof RuntimeMessage>
 export const RUNTIME_FRAME_TYPES = [
   'runtimeStageAttachmentRequest',
   'runtimeSendRequest',
-  'runtimeDurableSendRequest',
-  'runtimeInterruptRequest',
   'runtimeAnswerRequest',
   'runtimeLifecycleRequest',
   'runtimeQueueDrainAbandonedAck',

@@ -54,6 +54,7 @@ import {
   type MachineCommandView,
   onCommandEnded,
 } from '../machine-commands'
+import { ensureDeliverCommands } from './deliver-command'
 import { createInterruptCommand } from './interrupt-command'
 import { SESSION_PARK_KIND, sessionPartition } from './park-command'
 
@@ -263,10 +264,13 @@ export async function cancelAccessStops(
       )
       cancelled.push(open)
     }
-    if (cancelled.length > 0)
+    if (cancelled.length > 0) {
       await clearStopping(store, target.sessionId, (id) =>
         cancelled.some((open) => open.commandId === id),
       )
+      // The credential is back: the input its stop held goes now (POD-8062).
+      await ensureDeliverCommands(store, target.sessionId)
+    }
     return cancelled
   })
 }

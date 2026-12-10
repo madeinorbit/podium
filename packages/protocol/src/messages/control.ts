@@ -37,9 +37,7 @@ import {
   RuntimeAnswerRequestMessage,
   RuntimeContextReadCancelMessage,
   RuntimeContextReadRequestMessage,
-  RuntimeDurableSendRequestMessage,
   RuntimeEventAckMessage,
-  RuntimeInterruptRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeSendRequestMessage,
@@ -131,7 +129,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   // unflagged session.
   RuntimeStageAttachmentRequestMessage,
   RuntimeSendRequestMessage,
-  RuntimeInterruptRequestMessage,
   RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
@@ -139,7 +136,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** The desired watch level for a session's live observation (POD-2293).
    *  Uncorrelated: it carries a state, not an increment — see the frame. */
   RuntimeWatchMessage,
-  RuntimeDurableSendRequestMessage,
   /** Topic demand, a desired state (ADR 7 Amendment 2 D21). Appended at the
    *  END for index stability; sent only to a daemon that accepted topics.v1. */
   TopicWatchMessage,
@@ -206,7 +202,6 @@ export type ControlMessage = z.infer<typeof ControlMessage>
  */
 export const ACCESS_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
   'runtimeSendRequest',
-  'runtimeDurableSendRequest',
   'sessionAccessRefresh',
   'sessionStartMaterial',
 ] as const satisfies readonly ControlMessage['type'][])

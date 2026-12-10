@@ -640,7 +640,8 @@ export interface QueuedMessageRecord {
   sourceMessageId: string | null
   delivery: 'when-ready' | 'interrupt' | 'steer'
   attachmentsJson: string | null
-  retractRequestedAt: number | null
+  /** Why the row waits: its last delivery's creation was refused (POD-8062); null = not. */
+  deliveryWaitingReason: string | null
   /** When the failure of this row was reported to its sender (POD-7911); null = not yet. */
   failureReportedAt: number | null
 }
@@ -668,7 +669,7 @@ function decodeQueuedRow(r: Record<string, unknown>): QueuedMessageRecord {
     // An unknown mode reads as the one every row had before modes existed.
     delivery: r.delivery === 'interrupt' || r.delivery === 'steer' ? r.delivery : 'when-ready',
     attachmentsJson: (r.attachmentsJson as string | null) ?? null,
-    retractRequestedAt: r.retractRequestedAt == null ? null : Number(r.retractRequestedAt),
+    deliveryWaitingReason: (r.deliveryWaitingReason as string | null) ?? null,
     failureReportedAt: r.failureReportedAt == null ? null : Number(r.failureReportedAt),
   }
 }
@@ -703,7 +704,7 @@ function serverTableQueries(
     sourceMessageId: queued.sourceMessageId,
     delivery: queued.delivery,
     attachmentsJson: queued.attachmentsJson,
-    retractRequestedAt: queued.retractRequestedAt,
+    deliveryWaitingReason: queued.deliveryWaitingReason,
     failureReportedAt: queued.failureReportedAt,
   }
   return {
@@ -824,20 +825,10 @@ function serverTableQueries(
         .prepare(),
     ),
 
-    requestQueuedRetract: prepared((db) =>
+    markQueuedWaiting: prepared((db) =>
       db
         .update(queued)
-        .set({
-          retractRequestedAt: sql`coalesce(${queued.retractRequestedAt}, ${sql.placeholder('at')})`,
-        })
-        .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
-        .prepare(),
-    ),
-
-    clearQueuedRetract: prepared((db) =>
-      db
-        .update(queued)
-        .set({ retractRequestedAt: null })
+        .set({ deliveryWaitingReason: sql.placeholder('reason') })
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
         .prepare(),
     ),
@@ -879,6 +870,32 @@ function serverTableQueries(
             eq(queued.deliveryOwner, 'daemon'),
           ),
         )
+        .prepare(),
+    ),
+
+    // A fresh bind lost the daemon queue that held the row (POD-8062): custody lapses, and the
+    // attempts and the journal stay, so the next delivery goes as a recovery the daemon's journal
+    // answers.
+    lapseQueuedCustody: prepared((db) =>
+      db
+        .update(queued)
+        .set({ deliveryOwner: null })
+        .where(
+          inWorkspace(
+            queued,
+            eq(queued.id, param(queued.id, 'id')),
+            eq(queued.deliveryOwner, 'daemon'),
+          ),
+        )
+        .prepare(),
+    ),
+
+    // A row handed on before is handed to a machine again: custody, and nothing else, changes.
+    holdQueuedDelivery: prepared((db) =>
+      db
+        .update(queued)
+        .set({ deliveryOwner: 'daemon' })
+        .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
         .prepare(),
     ),
 
@@ -1503,16 +1520,9 @@ export class SyncRepository {
     })
   }
 
-  /** A retract of a daemon-held row is on its way (POD-4776): until the daemon
-   *  answers it, every forward sends the retract instead of the row. The first
-   *  request's time is kept. */
-  async requestQueuedRetract(id: string, at: number): Promise<void> {
-    await this.serverTables.requestQueuedRetract(this.db).run({ id, at })
-  }
-
-  /** The daemon answered the retract "too late": the row goes on as it was. */
-  async clearQueuedRetract(id: string): Promise<void> {
-    await this.serverTables.clearQueuedRetract(this.db).run({ id })
+  /** Why the row waits: its delivery's creation was refused (POD-8062); `null` clears it. */
+  async markQueuedWaiting(id: string, reason: string | null): Promise<void> {
+    await this.serverTables.markQueuedWaiting(this.db).run({ id, reason })
   }
 
   /** Reserve custody before the RPC. A crash after this commit is ambiguous,
@@ -1528,6 +1538,18 @@ export class SyncRepository {
    * cannot mark a row the inbox never reserved as fresh. */
   async releaseQueuedDelivery(id: string, attempts: number): Promise<void> {
     await this.serverTables.releaseQueuedDelivery(this.db).run({ id, attempts })
+  }
+
+  /** The daemon queue that held the row is gone (a fresh bind, POD-8062): custody lapses; the
+   * attempts and the journal stay, so the next delivery is a recovery. */
+  async lapseQueuedCustody(id: string): Promise<void> {
+    await this.serverTables.lapseQueuedCustody(this.db).run({ id })
+  }
+
+  /** A row handed on before (attempts above zero) is handed to a machine again: it is held
+   * there; its attempts and the journal it was first handed to stay (POD-7957, POD-8062). */
+  async holdQueuedDelivery(id: string): Promise<void> {
+    await this.serverTables.holdQueuedDelivery(this.db).run({ id })
   }
 
   async bumpQueuedAttempts(id: string): Promise<void> {

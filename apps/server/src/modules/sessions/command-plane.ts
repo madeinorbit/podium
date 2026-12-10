@@ -81,6 +81,7 @@ import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { type AnswerChoice, type InterruptOutcome, inboxPrincipalFromCommand } from './inbox'
 import type { SessionLifecycle } from './lifecycle'
 import type { LifecycleOutcome } from './lifecycle-controller'
+import { UPLOAD_MOVE_UNAVAILABLE } from '../files/upload-move-refs'
 import type { ConfigureOutcome } from './runtime-gateway'
 import {
   ambiguousSessionPrefixMessage,
@@ -274,6 +275,11 @@ export interface SessionCommandDeps {
     issueId: IssueId,
     inputs: readonly { uploadId: string; ownerUserId: UserId }[],
   ): Promise<void>
+  /** Every held upload is claimed into the issue and at rest: a read, safe in a write. */
+  uploadsAtRest(
+    issueId: IssueId,
+    inputs: readonly { uploadId: string; ownerUserId: UserId }[],
+  ): Promise<boolean>
   /** True for agent sessions (agentKind !== 'shell'), which take the driver
    *  path; shells keep the raw transport. Taxonomy, not a flag — renamed
    *  POD-4440 from `runtimeContractActive`, which read as the deleted switch. */
@@ -736,10 +742,11 @@ function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
     ) {
       return { ok: false, reason: 'no resume ref', disposition: 'dead_letter' }
     }
-    // Files held on the server join the session's issue before anything else
-    // happens, so a refused claim leaves no wake or message behind (POD-2148).
-    const claimRefusal = await claimHeldUploads(ctx, target.issueId, input.attachments)
-    if (claimRefusal) return { ok: false, reason: claimRefusal, disposition: 'dead_letter' }
+    // Files held on the server joined the session's issue before this write opened (the send's
+    // prerequisite, `prepareSendUploads`, POD-8109): the write only reads that they are at rest,
+    // so a refused or unfinished claim leaves no wake or message behind (POD-2148, POD-8062).
+    const uploadsRefusal = await heldUploadsAtRestRefusal(ctx, target.issueId, input.attachments)
+    if (uploadsRefusal) return { ok: false, reason: uploadsRefusal, disposition: 'dead_letter' }
     // A wait-send may be held behind a LIVE turn, but it cannot be held behind
     // a dead process: no turn boundary will ever arrive to re-arm delivery.
     // Upgrade only that process-gone state to the durable wake path. This keeps
@@ -815,6 +822,23 @@ function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
  * twice. A session with no issue has nowhere to keep it. Answers the refusal,
  * or undefined when every ref is claimed (or none needed claiming).
  */
+async function heldUploadsAtRestRefusal(
+  ctx: SessionCommandCtx,
+  issueId: IssueId | null | undefined,
+  attachments: readonly RuntimeAttachmentRef[] | undefined,
+): Promise<string | undefined> {
+  const held = attachments?.filter((attachment) => attachment.path === undefined) ?? []
+  if (held.length === 0) return undefined
+  if (!issueId) return 'this agent cannot accept file attachments'
+  const ownerUserId = attributionOf(ctx.principal).onBehalfOf
+  if (!ownerUserId) return 'file attachments need a person to send them'
+  const atRest = await ctx.deps.uploadsAtRest(
+    issueId,
+    held.map((attachment) => ({ uploadId: attachment.id, ownerUserId })),
+  )
+  return atRest ? undefined : UPLOAD_MOVE_UNAVAILABLE
+}
+
 async function claimHeldUploads(
   ctx: SessionCommandCtx,
   issueId: IssueId | null | undefined,

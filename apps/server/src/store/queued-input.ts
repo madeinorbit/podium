@@ -1,29 +1,31 @@
 // workspace-scoped (POD-6959)
 /**
- * WHERE QUEUED INPUT WAITS ON A RUNNING SESSION (POD-7916; design POD-7834 D10): the two reads
- * of the queued input retry. A running session is one whose `status` is `starting` or `live`;
- * a session that is not running keeps no retry alive, because its bind forwards its rows.
+ * WHERE QUEUED INPUT WAITS FOR ITS DELIVERY COMMAND (POD-7916, POD-8062): the read of the queued
+ * input retry job (`sessions.queued-input`).
  *
- * - {@link QueuedInputRepository.machinesWaiting}: the machines that have a running session
- *   holding a queued row, in machine order after a cursor. The background job
- *   `sessions.queued-input` nudges each.
- * - {@link QueuedInputRepository.sessionsWaitingOn}: one machine's running sessions holding a
- *   queued row. The process that holds that machine forwards each when the nudge arrives.
+ * {@link QueuedInputRepository.sessionsAwaitingDelivery}: the running sessions (`starting` or
+ * `live`) that hold a queued row whose failure was not reported (`failure_reported_at` unset)
+ * and have no open `session.deliver` command, in session order after
+ * a cursor. The job calls `ensureDeliverCommands` for each. A session that is archived, deleted,
+ * under an open handoff or holding an open access stop is left out: it creates no command, so it
+ * keeps no job alive (its own change calls `ensureDeliverCommands`).
  *
- * Both start from the session's queue index (`queued_messages_session`) or the session's
- * machine index (`idx_sessions_machine`); `queued_messages` holds only rows still waiting.
+ * It starts from the session's queue index (`queued_messages_session`); the open command is one
+ * look-up through `idx_machine_commands_partition_kind`. `queued_messages` holds only rows still
+ * waiting.
  */
 
-import type { MachineId, SessionId } from '@podium/model'
-import { and, asc, eq, gt, sql } from 'drizzle-orm'
+import type { SessionId } from '@podium/model'
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, sameWorkspace } from './executor/sync-drizzle'
+import { OPEN_MACHINE_COMMAND_STATES } from './machine-commands'
 
 const P = (name: string) => sql.placeholder(name)
 
-const machinesWaiting = prepared((db, t) =>
+const sessionsAwaitingDelivery = prepared((db, t) =>
   db
-    .selectDistinct({ machineId: t.sessions.machineId })
+    .selectDistinct({ sessionId: t.sessions.id })
     .from(t.queuedMessages)
     .innerJoin(
       t.sessions,
@@ -35,30 +37,24 @@ const machinesWaiting = prepared((db, t) =>
     .where(
       inWorkspace(
         t.queuedMessages,
-        sql`${t.sessions.status} IN ('starting', 'live')`,
-        gt(t.sessions.machineId, param(t.sessions.machineId, 'after')),
-      ),
-    )
-    .orderBy(asc(t.sessions.machineId))
-    .limit(P('limit'))
-    .prepare(),
-)
-
-const sessionsWaitingOn = prepared((db, t) =>
-  db
-    .select({ sessionId: t.sessions.id })
-    .from(t.sessions)
-    .where(
-      inWorkspace(
-        t.sessions,
-        eq(t.sessions.machineId, param(t.sessions.machineId, 'machineId')),
-        sql`${t.sessions.status} IN ('starting', 'live')`,
-        sql`EXISTS (SELECT 1 FROM ${t.queuedMessages} WHERE ${and(
-          sameWorkspace(t.queuedMessages, t.sessions),
-          eq(t.queuedMessages.sessionId, t.sessions.id),
+        isNull(t.queuedMessages.failureReportedAt),
+        inArray(t.sessions.status, ['starting', 'live']),
+        eq(t.sessions.archived, false),
+        isNull(t.sessions.deletedAt),
+        isNull(t.sessions.handoffTargetMachineId),
+        isNull(t.sessions.stoppingJson),
+        sql`${t.sessions.agentKind} <> 'shell'`,
+        gt(t.sessions.id, param(t.sessions.id, 'after')),
+        sql`NOT EXISTS (SELECT 1 FROM ${t.machineCommands} WHERE ${and(
+          sameWorkspace(t.machineCommands, t.sessions),
+          eq(t.machineCommands.partitionKey, sql`'session:' || ${t.sessions.id}`),
+          eq(t.machineCommands.kind, 'session.deliver'),
+          inArray(t.machineCommands.state, [...OPEN_MACHINE_COMMAND_STATES]),
         )})`,
       ),
     )
+    .orderBy(asc(t.sessions.id))
+    .limit(P('limit'))
     .prepare(),
 )
 
@@ -74,17 +70,11 @@ export class QueuedInputRepository {
   }
 
   /**
-   * The machines, after `after` in machine order, that have a running session holding a
-   * queued row: at most `limit`, in one read.
+   * The running sessions, after `after` in session order, that hold a queued row whose failure
+   * was not reported and have no open `session.deliver`: at most `limit`, in one read.
    */
-  async machinesWaiting(after: MachineId | '', limit: number): Promise<MachineId[]> {
-    const rows = await machinesWaiting(this.db).all({ after, limit })
-    return rows.map((row) => row.machineId as MachineId)
-  }
-
-  /** The running sessions of `machineId` that hold a queued row, in one read. */
-  async sessionsWaitingOn(machineId: MachineId): Promise<SessionId[]> {
-    const rows = await sessionsWaitingOn(this.db).all({ machineId })
+  async sessionsAwaitingDelivery(after: SessionId | '', limit: number): Promise<SessionId[]> {
+    const rows = await sessionsAwaitingDelivery(this.db).all({ after, limit })
     return rows.map((row) => row.sessionId as SessionId)
   }
 }

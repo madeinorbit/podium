@@ -1532,11 +1532,10 @@ export const queuedMessages = sqliteTable(
     delivery: text().default('when-ready').notNull(),
     // Staged file refs the row carries to the daemon, as JSON; null = none.
     attachmentsJson: text('attachments_json'),
-    // A RETRACT WAITING FOR THE AGENT'S MACHINE (POD-4776), epoch ms. Set when
-    // a retract of a row the daemon already holds could not reach it; every
-    // later forward sends the retract instead of the row, and only the
-    // daemon's answer settles it. Null = no retract pending.
-    retractRequestedAt: integer('retract_requested_at'),
+    // WHY THE ROW WAITS (POD-8062): the refusal of its last `session.deliver` creation
+    // (`partition-backlog-full`, `machine-unknown`, ...), written when the machine command
+    // was refused and cleared when one is created. Null = not waiting for a refusal.
+    deliveryWaitingReason: text('delivery_waiting_reason'),
     // REPORTED ONCE (POD-7911, design POD-7834 D3), epoch ms. Set by the guarded update
     // that writes the "input not delivered / unconfirmed" event in the same transaction:
     // whoever set it reports, a repeat in any process finds it set and does nothing.

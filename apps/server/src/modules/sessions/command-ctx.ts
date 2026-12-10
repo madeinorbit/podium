@@ -132,6 +132,8 @@ export async function sessionCommandCtx(
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await issues.crud.panelChatUploadsClaim(writerFor('claimUploads'), issueId, input),
+    uploadsAtRest: async (issueId, input) =>
+      await issues.crud.panelChatUploadsAtRest(issueId, input),
     // From the row (POD-8068): a session waiting for its first hand-over is not resident yet,
     // and its uploads are held like any other agent session's.
     isAgentDriven: async (sessionId) => {

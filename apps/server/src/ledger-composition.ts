@@ -42,6 +42,9 @@ import './modules/issues/worktree-ensure-command'
 // A session's run (POD-8068): created by any process that starts or wakes a session, its end
 // written wherever it ended.
 import './modules/sessions/run-command'
+// A queued message's delivery and withdraw (POD-8062): created by any role (the api queues, the
+// background worker retries), handed over and ended by the machine process.
+import './modules/sessions/deliver-command'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

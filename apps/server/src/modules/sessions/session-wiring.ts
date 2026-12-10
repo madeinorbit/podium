@@ -39,8 +39,13 @@ import { SessionContextReads } from './context-reads'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
 import { SessionDaemonProjection } from './daemon-projection'
 import {
+  ensureDeliverCommands,
+  lapseHeldDeliveries,
+  registerSessionDeliverHandlers,
+  withdrawQueuedRow,
+} from './deliver-command'
+import {
   archivedSessionSendReason,
-  chatUploadStageAnswer,
   type InboxQueuePort,
   inboxActorColumns,
   inboxActorFromColumns,
@@ -53,9 +58,8 @@ import {
 import { createInterruptCommand } from './interrupt-command'
 import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
+import { inboxRowOf, type QueuedMessageRow } from './queued-row'
 import type { Session, SessionDurableState } from './session'
-
-type QueuedMessageRow = Awaited<ReturnType<SyncRepository['listQueuedMessages']>>[number]
 
 /** The message ledger's end for removed sessions (POD-4816), shared by kill and
  *  issue deletion. A lifecycle built without a message ledger (a fixture) has
@@ -68,49 +72,7 @@ function failMessagesToRemovedSessions(
   }
 }
 
-/** A queued row's stored file refs (POD-4795). Only this module writes the
- *  column, from refs already checked against the session; a value that no
- *  longer decodes is reported, and the row goes on as text alone rather than
- *  blocking the session's whole queue. */
 const log = createLogger('server:session-wiring')
-function storedQueueAttachments(json: string | null): {
-  attachments?: readonly RuntimeAttachmentRef[]
-} {
-  if (json === null) return {}
-  try {
-    const parsed = RuntimeAttachmentRef.array().safeParse(JSON.parse(json))
-    if (parsed.success) return parsed.data.length ? { attachments: parsed.data } : {}
-  } catch {}
-  log.error('queued row file refs do not decode; typing its text only')
-  return {}
-}
-
-/** A stored queued row, as the inbox reads it: from the session's list and from its claim. */
-function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
-  return {
-    id: row.id,
-    text: row.text,
-    queuedAt: row.queuedAt,
-    attempts: row.attempts,
-    deliveryOwner: row.deliveryOwner,
-    deliveryJournal: row.deliveryJournal,
-    inputOrigin: row.inputOrigin,
-    principal: {
-      kind: row.principalKind,
-      principalRef: row.principalRef,
-      delegation: row.delegationRef ? asDelegationRef(row.delegationRef) : null,
-      attribution: {
-        actor: inboxActorFromColumns(row.actorKind, row.actorId),
-        onBehalfOf: row.onBehalfOf ? asUserId(row.onBehalfOf) : null,
-      },
-    },
-    sourceMessageId: row.sourceMessageId,
-    delivery: row.delivery,
-    ...storedQueueAttachments(row.attachmentsJson),
-    ...(row.retractRequestedAt != null ? { retractRequestedAt: row.retractRequestedAt } : {}),
-    ...(row.failureReportedAt != null ? { failureReportedAt: row.failureReportedAt } : {}),
-  }
-}
 
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
 import { SessionLiveTopics } from './live-topics'
@@ -545,7 +507,15 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
   // the running session's and the parked one's with its wake (POD-7919), upserts the retry job.
-  const enqueue: InboxQueuePort['enqueue'] = (row) => {
+  // THE ROW AND ITS DELIVERY IN ONE TRANSACTION (POD-8062): a session that takes input now gets
+  // its next `session.deliver` with the row; a parked one's is created after its wake's run.
+  const enqueue: InboxQueuePort['enqueue'] = (row) =>
+    store.transact(async () => {
+      const inserted = await enqueueRow(row)
+      if (inserted) await ensureDeliverCommands(store, row.sessionId)
+      return inserted
+    })
+  const enqueueRow: InboxQueuePort['enqueue'] = (row) => {
     const actor = inboxActorColumns(row.principal.attribution.actor)
     return enqueueWithRetry(store, {
       id: row.id,
@@ -569,11 +539,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // Rows to a session whose credential was withdrawn stay queued (POD-7591).
     inputHeld: (session) =>
       deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
-    // The daemon database behind this process's link to the session's machine (POD-7957).
-    deliveryJournalOf: (sessionId) => {
-      const machineId = bag.sessions.get(sessionId)?.machineId
-      return machineId ? deps.daemonDatabaseIdOf?.(machineId) : undefined
-    },
     queue: {
       enqueue,
       count: async (sessionId) =>
@@ -582,8 +547,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const rows: Promise<QueuedMessageRow[]> = store.sync.listQueuedMessages(sessionId)
         return (await rows).map(inboxRowOf)
       },
-      reserveDelivery: (id, journal) => store.sync.reserveQueuedDelivery(id, journal ?? null),
-      releaseDelivery: (id, attempts) => store.sync.releaseQueuedDelivery(id, attempts),
       delete: (id) => store.sync.deleteQueuedMessage(id),
       // The saved marks of POD-7911 (design POD-7834 D3, D4): each one guarded statement.
       claim: async (id) => {
@@ -591,9 +554,21 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         return row === undefined ? undefined : inboxRowOf(row)
       },
       markFailureReported: (id, at) => store.sync.markQueuedFailureReported(id, at),
-      deleteUnreserved: (id) => store.sync.deleteUnreservedQueuedMessage(id),
-      requestRetract: (id, at) => store.sync.requestQueuedRetract(id, at),
-      clearRetract: (id) => store.sync.clearQueuedRetract(id),
+    },
+    // An agent's rows reach its machine as machine commands (POD-8062): rows only.
+    deliveries: {
+      ensure: async (sessionId, opts) => {
+        await store.transact(async () => {
+          if (opts?.rebound) await lapseHeldDeliveries(store, sessionId)
+          await ensureDeliverCommands(store, sessionId)
+        })
+      },
+      withdraw: async (session, row) =>
+        await withdrawQueuedRow(
+          store,
+          { id: session.sessionId, machineId: session.machineId },
+          row,
+        ),
     },
     daemon: {
       canSendInput: (sessionId) => {
@@ -781,7 +756,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     enqueueWithWake: async (row, principal) => {
       // Rehearsal queues only: no authorization, command or forward pass.
       if (process.env.PODIUM_REHEARSAL === '1')
-        return { inserted: await enqueue(row), wake: 'requested' }
+        return { inserted: await enqueueRow(row), wake: 'requested' }
       const authorized = await life.authorizeQueuedInputAtApply({
         sessionId: row.sessionId,
         principal,
@@ -797,9 +772,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       }
       // The cause and its saved wake commit together (POD-7919). The insert and
       // every nested run/nudge transaction use this workspace's executor frame.
-      // A repeated id inserts nothing and joins the session's open run.
+      // A repeated id inserts nothing and joins the session's open run. The row's delivery is
+      // created after the run, so it is numbered after it in the session's partition (POD-8062).
       return await store.transact<{ inserted: boolean; wake: QueuedWake }>(async () => {
-        const inserted = await enqueue(row)
+        const inserted = await enqueueRow(row)
         // Late-bound: revival is constructed below; withSession is a residency
         // lease, so it can reenter the session already held by queueText.
         const revival: SessionRevival = bag.sessionRevival
@@ -812,6 +788,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           log.warn('wake-on-queue failed', { sessionId: row.sessionId, reason })
           return { inserted, wake: { failed: reason } }
         }
+        if (inserted) await ensureDeliverCommands(store, row.sessionId)
         return { inserted, wake: result.requested ? 'requested' : 'running' }
       })
     },
@@ -821,53 +798,20 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     authorizeDrive: (principal, sessionId) => ownership.authorizeClientDrive(principal, sessionId),
     // There is one route (POD-4427): agents go through the runtime gateway and
     // only plain-terminal shells keep the server's raw transport. The
-    // contractDelivery predicate this replaced is deleted with the routing gate.
+    // routing predicate this replaced is deleted with the routing gate.
     contractAnswer: (input) =>
       bag.interactionAnswer?.(input) ??
       Promise.resolve({ ok: false, reason: 'unknown-interaction' }),
-    // Late-bound on purpose: `bag.runtimeGateway` is constructed further down
-    // this function, and the first drain that can need it runs strictly after
-    // a bind frame — long past composition.
-    contractCancel: (sessionId, rowId) => bag.runtimeGateway.cancelDelivery(sessionId, rowId),
-    contractDeliver: (input) =>
-      bag.runtimeGateway.send({
-        sessionId: input.sessionId,
-        turnId: input.turnId,
-        rowId: input.turnId,
-        deliveryRecovery: input.deliveryRecovery,
-        ...(input.held ? { held: input.held } : {}),
-        ...(input.deliveryJournal ? { deliveryJournal: input.deliveryJournal } : {}),
-        initialPrompt: input.initialPrompt,
-        text: input.text,
-        origin: input.origin,
-        delivery: input.delivery,
-        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-        principal: input.principal,
-      }),
-    // A chat upload held on the server is staged under its own id on the
-    // machine the session runs on NOW (POD-2148). Late-bound like the rest.
-    stageChatUpload: async ({ sessionId, attachment }) => {
-      const issueId = bag.sessions.get(sessionId)?.issueId
-      const bytes =
-        issueId && deps.chatUploads
-          ? await deps.chatUploads.bytes(issueId, attachment.id)
-          : undefined
-      if (bytes === 'moving') return { retry: 'file attachment is still moving' }
-      if (!bytes)
-        return { fail: `${attachment.filename} is no longer stored with this session's issue` }
-      const staged = await bag.runtimeGateway.stageAttachment({
-        sessionId,
-        source: {
-          bytes,
-          filename: attachment.filename,
-          mediaType: attachment.mediaType,
-          id: attachment.id,
-        },
-      })
-      return chatUploadStageAnswer(attachment, staged)
-    },
     // Stop is a machine command (POD-7675), for headed sessions too.
     contractInterrupt: (sessionId, opts) => bag.runtimeGateway.interrupt(sessionId, opts),
+  })
+  // The sender check at a delivery's hand-over (POD-8062): this process holds the machine's
+  // socket where it hands commands over.
+  registerSessionDeliverHandlers(store, {
+    admit: (sessionId, row) => inbox.admitForDelivery(sessionId, row),
+    reject: (sessionId, row, reason) => inbox.rejectForDelivery(sessionId, row, reason),
+    holding: (sessionId, credential) =>
+      deps.credentialInputHeld?.(sessionId, credential as never) ?? false,
   })
   // A send to a parked session holds it resident while the send is handled
   // (POD-6160 D2f): the queue, the wake it asks for and the receipt read it.

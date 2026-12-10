@@ -1,10 +1,13 @@
 /**
  * THE RUNTIME CONTROL FRAMES (POD-1761 W3).
  *
- * FIVE verbs share one shape: find this session's driver handle, call the
- * contract method, answer with the correlated result frame. The sixth frame is
+ * FOUR verbs share one shape: find this session's driver handle, call the
+ * contract method, answer with the correlated result frame. One more frame is
  * the server's acknowledgement that a durable queue-abandonment correction
- * landed; it retires that named daemon outbox record and sends no reply.
+ * landed; it retires that named daemon outbox record and sends no reply. A
+ * queued message is not one of them: it arrives as the machine command
+ * `session.deliver` (POD-8062, `deliver-command.ts`), which calls
+ * {@link sendRuntimeTurn} as the direct send does.
  *
  * Read-only snapshots use the server-only `session.snapshot` machine query.
  *
@@ -20,7 +23,6 @@ import { isDriverRefusal } from '@podium/harness/driver/host'
 import type { AgentKind, SessionId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type SessionPosture } from '@podium/protocol'
 import type {
-  RuntimeLifecycleResultMessage,
   RuntimeSendRequestMessage,
   SessionSnapshot,
   TurnReceipt,
@@ -112,12 +114,127 @@ export function sessionIsBehindContract(ctx: DaemonContext, sessionId: SessionId
   return ctx.agentRuntime?.has(sessionId) === true
 }
 
+/** One turn for the session's driver: what the send frame and `session.deliver` carry. */
+export type RuntimeTurnRequest = Omit<RuntimeSendRequestMessage, 'type' | 'requestId'>
+
+/**
+ * DELIVER ONE TURN THROUGH THE CONTRACT and answer with its receipt (POD-1761 W3; POD-8062: the
+ * `session.deliver` machine command calls it too, with the queued row's id as the turn id).
+ *
+ * Every path answers one of the four outcomes; nothing rejects. A refusal is proven before any
+ * write: no handle (`not_running`), an attachment not staged for this session
+ * (`staging_failed`), a credential the turn cannot run on (`not_running`). A throw after that is
+ * `unverified`: the write may have happened and nobody proved it.
+ */
+export async function sendRuntimeTurn(
+  ctx: DaemonContext,
+  msg: RuntimeTurnRequest,
+): Promise<TurnReceipt> {
+  const handle = handleFor(ctx, msg.sessionId)
+  if (!handle) {
+    return {
+      outcome: 'refused',
+      refusal: { reason: 'not_running', detail: 'session is not behind the runtime contract' },
+    }
+  }
+  const invalidAttachment = msg.attachments?.find(
+    (attachment) => !runtimeAttachmentBelongsToSession(stateDir(), msg.sessionId, attachment),
+  )
+  if (invalidAttachment) {
+    return {
+      outcome: 'refused',
+      refusal: {
+        reason: 'staging_failed',
+        detail: 'file attachment reference was not staged for this session',
+      },
+    }
+  }
+  // THE TURN'S CREDENTIAL (credential management §8). A headless turn carries it; any other
+  // turn applies what the session holds. A daemon that restarted and has not had the server's
+  // refresh yet waits for it, then refuses the turn readably: it never runs on the machine's
+  // login. The binding's harness is a closed AgentKind written as a plain string.
+  const harness = handle.binding.harness as AgentKind
+  if (msg.access) ctx.access.remember(msg.sessionId, msg.access, harness)
+  let env: Record<string, string>
+  try {
+    const access = await ctx.access.awaitAccess(msg.sessionId)
+    // A secret that goes in on a pipe (POD-7378) is in no variable here: the engine layer
+    // hands the turn's process a pipe of its own. An empty one, or a hide switch the harness
+    // cannot run here (POD-7375), refuses the turn before a process starts.
+    const overlay = deliveryOverlay(harness, access)
+    assertDeliveryPrerequisites(harness, access, { ...process.env, ...overlay.env })
+    env = overlay.env
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    return { outcome: 'refused', refusal: { reason: 'not_running', detail } }
+  }
+  driverTiming.promptRequested(handle.binding, msg.turnId)
+  // Per-turn model/effort ride the wire as plain strings; the driver reads them as a
+  // supported() override (session sticky is the fallback there).
+  const modelEffort =
+    msg.model !== undefined || msg.effort !== undefined
+      ? {
+          overrides: {
+            supported: true as const,
+            value: {
+              ...(msg.model !== undefined ? { model: msg.model } : {}),
+              ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
+            },
+          },
+        }
+      : {}
+  let receipt: TurnReceipt
+  try {
+    receipt = await handle.send(
+      {
+        id: msg.turnId,
+        rowId: msg.rowId,
+        deliveryRecovery: msg.deliveryRecovery,
+        // The program holds it durably (POD-4886): watch again, type nothing.
+        ...(msg.deliveryRecovery && msg.held === 'durable' ? { held: 'durable' as const } : {}),
+        // The journal the row was first handed to (POD-7957).
+        ...(msg.deliveryRecovery && msg.deliveryJournal
+          ? { deliveryJournal: msg.deliveryJournal }
+          : {}),
+        initialPrompt: msg.initialPrompt,
+        text: msg.text,
+        attachments: msg.attachments,
+        ...turnTermsFromFrame(msg),
+        ...(msg.toolPolicy ? { toolPolicy: msg.toolPolicy } : {}),
+        ...(msg.mcpConfig ? { mcpConfig: msg.mcpConfig } : {}),
+        ...(msg.resumeValue ? { resumeValue: msg.resumeValue } : {}),
+        ...(msg.sessionUuid ? { sessionUuid: msg.sessionUuid } : {}),
+        ...(msg.accountId ? { accountId: msg.accountId } : {}),
+        ...(msg.requestDigest ? { requestDigest: msg.requestDigest } : {}),
+        ...(Object.keys(env).length > 0 ? { env } : {}),
+        ...(msg.contextPrompt ? { contextPrompt: msg.contextPrompt } : {}),
+        ...(msg.systemPrompt ? { systemPrompt: msg.systemPrompt } : {}),
+        ...(msg.timeoutMs ? { timeoutMs: msg.timeoutMs } : {}),
+        ...modelEffort,
+      },
+      { origin: msg.origin, delivery: msg.delivery },
+    )
+  } catch {
+    // A THROW IS NOT AN OUTCOME. The four outcomes are the contract's whole honesty
+    // commitment, so an unexpected failure is reported as the one that is true — we could not
+    // prove the send did anything — rather than as a silence the caller has to time out on.
+    // The throw may follow admission or a write (POD-4884): only the pre-write guards above can
+    // prove a refusal.
+    receipt = {
+      outcome: 'unverified',
+      deliveredAs: msg.delivery,
+      verificationWindowMs: 0,
+      at: new Date().toISOString(),
+    }
+  }
+  driverTiming.promptReceipt(handle.binding, msg.turnId, receipt)
+  return receipt
+}
+
 export const runtimeHandlers: Pick<
   ControlHandlers,
   | 'runtimeStageAttachmentRequest'
   | 'runtimeSendRequest'
-  | 'runtimeDurableSendRequest'
-  | 'runtimeInterruptRequest'
   | 'runtimeAnswerRequest'
   | 'runtimeLifecycleRequest'
   | 'runtimeQueueDrainAbandonedAck'
@@ -185,182 +302,15 @@ export const runtimeHandlers: Pick<
       })
   },
 
-  runtimeDurableSendRequest: (ctx, msg) => {
-    runtimeHandlers.runtimeSendRequest(ctx, { ...msg, type: 'runtimeSendRequest' })
-  },
-
   runtimeSendRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      ctx.send({
-        type: 'runtimeSendResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        receipt: {
-          outcome: 'refused',
-          refusal: { reason: 'not_running', detail: 'session is not behind the runtime contract' },
-        },
-      })
-      return
-    }
-    const invalidAttachment = msg.attachments?.find(
-      (attachment) => !runtimeAttachmentBelongsToSession(stateDir(), msg.sessionId, attachment),
-    )
-    if (invalidAttachment) {
-      ctx.send({
-        type: 'runtimeSendResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        receipt: {
-          outcome: 'refused',
-          refusal: {
-            reason: 'staging_failed',
-            detail: 'file attachment reference was not staged for this session',
-          },
-        },
-      })
-      return
-    }
-    // THE TURN'S CREDENTIAL (credential management §8). A headless turn
-    // carries it; any other turn applies what the session holds. A daemon
-    // that restarted and has not had the server's refresh yet waits for it,
-    // then refuses the turn readably: it never runs on the machine's login.
-    // The binding's harness is a closed AgentKind written as a plain string.
-    const harness = handle.binding.harness as AgentKind
-    if (msg.access) ctx.access.remember(msg.sessionId, msg.access, harness)
-    const sendTurn = (credentialEnv: Record<string, string>): void => {
-      driverTiming.promptRequested(handle.binding, msg.turnId)
-      // Per-turn model/effort ride the wire as plain strings; the driver reads
-      // them as a supported() override (session sticky is the fallback there).
-      const modelEffort =
-        msg.model !== undefined || msg.effort !== undefined
-          ? {
-              overrides: {
-                supported: true as const,
-                value: {
-                  ...(msg.model !== undefined ? { model: msg.model } : {}),
-                  ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
-                },
-              },
-            }
-          : {}
-      void handle
-        .send(
-          {
-            id: msg.turnId,
-            rowId: msg.rowId,
-            deliveryRecovery: msg.deliveryRecovery,
-            // The program holds it durably (POD-4886): watch again, type nothing.
-            ...(msg.deliveryRecovery && msg.held === 'durable' ? { held: 'durable' as const } : {}),
-            // The journal the row was first handed to (POD-7957).
-            ...(msg.deliveryRecovery && msg.deliveryJournal
-              ? { deliveryJournal: msg.deliveryJournal }
-              : {}),
-            initialPrompt: msg.initialPrompt,
-            text: msg.text,
-            attachments: msg.attachments,
-            ...turnTermsFromFrame(msg),
-            ...(msg.toolPolicy ? { toolPolicy: msg.toolPolicy } : {}),
-            ...(msg.mcpConfig ? { mcpConfig: msg.mcpConfig } : {}),
-            ...(msg.resumeValue ? { resumeValue: msg.resumeValue } : {}),
-            ...(msg.sessionUuid ? { sessionUuid: msg.sessionUuid } : {}),
-            ...(msg.accountId ? { accountId: msg.accountId } : {}),
-            ...(msg.requestDigest ? { requestDigest: msg.requestDigest } : {}),
-            ...(Object.keys(credentialEnv).length > 0 ? { env: credentialEnv } : {}),
-            ...(msg.contextPrompt ? { contextPrompt: msg.contextPrompt } : {}),
-            ...(msg.systemPrompt ? { systemPrompt: msg.systemPrompt } : {}),
-            ...(msg.timeoutMs ? { timeoutMs: msg.timeoutMs } : {}),
-            ...modelEffort,
-          },
-          { origin: msg.origin, delivery: msg.delivery },
-        )
-        .then((receipt) => {
-          driverTiming.promptReceipt(handle.binding, msg.turnId, receipt)
-          ctx.send({
-            type: 'runtimeSendResult',
-            requestId: msg.requestId,
-            sessionId: msg.sessionId,
-            receipt,
-          })
-        })
-        .catch(() => {
-          // A THROW IS NOT AN OUTCOME. The four outcomes are the contract's whole
-          // honesty commitment, so an unexpected failure is reported as the one
-          // that is true — we could not prove the send did anything — rather than
-          // as a silence the caller has to time out on.
-          //
-          // The throw may follow admission or a write, even for a direct send
-          // without a durable row (POD-4884). Only the pre-write guards above
-          // can prove a refusal; "could not prove" is `unverified`.
-          const receipt: TurnReceipt = {
-            outcome: 'unverified',
-            deliveredAs: msg.delivery,
-            verificationWindowMs: 0,
-            at: new Date().toISOString(),
-          }
-          driverTiming.promptReceipt(handle.binding, msg.turnId, receipt)
-          ctx.send({
-            type: 'runtimeSendResult',
-            requestId: msg.requestId,
-            sessionId: msg.sessionId,
-            receipt,
-          })
-        })
-    }
-    const refuse = (error: unknown): void => {
-      const detail = error instanceof Error ? error.message : String(error)
-      const receipt: TurnReceipt = {
-        outcome: 'refused',
-        refusal: { reason: 'not_running', detail },
-      }
+    void sendRuntimeTurn(ctx, msg).then((receipt) => {
       ctx.send({
         type: 'runtimeSendResult',
         requestId: msg.requestId,
         sessionId: msg.sessionId,
         receipt,
       })
-    }
-    void ctx.access.awaitAccess(msg.sessionId).then((access) => {
-      // A secret that goes in on a pipe (POD-7378) is in no variable here: the
-      // engine layer hands the turn's process a pipe of its own. An empty one,
-      // or a hide switch the harness cannot run here (POD-7375), refuses the
-      // turn before a process starts.
-      let env: Record<string, string>
-      try {
-        const overlay = deliveryOverlay(harness, access)
-        assertDeliveryPrerequisites(harness, access, { ...process.env, ...overlay.env })
-        env = overlay.env
-      } catch (error) {
-        refuse(error)
-        return
-      }
-      sendTurn(env)
-    }, refuse)
-  },
-
-  /**
-   * PULL A DAEMON-HELD DELIVERY BACK before it is typed, without stopping any turn. Stopping a
-   * turn is the `session.interrupt` machine command (POD-7675,
-   * `session-interrupt-command.ts`).
-   */
-  runtimeInterruptRequest: (ctx, msg) => {
-    const answer = (result: RuntimeLifecycleResultMessage['result']): void => {
-      ctx.send({
-        type: 'runtimeLifecycleResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle?.cancelDelivery) {
-      answer({ reason: 'not_running' })
-      return
-    }
-    void handle
-      .cancelDelivery(msg.cancelRowId)
-      .then(answer)
-      .catch(() => answer({ reason: 'not_running' }))
+    })
   },
 
   runtimeAnswerRequest: (ctx, msg) => {

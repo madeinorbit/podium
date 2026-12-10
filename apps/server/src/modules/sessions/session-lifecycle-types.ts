@@ -92,11 +92,6 @@ export interface SessionLifecycleDeps {
   /** A queued row's wake was refused or failed; the text stays for an explicit resume. */
   onWakeUnavailable?(sessionId: SessionId, reason: string): Promise<void>
   /**
-   * The `database_id` of the daemon database behind this process's link to the machine, as
-   * its daemon last stated it here; `undefined` while none did (POD-7957).
-   */
-  daemonDatabaseIdOf?(machineId: import('@podium/model').MachineId): string | undefined
-  /**
    * A bound process's credential was refused when judged again (POD-7591):
    * credential health flags and stops the session when the refusal withdraws
    * its right, at once or at its next turn boundary by the refusal.
@@ -152,12 +147,11 @@ export interface SessionLifecycleDeps {
       attachments?: readonly RuntimeAttachmentRef[]
     },
   ): Promise<string>
-  /** Chat uploads claimed into an issue (POD-2148): the inbox stages one on
-   *  the agent's machine when it forwards the row that carries it, and the
-   *  send seam checks a ref names one on the session's issue. Absent = a
-   *  server with no issue store; a pathless ref is then refused. */
+  /** Chat uploads claimed into an issue (POD-2148): the send seam checks a ref
+   *  names one on the session's issue; `session.deliver` reads its bytes as a
+   *  command file (POD-8062). Absent = a server with no issue store; a pathless
+   *  ref is then refused. */
   chatUploads?: {
-    bytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | 'moving' | undefined>
     /** The uploader of the chat upload the issue holds under this id;
      *  undefined when it holds none, null when the entry names nobody. */
     owner(issueId: IssueId, uploadId: string): Promise<UserId | null | undefined>

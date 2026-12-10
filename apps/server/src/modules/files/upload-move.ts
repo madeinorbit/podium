@@ -27,6 +27,33 @@ function outsideWrite(): void {
   }
 }
 
+/**
+ * Every upload is claimed into `issueId` and at rest there (its panel entry holds the bytes, no
+ * move runs): a read only, safe inside any workspace write. The message write of a synced send
+ * reads this after its prerequisite claimed the files outside the write (POD-8109, POD-8062).
+ */
+export async function chatUploadsAtRest(
+  store: SessionStore,
+  issueId: IssueId,
+  inputs: readonly UploadClaim[],
+): Promise<boolean> {
+  const panel = await store.issues.panel.read(issueId)
+  for (const { uploadId, ownerUserId } of inputs) {
+    const row = await store.pendingUploads.get(uploadId)
+    if (
+      !row ||
+      row.ownerUserId !== ownerUserId ||
+      row.claimed?.issueId !== issueId ||
+      row.move ||
+      !panel.artifacts.some(
+        (entry) => entry.chatUploadId === uploadId && entry.artifactId === row.claimed?.artifactId,
+      )
+    )
+      return false
+  }
+  return true
+}
+
 /** Begin every file together, then await ONE bounded result for the whole message or launch. */
 export async function claimChatUploads(
   store: SessionStore,
@@ -36,23 +63,7 @@ export async function claimChatUploads(
   if (spanOpen()) {
     // The synced send's prerequisite already waited after its own commit. Inside the
     // message write only an at-rest replay is allowed: no scheduling, storage or wait.
-    const panel = await store.issues.panel.read(issueId)
-    let ready = true
-    for (const { uploadId, ownerUserId } of inputs) {
-      const row = await store.pendingUploads.get(uploadId)
-      if (
-        !row ||
-        row.ownerUserId !== ownerUserId ||
-        row.claimed?.issueId !== issueId ||
-        row.move ||
-        !panel.artifacts.some(
-          (entry) =>
-            entry.chatUploadId === uploadId && entry.artifactId === row.claimed?.artifactId,
-        )
-      )
-        ready = false
-    }
-    if (ready) return
+    if (await chatUploadsAtRest(store, issueId, inputs)) return
     outsideWrite()
   }
   await store.transact(async () => {

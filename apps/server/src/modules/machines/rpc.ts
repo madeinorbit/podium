@@ -642,13 +642,6 @@ export class DaemonRpcService {
   async runtimeSend(
     input: {
       sessionId: SessionId
-      rowId?: string
-      deliveryRecovery?: boolean
-      /** On a recovery: the program holds the row durably (POD-4886). */
-      held?: 'durable'
-      /** On a recovery: the daemon database the row was first handed to (POD-7957). */
-      deliveryJournal?: string
-      initialPrompt?: boolean
       turnId?: string
       text: string
       origin: ObservationInputOrigin
@@ -687,14 +680,7 @@ export class DaemonRpcService {
       RUNTIME_SEND_TIMEOUT_MS,
       unanswered,
       (requestId) => ({
-        ...(input.rowId
-          ? {
-              type: 'runtimeDurableSendRequest' as const,
-              rowId: input.rowId,
-              deliveryRecovery: input.deliveryRecovery === true,
-              initialPrompt: input.initialPrompt === true,
-            }
-          : { type: 'runtimeSendRequest' as const }),
+        type: 'runtimeSendRequest' as const,
         requestId,
         turnId: input.turnId ?? requestId,
         sessionId: input.sessionId,
@@ -717,20 +703,13 @@ export class DaemonRpcService {
         ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
-        ...(input.rowId && input.deliveryRecovery && input.held === 'durable'
-          ? { held: 'durable' as const }
-          : {}),
         ...(input.access ? { access: input.access } : {}),
         // Appended at the END, as the frame declares it (POD-6858).
         ...(input.posture ? { posture: input.posture } : {}),
-        ...(input.rowId && input.deliveryRecovery && input.deliveryJournal
-          ? { deliveryJournal: input.deliveryJournal }
-          : {}),
       }),
       machineId,
       // OFFLINE IS NOT `unverified` (POD-8023): nothing was sent, so nothing can have
-      // been typed. `not_running` proves no write; the durable inbox keeps the row
-      // and forwards it again on the next bind.
+      // been typed. `not_running` proves no write.
       (cause) =>
         cause === 'not-sent'
           ? {
@@ -762,31 +741,6 @@ export class DaemonRpcService {
           mediaType: input.source.mediaType,
           ...(input.source.id ? { id: input.source.id } : {}),
         },
-      }),
-      machineId,
-    )
-  }
-
-  /** REQUEST a fence. The fence itself, if the provider confirms one, arrives on
-   *  the causal stream as a terminal turn event — never as this reply. */
-  /**
-   * Pull a daemon-held delivery back (`cancelRowId`) without stopping a turn. Stopping a turn is
-   * the `session.interrupt` machine command (POD-7675).
-   */
-  async runtimeInterrupt(
-    sessionId: SessionId,
-    machineId: MachineId,
-    cancelRowId: string,
-  ): Promise<Payload<RuntimeLifecycleResultMessage>> {
-    return await this.request(
-      RUNTIME_LIFECYCLE,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({
-        type: 'runtimeInterruptRequest',
-        requestId,
-        sessionId,
-        cancelRowId,
       }),
       machineId,
     )

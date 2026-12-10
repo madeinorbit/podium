@@ -2642,8 +2642,10 @@ export const queuedMessages = pgTable(
       .$type<SqliteRow<'queuedMessages'>['delivery']>(),
     attachmentsJson:
       jsonText('attachments_json').$type<SqliteRow<'queuedMessages'>['attachmentsJson']>(),
-    retractRequestedAt:
-      int8('retract_requested_at').$type<SqliteRow<'queuedMessages'>['retractRequestedAt']>(),
+    deliveryWaitingReason:
+      textC('delivery_waiting_reason').$type<
+        SqliteRow<'queuedMessages'>['deliveryWaitingReason']
+      >(),
     failureReportedAt:
       int8('failure_reported_at').$type<SqliteRow<'queuedMessages'>['failureReportedAt']>(),
     workspaceId: textC('workspace_id')

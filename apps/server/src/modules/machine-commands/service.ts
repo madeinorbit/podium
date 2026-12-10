@@ -142,16 +142,6 @@ export class MachineCommandService {
     return this.deps.store
   }
 
-  /**
-   * The `database_id` of the daemon database behind this process's link to the machine, as the
-   * daemon's mark stated it; `undefined` while no daemon has stated one here. The session inbox
-   * records it with a row it hands over, so the daemon can later tell a row lost on the way from
-   * one its database took (POD-7957).
-   */
-  linkDatabaseId(machineId: MachineId): string | undefined {
-    return this.links.get(machineId)?.databaseId
-  }
-
   /** Listen for nudges. */
   start(): void {
     this.unsubscribe = this.deps.nudges.on(MACHINE_COMMANDS_NUDGE, (machineId) => {

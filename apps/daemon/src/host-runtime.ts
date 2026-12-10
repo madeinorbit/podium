@@ -233,6 +233,8 @@ import { createClientTerminalsFor } from './runtime/opencode-attach'
 import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
+import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
+import { sendRuntimeTurn } from './runtime/handlers'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
 import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
@@ -1602,6 +1604,25 @@ export async function createDaemonHostRuntime(args: {
   }
   args.machineCommandKinds?.register('session.configure', sessionConfigureCommand(sessionModelDeps))
   args.machineCommandKinds?.register('session.compact', sessionCompactCommand(sessionModelDeps))
+  // A queued message reaches its session as a machine command (POD-8062); so does its withdraw.
+  if (args.machineCommandKinds) {
+    const sessionHandle = (sessionId: SessionId) => ctx.agentRuntime?.handleFor(sessionId)
+    args.machineCommandKinds.register(
+      'session.deliver',
+      sessionDeliverCommand({
+        handle: sessionHandle,
+        ...(agentStateOwner
+          ? { onStateChange: (listener) => agentStateOwner.onChange((id) => listener(id)) }
+          : {}),
+        landUpload: (input) => stageRuntimeAttachment(input),
+        send: (turn) => sendRuntimeTurn(ctx, turn),
+      }),
+    )
+    args.machineCommandKinds.register(
+      'session.retract',
+      sessionRetractCommand({ handle: sessionHandle }),
+    )
+  }
   // The Podium home of each harness (managed installs §4.3): filled from the
   // person's own folder, read through the account the daemon manages.
   podiumHomes = new PodiumHomes({

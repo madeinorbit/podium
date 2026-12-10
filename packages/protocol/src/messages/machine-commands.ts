@@ -38,6 +38,8 @@ import {
   WORK_FOLDER_FAILURE_REASONS,
   WorkFolderFailureDetail,
 } from './session-run'
+import { RuntimeAttachmentRef, TurnReceipt } from './runtime'
+import { ObservationInputOrigin } from './runtime-state'
 
 /** The daemon understands machine commands: handshake capability and build-report capability. */
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
@@ -60,7 +62,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `desktop.clear-sign-ins` clears a person's browser sign-ins on the machine (POD-8075);
  * `session.configure` changes a running session's model or effort, and `session.compact`
  * compacts its context now (POD-8065);
- * `worktree.ensure` makes or adopts an issue's worktree for the sessions it has (POD-8068).
+ * `worktree.ensure` makes or adopts an issue's worktree for the sessions it has (POD-8068);
+ * `session.deliver` hands one queued message to the session's agent, `session.retract` pulls one
+ * back before it is typed (POD-8062).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -94,6 +98,8 @@ export const MACHINE_COMMAND_KINDS = [
   'session.configure',
   'session.compact',
   'worktree.ensure',
+  'session.deliver',
+  'session.retract',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -299,6 +305,75 @@ export const FileWriteCommandResult = z.object({
   error: z.string().max(2000).optional(),
 })
 export type FileWriteCommandResult = z.infer<typeof FileWriteCommandResult>
+
+/** The name of a `session.deliver` command's file that holds the message's text (UTF-8). */
+export const SESSION_DELIVER_TEXT_FILE = 'text'
+
+/** The most files one message carries (the send's own limit). */
+export const SESSION_DELIVER_ATTACHMENTS_MAX = 20
+
+/**
+ * The name of the command file that holds the `index`th attachment of a `session.deliver` body,
+ * for an attachment that is not on the machine yet (a chat upload held on the server).
+ */
+export const sessionDeliverUploadFile = (index: number): string => `upload-${index}`
+
+/**
+ * THE BODY OF A `session.deliver` COMMAND (POD-8062): hand the queued row `rowId` to the
+ * session's delivery queue on the machine, under the row id as its turn id. The body holds no
+ * text and no bytes: the daemon reads the text from the command file
+ * {@link SESSION_DELIVER_TEXT_FILE} and each attachment that has no `path` from
+ * {@link sessionDeliverUploadFile}(its index), into the session's upload folder. The server
+ * completes the body at hand-over; until then it names the session, the row, its origin and mode.
+ *
+ * - `recovery`: the row was handed to a delivery queue before; the queue answers it by id and
+ *   never types it twice. `held: 'durable'`: the agent program holds it durably (POD-4886).
+ * - `deliveryJournal`: the `database_id` of the daemon database the row was first handed to
+ *   (POD-7957).
+ * - `attempts`: the row's delivery attempts before this hand-over; only the server reads it.
+ *
+ * The partition is the session: a delivery runs after the session's `session.run` and before a
+ * later park. The command ends when the delivery queue holds the row, not when the agent reads it;
+ * the queue's delivery events settle the row (`runtimeEvent`), as before.
+ */
+export const SessionDeliverCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  rowId: z.string().min(1).max(512),
+  origin: ObservationInputOrigin,
+  delivery: z.enum(['when-ready', 'interrupt', 'steer']),
+  recovery: z.boolean().optional(),
+  held: z.literal('durable').optional(),
+  initialPrompt: z.boolean().optional(),
+  deliveryJournal: z.string().min(1).max(512).optional(),
+  attempts: z.number().int().nonnegative().optional(),
+  attachments: z.array(RuntimeAttachmentRef).max(SESSION_DELIVER_ATTACHMENTS_MAX).optional(),
+})
+export type SessionDeliverCommandBody = z.infer<typeof SessionDeliverCommandBody>
+
+/** What a `session.deliver` command ends with: the delivery queue's receipt for the row. */
+export const SessionDeliverCommandResult = z.object({ receipt: TurnReceipt })
+export type SessionDeliverCommandResult = z.infer<typeof SessionDeliverCommandResult>
+
+/**
+ * THE BODY OF A `session.retract` COMMAND (POD-8062): pull the row `rowId` back from the session's
+ * delivery queue before it is typed. The partition is the session, so it runs after the row's own
+ * `session.deliver`.
+ */
+export const SessionRetractCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  rowId: z.string().min(1).max(512),
+})
+export type SessionRetractCommandBody = z.infer<typeof SessionRetractCommandBody>
+
+/**
+ * How a `session.retract` command ended: `withdrawn`, the row will never be typed; otherwise
+ * `tooLate` says how far it got (`typing`, `delivered`, `failed`).
+ */
+export const SessionRetractCommandResult = z.object({
+  withdrawn: z.boolean(),
+  tooLate: z.enum(['typing', 'delivered', 'failed']).optional(),
+})
+export type SessionRetractCommandResult = z.infer<typeof SessionRetractCommandResult>
 
 /** A GitHub repository as `owner/name`, the form `gh repo clone` takes. */
 export const GITHUB_REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u

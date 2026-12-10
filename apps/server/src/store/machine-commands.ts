@@ -598,6 +598,26 @@ const newestOfKindInPartition = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The commands of a kind in a partition whose id starts with a prefix, whatever their state
+ * (POD-8062: one queued row's `session.deliver` tries, `deliver:<row>:<n>`). Read through the
+ * partition's key; the prefix is a `LIKE` pattern with `\` escaping, compared in the column's own
+ * order on both engines.
+ */
+const ofKindInPartitionWithIdPrefix = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(
+      inWorkspace(
+        mc(t),
+        partitionKindIs(t),
+        sql`${mc(t).id} LIKE ${param(mc(t).id, 'pattern')} ESCAPE '\\'`,
+      ),
+    )
+    .prepare(),
+)
+
 /** The newest command of a kind in a partition that has not ended. */
 const openOfKindInPartition = prepared((db, t) =>
   db
@@ -832,6 +852,22 @@ export class MachineCommandsRepository {
       ...row,
       cancelRequested: Boolean(row.cancelRequested),
     }))
+  }
+
+  /**
+   * The commands of `kind` in `partition` whose id starts with `prefix`, whatever their state
+   * (POD-8062): the tries of one queued row.
+   */
+  async ofKindInPartitionWithIdPrefix(
+    partition: string,
+    kind: string,
+    prefix: string,
+  ): Promise<MachineCommandRow[]> {
+    const pattern = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+    // SQLite's LIKE folds ASCII case: the exact test is here.
+    return (await ofKindInPartitionWithIdPrefix(this.db).all({ partition, kind, pattern }))
+      .filter((row) => row.id.startsWith(prefix))
+      .map(toRow)
   }
 
   /** The newest command of `kind` in `partition`, whatever its state (POD-7680). */

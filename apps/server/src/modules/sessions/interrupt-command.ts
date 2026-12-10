@@ -75,7 +75,9 @@ export async function createInterruptCommand(
       id: input.commandId ?? `interrupt:${randomUUID()}`,
       machineId: input.machineId,
       kind: 'session.interrupt',
-      partition: `session:${input.sessionId}`,
+      // ITS OWN PARTITION (POD-8062): a stop never waits behind the session's message deliveries
+      // (`session.deliver`, partition `session:<id>`), whose next one may wait for the session.
+      partition: `session-stop:${input.sessionId}`,
       body,
       ...(input.onBehalfOf !== undefined ? { onBehalfOf: input.onBehalfOf } : {}),
       startBy: now + SESSION_INTERRUPT_START_WITHIN_MS,

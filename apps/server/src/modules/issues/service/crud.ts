@@ -36,7 +36,12 @@ import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
-import { claimChatUploads, releaseChatUploads, type UploadClaim } from '../../files/upload-move'
+import {
+  chatUploadsAtRest,
+  claimChatUploads,
+  releaseChatUploads,
+  type UploadClaim,
+} from '../../files/upload-move'
 import { readIssue } from '../issue-reader'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'
@@ -671,6 +676,14 @@ export class IssueCrudModule {
     if (!this.store.deps.pendingUploads || !this.store.deps.artifacts)
       throw new IssueRefusal('chat uploads are not stored on this server')
     await claimChatUploads(this.store.deps.store, issueId, inputs)
+  }
+
+  /**
+   * Every upload is claimed into the issue and at rest there: a read only, for a message write
+   * whose prerequisite claimed the files before it opened (POD-8109, POD-8062).
+   */
+  async panelChatUploadsAtRest(issueId: IssueId, inputs: readonly UploadClaim[]): Promise<boolean> {
+    return await chatUploadsAtRest(this.store.deps.store, issueId, inputs)
   }
 
   private async assertChatUploadOwner(

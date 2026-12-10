@@ -298,7 +298,8 @@ import {
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
-import { QUEUED_INPUT_NUDGE, scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
+import { ensureDeliverCommands } from './modules/sessions/deliver-command'
+import { scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
@@ -1310,7 +1311,7 @@ export class SessionRegistry {
     )
     // Machine callbacks run after the command service is composed with the sessions below.
     const machineCommandLifecycle = new LifecyclePort<
-      Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine' | 'linkDatabaseId'>
+      Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine'>
     >('machine command lifecycle')
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
@@ -2206,7 +2207,7 @@ export class SessionRegistry {
         >
       | undefined
     const issueUploads = new LifecyclePort<
-      Pick<IssueService['crud'], 'chatUploadBytes' | 'chatUploadOwner'>
+      Pick<IssueService['crud'], 'chatUploadOwner'>
     >('session issue uploads')
     const sessionIssues = new LifecyclePort<
       Pick<
@@ -2235,7 +2236,6 @@ export class SessionRegistry {
       credentialInputHeld: (sessionId, credentialId) =>
         credentialStops?.holdsInput(sessionId, credentialId) ?? false,
       // The machine command service is composed further down (POD-7957); read it through its port.
-      daemonDatabaseIdOf: (machineId) => machineCommandLifecycle.read().linkDatabaseId(machineId),
       handOffQueuedMessage: async (writer, messageId, sessionId) =>
         (await queuedApplyHooks.handingOn?.(writer, messageId, sessionId)) ?? true,
       recordSpawnPrompt: async (writer, input) => {
@@ -2249,8 +2249,6 @@ export class SessionRegistry {
       // Claimed chat uploads, staged at delivery (POD-2148). Lazy: `issues` is
       // composed below and only read once a row is forwarded.
       chatUploads: {
-        bytes: async (issueId, uploadId) =>
-          await issueUploads.read().chatUploadBytes(issueId, uploadId),
         owner: async (issueId, uploadId) =>
           await issueUploads.read().chatUploadOwner(issueId, uploadId),
       },
@@ -3756,10 +3754,14 @@ export class SessionRegistry {
             return session ? { sessionId, session } : { sessionId }
           }),
         )
+        // The process that holds the machine asks for each changed session's next delivery
+        // (POD-8062; rows only) or drains a shell's rows onto its terminal.
         for (const id of ids) {
           const session = found.get(id)
-          if (session?.machineId && machines.hasDaemon(session.machineId))
+          if (!session?.machineId || !machines.hasDaemon(session.machineId)) continue
+          if (session.agentKind === 'shell')
             await sessionsSvc.inbox.drain(id, { onEarlyEnd: retryQueuedInputLater })
+          else await ensureDeliverCommands(this.store, id)
         }
       },
     )
@@ -5446,17 +5448,6 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
-    // QUEUED INPUT (POD-7916, design POD-7834 D10): the queued input job found a running session
-    // of this machine holding a row. One read of the machine's waiting sessions, then the
-    // forward pass of each, entered as every other entry point enters a session.
-    machineNudges.on(QUEUED_INPUT_NUDGE, async (machineId) => {
-      if (!machines.hasDaemon(machineId)) return
-      for (const sessionId of await this.store.queuedInput.sessionsWaitingOn(machineId)) {
-        await sessionsSvc.residency.withSession(sessionId, 'sessions.queuedInput', async (s) => {
-          if (s) await sessionsSvc.inbox.drain(sessionId)
-        })
-      }
-    })
     this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every
