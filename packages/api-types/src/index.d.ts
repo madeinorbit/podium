@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as Protocol from '@podium/protocol';
 import { ConvergenceState, ModelChoiceWire, MobileWebIdentity } from '@podium/protocol';
@@ -1130,11 +1130,6 @@ interface ScanReposResult {
     repositories: GitRepositoryWire[];
     diagnostics: GitDiscoveryDiagnosticWire[];
 }
-/** Outcome of a daemon-executed operation (git op / harness one-shot). */
-interface OpResult {
-    ok: boolean;
-    output: string;
-}
 /** A transcript window slice as served to the chat view. */
 interface TranscriptSlice {
     /** The cursor source changed; replace the held window instead of appending. */
@@ -1297,6 +1292,22 @@ interface ModelCatalogSnapshot {
     version?: number;
 }
 
+interface SessionSpawnResult {
+    sessionId: SessionId;
+    agentId: string;
+    harness: AgentKind;
+    model: string | null;
+    effort: string | null;
+    machine: string;
+    machineId: MachineId;
+    /** The credential the session runs on; `null`: none, the harness's own login. */
+    credentialId: CredentialId | null;
+    /** The task prompt as its spawner's message, when a session spawned this one
+     *  and the prompt is queued rather than launched with the process (POD-4778):
+     *  the id the spawner checks with `podium mail status`. */
+    promptMessageId?: string;
+}
+
 /**
  * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
  * Flight Deck waterfall's segmented bars.
@@ -1336,22 +1347,6 @@ interface AgentConcurrencyHistoryResult {
     bucketMs: number;
     peak: number;
     buckets: AgentConcurrencyBucket[];
-}
-
-interface SessionSpawnResult {
-    sessionId: SessionId;
-    agentId: string;
-    harness: AgentKind;
-    model: string | null;
-    effort: string | null;
-    machine: string;
-    machineId: MachineId;
-    /** The credential the session runs on; `null`: none, the harness's own login. */
-    credentialId: CredentialId | null;
-    /** The task prompt as its spawner's message, when a session spawned this one
-     *  and the prompt is queued rather than launched with the process (POD-4778):
-     *  the id the spawner checks with `podium mail status`. */
-    promptMessageId?: string;
 }
 
 /**
@@ -7952,18 +7947,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Protocol.FileReadAnswer;
             meta: unknown;
         }>;
-        "search": TRPC.TRPCQueryProcedure<{
-            input: {
-                limit?: number | undefined;
-                machineId?: string | undefined;
-                query?: string | undefined;
-                root: string;
-            };
-            output: {
-                paths: string[];
-            };
-            meta: unknown;
-        }>;
         "write": TRPC.TRPCMutationProcedure<{
             input: Input_files_write;
             output: {
@@ -7972,58 +7955,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 error?: string | undefined;
                 ok: boolean;
             };
-            meta: unknown;
-        }>;
-    };
-    "git": {
-        "commitDiffFile": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "commitFiles": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "diffFile": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "log": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
-            meta: unknown;
-        }>;
-        "status": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId?: _podium_model.MachineId | undefined;
-                path?: string;
-                root: string;
-                sha?: string;
-            };
-            output: OpResult;
             meta: unknown;
         }>;
     };
