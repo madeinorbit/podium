@@ -940,8 +940,6 @@ async function installLocked(
   let dir: string
   try {
     rmSync(probeHome, { recursive: true, force: true })
-    // The receipt names the command from here on; the published folder holds no marker.
-    rmSync(join(staging, STAGING_COMMAND_FILE), { force: true })
     enter('receipt')
     await options.beforeStep?.('receipt', at)
     if (stopped()) return cancelled()
@@ -957,6 +955,10 @@ async function installLocked(
       installedAt: new Date().toISOString(),
       ...(options.commandId !== undefined ? { commandId: options.commandId } : {}),
     })
+    // The receipt names the command from here on, so the marker goes: the published folder
+    // holds none. Removed only after the receipt is written, so a restart between the two
+    // still finds the folder by one of them.
+    rmSync(join(staging, STAGING_COMMAND_FILE), { force: true })
     number = ledger.allocateReleaseNumber(kind, lock)
     dir = join(kindDir, releaseFolderName(number, version))
     enter('rename')

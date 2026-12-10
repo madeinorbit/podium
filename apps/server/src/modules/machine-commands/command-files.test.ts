@@ -123,6 +123,7 @@ const newService = (): MachineCommandService => {
     },
     linkSupports: (machineId) => h.links.has(machineId),
     mayUseMachine: async () => true,
+    mayManageMachine: async () => true,
     now: () => h.clock,
   })
   service.start()

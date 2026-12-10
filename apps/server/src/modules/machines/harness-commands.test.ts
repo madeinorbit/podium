@@ -80,7 +80,12 @@ const ask = async (
     r,
     as.user,
     'effects.create',
-    { id, kind: HARNESS_COMMAND_KINDS[action], target: { kind: 'machine', id: r.machineId }, input },
+    {
+      id,
+      kind: HARNESS_COMMAND_KINDS[action],
+      target: { kind: 'machine', id: r.machineId },
+      input,
+    },
     as.role,
   )
   return { id, commandId: `effect:${id}`, reply }
@@ -151,10 +156,15 @@ describe('a person’s harness action', () => {
   it('8: refuses a member who may use the machine but not manage it, and stores nothing', async () => {
     const r = await makeRegistry()
     await colleagueWithUse(r)
-    const { id, commandId, reply } = await ask(r, 'install', { harness: 'codex' }, {
-      user: COLLEAGUE,
-      role: 'member',
-    })
+    const { id, commandId, reply } = await ask(
+      r,
+      'install',
+      { harness: 'codex' },
+      {
+        user: COLLEAGUE,
+        role: 'member',
+      },
+    )
     expect(reply.outcome).toBe('rejected')
     expect(JSON.stringify(reply)).toMatch(/cannot manage agent programs/)
     expect(await r.store.effects.get(id)).toBeUndefined()

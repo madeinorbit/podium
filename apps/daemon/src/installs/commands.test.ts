@@ -10,7 +10,7 @@ import {
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandKindDefinition, CommandRunContext } from '../machine-commands/kinds'
-import { createCommandKinds } from '../machine-commands/kinds'
+import { createCommandKinds, NO_COMMAND_FILES } from '../machine-commands/kinds'
 import {
   HARNESS_LONG_LIMIT_MS,
   HARNESS_SHORT_LIMIT_MS,
@@ -58,6 +58,7 @@ function context(overrides: Partial<CommandRunContext> = {}): CommandRunContext 
     partition: 'harness:m1:codex',
     signal: new AbortController().signal,
     repeated: false,
+    ...NO_COMMAND_FILES,
     ...overrides,
   }
 }

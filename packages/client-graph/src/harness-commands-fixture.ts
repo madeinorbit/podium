@@ -7,11 +7,7 @@
  * Not a test file: the web and phone harness pages import it too.
  */
 import type { BuiltinHarnessKind } from '@podium/model'
-import type {
-  HarnessCommandChange,
-  HarnessInstallAction,
-  SyncSubmitInput,
-} from '@podium/protocol'
+import type { HarnessCommandChange, HarnessInstallAction, SyncSubmitInput } from '@podium/protocol'
 import { HARNESS_COMMAND_KINDS } from '@podium/protocol'
 import { commandStatusOf, commandStatusText } from '@podium/protocol/command-status'
 import { observable, observableRef, runInAction } from 'mobx'
