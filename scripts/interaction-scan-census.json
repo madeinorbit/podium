@@ -30743,7 +30743,7 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "LiveQuotaHeader/verdict",
       "rule": "helper-consumer",
-      "tokens": "2a06052ded5c3c917867b799aa246424113efd645be30224141b7256f64f903f",
+      "tokens": "0cefad2c42c879e255211bef8f7716f06652bf085f14ef8fff6b763e47bce4e7",
       "gate": [
         "else:c3e3fd9044162e4c53fb34547b94862f1dc9d21c2003898bd438bff132c2d182"
       ],
@@ -30751,7 +30751,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "a78a8786d3e5d9ef34d9e0c49e39c931124fbdbd93890e55417cb9c527abf6c0",
+      "fingerprint": "3e7657f0f04b81ac2bed48c73306b65218fc86b1de5011f16a9b6c72e11e0e42",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -30805,7 +30805,7 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "PulseScreen/PulseScreen/feed",
       "rule": "reader-summary",
-      "tokens": "77717fe594446903e99a743487126da44fbe08abbef7d0a464f4aeb521a55276",
+      "tokens": "0f819c0cddf2c917896393df8a40a38c4a99f6f1769a8786e23b80c0742b53f1",
       "gate": [],
       "origin": [
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
@@ -30816,7 +30816,7 @@
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "d34be96765a9fc7908281d06580c7fa5c49ee719f20fbd059b892c7b08bf7920",
+      "fingerprint": "4bf65cd30a84f124da0743499dc862ce80a24aab7a35f0923e6cad803c29b30d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -30866,13 +30866,13 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "PulseScreen/PulseScreen/quota/useMemo:callback",
       "rule": "helper-consumer",
-      "tokens": "5e416fafb59d433b98364c23a41bbff9994179cf8eb027ee57945f7a94d8d242",
+      "tokens": "765a82056ba265f7bf74cfa35db601dee045506ceca84286ad6eff6d75b14ca3",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "22feaec54bc4601909035b796f267d8162e80ffd9828d45cbd1f92b77643fdcd",
+      "fingerprint": "bfe43cab64db8a4e0186fe490611608c78ccbfec87f9755cf5c70beb2a5b71da",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-2630",
@@ -30923,7 +30923,7 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "useHostReadings/live",
       "rule": "reader-summary",
-      "tokens": "6b424e66ded74b499d5c8e085c744f9e9a7336c083af22f7cb237248af7334b5",
+      "tokens": "5a97a71f2d56570871a3534f03a4b6e2d9d06cbd838087e89babc6e5a9f1c5e6",
       "gate": [],
       "origin": [
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
@@ -30934,7 +30934,7 @@
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "792028b33a30c0903f03f42ffda5f0adf84c5b78bbd6183067c3c89db82e4459",
+      "fingerprint": "e34de77068267a011202466abf70a32204dc759b21b59a28725d507045ffde33",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31656,14 +31656,14 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useLayoutEffect:callback",
       "rule": "helper-consumer",
-      "tokens": "d261b022a5a1b920a023a52612e9931548733385581ee58ac2dd8fbea7a6ac9e",
+      "tokens": "080818d1b3fba3f7e8fa56a11040945fd6fb644a6c1ba8791f0e0d1c9b2024b9",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "e222f9c8a8f74a1e5bd0cb2cfe2a8835eaa66193e3f285d002ce8e02c27ae87b",
+      "fingerprint": "0ce644bd750a7c32005de20c3d747181a35a2bbd7e181c95c06c39edb2bad44f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5872",
@@ -31676,14 +31676,14 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/records/callback",
       "rule": "helper-consumer",
-      "tokens": "fc578f8814a0e09e52cfb5fc10dc8075e7d8ac84aceb2464d4cca30a51af6894",
+      "tokens": "b3a96d99b737773a38819baf17046c8f6061222c3fcccf6acfed37d61331f43b",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "ebcef798016d664860d7eabce5232f79d7632ee4c222524541f585f0a929cf93",
+      "fingerprint": "cf413fd9ed52c62b49f62e55ca10c190f8cfa0064243bcad9eb55e7e1137a184",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5888",
@@ -32579,13 +32579,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/fleetIds/callback",
       "rule": "reader-summary",
-      "tokens": "350ee873f5d7dbfb526da313f80e8909bf738268e1a629c74d76c76092918666",
+      "tokens": "0ade1b51d129092d1195d3a9c2bf396759e8175e9f9e6b31f08e33660f72c295",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "7a130d18f9285f2978b0dbdfe940c882861f6ec5986834b154c0c5d573618ef0",
+      "fingerprint": "3efcfd622dbe24c179fe588949dc5f13fa6700f8e1a4ae5d05feb7806387e513",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -32638,13 +32638,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/machines/callback",
       "rule": "reader-summary",
-      "tokens": "19519cbca7c2aface9613e61d26754a17e9a700464703727018608275c3db01f",
+      "tokens": "a5eab09d4a5c7e2059edb8a8261bdf9829203b4bcc285ba67a2a346438785191",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "68fdda56bc1739f4baf2d1fe6f85e51dd8a08229e563c5188e53de5fa6878a91",
+      "fingerprint": "6e2a06569a6eb2ca011ba40fa55fda7cd7d00d5497d2b8d6e4b8941a8e093cc0",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -32979,13 +32979,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/fleetMetrics",
       "rule": "reader-summary",
-      "tokens": "41cdcf2fd57dd61d03498798b587093cda5cc71cdfeaa8d66b017661ca95ad14",
+      "tokens": "ee539b0b0d78460c032697e8be5b53389ede792cf8b5f3f4b73e0b6ec2d38bd1",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "ed885d60b643feabf79cf258f2c1513a944d75488c993390937a083212855761",
+      "fingerprint": "6446591f1c52cf1e56e3ca7b602997b163682677756a8208e3ea63d660c7a00f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -32998,13 +32998,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/fleetMetrics/memo:callback",
       "rule": "consume:flatMap",
-      "tokens": "fe342ef54d1dacb89184bace88898844d78a001c73e66748eddf29afa777f7fc",
+      "tokens": "78d30e43f113538770ea3127fd4baaf93dc7c8db78a4fe3e283bbebddbfe88c8",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "57ea3dde2050db61dc031cf45ea0b2daf3159cefcf4edd000198e9698ff64847",
+      "fingerprint": "73d407ed16fa2ed8eccce73c401f272121b0701e1153777259ffd3ad291e6e85",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33017,13 +33017,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/fleetMetrics/memo:callback",
       "rule": "reader-summary",
-      "tokens": "19519cbca7c2aface9613e61d26754a17e9a700464703727018608275c3db01f",
+      "tokens": "a5eab09d4a5c7e2059edb8a8261bdf9829203b4bcc285ba67a2a346438785191",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "c87a533058e405250a4aa93b9671d91fd3462e09e6a850a7fe9927936c8821bb",
+      "fingerprint": "a67a9b27f4d77a0fb8916b347334556ac420566feec03a868f3015047a4bbb94",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33074,13 +33074,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/machines/callback",
       "rule": "consume:flatMap",
-      "tokens": "2e46af998af1e453cd52cf2a4bd4ff0c2146ec45bc1042efa2154eef55780404",
+      "tokens": "3373ae1cf1f53aa942e2098858def7b11f2e4ae3d5fdc6d4e3ffdc6692df4fff",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "37f1ff224463c1f4157b1056b8be010f867b0f99beaa7d75d09cf1c30b1665ba",
+      "fingerprint": "61a60e456b58d4d508cbefe448819165f25b903b1c24e2c5710ab209e6b605a6",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33112,13 +33112,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/metricIds/callback",
       "rule": "reader-summary",
-      "tokens": "c027ab2c4c1d22d84555bf3e88ebacce8d2071c5c0ed8afc3f0b0996414ed8ee",
+      "tokens": "71de334cd7fece70651090321a36e699a2c045153182ec906fd084e774943535",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "7952fbe97efc167ebf00ad64a4956b2753369c816a50e3b045e4deffaa045ee8",
+      "fingerprint": "a2a83ec1509fe3cd6236633ea98f17c032fa8bd47b74a63ddfa8106c6affa244",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33131,13 +33131,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/metricIds/callback/memo:callback",
       "rule": "reader-summary",
-      "tokens": "19519cbca7c2aface9613e61d26754a17e9a700464703727018608275c3db01f",
+      "tokens": "a5eab09d4a5c7e2059edb8a8261bdf9829203b4bcc285ba67a2a346438785191",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "36765e4cfb919fd26bdbdffedd77b79fec661739f26262113367f441ee9b9774",
+      "fingerprint": "32980dc3bf5fc2a51c53129101b0c1aaf094e212d2a5a8977ffa659d110bf375",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33150,13 +33150,13 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/metricIds/callback/memo:callback",
       "rule": "consume:filter",
-      "tokens": "6d2812528a1372fcca1fc8543d4371c72d96517c819546b45fd57038d656fc3b",
+      "tokens": "21135bdd7a3732ca6d71e185710235f5524ea5ad358db7bd2b3564a926d9fbd5",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "142d450b39d1314a3da49cd3398574fa1e9a8b9ea2316f37ec6e5cabab1bf9b2",
+      "fingerprint": "551ffb5d65aae78a65564f70067bde4ab50216da914f49dee4aebf5e54db34e3",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33169,7 +33169,7 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/panelMetric/callback",
       "rule": "reader-summary",
-      "tokens": "19519cbca7c2aface9613e61d26754a17e9a700464703727018608275c3db01f",
+      "tokens": "a5eab09d4a5c7e2059edb8a8261bdf9829203b4bcc285ba67a2a346438785191",
       "gate": [
         "exit:then:e641c935f64718acc03aae77447994fce2e0cfee6a828214213d62bfd34a56df"
       ],
@@ -33177,7 +33177,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "f5bee7c7f30ea4e5704c742e3c7c75da5e9fbed901555e19e081734fc3244d7a",
+      "fingerprint": "28c98a1f5c6dc53de4503a109cfff51e4fcaee7ef0ff66c0c74a267cbb0216dd",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33190,7 +33190,7 @@
       "file": "packages/client-graph/src/header-views.ts",
       "holder": "createHeaderViews/panelMetric/callback",
       "rule": "loop:for-of",
-      "tokens": "6e5f987c629624289dbb5c62728afbe2a9b2b096db33bbcd18cb668bbc188f7d",
+      "tokens": "166fab477d758bb3adf072deea637a0466d89ca17921e990d20e9cb6d2433d7d",
       "gate": [
         "exit:then:e641c935f64718acc03aae77447994fce2e0cfee6a828214213d62bfd34a56df"
       ],
@@ -33198,7 +33198,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "a64dd19d9811b933e418ec178d8bbf039e9e9c5e148d23915d79a7ee486fedf4",
+      "fingerprint": "3201d25a5e3893590db12589d410f67f5eb47b4159c007fad6f1f03db41bdb50",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -39402,12 +39402,12 @@
       "file": "packages/client-graph/src/settings-owner-fixture.ts",
       "holder": "settingsOwnerFixture/seed",
       "rule": "helper-consumer",
-      "tokens": "34124ed1c336dd43406dd5cd8b57314922d4762667416bef13c97139d7abe0a2",
+      "tokens": "ce02a2fbfc43d2a40e92ec1bef77257c40b732c37a4a5d27cd5258d9d96832ee",
       "gate": [],
       "origin": [
         "5b6662695caf9a227c4025e3ba75eaed64cf62a9506ecbaf91b2ed97f5cbe4b3"
       ],
-      "fingerprint": "3a5cb747afbe980b7779c7ac887c39bcd331ec731043164d392317c96c8e1857",
+      "fingerprint": "7d8c96fc518b4484ccac3722cc532b8c560c75bccd13a45227041c608dc15fb6",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -42328,6 +42328,276 @@
       "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
       "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up. POD-7524: the rail cell counts the open asks of the session on screen, only while it is a Concertmaster.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "apps/mobile/src/client/use-pool-links.ts",
+      "holder": "readQuota/callback",
+      "rule": "reader-summary",
+      "tokens": "f146fbbcbe545c4fd9fe1b1cee01570b1d30c1ed539b3ca648414553bd8f7da9",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "c26ec80654d65f277e52d7b9e1f92f82445637c9cb1b84055dcaed4cbd25b473",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/mobile/src/client/use-pool-links.ts",
+      "holder": "usePulseLive/quota",
+      "rule": "reader-summary",
+      "tokens": "be7b991177d288ae2842734ec8fe90d6f94ce4449aaed4ed6284afd881adff9f",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "6239cd315851cad4e901c94e5fa7217c6139123a4eb39c6ec3a6dbdf09d472aa",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/mobile/src/screens/PulseScreen.tsx",
+      "holder": "PulseScreen/PulseScreen/grantedQuota/useMemo:callback",
+      "rule": "reader-summary",
+      "tokens": "ec593405c0d4949bf5d8784e0679c100c68a16f5e41e4889903d923ec502abeb",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "2e08fdbe6a2e6adb238d2559c457fbe5c19a7ed9463ecd0626e09f01ccd63a3b",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-2630",
+      "trigger": "Invocation of PulseScreen/PulseScreen/grantedQuota/useMemo:callback",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint at a site the rebase onto upstream introduced while porting this feature onto upstream's records and live values; a caller bound or an addressed replacement is still required. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "apps/web/src/app/header-data.ts",
+      "holder": "readQuotas/callback",
+      "rule": "reader-summary",
+      "tokens": "f146fbbcbe545c4fd9fe1b1cee01570b1d30c1ed539b3ca648414553bd8f7da9",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "cfdd6c00141ca7e9175e1bcb3a53f59511f131524662f88fe3322d43b7ba5be2",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/web/src/app/header-data.ts",
+      "holder": "usePoolHeaderQuotas",
+      "rule": "reader-summary",
+      "tokens": "6b2c7bedd65ed5019b1a69c91b73f63ee2ba637c115ad80e8fde2d2acc9a485a",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "01f36e093fe8db54fdcd86110dbce2008769e4b87ba715396cd3130821938d70",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/web/src/features/usage/use-quota-refreshed-request.ts",
+      "holder": "quotaStamp/callback",
+      "rule": "spread",
+      "tokens": "0bdd610e110d6c3ef142d310b2a5782447e859281fceee836059dac3de01dee3",
+      "gate": [
+        "then:4be0a91286f177d29b4f93ed5f1a61b968b286dc6b9bb7a6113ae1cdb38c4441"
+      ],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "13a69f932c364b6081ffa983aa570a63fb765f2efd178cba30242fbb6f454420",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/web/src/features/usage/use-quota-refreshed-request.ts",
+      "holder": "quotaStamp/callback/times",
+      "rule": "consume:flatMap",
+      "tokens": "b757a6e8ed13c58627936f77fc18116504ef24b363934f5b03b9157bd63dab98",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "2cad5633912a58f5ae0fe5d75bf5c78caa32db05c857b0c8edfaa7893feed042",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/web/src/features/usage/use-quota-refreshed-request.ts",
+      "holder": "quotaStamp/callback/times",
+      "rule": "reader-summary",
+      "tokens": "f146fbbcbe545c4fd9fe1b1cee01570b1d30c1ed539b3ca648414553bd8f7da9",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "690d0fa24997aca1c70832992801a9527a078d4bd183288a3f12c3d899cd0c0b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "apps/web/src/features/usage/use-quota-refreshed-request.ts",
+      "holder": "quotaStamp/callback/times",
+      "rule": "consume:filter",
+      "tokens": "da2026edaaab3f55aa24033c371c491797185960438bb5503ba25465f22d3285",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "b35abdee26e86fe52084ff56b11a8a677dd33332b8fec139534f6a51a50e8747",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-core/src/values/operations-status.ts",
+      "holder": "useGrantedMachineQuota",
+      "rule": "consume:filter",
+      "tokens": "c67e143500d361115fe1dc8d527e1b3fe4d34b1d3b6950248ee39fb073b045a1",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "be9ef9625a5b841f8194a040489d3afcb581b7d9618f21705e5e2433b2656266",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/header-views.ts",
+      "holder": "createHeaderViews/quotas/callback",
+      "rule": "reader-summary",
+      "tokens": "69f60c2ad6c51113eb6ecc72c0dd9d3bb2a900763d61c5a0e8fbaf51832cb981",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "90775f7a8e6285c0eee73a052cf5098b9d063c8ebd17ed739b6fa0227eb6886b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/header-views.ts",
+      "holder": "createHeaderViews/quotas/callback/memo:callback",
+      "rule": "consume:flatMap",
+      "tokens": "a4fad31ff4fc2460fd74dfa773b3fe2a11f25949f2e838f4df1f25b0378eb01b",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "b95f62da2852c900a41131b6652f3a141a51dd470bab2ea0baa48dd9b4d46ea3",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/header-views.ts",
+      "holder": "createHeaderViews/quotas/callback/memo:callback",
+      "rule": "reader-summary",
+      "tokens": "a5eab09d4a5c7e2059edb8a8261bdf9829203b4bcc285ba67a2a346438785191",
+      "gate": [],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "f52c172029e4a40ff97f73ced222b6b16d1b6ddf719ea884304677aa89b0ad6c",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/pulse-view.ts",
+      "holder": "PulseView/quota",
+      "rule": "reader-summary",
+      "tokens": "5ed2727f90c3678b5763d69d1ca685fce1e1ff71f1e9538871a363fa496cd85e",
+      "gate": [
+        "exit:then:6649300afcd9f5d8e8897a8f374fa560912eaac6d2113d59c9890cdac65af117"
+      ],
+      "origin": [
+        "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
+        "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
+      ],
+      "fingerprint": "9a766cdd8cde8c686a01600b15b65c276f4b34f5f527ba51d72977d0a9b5786d",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8007",
+      "trigger": "A synced machine access record changes, or a quota surface mounts",
+      "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
+      "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
+      "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
     }
   ]
 }
