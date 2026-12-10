@@ -667,6 +667,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The synchronous collision predicate supplied to derivePrefix: the repository passes Set.has over already-read prefixes, and the supplied callback body is walked at its call site, so prefix selection adds no external effect.',
   },
+  'apps/server/src/store/pending-uploads.ts#PendingUploadsRepository.write': {
+    kind: 'contained',
+    why: 'Only the five guarded pending-upload UPDATE statements are supplied to this private callback, all on the enclosing workspace transaction; rollback undoes them and no storage or wake-up runs before commit.',
+  },
   'apps/server/src/store/messages.ts#MessageDeliveryJobs.inserted': {
     kind: 'contained',
     why: "The send's safety net (POD-7917): the message store's insert hook schedules the target's messages.deliver job row 30 s ahead through jobs.schedule in the insert transaction, so a rollback discards it; a job due later publishes no wake-up, and the runners' poll finds it.",
