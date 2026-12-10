@@ -1,0 +1,1 @@
+CREATE INDEX `idx_jobs_due_workspace` ON `jobs` (`lane`,`workspace_id`,`due_at`);

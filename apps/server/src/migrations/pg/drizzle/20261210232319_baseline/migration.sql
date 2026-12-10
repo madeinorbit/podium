@@ -2005,6 +2005,7 @@ CREATE INDEX "idx_issues_superseded_by" ON "issues" ("workspace_id","superseded_
 CREATE INDEX "idx_issues_duplicate_of" ON "issues" ("workspace_id","duplicate_of") WHERE "duplicate_of" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_issues_agent_profile" ON "issues" ("workspace_id","agent_profile_id") WHERE "agent_profile_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_jobs_due" ON "jobs" ("lane","due_at" NULLS FIRST);--> statement-breakpoint
+CREATE INDEX "idx_jobs_due_workspace" ON "jobs" ("lane","workspace_id","due_at" NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "idx_jobs_parked" ON "jobs" ("kind","parked_at") WHERE parked_at IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_labels_name_nocase" ON "labels" ("workspace_id",lower("name"));--> statement-breakpoint
 CREATE INDEX "idx_lock_waiters_session" ON "lock_waiters" ("workspace_id","session_id");--> statement-breakpoint

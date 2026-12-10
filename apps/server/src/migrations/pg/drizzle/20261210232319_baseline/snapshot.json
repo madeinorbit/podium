@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "fb4a09e7-a92f-40d4-835d-31a72fd69b28",
+  "id": "e8f9e365-72ac-465a-8d7c-20423b44b3a0",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -21135,6 +21135,41 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_jobs_due",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "jobs"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "lane",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "due_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": true,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_jobs_due_workspace",
       "entityType": "indexes",
       "schema": "public",
       "table": "jobs"
