@@ -17,7 +17,7 @@ import {
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import { createTRPCClient, httpBatchLink, type TRPCClient } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
@@ -1175,7 +1175,7 @@ export async function startCoreTestCluster(
     return closing
   }
 
-  function client(index: number) {
+  function client(index: number): TRPCClient<AppRouter> {
     const { httpUrl, clientHeaders } = route(index)
     return createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `${httpUrl}/trpc`, headers: clientHeaders })],
@@ -1440,7 +1440,7 @@ export async function startCoreTestCluster(
       }
     },
     /** A tRPC client of workspace `workspaceId` on process `index`, signed in with `cookie`. */
-    clientIn(index: number, workspaceId: string, cookie: string) {
+    clientIn(index: number, workspaceId: string, cookie: string): TRPCClient<AppRouter> {
       return createTRPCClient<AppRouter>({
         links: [
           httpBatchLink({

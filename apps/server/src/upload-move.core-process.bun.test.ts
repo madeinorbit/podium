@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
 
 for (const engine of ['sqlite', 'pg'] as const) {
-  describe(`${engine}: chat uploads across API processes`, () => {
+  describe(`${engine}: chat uploads across processes`, () => {
     for (const race of [false, true]) {
       test(race
         ? 'a claim and a release agree on the one stored copy'
@@ -21,7 +21,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
             ).toBe(1)
           },
           {
-            roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
+            // Separate machine processes (POD-8102): the trigger runs on the live registry, which
+            // only a process with the `machine` role holds; hosted `api,machine` is not a
+            // supported shape.
+            roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
             sharedStateDirectory: true,
             machineAt: 2,
             backgroundWorker: { 2: 'inline' },

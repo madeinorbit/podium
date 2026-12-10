@@ -8,6 +8,8 @@
  */
 
 import { asMachineId, asUserId, asWorkspaceId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
 import type { CoreWorkspaceHosts, CoreWorkspaceOp } from './core-test-on-demand'
@@ -52,6 +54,48 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
           ? {}
           : { cookie: cookieOf(signIn), signInId: signIn.deviceSignInId }),
       }
+    } finally {
+      held.release()
+    }
+  }
+  if (
+    op.op === 'createMachineCommand' ||
+    op.op === 'getMachineCommand' ||
+    op.op === 'createScanEffect' ||
+    op.op === 'getEffect' ||
+    op.op === 'linkRow'
+  ) {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const { store } = held.workspace
+      if (op.op === 'createMachineCommand') {
+        return (
+          await createMachineCommand(store, {
+            id: op.commandId,
+            machineId: asMachineId(op.machineId),
+            kind: 'test.probe',
+            partition: `probe:${op.commandId}`,
+            body: op.body,
+          })
+        ).command
+      }
+      if (op.op === 'getMachineCommand') return await getMachineCommand(store, op.commandId)
+      if (op.op === 'getEffect') return (await store.effects.get(op.effectId)) ?? null
+      if (op.op === 'linkRow')
+        return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
+      await store.effects.insert(
+        fixtureWriteScope(),
+        {
+          id: op.effectId,
+          kind: 'machine.scan',
+          target: { kind: 'machine', id: op.machineId },
+          input: { deep: false },
+          deadlineAt: undefined,
+          createdBy: null,
+        },
+        Date.now(),
+      )
+      return null
     } finally {
       held.release()
     }

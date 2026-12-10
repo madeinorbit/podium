@@ -36,6 +36,23 @@ export type CoreWorkspaceOp =
   | { op: 'signOut'; workspaceId: string; signInId: string }
   /** Disable a member of the workspace, as its administrator does. */
   | { op: 'disableMember'; workspaceId: string; memberId: string }
+  /**
+   * A command of the test kind `test.probe` for `machineId`, created through this process's data
+   * composition: its write raises the machine's nudge, as any process's write does.
+   */
+  | {
+      op: 'createMachineCommand'
+      workspaceId: string
+      machineId: string
+      commandId: string
+      body: Record<string, unknown>
+    }
+  | { op: 'getMachineCommand'; workspaceId: string; commandId: string }
+  /** A pending `machine.scan` effect record on `machineId`, written through this process. */
+  | { op: 'createScanEffect'; workspaceId: string; machineId: string; effectId: string }
+  | { op: 'getEffect'; workspaceId: string; effectId: string }
+  /** The machine's `machine_links` row in the workspace, or null. */
+  | { op: 'linkRow'; workspaceId: string; machineId: string }
   /** A pairing code of the workspace's first administrator, minted by its live registry here. */
   | { op: 'pairingCode'; workspaceId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */

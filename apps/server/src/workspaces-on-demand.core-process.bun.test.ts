@@ -9,6 +9,10 @@
  *   its own daemon's terminal output; `/sync` and the member check of both through P; P's
  *   `/version`; a registry procedure through P answers `503 machine_role_required`;
  * - acceptance 2: the isolation refusals on M;
+ * - acceptance 3: the split shape (P, M, and a worker-only W): a machine command written through
+ *   P reaches A's daemon once through M's nudge hub, a pending effect of A is dispatched by M, and
+ *   neither P nor W builds a registry;
+ * - acceptance 5: a clean reload of A runs no recovery pass and leaves no `machine_links` row;
  * - acceptance 8: one device sign-in with a socket in A and in B, signed out: both close;
  * - acceptance 9: M's `/version` before, during and after A is live; the store is released.
  */
@@ -30,6 +34,7 @@ import {
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   type DaemonMessage,
+  type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
@@ -52,7 +57,12 @@ const B = 'ws_split_b'
 const P = 0
 const M = 1
 
-const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
+const CAPS = [
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_MACHINE_REPORTS_V1,
+  CAP_TERMINAL_OUTPUT_BINARY_V1,
+]
 
 async function until(
   check: () => boolean | Promise<boolean>,
@@ -71,11 +81,13 @@ async function split(
   engine: (typeof ENGINES)[number],
   idleDropMs = 60_000,
   roles: Readonly<Record<number, string>> = { [P]: 'api', [M]: 'machine' },
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<Cluster> {
   const indices = Object.keys(roles).map(Number)
   const env = {
     [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
     [ON_DEMAND_IDLE_DROP_MS_ENV]: String(idleDropMs),
+    ...extraEnv,
   }
   return await startCoreTestCluster(engine, {
     postgresProcesses: indices.length,
@@ -398,7 +410,13 @@ test.each(
       `both subscriptions are answered: ${JSON.stringify(clientA.frames)}`,
     )
     console.log(`[POD-8102] (b) ${JSON.stringify([answerTo(unknownKey), answerTo(keyOfB)])}`)
-    expect({ ...answerTo(keyOfB), key: '' }).toEqual({ ...answerTo(unknownKey), key: '' })
+    // The epoch's suffix counts the topics this process opened: it orders them, nothing more.
+    const shape = (frame: ClientFrame | undefined) =>
+      JSON.parse(
+        JSON.stringify({ ...frame, key: '' }).replace(/("epoch":"[^"]+)\.\d+"/, '$1"'),
+      ) as unknown
+    expect(shape(answerTo(keyOfB))).toEqual(shape(answerTo(unknownKey)))
+    expect(answerTo(keyOfB)?.type).toBe('topicSnapshot')
 
     // (c) Terminal input from A's client for a session of B reaches nothing of B.
     const framesBefore = clientA.frames.length
@@ -495,11 +513,124 @@ test.each(
       async () => (await versionOf(cluster, M)).process.liveHost?.loaded === 0,
       'A is dropped after the idle time',
     )
+    // The live composition's data hold lingers too: the data composition drops once more after
+    // the idle time.
+    await until(
+      async () => (await hostsOf(cluster, M)).data.ids.length === 0,
+      "A's data composition is dropped after the idle time",
+    )
     const after = await hostsOf(cluster, M)
     expect(after.live?.ids).toEqual([])
     expect(after.data.ids).toEqual([])
     expect(after.data.drops).toBeGreaterThan(stores.drops)
     expect(after.recoveryPasses).toEqual({})
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)("%s: split shape: a command written through P reaches A's daemon once through M's nudge; M dispatches A's pending effect; W builds nothing (acceptance 3)", async (engine) => {
+  const W = 2
+  // The nudge hub's healing poll (the wake-up poll's period) is longer than the test: the
+  // command can only arrive through the nudge the write raised.
+  const cluster = await split(
+    engine,
+    60_000,
+    { [P]: 'api', [M]: 'machine', [W]: 'worker' },
+    { PODIUM_WAKE_UP_POLL_MS: '600000' },
+  )
+  const sockets: WebSocket[] = []
+  try {
+    await memberIn(cluster, A, 'split-owner')
+    const linked = await linkIn(cluster, A)
+    sockets.push(linked.socket)
+    const machineId = linked.daemon.machineId
+    const commandId = crypto.randomUUID()
+    const writtenAt = Date.now()
+    await cluster.workspace(P, {
+      op: 'createMachineCommand',
+      workspaceId: A,
+      machineId,
+      commandId,
+      body: { n: 1 },
+    })
+    const isCommand = (frame: ControlMessage): frame is MachineCommandMessage =>
+      frame.type === 'machineCommand' && frame.id === commandId
+    const command = await linked.link.waitFor(isCommand, 10_000)
+    console.log(
+      `[POD-8102] the command reached A's daemon ${Date.now() - writtenAt} ms after P wrote it`,
+    )
+    const saved = await linked.reports.send([
+      {
+        kind: 'machineCommandResult',
+        body: { epoch: command.epoch, id: commandId, state: 'succeeded', result: { n: 1 } },
+      },
+    ])
+    expect(saved.refused).toEqual([])
+    const stateOf = async () =>
+      (
+        (await cluster.workspace(P, { op: 'getMachineCommand', workspaceId: A, commandId })) as {
+          state?: string
+        } | null
+      )?.state
+    await until(async () => (await stateOf()) === 'succeeded', 'the end is saved')
+    await delay(500)
+    expect(linked.link.frames.filter(isCommand)).toHaveLength(1)
+
+    // A pending effect of A, written through P: M's runner dispatches it (its scan asks A's
+    // daemon, which does not answer, so it stays running).
+    const effectId = `eff_split_${crypto.randomUUID()}`
+    await cluster.workspace(P, { op: 'createScanEffect', workspaceId: A, machineId, effectId })
+    const effectOf = async () =>
+      (await cluster.workspace(P, { op: 'getEffect', workspaceId: A, effectId })) as {
+        status: string
+        attempts: number
+        stage: string | null
+      } | null
+    await until(async () => (await effectOf())?.status !== 'pending', 'M dispatches the effect')
+    const dispatched = await effectOf()
+    console.log(`[POD-8102] the effect after dispatch: ${JSON.stringify(dispatched)}`)
+    expect(dispatched?.status).toBe('running')
+
+    // Neither P nor W built a registry or loaded anything live.
+    for (const index of [P, W]) {
+      const totals = await versionOf(cluster, index)
+      expect(totals.process.registriesConstructed).toBe(0)
+      expect(totals.process.liveHost).toBeNull()
+    }
+    expect((await versionOf(cluster, W)).process.dataHost.loaded).toBe(0)
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each(
+  ENGINES,
+)('%s: A dropped cleanly loads again with no recovery pass and no machine_links row left (acceptance 5)', async (engine) => {
+  const cluster = await split(engine, 500)
+  try {
+    await memberIn(cluster, A, 'reload-owner')
+    const linked = await linkIn(cluster, A)
+    const machineId = linked.daemon.machineId
+    expect(await cluster.workspace(M, { op: 'linkRow', workspaceId: A, machineId })).not.toBeNull()
+    linked.socket.close()
+    await until(
+      async () => !(await hostsOf(cluster, M)).live?.ids.includes(A),
+      "A's last socket closed and the idle time passed",
+    )
+    expect(await cluster.workspace(P, { op: 'linkRow', workspaceId: A, machineId })).toBeNull()
+    // A new connection loads A again: a load, not a recovery.
+    const again = await cluster.connectDaemon(M, linked.daemon, CAPS, { [WORKSPACE_ID_HEADER]: A })
+    try {
+      const hosts = await hostsOf(cluster, M)
+      expect(hosts.live?.ids).toEqual([A])
+      expect(hosts.recoveryPasses).toEqual({ [A]: 0 })
+    } finally {
+      again.terminate()
+    }
   } finally {
     await cluster.close()
   }
