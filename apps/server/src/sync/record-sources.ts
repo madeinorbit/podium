@@ -997,7 +997,8 @@ export const RECORD_SOURCES: RecordSources = {
     // Of the draft row the record reads only its LISTED time, `draftUpdatedAt`
     // (POD-8045): an edit that does not move it (text, rev, history and the exact
     // `updated_at` all change on every saved edit) is not a change of the record.
-    // Inserting the row (a draft appears) and deleting it (sent or cleared) are.
+    // Appearance and clear move listed_at between a timestamp and NULL. A clear
+    // keeps the empty row as the revision holder (POD-8113).
     own(sessionDrafts, [sessionDrafts.sessionId], (key) => str(key[0]), {
       reads: [sessionDrafts.listedAt],
       rows: ofLiveSession(sessionDrafts.sessionId),

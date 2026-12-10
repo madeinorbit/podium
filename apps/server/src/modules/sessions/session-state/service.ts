@@ -70,7 +70,7 @@ export interface SessionStatePrincipal {
   /** Must equal userId for an agent; retained as the explicit attribution pair. */
   readonly onBehalfOf?: UserId
   readonly humanDirect: boolean
-  /** Sending websocket connection, used only for draft echo suppression. */
+  /** Sending websocket connection, addressed for draft confirmations and refusals. */
   readonly clientId?: string
 }
 
