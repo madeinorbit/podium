@@ -3,7 +3,7 @@
  * Audit first, conditional object PUT second, one guarded workspace transaction last. A
  * reconnect may reach any machine process. The durable generation prevents mixing runs.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { BlobConditionFailed, type BlobStore, blobKey } from '@podium/blob-store'
 import type { MachineId } from '@podium/model'
 import {
@@ -100,7 +100,13 @@ export async function answerCommandFileWrite(
   const size = (continuing ? previous.size : 0) + bytes.length
   if (size > limit) return refuse('too-large')
   if (msg.last && msg.fileSize !== undefined && msg.fileSize !== size) return refuse('bad-part')
-  const storageKey = continuing ? previous.storageKey : `${COMMAND_FILES_ROOT}/${randomUUID()}`
+  // The generation's address is stable even if a process dies after its first PUT but before
+  // the row commit. Another process can retry that PUT with ifAbsent, without reading it back.
+  const storageKey = continuing
+    ? previous.storageKey
+    : `${COMMAND_FILES_ROOT}/${createHash('sha256')
+        .update(JSON.stringify([store.workspaceId, msg.commandId, msg.name, msg.generation]))
+        .digest('hex')}`
   await scheduleFileAudit(store.database, store.workspaceId)
   try {
     await files.put(blobKey(commandFilePartKey(storageKey, msg.part)), bytes, { ifAbsent: true })

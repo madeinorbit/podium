@@ -300,7 +300,12 @@ export async function commandFilesEnded(
     // flow-end file is kept for the next command; flow closure already fenced late writers.
     for (const name of Object.keys(kinds.get(row.kind)?.files?.out ?? {})) {
       const file = await store.machineCommandFiles.get(row.id, name)
-      if (row.state !== 'succeeded' || row.filesClosed || file?.sha256 === null) {
+      if (
+        row.state !== 'succeeded' ||
+        row.cancelRequested ||
+        row.filesClosed ||
+        file?.sha256 === null
+      ) {
         deleteObjectsAfterCommit(
           store,
           await store.machineCommandFiles.deleteFiles([{ commandId: row.id, name }]),

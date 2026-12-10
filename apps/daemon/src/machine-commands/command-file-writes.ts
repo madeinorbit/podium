@@ -57,6 +57,7 @@ export class CommandFileWriter {
   ) {}
 
   answer(message: MachineCommandFileWrittenMessage): void {
+    if (message.requestId !== this.inFlight) return
     const pending = this.pending.get(message.requestId)
     if (!pending) return
     this.pending.delete(message.requestId)
@@ -112,16 +113,16 @@ export class CommandFileWriter {
   ): Promise<WrittenCommandFile> {
     const path = 'path' in source ? resolve(source.path) : undefined
     const handle = path === undefined ? undefined : await open(path, 'r')
-    const bytes = path === undefined ? Buffer.from(source as Uint8Array) : undefined
+    const bytes = path === undefined ? Buffer.from(source as Uint8Array) : Buffer.alloc(0)
     try {
-      const size = handle === undefined ? bytes!.length : (await handle.stat()).size
+      const size = handle === undefined ? bytes.length : (await handle.stat()).size
       if (size > MACHINE_COMMAND_FILE_MAX_BYTES) throw new CommandFileWriteError('too-large')
       const partCount = Math.max(1, Math.ceil(size / MACHINE_COMMAND_FILE_CHUNK_BYTES))
       const partAt = async (part: number): Promise<Buffer> => {
         signal.throwIfAborted()
         const offset = part * MACHINE_COMMAND_FILE_CHUNK_BYTES
         const length = Math.min(MACHINE_COMMAND_FILE_CHUNK_BYTES, size - offset)
-        if (handle === undefined) return bytes!.subarray(offset, offset + length)
+        if (handle === undefined) return bytes.subarray(offset, offset + length)
         const out = Buffer.alloc(length)
         let at = 0
         while (at < length) {

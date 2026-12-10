@@ -1,5 +1,10 @@
 /** Isolated API/machine composition fixture for command-file frames (no HTTP server). */
+
 import { asMachineId } from '@podium/model'
+import type {
+  MachineCommandFileReadMessage,
+  MachineCommandFileWriteMessage,
+} from '@podium/protocol/daemon'
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { z } from 'zod'
@@ -73,8 +78,10 @@ function selfHostedProcess(
 }
 
 const role = process.argv[2]
-const location = process.env.COMMAND_FILE_TEST_DATABASE!
-const stateDir = process.env.PODIUM_STATE_DIR!
+const location = process.env.COMMAND_FILE_TEST_DATABASE
+const stateDir = process.env.PODIUM_STATE_DIR
+if (!location || !stateDir)
+  throw new Error('the command-file fixture needs its database and directory')
 const MACHINE = asMachineId('command-file-machine')
 // Registered at module load in both roles; the handler uses only its ending transaction.
 defineCommandKind({
@@ -115,15 +122,21 @@ if (role === 'api')
   })
 process_.memberOfRequest.install(data.memberOfRequest)
 readOrCreateUpdateSigningKey(stateDir)
-const live =
-  role === 'machine'
-    ? (await startInstallation(process_, data), await composeLive(process_, data))
-    : undefined
+if (role === 'machine') await startInstallation(process_, data)
+const live = role === 'machine' ? await composeLive(process_, data) : undefined
 if (role === 'api' && ('registry' in data || data.effectExecutors.kinds().length !== 0))
   throw new Error('API fixture has a live composition')
 process.send?.({ ready: true, role, hasLive: live !== undefined })
 process.once('disconnect', () => process.exit(1))
-process.on('message', (message: { id: number; op: string; input: any }) => {
+export type CommandFilesProcessOperation =
+  | { op: 'create'; input: { id: string; next?: string } }
+  | { op: 'handover' | 'end' | 'delete' | 'file'; input: { id: string } }
+  | { op: 'write'; input: MachineCommandFileWriteMessage }
+  | { op: 'read'; input: MachineCommandFileReadMessage }
+  | { op: 'close'; input: Record<string, never> }
+
+process.on('message', (wire) => {
+  const message = wire as CommandFilesProcessOperation & { id: number }
   const run = async () => {
     const store = data.store
     if (message.op === 'create')
@@ -144,7 +157,7 @@ process.on('message', (message: { id: number; op: string; input: any }) => {
             id: message.input.id,
             afterSeq: 0,
             epoch: 0,
-            bodyJson: (await store.machineCommands.get(message.input.id))!.bodyJson,
+            bodyJson: (await store.machineCommands.get(message.input.id))?.bodyJson ?? '{}',
             now: Date.now(),
           }),
       )

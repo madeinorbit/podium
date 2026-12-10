@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { MachineCommandFileDataMessage } from '@podium/protocol/daemon'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 
 const CHUNK = 1024 * 1024
@@ -37,13 +38,20 @@ async function composition(role: 'api' | 'machine', database: string, dir: strin
   child.stderr.on('data', (data) => {
     log = `${log}${data}`.slice(-8000)
   })
-  const waiting = new Map<number, { resolve(value: any): void; reject(error: Error): void }>()
+  const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   let ready!: () => void, failed!: (error: Error) => void
   const started = new Promise<void>((resolve, reject) => {
     ready = resolve
     failed = reject
   })
-  child.on('message', (message: any) => {
+  child.on('message', (wire) => {
+    const message = wire as {
+      ready?: boolean
+      hasLive?: boolean
+      id: number
+      error?: string
+      value?: unknown
+    }
     if (message.ready) {
       expect(message.hasLive).toBe(role === 'machine')
       ready()
@@ -66,12 +74,12 @@ async function composition(role: 'api' | 'machine', database: string, dir: strin
     child.kill('SIGKILL')
     throw error
   }
-  const request = (op: string, input: unknown): Promise<any> =>
-    new Promise((resolve, reject) => {
+  const request = <T = unknown>(op: string, input: unknown): Promise<T> =>
+    new Promise<unknown>((resolve, reject) => {
       const id = ++sequence
       waiting.set(id, { resolve, reject })
       child.send({ id, op, input })
-    })
+    }).then((value) => value as T)
   return {
     request,
     async close() {
@@ -133,7 +141,7 @@ for (const engine of ['sqlite', 'pg'] as const)
       await machine.request('handover', { id: 'reader' })
       const read: Buffer[] = []
       for (let part = 0; part < 20; part++) {
-        const frame = await machine.request('read', {
+        const frame = await machine.request<MachineCommandFileDataMessage>('read', {
           type: 'machineCommandFileRead',
           requestId: `r${part}`,
           commandId: 'reader',
@@ -142,7 +150,7 @@ for (const engine of ['sqlite', 'pg'] as const)
           length: CHUNK,
         })
         expect(frame.ok).toBe(true)
-        read.push(Buffer.from(frame.dataBase64, 'base64'))
+        read.push(Buffer.from(frame.dataBase64 ?? '', 'base64'))
       }
       expect(Buffer.concat(read)).toEqual(bytes)
       await api.request('delete', { id: 'reader' })
