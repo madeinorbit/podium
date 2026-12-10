@@ -61,6 +61,8 @@ async function run(msg: RepoOpRequest) {
   return (await handler(K.gitRead.request.parse(msg), {
     signal: new AbortController().signal,
     homeDir: undefined,
+    sessions: {} as never,
+    workerClient: {} as never,
   })) as { ok: boolean; output: string }
 }
 

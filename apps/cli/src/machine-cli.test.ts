@@ -491,16 +491,16 @@ it.each(['changes', 'home-info'])('%s reads through askMachine', async (action) 
   }))
   const mutate = vi.fn()
   const client = {
-    ...fakeClient([ludovico]),
+    ...fakeClient([studio]),
     machineQueries: { ask: { query } },
     harnessInstalls: { action: { mutate } },
   }
-  expect(await runMachineCli(['installs', action, ludovico.id, 'codex'], client)).toContain(
+  expect(await runMachineCli(['installs', action, studio.id, 'codex'], client)).toContain(
     'codex: confirmed',
   )
   expect(query).toHaveBeenCalledWith(
     {
-      machineId: ludovico.id,
+      machineId: studio.id,
       kind: action === 'changes' ? 'harness.changes' : 'harness.home-info',
       request: { harness: 'codex' },
     },
