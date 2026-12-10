@@ -58,6 +58,7 @@ import {
 import type { z } from 'zod'
 import { DesktopPerson, DesktopStreamPath } from '../messages/desktop'
 import { HomeCredentialId } from '../messages/homes'
+import { RepoCloneCommandBody } from '../messages/machine-commands'
 import { ContextObservation } from '../messages/runtime'
 import {
   ShippingEvidenceRequestMessage,
@@ -91,6 +92,26 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
   // A home's credential segment (credential management §10, Task 8): `cred_`
   // and a directory-safe tail; the path-derived "credentialId" fails it.
   [HomeCredentialId, () => 'cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71'],
+  // A clone (POD-8082): `owner/name`, a folder name and a prefix each have a pattern a
+  // path-derived string fails. Arm 0 is a GitHub clone into a named folder; arm 1 an address
+  // cloned into the managed folder, with the prefix in the full form.
+  [
+    RepoCloneCommandBody,
+    (opts: SampleOptions) =>
+      opts.arm >= 1
+        ? {
+            machineId: 'machine-1',
+            repository: { originUrl: 'https://example.test/acme/project.git' },
+            destination: { managed: { name: 'project', suffix: 'a1b2c3d4' } },
+            ...(opts.mode === 'full' ? { prefix: 'PRJ' } : {}),
+          }
+        : {
+            machineId: 'machine-1',
+            repository: { github: 'acme/project' },
+            destination: { parentPath: '/home/u/src', name: 'project' },
+            ...(opts.mode === 'full' ? { prefix: 'PRJ' } : {}),
+          },
+  ],
   // A lowercase slug (POD-6107): the path-derived "AgentProfileName" fails the regex.
   [AgentProfileName, () => 'build'],
   // A lowercase MCP server name (POD-7776): the path-derived "toolMounts[0].name" fails the regex.

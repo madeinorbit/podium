@@ -35,6 +35,7 @@ export {
   isCommandReason,
   withMachine,
 } from './reasons'
+export { repoCloneStatus, SECRET_IN_URL_TEXT } from './repo-clone'
 export {
   type CommandStatusInput,
   type CommandStatusText,

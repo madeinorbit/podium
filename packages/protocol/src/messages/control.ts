@@ -6,7 +6,6 @@ import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage, ImageUploadRequestMessage } from './files'
-import { GitHubCliRequestMessage } from './github'
 import {
   HandoffBindingFinalizeRequestMessage,
   HandoffChunkReadRequestMessage,
@@ -101,7 +100,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ApprovalExecRequestMessage,
   OauthLoopbackRequestMessage,
   OauthLoopbackCancelMessage,
-  GitHubCliRequestMessage,
   RepoOpRequestMessage,
   AgentRelayResultMessage,
   HandoffExportRequestMessage,

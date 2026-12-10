@@ -206,7 +206,6 @@ export const CONTROL_PLANE_CLASS = {
   transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
   dirOpRequest: 'control.command',
-  githubCliRequest: 'control.command',
   input: 'control.command',
   resize: 'control.command',
   redraw: 'control.command',
@@ -353,7 +352,6 @@ export const DAEMON_PLANE_CLASS = {
   // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
   dirOpResult: 'control.command',
-  githubCliResult: 'control.command',
   transcriptMirrorResult: 'bulk.bulk',
   hostMetrics: 'stream.live',
   transcriptDelta: 'stream.live',

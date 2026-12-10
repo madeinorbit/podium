@@ -246,6 +246,91 @@
       "encoded": "{\"epoch\":1,\"id\":\"id\"}"
     },
     {
+      "schema": "RepoCloneCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "github": "acme/project"
+        },
+        "destination": {
+          "parentPath": "/home/u/src",
+          "name": "project"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"github\":\"acme/project\"},\"destination\":{\"parentPath\":\"/home/u/src\",\"name\":\"project\"}}"
+    },
+    {
+      "schema": "RepoCloneCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "github": "acme/project"
+        },
+        "destination": {
+          "parentPath": "/home/u/src",
+          "name": "project"
+        },
+        "prefix": "PRJ"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"github\":\"acme/project\"},\"destination\":{\"parentPath\":\"/home/u/src\",\"name\":\"project\"},\"prefix\":\"PRJ\"}"
+    },
+    {
+      "schema": "RepoCloneCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "machineId": "machine-1",
+        "repository": {
+          "originUrl": "https://example.test/acme/project.git"
+        },
+        "destination": {
+          "managed": {
+            "name": "project",
+            "suffix": "a1b2c3d4"
+          }
+        },
+        "prefix": "PRJ"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"machineId\":\"machine-1\",\"repository\":{\"originUrl\":\"https://example.test/acme/project.git\"},\"destination\":{\"managed\":{\"name\":\"project\",\"suffix\":\"a1b2c3d4\"}},\"prefix\":\"PRJ\"}"
+    },
+    {
+      "schema": "RepoCloneCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "RepoCloneCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "originUrl": "originUrl",
+        "head": "head",
+        "existed": true,
+        "output": "output",
+        "truncated": true,
+        "error": "error",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"originUrl\":\"originUrl\",\"head\":\"head\",\"existed\":true,\"output\":\"output\",\"truncated\":true,\"error\":\"error\",\"detail\":\"detail\"}"
+    },
+    {
       "schema": "SessionInterruptCommandBody",
       "variant": "minimal",
       "wire": {

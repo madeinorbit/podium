@@ -40,7 +40,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `session.run` makes a parked session run again (POD-7680, `session-run.ts`);
  * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674);
  * `file.write` saves a file from the editor (POD-8060);
- * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`).
+ * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`);
+ * `repo.clone` clones a repository onto the machine (POD-8082).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -58,6 +59,7 @@ export const MACHINE_COMMAND_KINDS = [
   'harness.remove-changes',
   'harness.remove',
   'harness.remove-home',
+  'repo.clone',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -228,6 +230,80 @@ export const FileWriteCommandResult = z.object({
   error: z.string().max(2000).optional(),
 })
 export type FileWriteCommandResult = z.infer<typeof FileWriteCommandResult>
+
+/** A GitHub repository as `owner/name`, the form `gh repo clone` takes. */
+export const GITHUB_REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
+
+/** The folder under a machine's home folder that holds the managed clones (`destination.managed`). */
+export const MANAGED_CLONES_FOLDER = 'podium-repos'
+
+/** One folder name: no separator, not `.` or `..`. */
+const CloneFolderName = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine((name) => !/[\\/]/u.test(name) && name !== '.' && name !== '..', 'one folder name')
+
+/**
+ * THE BODY OF A `repo.clone` COMMAND (POD-8082): clone `repository` onto the machine.
+ *
+ * - `repository`: `{ github: 'owner/name' }`, cloned with the machine's own GitHub CLI login
+ *   (`gh repo clone`), or `{ originUrl }`, cloned with `git clone`. The server refuses an address
+ *   that holds a password or a token before it stores the command.
+ * - `destination`: `{ parentPath, name }`, the folder `<parentPath>/<name>`; or
+ *   `{ managed: { name, suffix } }`, the folder `<home>/podium-repos/<name>-<suffix>`, where only
+ *   the daemon knows `<home>`. The server computes `name` and `suffix` from the repository's row,
+ *   so two managed clones of one repository name the same folder.
+ * - `prefix`: the task prefix the registration takes, when the caller names one.
+ *
+ * The partition is the folder (`path:<machine>:<folder>`), or for a managed folder the repository
+ * (`clone:<machine>:<repo id or origin>`). The command waits for an offline machine.
+ */
+export const RepoCloneCommandBody = z.object({
+  machineId: z.string().min(1).max(512),
+  repository: z.union([
+    z.object({ github: z.string().max(512).regex(GITHUB_REPOSITORY_NAME) }),
+    z.object({ originUrl: z.string().min(1).max(4096) }),
+  ]),
+  destination: z.union([
+    z.object({ parentPath: z.string().min(1).max(4096), name: CloneFolderName }),
+    z.object({
+      managed: z.object({
+        name: CloneFolderName,
+        suffix: z
+          .string()
+          .min(1)
+          .max(64)
+          .regex(/^[A-Za-z0-9]+$/u),
+      }),
+    }),
+  ]),
+  prefix: z
+    .string()
+    .regex(/^[A-Za-z]{2,5}$/u)
+    .optional(),
+})
+export type RepoCloneCommandBody = z.infer<typeof RepoCloneCommandBody>
+
+/**
+ * What a `repo.clone` command ends with.
+ * - `succeeded`: `path`, the clone's `originUrl` and `head` read from its own config, and
+ *   `existed` when a clone of the repository was already there (nothing was cloned).
+ * - `failed`: `path` where it applies; `output`, the last 32 KB of git's output (`truncated`
+ *   when cut); `error`, the daemon's own words. The server adds `detail` when it could not
+ *   register the clone.
+ */
+export const RepoCloneCommandResult = z.object({
+  path: z.string().max(4096).optional(),
+  originUrl: z.string().max(4096).optional(),
+  head: z.string().max(128).optional(),
+  existed: z.boolean().optional(),
+  output: z.string().max(40_000).optional(),
+  truncated: z.literal(true).optional(),
+  error: z.string().max(2000).optional(),
+  detail: z.string().max(2000).optional(),
+})
+export type RepoCloneCommandResult = z.infer<typeof RepoCloneCommandResult>
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024

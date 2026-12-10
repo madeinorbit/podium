@@ -17,24 +17,3 @@ export const GitHubRepositoryWire = z.object({
   pushedAt: z.string().datetime().nullable(),
 })
 export type GitHubRepositoryWire = z.infer<typeof GitHubRepositoryWire>
-
-/** Route-neutral server → daemon GitHub CLI operation. */
-export const GitHubCliRequestMessage = z.object({
-  type: z.literal('githubCliRequest'),
-  requestId: z.string(),
-  action: z.literal('clone'),
-  repository: z.string().optional(),
-  destination: z.string().optional(),
-})
-export type GitHubCliRequestMessage = z.infer<typeof GitHubCliRequestMessage>
-
-/** Every failure is a result so the onboarding surface can offer recovery immediately. */
-export const GitHubCliResultMessage = z.object({
-  type: z.literal('githubCliResult'),
-  requestId: z.string(),
-  status: GitHubCliStatusWire,
-  repositories: z.array(GitHubRepositoryWire).optional(),
-  path: z.string().optional(),
-  error: z.string().optional(),
-})
-export type GitHubCliResultMessage = z.infer<typeof GitHubCliResultMessage>

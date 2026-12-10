@@ -8,7 +8,6 @@ import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
 import { DirListResultMessage, ImageUploadResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
-import { GitHubCliResultMessage } from './github'
 import {
   HandoffBindingFinalizeResultMessage,
   HandoffChunkReadResultMessage,
@@ -98,7 +97,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   RepoOpResultMessage,
   OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
-  GitHubCliResultMessage,
   AgentRelayRequestMessage,
   ApprovalExecResultMessage,
   HandoffExportResultMessage,
