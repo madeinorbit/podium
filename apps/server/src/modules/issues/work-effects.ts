@@ -551,9 +551,11 @@ export function issueWorkEffectPort(
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
       if (name === 'cleanup') {
-        const row = await modules.issues.reports.getMeta(issueId)
+        const store = modules.issues.reports.store.deps.store
+        const row = await store.issues.getIssue(issueId)
         if (row) {
-          const access = await worktreeMachineUseRefusal(modules.issues.reports.store.deps.store, row.machineId ?? null, principal)
+          const machineId = row.machineId ?? (row.repoId ? await store.repos.reportingMachineFor(row.repoId, row.repoPath) : null)
+          const access = await worktreeMachineUseRefusal(store, machineId, principal)
           if (access) throw refusalAsTrpcError('issues.cleanup', access)
         }
         await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {

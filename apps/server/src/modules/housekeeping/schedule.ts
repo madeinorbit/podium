@@ -39,7 +39,6 @@ const scheduled = new WeakMap<TransactionUnit, Map<string, ScheduledReason>>()
 export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new Map([
   ['issue-auto-archive', 'POD-7301/POD-7303'],
   ['session-auto-archive', 'POD-7301'],
-  ['worktree-gc', 'POD-7303'],
   ['connect-scans', 'POD-7303'],
   ['automation-fires', 'POD-7301'],
   ['steward-poll', 'POD-7301'],

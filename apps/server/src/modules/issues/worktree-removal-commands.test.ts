@@ -9,6 +9,8 @@ import {
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
+import { worktreeGcRunKey } from '@podium/protocol'
+import { normalizeSettings } from '@podium/runtime'
 import {
   commandStatusText,
   worktreeFreeStatus,
@@ -29,6 +31,10 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { seedRows } from '../../test-support/seed-rows'
 import { commandRecordInput } from '../effects/published-input'
+import { defineHousekeepingJobs } from '../housekeeping/jobs'
+import { housekeepingJob, scheduleHousekeeping } from '../housekeeping/schedule'
+import { createJobKinds } from '../jobs/kinds'
+import { JobRunner } from '../jobs/runner'
 import {
   cancelMachineCommand,
   commandEndedContext,
@@ -377,6 +383,27 @@ describe('cleanup on rows', () => {
 })
 
 describe('stops and frees on rows', () => {
+  it('the background worker asks for a reclaim free and records its count without live modules', async () => {
+    await seedRows(store, async () => await store.settings.setSettings(normalizeSettings({ worktreeGc: { mode: 'auto', afterDays: 14 } })))
+    const kinds = createJobKinds()
+    defineHousekeepingJobs(kinds, () => Date.parse(AT) + 15 * 86400000)
+    const kind = housekeepingJob('worktree-gc')
+    expect(kind.lane).toBe('worker')
+    const runner = new JobRunner({ database: store.database, kinds, lane: 'worker', workspaceStore: recordWritingStores(store.database, { now: Date.now, effectExecutors: { get: () => undefined } }).store })
+    try {
+      await scheduleHousekeeping(store.database, store.workspaceId, 'worktree-gc', I)
+      expect((await runner.runNow(kind.kind, store.workspaceId, I))?.error).toBeUndefined()
+      const [free] = await commands('worktree.free')
+      expect(free).toBeDefined()
+      expect(JSON.parse(free!.bodyJson)).toMatchObject({ issueId: I, job: 'worktree-gc' })
+      const issue = await row()
+      const runKey = worktreeGcRunKey({ issueId: I, worktreePath: WT, closedAt: AT, stage: issue.stage, closedReason: issue.closedReason ?? null, deletedAt: null, mode: 'auto', afterDays: 14 })
+      expect(await store.maintenance.getCommand('worktree-gc', runKey)).toMatchObject({ status: 'applied', asked: 1 })
+      await scheduleHousekeeping(store.database, store.workspaceId, 'worktree-gc', I)
+      expect((await runner.runNow(kind.kind, store.workspaceId, I))?.error).toBeUndefined()
+      expect(await commands('worktree.free')).toHaveLength(1)
+    } finally { await runner.close(0) }
+  })
   it('parks an open issue first, then asks for its free; hibernated siblings do not block it', async () => {
     await updateIssue({ stage: 'in_progress', closedAt: null })
     await session()

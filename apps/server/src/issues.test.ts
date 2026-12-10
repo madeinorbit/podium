@@ -7311,7 +7311,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
-    expect(result).toEqual({ outcome: 'asked' })
+    expect(result).toEqual({ outcome: 'asked', asked: 1 })
     expect((await h.svc.reports.get(id))!.worktreePath).toBe(path)
     const free = (await openFreeCommands(h.store))[0]!
     expect(JSON.parse((await h.store.machineCommands.get(free))!.bodyJson).forced).not.toBe(true)
@@ -7583,7 +7583,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         DUE,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
-    ).toEqual({ outcome: 'asked' })
+    ).toEqual({ outcome: 'asked', asked: 1 })
     expect(ops).not.toHaveBeenCalled()
     expect(await openFreeCommands(h.store, remote)).toHaveLength(1)
     ops.mockClear()

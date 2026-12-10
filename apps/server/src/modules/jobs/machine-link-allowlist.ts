@@ -9,7 +9,6 @@
 export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([
   ['housekeeping.issue-auto-archive', 'POD-7301/POD-7303'],
   ['housekeeping.session-auto-archive', 'POD-7301'],
-  ['housekeeping.worktree-gc', 'POD-7303'],
   ['housekeeping.connect-scans', 'POD-7303'],
   ['housekeeping.automation-fires', 'POD-7301'],
   ['housekeeping.steward-poll', 'POD-7301'],

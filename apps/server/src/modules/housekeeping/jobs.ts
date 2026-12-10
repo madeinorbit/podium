@@ -21,6 +21,7 @@ import { attributionOf, systemPrincipal } from '../../command-principal'
 import { composedLedgerOf } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { moved } from '../../store/messages'
+import { tryObservedWorktreeGc } from '../issues/service/worktree-gc'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
 import { machineHousekeeping } from './machine-work'
@@ -173,6 +174,70 @@ export async function runHousekeeping(
       (outcome) => outcome as JobOutcome,
     )
 
+  if (name === 'worktree-gc') {
+    const policy = (await store.settings.getSettings()).worktreeGc
+    if (ctx.key.startsWith('@')) {
+      if (policy.mode === 'off') return 'done'
+      const page = await store.housekeeping.worktreePolicyPage(ctx.key.slice(1), ctx.maxItems)
+      return await ctx.commit(async () => {
+        for (const id of page) await scheduleHousekeeping(ctx.database, store.workspaceId, name, id)
+        if (page.length >= ctx.maxItems)
+          await scheduleHousekeeping(ctx.database, store.workspaceId, name, `@${page.at(-1)}`)
+      }, 'done')
+    }
+    const row = await store.issues.getIssueLive(ctx.key)
+    if (
+      policy.mode === 'off' ||
+      !row?.worktreePath ||
+      !row.closedAt ||
+      (row.stage !== 'done' && !row.closedReason)
+    )
+      return 'done'
+    const due = Date.parse(row.closedAt) + policy.afterDays * DAY_MS
+    if (due > nowMs) return at(due)
+    const observed = {
+      issueId: asIssueId(row.id),
+      worktreePath: row.worktreePath,
+      closedAt: row.closedAt,
+      stage: row.stage,
+      closedReason: row.closedReason,
+      deletedAt: null,
+      mode: policy.mode,
+      afterDays: policy.afterDays,
+    }
+    const runKey = worktreeGcRunKey(observed)
+    if (await store.maintenance.getCommand('worktree-gc', runKey))
+      return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
+    return await ctx.commit(
+      async () => {
+        if (await store.maintenance.getCommand('worktree-gc', runKey))
+          return { outcome: 'precondition' as const }
+        const result = await tryObservedWorktreeGc(
+          store,
+          observed,
+          nowMs,
+          systemPrincipal(store.workspaceId, 'expiry'),
+          (await store.settings.getSettings()).worktreeGc,
+        )
+        if (result.outcome !== 'not-due' && result.outcome !== 'precondition')
+          await store.maintenance.recordCommand(
+            { status: 'applied', jobKind: 'worktree-gc', runKey,
+              ...(result.outcome === 'asked' ? { asked: result.asked } : {}),
+            },
+            now,
+          )
+        return result
+      },
+      (result) => ({
+        again: {
+          delayMs: result.outcome === 'precondition'
+            ? HOUSEKEEPING_INTERVAL_MS
+            : MAINTENANCE_COMMAND_MAX_AGE_MS,
+        },
+      }),
+    )
+  }
+
   // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
   // transaction finishes the job; repeat safety belongs to the underlying durable operation.
   const work = machineHousekeeping(store)
@@ -243,63 +308,6 @@ export async function runHousekeeping(
       nowMs,
     )
     return await ctx.commit(async () => undefined, 'done')
-  }
-  if (name === 'worktree-gc') {
-    const policy = (await store.settings.getSettings()).worktreeGc
-    if (ctx.key.startsWith('@')) {
-      if (policy.mode === 'off') return 'done'
-      const page = await store.housekeeping.worktreePolicyPage(ctx.key.slice(1), ctx.maxItems)
-      return await ctx.commit(async () => {
-        for (const id of page) await scheduleHousekeeping(ctx.database, store.workspaceId, name, id)
-        if (page.length >= ctx.maxItems)
-          await scheduleHousekeeping(ctx.database, store.workspaceId, name, `@${page.at(-1)}`)
-      }, 'done')
-    }
-    const row = await store.issues.getIssueLive(ctx.key)
-    if (
-      policy.mode === 'off' ||
-      !row?.worktreePath ||
-      !row.closedAt ||
-      (row.stage !== 'done' && !row.closedReason)
-    )
-      return 'done'
-    const due = Date.parse(row.closedAt) + policy.afterDays * DAY_MS
-    if (due > nowMs) return at(due)
-    const observed = {
-      issueId: asIssueId(row.id),
-      worktreePath: row.worktreePath,
-      closedAt: row.closedAt,
-      stage: row.stage,
-      closedReason: row.closedReason,
-      deletedAt: null,
-      mode: policy.mode,
-      afterDays: policy.afterDays,
-    }
-    const runKey = worktreeGcRunKey(observed)
-    if (await store.maintenance.getCommand('worktree-gc', runKey))
-      return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
-    const result = await modules.issues.gitWorkflow.tryWorktreeGcObserved(
-      observed,
-      nowMs,
-      systemPrincipal(store.workspaceId, 'expiry'),
-    )
-    return await ctx.commit(
-      async () => {
-        if (result.outcome !== 'not-due' && result.outcome !== 'precondition')
-          await store.maintenance.recordCommand(
-            { status: 'applied', jobKind: 'worktree-gc', runKey },
-            now,
-          )
-      },
-      {
-        again: {
-          delayMs:
-            result.outcome === 'precondition'
-              ? HOUSEKEEPING_INTERVAL_MS
-              : MAINTENANCE_COMMAND_MAX_AGE_MS,
-        },
-      },
-    )
   }
   if (name === 'connect-scans') {
     const machine = await store.machines.getMachine(asMachineId(ctx.key))

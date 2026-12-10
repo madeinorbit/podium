@@ -7,7 +7,7 @@ import type { SessionStore } from '../../store'
 
 export async function worktreeMachineUseRefusal(
   store: SessionStore,
-  machineId: MachineId | null,
+  machineId: MachineId | null | undefined,
   principal: CommandPrincipal,
 ): Promise<SyncSubmitRefusal | undefined> {
   if (principal.kind === 'system') return undefined
