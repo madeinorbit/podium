@@ -14,7 +14,7 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { openFeedClient, startCoreTestCluster } from './test-support/core-test-cluster'
 import { daemonReportHistory } from './test-support/machine-reports'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
@@ -106,6 +106,52 @@ test.each([
     await reports.send([{ kind: 'sessionAuth', body: { sessionId, method: 'unknown' } }])
     expect(await row(0)).toMatchObject({ effectiveAuth: { method: 'unknown' } })
     socket.terminate()
+  } finally {
+    await cluster.close()
+  }
+}, 150_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: drafts saved by the machine socket survive its crash and appear in API records', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine,worker' } })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    const sessionId = `draft-roles-${engine}`
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, status: 'live' },
+    })
+    const api = cluster.route(0),
+      machine = cluster.route(1)
+    await expect(openFeedClient(api.clientSocketUrl, api.clientHeaders)).rejects.toThrow('404')
+    const client = await openFeedClient(machine.clientSocketUrl, machine.clientHeaders)
+    client.socket.send(
+      JSON.stringify({ type: 'draftEdit', sessionId, baseRev: 0, text: 'durable typing' }),
+    )
+    expect(await client.frame('sessionDraftChanged')).toMatchObject({
+      sessionId,
+      rev: 1,
+      text: 'durable typing',
+    })
+    // A real process crash immediately after the acknowledgement: no delayed save remains.
+    await cluster.kill(1)
+    const response = await fetch(`${api.httpUrl}/sync/bootstrap`, { headers: api.clientHeaders })
+    expect(response.status).toBe(200)
+    const record = (await response.text())
+      .split('\n')
+      .find((line) => line.includes(sessionId) && line.includes('"draftUpdatedAt"'))
+    expect(record).toBeDefined()
+    await cluster.start(1)
+    const restarted = cluster.route(1)
+    const replay = await openFeedClient(restarted.clientSocketUrl, restarted.clientHeaders)
+    expect(await replay.frame('sessionDraftChanged')).toMatchObject({
+      sessionId,
+      rev: 1,
+      text: 'durable typing',
+    })
+    await replay.close()
   } finally {
     await cluster.close()
   }

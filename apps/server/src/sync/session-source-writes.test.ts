@@ -493,7 +493,7 @@ describe('the draft row changes the session record only when its listed time mov
         async () => expect((await f.store.sessions.draftDocOf(id))?.text).toBe('hello there'),
         { timeout: 5_000 },
       )
-      expect(broadcasts).toBe(1)
+      expect(broadcasts).toBe(0)
       expect(await f.changes(afterAppear)).toEqual([])
 
       // The clear is the other flip.
