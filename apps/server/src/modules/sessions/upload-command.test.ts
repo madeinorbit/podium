@@ -68,7 +68,7 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
         assignment: { server: false, agentExecution: true },
       })
     }
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await store.sessions.insertSession(fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: owner,
       agentKind: 'shell',
