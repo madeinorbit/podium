@@ -243,6 +243,7 @@
     "apps/server/src/modules/machines/secret-send.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/version-state.test.ts": "Harness version reports must preserve firstSeen and reject older probe observations on both engines (POD-8006).",
     "apps/server/src/modules/members/access-follow-up.test.ts": "The durable member access follow-up (POD-7850): transactional scheduling, current state, retry safety and crash recovery must hold on both store engines.",
+    "apps/server/src/modules/memory/found-conversations.test.ts": "Found-conversation report batches, repeat guards and nested transaction rollback on both engines (POD-8013).",
     "apps/server/src/modules/memory/lake.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/memory/search.predicates.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/memory/transcript-index-ids.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
