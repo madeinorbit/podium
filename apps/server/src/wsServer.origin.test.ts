@@ -14,7 +14,7 @@ import {
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
-import { bindToRegistry } from './test-support/ws-binding'
+import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
 describe('isAllowedWsOrigin', () => {
   test('a request with no Origin (native client / daemon) is allowed', () => {
@@ -137,7 +137,7 @@ describe('the CSWSH guard on the real upgrade path', () => {
     store = await openTestStore(':memory:')
     registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     handle = attachWebSockets(
-      registry,
+      registryHosts(registry),
       {
         bindWorkspace: bindToRegistry(registry),
         userForClient: () => firstAdminMemberId(),

@@ -55,7 +55,7 @@ for (const engine of ['sqlite', 'pg'] as const)
       for (const kind of kinds)
         expect(await cluster.recurringTimer(0, { action: 'state', kind }), kind).toBe(true)
       for (const kind of kinds) {
-        expect(count(after, kind) - count(before, kind)).toBe(1)
+        expect(count(after, kind) - count(before, kind), kind).toBe(1)
         for (const process of after)
           for (const runner of process.runners)
             expect(runner.kinds[kind]?.failed ?? 0, runner.kinds[kind]?.lastError).toBe(0)

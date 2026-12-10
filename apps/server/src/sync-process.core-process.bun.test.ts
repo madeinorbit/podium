@@ -565,7 +565,7 @@ test.each(
 
 test.each(
   ENGINES,
-)('an api-only process serves /sync/bootstrap, /sync/delta and the write receipt (%s)', async (engine) => {
+)('an api-only process serves /sync/bootstrap and /sync/delta; its sync write answers 503 until POD-8105 (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine' } })
   try {
     const { httpUrl, clientHeaders } = cluster.route(0)
@@ -579,8 +579,9 @@ test.each(
       | { feedId: string; epoch: string }
       | undefined
     expect(stamped).toBeDefined()
-    // The write receipt: a write through the api process answers with its position.
-    const reply = await cluster.client(0).sync.submit.mutate({
+    // The write: `sync.submit` reaches the registry's write entry, which an api process does not
+    // hold (POD-8102, state (a)); it answers 503 machine_role_required until POD-8105 converts it.
+    const write = cluster.client(0).sync.submit.mutate({
       mutationId: asMutationId(mintDeviceId('mut_')),
       command: 'records.agentProfile.create',
       version: 1,
@@ -592,7 +593,7 @@ test.each(
         },
       },
     })
-    expect(reply).toMatchObject({ outcome: 'applied' })
+    await expect(write).rejects.toThrow(/machine_role_required/)
     const delta = await fetch(
       `${httpUrl}/sync/delta?feedId=${stamped?.feedId}&epoch=${stamped?.epoch}&from=0&to=${Number.MAX_SAFE_INTEGER}`,
       { headers: clientHeaders },

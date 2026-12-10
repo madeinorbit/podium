@@ -10,6 +10,7 @@ import type { ServerCapabilities } from '../server-mode'
 import type { UsersRepository } from '../store/users'
 import { syncFeedPrincipal } from '../sync/route-support'
 import { type Context, mods, t } from '../trpc'
+import type { MachineQueryService } from './machine-queries/service'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 
 /**
@@ -66,6 +67,12 @@ export interface FamilyState {
    * a router cutover's.
    */
   readonly store: SessionRegistry['sessionStore']
+  /**
+   * The machine query service a member's ask goes through (POD-8102): the live composition's
+   * when the workspace is live in this process, else one that checks access from stored facts
+   * and relays every ask to the link holder. Absent: the registry's (`modules.machineQueries`).
+   */
+  readonly machineQueries?: MachineQueryService | undefined
   /**
    * ACCOUNTS AND THEIR CREDENTIALS — the member this bundle gained at POD-1554, when
    * `auth.setPassword` stopped writing one password for the whole instance and started
@@ -410,14 +417,26 @@ export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
     ctx.principal,
   )
 
+// THE REGISTRY'S PARTS ARE READ WHEN A QUERY READS THEM (POD-8102): in a process where the
+// workspace is not live, `ctx.registry` answers 503 on first use, so a query that needs none of
+// it (a member's machine query) runs there.
 export const familyState = (ctx: Context): FamilyState => ({
   modules: mods(ctx),
   repos: ctx.repos,
-  capabilities: ctx.registry.capabilities,
+  get capabilities() {
+    return ctx.registry.capabilities
+  },
   telemetry: ctx.telemetry,
-  store: ctx.registry.sessionStore,
+  get store() {
+    return ctx.registry.sessionStore
+  },
   ...(ctx.users ? { users: ctx.users } : {}),
-  ...(ctx.registry.memberCredentials ? { credentials: ctx.registry.memberCredentials } : {}),
+  get credentials() {
+    return ctx.registry.memberCredentials ?? undefined
+  },
+  get machineQueries() {
+    return ctx.machineQueries?.()
+  },
   ...(ctx.loginRequired ? { loginRequired: ctx.loginRequired } : {}),
   ...(ctx.loginPolicy ? { loginPolicy: ctx.loginPolicy } : {}),
   hostLocalRequest: ctx.hostLocalRequest,
@@ -437,7 +456,9 @@ export const familyState = (ctx: Context): FamilyState => ({
     actorSessionId: ctx.capability.actorSessionId,
   },
   feedPrincipal: syncFeedPrincipal(ctx.principal),
-  privateAccess: privateResourceAccessFor(ctx),
+  get privateAccess() {
+    return privateResourceAccessFor(ctx)
+  },
   principal: ctx.principal,
 })
 

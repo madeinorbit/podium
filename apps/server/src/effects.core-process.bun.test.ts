@@ -25,11 +25,18 @@ async function until<T>(read: () => Promise<T | undefined>, withinMs = 2_000): P
   } while (Date.now() - started < withinMs)
   throw new Error(`effect did not reach its expected state within ${withinMs} ms`)
 }
-const succeeded = async (c: Cluster, process: number, id: string) =>
-  await until(async () => {
-    const row = await record(c, process, id)
-    return row?.status === 'succeeded' ? row : undefined
-  })
+const succeeded = async (c: Cluster, process: number, id: string) => {
+  let last: EffectRow | null = null
+  try {
+    return await until(async () => {
+      last = await record(c, process, id)
+      return last?.status === 'succeeded' ? last : undefined
+    })
+  } catch (error) {
+    // The record as last read says why it never succeeded (its status and error).
+    throw new Error(`${(error as Error).message}; last read: ${JSON.stringify(last)}`)
+  }
+}
 
 for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: another process starts, cancels and finishes an effect promptly; restart sweeps pending work`, async () => {

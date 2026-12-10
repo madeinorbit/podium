@@ -71,13 +71,13 @@ async function settle(reg: SessionRegistry): Promise<void> {
 async function fixture(
   size: number,
   issueMail = true,
-  backgroundWork = true,
+  liveLoops = true,
   path = ':memory:',
 ): Promise<Fixture> {
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    backgroundWork,
+    liveLoops,
   })
   const replies = new Map<string, (reply: RelayResult) => void>()
   await attachHostDaemon(

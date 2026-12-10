@@ -36,7 +36,7 @@ async function open(store?: SessionStore) {
   }
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'dock-claims',
-    backgroundWork: false,
+    liveLoops: false,
   })
   registries.push(registry)
   return registry

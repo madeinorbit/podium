@@ -231,7 +231,7 @@ describe('issue harness and model preferences belong to the issue member', () =>
     const { store } = await memberStore()
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      backgroundWork: false,
+      liveLoops: false,
     })
     registries.push(registry)
     const row = issueRowFixture({

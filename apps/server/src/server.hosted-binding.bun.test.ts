@@ -1,13 +1,13 @@
 /**
- * A CONFIGURED HOSTED SERVER SERVES ITS BOUND WORKSPACE PAST EVERY GATE
- * (POD-7309, review F4).
+ * A CONFIGURED HOSTED SERVER SERVES THE WORKSPACE A REQUEST NAMES PAST EVERY GATE
+ * (POD-7309, review F4; POD-8102).
  *
- * `startServer({ mode: 'hosted', workspaceId, workspaceSlug })` on each store
- * engine, with a deployment mode chosen so the data plane serves, and with the
- * real sync worker thread (under `bun test`, as `server.postgres.bun.test.ts`
- * explains). A signed-in member who names the loaded workspace reaches the
- * tRPC context, the sync worker and the artifact route with the bound
- * workspace; a request that names none or another is refused at the edge.
+ * A hosted server names no workspace at start (POD-8102): the test provisions one, then
+ * `startServer({ mode: 'hosted', holdForTests: [id] })` on each store engine, with a
+ * deployment mode chosen so the data plane serves, and with the real sync worker thread
+ * (under `bun test`, as `server.postgres.bun.test.ts` explains). A signed-in member who names
+ * the workspace by id reaches the tRPC context, the sync worker and the artifact route with
+ * it bound; a request that names none or one that does not exist is refused at the edge.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -15,12 +15,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const { startServer } = await import('./server')
-const { DATABASE_URL_ENV } = await import('./store')
+const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
 const { cookieOf, httpsFacts } = await import('./test-support/test-identity')
 
 const WORKSPACE = 'ws_bound_hosted'
-const SLUG = 'bound'
 
 for (const engine of ['sqlite', 'pg'] as const) {
   describe(`a configured hosted server (${engine})`, () => {
@@ -48,12 +47,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
         database = await bunPgTestDatabase()
         process.env[DATABASE_URL_ENV] = database.url
       } else delete process.env[DATABASE_URL_ENV]
-      server = await startServer({
-        port: 0,
-        mode: 'hosted',
-        workspaceId: WORKSPACE,
-        workspaceSlug: SLUG,
+      // Provisioned before the start: a hosted server names no workspace (POD-8102).
+      const provisioning = await StoreDatabase.open(storeLocation(), null, {
+        bootWorkspace: WORKSPACE,
       })
+      await provisioning.close()
+      server = await startServer({ port: 0, mode: 'hosted', holdForTests: [WORKSPACE] })
       const { memberships, core } = server.identity
       // The root creates a hosted workspace with its first admin.
       await memberships.adopt({
@@ -105,26 +104,30 @@ for (const engine of ['sqlite', 'pg'] as const) {
       rmSync(stateDir, { recursive: true, force: true })
     }, 60_000)
 
-    it('loads the workspace its root named', () => {
+    it('holds the workspace the test named, and only that one', () => {
+      expect(server.hosts.data.loadedIds()).toEqual([WORKSPACE])
       expect(server.registry.sessionStore.workspaceId).toBe(WORKSPACE)
       expect(server.identity.workspaceId).toBe(WORKSPACE)
     })
 
     it("answers the member's status in the bound workspace", async () => {
-      for (const naming of [{ 'Podium-Workspace': SLUG }, { 'Podium-Workspace-Id': WORKSPACE }]) {
+      for (const naming of [
+        { 'Podium-Workspace': WORKSPACE },
+        { 'Podium-Workspace-Id': WORKSPACE },
+      ]) {
         const status = await get('/auth/status', naming)
         expect(await status.json()).toMatchObject({ authed: true, syncBoundaryId: WORKSPACE })
       }
     })
 
     it('serves a tRPC query to the member, with the bound workspace in its context', async () => {
-      const response = await get('/trpc/machines.list', { 'Podium-Workspace': SLUG })
+      const response = await get('/trpc/machines.list', { 'Podium-Workspace': WORKSPACE })
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ result: { data: expect.anything() } })
     })
 
     it("serves the bound workspace's bootstrap from the sync worker", async () => {
-      const response = await get('/sync/bootstrap', { 'Podium-Workspace': SLUG })
+      const response = await get('/sync/bootstrap', { 'Podium-Workspace': WORKSPACE })
       expect(response.status).toBe(200)
       const records = (await response.text())
         .trim()
@@ -133,12 +136,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(records.some((record) => record.type === 'feedBootstrap')).toBe(true)
     }, 60_000)
 
-    it('reaches the artifact route for a path naming the bound workspace, by slug or id', async () => {
-      for (const segment of [SLUG, WORKSPACE]) {
+    it('reaches the artifact route for a path naming the bound workspace by id', async () => {
+      for (const segment of [WORKSPACE]) {
         const response = await get(
           `/files/artifact/workspace/${segment}/iss_none/art_none/a.html`,
           {
-            'Podium-Workspace': SLUG,
+            'Podium-Workspace': WORKSPACE,
           },
         )
         // The route's own answer for an artifact that does not exist.

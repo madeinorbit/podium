@@ -6,7 +6,11 @@
  */
 
 import type { WorkspaceId } from '@podium/model'
-import type { WsWorkspaceBinding } from '../gateway/ws-server'
+import { WorkspaceSockets } from '../gateway/workspace-sockets'
+import type { SocketHosts, WsWorkspaceBinding } from '../gateway/ws-server'
+import type { LiveComposition } from '../live/live-composition'
+import type { DataComposition } from '../workspace-composition'
+import { HostRefusal, type WorkspaceHold } from '../workspace-host'
 
 /** Every upgrade bound to the registry's own workspace, as the edge binds it. */
 export const bindToRegistry =
@@ -16,4 +20,37 @@ export const bindToRegistry =
 /** For a handler that is never asked to upgrade (timers, frame parsing). */
 export const noUpgradeExpected = async (): Promise<WsWorkspaceBinding> => {
   throw new Error('this test does not upgrade a socket')
+}
+
+/**
+ * ONE REGISTRY AS THE PROCESS'S TWO HOSTS (POD-8102), for a socket test built on a registry of
+ * its own: the registry's workspace is the only one they serve, held for the test's whole life.
+ * A hold of another workspace is refused `workspace_not_served`, as the hosts refuse one that
+ * does not exist.
+ */
+export function registryHosts(registry: {
+  readonly sessionStore: { readonly workspaceId: WorkspaceId }
+}): SocketHosts {
+  const id = registry.sessionStore.workspaceId
+  const data = { id, store: registry.sessionStore } as unknown as DataComposition
+  const live = {
+    id,
+    data,
+    registry,
+    sockets: new WorkspaceSockets(),
+  } as unknown as LiveComposition
+  const hold =
+    <C>(workspace: C) =>
+    async (asked: WorkspaceId): Promise<WorkspaceHold<C>> => {
+      if (asked !== id) throw new HostRefusal('workspace_not_served', asked)
+      return { workspace, release: () => {} }
+    }
+  return {
+    data: { acquire: hold(data) },
+    live: {
+      acquire: hold(live),
+      loaded: (asked) => (asked === id ? live : undefined),
+      loadedIds: () => [id],
+    },
+  }
 }

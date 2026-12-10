@@ -92,6 +92,20 @@ export interface EffectsRunnerDeps {
   readonly now: () => number
   /** Schedule the slow sweep; returns a cancel. Injected so tests drive time. */
   readonly every?: (ms: number, fn: () => void) => () => void
+  /**
+   * A RUN HOLDS ITS WORKSPACE (POD-8102, design 3.5): asked before a dispatch or a recovery
+   * claims its record. The release it returns is called once the run has settled. Undefined:
+   * the workspace is closing here, and the record is left as it is for the next holder.
+   * Absent: runs hold nothing (a runner built alone).
+   */
+  readonly holdRun?: () => Promise<(() => void) | undefined>
+  /**
+   * RECOVERY IS NOT PART OF A SWEEP (POD-8102, design 3.3): a sweep that reads a `running`
+   * record with no live run in this process calls this instead of recovering it, and the
+   * owner runs its recovery pass, which calls {@link EffectsRunner.recoverLeftRunning}.
+   * Absent: the sweep recovers such records itself (a runner built alone).
+   */
+  readonly onLeftRunning?: () => void
 }
 
 interface LiveRun {
@@ -119,8 +133,11 @@ export class EffectsRunner {
 
   constructor(private readonly deps: EffectsRunnerDeps) {}
 
-  /** Follow effect changes from every process, sweep once now, then on the slow cadence. */
-  start(): void {
+  /**
+   * Follow effect changes from every process, then sweep on the slow cadence. `firstSweep:
+   * false`: the owner runs the first sweep itself, after its load (POD-8102).
+   */
+  start(options: { readonly firstSweep?: boolean } = {}): void {
     if (this.unsubscribe !== undefined) return
     this.unsubscribe = this.deps.localRefresh.on(['effect'], async (change) => {
       if ('all' in change) return void this.sweep()
@@ -130,7 +147,7 @@ export class EffectsRunner {
     this.stopTimer = every(EFFECT_SWEEP_INTERVAL_MS, () => {
       void this.sweep()
     })
-    void this.sweep()
+    if (options.firstSweep !== false) void this.sweep()
   }
 
   /** Stop listening and sweeping; aborts live runs and waits for them to settle. */
@@ -217,8 +234,12 @@ export class EffectsRunner {
     for (const row of await repo.listInStatus('pending', EFFECT_SWEEP_BATCH)) {
       if (!this.live.has(row.id)) this.track(this.dispatch(row.id))
     }
-    for (const row of await repo.listInStatus('running', EFFECT_SWEEP_BATCH)) {
-      if (!this.live.has(row.id)) this.track(this.recover(row))
+    const leftRunning = (await repo.listInStatus('running', EFFECT_SWEEP_BATCH)).filter(
+      (row) => !this.live.has(row.id) && row.machineId === undefined,
+    )
+    if (leftRunning.length > 0) {
+      if (this.deps.onLeftRunning !== undefined) this.deps.onLeftRunning()
+      else for (const row of leftRunning) this.track(this.recover(row))
     }
     await this.sweepWrite(
       async (scope) =>
@@ -241,6 +262,22 @@ export class EffectsRunner {
       return full
     })
     await this.drainOffFeed(backlogged)
+  }
+
+  /**
+   * THE RECOVERY PASS'S STEP (POD-8102): every `running` record with no live run in this
+   * process goes to its executor's `recover`, which checks the world. Resolves once they
+   * settled.
+   */
+  async recoverLeftRunning(): Promise<number> {
+    if (this.stopped) return 0
+    const rows = (await this.deps.repo.listInStatus('running', EFFECT_SWEEP_BATCH)).filter(
+      (row) => !this.live.has(row.id) && row.machineId === undefined,
+    )
+    const runs = rows.map((row) => this.recover(row))
+    for (const run of runs) this.track(run)
+    await Promise.all(runs)
+    return rows.length
   }
 
   /**
@@ -273,6 +310,18 @@ export class EffectsRunner {
     const live: LiveRun = { abort: new AbortController(), stop: new AbortController() }
     // Held from before the claim, so a second dispatch in the same tick returns.
     this.live.set(id, live)
+    const release = await this.holdRun()
+    if (release === null) {
+      this.live.delete(id)
+      return
+    }
+    // The hold can wait for the workspace's load to finish: a runner stopped meanwhile runs
+    // nothing (POD-8102).
+    if (this.stopped) {
+      this.live.delete(id)
+      release?.()
+      return
+    }
     try {
       const { repo, registry, now } = this.deps
       const row = await repo.get(id)
@@ -310,7 +359,14 @@ export class EffectsRunner {
       log.warn('effects: dispatch failed', { id, error: describeError(error) })
     } finally {
       this.live.delete(id)
+      release?.()
     }
+  }
+
+  /** The run's hold on its workspace: null when the workspace is closing here (no run). */
+  private async holdRun(): Promise<(() => void) | undefined | null> {
+    if (this.deps.holdRun === undefined) return undefined
+    return (await this.deps.holdRun().catch(() => undefined)) ?? null
   }
 
   /** A `running` record with no live run: the executor checks the world. */
@@ -320,6 +376,11 @@ export class EffectsRunner {
     if (row.machineId !== undefined) return
     const live: LiveRun = { abort: new AbortController(), stop: new AbortController() }
     this.live.set(row.id, live)
+    const release = await this.holdRun()
+    if (release === null) {
+      this.live.delete(row.id)
+      return
+    }
     try {
       const executor = this.deps.registry.get(row.kind)
       const parsed = executor?.input.safeParse(row.input)
@@ -332,6 +393,7 @@ export class EffectsRunner {
       log.warn('effects: recovery failed', { id: row.id, error: describeError(error) })
     } finally {
       this.live.delete(row.id)
+      release?.()
     }
   }
 

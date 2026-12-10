@@ -22,7 +22,6 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { RelayResult } from './modules/machine-queries/pipe'
-import { deriveRepoId } from './repo-id'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import type { LinkWrites } from './test-support/core-test-machine-queries'
 import { fixtureInventory } from './test-support/daemon-inventory'
@@ -172,7 +171,8 @@ async function pipeEnv(
 
 /** A daemon paired through process `index` (a process with the machine role). */
 async function pairedThrough(cluster: Cluster, index: number): Promise<CoreTestDaemon> {
-  const { code } = await cluster.client(0).machines.pairingCode.mutate({ podiumManaged: false })
+  // Minted there: an api process answers `machines.pairingCode` with 503 until POD-8105.
+  const { code } = (await cluster.session(index, { op: 'pairingCode' })) as { code: string }
   return await cluster.pairDaemon(index, code)
 }
 
@@ -356,7 +356,9 @@ test.each([
     // FILE QUERIES (POD-8024) through the relay. The asking process (the api one) removes forged
     // server fields and fills them from stored facts (`forMachine`); the link holder keeps them
     // and prepares nothing again, so the daemon gets exactly the prepared request.
-    await cluster.client(0).repos.add.mutate({ machineId, path: '/core-test' })
+    // The repository row, written on the machine process: an api process answers `repos.add`
+    // with 503 until POD-8105.
+    await cluster.session(1, { op: 'addRepo', machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
       row: { sessionId: 'file-query-session', machineId, status: 'hibernated' },
@@ -619,7 +621,7 @@ test.each([
       'the git machine is linked',
     )
     const root = '/core-test/git-read'
-    await cluster.client(0).repos.add.mutate({ machineId, path: root })
+    await cluster.session(1, { op: 'addRepo', machineId, path: root })
     const marker = `git-read-marker-${engine}-${Date.now()}`
     const request = { op: 'statusProbe' as const, cwd: root, args: { ref: marker } }
     const local = (await cluster.machineQueries(1, {
@@ -672,7 +674,7 @@ test.each([
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: checkout scans from the api reach the machine and worker process', async (engine) => {
+] as const)('%s: checkout scans from an api process answer 503 until POD-8105; members never ask the scan', async (engine) => {
   const roles = { 0: 'api', 1: 'machine,worker' }
   const cluster = await startCoreTestCluster(engine, { roles, env: await pipeEnv(engine, roles) })
   let socket: WebSocket | undefined
@@ -698,53 +700,28 @@ test.each([
       async () => (await linkRow(cluster, 0, machineId)) !== null,
       'checkout link is visible to the api',
     )
-    await cluster.client(0).repos.add.mutate({ machineId, path: repository.path })
-    await reports.send([{ kind: 'repositoryCheckouts', body: repository }])
-    type Facts = {
-      roots: string[]
-      repos: { path: string; repoId: string; originUrl: string | null }[]
-      checkouts: { path: string }[]
-    }
-    const facts = async () =>
-      (await cluster.machineQueries(0, { op: 'checkoutFacts', machineId })) as Facts
-    const added = await facts()
-    expect(added.repos.find((r) => r.path === repository.path)).toMatchObject({
-      originUrl: repository.originUrl,
-      repoId: deriveRepoId({ machineId, path: repository.path, originUrl: repository.originUrl }),
-    })
-    const folder = await cluster
-      .client(0)
-      .discovery.scanFolder.mutate({ machineId, path: '/checkout-test' })
-    expect(folder.repositories.map((r) => r.path)).toContain(repository.path)
-    const discovered = await cluster
-      .client(0)
-      .discovery.scanMachine.mutate({ machineId, deep: false, atPath: '/checkout-test' })
-    expect(discovered.repos.map((r) => r.path)).toContain(repository.path)
-    await until(
-      async () =>
-        (await facts()).checkouts.some((checkout) => checkout.path === '/checkout-test/feature'),
-      'checkout report published the worktree',
-    )
-    const memory = await cluster.client(0).machineQueries.ask.query({
-      machineId,
-      kind: 'host.memory-breakdown',
-      request: { roots: ['/forged'] },
-    })
-    expect(memory.ok).toBe(true)
-    if (!memory.ok) throw new Error('memory query refused')
-    const breakdown = MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(memory.answer)
-    expect(breakdown.projects.map((project) => project.root).sort()).toEqual(
-      [repository.path, '/checkout-test/feature'].sort(),
-    )
+    // UNTIL POD-8105 (POD-8102): `repos.add` and the two scans are registry writes, which an api
+    // process answers with 503. POD-8105 restores this test's scans from the api process: the
+    // repository added and published, the folder and machine scans, and the memory breakdown.
+    const fromApi = [
+      () => cluster.client(0).repos.add.mutate({ machineId, path: repository.path }),
+      () => cluster.client(0).discovery.scanFolder.mutate({ machineId, path: '/checkout-test' }),
+      () =>
+        cluster
+          .client(0)
+          .discovery.scanMachine.mutate({ machineId, deep: false, atPath: '/checkout-test' }),
+    ]
+    for (const call of fromApi) await expect(call()).rejects.toThrow(/machine_role_required/)
+    // Nothing from the api process reached the machine (its connect scan names no root).
     expect(
-      (
-        machine.asked.findLast((query) => query.kind === 'host.memory-breakdown')?.request as {
-          roots: string[]
-        }
-      ).roots.sort(),
-    ).toEqual([repository.path, '/checkout-test/feature'].sort())
-    expect(machine.asked.filter((q) => q.kind === 'checkout.scan').length).toBeGreaterThanOrEqual(3)
-    // The kind is server-only; clients enter through repository commands and effects.
+      machine.asked.filter(
+        (q) =>
+          q.kind === 'checkout.scan' &&
+          ((q.request as { roots?: string[] }).roots ?? []).length > 0,
+      ),
+    ).toEqual([])
+    // The kind is server-only; clients enter through repository commands and effects. A member's
+    // ask is answered on the api process (stored facts, relayed).
     expect(
       await cluster
         .client(0)
@@ -761,15 +738,6 @@ test.each([
       request: { roots: [repository.path] },
     })
     expect(offline).toMatchObject({ ok: false, reason: 'machine-offline' })
-    await cluster.client(0).repos.add.mutate({ machineId, path: '/checkout-test/offline' })
-    const absent = await facts()
-    expect(absent.roots.sort()).toEqual(
-      [repository.path, '/checkout-test/offline', '/checkout-test/feature'].sort(),
-    )
-    expect(absent.repos.find((r) => r.path === '/checkout-test/offline')).toMatchObject({
-      originUrl: null,
-      repoId: deriveRepoId({ machineId, path: '/checkout-test/offline' }),
-    })
   } finally {
     socket?.close()
     await cluster.close()

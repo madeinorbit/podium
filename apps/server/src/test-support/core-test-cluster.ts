@@ -28,6 +28,7 @@ import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMachineQueriesOp } from './core-test-machine-queries'
 import type { CoreMachineReportsOp } from './core-test-machine-reports'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
+import { type CoreWorkspaceOp, ON_DEMAND_WORKSPACES_ENV } from './core-test-on-demand'
 import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { CoreShippingOp } from './core-test-shipping'
@@ -213,6 +214,14 @@ export type CoreSessionOp =
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
   /**
+   * A pairing code minted for the first administrator by this process's registry (POD-8102): a
+   * process with the machine role, since an api process answers `machines.pairingCode` with 503
+   * until POD-8105.
+   */
+  | { op: 'pairingCode' }
+  /** A repository row of `machineId`, written through the workspace's ledger (POD-8102). */
+  | { op: 'addRepo'; machineId: string; path: string }
+  /**
    * Freeze this process with SIGSTOP right after the next `sessionCwd` report's transaction
    * commits, before anything that runs after the commit (POD-8004). Kill it to crash it there.
    */
@@ -294,6 +303,8 @@ export type CoreTestCommand =
   | ({ type: 'machineReports'; id: number } & CoreMachineReportsOp)
   /** Machine queries and `machine_links` in one process (POD-8030). */
   | ({ type: 'machineQueries'; id: number } & CoreMachineQueriesOp)
+  /** One named workspace of a Core that loads its workspaces on demand (POD-8102). */
+  | ({ type: 'workspace'; id: number } & CoreWorkspaceOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
@@ -320,6 +331,7 @@ export type CoreTestReply =
   | { type: 'memoryRefreshDone'; id: number; value?: unknown; error?: string }
   | { type: 'machineReportsDone'; id: number; value?: unknown; error?: string }
   | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
+  | { type: 'workspaceDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -598,7 +610,14 @@ function spawnCore(
   ).then(({ port, workspaceId, cookie }) => {
     if (child.pid === undefined) throw new Error('Core reported ready without a process ID')
     signIn.cookie ??= cookie
-    if (!signIn.cookie) throw new Error('Core fixture did not establish its browser sign-in')
+    // A process without the `api` role holds no identity to sign in with (POD-8102): the first
+    // process that has it signs in, and a cluster of workers alone has no browser sign-in.
+    // A Core that loads its workspaces on demand holds none at start, so it signs nobody in.
+    const signsIn =
+      (roles === undefined || roles.split(',').includes('api')) &&
+      extraEnv[ON_DEMAND_WORKSPACES_ENV] === undefined
+    if (!signIn.cookie && signsIn)
+      throw new Error('Core fixture did not establish its browser sign-in')
     const address = `127.0.0.1:${port}`
     route = {
       pid: child.pid,
@@ -607,7 +626,10 @@ function spawnCore(
       feedSocketUrl: `ws://${address}/feed?cap=${CAP_SYNC_HTTP_V1}`,
       daemonSocketUrl: `ws://${address}/daemon`,
       workspaceId,
-      clientHeaders: { ...routedHeaders(workspaceId), cookie: signIn.cookie },
+      clientHeaders: {
+        ...routedHeaders(workspaceId),
+        ...(signIn.cookie === undefined ? {} : { cookie: signIn.cookie }),
+      },
     }
     return route
   })
@@ -747,6 +769,20 @@ function spawnCore(
       )
       child.send({ type: 'readTestSettingState', id, machineId } satisfies CoreTestCommand)
       return (await reply).state
+    },
+    async workspace(op: CoreWorkspaceOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'workspaceDone' }> =>
+          reply.type === 'workspaceDone' && reply.id === id,
+        () => describe('running a workspace operation'),
+        20_000,
+      )
+      child.send({ type: 'workspace', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
     },
     async session(op: CoreSessionOp): Promise<unknown> {
       const id = ++requestId
@@ -1153,11 +1189,18 @@ export async function startCoreTestCluster(
    * A new daemon pairs with `code` through process `index` (POD-7998): the code may have been
    * minted by any process. Throws when the handshake is refused; the error names the reason.
    */
-  async function pairDaemon(index: number, code: string): Promise<CoreTestDaemon> {
-    const machineId = asMachineId(randomUUID())
-    const key = mintSigningKeyPair()
+  async function pairDaemon(
+    index: number,
+    code: string,
+    workspaceId?: string,
+    /** The machine's id: one machine paired in two workspaces names the same (POD-8102). */
+    reuse?: CoreTestDaemon,
+  ): Promise<CoreTestDaemon> {
+    const machineId = reuse?.machineId ?? asMachineId(randomUUID())
+    const key = reuse?.key ?? mintSigningKeyPair()
     const publicKey = machinePublicKeyWire(key)
-    const { socket, reply } = await openDaemonSocket(route(index), {
+    const at = route(index)
+    const { socket, reply } = await openDaemonSocket(workspaceId ? { ...at, workspaceId } : at, {
       credential: { kind: 'pairCode', code, publicKey },
       claims: { machineId, hostname: 'core-test-daemon' },
     })
@@ -1372,6 +1415,38 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.sessionRow(op)
+    },
+    /** An operation on one named workspace of process `index`, which loads them on demand. */
+    async workspace(index: number, op: CoreWorkspaceOp): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.workspace(op)
+    },
+    /**
+     * Process `index`'s route for workspace `workspaceId` (POD-8102): its requests and sockets
+     * name that workspace, with the given sign-in, or none.
+     */
+    routeIn(index: number, workspaceId: string, cookie?: string): CoreTestRoute {
+      return {
+        ...route(index),
+        workspaceId,
+        clientHeaders: {
+          ...routedHeaders(workspaceId),
+          ...(cookie === undefined ? {} : { cookie }),
+        },
+      }
+    },
+    /** A tRPC client of workspace `workspaceId` on process `index`, signed in with `cookie`. */
+    clientIn(index: number, workspaceId: string, cookie: string) {
+      return createTRPCClient<AppRouter>({
+        links: [
+          httpBatchLink({
+            url: `${route(index).httpUrl}/trpc`,
+            headers: { ...routedHeaders(workspaceId), cookie },
+          }),
+        ],
+      })
     },
     /** Create a session on a machine, or read what the database holds for one, in process `index`. */
     async session(index: number, op: CoreSessionOp): Promise<unknown> {

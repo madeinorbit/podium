@@ -30,7 +30,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
           expect(await cluster.effectOnce(index, { op: 'count', scenario: SCENARIO })).toBe(1)
       },
       {
-        roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
+        // Separate machine processes (POD-8102): the trigger runs on the live registry, which only a
+        // process with the `machine` role holds; hosted `api,machine` is not a supported shape.
+        roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
         triggerAt: [0, 1],
         machineAt: 2,
       },

@@ -72,7 +72,7 @@ import {
 const log = createLogger('server:gateway:daemon')
 
 /** At most one frame may wait behind the credential frame on an unauthenticated socket. */
-const MAX_QUEUED_PREAUTH_FRAMES = 1
+export const MAX_QUEUED_PREAUTH_FRAMES = 1
 
 // The DEVICE half of a machine principal is the connection it arrived on (ADR 3
 // Amendment 1 D14.1), so each daemon socket gets a process-local id. It is not
@@ -483,7 +483,14 @@ export function wireDaemonSocket(
       })
     return preAuthSerial
   })
-  ws.on('close', () => {
+  // THE DETACH WORK, ONCE (POD-8102, design 3.6): the socket's close runs it, or the live
+  // composition's close runs it first, with the socket still open, and the late close finds
+  // nothing left to do.
+  let detached = false
+  const detach = (): void => {
+    if (detached) return
+    detached = true
+    registry.openDaemonLinks.delete(detach)
     unregisterCredential?.()
     acceptedCaps.clear()
     if (principal && link !== undefined) registry.daemonLinks.disconnected(principal.machine, ws)
@@ -493,7 +500,9 @@ export function wireDaemonSocket(
       if (recoveryTransportOnly(registry)) registry.modules.machines.detach(principal.machine, send)
       else if (transport) registry.gateway.detachDaemon(principal, transport)
     }
-  })
+  }
+  registry.openDaemonLinks.add(detach)
+  ws.on('close', detach)
 }
 
 /** Parent-owned machine presence and update plane. */
@@ -695,7 +704,11 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       })
     return preAuthSerial
   })
-  ws.on('close', async () => {
+  let detached = false
+  const detach = async (): Promise<void> => {
+    if (detached) return
+    detached = true
+    registry.openDaemonLinks.delete(detach)
     unregisterCredential?.()
     if (!principal || !send) return
     try {
@@ -710,5 +723,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
     } catch (error) {
       warnDroppedFrame('machine', error)
     }
-  })
+  }
+  registry.openDaemonLinks.add(detach)
+  ws.on('close', detach)
 }

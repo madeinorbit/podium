@@ -142,7 +142,8 @@ describe('server process roles', () => {
       'machine.sockets',
       'worker.signInCarryOverSweep',
       'worker.snapshotCatalogue',
-      'worker.updateTargetRefresh',
+      // The update target's refresh runs on the permanent live composition (POD-8102).
+      'machine.updateTargetRefresh',
       'worker.tempFileSweep',
     ]) {
       expect(server.started(), part).toContain(part)
@@ -152,7 +153,8 @@ describe('server process roles', () => {
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.jobs().backgroundWorker?.name).toBe('background worker')
     expect(server.localDaemonLink).toBeDefined()
-    expect(server.registry.backgroundWork).toBe(true)
+    // The loops of a live composition run with the machine role (POD-8102).
+    expect(server.registry.liveLoops).toBe(true)
     expect(
       (server.registry as unknown as Record<string, unknown>).credentialExpirySweep,
     ).toBeUndefined()
@@ -177,7 +179,11 @@ describe('server process roles', () => {
     expect(server.started()).not.toContain('machine.queryPipe')
     expectOnlyRoles(server, ['api'])
     expect(server.localDaemonLink).toBeUndefined()
-    expect(server.registry.backgroundWork).toBe(false)
+    // An api process holds the workspace's data composition and no session object (POD-8102).
+    expect(server.permanent?.data).toBeDefined()
+    expect(server.permanent?.live).toBeUndefined()
+    expect(server.hosts.live).toBeUndefined()
+    expect(() => server.registry).toThrow()
   })
 
   it('machine alone accepts /client, /daemon and /machine, refuses /feed, and answers no HTTP route but /health', async () => {
@@ -200,7 +206,8 @@ describe('server process roles', () => {
     expectOnlyRoles(server, ['machine'])
     // The in-process daemon link is a daemon link: the machine role's.
     expect(server.localDaemonLink).toBeDefined()
-    expect(server.registry.backgroundWork).toBe(false)
+    // The loops run where the links are: the machine role's (POD-8102).
+    expect(server.registry.liveLoops).toBe(true)
   })
 
   it('worker alone runs the sweeps and background jobs behind a loopback-only listener', async () => {
@@ -217,8 +224,6 @@ describe('server process roles', () => {
     expect(server.started()).toContain('listener.loopback')
     expect(server.started()).not.toContain('listener')
     for (const part of [
-      'worker.signInCarryOverSweep',
-      'worker.updateTargetRefresh',
       'worker.tempFileSweep',
       // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.
       'worker.jobs',
@@ -229,16 +234,14 @@ describe('server process roles', () => {
     expect(server.started()).not.toContain('worker.backgroundWorker')
     expectOnlyRoles(server, ['worker'])
     expect(server.localDaemonLink).toBeUndefined()
-    expect(server.registry.backgroundWork).toBe(true)
-    expect(
-      (server.registry as unknown as Record<string, unknown>).credentialExpirySweep,
-    ).toBeUndefined()
-    expect(
-      (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
-    ).toBeUndefined()
+    // The background worker builds no composition and no registry (POD-8102): the parts that
+    // need the workspace (the sign-in carry-over, the update target) run where it is held.
+    expect(server.permanent).toBeUndefined()
+    expect(server.hosts.live).toBeUndefined()
+    expect(server.hosts.data.loadedIds()).toEqual([])
+    expect(server.started()).not.toContain('worker.signInCarryOverSweep')
+    expect(server.started()).not.toContain('machine.updateTargetRefresh')
     expect(server.started()).not.toContain('worker.identityChanges')
-    // No role keeps a message sweep: waiting mail is the `messages.deliver` job's (POD-7917).
-    expect((server.registry as unknown as Record<string, unknown>).messageSweep).toBeUndefined()
   })
 
   it('reads PODIUM_SERVER_ROLES when the root names none; an explicit list wins', async () => {

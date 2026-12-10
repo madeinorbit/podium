@@ -439,11 +439,20 @@ A hosted deployment runs a pool of processes per role over one Postgres.
 
 | Role | What the process runs |
 |---|---|
-| `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. |
-| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). |
+| `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. It loads a workspace's data (its store, files and identity) on the first request that names it and drops it when idle; it never holds a workspace's session objects, so a tRPC procedure that needs them answers `503 machine_role_required` there. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). It loads a workspace's live state (its sessions, machines and messaging) after a link or client socket is admitted, and runs that workspace's loops: the effect runner and its sweep, machine nudges and commands, shipping retries, the delivery and queued-input sweeps, the quota sampler and backfill, the operations cleanup. On a self-hosted server it also runs the update target's resolution and refresh and the update reconciler's boot sweep. |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
-| `worker` | Background work: the janitor thread and its maintenance channel, the registry's sweeps (delivery, queued input, credential expiry, files), the effect runner and its sweep, shipping retries, the quota sampler and backfill, the parent-branch watch, the identity sweep and membership catch-up, update-target resolution and refresh, the transcript lake conversion and the recovery-snapshot catalogue. |
+| `worker` | Background work that needs no workspace loaded: the background jobs (below), the sweep of temp files left by interrupted writes and, in a process that also holds the self-hosted workspace, the sign-in carry-over sweep, the transcript lake conversion and the recovery-snapshot catalogue. A worker-only process builds no workspace composition and no session registry. |
 | `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
+
+**Workspaces load on demand.** A hosted process names no workspace when it starts. Its `api`
+role loads a workspace's data on the first request that names it; its `machine` role loads the
+workspace's live state only once a daemon link or a client socket of that workspace is admitted,
+and drops it 60 seconds after the last one closed (a workspace that admitted nobody is dropped at
+once). A self-hosted server holds its one workspace for its whole life, through the same code.
+`/version` reports how many workspaces a process holds, never which. With the local file
+storage backend, the self-hosted workspace keeps its files in the state folder itself and any other
+workspace has its own folder, `workspaces/<id>/`, so one folder never holds two workspaces' files.
 
 **A hosted deployment must run at least one worker-only process** (`--roles worker`). With
 a role list, only a worker-only process runs the background jobs (POD-7291, below); a process

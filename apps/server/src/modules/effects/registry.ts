@@ -164,4 +164,13 @@ export class EffectExecutorRegistry {
   kinds(): string[] {
     return [...this.executors.keys()]
   }
+
+  /**
+   * Forget every executor (POD-8102). The registry is the data composition's and outlives a
+   * live load; the executors close over that load's modules, so its close empties the registry
+   * and the next live load registers its own. Meanwhile the workspace's effects are published.
+   */
+  clear(): void {
+    this.executors.clear()
+  }
 }

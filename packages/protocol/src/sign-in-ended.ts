@@ -16,3 +16,26 @@ export const SIGN_IN_ENDED_CLOSE = {
 } as const
 
 export type SignInEndedClose = (typeof SIGN_IN_ENDED_CLOSE)[keyof typeof SIGN_IN_ENDED_CLOSE]
+
+/**
+ * WHY THE SERVER ENDED A SOCKET OF A WORKSPACE IT SERVED (POD-8102; design "Many workspaces per
+ * machine process", POD-8084, sections 3.2, 3.6 and 4.4). Close codes, not frames: a client
+ * app or a daemon that does not know one treats it as an ordinary lost socket and redials.
+ */
+/** The process stopped serving the workspace (it stops, a limit, a move): redial. */
+export const WORKSPACE_MOVED_CLOSE = { code: 4503, reason: 'workspace_moved' } as const
+/** Another process holds the workspace's live traffic: redial, the router corrects itself. */
+export const WORKSPACE_HELD_ELSEWHERE_CLOSE = {
+  code: 4504,
+  reason: 'workspace_held_elsewhere',
+} as const
+/** The workspace has as many client sockets as it may have. */
+export const WORKSPACE_CONNECTION_LIMIT_CLOSE = {
+  code: 4429,
+  reason: 'workspace_connection_limit',
+} as const
+/** The workspace has as many machine links as it may have. */
+export const WORKSPACE_MACHINE_LIMIT_CLOSE = {
+  code: 4430,
+  reason: 'workspace_machine_limit',
+} as const

@@ -14,7 +14,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
         engine,
         `shells.claim-${state}`,
         undefined,
-        { roles: { 0: 'api', 1: 'api', 2: 'machine,worker' }, triggerAt: [0, 1], machineAt: 2 },
+        // Separate machine processes (POD-8102): the trigger runs on the live registry, which only a
+        // process with the `machine` role holds; hosted `api,machine` is not a supported shape.
+        {
+          roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
+          triggerAt: [0, 1],
+          machineAt: 2,
+        },
       )
       expect(seen.triggers).toEqual(['ok', 'ok'])
       expect(seen.counts).toEqual([1, 1])

@@ -13,10 +13,11 @@ import {
   asUserId,
   type SessionId,
 } from '@podium/model'
+import { loadConfig } from '@podium/runtime/config'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
-import { composedLedgerOf } from '../ledger-composition'
+import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
 import { jobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -27,13 +28,24 @@ import {
   defineCommandKind,
   getMachineCommand,
 } from '../modules/machine-commands'
+import { machineQueriesWithoutLinks } from '../modules/machine-queries/without-links'
 import { machineSettingsRegistry } from '../modules/machine-settings'
 import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
 import { MessageDeliveryService } from '../modules/messages/service'
 import { currentReaction } from '../modules/reactions/depth'
+import { SessionFactsReader } from '../modules/sessions/facts'
+import { SessionRecords } from '../modules/sessions/records'
+import type { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
-import type { MessageRow } from '../store'
+import {
+  type MessageRow,
+  StoreDatabase,
+  storeIsSecondWriter,
+  storeLocation,
+  storeMigratesAtBoot,
+  storeWakeUpOptions,
+} from '../store'
 import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
@@ -47,13 +59,15 @@ import type {
 } from './core-test-cluster'
 import { coreDeliveryRuns, coreTestDelivery } from './core-test-delivery'
 import { coreTestEffects } from './core-test-effects'
-import { coreTestGitWatch } from './core-test-git-watch'
+import { coreTestGitWatch, coreTestGitWatchOnStore } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-machine-queries'
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
+import { ON_DEMAND_IDLE_DROP_MS_ENV, onDemandWorkspaces } from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestShipping } from './core-test-shipping'
+import { runWorkspaceOp } from './core-test-workspaces'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -205,29 +219,80 @@ defineCoreTestQueryKinds()
 // The one machine-command kind, in tests only (POD-7688): no production kind exists yet.
 defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).passthrough() })
 
+// PROVISIONED BEFORE THE START (POD-8102): a hosted server names no workspace at start, so the
+// fixture boots the one its tests use, as the first start of a database did. A further writer
+// of the same SQLite file finds it booted.
+const storeAt = storeLocation(process.env, loadConfig())
+// WORKSPACES LOADED ON DEMAND (POD-8102): a test's own workspaces, provisioned here and never
+// held, so this Core loads each on first use as a hosted process does.
+const onDemand = onDemandWorkspaces(process.env)
+if (!storeIsSecondWriter(storeAt)) {
+  const booting = await StoreDatabase.open(storeAt, null, {
+    bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+    migrateAtBoot: storeMigratesAtBoot(),
+    wakeUp: storeWakeUpOptions(),
+  })
+  for (const id of onDemand ?? []) await booting.provisionWorkspace(id)
+  await booting.close()
+}
+const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
+
 // Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
-// server names the workspace it loads (POD-6959, since c23d430b86). The fixture loads the one its
-// database already holds; other workspace stores are opened lazily by the worker.
+// server names no workspace (POD-8102): the fixture holds the one its tests use for the whole
+// run (`holdForTests`, refused outside NODE_ENV=test); any other loads on demand.
 const startingServer = startServer({
   port: 0,
   mode: 'hosted',
   trustedProxyHops: 1,
-  workspaceId: SELF_HOSTED_WORKSPACE_ID,
+  ...(onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
+  ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
+  // The fixture's own effect runner replaces the server's (core-test-effects.ts).
+  ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 // Install before the boot's first worker scan can deliver a persisted push.
 const attentionPush =
   process.env.PODIUM_CORE_TEST_ATTENTION_PUSH === '1'
-    ? coreTestAttentionPush(startingServer.then((server) => server.registry))
+    ? coreTestAttentionPush(
+        startingServer.then(async (server) => ({
+          store:
+            server.permanent?.data.store ??
+            (await server.database.workspace(SELF_HOSTED_WORKSPACE_ID)),
+          registry: server.permanent?.live?.registry,
+        })),
+      )
     : undefined
 const server = await startingServer
-const store = server.registry.sessionStore
-const queuedInput = coreTestQueuedInput(server.registry)
-const delivery = coreTestDelivery(server.registry)
+// THE PERMANENT LIVE COMPOSITION, in a core with the `machine` role (POD-8102). A core without
+// it holds no registry: a helper built on one throws when a test asks it for something.
+const live = server.permanent?.live
+const onLive = <T extends object>(make: (registry: SessionRegistry) => T): T => {
+  if (live) return make(live.registry)
+  // A helper asked for here answers with an error, as a call or as a method, and never throws
+  // inside a message handler (that would end the core).
+  const absent = async (): Promise<never> => {
+    throw new Error(`this core (${[...server.roles].join(',')}) holds no live composition`)
+  }
+  return new Proxy(absent, {
+    apply: () => absent(),
+    get: (_target, property) => (property === 'then' ? undefined : () => absent()),
+  }) as unknown as T
+}
+// A worker-only core holds no composition at all: it reads the workspace's store directly.
+// A core without a composition (worker only) writes as its background jobs do: through a store
+// whose ledger is composed for it (`recordWritingStores`, the job runner's store).
+const store =
+  server.permanent?.data.store ??
+  (await recordWritingStores(server.database, {
+    effectExecutors: { get: () => undefined },
+    now: Date.now,
+  }).store(SELF_HOSTED_WORKSPACE_ID))
+const queuedInput = onLive(coreTestQueuedInput)
+const delivery = onLive(coreTestDelivery)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
-if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
+if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1' && live) {
   server.registry.modules.sessionToolMounts.register({
     source: 'test:server-mcp',
     mountName: 'podium',
@@ -240,14 +305,14 @@ if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
         : null,
   })
 }
-const gitWatch = coreTestGitWatch(server.registry)
-const shipping = coreTestShipping(server.registry)
+const gitWatch = live ? coreTestGitWatch(live.registry) : coreTestGitWatchOnStore(store)
+const shipping = onLive(coreTestShipping)
 let memoryRefresh: ReturnType<typeof coreTestMemoryRefresh> | undefined
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
 const effects =
-  effectMode === undefined
+  effectMode === undefined || !live
     ? undefined
-    : await coreTestEffects(server.registry, effectMode === 'execute')
+    : await coreTestEffects(live.registry, effectMode === 'execute')
 let dropWakeUps = false
 let dropped = 0
 // Gate the cross-process workspace wake-up SIGNALS (POD-7292): the local socket notice on
@@ -263,12 +328,14 @@ let stopWatching: (() => void) | undefined
 // Which sessions message delivery re-checked (POD-7843). The relay's local refresh calls the
 // service's method at call time, so wrapping the instance's method records every call.
 const eligibilityChecked: string[] = []
-const messagesService = server.registry.modules.messages
-const onSessionsEligibilityChanged =
-  messagesService.onSessionsEligibilityChanged.bind(messagesService)
-messagesService.onSessionsEligibilityChanged = async (changed) => {
-  for (const { sessionId } of changed) eligibilityChecked.push(sessionId)
-  await onSessionsEligibilityChanged(changed)
+const messagesService = live?.registry.modules.messages
+if (messagesService) {
+  const onSessionsEligibilityChanged =
+    messagesService.onSessionsEligibilityChanged.bind(messagesService)
+  messagesService.onSessionsEligibilityChanged = async (changed) => {
+    for (const { sessionId } of changed) eligibilityChecked.push(sessionId)
+    await onSessionsEligibilityChanged(changed)
+  }
 }
 // What this process's local refresh told a session listener since the test registered it: the
 // ids, or `all` when the feed lost track (POD-7944).
@@ -462,6 +529,29 @@ process.on('message', (command: CoreTestCommand) => {
         return { sessionId }
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
+      if (command.op === 'pairingCode') {
+        const owner = await store.users.earliestAdmin()
+        if (!owner) throw new Error('the pairing fixture needs its administrator')
+        const machines = server.registry.modules.machines
+        const ownerUserId = asUserId(owner.id)
+        const generation = await machines.ownerAuthzGeneration(ownerUserId)
+        return {
+          code: await machines.mintPairingCode({
+            ownerUserId,
+            ...(generation === undefined ? {} : { ownerAuthzGeneration: generation }),
+            podiumManaged: false,
+          }),
+        }
+      }
+      if (command.op === 'addRepo') {
+        const composition = composedLedgerOf(store)
+        if (!composition) throw new Error('the repository fixture needs the writing composition')
+        await composition.writes.system('boot.reconcile').commit({
+          write: async () =>
+            await store.repos.addRepo(command.path, asMachineId(command.machineId)),
+        })
+        return null
+      }
       if (command.op === 'stopAfterCwdCommit') {
         const reports = server.registry.modules.sessions.machineReports as {
           cwd: typeof server.registry.modules.sessions.machineReports.cwd
@@ -581,6 +671,18 @@ process.on('message', (command: CoreTestCommand) => {
       (error: unknown) =>
         process.send?.({
           type: 'sessionDone',
+          id: command.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies CoreTestReply),
+    )
+  }
+  if (command.type === 'workspace') {
+    void runWorkspaceOp(server, command).then(
+      (value) =>
+        process.send?.({ type: 'workspaceDone', id: command.id, value } satisfies CoreTestReply),
+      (error: unknown) =>
+        process.send?.({
+          type: 'workspaceDone',
           id: command.id,
           error: error instanceof Error ? error.message : String(error),
         } satisfies CoreTestReply),
@@ -818,11 +920,12 @@ process.on('message', (command: CoreTestCommand) => {
     return {
       session: await store.sessions.getSession(MAIL_MOVE_SESSION),
       issue,
+      // From the database, as the registry reads them: a worker core holds no registry.
       members: (
-        await server.registry.modules.sessions.readSessionFactsByIssue(
-          issue?.worktreePath ?? null,
-          MAIL_MOVE_A,
-        )
+        await new SessionFactsReader(
+          new Map(),
+          new SessionRecords({ store, sessions: new Map() }),
+        ).readByIssue(issue?.worktreePath ?? null, MAIL_MOVE_A)
       ).map((row) => row.sessionId),
       message: await store.messages.getMessage(MAIL_MOVE_MESSAGE),
     }
@@ -940,9 +1043,23 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
+/** The memory refresh reads a core without a live composition answers: the store's rows. */
+const storeOnlyMemoryRefresh = {
+  async run(op: CoreTestCommand & { type: 'memoryRefresh' }): Promise<unknown> {
+    if (op.op === 'telegramState') return (await store.telegramPoll.state()) ?? null
+    if (op.op === 'telegramNext')
+      return (await store.telegramPoll.next(op.botId, op.chatId)) ?? null
+    throw new Error(
+      `memory refresh ${op.op} needs a live composition, which this core does not hold`,
+    )
+  },
+} as unknown as Awaited<ReturnType<typeof coreTestMemoryRefresh>>
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'memoryRefresh') return
-  memoryRefresh ??= coreTestMemoryRefresh(server.registry)
+  // A core without a live composition (worker only) answers the store reads alone (POD-8102).
+  memoryRefresh ??= live
+    ? coreTestMemoryRefresh(live.registry)
+    : Promise.resolve(storeOnlyMemoryRefresh)
   void memoryRefresh
     .then(async (controls) => await controls.run(command))
     .then(
@@ -963,7 +1080,14 @@ process.on('message', (command: CoreTestCommand) => {
 let machineQueries: ReturnType<typeof coreTestMachineQueries> | undefined
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'machineQueries') return
-  machineQueries ??= coreTestMachineQueries(server.registry)
+  // A core without the `machine` role asks through a service that holds no link (POD-8102).
+  machineQueries ??= coreTestMachineQueries({
+    store,
+    registry: live?.registry,
+    queries:
+      live?.registry.modules.machineQueries ??
+      machineQueriesWithoutLinks(store, server.machineQueryPipe),
+  })
   void machineQueries(command).then(
     (value) =>
       process.send?.({ type: 'machineQueriesDone', id: command.id, value } satisfies CoreTestReply),
@@ -978,7 +1102,11 @@ process.on('message', (command: CoreTestCommand) => {
 let machineReports: ReturnType<typeof coreTestMachineReports> | undefined
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'machineReports') return
-  machineReports ??= coreTestMachineReports(server.registry)
+  machineReports ??= live
+    ? coreTestMachineReports(live.registry)
+    : async () => {
+        throw new Error('machine reports need a live composition, which this core does not hold')
+      }
   void machineReports(command).then(
     (value) =>
       process.send?.({ type: 'machineReportsDone', id: command.id, value } satisfies CoreTestReply),
@@ -1015,7 +1143,8 @@ process.once('SIGTERM', () => {
 })
 
 let cookie: string | undefined
-if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1') {
+// Only a core with the `api` role holds an identity to sign in with (POD-8102).
+if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1' && server.permanent?.data !== undefined) {
   const firstAdmin = await store.users.earliestAdmin()
   if (!firstAdmin?.accountId) throw new Error('Core fixture administrator has no account')
   cookie = cookieOf(

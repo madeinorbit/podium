@@ -70,12 +70,11 @@ export async function expectEffectOnceAcrossProcesses(
   })
   try {
     const [first, second] = triggerAt
-    // The pairing code from a process with the `api` role, the daemon's link on the
-    // `machine` process, as a client app and a machine reach them.
-    const { code } = await cluster
-      .client(first)
-      .machines.pairingCode.mutate({ podiumManaged: false })
-    const daemon = await cluster.pairDaemon(options.machineAt ?? 0, code)
+    // The pairing code minted by the `machine` process that takes the daemon's link: an api
+    // process answers `machines.pairingCode` with 503 until POD-8105 (POD-8102).
+    const machineAt = options.machineAt ?? 0
+    const { code } = (await cluster.session(machineAt, { op: 'pairingCode' })) as { code: string }
+    const daemon = await cluster.pairDaemon(machineAt, code)
     await cluster.effectOnce(first, { op: 'seed', scenario, machineId: daemon.machineId })
     const before = Number(await cluster.effectOnce(second, { op: 'count', scenario }))
     if (before !== 0) throw new Error(`${scenario}: ${before} effects before the trigger`)

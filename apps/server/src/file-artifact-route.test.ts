@@ -29,7 +29,7 @@ function selfHostedRoute(app: Hono, store: ArtifactStreamReader): void {
   registerArtifactRoute(
     app,
     workspaceArtifacts(SELF_HOSTED_WORKSPACE_ID, store),
-    edgeWorkspaceBinding('self-hosted', [{ id: SELF_HOSTED_WORKSPACE_ID, slug: null }]),
+    edgeWorkspaceBinding('self-hosted'),
   )
 }
 
@@ -277,24 +277,18 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     }
   })
 
-  it('on hosted, answers only a segment that names the bound workspace by id or slug', async () => {
+  it('on hosted, answers only a segment that names the bound workspace by id', async () => {
     const artifactsOf = await twoWorkspaces()
     const app = new Hono()
     bindRequestsTo(app, A, 'acme')
-    registerArtifactRoute(
-      app,
-      artifactsOf,
-      edgeWorkspaceBinding('hosted', [
-        { id: A, slug: 'acme' },
-        { id: B, slug: 'other' },
-      ]),
-    )
-    for (const segment of [A, 'acme']) {
+    registerArtifactRoute(app, artifactsOf, edgeWorkspaceBinding('hosted'))
+    for (const segment of [A]) {
       const own = await app.request(prefixed(segment))
       expect(own.status).toBe(200)
       expect(await own.text()).toBe(`BYTES OF ${A}`)
     }
-    for (const segment of [B, 'other', 'second']) {
+    // A slug is the hosted router's to resolve (POD-8102): it never reaches the route.
+    for (const segment of [B, 'acme', 'other', 'second']) {
       expect((await app.request(prefixed(segment))).status).toBe(404)
     }
   })

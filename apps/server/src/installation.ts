@@ -78,10 +78,10 @@ import {
   convertArtifactKeys,
   convertPendingUploadRecords,
 } from './migrations/artifact-key-conversion'
+import { ConvertingLake } from './migrations/lake-parts-conversion'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
-import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
@@ -116,7 +116,7 @@ import {
   timerSchedule,
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
-import type { InstallationFacts, MachineQueryPipe, ServerProcess } from './server-process-context'
+import type { InstallationFacts, ServerProcess } from './server-process-context'
 import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
 import type { PersistStep } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
@@ -157,8 +157,9 @@ export interface Installation extends InstallationFacts {
   /** What the tunnel utility last reported, for this server's public URL. */
   readTunnelHealth(): ReturnType<TunnelHealthStore['read']>
   readonly tunnelHealth: TunnelHealthStore
+  /** Start the lake conversion's pass, once the server listens (the worker role's). */
+  startLakeConversion(): void
   /** The Sync child and the background worker child of this process (POD-7767, POD-7291). */
-  readonly children: InstallationChildren
   /** Start what serves once the listener is bound: the Connect publisher. */
   startServing(): void
   /** The rows-only half's shutdown steps. */
@@ -327,6 +328,18 @@ export class InstallationChildren {
     this.stopStarting()
     await Promise.all([this.backgroundWorkerChild?.close(), this.syncChild?.close()])
   }
+}
+
+/**
+ * Where this process's Sync child runs (POD-7767): an explicit role list never starts one
+ * (hosted runs a `sync` pool), not even for a test.
+ */
+export function syncChildPlacementOf(
+  process: Pick<ServerProcess, 'rolesNamed' | 'options'>,
+): InstallationChildren['syncChildPlacement'] {
+  const env = globalThis.process.env
+  const isTestRun = env.VITEST !== undefined || env.NODE_ENV === 'test'
+  return process.rolesNamed ? 'off' : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
 }
 
 /**
@@ -528,30 +541,45 @@ export async function startInstallation(
     })
     await signInCarryOver.start()
   }
-  const isTestRun = env.VITEST !== undefined || env.NODE_ENV === 'test'
-  // An explicit role list never starts one (hosted runs a `sync` pool), not even for a test.
-  const syncChildPlacement = process.rolesNamed
-    ? 'off'
-    : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
-  const children = new InstallationChildren(process, syncChildPlacement)
-  // THE MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2). Every process can pass a
-  // machine query to the process that holds the machine's link; a process with the `machine`
-  // role listens (`startLiveInstallation`), so another process can pass one to it. The local
-  // adapter (a Unix socket in the state folder) unless the deployment configured the network one
-  // (`PODIUM_INTERNAL_*`); a malformed setting fails the boot here.
-  const machineQueryHolder = randomUUID()
-  const machineQueryPipe: MachineQueryPipe | undefined =
-    recoveryOnly || rehearsal
-      ? undefined
-      : {
-          holder: machineQueryHolder,
-          pipe: linkHolderPipeFor({
-            env,
-            listens: runs.machine,
-            stateDir: stateDir(),
-            holder: machineQueryHolder,
-          }),
-        }
+  // Reconcile the recovery-snapshot catalogue with what is actually on disk and,
+  // if anything is unproved, queue ONE background verifier (POD-3068). Not
+  // awaited and not on the readiness path: proving a snapshot reads a whole
+  // database, and boot may not wait for that any more than a request may.
+  // This is also where a 0.1.0 install's existing `<db>.backup-v*` files and the
+  // boot migration's own snapshots first enter the catalogue.
+  //
+  // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
+  // First the old plaintext keys leave the retained snapshots (POD-7252), on a
+  // worker thread and off the readiness path: a scrubbed snapshot changes size,
+  // so it is catalogued and proved after the scrub, not before it. With nothing
+  // to scrub this settles at once. It never rejects.
+  if (runs.worker) {
+    started.add('worker.snapshotCatalogue')
+    void store
+      .scrubLegacySnapshots()
+      .then(() => store.discoverDatabaseSnapshots())
+      .catch((error: unknown) =>
+        log.error('reconciling the recovery-snapshot catalogue failed', { err: error }),
+      )
+  }
+
+  // Legacy reads remain available while the background pass splits the lake.
+  // Mirror writes join the same per-file conversion before touching its parts.
+  const lakeConversionAbort = new AbortController()
+  const lake = !recoveryOnly
+    ? new ConvertingLake({
+        stateDir: stateDir(),
+        rows: store.conversations.mirror,
+        blobs: api.files,
+        workspaceId: api.id,
+        log,
+        fence: process.fence,
+        signal: lakeConversionAbort.signal,
+        // Parts on a bucket take no local disk, so there is nothing to preflight.
+        ...(process.fileStorage.backend === 'local' ? {} : { freeBytes: undefined }),
+      })
+    : undefined
+  let lakeConversionWork: Promise<unknown> | undefined
   const installation: Installation = {
     identity: installationIdentity,
     publicKey: installationPublicKey,
@@ -564,16 +592,15 @@ export async function startInstallation(
     useDevChannelFeed: (feed) => {
       devChannelFeed = feed
     },
-    backgroundFileWork: children.backgroundFileWork,
+    workspaceId: api.id,
+    lake,
     // The server move, the update reconciler and their operation kinds: one installation's,
     // so only a server with its own machine has them (POD-8148).
     services: process.capabilities.hostMachine ? buildInstallationServices : undefined,
-    machineQueryPipe,
     signInCarryOver,
     connect,
     tunnelHealth,
     readTunnelHealth,
-    children,
     startServing: () => {
       // Connect advertises where this server's HTTP app is reached: the api's.
       if (!recoveryOnly && !rehearsal && runs.api) {
@@ -581,10 +608,29 @@ export async function startInstallation(
         started.add('api.connectPublisher')
       }
     },
+    startLakeConversion: () => {
+      // The conversion's pass is the worker's (POD-8102, design 2.6): it reads and writes
+      // files, and holds no session.
+      if (!lake || !runs.worker || rehearsal) return
+      started.add('worker.lakeConversion')
+      lakeConversionWork = lake.run().catch((err) => {
+        if (!lakeConversionAbort.signal.aborted) {
+          log.warn('transcript lake conversion paused; will resume on restart', { err })
+        }
+      })
+    },
     persist: [
       // A sweep that outlives the server would delete against a closed store.
       ['identity.stopSweep', stopIdentitySweep],
       ['connect.stop', () => connect.stop()],
+      [
+        'lake.stopConversion',
+        async () => {
+          lakeConversionAbort.abort()
+          await lakeConversionWork
+          await lake?.settled()
+        },
+      ],
     ],
   }
   process.installation.install(installation)
@@ -668,25 +714,6 @@ function serverTransferOf(registry: LiveComposition['registry']): ServerTransfer
 }
 
 /**
- * A `machine` process answers the machine queries other server processes pass to it (POD-8030;
- * design POD-8009 section 5.2). It never passes one on again: a machine whose link it does not
- * hold is `{ held: false }`.
- */
-async function listenForRelayedQueries(
-  process: ServerProcess,
-  machine: LiveComposition,
-  machineQueryPipe: MachineQueryPipe | undefined,
-): Promise<void> {
-  if (!machineQueryPipe || !process.runs.machine) return
-  // The one workspace this process loads; a call naming another is `{ held: false }` there.
-  await machineQueryPipe.pipe.listen(
-    async (call, signal) =>
-      await machine.registry.modules.machineQueries.answerRelayed(call, signal),
-  )
-  process.started.add('machine.queryPipe')
-}
-
-/**
  * THE INSTALLATION'S LIVE HALF: telemetry on the bus, the dev bundle publisher and the update
  * participant on the updates service, the operations adopted from the previous process, the
  * server move's deferred adoption, the in-process daemon link and the control socket.
@@ -702,15 +729,13 @@ export async function startLiveInstallation(
     data: { store, identity, credentials },
   } = machine
   const installation = process.installation.read() as Installation
-  // THE LINK HOLDER'S SIDE OF THE PIPE (POD-8030): a call names a machine whose link this process
-  // holds, and the query runs over it as one asked here. Listening before any daemon attaches
-  // (the in-process link below, the daemon sockets once the server serves), so the row an attach
-  // writes names an address that answers.
-  await listenForRelayedQueries(process, machine, installation.machineQueryPipe)
   const env = globalThis.process.env
   const appVersion = process.appVersion
   const development = installation.development
   const { prepareCoordinatorUpdate, requestCoordinatorRestart } = installation
+  // OLD ISSUE MEMBERSHIP, repaired once per start and never in a workspace load (POD-8102,
+  // design point 11): it left `hydrate`, which every live load runs.
+  if (!recoveryOnly || rehearsal) await registry.modules.issues.recoverLegacyMembership()
   const telemetry = await wireInstallationTelemetry(registry, store)
   const developmentSourceRoot = development.publisherSourceRoot
   const devPublisher = await wireDevBundlePublisher({
@@ -1102,28 +1127,6 @@ export async function startLiveInstallation(
     }
   }
 
-  // Reconcile the recovery-snapshot catalogue with what is actually on disk and,
-  // if anything is unproved, queue ONE background verifier (POD-3068). Not
-  // awaited and not on the readiness path: proving a snapshot reads a whole
-  // database, and boot may not wait for that any more than a request may.
-  // This is also where a 0.1.0 install's existing `<db>.backup-v*` files and the
-  // boot migration's own snapshots first enter the catalogue.
-  //
-  // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
-  // First the old plaintext keys leave the retained snapshots (POD-7252), on a
-  // worker thread and off the readiness path: a scrubbed snapshot changes size,
-  // so it is catalogued and proved after the scrub, not before it. With nothing
-  // to scrub this settles at once. It never rejects.
-  if (runs.worker) {
-    started.add('worker.snapshotCatalogue')
-    void registry.sessionStore
-      .scrubLegacySnapshots()
-      .then(() => registry.sessionStore.discoverDatabaseSnapshots())
-      .catch((error: unknown) =>
-        log.error('reconciling the recovery-snapshot catalogue failed', { err: error }),
-      )
-  }
-
   // In-process daemon link [POD-196]: the local-machine equivalent of
   // wireDaemonSocket, minus serialization. It still drives the SAME
   // acceptor and daemonSecret strategy. Composition-root reachability is
@@ -1313,9 +1316,10 @@ export async function startLiveInstallation(
       stopDeferredSourceMovePoll()
     },
     resolveTargetsOnBoot: async () => {
-      // Resolving update targets, the reconciler's boot sweep and the delayed
-      // refresh are background work: the worker's.
-      const initialResults = await (recoveryOnly || !runs.worker
+      // Resolving update targets, the reconciler's boot sweep and the delayed refresh: the
+      // permanent workspace's live loops (POD-8102, design 2.6).
+      // A live composition's process has the `machine` role, which runs them (POD-8102).
+      const initialResults = await (recoveryOnly
         ? Promise.resolve(undefined)
         : refreshTargetsOnBoot({
             refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
@@ -1323,12 +1327,12 @@ export async function startLiveInstallation(
           }))
       // Recovery-only transfer boots must remain read-only. Normal boots recover
       // a lost settle sweep after operation adoption and target hydration.
-      if (!recoveryOnly && runs.worker) await registry.modules.updatesReconciler?.onBoot()
+      if (!recoveryOnly) await registry.modules.updatesReconciler?.onBoot()
       // Only after the immediate resolve succeeds or records its per-channel
       // refusal do we expose health and arm the delayed retry. The delay remains
       // exactly the scheduler's 2–7 minute jitter; it is recovery, not boot.
       targetRefresh =
-        recoveryOnly || rehearsal || !runs.worker
+        recoveryOnly || rehearsal
           ? { stop: () => {} }
           : startTargetRefresh({
               refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
@@ -1337,7 +1341,7 @@ export async function startLiveInstallation(
               operationActive: (channel) => registry.modules.updates.operationActive(channel),
               schedule: timerSchedule,
             })
-      if (!recoveryOnly && !rehearsal && runs.worker) started.add('worker.updateTargetRefresh')
+      if (!recoveryOnly && !rehearsal) started.add('machine.updateTargetRefresh')
     },
     openControlSocket: async ({ port, memberInvites }) => {
       // Local programs (the quick-tunnel utility first) reach this server on a
@@ -1357,7 +1361,7 @@ export async function startLiveInstallation(
                   ? {
                       hostSignIns: hostSignIns(
                         identity.workspace,
-                        (deviceSignInId) => machine.revokeDeviceSignIn(deviceSignInId),
+                        (deviceSignInId) => machine.data.signInEnded(deviceSignInId, null),
                         installation.signInCarryOver,
                       ),
                     }

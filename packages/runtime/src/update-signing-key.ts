@@ -166,6 +166,9 @@ function withDatabase<T>(source: SqlDatabase | string, fn: (db: SqlDatabase) => 
   const path = join(source, 'podium.db')
   if (!existsSync(path)) throw new Error('update signing key requires an initialized installation database')
   const db = openDatabase(path)
+  // Another server process may be writing the same file: wait for its write, as the other short
+  // connections do, instead of failing the start with SQLITE_BUSY.
+  db.exec('PRAGMA busy_timeout = 5000')
   try { return fn(db) } finally { db.close() }
 }
 

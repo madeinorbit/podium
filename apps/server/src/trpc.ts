@@ -4,7 +4,7 @@ import type { MobileWebIdentity, ReleaseProposal } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { attribute } from '@podium/runtime/loop-accounting'
 import type { TelemetryEmitter } from '@podium/telemetry'
-import { initTRPC, type TRPCError } from '@trpc/server'
+import { initTRPC, TRPCError } from '@trpc/server'
 import type {
   inferParser,
   MiddlewareBuilder,
@@ -53,6 +53,12 @@ const log = createLogger('server:trpc')
 export interface Context {
   registry: SessionRegistry
   repos: RepoRegistry
+  /**
+   * The machine query service for a member's ask in this request's workspace (POD-8102): the
+   * live composition's when it is live here, else one over the data composition's store that
+   * relays to the link holder. Absent (tests, the in-process MCP caller): the registry's.
+   */
+  machineQueries?: () => import('./modules/machine-queries/service').MachineQueryService
   /**
    * The workspace the edge bound this request to (workspace-edge.ts); the
    * registry above is its. Absent only for callers that are not requests (the
@@ -408,9 +414,28 @@ const oneOperation = core.middleware(
 const refusals = core.middleware(async ({ next }) => {
   const result = await next()
   if (result.ok) return result
-  const refused = refusalInPlaceOfFault(result.error) ?? brandedRefusalInPlaceOfFault(result.error)
+  const refused =
+    refusalInPlaceOfFault(result.error) ??
+    brandedRefusalInPlaceOfFault(result.error) ??
+    unservedHereInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
+
+/**
+ * A procedure that reached live state in a process without the `machine` role (POD-8102,
+ * `MachineRoleRequired`), or a route group not yet converted to loaded workspaces
+ * (`RouteNotConvertedError`), answers 503 with its code, not a 500 fault.
+ */
+function unservedHereInPlaceOfFault(error: TRPCError): TRPCError | undefined {
+  const cause = error.cause as { code?: unknown; message?: unknown } | undefined
+  const code = cause?.code
+  if (code !== 'machine_role_required' && code !== 'route_not_converted') return undefined
+  return new TRPCError({
+    code: 'SERVICE_UNAVAILABLE',
+    message: typeof cause?.message === 'string' ? cause.message : String(code),
+    cause: error.cause,
+  })
+}
 
 /** The base procedure: the always-on timing middleware, the operation scope,
  *  and refusals answered as refusals. */

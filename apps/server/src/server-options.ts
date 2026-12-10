@@ -1,3 +1,4 @@
+import type { WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import type { IdentitySeam } from './identity/server-identity'
 import type { PodiumPlugin } from './plugins'
@@ -35,23 +36,44 @@ export interface StartServerOptions {
   /** Build-time extensions (the cloud seam — plugins.ts). OSS ships none. */
   plugins?: PodiumPlugin[]
   /**
-   * THE WORKSPACE THIS PROCESS LOADS. Hosted: required; the store, the files
-   * and the identity open this id, and a request is bound to it at the edge
-   * (workspace-edge.ts). Self-hosted: a label a router in front of the
-   * server may route by (pairing commands carry it); the store holds
-   * `local`.
+   * NOT THE STORE'S WORKSPACE. Self-hosted: a label a router in front of the server may route
+   * by (pairing commands carry it, the installation boundary and the plugins read it); the
+   * store holds `local`. A hosted server names no workspace: it loads each one on first use
+   * (POD-8102), and refuses this option. Removed with POD-8095.
    */
   workspaceId?: string
-  /** Hosted: the loaded workspace's slug, which a request's selector may name. */
-  workspaceSlug?: string
   /**
-   * THE IDENTITY SEAM (docs/design/people-and-sign-in.md, section 3). Absent,
-   * which is every self-hosted server: the server builds the identity core on
-   * its own database. Present: a hosted composition root hands the server the
-   * workspace half of a core it built on Postgres. A function, because the
-   * member rows port exists only after the server has opened its store.
+   * THE IDENTITY SEAM (docs/design/people-and-sign-in.md, section 3) of a server that is not
+   * hosted. Absent, which is every self-hosted server: the server builds the identity core on
+   * its own database. A function, because the member rows port exists only after the server
+   * has opened its store. A hosted server takes {@link workspaces} instead.
    */
   identity?: IdentitySeam
+  /**
+   * A HOSTED SERVER'S WORKSPACES (POD-8102): what a workspace loaded on demand takes from the
+   * composition root. `identity(id)` is the identity seam of workspace `id`, asked at each
+   * load of its data composition.
+   */
+  workspaces?: { identity(workspaceId: WorkspaceId): IdentitySeam }
+  /**
+   * TESTS ONLY (NODE_ENV=test, refused otherwise): workspaces this hosted process holds for
+   * its whole life, as a self-hosted server holds its one (`permanent` holds in each host the
+   * process has). The Core test fixture holds the workspace it provisioned, so the cluster
+   * tests that predate loading on demand keep one workspace that is always loaded.
+   */
+  holdForTests?: readonly WorkspaceId[]
+  /**
+   * TESTS ONLY, refused outside `NODE_ENV=test`: the live compositions start without their own
+   * effect runner. The Core test fixture runs a runner of its own with its test executors, and
+   * one it stopped after the load would already have swept, failing the test kinds it does not
+   * know.
+   */
+  effectsRunnerOffForTests?: boolean
+  /**
+   * How long a workspace's composition with no hold stays loaded (POD-8102, operator
+   * question 5). Default 60 seconds. A test sets it short.
+   */
+  idleDropMs?: number
   /**
    * Tests only: the ids of the members this server mints when it built its
    * own identity core, so a fixture's members have ids a test can name.

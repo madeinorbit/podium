@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { asUserId } from '@podium/model'
 import { asSystemWrite } from '../plain-command-scope'
 import type { SessionRegistry } from '../relay'
+import type { SessionStore } from '../store'
 
 const PUSH_MARK = 'test.attention-push'
 export type CoreAttentionPushOp =
@@ -18,11 +19,26 @@ export interface CoreAttentionPush {
   readonly topic: string
 }
 
-export function coreTestAttentionPush(registryReady: Promise<SessionRegistry>) {
+/**
+ * What the helper reads: the workspace's store, and the live registry in a process that holds
+ * one (POD-8102: a worker-only process holds none, and only reads and schedules rows).
+ */
+export interface CoreAttentionPushTarget {
+  readonly store: SessionStore
+  readonly registry: SessionRegistry | undefined
+}
+
+export function coreTestAttentionPush(targetReady: Promise<CoreAttentionPushTarget>) {
+  const registryReady = targetReady.then((target) => {
+    if (!target.registry) throw new Error('this core holds no live composition')
+    return target.registry
+  })
+  // Observed when the store is read alone: a worker-only core never asks for the registry.
+  registryReady.catch(() => undefined)
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async (input, init) => {
     if (input === 'https://ntfy.sh') {
-      const store = (await registryReady).sessionStore
+      const store = (await targetReady).store
       const body = JSON.parse(String(init?.body)) as { topic: string; title: string }
       await store.database.jobs.schedule({
         workspace: '',
@@ -38,13 +54,13 @@ export function coreTestAttentionPush(registryReady: Promise<SessionRegistry>) {
   }) as typeof fetch
 
   return async (op: CoreAttentionPushOp): Promise<unknown> => {
-    const registry = await registryReady
-    const store = registry.sessionStore
+    const store = (await targetReady).store
     if (op.action === 'pushes') {
       return (await store.database.jobs.ofKind('', PUSH_MARK)).map((row) =>
         JSON.parse(row.payloadJson!),
       )
     }
+    const registry = await registryReady
     const member = await store.users.earliestAdmin()
     if (!member) throw new Error('the attention fixture needs its administrator')
     const owner = asUserId(member.id)

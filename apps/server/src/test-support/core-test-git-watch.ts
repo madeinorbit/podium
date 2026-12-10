@@ -1,7 +1,10 @@
 /** Test-only writes and observations for watch lists across real Core processes. */
 import { asIssueId, asMachineId, asUserId } from '@podium/model'
+import type { WriteScope } from '@podium/sync'
+import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
-import type { IssueRow } from '../store'
+import type { IssueRow, SessionStore } from '../store'
+import { issueRowFixture } from './issue-row'
 
 export const CORE_GIT_WATCH_REPO = '/core-test/git-watch'
 
@@ -79,5 +82,84 @@ export function coreTestGitWatch(registry: SessionRegistry) {
     row.parentBranch = 'main'
     await issueStore.persist(issueStore.serverWriter, row)
     return { issueId: row.id }
+  }
+}
+
+/**
+ * The same writes from a core without a live composition (a worker-only process, POD-8102):
+ * through the workspace's store, as the background worker's own jobs write. It counts no recheck
+ * passes: those happen where the watch lists live.
+ */
+export function coreTestGitWatchOnStore(store: SessionStore) {
+  // A synced write commits through the store's ledger, as a background job's does.
+  const committed = async (write: (scope: WriteScope) => Promise<void>) => {
+    const composition = composedLedgerOf(store)
+    if (!composition) throw new Error('the git watch fixture needs the writing composition')
+    await composition.writes.system('boot.reconcile').commit({ write })
+  }
+  return async (op: CoreGitWatchOp): Promise<unknown> => {
+    if (op.op === 'issue') return (await store.issues.getIssue(asIssueId(op.issueId))) ?? null
+    if (op.op === 'state') {
+      return { passes: 0, list: (await store.gitWatch.list(asMachineId(op.machineId))) ?? null }
+    }
+    if (op.op === 'defaultBase') {
+      const current = await store.settings.getSettings()
+      await committed(async () => {
+        await store.settings.setSettings({
+          ...current,
+          gitWorkflow: { ...current.gitWorkflow, defaultParentBranch: op.branch },
+        })
+      })
+      return null
+    }
+    if (op.op === 'repoBase') {
+      await committed(async () => {
+        await store.repos.setRepoDefaultParentBranch(
+          asMachineId(op.machineId),
+          CORE_GIT_WATCH_REPO,
+          op.branch,
+        )
+      })
+      return null
+    }
+    if (op.op === 'edit') {
+      const row = await store.issues.getIssue(asIssueId(op.issueId))
+      if (!row) throw new Error(`no issue ${op.issueId}`)
+      await committed(async (scope) => {
+        await store.issues.upsertIssue(scope, { ...row, ...op.patch })
+      })
+      return null
+    }
+    const machineId = asMachineId(op.machineId)
+    await committed(async () => {
+      await store.repos.addRepo(CORE_GIT_WATCH_REPO, machineId)
+    })
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('the workspace has no administrator')
+    const id = asIssueId('iss_core_git_watch')
+    const repoId = await store.repos.resolveRepoIdForPath(CORE_GIT_WATCH_REPO, machineId)
+    await committed(async (scope) => {
+      await store.issues.upsertIssue(
+        scope,
+        issueRowFixture({
+          id,
+          seq: 1,
+          title: 'Watched issue',
+          repoPath: CORE_GIT_WATCH_REPO,
+          repoId,
+          machineId,
+          ownerUserId: owner.id,
+          createdByActor: owner.id,
+          createdByOnBehalfOf: owner.id,
+          parentId: null,
+          blockedBy: [],
+          branch: 'issue/watched',
+          worktreePath: `${CORE_GIT_WATCH_REPO}/worktree`,
+          parentBranch: 'main',
+          deletedAt: null,
+        }),
+      )
+    })
+    return { issueId: id }
   }
 }

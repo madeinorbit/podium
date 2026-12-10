@@ -401,7 +401,14 @@ interface SessionRegistryOptions {
    * effect families sit on this one. Absent (a registry built alone, as tests and scripts
    * build one): it composes the same pair for its store (`composeWorkspaceLedger`).
    */
-  data?: WorkspaceLedger
+  data?: WorkspaceLedger & {
+    /**
+     * Where the workspace's feed stands (POD-8102): the data composition's one position, which
+     * `/sync` answers from. The registry stamps its frames from the same one. Absent (a
+     * registry built alone): it builds its own.
+     */
+    readonly syncServing?: { readonly serving: FeedPosition }
+  }
   /**
    * THE INSTALLATION'S SERVICES (POD-8148, installation-services.ts): the server move, the
    * update reconciler and their operation kinds, built by the installation on this
@@ -521,13 +528,25 @@ interface SessionRegistryOptions {
   /** Run durable hydration on a fenced rehearsal copy without background dispatch. */
   rehearseBoot?: boolean
   /**
-   * Whether this process runs background work (POD-7332): the effect runner and
-   * its sweep, the delivery, input, credential and file sweeps, shipping
-   * retries, the git watch and the boot
-   * recovery passes. False in a server process without the `worker` role, whose
-   * job rows wait for a process that has it. Absent: on.
+   * Whether this registry runs its workspace's loops (POD-8102, design 2.6): the effect runner
+   * and its sweep, the machine nudges and machine commands, the sweeps, the operations cleanup
+   * and the recovery pass. Every one needs a daemon link or
+   * the session objects in memory, so they run where the workspace is live: in a process with
+   * the `machine` role. Absent: on.
    */
-  backgroundWork?: boolean
+  liveLoops?: boolean
+  /** The effect runner, one of the loops; `false` keeps it stopped (a test's own runs). */
+  effectsRunner?: boolean
+  /**
+   * The holds this registry's own work takes on its workspace (POD-8102, design 3.5): an
+   * effect run holds it until it settles (`undefined`: the workspace is closing here, the run
+   * waits for the next holder), the recovery pass for its run. Absent (a registry built
+   * alone): its work holds nothing.
+   */
+  holds?: {
+    effect(): Promise<(() => void) | undefined>
+    recovery(): Promise<(() => void) | undefined>
+  }
   /** Which parked sessions stay in memory (POD-6160 D2f); absent keeps them all. */
   sessionResidency?: { evictParked?: boolean; sweepIntervalMs?: number }
   /** Whether this server runs the hub role (`roles.ts`). Absent = hub, as a tRPC
@@ -831,8 +850,17 @@ export class SessionRegistry {
   readonly daemonLinks: DaemonLinks
 
   readonly recoveryOnly: boolean
-  /** This process runs background work (the `worker` role); see the option. */
-  readonly backgroundWork: boolean
+  /** This registry runs its workspace's loops (the `machine` role); see the option. */
+  readonly liveLoops: boolean
+  private readonly effectsRunnerOn: boolean
+  /**
+   * HOW MANY REGISTRIES THIS PROCESS HAS BUILT since it started (POD-8102): `/version` reports
+   * it, so a test in another process sees that an `api` process built none.
+   */
+  static constructed = 0
+  /** Recovery passes this registry ran (POD-8102): a clean reload runs none. */
+  recoveryPasses = 0
+  private recovering: Promise<void> | undefined
   /** Installation capabilities derived once by the server composition root. */
   readonly capabilities: ServerCapabilities
   /** See {@link SessionRegistryOptions.memberCredentials}. */
@@ -927,6 +955,18 @@ export class SessionRegistry {
 
   private stopping = false
   private readonly backgroundTasks = new Set<Promise<void>>()
+  private readonly holds: SessionRegistryOptions['holds']
+  /**
+   * THE DETACH WORK OF EVERY DAEMON AND MACHINE LINK STILL OPEN (POD-8102, design 3.6): each
+   * link adds its own and removes it when it ran. The live composition's close runs them with
+   * the sockets still open.
+   */
+  readonly openDaemonLinks = new Set<() => void | Promise<void>>()
+
+  /** Run the detach work of every link still open; see {@link openDaemonLinks}. */
+  async detachOpenDaemonLinks(): Promise<void> {
+    await Promise.allSettled([...this.openDaemonLinks].map(async (detach) => await detach()))
+  }
 
   /** Owned work starts after hydration and drains before its services close. */
   private startBackground(failure: string, work: () => Promise<unknown>): void {
@@ -972,10 +1012,6 @@ export class SessionRegistry {
     // sync-without-boot-reconcile migration, which bumps their kind generations.
     bootStage('feeds memory automations', stageStarted)
     stageStarted = performance.now()
-    if (!this.recoveryOnly || rehearseBoot) {
-      await this.modules.issues.recoverLegacyMembership()
-    }
-    bootStage('issues catch-up', stageStarted)
     // No walk of waiting messages at start (POD-7917): every waiting row with something to try
     // has its target's delivery job in the jobs table, and the runner takes the due ones after
     // a restart. Mail that waits for its recipient has none (POD-7974): the rows an older
@@ -998,21 +1034,66 @@ export class SessionRegistry {
     if (!this.recoveryOnly && !rehearseBoot) {
       await this.ledger.authority.catchUpAccessMoves().catch(() => undefined)
     }
-    // The effect trigger and its recovery sweep (POD-6357): the boot sweep
-    // expires, re-dispatches and recovers what a stop left behind.
-    if (!this.recoveryOnly && !rehearseBoot && this.backgroundWork) {
-      this.effectsRunner.start()
-      // Machine commands (POD-7688): the nudges (wake-ups and their healing poll), then the
-      // command service on them, with its sweep.
+    // The effect trigger (POD-6357), the machine nudges and the machine commands (POD-7688):
+    // a load starts their subscriptions. The effect runner's first sweep runs after the load
+    // as owned work ({@link startLoops}); the recovery of what a holder left running is not
+    // part of a load (POD-8102, design 3.3).
+    if (!this.recoveryOnly && !rehearseBoot && this.liveLoops) {
+      if (this.effectsRunnerOn) this.effectsRunner.start({ firstSweep: false })
       this.machineNudges.start()
       this.machineCommands.start()
-      // These recoverable passes have periodic/durable retry sources. They
-      // must neither race construction nor hold first boot behind history.
-      this.startBackground('runtime board startup replay paused before cursor advance', () =>
-        this.modules.sessions.runtimeGateway.replayBoardProjection(),
-      )
-      this.startBackground('shipping startup recovery deferred', () => this.shipping.reconcile())
     }
+  }
+
+  /** The loops' work that runs after the load: the effect runner's first sweep. */
+  private startLoops(rehearseBoot: boolean): void {
+    if (this.recoveryOnly || rehearseBoot || !this.liveLoops || !this.effectsRunnerOn) return
+    this.startBackground('the first effect sweep after the load failed', () =>
+      this.effectsRunner.sweep(),
+    )
+  }
+
+  /**
+   * THE RECOVERY PASS (POD-8102, design 3.3): repair what a holder of this workspace left when
+   * it ended without closing it. The effects left `running` with no live run here go to their
+   * executors' `recover`, which checks the world; the shipping orders resume from their saved
+   * step; the board projection drains through its cursor. It runs only on evidence: once when
+   * a self-hosted server starts, and when this registry's own effect sweep reads a record left
+   * running. One pass at a time; a pass asked for during one joins it. It holds the workspace
+   * for its run.
+   */
+  async runRecovery(): Promise<void> {
+    if (this.recoveryOnly || !this.liveLoops || this.stopping) return
+    if (this.recovering !== undefined) return await this.recovering
+    const pass = (async () => {
+      const release = this.holds === undefined ? () => {} : await this.holds.recovery()
+      if (release === undefined) return
+      try {
+        this.recoveryPasses += 1
+        log.info('recovery pass', { workspaceId: this.store.workspaceId })
+        await this.effectsRunner.recoverLeftRunning()
+        await this.modules.sessions.runtimeGateway
+          .replayBoardProjection()
+          .catch((err: unknown) =>
+            log.warn('runtime board replay paused before cursor advance', { err }),
+          )
+        await this.shipping
+          .reconcile()
+          .catch((err: unknown) => log.warn('shipping recovery deferred', { err }))
+      } finally {
+        release()
+      }
+    })()
+    this.recovering = pass
+    try {
+      await pass
+    } finally {
+      this.recovering = undefined
+    }
+  }
+
+  private requestRecovery(): void {
+    this.startBackground('recovery pass failed', () => this.runRecovery())
   }
 
   /**
@@ -1038,7 +1119,20 @@ export class SessionRegistry {
         (options.now ?? Date.now)(),
       ),
     })
-    await registry.hydrate(options.rehearseBoot)
+    SessionRegistry.constructed += 1
+    // A LOAD THAT FAILS HALF WAY LEAVES NOTHING (POD-8102, design 3.5): timers and wake-up
+    // subscriptions already run when `hydrate` throws, and nobody else holds the registry.
+    try {
+      await registry.hydrate(options.rehearseBoot)
+    } catch (error) {
+      await registry
+        .dispose()
+        .catch((disposeError: unknown) =>
+          log.error('disposing a registry whose load failed failed', { err: disposeError }),
+        )
+      throw error
+    }
+    registry.startLoops(options.rehearseBoot === true)
     return registry
   }
 
@@ -1064,8 +1158,10 @@ export class SessionRegistry {
     // activity flush; a process without the `worker` role (POD-7332) runs no
     // background work but flushes the activity its own sockets report.
     const bootOnly = recoveryOnly || options.rehearseBoot === true
-    this.backgroundWork = options.backgroundWork !== false
-    const backgroundDisabled = bootOnly || !this.backgroundWork
+    this.liveLoops = options.liveLoops !== false
+    this.effectsRunnerOn = options.effectsRunner !== false
+    this.holds = options.holds
+    const backgroundDisabled = bootOnly || !this.liveLoops
     this.recoveryOnly = recoveryOnly
     this.capabilities = options.capabilities ?? SELF_HOSTED_CAPABILITIES
     this.memberCredentials = options.memberCredentials
@@ -1681,23 +1777,22 @@ export class SessionRegistry {
     })
     // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the
     // write receipt and the live feed answer identity, floor and access moves from one unit.
-    const feedPosition = new FeedPosition({
-      authority: ledger.authority,
-      identity: new FeedIdentityRegistry(
-        {
-          readIdentity: async () => await this.store.sync.readFeedIdentity(),
-          writeIdentity: async (identity) =>
-            await this.store.sync.writeFeedIdentity(identity, this.now()),
-        },
-        // Opaque, never a counter: D1 forbids a counter outright (restoring one
-        // backup twice re-mints the same value and hands a different timeline an
-        // epoch clients have already accepted) and `assertOpaqueEpoch` refuses a
-        // decimal integer at this boundary.
-        () => randomUUID(),
-      ),
-      retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
-      accessMoves: this.store.sync,
-    })
+    const feedPosition =
+      options.data?.syncServing?.serving ??
+      new FeedPosition({
+        authority: ledger.authority,
+        identity: new FeedIdentityRegistry(
+          {
+            readIdentity: async () => await this.store.sync.readFeedIdentity(),
+            writeIdentity: async (identity) =>
+              await this.store.sync.writeFeedIdentity(identity, this.now()),
+          },
+          // Opaque, never a counter (ADR 2 D1): see the data composition's.
+          () => randomUUID(),
+        ),
+        retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
+        accessMoves: this.store.sync,
+      })
     this.syncDelta = { authority: ledger.authority, serving: feedPosition }
 
     const funnel = new WriteFunnel({
@@ -4910,6 +5005,15 @@ export class SessionRegistry {
       writer: writes.system('effects.runner'),
       registry: effectExecutors,
       now: this.now,
+      ...(options.holds === undefined
+        ? {}
+        : {
+            holdRun: (
+              (holds) => () =>
+                holds.effect()
+            )(options.holds),
+          }),
+      onLeftRunning: () => this.requestRecovery(),
     })
     /**
      * Write one effect record, in the caller's unit of work when one is open:
@@ -6073,6 +6177,9 @@ export class SessionRegistry {
     this.modules.memory.dispose()
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
+    // The executors close over this registry's modules; the executor registry may be the data
+    // composition's, which a later live load of the workspace registers on again (POD-8102).
+    this.modules.effects?.executors.clear()
     await this.machineCommands.close()
     this.modules.machineQueries.close()
     // A clean stop deletes this process's rows of `machine_links` before the store closes.

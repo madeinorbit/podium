@@ -8,18 +8,18 @@
  * which it HOLDS in `data` and does not extend: the registry writes records through the data
  * composition's ledger and registers its effect families on its executor registry.
  *
- * The design gives it to a process with the `machine` role. Until the workspace host loads
- * workspaces on demand (task 1c), every server process builds the one workspace it loads here,
- * as it did before.
+ * Only a process with the `machine` role builds one (POD-8102): its live host loads it after
+ * the first admitted daemon link or client socket, holds the data composition with a `'live'`
+ * hold for as long as it lives, and drops it after the last hold. A self-hosted server holds
+ * its one workspace's for its whole life.
  */
 import { createLogger } from '@podium/logger'
-import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import type { WorkspaceId } from '@podium/model'
 import { resolveTranscriptLake } from '@podium/runtime/config'
-import { stateDir } from '@podium/runtime/local-machine'
 import { prepareLedgerBoot } from '@podium/sync'
+import { WorkspaceSockets } from '../gateway/workspace-sockets'
 import { PairingManager } from '../hub/pairing'
 import type { IdentityFollowing } from '../identity/identity-changes'
-import { ConvertingLake } from '../migrations/lake-parts-conversion'
 import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
@@ -29,64 +29,61 @@ import { RepoRegistry } from '../repo-registry'
 import type { ServerProcess } from '../server-process-context'
 import { type PersistStep, runPersistenceSteps } from '../shutdown'
 import type { DataComposition } from '../workspace-composition'
+import type { DrainReason } from '../workspace-host'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
 const log = createLogger('server:http')
 
 export interface LiveComposition {
   readonly id: WorkspaceId
-  /** The data composition this one is built on. Held, not extended. */
+  /** The data composition this one is built on. Held (a `'live'` hold), not extended. */
   readonly data: DataComposition
   readonly registry: SessionRegistry
   readonly repos: RepoRegistry
-  /** The transcript lake's legacy conversion; absent on a recovery start. */
-  readonly lake: ConvertingLake | undefined
   /** A separate identity database's changes, followed here (POD-7947), when this process runs them. */
   readonly identityFollowing: IdentityFollowing | undefined
   /**
-   * A SIGN-IN THAT ENDED CLOSES ITS SOCKETS ON EVERY PROCESS (POD-7766, design 11). This
-   * process closes its own at once; every other one (another `machine` process, a Sync process)
-   * hears the member signal of that account's member in every workspace it is a member of,
-   * after the commit, and reruns the heartbeat's check of that member's sockets. The accounts
-   * of one turn are read together, so ending many sign-ins of one account reads it once.
+   * THE WORKSPACE'S SOCKETS IN THIS PROCESS (POD-8102): its client and daemon sockets, their
+   * credentials and entitlements, `recheckMember` and the counts. The process's heartbeats
+   * walk them.
    */
-  signInEnded(deviceSignInId: string, accountId: string | null): void
-  /** Close this process's sockets of a sign-in now. Nothing until the sockets attach. */
-  revokeDeviceSignIn(deviceSignInId: string): void
-  /** Where {@link revokeDeviceSignIn} reaches the sockets, once they attach. */
-  bindSocketRevocation(revoke: (deviceSignInId: string) => void): void
-  /** Start the lake conversion (the worker's, once the server serves). */
-  startLakeConversion(): void
-  /** What must end before the store drains: the identity changes lane, the lake conversion. */
-  stop(): Promise<void>
-  /** This workspace's shutdown steps, each isolated, then the data composition's close. */
+  readonly sockets: WorkspaceSockets
+  /** Close the workspace's sockets, after {@link close} settled (design 3.6): 4503. */
+  endSockets(reason: DrainReason): void
+  /**
+   * In order (design 3.5): stop the loops; flush drafts and the activity and access-move marks;
+   * run the detach work of every daemon link still open; dispose the registry (it awaits its
+   * owned work); await the workspace's after-commit effects; unsubscribe its wake-ups; release
+   * the `'live'` hold on the data composition. Its sockets stay open: they close last.
+   */
   close(): Promise<void>
+}
+
+/** What a live composition takes from its host (POD-8102). */
+export interface LiveCompositionHolds {
+  /** Release the `'live'` hold on the data composition: called once, last in the close. */
+  releaseData(): void
+  /** An effect run's hold on the workspace; undefined while it closes here. */
+  effect(): Promise<(() => void) | undefined>
+  /** The recovery pass's hold on the workspace; undefined while it closes here. */
+  recovery(): Promise<(() => void) | undefined>
 }
 
 export async function composeLive(
   process: ServerProcess,
   api: DataComposition,
+  holds: LiveCompositionHolds,
 ): Promise<LiveComposition> {
-  const { capabilities, options, recoveryOnly, rehearsal, runs, started } = process
+  const { capabilities, options, recoveryOnly, rehearsal, runs } = process
   const { store, files, identity } = api
-  const installation = process.installation.read()
-  // Legacy reads remain available while the background pass splits the lake.
-  // Mirror writes join the same per-file conversion before touching its parts.
-  const lakeConversionAbort = new AbortController()
-  const lake = !recoveryOnly
-    ? new ConvertingLake({
-        stateDir: stateDir(),
-        rows: store.conversations.mirror,
-        blobs: files,
-        workspaceId: api.id,
-        log,
-        fence: process.fence,
-        signal: lakeConversionAbort.signal,
-        // Parts on a bucket take no local disk, so there is nothing to preflight.
-        ...(process.fileStorage.backend === 'local' ? {} : { freeBytes: undefined }),
-      })
-    : undefined
-  let lakeConversionWork: Promise<unknown> | undefined
+  // THE INSTALLATION'S FACTS, where this workspace is the installation's (a self-hosted server):
+  // none in a hosted process (POD-8102). The installation id is the database's either way.
+  const facts = process.installation.peek()
+  const installation = facts?.workspaceId === api.id ? facts : undefined
+  const installationId =
+    installation?.identity.installationId ??
+    (await store.secrets.installationIdentity()).installationId
+  const lake = installation?.lake
   // Readiness gate: a bloated change log is fully pruned in
   // bounded, yielding units before the server starts serving catch-up reads.
   // The server does not listen meanwhile.
@@ -125,27 +122,31 @@ export async function composeLive(
         globalThis.process.env,
       )) === 'on'
   const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
-    // The data composition's ledger and executor registry: the registry composes none (POD-8101).
+    // The data composition's ledger, executor registry and feed position: the registry
+    // composes none (POD-8101, POD-8102).
     data: api,
     // The installation's services, built on this registry's parts: only a server with its own
     // machine has them (POD-8148).
-    installation: installation.services ?? null,
+    installation: installation?.services ?? null,
     // The process's log writers, one of each whatever number of workspaces it holds (POD-8148).
     logWriters: process.logWriters,
     serverPlacement: process.serverPlacement,
     // This process's pipe to the link holders (POD-8030): a query without a link here is passed
     // over it, and while it listens a daemon that attaches here is recorded in `machine_links`.
-    ...(installation.machineQueryPipe ? { machineQueryPipe: installation.machineQueryPipe } : {}),
+    ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
     capabilities,
     instanceId: process.instanceId,
     memberCredentials: api.credentials,
     clientRelocationCodes: () => identity.workspace.core.codes,
     afterServerMoveJournalCommitted: serverMoveCommitEvidenceHook(),
-    devChannelFeed: () => installation.devChannelFeed(),
+    devChannelFeed: () => installation?.devChannelFeed(),
     recoveryOnly,
     rehearseBoot: rehearsal,
-    // The registry's sweeps and recovery passes are the worker's (POD-7332).
-    backgroundWork: runs.worker,
+    // A live composition exists only in a process with the `machine` role, and its loops run
+    // where it is live (POD-8102, design 2.6).
+    liveLoops: runs.machine,
+    ...(process.options.effectsRunnerOffForTests === true ? { effectsRunner: false } : {}),
+    holds: { effect: holds.effect, recovery: holds.recovery },
     // The server's baked product label is the Phase 1 target identity. The richer
     // release-manifest descriptor remains an optional /version publication seam.
     targetVersion: () => process.appVersion,
@@ -170,33 +171,53 @@ export async function composeLive(
       : {}),
     files,
     portableStateFence: process.fence,
-    backgroundFileWork: installation.backgroundFileWork,
+    backgroundFileWork: process.children.backgroundFileWork,
     // Inbound daemon pairing is a HUB capability, injected here (a composition
     // root) so core (relay/machines) never imports hub/pairing — see roles.ts.
     // Node role = no manager = `pair` handshakes rejected, minting throws; the
     // local daemon's `hello` path is untouched.
     ...(process.role.hub
       ? {
-          pairing: new PairingManager({
-            store,
-            installationId: installation.identity.installationId,
-          }),
+          pairing: new PairingManager({ store, installationId }),
         }
       : {}),
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
-    installationId: installation.identity.installationId,
-    updatePubkey: () => installation.updateSigningKey.publicKey,
+    installationId,
+    ...(installation
+      ? {
+          updatePubkey: () => installation.updateSigningKey.publicKey,
+          updateKeyRotations: () => installation.updateSigningKey.rotations,
+        }
+      : {}),
     // Under `updateScope: 'fleet-only'` this server's binary belongs to the
     // deployment, so the wave planner drops the coordinator row instead of
     // holding it for a step nothing will ever take (PDM-26).
     ...(process.fleetOnly ? { coordinatorExcluded: () => true } : {}),
-    updateKeyRotations: () => installation.updateSigningKey.rotations,
   })
-  // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
-  // A Sync process only reads it, and no socket of this process admits saved data any more, so
-  // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
-  if (runs.api && !recoveryOnly && !rehearsal) await registry.syncDelta.serving.identity()
+  try {
+    return await composeOnRegistry(process, api, holds, registry)
+  } catch (error) {
+    // A LOAD THAT FAILS HALF WAY LEAVES NOTHING (POD-8102, design 3.5): the registry goes; the
+    // caller releases the data hold.
+    await registry
+      .dispose()
+      .catch((disposeError: unknown) =>
+        log.error('disposing the registry of a failed live load failed', { err: disposeError }),
+      )
+    throw error
+  }
+}
+
+/** The parts built on the registry: identity following, repos, the sockets. */
+async function composeOnRegistry(
+  process: ServerProcess,
+  api: DataComposition,
+  holds: LiveCompositionHolds,
+  registry: SessionRegistry,
+): Promise<LiveComposition> {
+  const { options, recoveryOnly, rehearsal, runs, started } = process
+  const { store, identity } = api
   // A SEPARATE IDENTITY DATABASE'S CHANGES (POD-7947, section 11.3): its notices become jobs of
   // lane `identity`, run in the background worker the hosted root hands the same seam
   // (`backgroundWorker.identity`). A serving process given a seam that announces changes without
@@ -230,39 +251,18 @@ export async function composeLive(
     connectScan: async (machineId, signal) =>
       await connectScanThroughEffect(registry.modules, machineId, signal),
   })
-  let revokeSockets: (deviceSignInId: string) => void = () => {}
-  const endedAccounts = new Set<string>()
-  const signInEnded = (deviceSignInId: string, accountId: string | null): void => {
-    revokeSockets(deviceSignInId)
-    if (accountId === null) return
-    if (endedAccounts.size === 0) {
-      queueMicrotask(() => {
-        const accounts = [...endedAccounts]
-        endedAccounts.clear()
-        for (const account of accounts) {
-          void identity.workspace.core.membersOfAccount(account).then(
-            (members) => {
-              for (const member of members) {
-                store.database.wakeUps.publishMemberAccess(
-                  asWorkspaceId(member.workspaceId),
-                  asUserId(member.memberId),
-                )
-              }
-            },
-            (err: unknown) =>
-              log.warn('could not tell other processes a sign-in ended; their heartbeat will', {
-                err,
-              }),
-          )
-        }
-      })
-    }
-    endedAccounts.add(accountId)
-  }
-  // Today's shutdown steps for these parts, in today's order (POD-611: each isolated).
+  const sockets = new WorkspaceSockets()
+  // A member's sign-in ended on another process: this workspace's sockets of that member
+  // re-check now (POD-7288), and only this workspace's (a member id is unique only in it).
+  registry.memberAccess.recheckSockets = (memberId) => sockets.recheckMember(memberId)
+  // The shutdown steps of these parts, in order (design 3.5; POD-611: each isolated).
   const closing: readonly PersistStep[] = [
-    // An armed operation deadline that outlives the server would wake into a closed store
-    // and try to persist a stall against it (POD-2097). Operations are durable: the
+    // A frame that arrives from here on is dropped and not acknowledged (design 3.6).
+    ['sockets.stopFrames', () => sockets.stopFrames()],
+    // A timer pass keeps its original executor context: stop and join it before the store goes.
+    ['identityFollowing.stop', () => identityFollowing?.stop()],
+    // An armed operation deadline that outlives the composition would wake into a released
+    // store and try to persist a stall against it (POD-2097). Operations are durable: the
     // successor adopts the operation and re-derives it from reality.
     [
       'operations.stopTimers',
@@ -271,38 +271,30 @@ export async function composeLive(
         registry.modules.operations.engine.stop()
       },
     ],
+    // The detach work of every daemon link still open runs now, with the sockets still open
+    // (design 3.6 step 3): its close handler finds a closed composition later.
+    ['daemonLinks.detach', () => registry.detachOpenDaemonLinks()],
     ['registry.dispose', () => registry.dispose()],
-    ['data.close', () => api.close()],
+    ['store.effectsSettled', () => store.effectsSettled()],
   ]
+  let closed: Promise<void> | undefined
   return {
     id: api.id,
     data: api,
     registry,
     repos,
-    lake,
     identityFollowing,
-    signInEnded,
-    revokeDeviceSignIn: (deviceSignInId) => revokeSockets(deviceSignInId),
-    bindSocketRevocation: (revoke) => {
-      revokeSockets = revoke
-    },
-    startLakeConversion: () => {
-      if (!lake) return
-      started.add('worker.lakeConversion')
-      lakeConversionWork = lake.run().catch((err) => {
-        if (!lakeConversionAbort.signal.aborted) {
-          log.warn('transcript lake conversion paused; will resume on restart', { err })
+    sockets,
+    endSockets: (reason) => sockets.endSockets(reason),
+    close: () => {
+      closed ??= (async () => {
+        try {
+          await runPersistenceSteps(closing)
+        } finally {
+          holds.releaseData()
         }
-      })
+      })()
+      return closed
     },
-    stop: async () => {
-      // A timer pass keeps its original executor context: awaiting it inside persistence
-      // cannot grant it shutdown admission. Stop and join it BEFORE the store drains.
-      await identityFollowing?.stop()
-      lakeConversionAbort.abort()
-      await lakeConversionWork
-      await lake?.settled()
-    },
-    close: async () => await runPersistenceSteps(closing),
   }
 }

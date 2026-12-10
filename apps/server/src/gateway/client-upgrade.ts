@@ -61,7 +61,7 @@ export interface WsClientRefusal {
 /** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
 export type WsWorkspaceBinding =
   | { workspaceId: WorkspaceId }
-  | { refused: { status: 400 | 401 | 403 | 404; body: { error: string; message?: string } } }
+  | { refused: { status: 400 | 401 | 403 | 404 | 503; body: { error: string; message?: string } } }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 

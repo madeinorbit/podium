@@ -149,6 +149,49 @@ export interface MemberOfRequest {
   (request: Request): Promise<MemberResolution>
 }
 
+/**
+ * THE CONNECTION FACTS OF A REQUEST, the same in every workspace of the process (POD-8102):
+ * its scheme, whether it came from this machine and the address its sign-in limits count.
+ * `request` is the request as the HTTP app sees it: `x-podium-peer-address` is the peer the
+ * native server reported, never a value the client sent.
+ */
+export function connectionFactsOf(deps: {
+  readonly trustedProxyHops: number
+  readonly hostMachine?: HostMachine
+}): (request: Request) => ConnectionFacts {
+  let warnedUntrustedProxy = false
+  const warnUntrustedProxy = () => {
+    if (warnedUntrustedProxy) return
+    warnedUntrustedProxy = true
+    log.warn(
+      'A request came through a reverse proxy, but PODIUM_TRUSTED_PROXY_HOPS is 0, so ' +
+        'Podium cannot tell the clients behind it apart: they share one sign-in limit ' +
+        'per address, or have none. Per-account limits still apply. Set ' +
+        'PODIUM_TRUSTED_PROXY_HOPS to the number of proxies in front of Podium.',
+    )
+  }
+  return (request) => {
+    // Omitted only by legacy fixtures, which keep same-machine trust; null disables it.
+    const sameMachine = deps.hostMachine !== null && isHostLocalRequest(request)
+    return {
+      scheme: isSecureRequest(
+        request.url,
+        request.headers.get('x-forwarded-proto') ?? undefined,
+        deps.trustedProxyHops,
+      )
+        ? 'https'
+        : 'http',
+      sameMachine,
+      clientAddress: throttlingAddress(
+        request,
+        deps.trustedProxyHops,
+        sameMachine,
+        warnUntrustedProxy,
+      ),
+    }
+  }
+}
+
 export function createMemberOfRequest(deps: {
   /** The workspace `identity` and `users` belong to: its member's principal
    *  names it (POD-7483). */
@@ -169,41 +212,7 @@ export function createMemberOfRequest(deps: {
    */
   factsOf?: (request: Request) => ConnectionFacts
 }): MemberOfRequest {
-  /**
-   * `request` is the request as the HTTP app sees it: `x-podium-peer-address`
-   * is the peer the native server reported, never a value the client sent.
-   */
-  let warnedUntrustedProxy = false
-  const warnUntrustedProxy = () => {
-    if (warnedUntrustedProxy) return
-    warnedUntrustedProxy = true
-    log.warn(
-      'A request came through a reverse proxy, but PODIUM_TRUSTED_PROXY_HOPS is 0, so ' +
-        'Podium cannot tell the clients behind it apart: they share one sign-in limit ' +
-        'per address, or have none. Per-account limits still apply. Set ' +
-        'PODIUM_TRUSTED_PROXY_HOPS to the number of proxies in front of Podium.',
-    )
-  }
-  const factsOf = (request: Request): ConnectionFacts => {
-    if (deps.factsOf) return deps.factsOf(request)
-    const sameMachine = deps.hostMachine !== null && isHostLocalRequest(request)
-    return {
-      scheme: isSecureRequest(
-        request.url,
-        request.headers.get('x-forwarded-proto') ?? undefined,
-        deps.trustedProxyHops,
-      )
-        ? 'https'
-        : 'http',
-      sameMachine,
-      clientAddress: throttlingAddress(
-        request,
-        deps.trustedProxyHops,
-        sameMachine,
-        warnUntrustedProxy,
-      ),
-    }
-  }
+  const factsOf = deps.factsOf ?? connectionFactsOf(deps)
 
   const resolve = async (request: Request): Promise<MemberResolution> => {
     const httpsRequired = (): MemberResolution => {

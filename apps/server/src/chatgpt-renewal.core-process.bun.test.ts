@@ -147,7 +147,7 @@ function dump(cluster: Cluster, error: unknown): Error {
 }
 
 for (const engine of ['sqlite', 'pg'] as const) {
-  test(`${engine}: two api processes ask at once; one renewal request; both get its token`, async () => {
+  test(`${engine}: two machine processes ask at once; one renewal request; both get its token`, async () => {
     const api = servedOpenAi()
     try {
       const seen = await expectEffectOnceAcrossProcesses(
@@ -159,7 +159,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
           await until(async () => (await state(cluster)).row === null, 'the renewal to finish')
         },
         {
-          roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
+          // The askers are machine processes (POD-8102): the keeper is a registry module, which
+          // an api process reaches through tRPC only, answered 503 until POD-8105.
+          roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
           triggerAt: [0, 1],
           machineAt: 2,
           backgroundWorker: { 2: 'inline' },
@@ -185,7 +187,8 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
   const env = { 0: api.env, 1: api.env, 2: api.env, 3: api.env }
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 4,
-    roles: { 0: 'api', 1: 'worker', 2: 'worker', 3: 'machine' },
+    // The asker (0) is a machine process (POD-8102): the keeper is a registry module.
+    roles: { 0: 'machine', 1: 'worker', 2: 'worker', 3: 'machine' },
     jobPollMs: 500,
     env,
   })
@@ -312,7 +315,8 @@ test('sqlite: one worker; held pool, no worker, a restart of every process, a ki
   const env = { 0: api.env, 1: api.env, 2: api.env }
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 3,
-    roles: { 0: 'api', 1: 'machine', 2: 'worker' },
+    // The asker (0) is a machine process (POD-8102): the keeper is a registry module.
+    roles: { 0: 'machine', 1: 'machine', 2: 'worker' },
     jobPollMs: 500,
     env,
   })

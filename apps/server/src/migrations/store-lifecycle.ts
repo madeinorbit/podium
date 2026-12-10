@@ -255,9 +255,9 @@ export async function openSqliteStoreLifecycle(
   path: string,
   options: StoreLifecycleOptions,
 ): Promise<StoreLifecycle> {
+  // A hosted process names no workspace (POD-8102): it migrates and imports the install's
+  // receipts, and no workspace's old files (a hosted file has none).
   const { sinks, stage, bootWorkspace } = options
-  if (bootWorkspace === undefined)
-    throw new Error('a SQLite store boots its self-hosted workspace: bootWorkspace is required')
   const memory = path === ':memory:'
   if (!memory) mkdirSync(dirname(path), { recursive: true })
   const foreign = foreignCommitListeners()
@@ -280,11 +280,13 @@ export async function openSqliteStoreLifecycle(
       const directory = memory ? undefined : dirname(path)
       // The settings blob and the fingerprint key are the boot workspace's
       // (POD-7013); the import receipts stay the install's.
-      importConfigSettings(database, bootWorkspace, directory)
-      importFingerprintKey(database, bootWorkspace, directory)
+      if (bootWorkspace !== undefined) {
+        importConfigSettings(database, bootWorkspace, directory)
+        importFingerprintKey(database, bootWorkspace, directory)
+      }
       importInstallationIdentity(database, directory)
       if (directory !== undefined) {
-        importEnrollmentLedger(database, directory, bootWorkspace)
+        if (bootWorkspace !== undefined) importEnrollmentLedger(database, directory, bootWorkspace)
         importUpdateSigningKey(database, directory)
       }
       // Before anything else opens the file: the sweep checkpoints the WAL.

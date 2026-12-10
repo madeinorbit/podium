@@ -11,7 +11,7 @@ import { parseByteRange, type ResolvedByteRange, resolveByteRange } from './http
 import type { ArtifactStream } from './modules/issues/artifact-store'
 import { downloadName, rawFileHeaders } from './raw-file-headers'
 import type { ServerMode } from './server-mode'
-import { boundWorkspaceOf, type ServedWorkspace } from './workspace-edge'
+import { boundWorkspaceOf } from './workspace-edge'
 
 const MAX_RANGE_BYTES = 10 * 1024 * 1024
 
@@ -49,25 +49,15 @@ export interface RequestWorkspaceBinding {
  * (workspace-edge.ts), whatever the path says.
  *
  * On hosted the path segment is a selector the edge already read, so it names
- * the bound workspace by id or slug, or the request was refused; checking it
+ * the bound workspace by id, or the request was refused; checking it
  * again here keeps the route closed on its own. A self-hosted server reads no
  * selector: the segment is a router's in front of it (today's per-tenant
  * hosted machines put their page's slug there), so any segment is accepted.
  */
-export function edgeWorkspaceBinding(
-  mode: ServerMode,
-  served: readonly Pick<ServedWorkspace, 'id' | 'slug'>[],
-): RequestWorkspaceBinding {
+export function edgeWorkspaceBinding(mode: ServerMode): RequestWorkspaceBinding {
   return {
     bound: (c) => boundWorkspaceOf(c.req.raw),
-    mayName: (c, segment) => {
-      if (mode === 'self-hosted') return true
-      const bound = boundWorkspaceOf(c.req.raw)
-      return served.some(
-        (workspace) =>
-          workspace.id === bound && (segment === workspace.id || segment === workspace.slug),
-      )
-    },
+    mayName: (c, segment) => mode === 'self-hosted' || segment === boundWorkspaceOf(c.req.raw),
   }
 }
 

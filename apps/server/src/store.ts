@@ -5,6 +5,7 @@ import { createLogger } from '@podium/logger'
 import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
 import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
+import type { InstallationIdentity } from '@podium/runtime/installation-identity'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
@@ -124,7 +125,11 @@ import { QueuedInputRepository } from './store/queued-input'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
-import { ServerSecretsRepository, VAULT_SEALED_SECRET_KEYS } from './store/server-secrets'
+import {
+  readInstallationIdentity,
+  ServerSecretsRepository,
+  VAULT_SEALED_SECRET_KEYS,
+} from './store/server-secrets'
 import { SessionToolTokensRepository } from './store/session-tool-tokens'
 import { SessionsRepository } from './store/sessions'
 import { SettingsRepository } from './store/settings'
@@ -486,10 +491,9 @@ export class StoreDatabase {
       const backfillStarted = performance.now()
       // A reader (POD-7766) boots nothing: its workspaces open on demand, read only. Nor does
       // a store opened with no boot workspace (POD-8089).
+      // A hosted second writer names none either (POD-8102): its workspaces open on demand.
       if (options.secondWriter === true) {
-        if (options.bootWorkspace === undefined)
-          throw new Error("a second writer opens the booting store's workspace: name it")
-        await store.bootSecondWriter(options.bootWorkspace)
+        if (options.bootWorkspace !== undefined) await store.bootSecondWriter(options.bootWorkspace)
       } else if (options.readOnly !== true && options.bootWorkspace !== undefined)
         await store.boot(options.bootWorkspace, options.queryOnly === true)
       bootStage('backfill', backfillStarted)
@@ -810,6 +814,11 @@ export class StoreDatabase {
         ['conversations_ai', 'conversations_ad', 'conversations_au'].every(present),
       transcripts: present('transcript_fts') && present('transcript_fts_keys'),
     })
+  }
+
+  /** The installation identity: one row of the database, whatever workspace (POD-8102). */
+  async installationIdentity(): Promise<InstallationIdentity> {
+    return await readInstallationIdentity(this.queries.db)
   }
 
   /**
@@ -1397,6 +1406,14 @@ export class SessionStore {
     if (!this.openedVault) throw new Error("the vault is opened with the workspace's store")
     return this.openedVault
   }
+  /**
+   * Why the vault cannot use its key, when it cannot (POD-8102): a key file that does not open
+   * this workspace's data key. Undefined while the vault works or before it opened.
+   */
+  get vaultProblem(): string | undefined {
+    return this.openedVault?.status().problem ?? undefined
+  }
+
   readonly machines: MachinesRepository
   /** The `(entityRef, granteeUserId, verb)` grant edges (POD-1079, ADR 9 D2) —
    *  read live at every access decision, never cached into a rights snapshot. */

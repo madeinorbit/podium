@@ -8,10 +8,13 @@
  * caller can never name another workspace's files.
  */
 
+import { join } from 'node:path'
 import type { BlobStorage, PortableStateWriteFence } from '@podium/blob-store'
 import { type LeftoverTempFileOptions, LocalBlobStorage } from '@podium/blob-store/local'
 import { S3BlobStorage } from '@podium/blob-store/s3'
+import type { WorkspaceId } from '@podium/model'
 import type { FileStorageConfig } from '@podium/runtime/config'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 
 export interface ServerFileStorage {
   storage: BlobStorage
@@ -30,11 +33,33 @@ export function createServerFileStorage(
   local: { stateDir: string; fence: PortableStateWriteFence },
 ): ServerFileStorage {
   if (config.backend === 'local') {
-    const storage = new LocalBlobStorage({ stateDir: local.stateDir, fence: local.fence })
+    const root = new LocalBlobStorage({ stateDir: local.stateDir, fence: local.fence })
+    // ONE FOLDER PER WORKSPACE ON A LOCAL DISK (POD-8102): a hosted process loads many
+    // workspaces, and a local store's folder holds one workspace's keys. The self-hosted
+    // workspace keeps the state folder itself (today's paths); any other has its own folder
+    // under `workspaces/`. Both the server and its background worker derive the same folder.
+    const others = new Map<WorkspaceId, LocalBlobStorage>()
+    const storage: BlobStorage = {
+      forWorkspace(workspaceId) {
+        if (workspaceId === SELF_HOSTED_WORKSPACE_ID) return root.forWorkspace(workspaceId)
+        let own = others.get(workspaceId)
+        if (!own) {
+          if (!/^[A-Za-z0-9_-]+$/.test(workspaceId))
+            throw new Error(`a workspace id that is no folder name: ${JSON.stringify(workspaceId)}`)
+          own = new LocalBlobStorage({
+            stateDir: join(local.stateDir, 'workspaces', workspaceId),
+            fence: local.fence,
+          })
+          others.set(workspaceId, own)
+        }
+        return own.forWorkspace(workspaceId)
+      },
+    }
     return {
       storage,
       backend: 'local',
-      removeLeftoverTempFiles: (options) => storage.removeLeftoverTempFiles(options),
+      // The state folder's own file roots; a hosted workspace's folder is swept by no one yet.
+      removeLeftoverTempFiles: (options) => root.removeLeftoverTempFiles(options),
     }
   }
   const storage = new S3BlobStorage({

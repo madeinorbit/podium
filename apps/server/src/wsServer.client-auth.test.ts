@@ -15,7 +15,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testWorkspaceId } from './test-support/workspace-binding'
-import { bindToRegistry } from './test-support/ws-binding'
+import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
 let server: Pick<NativeServer<never>, 'port' | 'stop'> | undefined
 let handle: WsHandle | undefined
@@ -44,7 +44,7 @@ async function start(
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   handle = attachWebSockets(
-    registry,
+    registryHosts(registry),
     {
       bindWorkspace: bindToRegistry(registry),
       authorizeClient,
@@ -78,7 +78,7 @@ async function start(
 async function startNotReady() {
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  handle = attachWebSockets(registry, {
+  handle = attachWebSockets(registryHosts(registry), {
     bindWorkspace: bindToRegistry(registry),
     readinessForClient: () => ({
       state: 'activation_pending',
@@ -474,7 +474,7 @@ describe('the workspace binding of an upgrade (POD-7309)', () => {
   ) {
     store = await openTestStore(':memory:')
     registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    handle = attachWebSockets(registry, {
+    handle = attachWebSockets(registryHosts(registry), {
       bindWorkspace: bind,
       ...(principalForClient ? { principalForClient } : {}),
       userForClient: () => firstAdminMemberId(),

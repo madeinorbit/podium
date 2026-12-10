@@ -11,7 +11,7 @@ import {
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
-import { bindToRegistry } from './test-support/ws-binding'
+import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
 let server: Pick<NativeServer<never>, 'port' | 'stop'> | undefined
 let handle: WsHandle | undefined
@@ -31,7 +31,7 @@ async function start(deps: { outdatedClientLingerMs?: number } = {}): Promise<st
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   handle = attachWebSockets(
-    registry,
+    registryHosts(registry),
     {
       bindWorkspace: bindToRegistry(registry),
       userForClient: () => firstAdminMemberId(),

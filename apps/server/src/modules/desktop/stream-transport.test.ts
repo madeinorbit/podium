@@ -3,8 +3,8 @@ import type { DesktopAction } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GatewaySocket } from '../../gateway/ws-send'
 import { attachWebSockets } from '../../gateway/ws-server'
-import type { SessionRegistry } from '../../relay'
 import { testWorkspaceId } from '../../test-support/workspace-binding'
+import { registryHosts } from '../../test-support/ws-binding'
 import { DesktopService } from './service'
 import { type DesktopStreamSocket, DesktopStreamTransport } from './stream-transport'
 
@@ -158,11 +158,10 @@ describe('sandbox desktop media transport', () => {
   it('leaves normal iframe asset requests on HTTP, outside the upgrade path', async () => {
     const f = fixture()
     const workspaceId = testWorkspaceId('desktop-stream-workspace')
-    const registry = { sessionStore: { workspaceId } } as unknown as SessionRegistry
     const handle = attachWebSockets(
-      registry,
+      registryHosts({ sessionStore: { workspaceId } }),
       { bindWorkspace: async () => ({ workspaceId }) },
-      { desktopStreams: f.transport },
+      { desktopStreamsOf: () => f.transport },
     )
     try {
       expect(
@@ -183,9 +182,9 @@ describe('sandbox desktop media transport', () => {
     const f = fixture()
     const workspaceId = testWorkspaceId('desktop-stream-origin')
     const handle = attachWebSockets(
-      { sessionStore: { workspaceId } } as unknown as SessionRegistry,
+      registryHosts({ sessionStore: { workspaceId } }),
       { bindWorkspace: async () => ({ workspaceId }) },
-      { desktopStreams: f.transport },
+      { desktopStreamsOf: () => f.transport },
     )
     const server = { port: 0, upgrade: vi.fn(() => true), stop() {} }
     const request = (path: string, origin: string) =>

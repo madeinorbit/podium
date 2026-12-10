@@ -26,7 +26,7 @@ import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
-import { startInstallation } from './installation'
+import { InstallationChildren, startInstallation } from './installation'
 import { recordWritingStores } from './ledger-composition'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import {
@@ -43,7 +43,11 @@ import { openProcessLogWriters } from './process-log-writers'
 import { resolveServerRole } from './roles'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { serverCapabilities } from './server-mode'
-import type { InstallationFacts, ServerProcess } from './server-process-context'
+import {
+  type InstallationFacts,
+  type ServerProcess,
+  SocketPlanePort,
+} from './server-process-context'
 import { StoreDatabase } from './store'
 import { endCommandAsMachine } from './test-support/machine-command-end'
 import { composeData, type DataComposition } from './workspace-composition'
@@ -60,7 +64,12 @@ function selfHostedProcess(
   const fence = new PortableStateFence()
   const fileStorage = createServerFileStorage({ backend: 'local' }, { stateDir, fence })
   const roles = new Set<ServerProcessRole>(['api', 'machine'])
-  return {
+  const process_: ServerProcess = {
+    machineQueryPipe: undefined,
+    get children() {
+      return children
+    },
+    sockets: new SocketPlanePort(),
     options: {},
     config: loadConfig(),
     database,
@@ -94,6 +103,8 @@ function selfHostedProcess(
     logWriters: openProcessLogWriters(),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
+  const children: InstallationChildren = new InstallationChildren(process_, 'off')
+  return process_
 }
 
 describe('composeData and composeLive on SQLite', () => {
@@ -225,7 +236,12 @@ describe('composeData and composeLive on SQLite', () => {
     process_.memberOfRequest.install(api.memberOfRequest)
     await startInstallation(process_, api)
 
-    machine = await composeLive(process_, api)
+    // Held for the test's whole life: no host, so no hold to release.
+    machine = await composeLive(process_, api, {
+      releaseData: () => {},
+      effect: async () => () => {},
+      recovery: async () => () => {},
+    })
 
     expect(machine.data).toBe(api)
     // No second composition replaced the data composition's on the store.

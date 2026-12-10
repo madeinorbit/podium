@@ -122,8 +122,9 @@ test.each([
 
     // 3. Past its ten minutes, before the expiry job ran: refused.
     expect((await expiredIsRefused(subject)).refusal).toContain('invalid or expired code')
-    // The refused redeem burnt it too.
-    expect(await savedCodes(cluster, engine)).toEqual([])
+    // The refusal wrote nothing: an expired code is refused when the socket is admitted, a
+    // read-only check before any workspace loads (POD-8102); the expiry job removes the row.
+    expect(await savedCodes(cluster, engine)).toHaveLength(1)
 
     // 4. Minted before a restart of both processes, paired after it.
     await survivesRestart(cluster, subject)

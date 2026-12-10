@@ -131,6 +131,19 @@ export interface DaemonLinksDeps {
   readonly kindChanged: (machineId: MachineId) => void
 }
 
+/**
+ * A link's kind, reading the trusted networks only when they decide it (POD-8102: the socket
+ * plane judges an upgrade on the data composition's rows, before any registry exists).
+ */
+export async function daemonLinkKind(
+  link: DaemonLink,
+  trustedNetworks: () => Promise<readonly string[]>,
+): Promise<DaemonLinkKind> {
+  if (link === IN_PROCESS_DAEMON_LINK) return 'local'
+  if (!dependsOnTrustedNetworks(link)) return classifyDaemonLink({ ...link, trustedNetworks: [] })
+  return classifyDaemonLink({ ...link, trustedNetworks: await trustedNetworks() })
+}
+
 /** How often a judgement is retried when the machine's socket is replaced while it is read. */
 const JUDGE_ATTEMPTS = 3
 
@@ -151,9 +164,7 @@ export class DaemonLinks {
 
   /** A link's kind, reading the trusted networks only when they decide it. */
   async kindOf(link: DaemonLink): Promise<DaemonLinkKind> {
-    if (link === IN_PROCESS_DAEMON_LINK) return 'local'
-    if (!dependsOnTrustedNetworks(link)) return classifyDaemonLink({ ...link, trustedNetworks: [] })
-    return classifyDaemonLink({ ...link, trustedNetworks: await this.deps.trustedNetworks() })
+    return await daemonLinkKind(link, this.deps.trustedNetworks)
   }
 
   /** Record the link of the socket `owner` that now speaks for `machineId`. */

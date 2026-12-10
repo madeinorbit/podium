@@ -224,7 +224,7 @@ const insertLiveGrantKeysIfAbsent = preparedGlobal((db, t) =>
 
 // Both tables call the column `value`; explicit aliases keep the executor's
 // named-row adapter from collapsing them before Drizzle decodes the result.
-const installationRow = preparedGlobal((db, t) =>
+export const installationRow = preparedGlobal((db, t) =>
   db
     .select({
       metadata: sql<string>`${t.meta.value}`.as('installation_metadata'),
@@ -235,6 +235,22 @@ const installationRow = preparedGlobal((db, t) =>
     .where(eq(t.meta.key, INSTALLATION_META_KEY))
     .prepare(),
 )
+
+/**
+ * The installation identity: one row of the database, the same in every workspace (POD-8102:
+ * a process that holds no workspace reads it on the database's own handle).
+ */
+export async function readInstallationIdentity(
+  db: Parameters<typeof installationRow>[0],
+): Promise<InstallationIdentity> {
+  // Aliased columns: see `installationRow`.
+  const row = await installationRow(db).get()
+  if (!row) throw new Error('installation identity is missing from the database')
+  return parseInstallationIdentity(
+    'database',
+    JSON.stringify({ ...JSON.parse(row.metadata), privateKey: row.privateKey }),
+  )
+}
 
 export class ServerSecretsRepository {
   private readonly scope: WorkspaceDb
@@ -265,13 +281,7 @@ export class ServerSecretsRepository {
   /** Installation key is outside the settings-secret vocabulary and presence projection.
    * Read both rows in one statement so callers never observe mismatched halves. */
   async installationIdentity(): Promise<InstallationIdentity> {
-    // Aliased columns: see `installationRow`.
-    const row = await installationRow(this.db).get()
-    if (!row) throw new Error('installation identity is missing from the database')
-    return parseInstallationIdentity(
-      'database',
-      JSON.stringify({ ...JSON.parse(row.metadata), privateKey: row.privateKey }),
-    )
+    return await readInstallationIdentity(this.db)
   }
 
   /**

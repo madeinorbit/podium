@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../relay'
 import { resolveTrustedProxyHops } from '../server'
 import { openTestStore } from '../test-support/open-test-store'
-import { bindToRegistry } from '../test-support/ws-binding'
+import { bindToRegistry, registryHosts } from '../test-support/ws-binding'
 import { daemonLinkFactsOf } from './daemon-link-kind'
 import { attachWebSockets } from './ws-server'
 
@@ -43,7 +43,7 @@ async function setup(link: { peer: string; hops: number } = { peer: PEER, hops: 
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const handle = attachWebSockets(
-    reg,
+    registryHosts(reg),
     { bindWorkspace: bindToRegistry(reg) },
     {
       timers: SILENT_TIMERS,

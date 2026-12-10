@@ -11,6 +11,9 @@ export class LifecyclePort<T extends object> {
     this.installed = value
   }
 
+  /** The value once installed; undefined before, and for good in a process that has none. */
+  readonly peek = (): T | undefined => this.installed
+
   readonly read = (): T => {
     if (this.installed === undefined) throw new Error(`${this.name} used before installation`)
     return this.installed

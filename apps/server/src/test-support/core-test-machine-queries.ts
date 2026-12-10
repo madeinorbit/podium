@@ -5,7 +5,7 @@
  * reads it, the statements a process runs on that table, and a search of every table for a
  * marker. Defined in every Core and in every background worker child before they start.
  */
-import { asMachineId, asUserId, type CredentialId } from '@podium/model'
+import { asMachineId, asUserId, type CredentialId, type MachineId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -14,7 +14,9 @@ import { complete } from '../modules/inference/complete'
 import { onMachineTransport } from '../modules/inference/on-machine'
 import { defineQueryKind, isMachineQueryRefused } from '../modules/machine-queries'
 import type { LinkRows } from '../modules/machine-queries/link-rows'
+import type { MachineQueryService } from '../modules/machine-queries/service'
 import type { SessionRegistry } from '../relay'
+import type { SessionStore } from '../store'
 import { probeStatements } from '../store/executor/statement-probe'
 import { storeEngineFor } from '../store-database'
 import { countStatements } from './statement-count'
@@ -109,8 +111,22 @@ const KINDS = {
   'test.secret': TEST_SECRET_QUERY,
 } as const
 
-export function coreTestMachineQueries(registry: SessionRegistry) {
-  const store = registry.sessionStore
+/**
+ * What the helper asks through (POD-8102): a process with the `machine` role hands its permanent
+ * registry; any other holds no session object and asks through a service that holds no link.
+ */
+export interface CoreMachineQueriesTarget {
+  readonly store: SessionStore
+  readonly queries: MachineQueryService
+  readonly registry: SessionRegistry | undefined
+}
+
+export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
+  const { store, queries, registry } = target
+  const live = (): SessionRegistry => {
+    if (!registry) throw new Error('this core holds no live composition')
+    return registry
+  }
   let watched: LinkWrites | undefined
   let detach: (() => void) | undefined
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
@@ -133,7 +149,7 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
       const ask = async () => {
         const started = performance.now()
         try {
-          const answer = await registry.modules.machineQueries.ask(
+          const answer = await queries.ask(
             KINDS[op.kind],
             asMachineId(op.machineId),
             op.request as never,
@@ -194,23 +210,23 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
       watched = undefined
       return seen
     }
-    if (op.op === 'inFlight') return registry.modules.machineQueries.inFlight
+    if (op.op === 'inFlight') return queries.inFlight
     if (op.op === 'linkSettled') {
-      const rows = (registry as unknown as { machineLinkRows: LinkRows }).machineLinkRows
+      const rows = (live() as unknown as { machineLinkRows: LinkRows }).machineLinkRows
       return {
-        linked: registry.modules.machines.hasDaemon(asMachineId(op.machineId)),
+        linked: live().modules.machines.hasDaemon(asMachineId(op.machineId)),
         pending: rows.pending,
       }
     }
     if (op.op === 'credentialHeld') {
       const machineId = asMachineId(op.machineId)
-      const machines = registry.modules.machines as unknown as {
+      const machines = live().modules.machines as unknown as {
         credentialConnections: ReadonlyMap<string, ReadonlySet<unknown>>
         revokedMachines: ReadonlySet<string>
       }
       return {
         connections: machines.credentialConnections.get(machineId)?.size ?? 0,
-        linked: registry.modules.machines.hasDaemon(machineId),
+        linked: live().modules.machines.hasDaemon(machineId),
         revoked: machines.revokedMachines.has(machineId),
       } satisfies CredentialHeld
     }
@@ -231,14 +247,16 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
           store,
           onMachine: onMachineTransport({
             store,
-            queries: registry.modules.machineQueries,
-            linked: (machineId) => registry.modules.machines.hasDaemon(machineId),
+            queries,
+            ...(registry
+              ? { linked: (machineId: MachineId) => registry.modules.machines.hasDaemon(machineId) }
+              : {}),
           }),
         },
         op,
       )
     }
-    return await search(registry, op.marker)
+    return await search(store, op.marker)
   }
 }
 
@@ -266,8 +284,8 @@ export async function codexCall(
 }
 
 /** Every table of the database whose rows, as text, hold `marker`. */
-async function search(registry: SessionRegistry, marker: string): Promise<string[]> {
-  const raw = storeSql(registry.sessionStore)
+async function search(store: SessionStore, marker: string): Promise<string[]> {
+  const raw = storeSql(store)
   // A pg Core is handed its database's URL; a SQLite one opens the state folder's file.
   const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
   const tables = await raw.all<{ name: string }>(

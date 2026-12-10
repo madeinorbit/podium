@@ -8,10 +8,11 @@
  * (`startInstallation`, `startLiveInstallation`, installation.ts). Nothing in those steps
  * reads a variable of `startServer`'s scope: what they need of the process is here.
  *
- * Types only, and one class: this file must stay importable by the data composition, which
+ * Types only, and two classes: this file must stay importable by the data composition, which
  * loads nothing of the live layer.
  */
 import type { BlobStorage } from '@podium/blob-store'
+import type { WorkspaceId } from '@podium/model'
 import type { PodiumConfig, ServerProcessRole } from '@podium/runtime/config'
 import type { InstallationIdentity } from '@podium/runtime/installation-identity'
 import type { UpdateSigningKey } from '@podium/runtime/update-signing-key'
@@ -19,7 +20,9 @@ import type { LifecyclePort } from './composition/lifecycle-port'
 import type { ServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
+import type { InstallationChildren } from './installation'
 import type { BuildInstallationServices } from './installation-services'
+import type { ConvertingLake } from './migrations/lake-parts-conversion'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
@@ -66,25 +69,20 @@ export interface InstallationFacts {
   devChannelFeed(): ChannelFeed | undefined
   /** Set once by `startLiveInstallation`: its publisher's feed. */
   useDevChannelFeed(feed: () => ChannelFeed | undefined): void
+  /** The workspace that is the installation's: the one a self-hosted server holds (POD-8102). */
+  readonly workspaceId: WorkspaceId
   /**
-   * Pause and resume the background work that writes user files (a server move): this
-   * process's background worker child. A workspace's registry takes it.
+   * The installation's transcript lake while old lakes convert (LEGACY until 2027-06): the
+   * registry of the installation's workspace reads and writes through it. Absent on a
+   * recovery-only boot.
    */
-  readonly backgroundFileWork: { pause(): Promise<void>; resume(): void }
+  readonly lake: ConvertingLake | undefined
   /**
    * The installation's services that run on a workspace's parts (POD-8148): the server move,
    * the update reconciler and their operation kinds. Set only under `capabilities.hostMachine`;
    * `composeLive` hands it to the registry, which builds none of them itself.
    */
   readonly services: BuildInstallationServices | undefined
-  /**
-   * THIS PROCESS'S MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2) and the random id
-   * the process took at its start: a machine query without a link here is passed over it to the
-   * link holder, and a `machine` process listens on it once its registry is composed. The local
-   * adapter in the state folder, or the deployment's network one. Absent on a recovery or
-   * rehearsal start.
-   */
-  readonly machineQueryPipe: MachineQueryPipe | undefined
 }
 
 /** A process's pipe to the link holders and its holder id (POD-8030). */
@@ -95,6 +93,15 @@ export interface MachineQueryPipe {
 }
 
 export interface ServerProcess {
+  /**
+   * THIS PROCESS'S MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2) and the random id
+   * the process took at its start: a machine query without a link here is passed over it to the
+   * link holder, and a `machine` process listens on it and answers through the live composition it has
+   * loaded for the call's workspace. The local
+   * adapter in the state folder, or the deployment's network one. Absent on a recovery or
+   * rehearsal start.
+   */
+  readonly machineQueryPipe: MachineQueryPipe | undefined
   readonly options: StartServerOptions
   readonly config: PodiumConfig
   readonly database: StoreDatabase
@@ -161,6 +168,34 @@ export interface ServerProcess {
    * mobile versions file, whatever number of workspaces it holds. Closed after every registry.
    */
   readonly logWriters: ProcessLogWriters
-  /** The installation's facts a registry takes, once `startInstallation` has read them. */
+  /**
+   * The installation's facts a registry takes, once `startInstallation` has read them: only in
+   * a process that holds a permanent workspace (a self-hosted server). A hosted process has
+   * none (POD-8102).
+   */
   readonly installation: LifecyclePort<InstallationFacts>
+  /** The Sync child and the background worker child of this process (POD-7767, POD-7291). */
+  readonly children: InstallationChildren
+  /**
+   * THE PROCESS'S SOCKET PLANE (POD-8102): closing a device sign-in's sockets is ONE process
+   * function that walks the sockets of every live composition, so signing out closes that
+   * sign-in's sockets in every workspace at once. Nothing until the sockets attach, and
+   * nothing in a process without the `machine` role.
+   */
+  readonly sockets: SocketPlanePort
+}
+
+/** See {@link ServerProcess.sockets}. */
+export class SocketPlanePort {
+  private revoke: (credentialId: string) => void = () => {}
+
+  /** Close this process's sockets of a device sign-in, in every workspace, now. */
+  revokeClientCredential(credentialId: string): void {
+    this.revoke(credentialId)
+  }
+
+  /** Set once, by the socket plane. */
+  bind(revoke: (credentialId: string) => void): void {
+    this.revoke = revoke
+  }
 }

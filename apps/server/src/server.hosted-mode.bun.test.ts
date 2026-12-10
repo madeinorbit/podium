@@ -22,16 +22,17 @@ import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { type ServerHandle, startServer } from './server'
 import type { ServerMode } from './server-mode'
-import { DATABASE_URL_ENV } from './store'
+import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 import { type EntryPoint, WORKSPACE_ENTRY_POINTS } from './workspace-edge'
 
 /** The workspace a hosted fixture loads, and its slug. */
 const HOSTED_WORKSPACE = 'ws_hosted_a'
-const HOSTED_SLUG = 'acme'
 /** Another workspace of the same database, which the process did not load. */
 const OTHER_WORKSPACE = 'ws_hosted_b'
+/** A workspace no row of the database holds. */
+const MISSING_WORKSPACE = 'ws_hosted_missing'
 
 const ENV_KEYS = [
   'PODIUM_STATE_DIR',
@@ -68,10 +69,17 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
       fixture.pg = await bunPgTestDatabase()
       process.env[DATABASE_URL_ENV] = fixture.pg.url
     } else delete process.env[DATABASE_URL_ENV]
+    if (mode === 'hosted') {
+      // Provisioned before the start: a hosted server names no workspace (POD-8102).
+      const provisioning = await StoreDatabase.open(storeLocation(), null, {
+        bootWorkspace: HOSTED_WORKSPACE,
+      })
+      await provisioning.close()
+    }
     fixture.server = await startServer({
       port: 0,
       mode,
-      ...(mode === 'hosted' ? { workspaceId: HOSTED_WORKSPACE, workspaceSlug: HOSTED_SLUG } : {}),
+      ...(mode === 'hosted' ? { holdForTests: [HOSTED_WORKSPACE] } : {}),
       skipSyncWorkerForTests: true,
     })
     // A hosted workspace is created with its first admin by the root (in the
@@ -120,8 +128,8 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
 const bootstrapRead = async (origin: string, headers: Record<string, string> = {}) =>
   await fetch(`${origin}/trpc/setup.info?input=%7B%7D`, { headers: { origin, ...headers } })
 
-/** Names the hosted fixture's workspace by its slug. */
-const NAMES_LOADED = { 'Podium-Workspace': HOSTED_SLUG }
+/** Names the hosted fixture's workspace by its id (POD-8102: the router resolved any slug). */
+const NAMES_LOADED = { 'Podium-Workspace': HOSTED_WORKSPACE }
 
 /**
  * A concrete path an entry point answers, with `query`. The client socket's
@@ -256,24 +264,36 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect((await fetch(`${f.origin()}/feed`)).status).toBe(404)
       })
 
-      it('refuses every bound entry point a request that names another workspace of its database', async () => {
+      it('refuses every bound entry point a request that names a workspace that does not exist', async () => {
         for (const entry of BOUND) {
           for (const naming of [
-            { 'Podium-Workspace': OTHER_WORKSPACE },
-            { 'Podium-Workspace-Id': OTHER_WORKSPACE },
+            { 'Podium-Workspace': MISSING_WORKSPACE },
+            { 'Podium-Workspace-Id': MISSING_WORKSPACE },
           ]) {
             const response = await send(entry, naming)
             expect(response.status, entry.path).toBe(404)
             await expectRefusal(response, entry, 'workspace_not_served')
           }
-          const query = await send(entry, {}, { workspace: OTHER_WORKSPACE })
+          const query = await send(entry, {}, { workspace: MISSING_WORKSPACE })
           expect(query.status, entry.path).toBe(404)
         }
         const artifact = await fetch(
-          `${f.origin()}/files/artifact/workspace/${OTHER_WORKSPACE}/iss_1/art_1/index.html`,
+          `${f.origin()}/files/artifact/workspace/${MISSING_WORKSPACE}/iss_1/art_1/index.html`,
           { headers: asMember },
         )
         expect(artifact.status).toBe(404)
+        // Nothing was loaded for it (POD-8102): existence is read before any load.
+        expect(f.server.hosts.data.loaded(asWorkspaceId(MISSING_WORKSPACE))).toBeUndefined()
+      })
+
+      it('loads another workspace of its database on demand, where a member of the first is no member', async () => {
+        const loadsBefore = f.server.hosts.data.counts().loads
+        const response = await fetch(`${f.origin()}/trpc/machines.list`, {
+          headers: { ...asMember, 'Podium-Workspace-Id': OTHER_WORKSPACE },
+        })
+        // Past the edge: never the edge's refusal of a workspace it does not serve.
+        expect(response.status).not.toBe(404)
+        expect(f.server.hosts.data.counts().loads).toBe(loadsBefore + 1)
       })
 
       it('passes a request that names the loaded workspace, by slug or id, on to its route', async () => {

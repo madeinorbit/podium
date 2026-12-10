@@ -17,7 +17,11 @@ import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtim
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
-import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
+import {
+  connectionFactsOf,
+  createMemberOfRequest,
+  type MemberOfRequest,
+} from './identity/member-of-request'
 import { identitySeamDeps } from './identity/server-identity'
 import { registerMcpRoute } from './mcp-route'
 import { registerMemberRoutes } from './member-routes'
@@ -35,7 +39,7 @@ import {
   type EntryPoint,
   entryPointOf,
   fallbackEntry,
-  maybeBoundServedWorkspaceOf,
+  maybeBoundWorkspaceOf,
   readWorkspaceSelectors,
   type ServedWorkspace,
   WORKSPACE_ENTRY_POINTS,
@@ -228,7 +232,10 @@ describe('hosted edge, two workspaces in one database', () => {
     servedA = { id: A.workspaceId, slug: 'acme', memberOfRequest: resolver(identityA, A) }
     servedB = { id: B.workspaceId, slug: 'beta', memberOfRequest: resolver(identityB, B) }
     edge = createWorkspaceEdge({ mode: 'hosted', served: [servedA, servedB] })
-    memberOfRequest = boundMemberOfRequest(edge)
+    memberOfRequest = boundMemberOfRequest({
+      mode: 'hosted',
+      factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+    })
   })
 
   afterEach(async () => {
@@ -247,7 +254,7 @@ describe('hosted edge, two workspaces in one database', () => {
     hono.use('/auth/*', edge.signedInGate)
     // A route nobody listed is bound and members only, by the same guard.
     hono.use('/some/*', guard)
-    hono.all('*', (c) => c.json({ bound: maybeBoundServedWorkspaceOf(c.req.raw)?.id ?? null }))
+    hono.all('*', (c) => c.json({ bound: maybeBoundWorkspaceOf(c.req.raw) ?? null }))
     return hono
   }
 
@@ -299,7 +306,7 @@ describe('hosted edge, two workspaces in one database', () => {
   it('refuses a member of A who names B on every member and signed-in entry point', async () => {
     for (const entry of HTTP_BOUND.filter((e) => e.binding !== 'credential')) {
       for (const naming of [
-        { 'Podium-Workspace': 'beta' },
+        { 'Podium-Workspace': 'ws_b' },
         { 'Podium-Workspace-Id': 'ws_b' },
       ] as Record<string, string>[]) {
         const response = await call(samplePath(entry), { cookie: aliceCookie, ...naming })
@@ -313,7 +320,7 @@ describe('hosted edge, two workspaces in one database', () => {
     })
     // The member routes nobody listed are refused the same way.
     expect(
-      (await call('/some/route', { cookie: aliceCookie, 'Podium-Workspace': 'beta' })).status,
+      (await call('/some/route', { cookie: aliceCookie, 'Podium-Workspace': 'ws_b' })).status,
     ).toBe(403)
   })
 
@@ -321,7 +328,7 @@ describe('hosted edge, two workspaces in one database', () => {
     for (const entry of HTTP_BOUND.filter((e) => e.binding === 'credential')) {
       const response = await call(samplePath(entry), {
         cookie: aliceCookie,
-        'Podium-Workspace': 'beta',
+        'Podium-Workspace': 'ws_b',
       })
       expect(await response.json(), entry.path).toEqual({ bound: 'ws_b' })
     }
@@ -336,7 +343,7 @@ describe('hosted edge, two workspaces in one database', () => {
   it('admits a member to their own workspace, named by id or by slug, and binds it', async () => {
     for (const entry of HTTP_BOUND) {
       for (const naming of [
-        { 'Podium-Workspace': 'acme' },
+        { 'Podium-Workspace': 'ws_a' },
         { 'Podium-Workspace': 'ws_a' },
         { 'Podium-Workspace-Id': 'ws_a' },
       ] as Record<string, string>[]) {
@@ -347,19 +354,19 @@ describe('hosted edge, two workspaces in one database', () => {
     }
     // The member resolution carries the workspace it was resolved in.
     const own = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'acme' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace': 'ws_a' },
     })
     await edge.bind(own)
     expect(await memberOfRequest(own)).toMatchObject({ kind: 'member', workspaceId: 'ws_a' })
-    expect(await upgrade('/client?workspace=acme', { cookie: aliceCookie })).toMatchObject({
+    expect(await upgrade('/client?workspace=ws_a', { cookie: aliceCookie })).toMatchObject({
       kind: 'bound',
       workspace: { id: 'ws_a' },
     })
     // And the other way round: B's member in B, refused in A.
-    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'beta' })).status).toBe(
+    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'ws_b' })).status).toBe(
       200,
     )
-    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'acme' })).status).toBe(
+    expect((await call('/trpc/x', { cookie: beaCookie, 'Podium-Workspace': 'ws_a' })).status).toBe(
       403,
     )
   })
@@ -372,19 +379,29 @@ describe('hosted edge, two workspaces in one database', () => {
       served: [servedA, { ...servedB, memberOfRequest: servedA.memberOfRequest }],
     })
     const request = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'beta' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace': 'ws_b' },
     })
     expect(await miswired.bind(request)).toMatchObject({ kind: 'bound', workspace: { id: 'ws_b' } })
-    expect(await boundMemberOfRequest(miswired)(request)).toEqual({
+    expect(
+      await boundMemberOfRequest({
+        mode: 'hosted',
+        factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+      })(request),
+    ).toEqual({
       kind: 'not-a-member',
       accountId: expect.any(String),
     })
     // In her own workspace the same resolver still admits her.
     const own = new Request(`${ORIGIN}/trpc/x`, {
-      headers: { cookie: aliceCookie, 'Podium-Workspace': 'acme' },
+      headers: { cookie: aliceCookie, 'Podium-Workspace': 'ws_a' },
     })
     await miswired.bind(own)
-    expect(await boundMemberOfRequest(miswired)(own)).toMatchObject({
+    expect(
+      await boundMemberOfRequest({
+        mode: 'hosted',
+        factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
+      })(own),
+    ).toMatchObject({
       kind: 'member',
       workspaceId: 'ws_a',
       principal: { workspaceId: 'ws_a' },
@@ -427,7 +444,7 @@ describe('hosted edge, two workspaces in one database', () => {
       '/auth/%6dembers/list',
       '/auth/%61dmin/viewer',
     ]) {
-      const response = await call(path, { cookie: aliceCookie, 'Podium-Workspace': 'beta' })
+      const response = await call(path, { cookie: aliceCookie, 'Podium-Workspace': 'ws_b' })
       expect(response.status, path).toBe(403)
     }
   })
@@ -437,7 +454,7 @@ describe('hosted edge, two workspaces in one database', () => {
       (await app().request(`${ORIGIN}/some/route`, { headers: { cookie: aliceCookie } })).status,
     ).toBe(400)
     const named = (headers: Record<string, string>) =>
-      app().request(`${ORIGIN}/some/route`, { headers: { 'Podium-Workspace': 'acme', ...headers } })
+      app().request(`${ORIGIN}/some/route`, { headers: { 'Podium-Workspace': 'ws_a', ...headers } })
     expect((await named({})).status).toBe(401)
     expect((await named({ cookie: beaCookie })).status).toBe(403)
     expect(await (await named({ cookie: aliceCookie })).json()).toEqual({ bound: 'ws_a' })
@@ -465,21 +482,23 @@ describe('hosted edge, two workspaces in one database', () => {
     expect(entryPointOf('POST', '/trpc/x', false, 'hosted', plugin).binding).toBe('member')
   })
 
-  it('does not let the id header name a workspace by its slug', async () => {
-    const response = await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'acme' })
-    expect(response.status).toBe(404)
+  it('does not name a workspace by its slug: a hosted selector is an id (POD-8102)', async () => {
+    for (const header of ['Podium-Workspace-Id', 'Podium-Workspace']) {
+      const response = await call('/trpc/x', { cookie: aliceCookie, [header]: 'acme' })
+      expect(response.status, header).toBe(404)
+    }
   })
 
   it('refuses a request whose selectors name two workspaces', async () => {
     const response = await call('/trpc/x?workspace=ws_b', {
       cookie: aliceCookie,
-      'Podium-Workspace': 'acme',
+      'Podium-Workspace': 'ws_a',
     })
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ error: 'workspace_selector_conflict' })
-    const artifact = await call('/files/artifact/workspace/beta/iss/art/x', {
+    const artifact = await call('/files/artifact/workspace/ws_b/iss/art/x', {
       cookie: aliceCookie,
-      'Podium-Workspace': 'acme',
+      'Podium-Workspace': 'ws_a',
     })
     expect(artifact.status).toBe(400)
   })
@@ -527,7 +546,7 @@ describe('hosted edge, two workspaces in one database', () => {
         identity,
         memberOfRequest,
         memberOfAccount,
-        syncBoundaryId: (request) => maybeBoundServedWorkspaceOf(request)?.id,
+        syncBoundaryId: (request) => maybeBoundWorkspaceOf(request),
       })
       registerMemberRoutes(sub, {
         users: store.users,
@@ -570,8 +589,8 @@ describe('hosted edge, two workspaces in one database', () => {
       hono.use('*', edge.middleware)
       hono.use('/auth/*', edge.signedInGate)
       hono.all('*', async (c) => {
-        const bound = maybeBoundServedWorkspaceOf(c.req.raw)
-        const app = bound && apps.get(bound.id)
+        const bound = maybeBoundWorkspaceOf(c.req.raw)
+        const app = bound && apps.get(bound)
         return app ? await app.fetch(c.req.raw) : c.json({ error: 'unbound' }, 404)
       })
       return hono
@@ -586,11 +605,11 @@ describe('hosted edge, two workspaces in one database', () => {
 
     it("refuses A's password at B's login, and signs in at A's", async () => {
       const login = { email: 'alice@example.test', password: PASSWORDS.alice }
-      const inB = await post('/auth/login', 'beta', login)
+      const inB = await post('/auth/login', 'ws_b', login)
       expect(inB.status).toBe(401)
       expect(await inB.json()).toEqual({ error: 'invalid password' })
       expect(inB.headers.getSetCookie()).toEqual([])
-      const inA = await post('/auth/login', 'acme', login)
+      const inA = await post('/auth/login', 'ws_a', login)
       expect(inA.status).toBe(200)
       expect(await inA.json()).toMatchObject({ ok: true, syncBoundaryId: 'ws_a' })
     })
@@ -600,10 +619,10 @@ describe('hosted edge, two workspaces in one database', () => {
         server().request(`${ORIGIN}/auth/status`, {
           headers: { cookie: aliceCookie, 'Podium-Workspace': naming },
         })
-      const inB = await (await status('beta')).json()
+      const inB = await (await status('ws_b')).json()
       expect(inB).toMatchObject({ authed: false, denied: 'not_workspace_member' })
       expect(inB.syncBoundaryId).toBeUndefined()
-      expect(await (await status('acme')).json()).toMatchObject({
+      expect(await (await status('ws_a')).json()).toMatchObject({
         authed: true,
         syncBoundaryId: 'ws_a',
       })
@@ -617,9 +636,9 @@ describe('hosted edge, two workspaces in one database', () => {
         role: 'member',
         email: 'carol@example.test',
       })
-      const inspectB = await post('/auth/members/inspect', 'beta', { token: invitation.token })
+      const inspectB = await post('/auth/members/inspect', 'ws_b', { token: invitation.token })
       expect(inspectB.status).toBe(400)
-      const completeB = await post('/auth/members/complete', 'beta', {
+      const completeB = await post('/auth/members/complete', 'ws_b', {
         token: invitation.token,
         email: 'carol@example.test',
         password: 'carol password 1',
@@ -628,13 +647,13 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(completeB.status).toBe(400)
       const emailsOfB = (await identityB.memberships.list()).map((m) => m.account?.email)
       expect(emailsOfB).not.toContain('carol@example.test')
-      const inspectA = await post('/auth/members/inspect', 'acme', { token: invitation.token })
+      const inspectA = await post('/auth/members/inspect', 'ws_a', { token: invitation.token })
       expect(inspectA.status).toBe(200)
       expect(await inspectA.json()).toMatchObject({ kind: 'invitation' })
     })
 
     it("never pairs a phone into B for A's member: B's gate refuses them, B's completion revokes the sign-in", async () => {
-      const start = await post('/auth/mobile-pair/start', 'acme', {}, { cookie: aliceCookie })
+      const start = await post('/auth/mobile-pair/start', 'ws_a', {}, { cookie: aliceCookie })
       expect(start.status).toBe(200)
       const started = (await start.json()) as { pairingId: string; envelope: string }
       const envelope = decodePairingEnvelope(started.envelope)
@@ -645,7 +664,7 @@ describe('hosted edge, two workspaces in one database', () => {
       for (const path of ['/auth/mobile-pair/start', '/auth/mobile-pair/approve']) {
         const refused = await post(
           path,
-          'beta',
+          'ws_b',
           { pairingId: started.pairingId },
           {
             cookie: aliceCookie,
@@ -655,7 +674,7 @@ describe('hosted edge, two workspaces in one database', () => {
         expect(await refused.json(), path).toMatchObject({ error: 'not_workspace_member' })
       }
       // The code is the account's, so a phone can claim it through B.
-      const claim = await post('/auth/mobile-pair/claim', 'beta', {
+      const claim = await post('/auth/mobile-pair/claim', 'ws_b', {
         pairCode: envelope.pairCode,
         claimHash: CLAIM_HASH,
         deviceId: 'device-1',
@@ -667,12 +686,12 @@ describe('hosted edge, two workspaces in one database', () => {
       const { claimId } = (await claim.json()) as { claimId: string }
       const approved = await post(
         '/auth/mobile-pair/approve',
-        'acme',
+        'ws_a',
         { pairingId: started.pairingId },
         { cookie: aliceCookie },
       )
       expect(approved.status).toBe(200)
-      const complete = await post('/auth/mobile-pair/complete', 'beta', {
+      const complete = await post('/auth/mobile-pair/complete', 'ws_b', {
         claimId,
         claimSecret: SECRET.toString('base64url'),
       })
@@ -696,10 +715,10 @@ describe('hosted edge, two workspaces in one database', () => {
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
           { 'x-podium-mcp-session': sessionToken },
         )
-      expect((await call('beta', SESSION_TOKEN.ws_a)).status).toBe(401)
-      expect((await call('acme', SESSION_TOKEN.ws_a)).status).toBe(200)
-      expect((await call('beta', SESSION_TOKEN.ws_b)).status).toBe(200)
-      expect((await call('acme', SESSION_TOKEN.ws_b)).status).toBe(401)
+      expect((await call('ws_b', SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('ws_a', SESSION_TOKEN.ws_a)).status).toBe(200)
+      expect((await call('ws_b', SESSION_TOKEN.ws_b)).status).toBe(200)
+      expect((await call('ws_a', SESSION_TOKEN.ws_b)).status).toBe(401)
     })
   })
 })
