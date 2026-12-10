@@ -563,7 +563,7 @@ APPROVED_CONTRACT_STEPS.set(
 )
 
 APPROVED_CONTRACT_STEPS.set(
-  'apps/server/src/migrations/drizzle/20261210084435_saved-readings/migration.sql',
+  'apps/server/src/migrations/drizzle/20261210135721_saved-readings/migration.sql',
   {
     reason:
       'POD-8050 (saved readings, design "Records and realtime" POD-7368, operator rule: no legacy paths): a session\'s terminal activity moves to session_activity in the same migration, which copies every value; no server code reads or writes the sessions columns since this release, and the counts had no reader since POD-7679. Whether a session asks the user moves to offers.input_seen_at, filled from the last input before the drop',

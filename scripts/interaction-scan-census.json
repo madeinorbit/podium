@@ -39094,18 +39094,18 @@
       "file": "packages/client-graph/src/settings-owner-fixture.ts",
       "holder": "settingsOwnerFixture/seed",
       "rule": "helper-consumer",
-      "tokens": "ce02a2fbfc43d2a40e92ec1bef77257c40b732c37a4a5d27cd5258d9d96832ee",
+      "tokens": "aafe6b40054fa2dad3561118a5f8dd99921fe29e81fdd074d518a2e24f8b643c",
       "gate": [],
       "origin": [
         "5b6662695caf9a227c4025e3ba75eaed64cf62a9506ecbaf91b2ed97f5cbe4b3"
       ],
-      "fingerprint": "7d8c96fc518b4484ccac3722cc532b8c560c75bccd13a45227041c608dc15fb6",
+      "fingerprint": "d1864e12b763feb48ab39fe31b8f05447f18456e3edf3fc0d4e5a64921f7b794",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "Test fixture setup or a test moving its fixture",
       "bound": "The fixture rows a test seeds",
-      "reason": "Test support only: seeds machine, access and checkout records as the app receives them (POD-6644). No product interaction runs it. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 09f384329a1f4dd1f8dc114db655d7b201b654a317a329cbcb26e8b708950af2. POD-6948: rebasing the credential epic onto dev/mw merges both sides' changes to this code (the epic's credential and notice fields with dev/mw's), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "Test support only: seeds machine, access and checkout records as the app receives them (POD-6644). No product interaction runs it. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 09f384329a1f4dd1f8dc114db655d7b201b654a317a329cbcb26e8b708950af2. POD-6948: rebasing the credential epic onto dev/mw merges both sides' changes to this code (the epic's credential and notice fields with dev/mw's), which changes this fingerprint; the collection bound and classification are unchanged. POD-8050: the live fixture it reaches gained `sessionActivity`, the saved terminal activity with its state and time.",
       "guard": "The tests that use the fixture"
     },
     {

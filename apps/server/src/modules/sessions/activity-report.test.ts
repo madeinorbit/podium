@@ -131,7 +131,7 @@ describe('the sessionActivity report on the server', () => {
 
   it('saves the facts as the session.activity reading, live, and writes no session row', async () => {
     const s = await shell()
-    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
     const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
     await s.report(
       {

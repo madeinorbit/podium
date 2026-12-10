@@ -23,6 +23,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { SavedReadings } from '../modules/live-readings'
 import { LinkRows } from '../modules/machine-queries/link-rows'
 import type { SessionRegistry } from '../relay'
+import { seedSessionRow } from './session-row-seed'
 
 export type CoreSavedReadingsOp =
   /** A running session of `machineId`, as a row. */
@@ -94,7 +95,7 @@ export function coreTestSavedReadings(registry: SessionRegistry) {
     switch (op.op) {
       case 'session': {
         const owner = asUserId((await store.users.earliestAdmin())?.id ?? 'user-test-owner')
-        await store.sessions.upsertSession(fixtureWriteScope(), {
+        await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId(op.sessionId),
           ownerUserId: owner,
           agentKind: 'shell',

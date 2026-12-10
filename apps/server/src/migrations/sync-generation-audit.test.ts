@@ -72,7 +72,7 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
-  '20261210084435_saved-readings':
+  '20261210135721_saved-readings':
     'moves the terminal activity out of sessions (columns the session record never carried, ' +
     'record-sources.ts) into session_activity, which no record reads (POD-8050); the offers it ' +
     'marks seen are exactly those a later input made stale, which the session record already ' +

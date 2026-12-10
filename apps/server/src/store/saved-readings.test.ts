@@ -17,6 +17,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { countStatements } from '../test-support/statement-count'
 import type { SavedSessionActivity } from './saved-readings'
 
@@ -44,7 +45,7 @@ const value = (busy: boolean, second = 1): SavedSessionActivity => ({
 })
 
 async function sessionRow(store: SessionStore, id: string, machineId: MachineId = M1) {
-  await store.sessions.upsertSession(fixtureWriteScope(), {
+  await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(id),
     ownerUserId: asUserId('user-test-owner'),
     agentKind: 'shell',
@@ -152,7 +153,7 @@ describe('reading saved activity', () => {
     const id = await sessionRow(store, 's-kept')
     await store.savedReadings.saveSessionActivity(id, value(true), at(3), M1)
     const row = (await store.sessions.getSession(id))!
-    await store.sessions.upsertSession(fixtureWriteScope(), {
+    await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       status: 'exited',
       exitCode: 0,
