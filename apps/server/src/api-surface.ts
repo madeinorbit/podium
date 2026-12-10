@@ -1,0 +1,626 @@
+/**
+ * EVERY ENTRY POINT OF THE SERVER, WITH ITS VERDICT (POD-8185; design "API without session
+ * objects", POD-8105, section 1 and 3.3 item 4).
+ *
+ * One row per tRPC procedure, per registration of `sync.submit` (each is a write of its own),
+ * per HTTP route and per socket. The verdict says how the entry point is served by a process
+ * with only the `api` role:
+ *
+ *   a  database only already;
+ *   b  database only after a change;
+ *   c  is or becomes a machine command;
+ *   d  is or becomes a machine query through the relay (POD-8030);
+ *   e  live traffic of the machine process (a socket the client app opens to it);
+ *   f  deleted.
+ *
+ * A row with verdict b to f names the task that changes it (`owners`). `api-surface.census.test.ts`
+ * walks the served router, the composed `sync.submit` registry and `WORKSPACE_ENTRY_POINTS`,
+ * and fails for an entry point without a row and for a row without an entry point.
+ *
+ * THE DRIVEN SET. A row in {@link API_DRIVEN} is sent by the api-alone harness
+ * (`test-support/api-alone.ts`) to a process with only the `api` role and to a combined
+ * process, and must answer the same, write the same rows and log the same changes, and throw no
+ * `MachineRoleRequired` (docs/agents/testing.md, "The api-alone harness"). It starts EMPTY
+ * (POD-8185): every task that converts an entry point adds its row in the same commit. A read
+ * is one line here; a write also gets its hand-written inputs in `test-support/api-alone-inputs.ts`.
+ *
+ * Seeded from section 1 of the design (at 24b591a449) against the router of
+ * integrate/6951-cloud-hosting at 9de6130303: the Telegram procedures are gone (POD-8233),
+ * `git.*`, `files.list`, `files.search`, `hosts.memoryBreakdown` and `models.refresh` no longer
+ * exist, the shipper's procedures and `issues.deliveryReceipt` went with POD-8250, and
+ * `effects.list`, `effects.wait` and `quota.refresh` are new (believed verdicts).
+ */
+
+export type Verdict = 'a' | 'b' | 'c' | 'd' | 'e' | 'f'
+
+export type EntryKind = 'trpc' | 'sync' | 'http' | 'socket' | 'hook' | 'unix'
+
+export interface SurfaceRow {
+  /** `trpc:<procedure>`, `sync:<registration>`, `http:<METHOD> <path>`, `socket:<path>`, `hook:…`, `unix:…`. */
+  readonly entry: string
+  readonly kind: EntryKind
+  readonly verdict: Verdict
+  /** The tasks that change it (verdict b to f); empty for verdict a. */
+  readonly owners: readonly string[]
+  /** For HTTP and socket rows: the `WORKSPACE_ENTRY_POINTS` path it is served under. */
+  readonly edge?: string
+  /** Whether the api-alone harness drives it: the row is in {@link API_DRIVEN}. */
+  readonly driven: boolean
+}
+
+/**
+ * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. Empty after POD-8185: no request is converted
+ * yet, and no tRPC procedure answers from the store and the identity alone without first
+ * reaching the registry's modules (see report of POD-8185). Add a row here in the commit that
+ * converts it; a write's inputs go in `test-support/api-alone-inputs.ts`.
+ */
+export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
+  // 'trpc:layout.get',
+])
+
+type Spec = readonly [verdict: Verdict, owners: readonly string[]]
+
+const A: Spec = ['a', []]
+const spec = (verdict: Exclude<Verdict, 'a'>, ...owners: string[]): Spec => [verdict, owners]
+
+/** The procedures of one router, each with its verdict. */
+function procedures(
+  router: string,
+  groups: readonly (readonly [names: readonly string[], verdict: Spec])[],
+): [string, Spec][] {
+  return groups.flatMap(([names, verdict]) =>
+    names.map((name): [string, Spec] => [`${router}.${name}`, verdict]),
+  )
+}
+
+/** Every tRPC procedure, by name (design 1.1). */
+export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
+  ...procedures('sessions', [
+    [['rename'], spec('b', 'POD-8186')],
+    [['setArchived', 'setWorkState', 'dismissOffer'], spec('b', 'POD-8156')],
+    [['markRead', 'markUnread'], spec('b', 'POD-8157')],
+    [['stop', 'hibernate', 'resurrect'], spec('b', 'POD-8158')],
+    [['kill'], spec('c', 'POD-8066')],
+    [['create', 'resume', 'continue', 'switchCredential'], spec('c', 'POD-8161', 'POD-8068')],
+    [['interrupt'], spec('c', 'POD-8016')],
+    [['configure'], spec('c', 'POD-8065')],
+    [['answerAskUserQuestion'], spec('c', 'POD-8108', 'POD-8161')],
+    [['sendText', 'resumeAndSend', 'ask'], spec('c', 'POD-8062')],
+    [['handoff'], spec('c', 'POD-8072')],
+    [['uploadImage'], spec('b', 'POD-8109', 'POD-8161')],
+    [['list', 'status', 'resolve'], spec('b', 'POD-8162')],
+    [['read', 'recap', 'transcriptRead', 'contextRead'], spec('d', 'POD-8163')],
+    [['concurrencyHistory'], spec('b', 'POD-8049')],
+    [['activityHistory'], A],
+  ]),
+  ...procedures('snoozes', [[['set', 'clear', 'list'], spec('b', 'POD-8157')]]),
+  ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
+  ...procedures('messages', [
+    [['send', 'reply', 'cancel'], spec('c', 'POD-8062')],
+    [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161')],
+    [['awaitAgent'], spec('b', 'POD-8164')],
+    [['inbox', 'dismiss', 'dismissNotice', 'show', 'status', 'records', 'ledger'], A],
+  ]),
+  ...procedures('interactions', [
+    [['list', 'forSession'], A],
+    [['answer'], spec('c', 'POD-8108')],
+  ]),
+  ...procedures('issues', [
+    [
+      [
+        'blocked',
+        'children',
+        'closeEligibleEpics',
+        'collaborators',
+        'comments',
+        'count',
+        'depReport',
+        'events',
+        'findDuplicates',
+        'graph',
+        'labelList',
+        'mailPending',
+        'resolveRefs',
+        'search',
+        'searchNormalized',
+        'stats',
+        'subscriptionList',
+        'textRevisions',
+        'linearSearch',
+        'addComment',
+        'clearNeedsHuman',
+        'defer',
+        'deleteComment',
+        'depAdd',
+        'depRemove',
+        'dismissAssignment',
+        'dismissSuggestion',
+        'editComment',
+        'markUnread',
+        'move',
+        'panelApply',
+        'reparent',
+        'restoreTextRevision',
+        'setCoordinator',
+        'setLabels',
+        'setNeedsHuman',
+        'setPlacement',
+        'setState',
+        'setTucked',
+        'share',
+        'subscriptionAdd',
+        'undefer',
+        'unshare',
+        'mailClaim',
+        'mailInbox',
+      ],
+      A,
+    ],
+    [['orphans'], spec('b', 'POD-8025', 'POD-8162')],
+    [
+      ['deck', 'get', 'list', 'tree', 'seat', 'prime', 'epicStatus', 'stale', 'ready', 'markRead'],
+      spec('b', 'POD-8162'),
+    ],
+    [['doctor', 'preflight'], spec('d', 'POD-8025')],
+    [['artifactRead'], spec('d', 'POD-8024', 'POD-8162')],
+    [['applySuggestion', 'supersede', 'duplicate', 'restore'], spec('b', 'POD-8156')],
+    [['update', 'promote'], spec('b', 'POD-8156', 'POD-8188')],
+    [
+      ['attachSession', 'join', 'claim', 'archive', 'close', 'delete', 'stop'],
+      spec('b', 'POD-8156'),
+    ],
+    [['create'], spec('c', 'POD-8161')],
+    [['mailSend'], spec('c', 'POD-8062')],
+    [['answerQuestion'], spec('c', 'POD-8108')],
+    [['start', 'addSession', 'addShell', 'refreshAssistant'], spec('c', 'POD-8068', 'POD-8161')],
+    [['integrate'], spec('f', 'POD-8264')],
+    // The merge action and the worktree cleanup run on the machine (POD-8069 makes the cleanup
+    // a machine command; POD-8126 was superseded by POD-8250).
+    [['action', 'cleanup'], spec('c', 'POD-8069')],
+  ]),
+  ...procedures('lock', [
+    [['status'], A],
+    [['acquire', 'cancel', 'release', 'renew', 'steal'], spec('b', 'POD-8187')],
+  ]),
+  ...procedures('workflows', [
+    [['bindings', 'get', 'list', 'prime', 'runs', 'status'], A],
+    [['create', 'fork', 'publish', 'revise'], spec('b', 'POD-8187')],
+    [['adopt', 'assignStep', 'checkpoint', 'retry', 'skip'], spec('b', 'POD-8188')],
+  ]),
+  ...procedures('automations', [
+    [['list', 'runs'], A],
+    [['create', 'update', 'remove', 'setEnabled'], spec('b', 'POD-8187')],
+  ]),
+  ...procedures('cloud', [
+    [['capabilities', 'runtime', 'createMachine'], A],
+    [['createAgent', 'wake', 'moveSession'], spec('c', 'POD-8068', 'POD-8072', 'POD-8161')],
+    [['stop'], spec('b', 'POD-8158')],
+  ]),
+  ...procedures('desktop', [
+    [['act'], spec('c', 'POD-8123')],
+    [['frame'], spec('d', 'POD-8123')],
+  ]),
+  ...procedures('shells', [[['forWorktree'], spec('c', 'POD-8110', 'POD-8161')]]),
+  ...procedures('files', [
+    [['read'], spec('d', 'POD-8024')],
+    [['write'], spec('c', 'POD-8060')],
+  ]),
+  ...procedures('machineQueries', [[['ask'], spec('d', 'POD-8030')]]),
+  ...procedures('machines', [
+    [['list', 'descriptors'], spec('b', 'POD-8162')],
+    [
+      ['adopt', 'share', 'unshare', 'supersede', 'transferOwnership', 'revoke', 'pairingCode'],
+      spec('b', 'POD-8188'),
+    ],
+    [['applyUpdate', 'moveServer', 'uninstall'], spec('c', 'POD-8127')],
+  ]),
+  ...procedures('repos', [
+    [['list', 'listDetailed', 'inferFromPath'], A],
+    [
+      ['remove', 'setPrefix', 'setDefaultParentBranch', 'add', 'addMany'],
+      spec('b', 'POD-8195', 'POD-8191'),
+    ],
+    [['cloneGithub', 'createFolder', 'createRepo', 'renameFolder'], spec('c', 'POD-8060')],
+  ]),
+  ...procedures('discovery', [
+    [['lastMachineScan'], A],
+    [['refreshRepos', 'scanFolder', 'scanMachine'], spec('c', 'POD-8195', 'POD-8191')],
+  ]),
+  ...procedures('hosts', [[['reclaimInventory'], spec('d', 'POD-8026')]]),
+  ...procedures('credentials', [
+    [['list', 'serverAiStatus'], spec('b', 'POD-8162')],
+    [['signInStatus'], spec('b', 'POD-8111', 'POD-8106')],
+    [['chatgptSignInStatus'], spec('b', 'POD-8189')],
+    [['signInStart', 'signInCancel', 'login', 'renew'], spec('c', 'POD-8106', 'POD-8027')],
+    [['chatgptSignInStart', 'chatgptSignInComplete'], spec('c', 'POD-8189')],
+    [['add', 'rename', 'share'], A],
+    [['unshare'], spec('b', 'POD-8188')],
+    [['remove'], spec('c', 'POD-8060')],
+    // A removal retried: a run and its machine command (POD-8075), through the registry's
+    // credential health module today.
+    [['placementRemoval'], spec('c', 'POD-8187')],
+    [['allowMachine', 'disallowMachine', 'useOnMyMachines'], spec('c', 'POD-8027')],
+  ]),
+  ...procedures('models', [[['catalog'], spec('b', 'POD-8008')]]),
+  ...procedures('operations', [
+    [['active', 'history', 'action', 'cancel', 'settleAsk'], spec('b', 'POD-8127')],
+  ]),
+  ...procedures('updates', [
+    [['fleet', 'proposal'], spec('b', 'POD-8131')],
+    [['checkSpace'], spec('d', 'POD-8026')],
+    [['approveProposal', 'checkNow'], spec('b', 'POD-8130')],
+    [['start', 'retry', 'repairCompatibility', 'repairPayload'], spec('c', 'POD-8127')],
+    [['converge'], spec('f', 'POD-8127')],
+  ]),
+  ...procedures('logs', [
+    [['forward'], A],
+    [['crash'], spec('b', 'POD-8187')],
+    [['setLevel', 'setDaemonLevel'], spec('b', 'POD-8164')],
+  ]),
+  ...procedures('perf', [[['report', 'snapshot', 'reset'], spec('b', 'POD-8164')]]),
+  ...procedures('settings', [
+    [['viewer', 'secretPresence'], A],
+    [['setSecret', 'clearSecret'], spec('b', 'POD-8187')],
+  ]),
+  ...procedures('setup', [
+    [['channel', 'commandFor', 'info', 'options', 'provenance', 'activate', 'join'], A],
+    [['complete'], spec('b', 'POD-8187')],
+    [['setChannel'], spec('b', 'POD-8131', 'POD-8187')],
+    [['connect'], spec('c', 'POD-8125', 'POD-8195')],
+  ]),
+  ...procedures('auth', [
+    [['profile', 'status', 'setDisplayName', 'setEmail', 'setPassword'], A],
+    [['setLoginRequired'], spec('b', 'POD-8187')],
+  ]),
+  ...procedures('telemetry', [
+    [['preview', 'state', 'recordGithubStar'], A],
+    [['resetId', 'set'], spec('b', 'POD-8187')],
+  ]),
+  ...procedures('vault', [[['status', 'reset'], spec('b', 'POD-7826')]]),
+  ...procedures('agentProfiles', [[['list', 'show', 'export'], A]]),
+  ...procedures('memory', [[['preview', 'search', 'export'], A]]),
+  ...procedures('notices', [[['list', 'unreadCount'], A]]),
+  ...procedures('layout', [[['get', 'set', 'clear'], A]]),
+  ...procedures('search', [[['query'], A]]),
+  ...procedures('conversations', [[['search'], A]]),
+  ...procedures('features', [[['state'], A]]),
+  ...procedures('connect', [[['check'], A]]),
+  ...procedures('cost', [
+    [['tasks'], A],
+    [['task', 'taskComparison'], spec('b', 'POD-8026')],
+  ]),
+  ...procedures('quota', [
+    [['history'], A],
+    [['summary', 'refresh'], spec('d', 'POD-8026')],
+  ]),
+  ...procedures('usage', [[['summary'], spec('d', 'POD-8026')]]),
+  ...procedures('effects', [
+    [['list'], A],
+    [['wait'], spec('b', 'POD-8164')],
+  ]),
+])
+
+/**
+ * The registrations of `sync.submit` that are not also a procedure of the same name (design
+ * 1.2). One that is, is the procedure's verdict.
+ */
+export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
+  ['approvals.request', spec('b', 'POD-8187')],
+  ...['say', 'ack', 'ask', 'update', 'resolve', 'retract'].map((name): [string, Spec] => [
+    `concertmaster.${name}`,
+    spec('b', 'POD-8062'),
+  ]),
+  ...['assign', 'respond'].map((name): [string, Spec] => [
+    `concertmaster.${name}`,
+    spec('b', 'POD-8062', 'POD-8161'),
+  ]),
+  ['conversations.setMeta', A],
+  ['effects.create', spec('c', 'POD-8161')],
+  ['effects.cancel', spec('c', 'POD-8015')],
+  ['effects.dismiss', A],
+  ['machines.setAssignment', spec('b', 'POD-8188')],
+  ['mail.send', spec('c', 'POD-8062')],
+  ['mail.reply', spec('c', 'POD-8062')],
+  ['mail.ask', spec('c', 'POD-8062')],
+  ['mail.cancel', spec('c', 'POD-8062')],
+  ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161')],
+  ['mail.awaitObserved', spec('b', 'POD-8164')],
+  ['mail.dismiss', A],
+  ['mail.dismissNotice', A],
+  ['mail.inboxConsume', A],
+  ['mail.pendingReminders', A],
+  ...['correct', 'edit', 'forget', 'pin', 'remove', 'revert', 'undo', 'write'].map(
+    (name): [string, Spec] => [`memory.${name}`, A],
+  ),
+  ['notices.markRead', A],
+  ['notices.markAllRead', A],
+  ['offer.set', spec('b', 'POD-8156')],
+  ['offer.clear', spec('b', 'POD-8156')],
+  ['records.agentProfile.create', A],
+  ['records.agentProfile.edit', A],
+  ['records.agentProfile.remove', A],
+  ['records.effect.edit', spec('c', 'POD-8161')],
+  ['records.instancePreferences.edit', A],
+  ['records.issueProjection.create', spec('b', 'POD-8187')],
+  ['records.issueProjection.edit', spec('b', 'POD-8156')],
+  ['records.issueUserState.edit', A],
+  ['records.machine.edit', spec('b', 'POD-8188')],
+  ['records.pin.create', A],
+  ['records.pin.remove', A],
+  ['records.session.edit', spec('b', 'POD-8158')],
+  ['records.session.remove', spec('c', 'POD-8066')],
+  ['records.sessionUserState.edit', spec('b', 'POD-8157')],
+  ['records.sessionUserState.remove', spec('b', 'POD-8157')],
+  ['records.subscription.edit', A],
+  ['records.subscription.remove', A],
+  ['records.tabOrder.edit', A],
+  ['records.tabOrder.remove', A],
+  ['records.userLayout.edit', A],
+  ['records.userLayout.remove', A],
+  ['records.userPreferences.edit', A],
+  ['records.userReadPosition.edit', A],
+  ['records.workflowBinding.edit', A],
+  ['sessions.setIssueId', spec('b', 'POD-8156')],
+  ['sessions.title', spec('b', 'POD-8186')],
+])
+
+/** The registrations of `sync.submit` (the composed registry's names; the census holds it equal). */
+export const SYNC_REGISTRATIONS: readonly string[] = [
+  'approvals.request',
+  'automations.create',
+  'automations.remove',
+  'automations.setEnabled',
+  'automations.update',
+  'concertmaster.ack',
+  'concertmaster.ask',
+  'concertmaster.assign',
+  'concertmaster.resolve',
+  'concertmaster.respond',
+  'concertmaster.retract',
+  'concertmaster.say',
+  'concertmaster.update',
+  'conversations.setMeta',
+  'effects.cancel',
+  'effects.create',
+  'effects.dismiss',
+  'issues.addComment',
+  'issues.applySuggestion',
+  'issues.archive',
+  'issues.attachSession',
+  'issues.claim',
+  'issues.clearNeedsHuman',
+  'issues.close',
+  'issues.create',
+  'issues.defer',
+  'issues.delete',
+  'issues.deleteComment',
+  'issues.depAdd',
+  'issues.depRemove',
+  'issues.dismissAssignment',
+  'issues.dismissSuggestion',
+  'issues.duplicate',
+  'issues.editComment',
+  'issues.join',
+  'issues.mailClaim',
+  'issues.mailInbox',
+  'issues.mailSend',
+  'issues.markRead',
+  'issues.markUnread',
+  'issues.move',
+  'issues.panelApply',
+  'issues.promote',
+  'issues.reparent',
+  'issues.restore',
+  'issues.restoreTextRevision',
+  'issues.setCoordinator',
+  'issues.setLabels',
+  'issues.setNeedsHuman',
+  'issues.setPlacement',
+  'issues.setState',
+  'issues.setTucked',
+  'issues.share',
+  'issues.subscriptionAdd',
+  'issues.supersede',
+  'issues.undefer',
+  'issues.unshare',
+  'issues.update',
+  'layout.clear',
+  'layout.set',
+  'machines.adopt',
+  'machines.revoke',
+  'machines.setAssignment',
+  'machines.share',
+  'machines.supersede',
+  'machines.transferOwnership',
+  'machines.unshare',
+  'mail.ask',
+  'mail.awaitObserved',
+  'mail.cancel',
+  'mail.dismiss',
+  'mail.dismissNotice',
+  'mail.inboxConsume',
+  'mail.pendingReminders',
+  'mail.reply',
+  'mail.send',
+  'mail.spawnAgent',
+  'memory.correct',
+  'memory.edit',
+  'memory.forget',
+  'memory.pin',
+  'memory.remove',
+  'memory.revert',
+  'memory.undo',
+  'memory.write',
+  'notices.markAllRead',
+  'notices.markRead',
+  'offer.clear',
+  'offer.set',
+  'records.agentProfile.create',
+  'records.agentProfile.edit',
+  'records.agentProfile.remove',
+  'records.effect.edit',
+  'records.instancePreferences.edit',
+  'records.issueProjection.create',
+  'records.issueProjection.edit',
+  'records.issueUserState.edit',
+  'records.machine.edit',
+  'records.pin.create',
+  'records.pin.remove',
+  'records.session.edit',
+  'records.session.remove',
+  'records.sessionUserState.edit',
+  'records.sessionUserState.remove',
+  'records.subscription.edit',
+  'records.subscription.remove',
+  'records.tabOrder.edit',
+  'records.tabOrder.remove',
+  'records.userLayout.edit',
+  'records.userLayout.remove',
+  'records.userPreferences.edit',
+  'records.userReadPosition.edit',
+  'records.workflowBinding.edit',
+  'repos.add',
+  'repos.addMany',
+  'repos.remove',
+  'repos.setDefaultParentBranch',
+  'repos.setPrefix',
+  'sessions.continue',
+  'sessions.dismissOffer',
+  'sessions.markRead',
+  'sessions.markUnread',
+  'sessions.rename',
+  'sessions.resumeAndSend',
+  'sessions.sendText',
+  'sessions.setArchived',
+  'sessions.setIssueId',
+  'sessions.setWorkState',
+  'sessions.title',
+  'shells.forWorktree',
+  'snoozes.clear',
+  'snoozes.set',
+  'workflows.adopt',
+  'workflows.assignStep',
+  'workflows.checkpoint',
+  'workflows.create',
+  'workflows.fork',
+  'workflows.publish',
+  'workflows.retry',
+  'workflows.revise',
+  'workflows.skip',
+]
+
+interface EdgeSpec {
+  readonly entry: string
+  readonly edge: string
+  readonly verdict: Spec
+}
+
+const route = (entry: string, edge: string, verdict: Spec): EdgeSpec => ({ entry, edge, verdict })
+
+/**
+ * The HTTP routes, sockets, the plugin hook and the control socket (design 1.1, "HTTP routes"
+ * and "Sockets"; owners of the route groups as `process-state.ts` `ROUTES_NOT_CONVERTED` names
+ * them). `edge` is the `WORKSPACE_ENTRY_POINTS` path the edge serves it under (`*`: the
+ * fallback, the web shell and static files).
+ */
+export const EDGE_ROWS: readonly EdgeSpec[] = [
+  route('http:GET /health', '/health', A),
+  route('http:GET /.well-known/podium', '/.well-known/', spec('b', 'POD-8091')),
+  route('http:GET /', '*', A),
+  route('http:GET /workspace', '*', A),
+  route('http:GET /desktop', '*', A),
+  route('http:GET /mobile/*', '*', A),
+  route('http:GET /locate-proof', '*', spec('b', 'POD-8091')),
+  route('http:GET /updates/*', '/updates/', A),
+  route('http:ALL /platform/*', '/platform/', A),
+  route('http:GET /version', '/version', spec('b', 'POD-8091')),
+  route('http:GET /readiness', '/readiness', spec('b', 'POD-8090', 'POD-8162')),
+  route('http:GET /setup/config', '/setup/', spec('b', 'POD-8162')),
+  route('http:GET /setup/mobile', '/setup/', spec('b', 'POD-8162')),
+  route('http:GET /auth/status', '/auth/status', A),
+  route('http:POST /auth/logout', '/auth/logout', A),
+  route('http:POST /auth/login', '/auth/login', spec('b', 'POD-8090')),
+  route('http:POST /auth/members/inspect', '/auth/members/inspect', A),
+  route('http:POST /auth/members/complete', '/auth/members/complete', A),
+  ...['GET list', 'GET directory', 'POST invite', 'POST role', 'POST recovery'].map((route) => {
+    const [method, name] = route.split(' ')
+    return { entry: `http:${method} /auth/members/${name}`, edge: '/auth/members/', verdict: A }
+  }),
+  ...['revoke', 'disable', 'enable', 'sign-out-everywhere'].map((name) => ({
+    entry: `http:POST /auth/members/${name}`,
+    edge: '/auth/members/',
+    verdict: spec('b', 'POD-8090'),
+  })),
+  route('http:GET /auth/admin/viewer', '/auth/admin/', A),
+  route('http:POST /auth/admin/setup/finish', '/auth/admin/', A),
+  route('http:GET /auth/admin/access', '/auth/admin/', A),
+  route('http:GET /auth/admin/audit', '/auth/admin/', A),
+  route('http:GET /auth/admin/sign-ins', '/auth/admin/', A),
+  route('http:POST /auth/admin/sign-ins/revoke', '/auth/admin/', spec('b', 'POD-8090')),
+  route('http:GET /auth/client-sessions', '/auth/client-sessions', A),
+  route('http:POST /auth/client-sessions/revoke', '/auth/client-sessions', spec('b', 'POD-8090')),
+  route('http:POST /auth/mobile-pair/start', '/auth/mobile-pair/start', A),
+  route('http:POST /auth/mobile-pair/approve', '/auth/mobile-pair/approve', A),
+  route('http:POST /auth/mobile-pair/deny', '/auth/mobile-pair/deny', A),
+  route('http:POST /auth/mobile-pair/claim', '/auth/mobile-pair/', A),
+  route('http:POST /auth/mobile-pair/status', '/auth/mobile-pair/', A),
+  route('http:POST /auth/mobile-pair/complete', '/auth/mobile-pair/', A),
+  // The server move's claim (self-hosted): the installation's transfer, read on the identity.
+  route('http:GET /auth/server-transfer-claim', '/auth/', spec('b', 'POD-8090')),
+  route('http:POST /auth/server-transfer-claim', '/auth/', spec('b', 'POD-8090')),
+  // Served from the data composition's `syncServing` since POD-8102.
+  route('http:GET /sync/bootstrap', '/sync/', A),
+  route('http:GET /sync/delta', '/sync/', A),
+  route('http:POST /sync/collections', '/sync/', A),
+  route('http:POST /trpc/*', '/trpc/', spec('b', 'POD-8187')),
+  route('http:POST /live/grant', '/live/', spec('b', 'POD-8091', 'POD-8162')),
+  route('http:GET /files/asset', '/files/', spec('d', 'POD-8091', 'POD-8024')),
+  route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', spec('b', 'POD-8091')),
+  route(
+    'http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*',
+    '/files/',
+    spec('b', 'POD-8091'),
+  ),
+  route('http:POST /mcp', '/mcp', spec('b', 'POD-8091', 'POD-8095')),
+  route('http:GET /mcp', '/mcp', spec('b', 'POD-8091', 'POD-8095')),
+  route('hook:plugin onRequest', 'plugin onRequest', spec('b', 'POD-8095')),
+  route('unix:control socket', 'control socket', A),
+  // The operator's routes (POD-8104): this process's own accounting and its drain, by an
+  // operator token; per process by nature.
+  route('http:GET /operator/workspaces', '/operator/', A),
+  route('http:POST /operator/workspaces/:id/drain', '/operator/', A),
+  route('http:GET /desktop-stream/*', '/desktop-stream/', spec('e', 'POD-8091')),
+  route('http:GET /desktop-stream/view/*', '/desktop-stream/view/', spec('e', 'POD-8091')),
+  route('socket:/client', '/client', spec('e', 'POD-8168')),
+  route('socket:/daemon', '/daemon', spec('e', 'POD-8168')),
+  route('socket:/machine', '/machine', spec('e', 'POD-8168')),
+  // The Sync process's saved-data socket (POD-7766): never the api process's; it reads the log.
+  route('socket:/feed', '/feed', A),
+  route('socket:/desktop-stream/', '/desktop-stream/', spec('e', 'POD-8123')),
+  route('socket:/desktop-stream/attach', '/desktop-stream/attach', spec('e', 'POD-8123')),
+  route('socket:/desktop-stream/view/', '/desktop-stream/view/', spec('e', 'POD-8123')),
+]
+
+const kindOf = (entry: string): EntryKind => entry.slice(0, entry.indexOf(':')) as EntryKind
+
+function row(entry: string, [verdict, owners]: Spec, edge?: string): SurfaceRow {
+  return {
+    entry,
+    kind: kindOf(entry),
+    verdict,
+    owners,
+    ...(edge === undefined ? {} : { edge }),
+    driven: API_DRIVEN.has(entry),
+  }
+}
+
+/** Every entry point of the server, with its verdict. */
+export const API_SURFACE: readonly SurfaceRow[] = [
+  ...[...PROCEDURE_VERDICTS].map(([name, verdict]) => row(`trpc:${name}`, verdict)),
+  ...SYNC_REGISTRATIONS.map((name) => {
+    const verdict = REGISTRATION_VERDICTS.get(name) ?? PROCEDURE_VERDICTS.get(name)
+    if (verdict === undefined) throw new Error(`sync registration ${name} has no verdict`)
+    return row(`sync:${name}`, verdict)
+  }),
+  ...EDGE_ROWS.map(({ entry, edge, verdict }) => row(entry, verdict, edge)),
+]
