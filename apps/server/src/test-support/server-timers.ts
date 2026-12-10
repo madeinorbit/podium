@@ -46,6 +46,11 @@ const called = (node: ts.CallExpression) =>
     : ts.isPropertyAccessExpression(node.expression)
       ? node.expression.name.getText()
       : undefined
+/** `runOutsideLogContext(() => setInterval(…))` (POD-8104): the timer is still its handle's. */
+const outsideLogContext = (node: ts.Node) =>
+  ts.isArrowFunction(node) &&
+  ts.isCallExpression(node.parent) &&
+  called(node.parent) === 'runOutsideLogContext'
 const visit = (node: ts.Node, fn: (node: ts.Node) => void) => {
   fn(node)
   ts.forEachChild(node, (child) => visit(child, fn))
@@ -88,7 +93,7 @@ export function serverTimers(file: string, text: string): ServerTimer[] {
     if (name !== 'setInterval' && name !== 'setTimeout') return
     const scope = owner(node)
     let target = ''
-    for (let p: ts.Node = node; p && !functionLike(p); p = p.parent) {
+    for (let p: ts.Node = node; p && (!functionLike(p) || outsideLogContext(p)); p = p.parent) {
       if (ts.isVariableDeclaration(p)) {
         target = p.name.getText()
         break

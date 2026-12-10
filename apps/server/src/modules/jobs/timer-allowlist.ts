@@ -104,7 +104,7 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   },
   {
     file: 'modules/jobs/runner.ts',
-    name: 'JobRunner.start:this.summaryTimer',
+    name: 'JobRunner.startOutside:this.summaryTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
   },
   {
@@ -209,11 +209,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     name: 'SessionRepository.scheduleVolatileSessionCapture:this.volatileSessionCaptureTimer',
     reason:
       'stays: coalesce volatile session publication in this process; no periodic activity flush.',
-  },
-  {
-    file: 'modules/sessions/session-state/service.ts',
-    name: 'SessionStateService.persistDraftDoc:timer',
-    reason: 'owned by POD-7829: session settling depends on the machine link.',
   },
   {
     file: 'modules/sessions/residency.ts',

@@ -38,12 +38,20 @@ it('rejects new intervals and directly or indirectly re-arming timeouts after li
     'function loop(){ setTimeout(loop, 100) }',
     'function loop(){ setTimeout(() => again(), 100) } function again(){ loop() }',
     'class Loop { tick(){ this.timer = setTimeout(() => this.tick(), 10) } }',
+    'class Loop { arm(){ this.timer = runOutsideLogContext(() => setInterval(() => work(), 10)) } }',
   ]) {
     expect(serverTimers('new.ts', source).some((site) => site.repeating)).toBe(true)
     expect(serverTimers('new.ts', `\n\n${source}`).map((site) => site.name)).toEqual(
       serverTimers('new.ts', source).map((site) => site.name),
     )
   }
+  // A timer created outside the log context is still named by the handle it is stored in.
+  expect(
+    serverTimers(
+      'outside.ts',
+      'class Loop { arm(){ this.timer = runOutsideLogContext(() => setInterval(() => work(), 10)) } }',
+    ).map((site) => site.name),
+  ).toEqual(['Loop.arm:this.timer'])
   expect(
     serverTimers('request.ts', 'function request(){ setTimeout(() => reject(), 100) }').some(
       (site) => site.repeating,
