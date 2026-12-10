@@ -4692,6 +4692,9 @@ export const jobs = sqliteTable(
     // The due scan: the next due rows of a lane across workspaces, in due order. A held row is
     // due at the end of its hold, so the same range finds the rows whose holder died.
     index('idx_jobs_due').on(table.lane, table.dueAt),
+    // The due scan of a machine process (POD-8092): the next due rows of a lane over the set of
+    // workspaces it serves, so the waiting rows of every other workspace are never read.
+    index('idx_jobs_due_workspace').on(table.lane, table.workspaceId, table.dueAt),
     // The parked rows, for the diagnostics: few, so only they are indexed.
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
   ],

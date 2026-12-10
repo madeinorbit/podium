@@ -97,6 +97,53 @@ export const JOB_DUE_SCAN: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-7291',
 })
 
+/**
+ * The machine-link runner's due scan (POD-8092): one runner per process with the `machine` role
+ * serves every workspace live there with a daemon link, so it reads the due rows of THAT SET in
+ * one statement, the ids bound as one JSON array. Lane `identity` where one seam is held reads
+ * its set the same way.
+ */
+export const JOB_DUE_SCAN_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'dueScanOfSet',
+  reason:
+    'A machine process runs the jobs that need a daemon link for every workspace it holds live ' +
+    'with a link, in ONE bounded read per poll over that set, so neither the number of ' +
+    'workspaces it holds nor the rows of workspaces outside the set (waiting for their own ' +
+    'machine) grow its cost; an empty set issues no statement. Keys and due times only; each ' +
+    "job then works through its own workspace's store.",
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8092',
+})
+
+/**
+ * A sleeping runner's look-ahead (POD-7947, POD-8092): when the next row of its lane is due, of
+ * every workspace (the background worker's lane `identity`) or of the set it serves.
+ */
+export const JOB_NEXT_DUE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'nextDueOfLane',
+  reason:
+    'A runner that sleeps until its next due row reads, once after a scan that left it idle, ' +
+    "the earliest due time of its lane over every workspace: one MIN over the index's range, " +
+    'a number and the database clock only.',
+  index: 'idx_jobs_due (lane, due_at)',
+  issue: 'POD-8092',
+})
+
+export const JOB_NEXT_DUE_OF_SET: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'nextDueOfSet',
+  reason:
+    'As JOB_NEXT_DUE, for a runner that serves a named set of workspaces: the earliest due ' +
+    'time of its lane over those workspaces only, the ids bound as one JSON array.',
+  index: 'idx_jobs_due_workspace (lane, workspace_id, due_at)',
+  issue: 'POD-8092',
+})
+
 /** The Sync process checks a named workspace before opening its read-only store (POD-7766). */
 export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
@@ -116,6 +163,9 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   WAKE_UP_FEED_HEADS,
   JOB_DUE_SCAN,
   WORKSPACE_FEED_IDENTITY,
+  JOB_DUE_SCAN_OF_SET,
+  JOB_NEXT_DUE,
+  JOB_NEXT_DUE_OF_SET,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

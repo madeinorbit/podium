@@ -449,7 +449,11 @@ describe('a separate identity database followed by its notices', () => {
       timeout: 10_000,
       interval: 20,
     })
-    expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 })
+    // The run that applied it is recorded once its commit returns: the status follows it.
+    await vi.waitFor(
+      () => expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 }),
+      { timeout: 10_000, interval: 5 },
+    )
     expect(await membershipCatchUpOfJob(f.app.database, f.app.workspaceId)).toMatchObject({
       state: 'current',
     })

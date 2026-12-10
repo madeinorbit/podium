@@ -350,6 +350,20 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       held.release()
     }
   }
+  if (op.op === 'jobRow') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const { store } = held.workspace
+      return (await store.database.jobs.get(store.workspaceId, op.kind, op.key)) ?? null
+    } finally {
+      held.release()
+    }
+  }
+  if (op.op === 'drain') {
+    await server.hosts.live?.drain(id, 'moved')
+    await server.hosts.data.drain(id, 'moved')
+    return null
+  }
   if (op.op === 'slowAfterCommit') {
     const held = await server.hosts.data.acquire(id, 'request')
     const { store } = held.workspace

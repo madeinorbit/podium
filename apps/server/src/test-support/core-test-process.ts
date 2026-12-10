@@ -197,7 +197,6 @@ const backgroundWorker =
             // Only its engine matters here: the child reads its store's location from the
             // environment it inherits, as the parent did.
             location: process.env.PODIUM_DATABASE_URL ?? 'podium.db',
-            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             hostMachine: null,
           })
           return {

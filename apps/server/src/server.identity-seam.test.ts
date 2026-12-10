@@ -13,6 +13,7 @@ import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type BackgroundWorker, startBackgroundWorker } from './background-worker'
+import { IDENTITY_MEMBERSHIP_CATCH_UP } from './identity/change-notice-refs'
 import type { IdentitySeamDeps } from './identity/server-identity'
 import { startServer } from './server'
 import { SessionStore, storeLocation } from './store'
@@ -336,7 +337,6 @@ describe('startServer identity seam: changes followed by the background worker',
     const location = storeLocation(process.env, loadConfig())
     worker = await startBackgroundWorker({
       location,
-      bootWorkspace: asWorkspaceId(handle.registry.sessionStore.workspaceId),
       hostMachine: { id: asMachineId(readOrCreateLocalMachineId()) },
       secondWriter: storeEngineFor(location) !== 'pg',
       effectKinds: [],
@@ -381,5 +381,113 @@ describe('startServer identity seam: changes followed by the background worker',
     closed = true
     await handle.close()
     expect(state.listens).toBe(1)
+  })
+})
+
+/**
+ * Lane `identity` over every workspace of the database (POD-8092): the background worker given
+ * the seams of every workspace (`workspaces.identity`) runs each workspace's catch-up on that
+ * workspace's seam, opened for the run and kept by nothing.
+ */
+describe('the background worker given every workspace seam (POD-8092)', () => {
+  let stateDir: string
+  let handle: Awaited<ReturnType<typeof startServer>> | undefined
+  let worker: BackgroundWorker | undefined
+
+  beforeAll(() => {
+    stateDir = mkdtempSync(join(tmpdir(), 'podium-identity-seam-workspaces-'))
+    process.env.PODIUM_STATE_DIR = stateDir
+  })
+
+  afterAll(async () => {
+    await worker?.close()
+    await handle?.close()
+    process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+
+  it("applies a membership change of A and one of B to its own workspace's member rows, one seam opened per run", async () => {
+    const A = asWorkspaceId('ws_seam_a')
+    const B = asWorkspaceId('ws_seam_b')
+    // The server: the worker joins its database as its own background worker would.
+    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
+    const database = handle.registry.sessionStore.database
+    const location = storeLocation(process.env, loadConfig())
+    await database.provisionWorkspace(A)
+    await database.provisionWorkspace(B)
+    const change = (workspace: string) =>
+      ({
+        memberId: newMemberId(),
+        version: 1,
+        state: 'active',
+        role: 'member',
+        accountId: `acct-${workspace}`,
+        profile: { name: workspace, image: null, email: `${workspace}@example.test` },
+        actor: { system: 'organisation' },
+      }) as MemberWrite
+    const states = new Map([
+      [A as string, { listens: 0, unlistened: 0, pending: [change(A)], catchUps: 0 }],
+      [B as string, { listens: 0, unlistened: 0, pending: [change(B)], catchUps: 0 }],
+    ])
+    const opened = new Map<string, number>([
+      [A, 0],
+      [B, 0],
+    ])
+    // The change of each workspace, announced: its catch-up row, as the notice schedules it.
+    for (const workspace of [A, B])
+      await database.jobs.schedule({
+        workspace,
+        kind: IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+        key: '',
+        lane: 'identity',
+        delayMs: 0,
+        payloadJson: null,
+      })
+    worker = await startBackgroundWorker({
+      location,
+      hostMachine: { id: asMachineId(readOrCreateLocalMachineId()) },
+      secondWriter: storeEngineFor(location) !== 'pg',
+      effectKinds: [],
+      workspaces: {
+        identity: (workspaceId) => async (deps) => {
+          opened.set(workspaceId, (opened.get(workspaceId) ?? 0) + 1)
+          const seam = states.get(workspaceId)
+          if (!seam) throw new Error(`no seam for ${workspaceId}`)
+          return await announcingSeam(seam)(deps)
+        },
+      },
+    })
+    const memberOf = async (workspaceId: typeof A, memberId: string) =>
+      await (await database.workspace(workspaceId)).users.get(memberId as never)
+    const inA = states.get(A)?.pending[0]
+    const inB = states.get(B)?.pending[0]
+    if (!inA || !inB) throw new Error('no change to announce')
+    await vi.waitFor(
+      async () => {
+        expect((await memberOf(A, inA.memberId))?.disabledAt).toBeNull()
+        expect((await memberOf(B, inB.memberId))?.disabledAt).toBeNull()
+      },
+      { timeout: 10_000, interval: 20 },
+    )
+    // Each change reached its own workspace only.
+    expect(await memberOf(A, inB.memberId)).toBeFalsy()
+    expect(await memberOf(B, inA.memberId)).toBeFalsy()
+    // One run per workspace, each on a seam opened for it; the worker listens nowhere.
+    const runner = worker.identityRunner
+    // Each run is recorded once its commit returned.
+    await vi.waitFor(
+      () =>
+        expect(runner?.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]).toMatchObject({
+          runs: 2,
+          done: 2,
+        }),
+      { timeout: 10_000, interval: 20 },
+    )
+    expect(Object.fromEntries(opened)).toEqual({ [A]: 1, [B]: 1 })
+    expect([...states.values()].map((seam) => [seam.catchUps, seam.listens])).toEqual([
+      [1, 0],
+      [1, 0],
+    ])
+    expect(worker.identity).toBeUndefined()
   })
 })

@@ -26,17 +26,23 @@
  * statement per tick renews every held run of this runner (`jobs.renewMany`); a run the
  * statement leaves out lost its hold, and its signal fires. Each run keeps its own deadline.
  *
- * LANES. A background worker process runs lane `worker`. A process with daemon links runs lane
- * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
- * runner measures how long each run blocks the loop against `loopBudgetMs`. The process that
- * holds a workspace's identity seam over a separate identity database runs lane `identity`,
- * the kinds flagged `needsIdentity`, with that seam as `ctx.identity` (POD-7947).
+ * LANES. A background worker process runs lane `worker`, over every workspace of the database: a
+ * run opens the job's workspace store and builds no composition. A process with the `machine`
+ * role runs ONE runner on lane `machine-link` on its main loop, the kinds flagged
+ * `needsMachineLink`, one at a time per workspace (a few workspaces at once, so one workspace's
+ * slow run, such as a connect scan waiting on its machine, holds up no other workspace's), and
+ * the runner measures how long each run blocks the loop against `loopBudgetMs`. Lane `identity`, the kinds flagged `needsIdentity`, runs where the
+ * identity seams are (the background worker): a run gets the seam of its job's workspace,
+ * opened for that run (`identityOf`), as `ctx.identity` (POD-7947, POD-8092).
  *
- * ONE WORKSPACE ON LANE `machine-link` (POD-7886). A process's modules and daemon links serve the
- * one workspace it loaded, so a machine-link runner is bound to that workspace: its due scan
- * reads only that workspace's rows, and a row of any other workspace (or an install-level row)
- * is refused and handed back, never run with another workspace's modules. A hosted database
- * holds many workspaces; each one's flagged jobs wait for a process that serves it.
+ * A SET OF WORKSPACES (POD-8092). A runner given `workspaces` serves exactly the workspaces that
+ * function names at each scan: its due scan reads only their rows (one statement for the whole
+ * set; none for an empty set), it ignores a job wake-up of any other workspace, and a row whose
+ * workspace left the set before its turn (or an install-level row) is handed back, never run.
+ * The machine-link runner's set is the workspaces live in its process with a daemon link (or
+ * held permanently); a run holds its workspace's live composition (`modulesOf`) for as long as
+ * it runs and gets that composition's modules as `ctx.modules`. A due row of a workspace no
+ * machine of which is connected waits: nothing here loads a workspace.
  *
  * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block, and for a
  * reaction the rows its writes saved past the depth limit (`loopBraked`); the kinds
@@ -95,7 +101,7 @@ export function jobPollMsFromEnvironment(
 }
 /** Rows one scan reads. */
 export const DEFAULT_JOB_SCAN_LIMIT = 32
-/** Runs at once on lane `worker`. Lane `machine-link` runs one at a time. */
+/** Runs at once. Lane `machine-link` runs at most one of them per workspace. */
 export const DEFAULT_JOB_CONCURRENCY = 4
 /**
  * Runs of held kinds at once, beside the ordinary ones (POD-7905). A held run is a long poll:
@@ -141,28 +147,31 @@ export interface JobRunnerOptions {
     store: SessionStore,
   ) => Pick<MachineQueryService, 'ask'>
   /**
-   * The process's module registry, handed to a run on lane `machine-link` as `ctx.modules`
-   * (POD-7842). Lane `worker` hands none.
+   * The workspaces this runner serves, asked at each scan, wake-up and run (POD-8092): it scans,
+   * claims and runs only their rows. Absent: every workspace, install-level rows included.
+   * Required on lane `machine-link`.
    */
-  readonly modules?: RegistryModules
+  readonly workspaces?: () => readonly WorkspaceId[]
   /**
-   * The workspace's identity seam, handed to a run on lane `identity` as `ctx.identity`
-   * (POD-7947). Required on that lane; no other lane hands one.
+   * Lane `machine-link` (required there, refused elsewhere): a hold on the live composition of
+   * the job's workspace, taken only if it is live in this process, never loading it; `undefined`
+   * when it is not. A run holds it while it runs and gets its modules as `ctx.modules`.
    */
-  readonly identity?: WorkspaceIdentity
+  readonly modulesOf?: (workspaceId: WorkspaceId) => JobModulesHold | undefined
   /**
-   * The one workspace this runner serves: it scans, claims and runs only that workspace's rows.
-   * Required on lane `machine-link`, whose runs reach the process's modules and daemon links,
-   * which are this workspace's only (POD-7886), and on lane `identity`, whose runs reach the
-   * workspace's identity seam (POD-7947).
+   * Lane `identity` (required there, refused elsewhere): the identity seam of the job's
+   * workspace, opened for one run and handed to it as `ctx.identity` (POD-7947, POD-8092).
    */
-  readonly workspace?: WorkspaceId
+  readonly identityOf?: (
+    workspaceId: WorkspaceId,
+    store: SessionStore,
+  ) => Promise<WorkspaceIdentity>
   readonly pollMs?: number
   /**
-   * A runner bound to one `workspace` only (POD-7947): instead of polling every `pollMs`, sleep
-   * until that workspace's next due row of this lane (one read after a scan that left the runner
-   * idle) or a job wake-up of that workspace; `pollMs` only caps the sleep. With no row at all, an
-   * idle runner issues no statement until a wake-up or the cap.
+   * Instead of polling every `pollMs`, sleep until the next due row of this lane among the
+   * workspaces it serves (one read after a scan that left the runner idle) or a job wake-up of
+   * one of them; `pollMs` only caps the sleep. With no row at all, an idle runner issues no
+   * statement until a wake-up or the cap (POD-7947).
    */
   readonly sleepUntilDue?: boolean
   readonly scanLimit?: number
@@ -175,6 +184,14 @@ export interface JobRunnerOptions {
   /** Called after every scan that read the database (POD-7947: it answers again). */
   readonly afterScan?: () => void
   readonly random?: () => number
+}
+
+/** A machine-link run's hold on its workspace's live composition (POD-8092). */
+export interface JobModulesHold {
+  /** The live composition's modules: the run's `ctx.modules`. */
+  readonly modules: RegistryModules
+  /** End the hold: called once, when the run ends (also on a throw and on an abort). */
+  release(): void
 }
 
 /** What one run came to. */
@@ -222,8 +239,8 @@ export interface JobKindStats {
 export interface JobRunnerDiagnostics {
   readonly holder: string
   readonly lane: JobLane
-  /** The one workspace this runner serves, when bound (lane `machine-link`). */
-  readonly workspace?: WorkspaceId
+  /** How many workspaces it serves now, for a runner that serves a set (lane `machine-link`). */
+  readonly workspaces?: number
   readonly running: number
   /** Of `running`, the runs of held kinds (their own pool, POD-7905). */
   readonly runningHeld: number
@@ -263,8 +280,6 @@ interface HeldWatch {
 export class JobRunner {
   readonly holder: string
   readonly lane: JobLane
-  /** The one workspace this runner serves; `undefined`: every workspace (lane `worker`). */
-  readonly workspace: WorkspaceId | undefined
   private readonly database: StoreDatabase
   private readonly kinds: JobKinds
   private readonly pollMs: number
@@ -276,6 +291,8 @@ export class JobRunner {
   private readonly active = new Set<ActiveRun>()
   /** Runs of held kinds among `active`. */
   private activeHeld = 0
+  /** Lane `machine-link`: the workspaces with a run now, which run nothing else meanwhile. */
+  private readonly busy = new Map<string, number>()
   /** The held runs the renewal tick renews, by hold id. */
   private readonly heldWatches = new Map<string, HeldWatch>()
   private renewTimer: ReturnType<typeof setInterval> | undefined
@@ -299,46 +316,31 @@ export class JobRunner {
   constructor(private readonly options: JobRunnerOptions) {
     this.database = options.database
     this.lane = options.lane
-    this.workspace = options.workspace
-    if (options.lane === 'machine-link' && !options.workspace) {
-      // Its runs reach this process's modules and links: one workspace's (POD-7886).
-      throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
+    if (options.lane === 'machine-link') {
+      // Its runs reach the live composition of their workspace: only where it is live (POD-8092).
+      if (!options.workspaces || !options.modulesOf) {
+        throw new Error('a machine-link job runner needs `workspaces` and `modulesOf`')
+      }
+    } else if (options.modulesOf) {
+      throw new Error(`a job runner on lane ${options.lane} is handed no modules`)
     }
     if (options.lane === 'machine-link') countLiveConstruction('machineLinkJobLane')
     if (options.lane === 'identity') {
-      // Its runs reach one workspace's identity seam (POD-7947).
-      // The seam's own workspace id may differ from the store's (a per-tenant machine serves
-      // `local` with the cloud's id); the runner is bound to the store's.
-      if (!options.identity || !options.workspace) {
-        throw new Error(
-          'an identity job runner serves one workspace: pass `identity` and `workspace`',
-        )
-      }
-    } else if (options.identity) {
+      if (!options.identityOf) throw new Error('an identity job runner needs `identityOf`')
+    } else if (options.identityOf) {
       throw new Error(`a job runner on lane ${options.lane} is handed no identity`)
-    }
-    if (options.modules && options.modules.workspaceId !== options.workspace) {
-      // A run gets these modules: they must be the bound workspace's (POD-7886).
-      throw new Error(
-        `a job runner's modules serve workspace '${options.modules.workspaceId}', ` +
-          `not its own '${options.workspace ?? 'every workspace'}'`,
-      )
     }
     this.kinds = options.kinds ?? jobKinds
     this.holder = options.holder ?? `${options.lane}:${process.pid}:${randomUUID().slice(0, 8)}`
     this.pollMs = options.pollMs ?? DEFAULT_JOB_POLL_MS
     this.scanLimit = options.scanLimit ?? DEFAULT_JOB_SCAN_LIMIT
-    this.concurrency =
-      options.lane === 'machine-link' ? 1 : (options.concurrency ?? DEFAULT_JOB_CONCURRENCY)
+    this.concurrency = options.concurrency ?? DEFAULT_JOB_CONCURRENCY
     this.heldConcurrency = options.heldConcurrency ?? DEFAULT_JOB_HELD_CONCURRENCY
     if (!(this.concurrency >= 1) || !(this.heldConcurrency >= 1)) {
       throw new Error('a job runner needs room for at least one run in each pool')
     }
     this.loopBudgetMs = options.loopBudgetMs ?? DEFAULT_LOOP_BUDGET_MS
     this.random = options.random ?? Math.random
-    if (options.sleepUntilDue && !options.workspace) {
-      throw new Error('only a job runner bound to one workspace sleeps until its next due row')
-    }
   }
 
   /**
@@ -354,10 +356,9 @@ export class JobRunner {
     if (this.started || this.closing) return
     this.started = true
     this.unsubscribe = this.database.wakeUps.subscribeJobs((workspace) => {
-      // A sleeping runner wakes for its own workspace only (`undefined`: the transport came back).
-      if (!this.options.sleepUntilDue || workspace === undefined || workspace === this.workspace) {
-        this.kick()
-      }
+      // A wake-up of a workspace this runner does not serve costs nothing (`undefined`: the
+      // transport came back, and anything may be due).
+      if (workspace === undefined || this.serves(workspace)) this.kick()
     })
     this.summaryTimer = setInterval(() => this.logSummary(), SUMMARY_MS)
     this.summaryTimer.unref?.()
@@ -406,11 +407,17 @@ export class JobRunner {
     if (this.pollTimer) clearTimeout(this.pollTimer)
     // A fifth either way, so many runners do not poll in step.
     const delay = Math.round(this.pollMs * (0.8 + this.random() * 0.4))
-    if (this.options.sleepUntilDue && this.workspace !== undefined) {
+    if (this.options.sleepUntilDue) {
       // A run in progress kicks a scan when it ends; only an idle runner looks ahead.
       if (this.active.size > 0) return
+      const set = this.options.workspaces?.()
+      // Serving nothing now: nothing to look ahead to before a wake-up or the cap.
+      if (set?.length === 0) {
+        this.armPoll(delay)
+        return
+      }
       const sleeping = ++this.sleeps
-      void this.database.jobs.nextDue(this.lane, this.workspace).then(
+      void this.database.jobs.nextDue(this.lane, set).then(
         ({ dueAt, now }) => {
           if (sleeping !== this.sleeps || this.closing || this.scanning) return
           // A row already due that the scan left (a kind this build does not know, a hold of
@@ -462,14 +469,17 @@ export class JobRunner {
 
   private async scanAndRun(): Promise<void> {
     if (!this.hasRoom(true) && !this.hasRoom(false)) return
+    // Lane `machine-link` runs one job of a workspace at a time: a workspace with a run is left
+    // out of the scan, so its due rows neither run beside it nor fill the bound.
+    const set =
+      this.lane === 'machine-link'
+        ? this.options.workspaces?.().filter((id) => !this.busy.has(id))
+        : this.options.workspaces?.()
+    // Serving no workspace now: no statement names one.
+    if (set?.length === 0) return
     this.scans += 1
     const due = shuffle(
-      await this.database.jobs.due(
-        this.lane,
-        this.scanLimit,
-        this.workspace,
-        this.kindsWithoutRoom(),
-      ),
+      await this.database.jobs.due(this.lane, this.scanLimit, set, this.kindsWithoutRoom()),
       this.random,
     )
     this.options.afterScan?.()
@@ -487,6 +497,8 @@ export class JobRunner {
         continue
       }
       if (kind.lane !== this.lane) continue
+      // A second row of a workspace this scan already started a run of: a later scan.
+      if (this.lane === 'machine-link' && this.busy.has(row.workspaceId)) continue
       // Its pool filled during this scan: leave it for a later one.
       if (!this.hasRoom(kind.held === true)) continue
       await this.claimAndStart(kind, row)
@@ -519,9 +531,7 @@ export class JobRunner {
     const kind = this.kinds.get(kindName)
     if (!kind) throw new Error(`unknown job kind '${kindName}'`)
     if (!this.serves(workspace)) {
-      throw new Error(
-        `this job runner serves workspace '${this.workspace}', not '${workspace || 'install'}'`,
-      )
+      throw new Error(`this job runner does not serve workspace '${workspace || 'install'}'`)
     }
     const requestedAt = performance.now()
     const claimed = await this.database.jobs.claim({
@@ -565,6 +575,11 @@ export class JobRunner {
         this.runLogged(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
           this.active.delete(run)
           if (held) this.activeHeld -= 1
+          if (this.lane === 'machine-link') {
+            const left = (this.busy.get(hold.workspaceId) ?? 1) - 1
+            if (left > 0) this.busy.set(hold.workspaceId, left)
+            else this.busy.delete(hold.workspaceId)
+          }
           this.record(r)
           resolveResult(r)
           // There may be more due, or this run left work for itself.
@@ -574,6 +589,9 @@ export class JobRunner {
     }
     this.active.add(run)
     if (held) this.activeHeld += 1
+    if (this.lane === 'machine-link') {
+      this.busy.set(hold.workspaceId, (this.busy.get(hold.workspaceId) ?? 0) + 1)
+    }
     return result
   }
 
@@ -613,6 +631,8 @@ export class JobRunner {
     const stopHoldWatch = this.watchHold(kind, hold, abort, claimRequestedAt)
     let committed = false
     let finished: JobRunResult['outcome'] | undefined
+    /** Lane `machine-link`: the run's hold on its workspace's live composition. */
+    let live: JobModulesHold | undefined
     // A reaction's handler runs inside its depth scope (POD-7842, design D11).
     let reaction: ReactionScope | undefined
     const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
@@ -629,16 +649,26 @@ export class JobRunner {
     try {
       // The response can arrive after the conservative deadline: never start held HTTP then.
       if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
-      if (!this.serves(hold.workspaceId)) {
-        // Never run with another workspace's modules and links: hand the row back for a
-        // process that serves its workspace (POD-7886).
-        log.warn('a job runner refused a job of a workspace it does not serve', {
+      if (this.lane === 'machine-link' && this.serves(hold.workspaceId)) {
+        // Held for the whole run, and only if it is live here: this never loads it (POD-8092).
+        live = this.options.modulesOf?.(hold.workspaceId as WorkspaceId)
+      }
+      if (!this.serves(hold.workspaceId) || (this.lane === 'machine-link' && !live)) {
+        // Its workspace left the set before the row's turn: hand the row back for a process
+        // that serves it (POD-8092).
+        log.info('a job runner handed back a job of a workspace it does not serve now', {
           kind: kind.kind,
           workspace: hold.workspaceId,
-          serves: this.workspace,
         })
         await this.database.jobs.release(hold)
-        return result('refused', `this runner serves workspace '${this.workspace}'`)
+        return result('refused', `this runner does not serve workspace '${hold.workspaceId}'`)
+      }
+      if (live && live.modules.workspaceId !== hold.workspaceId) {
+        // Never run with another workspace's modules and links.
+        throw new Error(
+          `the live composition handed for workspace '${hold.workspaceId}' is ` +
+            `'${live.modules.workspaceId}'`,
+        )
       }
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
       if (!payload.success) {
@@ -668,12 +698,15 @@ export class JobRunner {
         workspaceId,
         store,
         database: this.database,
-        modules: this.lane === 'machine-link' ? this.options.modules : undefined,
+        modules: live?.modules,
         machineQueries:
           workspaceId === undefined || store === undefined
             ? undefined
             : this.options.machineQueries?.(workspaceId, store),
-        identity: this.lane === 'identity' ? this.options.identity : undefined,
+        identity:
+          this.lane === 'identity' && workspaceId !== undefined && store !== undefined
+            ? await this.options.identityOf?.(workspaceId, store)
+            : undefined,
         payload: payload.data,
         attempt: hold.attempt,
         maxItems: kind.maxItems,
@@ -733,14 +766,16 @@ export class JobRunner {
         return result('failed', message)
       }
     } finally {
+      live?.release()
       stopHoldWatch()
       probe.stop()
     }
   }
 
-  /** Whether this runner takes rows of `workspace` (a stored id; '' for install-level). */
+  /** Whether this runner takes rows of `workspace` now (a stored id; '' for install-level). */
   private serves(workspace: string): boolean {
-    return this.workspace === undefined || workspace === this.workspace
+    const set = this.options.workspaces?.()
+    return set === undefined || set.includes(workspace as WorkspaceId)
   }
 
   /** A run's outcome as the row's finish. */
@@ -991,7 +1026,7 @@ export class JobRunner {
     return {
       holder: this.holder,
       lane: this.lane,
-      ...(this.workspace === undefined ? {} : { workspace: this.workspace }),
+      ...(this.options.workspaces ? { workspaces: this.options.workspaces().length } : {}),
       running: this.active.size,
       runningHeld: this.activeHeld,
       scans: this.scans,

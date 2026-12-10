@@ -13,6 +13,7 @@ import { asMachineId, mintDeviceId } from '@podium/model'
 import { connectScanRunKey } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { linkedTo } from '../../test-support/jobs'
 import type { ScanReposResult } from '../checkouts/query'
 import { EffectsRunner } from '../effects/runner'
 import { defineHousekeepingJobs } from '../housekeeping/jobs'
@@ -223,8 +224,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
         database: o.store.database,
         kinds,
         lane: 'machine-link',
-        workspace: o.store.workspaceId,
-        modules: o.reg.modules,
+        ...linkedTo(o.store.workspaceId, o.reg.modules),
         workspaceStore: async () => o.store,
       })
       runners.push(run)

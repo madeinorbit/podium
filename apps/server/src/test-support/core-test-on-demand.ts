@@ -144,6 +144,10 @@ export type CoreWorkspaceOp =
   | { op: 'peekPairingCode'; workspaceId: string; code: string }
   /** Seal a secret in the workspace's vault, which stores its data key wrapped by this process's key. */
   | { op: 'sealSecret'; workspaceId: string }
+  /** The workspace's job row, as stored; null when there is none. */
+  | { op: 'jobRow'; workspaceId: string; kind: string; key: string }
+  /** Drain the workspace in this process, live host first, with reason `moved` (POD-8092). */
+  | { op: 'drain'; workspaceId: string }
   /** What this process holds now. */
   | { op: 'hosts' }
   /** The records this Core wrote whose message is one of `msgs` (POD-8104). */

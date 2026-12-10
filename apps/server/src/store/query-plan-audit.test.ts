@@ -229,6 +229,13 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ],
   ['apps/server/src/store/events.ts:highestEventId', MIN_MAX_SEEK],
   [
+    'apps/server/src/store/jobs.ts:dueScanOfSet',
+    "The machine-link runner's due scan of the workspaces it serves (POD-8092): one seek of " +
+      'idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, so it sorts only ' +
+      "the rows due now in the served workspaces, never another workspace's waiting rows, and " +
+      'keeps the first `limit` of them.',
+  ],
+  [
     'apps/server/src/store/chatgpt-sign-in-attempts.ts:earliestDeleteAt',
     "The ChatGPT sign-in attempt expiry job's next due time (POD-7999): ORDER BY delete_at LIMIT 1 " +
       'along idx_chatgpt_sign_in_attempts_delete (workspace_id, delete_at) reads the first entry ' +

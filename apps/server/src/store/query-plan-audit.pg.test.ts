@@ -190,6 +190,13 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/jobs.ts:dueScanOfSet',
+    "The machine-link runner's due scan of the workspaces it serves (POD-8092): a LATERAL seek " +
+      'of idx_jobs_due_workspace (lane, workspace_id, due_at) per listed workspace, each in due ' +
+      'order and bounded by the limit, so it sorts at most `limit` rows per served workspace, ' +
+      "never another workspace's waiting rows, and keeps the first `limit`.",
+  ],
+  [
     'apps/server/src/store/housekeeping.ts:expireQueued',
     "Expires one session's transient inbox through a cutoff, oldest queue_order first (POD-7293). " +
       'Postgres scans and sorts queued_messages, a small live queue emptied by delivery or expiry; ' +

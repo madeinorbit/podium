@@ -84,7 +84,6 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
     kinds,
     // A background worker's lane: no modules, no machine link (POD-7880).
     lane: 'worker',
-    workspace: store.workspaceId,
   })
   try {
     for (const row of await store.database.jobs.ofKind(

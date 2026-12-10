@@ -12,6 +12,7 @@ import type { MessageRow } from '../../store'
 import {
   crashBetweenEffectAndFinish,
   expectWithinLoopBudget,
+  linkedTo,
   runJobNow,
   runJobTwice,
 } from '../../test-support/jobs'
@@ -223,7 +224,7 @@ describe('a trigger (design 7)', () => {
         database: h.store.database,
         kinds: deliveryJobKinds(h.svc),
         lane: MESSAGE_DELIVERY_JOB.lane,
-        workspace: h.store.workspaceId,
+        ...linkedTo(h.store.workspaceId),
       })
       const counted = await countStatements(h.store, async () => await runner.pollOnce())
       expect([...counted.byQuery.keys()].filter((query) => /\bmessages\b/.test(query))).toEqual([])

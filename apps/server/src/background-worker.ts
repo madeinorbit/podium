@@ -28,6 +28,12 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
  * before the CLI runs, so the child claims no instance state and starts no daemon. On a SQLite
  * file it opens the store as a second writer (POD-7704).
  *
+ * EVERY WORKSPACE. It runs the jobs of every workspace of the database, each on that workspace's
+ * store, and opens the database as its parent does: on a SQLite file the self-hosted workspace
+ * boots (one workspace per file), on Postgres none (POD-8092). Lane `identity` runs here too when
+ * the root hands the identity seams: each run opens the seam of its job's workspace and keeps
+ * nothing (`workspaces.identity`).
+ *
  * HOW IT STOPS. `stop` on the lifecycle line: the runner stops taking jobs, gives a running job
  * its bound to finish, hands back what is still running, and the store closes. The line
  * closing (the parent died, or was killed) ends the process AT ONCE, with no further write: a
@@ -37,21 +43,22 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { asMachineId, type WorkspaceId } from '@podium/model'
 import type { ChildCommand } from '@podium/runtime/child-supervisor'
 import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
-import type { IdentityFollowing } from './identity/identity-changes'
+import type { IdentityFollowing, IdentityLane } from './identity/identity-changes'
 import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
-import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
+import { JobRunner, type JobRunnerOptions, type JobRunResult } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import {
   STORE_SECOND_WRITER_ENV,
   StoreDatabase,
@@ -64,8 +71,6 @@ const log = createLogger('server:background-worker')
 
 /** Set to `1` in the child's environment: the entry runs the background worker. */
 export const BACKGROUND_WORKER_ENV = 'PODIUM_BACKGROUND_WORKER'
-/** The workspace the child's store boots (its parent's loaded workspace). */
-export const BACKGROUND_WORKER_WORKSPACE_ENV = 'PODIUM_BACKGROUND_WORKER_WORKSPACE'
 /** The parent's host machine id, so the child never mints one. */
 export const BACKGROUND_WORKER_HOST_MACHINE_ENV = 'PODIUM_BACKGROUND_WORKER_HOST_MACHINE'
 /**
@@ -82,7 +87,6 @@ export const BACKGROUND_WORKER_STOP_BOUND_MS = 5_000
 export interface BackgroundWorkerOptions {
   /** The store's location: a SQLite file path or a Postgres URL. */
   readonly location: string
-  readonly bootWorkspace: WorkspaceId
   readonly hostMachine: HostMachine
   /** SQLite: open as a second writer of the file the server serves. */
   readonly secondWriter: boolean
@@ -95,18 +99,32 @@ export interface BackgroundWorkerOptions {
   }
   readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane' | 'workspaceStore'>
   /**
-   * A hosted root's identity seam for the boot workspace, the one it hands `startServer`
-   * (POD-7947). With it this worker follows the separate identity database's changes and runs
-   * lane `identity`; start the server with `backgroundWorker: { command, identity: 'in-worker' }`
-   * so it runs neither.
+   * The identity seams of the database's workspaces (POD-8092): with it this worker runs lane
+   * `identity` for every workspace, each run on the seam of its job's workspace, opened for that
+   * run and not kept.
+   */
+  readonly workspaces?: BackgroundWorkerWorkspaces
+  /**
+   * A root's identity seam for the self-hosted workspace, the one it hands `startServer`
+   * (POD-7947). With it this worker follows the separate identity database's changes of that
+   * workspace, and runs lane `identity` unless {@link workspaces} is given; start the server with
+   * `backgroundWorker: { command, identity: 'in-worker' }` so it runs neither.
    */
   readonly identity?: IdentitySeam
+}
+
+/** What a root hands its background worker of the database's workspaces (POD-8092). */
+export interface BackgroundWorkerWorkspaces {
+  /** The identity seam of workspace `workspaceId`, asked at each run of its lane `identity`. */
+  identity(workspaceId: WorkspaceId): IdentitySeam
 }
 
 export interface BackgroundWorker {
   readonly database: StoreDatabase
   readonly runner: JobRunner
-  /** Lane `identity` and its listen, when the worker was given an identity seam (POD-7947). */
+  /** Lane `identity` over every workspace, when the worker was given `workspaces` (POD-8092). */
+  readonly identityRunner?: JobRunner
+  /** The listen (and lane `identity`) of the one seam the worker was given (POD-7947). */
   readonly identity?: IdentityFollowing
   /** Stop taking jobs, let running ones settle within `boundMs`, close the store. */
   close(boundMs?: number): Promise<void>
@@ -117,8 +135,12 @@ export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
   await loadServerJobKinds()
+  // AS ITS PARENT OPENS IT (POD-8092): a SQLite file holds the self-hosted workspace, whose
+  // settings decide the search index; a Postgres database boots none.
+  const bootWorkspace =
+    storeEngineFor(options.location) === 'pg' ? undefined : SELF_HOSTED_WORKSPACE_ID
   const database = await StoreDatabase.open(options.location, options.hostMachine, {
-    bootWorkspace: options.bootWorkspace,
+    ...(bootWorkspace === undefined ? {} : { bootWorkspace }),
     // Migrating is the serving process's boot (SQLite) or the deploy step (Postgres).
     migrateAtBoot: false,
     wakeUp: storeWakeUpOptions(),
@@ -181,11 +203,41 @@ export async function startBackgroundWorker(
   })
   runner.start()
   let identity: IdentityFollowing | undefined
-  if (options.identity) {
-    try {
+  let identityRunner: JobRunner | undefined
+  let identityLane: IdentityLane | undefined
+  try {
+    if (options.workspaces) {
+      // LANE `identity` OVER EVERY WORKSPACE (POD-8092): a run opens the seam of its job's
+      // workspace on that workspace's store, and nothing keeps it.
+      const { identityJobRunner } = await import('./identity/identity-changes')
+      const { identitySeamDeps } = await import('./identity/server-identity')
+      const seams = options.workspaces
+      const ran = new Set<(result: JobRunResult) => void>()
+      const scanned = new Set<() => void>()
+      identityRunner = identityJobRunner({
+        database,
+        workspaceStore: stores.store,
+        identityOf: async (workspaceId, store) =>
+          await seams.identity(workspaceId)(identitySeamDeps(store)),
+        onRun: (result) => {
+          for (const listener of ran) listener(result)
+        },
+        afterScan: () => {
+          for (const listener of scanned) listener()
+        },
+      })
+      identityLane = {
+        runner: identityRunner,
+        onRun: (listener) => void ran.add(listener),
+        afterScan: (listener) => void scanned.add(listener),
+      }
+      identityRunner.start()
+    }
+    // LEGACY(remove-after: 2027-03): the one-workspace worker root option of today's hosted root; POD-8095 removes it
+    if (options.identity) {
       const { openServerIdentity } = await import('./identity/server-identity')
       const { startIdentityFollowing } = await import('./identity/identity-changes')
-      const store = await stores.store(options.bootWorkspace)
+      const store = await stores.store(SELF_HOSTED_WORKSPACE_ID)
       // Opening catches the member rows up before the lane takes over (section 11). The seam
       // names its own workspace, as it does for the server it was handed to.
       const opened = await openServerIdentity(store, { seam: options.identity })
@@ -194,26 +246,32 @@ export async function startBackgroundWorker(
         identity: opened.workspace,
         store,
         placement: 'worker',
+        // With the seams of every workspace, their runner runs this workspace's jobs too.
+        ...(identityLane ? { lane: identityLane } : {}),
       })
-    } catch (err) {
-      await runner.close(0)
-      await stores.flush()
-      await database.close()
-      throw err
     }
+  } catch (err) {
+    await identityRunner?.close(0)
+    await runner.close(0)
+    await stores.flush()
+    await database.close()
+    throw err
   }
   log.info('background worker running', {
     holder: runner.holder,
-    ...(identity ? { identityHolder: identity.diagnostics().holder } : {}),
+    ...(identityRunner ? { identityHolder: identityRunner.holder } : {}),
+    ...(identity && !identityRunner ? { identityHolder: identity.diagnostics().holder } : {}),
   })
   let closing: Promise<void> | undefined
   return {
     database,
     runner,
+    ...(identityRunner ? { identityRunner } : {}),
     ...(identity ? { identity } : {}),
     close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
       closing ??= (async () => {
         await identity?.stop(boundMs)
+        await identityRunner?.close(boundMs)
         await runner.close(boundMs)
         await stores.flush()
         await database.close()
@@ -230,7 +288,6 @@ export async function startBackgroundWorker(
  */
 export function backgroundWorkerCommand(input: {
   readonly location: string
-  readonly workspaceId: WorkspaceId
   readonly hostMachine: HostMachine
   readonly env?: NodeJS.ProcessEnv
   readonly execPath?: string
@@ -248,7 +305,6 @@ export function backgroundWorkerCommand(input: {
     // Not the parent's own lifecycle line or supervisor: the child's line is its own.
     ...withoutLifecycleChannel(unsupervisedEnv({ ...(input.env ?? process.env) })),
     [BACKGROUND_WORKER_ENV]: '1',
-    [BACKGROUND_WORKER_WORKSPACE_ENV]: input.workspaceId,
     ...(input.hostMachine ? { [BACKGROUND_WORKER_HOST_MACHINE_ENV]: input.hostMachine.id } : {}),
     ...(storeEngineFor(input.location) === 'pg' ? {} : { [STORE_SECOND_WRITER_ENV]: '1' }),
   }
@@ -273,20 +329,22 @@ export function withServedEffectKinds(
  * The child's entry. Returns false when {@link BACKGROUND_WORKER_ENV} is not set, so the CLI
  * goes on; otherwise runs the worker until its parent stops it or goes away.
  *
- * A hosted root's entry passes the identity seam it hands its server (`startServer({ identity,
- * backgroundWorker: { identity: 'in-worker' } })`), so this worker follows the separate identity
- * database (POD-7954).
+ * A root's entry passes the identity seams of the database's workspaces (`workspaces`), so this
+ * worker runs lane `identity` for each (POD-8092); a hosted root of today passes the one seam it
+ * hands its server (`identity`, with `startServer({ identity, backgroundWorker: { identity:
+ * 'in-worker' } })`), so this worker follows the separate identity database (POD-7954).
  */
 export async function runBackgroundWorkerChildIfRequested(
   env: NodeJS.ProcessEnv = process.env,
-  options: { readonly identity?: IdentitySeam } = {},
+  options: {
+    readonly workspaces?: BackgroundWorkerWorkspaces
+    readonly identity?: IdentitySeam
+  } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
   const { loadConfig } = await import('@podium/runtime/config')
   const { storeLocation } = await import('./store')
   const location = storeLocation(env, loadConfig())
-  const workspace = env[BACKGROUND_WORKER_WORKSPACE_ENV]
-  if (!workspace) throw new Error(`${BACKGROUND_WORKER_WORKSPACE_ENV} is not set`)
   const machine = env[BACKGROUND_WORKER_HOST_MACHINE_ENV]
   const heartbeat = Number(env[BACKGROUND_WORKER_HEARTBEAT_ENV])
   const lifecycle = connectLifecycleChannel({
@@ -322,10 +380,11 @@ export async function runBackgroundWorkerChildIfRequested(
   process.once('SIGINT', () => stop('SIGINT'))
   worker = await startBackgroundWorker({
     location,
-    bootWorkspace: asWorkspaceId(workspace),
     hostMachine: machine ? { id: asMachineId(machine) } : null,
     secondWriter: storeIsSecondWriter(location, env),
     effectKinds: effectKindsOf(env),
+    ...(options.workspaces ? { workspaces: options.workspaces } : {}),
+    // LEGACY(remove-after: 2027-03): the one-workspace worker root option of today's hosted root; POD-8095 removes it
     ...(options.identity ? { identity: options.identity } : {}),
   })
   if (stopping) {

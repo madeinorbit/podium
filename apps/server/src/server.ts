@@ -2255,9 +2255,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
       )
     }
-    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With
-    // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
-    // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
+    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With the machine role: the
+    // kinds flagged `needsMachineLink` on this loop, for every workspace live here with a daemon
+    // link (POD-8092). With the worker role: lane `worker` inline in a worker-only process or in
+    // ONE supervised child.
     jobsStarting = (async () => {
       if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
       const {
@@ -2275,36 +2276,28 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       }
       await loadServerJobKinds()
       if (jobsClosing) return
-      // A job's store writes records through its workspace's ledger composition: the relay's
-      // for the loaded workspace, one of its own for any other (POD-7755).
+      // A job's store writes records through its workspace's ledger composition (POD-7755),
+      // resolved per job from the job's workspace (POD-8092): where its data composition is
+      // loaded in this process, that composition's ledger and effect executors (`ledgerFor`
+      // finds them on the store); else one composed for the job, whose effects are published by
+      // the kinds this server serves and executed elsewhere, as the background worker's are.
       const { recordWritingStores } = await import('./ledger-composition')
-      // A process with no permanent workspace writes effect records as the background worker
-      // does: published by the kinds this server serves, executed elsewhere.
       const { effectPublication } = await import('./modules/effects/published-input')
-      const effectExecutors = api?.effectExecutors ?? effectPublication(servedEffectKinds())
       jobStores = recordWritingStores(database, {
-        effectExecutors: { get: (kind) => effectExecutors.get(kind) },
+        effectExecutors: effectPublication(servedEffectKinds()),
         now: Date.now,
       })
       const workspaceStore = jobStores.store
       const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
         jobQueries.of(workspaceId, jobStore)
-      if (runs.machine && !machine) {
-        // THE MACHINE-LINK JOBS RUN FOR THE PERMANENT WORKSPACE ONLY (design point 18; task 4
-        // changes it): a process that holds none starts no runner for them.
-        log.info('no machine-link job runner: this process holds no permanent workspace')
-      }
-      if (machine && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
-        // This process's modules and daemon links serve the workspace it loaded, so its flagged
-        // jobs are that workspace's only; another workspace's wait for its own (POD-7886).
-        const runner = new JobRunner({
+      if (liveHost && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
+        const { machineLinkJobRunner } = await import('./live/machine-link-jobs')
+        if (jobsClosing) return
+        const runner = machineLinkJobRunner(liveHost, {
           database,
-          lane: 'machine-link',
-          workspace: machine.id,
           workspaceStore,
-          // A flagged kind's handler reaches this process's modules (POD-7842, design D8).
-          modules: machine.registry.modules,
           machineQueries: jobMachineQueries,
+          permanent: new Set(permanentIds),
           ...jobPoll,
         })
         jobRunners.push(runner)
@@ -2351,20 +2344,11 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =
         await import('./background-worker')
       if (jobsClosing) return
-      const childWorkspace = permanentIds[0]
-      if (
-        childWorkspace === undefined &&
-        (placement === 'child' || placement.command === undefined)
-      ) {
-        log.warn('no background worker child: this process holds no permanent workspace')
-        return
-      }
       const command =
         placement === 'child' || placement.command === undefined
           ? () =>
               backgroundWorkerCommand({
                 location: databaseLocation,
-                workspaceId: childWorkspace ?? SELF_HOSTED_WORKSPACE_ID,
                 hostMachine,
                 // On Windows the local pipe is a loopback port with a secret, which the child
                 // needs to reach this process (POD-8030).

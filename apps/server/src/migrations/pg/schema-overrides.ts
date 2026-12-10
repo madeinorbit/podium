@@ -117,6 +117,10 @@ export const PG_INDEX_NULLS_FIRST: Readonly<Record<string, PgNullsFirst>> = {
     columns: ['due_at'],
     reason: `${NULLS_FIRST_ORDER} Read by the background jobs' due scan (jobs.ts).`,
   },
+  'jobs.idx_jobs_due_workspace': {
+    columns: ['due_at'],
+    reason: `${NULLS_FIRST_ORDER} Read by the machine-link due scan of a set (jobs.ts).`,
+  },
   'messages.idx_messages_delivery_expiry_explicit': {
     columns: ['expires_at'],
     reason: `${NULLS_FIRST_ORDER} Read by the janitor's explicit expiry pages (janitor-reads.ts).`,

@@ -22,10 +22,13 @@
  *   up before the server serves (`openServerIdentity`).
  *
  * Lane `identity`: the jobs reach the identity database through the seam, so they run where the
- * seam is, on a runner bound to this workspace that sleeps until its next due row. Idle, it
- * reads neither database; the listen is one idle connection to the identity database.
+ * seams are, on a runner that sleeps until its next due row ({@link identityJobRunner}). Each
+ * run gets the seam of its job's workspace (`identityOf`): the background worker given the seams
+ * of every workspace opens one per run and keeps none (POD-8092); a following of one seam runs
+ * that seam's workspace only. Idle, it reads neither database; the listen is one idle connection
+ * to the identity database.
  *
- * WHERE. In the background worker (`startBackgroundWorker({ identity })`), never in a serving
+ * WHERE. In the background worker (`startBackgroundWorker({ workspaces, identity })`), never in a serving
  * process: a hosted root that hands a seam announcing changes to its server only, without
  * `backgroundWorker: { command, identity: 'in-worker' }`, fails the server's boot. The inline lane
  * allowlist (`modules/jobs/inline-lane-allowlist.ts`) held that as a temporary exception until
@@ -35,7 +38,12 @@ import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { INLINE_LANE_ALLOWLIST } from '../modules/jobs/inline-lane-allowlist'
 import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
-import { JobRunner, type JobRunnerDiagnostics, type JobRunResult } from '../modules/jobs/runner'
+import {
+  JobRunner,
+  type JobRunnerDiagnostics,
+  type JobRunnerOptions,
+  type JobRunResult,
+} from '../modules/jobs/runner'
 import { type JobDue, scheduleJob } from '../modules/jobs/schedule'
 import type { SessionStore, StoreDatabase } from '../store'
 import {
@@ -151,6 +159,39 @@ export interface IdentityFollowingOptions {
   readonly sleepCapMs?: number
   /** Called after every run (tests). */
   readonly onRun?: (result: JobRunResult) => void
+  /**
+   * The lane `identity` runner that runs this workspace's jobs among every workspace's (the
+   * background worker given every workspace's seams, POD-8092), and how to hear its runs and
+   * scans. Absent: a runner of its own, for this workspace only, on this seam.
+   */
+  readonly lane?: IdentityLane
+}
+
+/** A lane `identity` runner shared by several workspaces, as a following hears it (POD-8092). */
+export interface IdentityLane {
+  readonly runner: JobRunner
+  onRun(listener: (result: JobRunResult) => void): void
+  afterScan(listener: () => void): void
+}
+
+/**
+ * A runner on lane `identity` (POD-7947, POD-8092): a run gets the seam of its job's workspace
+ * from `identityOf`, and the runner sleeps until its next due row among the workspaces it serves
+ * (every workspace without `workspaces`), capped at {@link IDENTITY_JOB_SLEEP_CAP_MS}.
+ */
+export function identityJobRunner(
+  options: Omit<JobRunnerOptions, 'lane' | 'sleepUntilDue' | 'identityOf'> & {
+    readonly identityOf: NonNullable<JobRunnerOptions['identityOf']>
+    readonly sleepCapMs?: number
+  },
+): JobRunner {
+  const { sleepCapMs, ...runner } = options
+  return new JobRunner({
+    ...runner,
+    lane: 'identity',
+    sleepUntilDue: true,
+    pollMs: sleepCapMs ?? options.pollMs ?? IDENTITY_JOB_SLEEP_CAP_MS,
+  })
 }
 
 /**
@@ -183,29 +224,36 @@ export async function startIdentityFollowing(
   let failures = 0
   // A schedule failed: until a recovery succeeds, a notice may have been lost.
   let owed = false
-  const runner = new JobRunner({
-    database,
-    lane: 'identity',
-    workspace: workspaceId,
-    identity,
-    workspaceStore: async () => store,
-    sleepUntilDue: true,
-    pollMs: options.sleepCapMs ?? IDENTITY_JOB_SLEEP_CAP_MS,
-    ...(options.kinds ? { kinds: options.kinds } : {}),
-    onRun: (result) => {
-      if (result.kind === IDENTITY_MEMBERSHIP_CATCH_UP.kind) {
-        if (result.outcome === 'done') failures = 0
-        else if (result.outcome === 'failed' || result.outcome === 'parked') {
-          failures = result.attempt
-        }
+  // A scan means the workspace database answers again: what a failed schedule owes is due.
+  const scanned = () => {
+    if (owed) void recover()
+  }
+  const ran = (result: JobRunResult) => {
+    if (result.workspaceId !== workspaceId) return
+    if (result.kind === IDENTITY_MEMBERSHIP_CATCH_UP.kind) {
+      if (result.outcome === 'done') failures = 0
+      else if (result.outcome === 'failed' || result.outcome === 'parked') {
+        failures = result.attempt
       }
-      options.onRun?.(result)
-    },
-    // A scan means the workspace database answers again: what a failed schedule owes is due.
-    afterScan: () => {
-      if (owed) void recover()
-    },
-  })
+    }
+    options.onRun?.(result)
+  }
+  // This seam's workspace only, on this seam; or the runner of every workspace it is given.
+  const ownRunner = options.lane
+    ? undefined
+    : identityJobRunner({
+        database,
+        workspaces: () => [workspaceId],
+        identityOf: async () => identity,
+        workspaceStore: async () => store,
+        ...(options.sleepCapMs === undefined ? {} : { sleepCapMs: options.sleepCapMs }),
+        ...(options.kinds ? { kinds: options.kinds } : {}),
+        onRun: ran,
+        afterScan: scanned,
+      })
+  options.lane?.onRun(ran)
+  options.lane?.afterScan(scanned)
+  const runner = ownRunner ?? (options.lane as NonNullable<typeof options.lane>).runner
 
   const schedule = async (
     ref:
@@ -255,12 +303,12 @@ export async function startIdentityFollowing(
     })
   }
 
-  runner.start()
+  ownRunner?.start()
   let following: { stop(): Promise<void> }
   try {
     following = await followChanges({ changed, listening: () => void recover() })
   } catch (err) {
-    await runner.close(0)
+    await ownRunner?.close(0)
     throw err
   }
   let stopping: Promise<void> | undefined
@@ -272,7 +320,7 @@ export async function startIdentityFollowing(
       stopping ??= (async () => {
         await following.stop().catch((err) => log.warn('identity unlisten failed', { err }))
         await recovering
-        await runner.close(boundMs)
+        await ownRunner?.close(boundMs)
       })()
       return stopping
     },

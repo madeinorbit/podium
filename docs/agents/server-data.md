@@ -74,7 +74,7 @@ One server database holds one or more workspaces, and no statement reads or writ
 
 A global context may write only `meta`, `server_secrets`, `jobs` (the background job rows, keyed by workspace; see [Background jobs](#background-jobs)), `member_window_presence` (operational window leases, keyed by workspace and member), and the provisioning insert of a workspace's `sync_feed` row.
 
-**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), and the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`). A raw `SELECT` outside the definition registry is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
+**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`), and the machine-link runner's scan of the workspaces it serves (`JOB_DUE_SCAN_OF_SET`, through `idx_jobs_due_workspace (lane, workspace_id, due_at)`). A raw `SELECT` outside the definition registry is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
 
 **What checks it.** Each check catches what the others cannot:
 
@@ -266,10 +266,16 @@ registry, scheduling and the runner.
 - **The due scan** is the one statement an idle process issues per poll (with jitter); nothing
   names an idle workspace.
 - **Where they run.** Lane `worker` runs in a worker-only process, or, in a self-hosted server
-  with no role list, in one supervised background worker child (`background-worker.ts`). A kind
-  flagged `needsMachineLink` (it needs a daemon link held by this process) runs on lane
-  `machine-link` in a process with the `machine` role, one at a time, against the loop budget; each
-  flag has a line in `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
+  with no role list, in one supervised background worker child (`background-worker.ts`), for every
+  workspace of the database. A kind flagged `needsMachineLink` (it needs a daemon link) runs on
+  lane `machine-link`, one at a time, against the loop budget; each flag has a line in
+  `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
+- **A job that needs a daemon link** runs in the machine process that holds its workspace live
+  (`live/machine-link-jobs.ts`, POD-8092); on hosted it waits while no machine of the workspace is
+  connected and never loads a workspace (a workspace whose machines are all asleep runs no
+  automation and no mail delivery until one wakes); a self-hosted server runs them with or
+  without a machine. Mail delivery and scheduled automations are among them until their flags
+  are removed (POD-7344, POD-7301).
 - **Asking a machine.** The worker never hands a job to another process, but may reach a
   machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
   process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.

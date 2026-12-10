@@ -16,7 +16,7 @@ import type { RegistryModules } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type StewardDeps, StewardService } from './steward'
 import type { SessionStore } from './store'
-import { crashBetweenEffectAndFinish } from './test-support/jobs'
+import { crashBetweenEffectAndFinish, linkedTo } from './test-support/jobs'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
@@ -130,7 +130,7 @@ describe('the steward poll job hold', () => {
           database: store.database,
           kinds,
           lane: 'machine-link',
-          workspace: store.workspaceId,
+          ...linkedTo(store.workspaceId),
           holder,
         }),
       calls: () => listEventsSinceCalls,

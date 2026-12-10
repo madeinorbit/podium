@@ -31,7 +31,7 @@ import { CAPTURE_COLUMNS, type CaptureColumnsSnapshot } from '../../sync/capture
 import { type RecordSources, touchedRecordsWithDetail } from '../../sync/record-sources'
 import { captureLogs } from '../../test-support/capture-logs'
 import { issueRowFixture } from '../../test-support/issue-row'
-import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, linkedTo, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
@@ -1019,10 +1019,9 @@ describe('the handler', () => {
       database: store.database,
       kinds,
       lane: 'machine-link',
-      workspace: store.workspaceId,
+      ...linkedTo(store.workspaceId, registryModules),
       holder: 'reactions-linked',
       workspaceStore: async () => store,
-      modules: registryModules,
     })
     try {
       expect((await runner.runNow(LINKED, store.workspaceId, 's-1'))?.outcome).toBe('done')

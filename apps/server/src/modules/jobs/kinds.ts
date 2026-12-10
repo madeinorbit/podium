@@ -64,8 +64,9 @@ export interface JobRunContext<Payload> {
   readonly store: SessionStore | undefined
   readonly database: StoreDatabase
   /**
-   * The process's module registry on lane `machine-link` (a kind flagged `needsMachineLink`,
-   * which runs where the machine links are); `undefined` on lane `worker` (POD-7842, design D8).
+   * On lane `machine-link` (a kind flagged `needsMachineLink`), the modules of the job's
+   * workspace's live composition, held for the run in the machine process that holds the
+   * workspace with a daemon link (POD-8092); `undefined` on every other lane (POD-7842, design D8).
    */
   readonly modules: RegistryModules | undefined
   /**

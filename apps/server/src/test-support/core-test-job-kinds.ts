@@ -9,7 +9,9 @@
  *   `probe` (POD-8104: whose workspace the run's records name).
  * - `test.job` with `ask` asks the machine `test.echo` first (POD-8030), through the run's
  *   `ctx.machineQueries`, and records the echoed text in its marker's key (`<job key>=<text>`).
- * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way.
+ * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way. With
+ *   `linkAsk` it asks `test.echo` through its run's live modules (`ctx.modules`, POD-8092), so
+ *   over this process's own link of the job's workspace, and records `=<echo>@<modules' workspace>`.
  * - The reaction `test.session-saved` (POD-7842), defined only when the cluster asks for it
  *   (`reactions: true`, the environment's {@link CORE_TEST_REACTIONS_ENV}), so no other
  *   core-process test schedules a job per session insert. It runs when a session row is
@@ -65,6 +67,8 @@ export const TestJobPayload = z
     log: z.string().optional(),
     /** Ask the machine `test.echo` with this text before the write (POD-8030). */
     ask: z.object({ machineId: z.string(), text: z.string() }).optional(),
+    /** As `ask`, through the run's live modules (lane `machine-link`, POD-8092). */
+    linkAsk: z.object({ machineId: z.string(), text: z.string() }).optional(),
     /** Podium's own model call on a ChatGPT login, asked as `codex.complete` (POD-8028). */
     codex: z
       .object({ credentialId: z.string(), actingUserId: z.string(), text: z.string() })
@@ -74,13 +78,24 @@ export const TestJobPayload = z
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session, effectId, issue, ask, checkoutScan, codex } = ctx.payload
+  const { computeMs, sleepMs, session, effectId, issue, ask, linkAsk, checkoutScan, codex } =
+    ctx.payload
   if (ctx.payload.log !== undefined) {
     // After an await, as a run's later records are: the context must outlive the first slice.
     await Promise.resolve()
     log.warn(TEST_JOB_LOG_MSG, { probe: ctx.payload.log })
   }
   let echoed = ''
+  if (linkAsk !== undefined) {
+    if (ctx.modules === undefined) throw new Error('the run has no live modules')
+    const answer = await ctx.modules.machineQueries.ask(
+      TEST_ECHO_QUERY,
+      asMachineId(linkAsk.machineId),
+      { text: linkAsk.text },
+      { signal: ctx.signal },
+    )
+    echoed = `=${answer.text}@${ctx.modules.workspaceId}`
+  }
   if (codex !== undefined) {
     if (!ctx.machineQueries || !ctx.store) throw new Error('the run has no machine queries')
     const store = ctx.store
