@@ -128,7 +128,7 @@ beforeEach(async () => {
   }
   const kinds = createMachineCommandKinds()
   kinds.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
-  kinds.define({ kind: 'test.manage', schema: z.object({ n: z.number() }), recheck: 'manage' })
+  kinds.define({ kind: 'harness.pause', schema: z.object({ n: z.number() }), recheck: 'manage' })
   const jobs = createJobKinds()
   h = {
     store,
@@ -496,7 +496,7 @@ describe('the hand-over', () => {
     await create('uses', M1, { onBehalfOf: member })
     await create('manages', M1, {
       onBehalfOf: member,
-      kind: 'test.manage',
+      kind: 'harness.pause',
       partition: 'harness:m:x',
     })
     h.manage.set(member, false)

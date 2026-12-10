@@ -796,7 +796,7 @@ describe('agent setup sign-in', () => {
       machine: machine as unknown as MachineModel,
       client: {
         machineQueries: { ask: { query: vi.fn() } },
-        harnessInstalls: { action: { mutate: vi.fn() } },
+        sync: { submit: { mutate: vi.fn() } },
         credentials: {
           login: { mutate: vi.fn(async () => ({ sessionId: 'ses_login' as SessionId })) },
         },

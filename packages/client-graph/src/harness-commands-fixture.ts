@@ -11,7 +11,6 @@ import type {
   HarnessCommandChange,
   HarnessInstallAction,
   SyncSubmitInput,
-  SyncSubmitTransport,
 } from '@podium/protocol'
 import { HARNESS_COMMAND_KINDS } from '@podium/protocol'
 import { commandStatusOf, commandStatusText } from '@podium/protocol/command-status'
@@ -116,7 +115,10 @@ export class HarnessCommandsFixture {
     return this.records as unknown as readonly EffectModel[]
   }
 
-  readonly transport: Required<SyncSubmitTransport> = {
+  /** A `SyncSubmitTransport` whose submit is always there. */
+  readonly transport: {
+    readonly sync: { readonly submit: { mutate(input: SyncSubmitInput): Promise<unknown> } }
+  } = {
     sync: {
       submit: {
         mutate: async (submitted: SyncSubmitInput) => {

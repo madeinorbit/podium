@@ -125,7 +125,7 @@ export function answerOfCommand(effect: EffectModel): HarnessAnswer {
           changes: result.changes.map((change) => ({
             id: change.id,
             path: change.path,
-            summary: changeSummary(change),
+            summary: changeSummary({ kind: change.kind }),
             ...(change.status ? { status: change.status } : {}),
             ...(change.reason ? { reason: change.reason } : {}),
           })),

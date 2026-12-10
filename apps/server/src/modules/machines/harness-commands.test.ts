@@ -121,7 +121,7 @@ describe('a person’s harness action', () => {
       machineId: r.machineId,
       createdBy: r.owner,
     })
-    expect(record?.deadline).toBeUndefined()
+    expect(record?.deadlineAt).toBeUndefined()
     expect(await getMachineCommand(r.store, commandId)).toMatchObject({
       kind: 'harness.install',
       state: 'waiting',
