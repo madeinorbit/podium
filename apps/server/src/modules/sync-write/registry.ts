@@ -126,7 +126,7 @@ type MaybePromise<T> = T | Promise<T>
 type BeforeWrite<In> = (
   ctx: SyncWriteContext,
   input: In,
-) => Promise<{ result: unknown } | undefined>
+) => (() => Promise<{ result: unknown } | undefined>) | undefined
 
 /**
  * Called when the handler threw, AFTER its unit of work rolled back, with what it

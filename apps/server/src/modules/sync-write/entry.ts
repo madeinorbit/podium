@@ -150,6 +150,9 @@ function capabilityFor(
 const rejected = (refusal: SyncSubmitRefusal): SyncSubmitReply => ({ outcome: 'rejected', refusal })
 const UNAUTHORIZED: SyncSubmitRefusal = { kind: 'unauthorized' }
 
+/** A receipt miss requires the command's prerequisite before its write can run. */
+class BeforeWriteRequired extends Error {}
+
 export class SyncWriteEntry {
   constructor(private readonly deps: SyncWriteEntryDeps) {}
 
@@ -230,29 +233,43 @@ export class SyncWriteEntry {
     const ctx = this.contextFor(principal, mutationId, envelope.expectedRevision, confirmed)
     let application: { outcome: 'applied' | 'replayed'; value: unknown }
     try {
-      // External prerequisites own their row/job write, then wait after that commit.
-      // A refusal has queued no message and records no receipt, so the same id can retry.
-      const early = await command.beforeWrite?.(ctx, input)
-      if (early !== undefined)
-        return answer({
-          outcome: 'applied',
-          result: early.result,
-          receipt: await this.deps.receipt(),
-          replayed: false,
-        })
+      const prerequisite = command.beforeWrite?.(ctx, input)
+      let prepared = prerequisite === undefined
       // A command whose answer can be large stores a digest of it (POD-7035).
       const compaction = command.compaction?.(ctx, input)
-      application = await this.deps.mutations.apply(
-        dedupId,
-        command.name,
-        async () => await command.handle(ctx, input),
-        {
-          ...(compaction === undefined ? {} : { compaction }),
-          fallback: human === null ? undefined : this.deps.legacyFallback(mutationId, human),
-          unit: async (fn) =>
-            await withWriteProvenance(provenance, async () => await this.deps.unitOfWork(fn)),
-        },
-      )
+      const apply = async () =>
+        await this.deps.mutations.apply(
+          dedupId,
+          command.name,
+          async () => {
+            if (!prepared) throw new BeforeWriteRequired()
+            return await command.handle(ctx, input)
+          },
+          {
+            ...(compaction === undefined ? {} : { compaction }),
+            fallback: human === null ? undefined : this.deps.legacyFallback(mutationId, human),
+            unit: async (fn) =>
+              await withWriteProvenance(provenance, async () => await this.deps.unitOfWork(fn)),
+          },
+        )
+      try {
+        application = await apply()
+      } catch (error) {
+        if (!(error instanceof BeforeWriteRequired) || prerequisite === undefined) throw error
+        // The receipt miss's empty unit rolled back. Existing receipts skip this entirely.
+        // The prerequisite commits its own row/job write, then waits with no write open.
+        const early = await prerequisite()
+        if (early !== undefined)
+          return answer({
+            outcome: 'applied',
+            result: early.result,
+            receipt: await this.deps.receipt(),
+            replayed: false,
+          })
+        prepared = true
+        // Re-check the receipt under the lock: another API process may have sent meanwhile.
+        application = await apply()
+      }
     } catch (error) {
       // The unit has rolled back. A family that keeps a trail of refusals (the
       // settings audit) writes it now, outside the write it is about.
