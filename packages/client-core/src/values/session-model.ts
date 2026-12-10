@@ -158,7 +158,7 @@ export function modelControlHelp(
   const meaning = automatic
     ? 'Auto lets the agent choose which model generates its replies.'
     : availability === 'pending'
-      ? `${label} is selected for your next reply while the change is being applied.`
+      ? `Changing to ${label}…`
       : `${label} generates the agent's replies.`
   const action =
     availability === 'pending'
@@ -222,6 +222,10 @@ export function modelReadoutReason(
   return `${provenance} ${capability}`
 }
 
+/** The words for a model change whose machine never confirmed it (the record ended `unknown`). */
+export const CONFIGURE_NOT_CONFIRMED =
+  'Not confirmed: the machine did not say whether the model changed. The model shown updates when the session next reports it.'
+
 /** The words for a `session.configure` write that never reached the queue. */
 export const CONFIGURE_WRITE_FAILED = 'Could not change the running session.'
 
@@ -243,11 +247,14 @@ export function configureEndingNotice(change: {
     return {
       ok: true,
       text:
-        answer?.effective === 'now'
+        // The machine says `immediate` (POD-8065's result); `now` is the older spelling.
+        answer?.effective === 'immediate' || answer?.effective === 'now'
           ? 'The running session changed.'
           : 'The change applies from the next turn.',
     }
   if (change.status === 'cancelled') return null
+  // The machine may or may not have made it (POD-8065): the session's own model report says.
+  if (change.status === 'unknown') return { ok: false, text: CONFIGURE_NOT_CONFIRMED }
   if (typeof answer?.reason === 'string')
     return {
       ok: false,
@@ -257,7 +264,7 @@ export function configureEndingNotice(change: {
     ok: false,
     text:
       change.status === 'expired'
-        ? 'The change was not made in time; the session runs as before.'
+        ? 'Too late: the change was not made in time; the session runs as before.'
         : (change.error?.message ?? CONFIGURE_WRITE_FAILED),
   }
 }

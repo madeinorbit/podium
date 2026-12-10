@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CONFIGURE_WRITE_FAILED,
+  CONFIGURE_NOT_CONFIRMED,
   canConfigureModel,
   compactModelId,
   configureEndingNotice,
@@ -209,11 +209,14 @@ describe('chip sentences shared by web and phone (POD-2380)', () => {
       text: 'Could not change the running session (busy).',
     })
     expect(ended('failed', { reason: 'busy', detail: 'Try later.' })?.text).toBe('Try later.')
+    expect(ended('succeeded', { ok: true, effective: 'immediate' })?.text).toBe(
+      'The running session changed.',
+    )
     expect(ended('expired')?.text).toBe(
-      'The change was not made in time; the session runs as before.',
+      'Too late: the change was not made in time; the session runs as before.',
     )
     expect(ended('failed', undefined, { message: 'Driver gone.' })?.text).toBe('Driver gone.')
-    expect(ended('unknown')).toEqual({ ok: false, text: CONFIGURE_WRITE_FAILED })
+    expect(ended('unknown')).toEqual({ ok: false, text: CONFIGURE_NOT_CONFIRMED })
     // A cancel is the person's own choice: nothing to say.
     expect(ended('cancelled')).toBeNull()
   })
