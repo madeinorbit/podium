@@ -37,6 +37,14 @@ export {
   isCommandReason,
   withMachine,
 } from './reasons'
+export {
+  desktopClearSignInsStatus,
+  HOME_MAY_REMAIN,
+  homeRemoveStatus,
+  LOGIN_MAY_REMAIN,
+  loginRemoveStatus,
+  NOT_CONNECTED,
+} from './removals'
 export { repoCloneStatus, SECRET_IN_URL_TEXT } from './repo-clone'
 export {
   type CommandStatusInput,

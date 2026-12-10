@@ -20,6 +20,7 @@ const DECLARED: readonly CredentialContractName[] = [
   'chatgptSignInStart',
   'disallowMachine',
   'login',
+  'placementRemoval',
   'remove',
   'rename',
   'renew',

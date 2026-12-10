@@ -152,14 +152,10 @@ export {
 export {
   DESKTOP_CONTRACTS,
   type DesktopActInput,
-  type DesktopBrowserInput,
   type DesktopContractName,
   type DesktopFrameInput,
   desktopActContract,
   desktopActInput,
-  desktopBrowserContract,
-  desktopBrowserInput,
-  desktopClearBrowserContract,
   desktopFrameContract,
   desktopFrameInput,
 } from './desktop/contracts'

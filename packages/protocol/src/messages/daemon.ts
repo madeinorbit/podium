@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import { ConversationPrepareResultMessage } from './conversation'
-import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
+import { DesktopResultMessage } from './desktop'
 import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
@@ -14,11 +14,7 @@ import {
   HandoffImportChunkResultMessage,
   HandoffImportResultMessage,
 } from './handoff'
-import {
-  CredentialRemoveResultMessage,
-  HomeEnsureResultMessage,
-  HomeRemoveResultMessage,
-} from './homes'
+import { HomeEnsureResultMessage } from './homes'
 import { HostMetricsMessage, UsageResultMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
 import {
@@ -150,8 +146,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** Replies to the harness-home requests (credential management §10, epic
    *  Task 8), appended at the END for index stability. */
   HomeEnsureResultMessage,
-  HomeRemoveResultMessage,
-  CredentialRemoveResultMessage,
   /** Reply to `conversationPrepareRequest` (credential management §9, epic
    *  Task 11), appended at the END for index stability. */
   ConversationPrepareResultMessage,
@@ -176,8 +170,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionStartMaterialRequestMessage,
   /** Reply to `desktopRequest` (POD-7526), appended at the END for index stability. */
   DesktopResultMessage,
-  /** Reply to `desktopHomeRequest` (POD-7732), appended at the END for index stability. */
-  DesktopHomeResultMessage,
   /** The one answer to a machine query (POD-8022), appended at the END for index stability; sent
    *  only to a server that accepted `CAP_MACHINE_QUERIES_V1`. */
   MachineQueryAnswerMessage,

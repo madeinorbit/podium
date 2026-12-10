@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
 import { ConversationPrepareRequestMessage } from './conversation'
-import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
+import { DesktopRequestMessage } from './desktop'
 import { RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage } from './files'
 import {
@@ -13,11 +13,7 @@ import {
   HandoffImportRequestMessage,
 } from './handoff'
 import { HeadlessTurnAckMessage } from './headless'
-import {
-  CredentialRemoveRequestMessage,
-  HomeEnsureRequestMessage,
-  HomeRemoveRequestMessage,
-} from './homes'
+import { HomeEnsureRequestMessage } from './homes'
 import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
 import {
@@ -160,11 +156,9 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  daemon that accepted `CAP_SESSION_ACCESS`. */
   SessionAccessRefreshMessage,
   /** Harness homes (credential management §10, epic Task 8). Appended at the
-   *  END for index stability; sent only to a daemon that accepted
-   *  `CAP_HARNESS_HOMES`. */
+   *  END for index stability. Removing a home or a copied login is a machine
+   *  command (POD-8075). */
   HomeEnsureRequestMessage,
-  HomeRemoveRequestMessage,
-  CredentialRemoveRequestMessage,
   /** Placing a conversation for another credential (credential management
    *  §9, epic Task 11). Appended at the END for index stability; sent only to
    *  a daemon that accepted `CAP_CONVERSATION_PREPARE`. */
@@ -201,9 +195,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** Run one action on a Concertmaster's desktop (POD-7526). Appended at the END
    *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_V1`. */
   DesktopRequestMessage,
-  /** A person's browser sign-ins on this machine (POD-7732). Appended at the END
-   *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_HOME_V1`. */
-  DesktopHomeRequestMessage,
   /** Machine queries (POD-8022): the two generic frames of every kind. Appended at the END for
    *  index stability; sent only to a daemon that accepted `CAP_MACHINE_QUERIES_V1`, never
    *  queued. */

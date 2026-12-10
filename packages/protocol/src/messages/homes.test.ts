@@ -2,24 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { ACCESS_CARRYING_CONTROL_TYPES, ControlMessage } from './control'
 import { DaemonMessage } from './daemon'
 import {
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_GROK,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_HARNESS_HOMES_PI,
-  CredentialRemoveRequestMessage,
-  CredentialRemoveResultMessage,
   DEFAULT_HOME_ID,
   HOME_HARNESSES,
   HomeEnsureRequestMessage,
   HomeEnsureResultMessage,
-  HomeRemoveRequestMessage,
-  HomeRemoveResultMessage,
-  homeCapabilities,
   homeIdFor,
   parseHomeId,
   parsePodiumHomeId,
   podiumHomeId,
 } from './homes'
+import {
+  HomeRemoveCommandBody,
+  LoginRemoveCommandBody,
+  MACHINE_COMMAND_KINDS,
+} from './machine-commands'
 
 const CRED = 'cred_0b6f6f5e-2d43-4f7a-9d55-6a1f7c3e0e11'
 
@@ -60,22 +56,11 @@ describe('home ids', () => {
     ])
   })
 
-  it('asks for an OpenCode home only from a daemon that offers OpenCode homes', () => {
-    expect(homeCapabilities('opencode')).toEqual([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE])
+  it('names the Podium home of OpenCode, Pi and Grok', () => {
     expect(podiumHomeId('opencode')).toBe('podium:opencode')
     expect(parsePodiumHomeId('podium:opencode')).toBe('opencode')
-  })
-
-  it('asks for a Pi home only from a daemon that offers Pi homes', () => {
-    expect(homeCapabilities('pi')).toEqual([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_PI])
     expect(podiumHomeId('pi')).toBe('podium:pi')
     expect(parsePodiumHomeId('podium:pi')).toBe('pi')
-  })
-
-  it('asks for a Grok home only from a daemon that offers Grok homes', () => {
-    expect(homeCapabilities('claude-code')).toEqual([CAP_HARNESS_HOMES])
-    expect(homeCapabilities('codex')).toEqual([CAP_HARNESS_HOMES])
-    expect(homeCapabilities('grok')).toEqual([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_GROK])
     expect(parseHomeId(`${CRED}:grok`)).toEqual({ credentialId: CRED, harness: 'grok' })
   })
 })
@@ -88,19 +73,8 @@ describe('home messages', () => {
       credentialId: CRED,
       harness: 'claude-code',
     }
-    const remove = { type: 'homeRemoveRequest', requestId: 'r2', homeId: homeIdFor(CRED, 'codex') }
-    const credentialRemove = {
-      type: 'credentialRemoveRequest',
-      requestId: 'r3',
-      harness: 'codex',
-      fingerprint: 'fp',
-    }
     expect(HomeEnsureRequestMessage.parse(ensure)).toEqual(ensure)
     expect(ControlMessage.parse(ensure)).toEqual(ensure)
-    expect(ControlMessage.parse(remove)).toEqual(remove)
-    expect(ControlMessage.parse(credentialRemove)).toEqual(credentialRemove)
-    expect(HomeRemoveRequestMessage.parse(remove)).toEqual(remove)
-    expect(CredentialRemoveRequestMessage.parse(credentialRemove)).toEqual(credentialRemove)
 
     const ensured = {
       type: 'homeEnsureResult',
@@ -110,21 +84,23 @@ describe('home messages', () => {
       created: true,
     }
     const refused = { type: 'homeEnsureResult', requestId: 'r1', ok: false, error: 'no' }
-    const removed = {
-      type: 'homeRemoveResult',
-      requestId: 'r2',
-      ok: true,
-      removed: true,
-      freedBytes: 12,
-    }
-    const changed = { type: 'credentialRemoveResult', requestId: 'r3', outcome: 'changed' }
     expect(HomeEnsureResultMessage.parse(ensured)).toEqual(ensured)
     expect(HomeEnsureResultMessage.parse(refused)).toEqual(refused)
-    expect(HomeRemoveResultMessage.parse(removed)).toEqual(removed)
-    expect(CredentialRemoveResultMessage.parse(changed)).toEqual(changed)
-    for (const frame of [ensured, refused, removed, changed]) {
+    for (const frame of [ensured, refused]) {
       expect(DaemonMessage.parse(frame)).toEqual(frame)
     }
+  })
+
+  it('removals are machine commands (POD-8075)', () => {
+    expect(MACHINE_COMMAND_KINDS).toEqual(expect.arrayContaining(['login.remove', 'home.remove']))
+    const login = { harness: 'codex', fingerprint: 'fp' }
+    expect(LoginRemoveCommandBody.parse(login)).toEqual(login)
+    expect(HomeRemoveCommandBody.parse({ homeId: homeIdFor(CRED, 'codex') })).toEqual({
+      homeId: homeIdFor(CRED, 'codex'),
+    })
+    expect(LoginRemoveCommandBody.safeParse({ harness: 'cursor', fingerprint: 'fp' }).success).toBe(
+      false,
+    )
   })
 
   it('refuses a harness without homes and a hostile credential id', () => {
@@ -147,7 +123,7 @@ describe('home messages', () => {
   })
 
   it('never carries a secret, so none is excluded from logging by type', () => {
-    for (const type of ['homeEnsureRequest', 'homeRemoveRequest', 'credentialRemoveRequest']) {
+    for (const type of ['homeEnsureRequest']) {
       expect(ACCESS_CARRYING_CONTROL_TYPES.has(type as never)).toBe(false)
     }
   })

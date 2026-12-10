@@ -38,6 +38,7 @@ import {
   LoginInstallAnswer,
   LoginInstallRequest,
 } from './credentials'
+import { DesktopBrowserSummary, DesktopPerson } from './desktop'
 import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
@@ -443,6 +444,20 @@ export const MACHINE_QUERY_KINDS = {
     answer: z.object({ missingPaths: z.array(z.string()) }),
     timeoutMs: 1_000,
     askedBy: ['server'],
+  }),
+  /**
+   * `desktop.sign-in-summary` (POD-8075; POD-7732): how many sites the asking person is signed in
+   * to in their own desktop browser on the machine, for the Browser row of its settings. `person`
+   * is the server's: the key of the asker's own desktop home, made from their member id, never
+   * taken from a caller. The answer is a count, never a site's name.
+   */
+  desktopSignInSummary: machineQueryKind({
+    kind: 'desktop.sign-in-summary',
+    request: z.object({ person: DesktopPerson.optional() }),
+    answer: DesktopBrowserSummary,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 60_000,
+    askedBy: ['member'],
   }),
   dirBrowse: machineQueryKind({
     kind: 'dir.browse',
