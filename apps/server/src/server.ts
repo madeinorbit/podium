@@ -1366,6 +1366,19 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   app.use('/auth/*', cors())
   app.use('/auth/*', authReadinessBoundary(readiness))
   app.use('/auth/*', workspaceEdge.signedInGate)
+  // One committed ceremony can end many sign-ins of an account. Notify its memberships
+  // once within this request, without retaining a memo across requests or workspace loads.
+  const signInEndedFor = (data: DataComposition): DataComposition['signInEnded'] => {
+    const notified = new Map<string | null, Promise<void>>()
+    return (id, accountId) => {
+      let ended = notified.get(accountId)
+      if (!ended) {
+        ended = data.signInEnded(id, accountId)
+        notified.set(accountId, ended)
+      }
+      return ended
+    }
+  }
   registerAuthRoute(app, (request) => {
     const data = workspaceOf<DataComposition>(request)
     return {
@@ -1382,7 +1395,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       allowedOrigins,
       isLocalRequest: isHostLocal,
       readiness,
-      onDeviceSignInEnded: data.signInEnded,
+      onDeviceSignInEnded: signInEndedFor(data),
       onLogin: (event) => data.events.emit('auth.login', event),
       ...(installation?.signInCarryOver ? { carryOver: installation.signInCarryOver } : {}),
     }
@@ -1392,7 +1405,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     return {
       users: data.store.users,
       identity: data.identity.workspace,
-      onDeviceSignInEnded: data.signInEnded,
+      onDeviceSignInEnded: signInEndedFor(data),
       onSignedOutEverywhere: (memberId) =>
         data.store.database.wakeUps.publishMemberAccess(data.id, memberId),
       resolveUserId: memberIdOfRequest,
@@ -1445,7 +1458,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       memberOfRequest,
       audit: data.store.settingsAudit,
       allowedOrigins,
-      onDeviceSignInEnded: data.signInEnded,
+      onDeviceSignInEnded: signInEndedFor(data),
     }
   })
   registerMobilePairingRoutes(app, (request) => {

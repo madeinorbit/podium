@@ -382,6 +382,35 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(Date.now() - endedAt).toBeLessThan(bound)
       await inB.ping()
       expect(inB.ended()).toBeUndefined()
+
+      // Another request ends several sign-ins together; notification is memoized only for
+      // this ceremony, so the earlier one-sign-in logout cannot suppress its wake-up.
+      const bulkSignIns: { cookie: string }[] = []
+      for (const workspaceId of [A, B]) {
+        bulkSignIns.push(
+          (await cluster.workspace(P, {
+            op: 'renewalSignIn',
+            workspaceId,
+            accountId: twice.accountId,
+          })) as { cookie: string },
+        )
+      }
+      const [cookieA, cookieB] = bulkSignIns.map((issued) => issued.cookie)
+      if (!cookieA || !cookieB) throw new Error('bulk sign-ins missing')
+      const bulkA = await client(cluster, A, cookieA)
+      const bulkB = await client(cluster, B, cookieB)
+      sockets.push(bulkA.socket, bulkB.socket)
+      const bulkEndedAt = Date.now()
+      expect(
+        (await request(cluster, A, '/auth/members/sign-out-everywhere', cookieA, {})).status,
+      ).toBe(200)
+      await until(
+        () => bulkA.ended() !== undefined && bulkB.ended() !== undefined,
+        Math.max(1, bound - (Date.now() - bulkEndedAt)),
+      )
+      expect(Date.now() - bulkEndedAt).toBeLessThan(bound)
+      await inB.ping()
+      expect(inB.ended()).toBeUndefined()
       await apiHasNoRegistry(cluster)
     } finally {
       for (const socket of sockets) socket.terminate()
