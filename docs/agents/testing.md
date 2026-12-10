@@ -238,6 +238,41 @@ for a test. Close the cluster in `finally` to stop the
 remaining children before dropping the database. `close()` reports unrequested exits with
 the Core process output.
 
+### The api-alone harness
+
+`apps/server/src/api-alone.core-process.bun.test.ts` (POD-8185; harness in
+`apps/server/src/test-support/api-alone.ts`) runs, on both engines, a process A with only the
+`api` role, a process M with only the `machine` role holding the workspace with a daemon linked,
+and a combined reference process C on a copy of the database (copied once, after the fixtures
+are seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in the driven set
+`API_DRIVEN` is sent to A and to C with the same input. The row fails when A's live census
+(`/version` `process.liveCensus`) shows a live constructor built or a `live/` timer armed before
+or after it, when A threw any `MachineRoleRequired` during the call or its after-commit work
+(swallowed or not), when A answered `machine_role_required`, or when A's and C's answers, the
+rows each wrote or their change-log entries differ after normalization (times, `seq`, ids the
+request minted). Tables the processes write on their own are named in `BACKGROUND_TABLES`.
+
+```bash
+bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts
+```
+
+**Adding a row** is done by the task that converts the entry point, in the same commit:
+
+1. Add the entry to `API_DRIVEN` in `api-surface.ts` (one line). A tRPC query needs nothing
+   more: the harness builds its input from the procedure's input schema and the fixtures
+   (`sampleOf`: required keys only; `sessionId`, `machineId`, `workspaceId` get the fixtures').
+2. A write (a mutation or a `sync:` registration) also gets its cases in
+   `apps/server/src/test-support/api-alone-inputs.ts`: one per branch that changes what it
+   reaches (`startNow`, `archived: true`, a parent-branch change, a credential with running
+   sessions, a repository on an online machine), not only a minimal input.
+3. Run the file. A failing row is reported by entry and case with every difference; fix the
+   conversion, never the row's mark. `api-surface.census.test.ts` fails when a driven write has
+   no case, or a case names an entry that is not driven.
+
+`api-surface.census.test.ts` also fails when a procedure, a `sync.submit` registration, a route
+or a socket has no row in `API_SURFACE`, or a row names none; a new entry point gets its row
+(verdict a to f, owner for b to f) in the commit that adds it.
+
 ### Server package shards
 
 The generated `apps/server/test-shards.json` is the authoritative file roster. Each shard is
