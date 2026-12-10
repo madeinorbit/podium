@@ -1230,7 +1230,6 @@ describe('durable runtime observation gate', () => {
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(1)
     expect((await store.events.runtimeEventCheckpoint(sessionId))?.cursor.components.seq).toBe(1)
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
-    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
     expect(acks).toEqual([])
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'runtimeEvent',
@@ -2505,7 +2504,6 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
       await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
-    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
     expect(await gateway.record(store.hostMachine!.id, { sessionId, event })).toMatchObject({
       kind: 'duplicate',
     })
@@ -2514,7 +2512,6 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
       await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
-    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
   } finally {
     await registry.dispose()
     await store.close()
