@@ -1,4 +1,5 @@
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
+-- reactions: none, because boot loads the contracted facts and the retired workers have no owner; affected record generations are bumped below.
 -- Operator decision 2026-12-10 (POD-8250): custody returns to the person for review.
 -- Preserve branch placement, closure history and landed_sha for the ordinary merge action.
 UPDATE issues SET stage = 'review', needs_human = 1, revision = revision + 1
