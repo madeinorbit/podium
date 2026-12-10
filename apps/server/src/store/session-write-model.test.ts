@@ -76,9 +76,11 @@ async function openApi(path: string) {
 async function twoProcesses() {
   const path = join(root, `podium-${++files}.db`)
   // The api processes open before M's registry runs: a second writer of a SQLite file takes the
-  // file's lock to open, which M's writes would hold.
+  // file's lock to open, which M's writes would hold. It opens only over a file whose change
+  // capture is on, and a test store turns its capture on when its change log attaches.
   const store = await openTestStore(path, MACHINE)
   stores.push(store)
+  await store.attachChangeLog()
   const a = await openApi(path)
   const b = await openApi(path)
   const m = await openMachine(store)
