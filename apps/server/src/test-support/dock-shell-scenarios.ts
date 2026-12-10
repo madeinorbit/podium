@@ -161,7 +161,8 @@ export async function composeDockClaimData(
   fault?: Pick<TransactionFault, 'wrap'>,
 ) {
   await store.attachChangeLog()
-  const composition = composedLedgerOf(store) ?? composeWorkspaceLedger(store, { now: Date.now }).ledger
+  const composition =
+    composedLedgerOf(store) ?? composeWorkspaceLedger(store, { now: Date.now }).ledger
   const transact = async <T>(fn: () => Promise<T>) => await store.transact(fn)
   const dockShells = new DockShellService({
     dockShells: store.dockShells,
