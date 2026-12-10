@@ -677,6 +677,130 @@
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
     },
     {
+      "schema": "SessionCompactCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionCompactCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionCompactCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true}"
+    },
+    {
+      "schema": "SessionCompactCommandResult",
+      "variant": "full",
+      "wire": {
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true}"
+    },
+    {
+      "schema": "SessionConfigureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionConfigureCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "model": "model",
+        "effort": "effort",
+        "notAfter": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"model\":\"model\",\"effort\":\"effort\",\"notAfter\":1}"
+    },
+    {
+      "schema": "SessionConfigureCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "ok": true,
+        "effective": "immediate",
+        "granted": {}
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{}}"
+    },
+    {
+      "schema": "SessionConfigureCommandResult",
+      "variant": "full",
+      "wire": {
+        "ok": true,
+        "effective": "immediate",
+        "granted": {
+          "model": "granted.model",
+          "effort": "granted.effort"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{\"model\":\"granted.model\",\"effort\":\"granted.effort\"}}"
+    },
+    {
+      "schema": "SessionDriverRefusalResult",
+      "variant": "minimal",
+      "wire": {
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "SessionDriverRefusalResult",
+      "variant": "full",
+      "wire": {
+        "reason": "reason",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"reason\":\"reason\",\"detail\":\"detail\"}"
+    },
+    {
       "schema": "SessionInterruptCommandBody",
       "variant": "minimal",
       "wire": {
