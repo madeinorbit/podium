@@ -158,6 +158,12 @@ const WEAK_STORE = 'a SessionStore (one per workspace), weakly'
 export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   // --- The server: its own process facts ---
   nothing(
+    `${S}process-state.ts`,
+    'ROUTES_NOT_CONVERTED',
+    CODE,
+    'empty since POD-8090 and POD-8091 converted every route group; readonly, nothing writes it',
+  ),
+  nothing(
     `${S}build-version.ts`,
     'capturedSourceDigest',
     SEQ,

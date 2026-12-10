@@ -137,6 +137,10 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   // Command, query and procedure definitions.
   { name: 'defineCommands', reason: 'a command namespace: its definitions' },
   { name: 'definePlainFamily', reason: 'a plain command family: its commands' },
+  {
+    name: 'defineSavedReadingKind',
+    reason: 'a saved reading report kind, built from the code declarations',
+  },
   { name: 'defineQuery', reason: 'a query table row: input, exposure and handler' },
   { name: 'daemonRequestKind', reason: 'a daemon request kind: its id prefix' },
   { name: 'refuseTarget', reason: 'a constant refusal' },
