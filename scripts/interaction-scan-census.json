@@ -21469,54 +21469,54 @@
       "file": "packages/client-core/src/values/operations-status.ts",
       "holder": "connectedDeviceViews",
       "rule": "consume:map",
-      "tokens": "c80d514f62b6e701477762bbfbe610a335ae55ff61ae22a01910e1685cb146aa",
+      "tokens": "119863bf55716cfdb71d82faabded00ec828c587b6b3df9ac7e91ac1ff0b2942",
       "gate": [],
       "origin": [
         "65ca6a2c4db25f28418d43e265a861a23d12444cb59ea9bc7a8f4f359c30ab0b"
       ],
-      "fingerprint": "ad15a07a41d2180e897a9fe278cc8e3bcfe49eb1221398ea1a9068afe4d9f287",
+      "fingerprint": "83f0c95d2c52f68c1b45864f66c3decc4b09fa6970cfe2c3767d12d067db0af9",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of connectedDeviceViews",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 70b328233778c533a73765c41b7492785a7d77d927b5f2431e52f299f7e7a1d6.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 70b328233778c533a73765c41b7492785a7d77d927b5f2431e52f299f7e7a1d6. Fingerprint refreshed after the machine operations view gained a capacity error (POD-8323): origins, gates, multiplicity and REQUIRED REPAIR status are unchanged. Predecessor: ad15a07a41d2180e897a9fe278cc8e3bcfe49eb1221398ea1a9068afe4d9f287.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/operations-status.ts",
       "holder": "connectedDeviceViews",
       "rule": "consume:sort",
-      "tokens": "28e2875b9a4ced362c53939761600b2415532b4c20c0638136b7f8d6b853cc48",
+      "tokens": "7fb5fde6c0298661fcec5b381cba38856899e8b44f13a6ec7e91a49603814341",
       "gate": [],
       "origin": [
         "65ca6a2c4db25f28418d43e265a861a23d12444cb59ea9bc7a8f4f359c30ab0b"
       ],
-      "fingerprint": "cc0b4c562bbb617a85e964f77dcee1f6ec17f819df547e77e312404cc068c78d",
+      "fingerprint": "00d0968666fb2c4fe04efd3418adae9ff2fa38b4710019216fa5cf5b2abb4a41",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of connectedDeviceViews",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: e95d4ca4fc54f1160cbc1bf23d8edf491b76e25c621a2d954c9c4b74e74e9806.",
+      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: e95d4ca4fc54f1160cbc1bf23d8edf491b76e25c621a2d954c9c4b74e74e9806. Fingerprint refreshed after the machine operations view gained a capacity error (POD-8323): origins, gates, multiplicity and REQUIRED REPAIR status are unchanged. Predecessor: cc0b4c562bbb617a85e964f77dcee1f6ec17f819df547e77e312404cc068c78d.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/operations-status.ts",
       "holder": "connectedDeviceViews",
       "rule": "consume:map",
-      "tokens": "f8403dbedaae88c740d60e7b6f8e85cbf53db5553e27e4bbfb039411d6b10383",
+      "tokens": "6a57161525ab97e1add6e55df54ed3bdecae960c270ba64eced6e53e744e0e35",
       "gate": [],
       "origin": [
         "65ca6a2c4db25f28418d43e265a861a23d12444cb59ea9bc7a8f4f359c30ab0b"
       ],
-      "fingerprint": "ddf927d38b3d27bd184e7b09020ccea8d1791b30096b02471a69a6cfe8d3f2aa",
+      "fingerprint": "a14a7278a662b164ab183fb28b9fca51967ab7eb3b4f53b4fd438b47d47d41e6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of connectedDeviceViews",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8344021a98223f5da8ad20545a61a152f131476746a8ca8ba7bbb269037d1047.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8344021a98223f5da8ad20545a61a152f131476746a8ca8ba7bbb269037d1047. Fingerprint refreshed after the machine operations view gained a capacity error (POD-8323): origins, gates, multiplicity and REQUIRED REPAIR status are unchanged. Predecessor: ddf927d38b3d27bd184e7b09020ccea8d1791b30096b02471a69a6cfe8d3f2aa.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -30574,20 +30574,20 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "LiveMachines/fleet",
       "rule": "helper-consumer",
-      "tokens": "b0f6cb3215570bc489086f1f939c19430267abdfcaa56e81c7c04f7efb1315f8",
+      "tokens": "fef6f417e9a2d9b66cfbe00ac7e7922ec901e878ac26cb358e8a553af8ce7057",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "d4d04c596af8a6a511e8b43f3ab6146d469038b3f6b637844cd29f2b7c7f3081",
+      "fingerprint": "ab8a6948ff5222a2c496e4e0a5631966c5c9c343e5baf54d6b303dfaab2fada7",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "bound": "No per-interaction bound established for this existing collection origin.",
       "guard": "scripts/check-interaction-scans.ts",
       "trigger": "Pulse reading in LiveMachines/fleet.",
-      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: f185aaf5d6538dffc4a7854993dc9a52f56c7a491818a1123a805a04b6233199. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 7d221a88afede7906ec3e92bcefaf5670dc4cd5d3fcbddfe896bd313348d13e0. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 6b28ec53e7d9f660f1c280db46a291e24e39a58a2e73a0472e94e1db7a88fd17. POD-2647 moves relativeTime into the shared age formatter module without changing its answers, collection origins, demand, classification or multiplicity; age.test.ts covers former-answer parity. The consumer source is unchanged. Predecessor: 30b2df138086c36d324c8a8bb1a95c01da2e3d3bfee5a0256a59d83b3db5d272. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-8026 routes the same machine reads through askMachine and passes the existing reload action to the Machines retry control. Scanner evidence preserves the exact origins, gates and multiplicity; collection cardinality debt and REQUIRED REPAIR status are unchanged. Predecessor: c89b2e416a1e02df521e37cbfaad3dc86c0d65c8a34716754e5014cc7bca1a0c."
+      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: f185aaf5d6538dffc4a7854993dc9a52f56c7a491818a1123a805a04b6233199. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 7d221a88afede7906ec3e92bcefaf5670dc4cd5d3fcbddfe896bd313348d13e0. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 6b28ec53e7d9f660f1c280db46a291e24e39a58a2e73a0472e94e1db7a88fd17. POD-2647 moves relativeTime into the shared age formatter module without changing its answers, collection origins, demand, classification or multiplicity; age.test.ts covers former-answer parity. The consumer source is unchanged. Predecessor: 30b2df138086c36d324c8a8bb1a95c01da2e3d3bfee5a0256a59d83b3db5d272. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-8026 routes the same machine reads through askMachine and passes the existing reload action to the Machines retry control. Scanner evidence preserves the exact origins, gates and multiplicity; collection cardinality debt and REQUIRED REPAIR status are unchanged. Predecessor: c89b2e416a1e02df521e37cbfaad3dc86c0d65c8a34716754e5014cc7bca1a0c. Fingerprint refreshed after the machine operations view gained a capacity error (POD-8323): origins, gates, multiplicity and REQUIRED REPAIR status are unchanged. Predecessor: d4d04c596af8a6a511e8b43f3ab6146d469038b3f6b637844cd29f2b7c7f3081."
     },
     {
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
