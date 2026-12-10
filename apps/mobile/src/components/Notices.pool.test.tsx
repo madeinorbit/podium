@@ -1,3 +1,4 @@
+import { WORKSPACE_CONNECTION_LIMIT_COPY } from '@podium/client-core/live-connection'
 import { Outbox, type OutboxEntry } from '@podium/client-core/outbox'
 import { readRuntimeStoreStats, storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
@@ -279,6 +280,24 @@ function expectPoolReadersOnly(runtime: ClientRuntime) {
   expect(messageNotices).not.toHaveBeenCalled()
   expect(pendingInteractionCards).not.toHaveBeenCalled()
 }
+
+it('shows the workspace connection limit and clears it for a move without an offline notice', async () => {
+  const h = await mount()
+  act(() =>
+    h.runtime.live.setConnection({
+      state: 'offline',
+      since: Date.now(),
+      reason: 'connection-limit',
+    }),
+  )
+  expect(h.view.getByText(WORKSPACE_CONNECTION_LIMIT_COPY)).toBeTruthy()
+  act(() => {
+    h.progress.noteDisconnected()
+    h.runtime.live.setConnection({ state: 'connecting', since: Date.now(), reason: 'redial-now' })
+  })
+  expect(h.view.queryByText(WORKSPACE_CONNECTION_LIMIT_COPY)).toBeNull()
+  expect(h.view.queryByText(/Offline\. Showing saved data/)).toBeNull()
+})
 
 it('preserves interaction and recovery notices without a floating message banner', async () => {
   const reactErrors = vi.spyOn(console, 'error')

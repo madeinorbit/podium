@@ -41,6 +41,9 @@ import {
   type PeerCredential,
   type PeerHello,
   type PeerHelloRejected,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MACHINE_LIMIT_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -120,6 +123,7 @@ export function describeSocketError(error: unknown): string {
 
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5_000
+const MACHINE_LIMIT_RECONNECT_MAX_MS = 60_000
 const SOCKET_OPEN_DEADLINE_MS = 10_000
 const PEER_HELLO_ACK_DEADLINE_MS = 10_000
 const QUEUE_DRAIN_RETRY_MS = 500
@@ -179,7 +183,7 @@ interface SocketLike {
   terminate(): void
   once(event: 'open' | 'close', listener: () => void): this
   on(event: 'message', listener: (raw: RawData, isBinary?: boolean) => void): this
-  on(event: 'close', listener: () => void): this
+  on(event: 'close', listener: (code: number) => void): this
   on(event: 'error', listener: (error: unknown) => void): this
   on(
     event: 'unexpected-response',
@@ -788,12 +792,18 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     locatorOutageMs += armedDelayMs
   }
 
-  const scheduleReconnect = (): void => {
+  const scheduleReconnect = (code?: number): void => {
     if (closing || reconnectTimer !== undefined || state === 'unauthorized' || state === 'blocked')
       return
     const from = state
     state = 'backoff'
-    const delay = reconnectBackoffMs
+    const moved =
+      code === WORKSPACE_MOVED_CLOSE.code || code === WORKSPACE_HELD_ELSEWHERE_CLOSE.code
+    const machineLimit = code === WORKSPACE_MACHINE_LIMIT_CLOSE.code
+    const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
+    const delay = moved
+      ? Math.floor(Math.random() * RECONNECT_MIN_MS)
+      : Math.min(reconnectBackoffMs, maxBackoffMs)
     /**
      * THE LINK GOING AWAY, AND COMING BACK (POD-3224, question 13).
      *
@@ -807,22 +817,29 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
      * `info` and bounded: one line per drop, one per return. A daemon that stays
      * connected writes none.
      */
-    consecutiveDrops += 1
+    if (!moved && !machineLimit) consecutiveDrops += 1
     // Escalate on repetition, not on the first drop: keeps a healthy daemon
     // silent and an unhealthy one visible above an info filter.
     const flapping = consecutiveDrops >= FLAPPING_DROP_THRESHOLD
     const line = flapping ? log.warn : log.info
-    line(
-      flapping
-        ? 'daemon link flapping; repeated drops without a stable connection'
-        : 'daemon link lost; backing off before reconnecting',
-      {
-        from,
+    if (moved) log.info('workspace moved; reconnecting', { code, retryBackoffMs: delay })
+    else if (machineLimit)
+      log.warn('the server refused this machine: the workspace has too many machines connected', {
+        code,
         retryBackoffMs: delay,
-        consecutiveDrops,
-        ...(lastSocketError ? { lastError: lastSocketError } : {}),
-      },
-    )
+      })
+    else
+      line(
+        flapping
+          ? 'daemon link flapping; repeated drops without a stable connection'
+          : 'daemon link lost; backing off before reconnecting',
+        {
+          from,
+          retryBackoffMs: delay,
+          consecutiveDrops,
+          ...(lastSocketError ? { lastError: lastSocketError } : {}),
+        },
+      )
     report({
       state: 'disconnected',
       retryBackoffMs: delay,
@@ -833,10 +850,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (options.localLink) void connectLocal().catch(retryLocalHandshake)
       else connectSocket()
     }, delay)
-    reconnectBackoffMs = Math.min(delay * 2, RECONNECT_MAX_MS)
+    reconnectBackoffMs = moved ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    maybeResolveLocator(delay)
+    if (!moved && !machineLimit) maybeResolveLocator(delay)
   }
 
   const terminal = (
@@ -1386,7 +1403,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (!isCurrent()) return
       lastSocketError = describeSocketError(error)
     })
-    active.on('close', () => {
+    active.on('close', (code: number) => {
       if (socket !== active || socketGeneration !== generation) return
       socket = undefined
       acceptedCaps.clear()
@@ -1400,7 +1417,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         reconnectBackoffMs = RECONNECT_MIN_MS
         connectSocket()
       } else {
-        scheduleReconnect()
+        scheduleReconnect(code)
       }
     })
   }

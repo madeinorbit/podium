@@ -98,10 +98,13 @@ export function connectionStateOf(
   feed?: FeedSocketHealth,
   now: number = Date.now(),
 ): ConnectionState {
+  if (health.reason === 'connection-limit' || feed?.reason === 'connection-limit') return 'offline'
+  if (health.reason === 'redial-now') return 'connecting'
   if (health.status === 'down') return 'offline'
   // Before the first connection the hub reports `ok` with no socket: the
   // first dial, not a loss (the fatal-error page owns that messaging).
   if (!connected) return 'connecting'
+  if (feed?.reason === 'redial-now') return 'connecting'
   if (feed !== undefined && feed.status === 'down') {
     if (!feed.everUp || now - feed.since >= FEED_DOWN_NOTICE_MS) return 'connecting'
   }
@@ -322,11 +325,13 @@ export class ConnectionService {
       const skewMs = hub.clockSkewMs()
       const feed = this.feedSocketValue?.health()
       const state = connectionStateOf(health, hub.connected, feed)
+      const reason = health.reason ?? feed?.reason
       const previous = live.connection
       // A state the feed socket decided began when the feed socket changed.
       const feedDecided = feed !== undefined && state === 'connecting' && hub.connected
       const next: ConnectionCondition = {
         state,
+        ...(reason !== undefined ? { reason } : {}),
         since: state === previous.state ? previous.since : feedDecided ? feed.since : health.since,
         ...(health.rttMs !== null && state !== 'offline' ? { pingMs: health.rttMs } : {}),
         ...(skewMs !== null ? { skewMs } : {}),
@@ -342,6 +347,7 @@ export class ConnectionService {
 function sameConnection(a: ConnectionCondition, b: ConnectionCondition): boolean {
   return (
     a.state === b.state &&
+    a.reason === b.reason &&
     a.since === b.since &&
     a.pingMs === b.pingMs &&
     a.skewMs === b.skewMs &&

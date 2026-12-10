@@ -318,6 +318,23 @@ afterEach(() => {
 })
 
 describe('one feed socket per browser profile', () => {
+  it.each([
+    [4429, 'connection-limit'],
+    [4503, 'redial-now'],
+  ] as const)('carries close %s to a follower even before its first welcome', async (code, reason) => {
+    const b = browser()
+    const leader = b.tab(),
+      follower = b.tab()
+    leader.link.connect()
+    follower.link.connect()
+    await settle()
+    leader.socket()!.onclose?.({ code })
+    await settle()
+    expect(follower.link.health()).toMatchObject({ status: 'down', reason })
+    expect(follower.onHealth).toHaveBeenLastCalledWith(expect.objectContaining({ reason }))
+    expect(follower.reports.link).not.toHaveBeenCalledWith('lost')
+  })
+
   it('lets the first tab dial /feed and the others follow without a socket', async () => {
     const b = browser()
     const first = b.tab()

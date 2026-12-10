@@ -1,5 +1,6 @@
 import { hasDomWindow } from '../platform-globals'
 import type { SocketHub, WireSkew } from '../socket-transport'
+import { workspaceCloseOf } from './workspace-close'
 
 /** An outage edge, not a health poll: degraded alone never replaces a server. */
 export function onReconnect(
@@ -37,7 +38,7 @@ export function onReconnectRefused(
 ): () => void {
   const lost = { client: 0, feed: 0 }
   let asked = 0
-  return hub.on('link', (state, _cause, source) => {
+  return hub.on('link', (state, cause, source) => {
     const socket = source ?? 'client'
     if (state === 'welcomed') {
       lost[socket] = 0
@@ -45,6 +46,7 @@ export function onReconnectRefused(
       if (asked < 0) asked = 0
       return
     }
+    if (workspaceCloseOf(cause) !== undefined) return
     lost[socket]++
     const dial = Math.max(lost.client, lost.feed) - 1
     if (dial <= asked) return

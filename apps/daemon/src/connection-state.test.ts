@@ -15,6 +15,9 @@ import {
   encodeBinaryEnvelope,
   type PeerHello,
   type PeerHelloReply,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MACHINE_LIMIT_CLOSE,
+  WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -642,6 +645,69 @@ function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identi
   })
   return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps }
 }
+
+it.each([
+  WORKSPACE_MOVED_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+])('redials a workspace move ($code) within 500 ms with one info line', async (close) => {
+  const harness = timerHarness()
+  const sockets = [new FakeSocket(), new FakeSocket()]
+  const { state } = remoteConnection(sockets, harness.timers)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    sockets[0]!.emit('close', close.code)
+    const retry = harness.pending()[0]!
+    expect(retry.ms).toBeGreaterThanOrEqual(0)
+    expect(retry.ms).toBeLessThanOrEqual(500)
+    expect(state.state).toBe('backoff')
+    const lines = sink.snapshot().filter((record) => record.code === close.code)
+    expect(lines).toEqual([expect.objectContaining({ level: 'info', code: close.code })])
+    harness.runNext(retry.ms)
+    expect(state.state).toBe('connecting')
+    sockets[1]!.emit('open')
+    expect(sockets[1]!.sent).toHaveLength(1)
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
+
+it('warns on 4430 and backs off from 500 ms to a 60 second cap', async () => {
+  const harness = timerHarness()
+  const delays = [500, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000]
+  const sockets = Array.from({ length: delays.length + 1 }, () => new FakeSocket())
+  const { state } = remoteConnection(sockets, harness.timers)
+  const sink = createRingBufferSink()
+  const removeSink = addSink(sink)
+  try {
+    void state.start()
+    for (const [i, delay] of delays.entries()) {
+      sockets[i]!.emit('close', WORKSPACE_MACHINE_LIMIT_CLOSE.code)
+      expect(harness.pending().map((timer) => timer.ms)).toEqual([delay])
+      harness.runNext(delay)
+      expect(state.state).toBe('connecting')
+    }
+    expect(
+      sink.snapshot().filter((record) => record.code === WORKSPACE_MACHINE_LIMIT_CLOSE.code),
+    ).toEqual(
+      delays.map((delay) =>
+        expect.objectContaining({
+          level: 'warn',
+          msg: 'the server refused this machine: the workspace has too many machines connected',
+          retryBackoffMs: delay,
+        }),
+      ),
+    )
+    // An ordinary socket loss retains the existing five-second cap.
+    sockets.at(-1)!.emit('close', 1006)
+    expect(harness.pending().map((timer) => timer.ms)).toEqual([5000])
+  } finally {
+    await state.close()
+    removeSink()
+  }
+})
 
 function remoteHarness() {
   const socket = new FakeSocket()

@@ -1,6 +1,7 @@
+import { WORKSPACE_CONNECTION_LIMIT_COPY } from '@podium/client-core/live-connection'
 import { useRouter } from 'expo-router'
 import { StyleSheet, Text, View } from 'react-native'
-import { useConnected } from '../client/hooks'
+import { useConnected, useConnectionReason } from '../client/hooks'
 import { useServerProfile } from '../client/ServerProfileGate'
 import { usePoolContinuity } from '../client/use-pool-notices'
 import { useWorkspaceSyncPhase } from '../client/workspace-refresh'
@@ -29,12 +30,18 @@ function ContinuityNoticeBody({
 }) {
   const router = useRouter()
   const connected = useConnected()
+  const reason = useConnectionReason()
   const phase = useWorkspaceSyncPhase()
   const { profile } = useServerProfile()
-  const offline = !connected && (phase === 'offline' || phase === 'error')
+  const offline =
+    !connected && reason !== 'redial-now' && (phase === 'offline' || phase === 'error')
 
   const lines = [
-    offline ? `Offline. Showing saved data for ${profile.name}.` : null,
+    reason === 'connection-limit'
+      ? WORKSPACE_CONNECTION_LIMIT_COPY
+      : offline
+        ? `Offline. Showing saved data for ${profile.name}.`
+        : null,
     offline && outboxSize > 0
       ? `${plural(outboxSize, 'change is', 'changes are')} queued and will send when connected.`
       : null,

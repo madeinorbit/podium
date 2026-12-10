@@ -67,6 +67,7 @@ export type ConnectionState = 'connecting' | 'online' | 'degraded' | 'offline'
 
 export interface ConnectionCondition {
   readonly state: ConnectionState
+  readonly reason?: import('../live-connection/workspace-close').WorkspaceClose
   /** When `state` began (epoch ms): "down for 12 s". */
   readonly since: number
   /** The latest ping round-trip; absent before the first pong and while offline. */

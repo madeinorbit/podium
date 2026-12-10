@@ -48,6 +48,11 @@ import {
   type TopicServerMessage,
   type TurnPreviewMessage,
 } from '@podium/protocol'
+import {
+  WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
+  type WorkspaceClose,
+  workspaceCloseOf,
+} from '../live-connection/workspace-close'
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
@@ -281,6 +286,7 @@ export type ConnectionHealthStatus = 'ok' | 'degraded' | 'down'
 
 export interface ConnectionHealth {
   status: ConnectionHealthStatus
+  reason?: WorkspaceClose
   /** Latest measured ping round-trip. Null until the first pong (or while disconnected). */
   rttMs: number | null
   /** Epoch ms when the current status began — lets the UI say "down for 12s". */
@@ -478,6 +484,8 @@ export class SocketHub {
   /** The jittered delay the pending reconnect timer was armed with, so the close
    *  log and the attempt log report the same number. */
   private pendingRetryMs = RECONNECT_MIN_MS
+  private workspaceClose: WorkspaceClose | undefined
+  private retryNotBefore = 0
   /** Whether the CURRENT socket has delivered anything. Resets per connection:
    *  it is what licenses the backoff reset (see `markAlive`). */
   private sawTraffic = false
@@ -621,6 +629,10 @@ export class SocketHub {
 
   private dial(): void {
     if (this.socket !== undefined) return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -773,12 +785,19 @@ export class SocketHub {
       // as a real WebSocket does: by then a successor may be the hub's socket,
       // and this teardown would be its.
       if (this.socket !== socket) return
-      if (!this.intentionalClose && !opened && !reportedError && !this.everConnected) {
+      const cause = closeEventCause(ev)
+      if (
+        !this.intentionalClose &&
+        !opened &&
+        !reportedError &&
+        !this.everConnected &&
+        workspaceCloseOf(cause) === undefined
+      ) {
         this.opts.onError?.('WebSocket connection closed before connecting')
       }
       // The CloseEvent is the only place the wire says WHY it ended — a server
       // 1006 vs a clean 1000 vs a proxy 1011 are three different diagnoses.
-      this.onSocketClosed(closeEventCause(ev))
+      this.onSocketClosed(cause)
     }
   }
 
@@ -789,6 +808,12 @@ export class SocketHub {
     this.socket = undefined
     this.inputBinaryTransport = false
     this.inputBinaryAcknowledged = false
+    if (!this.intentionalClose) {
+      this.workspaceClose = workspaceCloseOf(cause)
+      if (this.workspaceClose === 'connection-limit')
+        this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
+      if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+    }
     this.notifyConnections()
     if (!this.intentionalClose) this.evaluateHealth(true)
     // A wake tears a possibly-dead socket down only to dial again at once: that
@@ -805,7 +830,9 @@ export class SocketHub {
       // The cause fields turn a reconnect storm into a one-log diagnosis:
       // heartbeat-timeout points at a wedged server loop, close code/reason at
       // the server or the path between.
-      log.warn('socket closed — reconnecting', { retryInMs, code: null, ...cause })
+      if (this.workspaceClose === 'redial-now')
+        log.info('workspace moved — reconnecting', { retryInMs, ...cause })
+      else log.warn('socket closed — reconnecting', { retryInMs, code: null, ...cause })
     }
   }
 
@@ -815,7 +842,7 @@ export class SocketHub {
   private scheduleReconnect(): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const base = this.reconnectDelay
-    const jittered = jitteredReconnectMs(base)
+    const jittered = Math.max(0, this.retryNotBefore - Date.now()) || jitteredReconnectMs(base)
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
@@ -847,6 +874,10 @@ export class SocketHub {
     // one that is down.
     this.companion?.connectNow()
     if (this.socket !== undefined || this.disposed) return
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -1496,7 +1527,12 @@ export class SocketHub {
 
   private evaluateHealth(publishUnchanged = false): void {
     const next = this.computeHealth()
-    if (!publishUnchanged && next.status === this.health.status && next.rttMs === this.health.rttMs)
+    if (
+      !publishUnchanged &&
+      next.status === this.health.status &&
+      next.rttMs === this.health.rttMs &&
+      next.reason === this.health.reason
+    )
       return
     // A status that merely re-confirms keeps its start time — `since` marks the
     // transition, not the latest re-evaluation.
@@ -1518,6 +1554,8 @@ export class SocketHub {
 
   private computeHealth(): ConnectionHealth {
     const since = Date.now()
+    if (this.workspaceClose !== undefined)
+      return { status: 'down', rttMs: null, since, reason: this.workspaceClose }
     if (!this.connectedFlag) {
       // Before the first connection the fatal-error page owns the messaging; a red
       // dot on top of it (or during the initial load) would be noise.
@@ -1709,6 +1747,9 @@ export class SocketHub {
       }
     },
     welcome: (msg) => {
+      this.workspaceClose = undefined
+      this.retryNotBefore = 0
+      this.evaluateHealth(true)
       this.clientIdValue = msg.clientId
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true

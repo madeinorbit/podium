@@ -28,6 +28,7 @@
 import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import type { LiveAuthCheck } from '../accounts/auth'
 import type { HubEvents, SocketCloseCause } from '../socket-transport/socket-hub'
+import { workspaceCloseOf } from './workspace-close'
 
 /** Why this device's sign-in ended, as the sign-in screen words it. */
 export type SignedOutReason = 'signed-out' | 'access-ended'
@@ -152,6 +153,7 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
       again = false
       return
     }
+    if (workspaceCloseOf(cause) !== undefined) return
     closeHint = signedOutReasonOfClose(cause) ?? closeHint
     if (checking) {
       again = true
