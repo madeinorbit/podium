@@ -281,22 +281,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(await grantIn(A, alice)).toEqual([ONLY_A, SAME_SESSION].sort())
       expect(await grantIn(B, bob)).toEqual([SAME_SESSION])
 
-      // (1, 2) Assets through P: A's session reaches the machine query (its machine is offline),
-      // the same through B is no session at all. No registry was built for any of it.
-      const asset = (workspace: string, sessionId: string, cookie: string) =>
-        send(cluster, P, workspace, `/files/asset?sessionId=${sessionId}&path=pic.png`, { cookie })
-      const ownAsset = await asset(A, ONLY_A, alice.cookie)
-      expect(ownAsset.status).toBe(404)
-      expect(await ownAsset.text()).toBe(`machine 'm_${A}' is offline`)
-      const crossedAsset = await asset(B, ONLY_A, bob.cookie)
-      expect(crossedAsset.status).toBe(404)
-      expect(await crossedAsset.text()).toBe('no session')
-      const versionAfter = (await (await fetch(`${cluster.route(P).httpUrl}/version`)).json()) as {
-        process: { registriesConstructed: number }
-      }
-      expect(versionAfter.process.registriesConstructed).toBe(0)
-
       // (4) The desktop stream: not registered on P; on M only while the workspace is live there.
+      // Checked before the asset reads below: a relayed machine query is answered in the link
+      // holder's live composition, so it makes the workspace live on M.
+      const liveOnM = async () =>
+        ((await cluster.workspace(M, { op: 'hosts' })) as CoreWorkspaceHosts).live?.ids ?? []
+      expect(await liveOnM()).not.toContain(A)
       const bootstrap = (index: number, workspace: string, sessionId: string, cookie: string) =>
         send(cluster, index, workspace, `/desktop-stream/session/${sessionId}/`, { cookie })
       expect((await bootstrap(P, A, ONLY_A, alice.cookie)).status).toBe(404)
@@ -310,6 +300,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(own.status).toBe(404)
         expect(await own.text()).toBe('Not Found')
         // B is not live on M: nothing of A's live composition answers for it.
+        expect(await liveOnM()).toContain(A)
+        expect(await liveOnM()).not.toContain(B)
         expect((await bootstrap(M, B, ONLY_A, bob.cookie)).status).toBe(503)
         const socketB = await client(cluster, B, bob.cookie)
         try {
@@ -327,6 +319,21 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } finally {
         socketA.close()
       }
+
+      // (1, 2) Assets through P: A's session reaches the machine query (its machine is offline),
+      // the same through B is no session at all. No registry was built for any of it.
+      const asset = (workspace: string, sessionId: string, cookie: string) =>
+        send(cluster, P, workspace, `/files/asset?sessionId=${sessionId}&path=pic.png`, { cookie })
+      const ownAsset = await asset(A, ONLY_A, alice.cookie)
+      expect(ownAsset.status).toBe(404)
+      expect(await ownAsset.text()).toBe(`machine 'm_${A}' is offline`)
+      const crossedAsset = await asset(B, ONLY_A, bob.cookie)
+      expect(crossedAsset.status).toBe(404)
+      expect(await crossedAsset.text()).toBe('no session')
+      const versionAfter = (await (await fetch(`${cluster.route(P).httpUrl}/version`)).json()) as {
+        process: { registriesConstructed: number }
+      }
+      expect(versionAfter.process.registriesConstructed).toBe(0)
     } finally {
       await cluster.close()
       rmSync(dir, { recursive: true, force: true })
