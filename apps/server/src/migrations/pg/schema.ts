@@ -3127,10 +3127,6 @@ export const sessions = pgTable(
     busy: boolean('busy').notNull().default(false).$type<SqliteRow<'sessions'>['busy']>(),
     lastResumedAt: isoTimestamp('last_resumed_at').$type<SqliteRow<'sessions'>['lastResumedAt']>(),
     spawnedBy: textC('spawned_by').$type<SqliteRow<'sessions'>['spawnedBy']>(),
-    headless: boolean('headless')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'sessions'>['headless']>(),
     issueId: textC('issue_id').$type<SqliteRow<'sessions'>['issueId']>(),
     stoppedAt: isoTimestamp('stopped_at').$type<SqliteRow<'sessions'>['stoppedAt']>(),
     stopReason: textC('stop_reason').$type<SqliteRow<'sessions'>['stopReason']>(),
@@ -3228,9 +3224,6 @@ export const sessions = pgTable(
     index('idx_sessions_status').on(table.workspaceId, table.status),
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
-    index('idx_sessions_headless')
-      .on(table.workspaceId, table.headless)
-      .where(sql`"headless" = true`),
     index('idx_sessions_asking')
       .on(table.workspaceId, table.asksUser)
       .where(sql`"asks_user" = true`),

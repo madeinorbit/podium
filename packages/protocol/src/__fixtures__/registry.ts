@@ -47,7 +47,6 @@ import * as gitWatch from '../messages/git-watch'
 import * as github from '../messages/github'
 import * as handoff from '../messages/handoff'
 import * as harness from '../messages/harness'
-import * as headless from '../messages/headless'
 import * as hibernation from '../messages/hibernation'
 import * as homes from '../messages/homes'
 import * as host from '../messages/host'
@@ -114,7 +113,6 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['hibernation', hibernation],
   ['handoff', handoff],
   ['harness', harness],
-  ['headless', headless],
   ['homes', homes],
   ['installs', installs],
   ['conversation', conversation],
