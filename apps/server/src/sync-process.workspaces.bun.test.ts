@@ -23,11 +23,13 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import WebSocket from 'ws'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { openServerIdentity } from './identity/server-identity'
 import { type RecordWritingStores, recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
@@ -331,6 +333,11 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   })
 
   test('self-hosted with no feed identity keeps the activation_pending answer', async () => {
+    // Both migration chains provision the default workspace, even in this hosted fixture.
+    await writer.queries.rootDb.run(
+      sql`DELETE FROM sync_feed WHERE workspace_id = ${SELF_HOSTED_WORKSPACE_ID}`,
+    )
+    expect(await writer.readWorkspaceFeedIdentity(SELF_HOSTED_WORKSPACE_ID)).toBeNull()
     const selfHosted = await startSyncProcess({ location: database.url })
     try {
       const response = await fetch(`http://127.0.0.1:${selfHosted.port}/feed?cap=sync.http.v1`)

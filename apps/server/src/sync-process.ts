@@ -1,7 +1,7 @@
 /**
  * THE SYNC PROCESS (POD-7766; POD-6954 design 3, the Sync service).
  *
- * A server process with the role `sync` and nothing else. It holds client apps' saved-data
+ * A server process with the role `sync` and nothing else. It serves client apps' saved-data
  * sockets (`/feed`) and, per workspace with a socket here, one follower of that workspace's change
  * log, and it pushes each socket the changes its person may see. It reads the database and never
  * writes a record: its connection is read only (SQLite: a read-only connection; Postgres:
@@ -32,7 +32,7 @@
  * headers its main process set (`gateway/relay-facts.ts`), and it compresses nothing: its one
  * peer is the main process, which compresses the client leg.
  *
- * WHAT IT CANNOT JUDGE. It records no access move and holds no recorded-through mark, so a
+ * WHAT IT CANNOT JUDGE. It records no access move and keeps no recorded-through mark, so a
  * refused resume is a rescope only on a move the durable rows hold; anything else is
  * `feedResyncRequired`, and the client app's HTTP reload asks the writing process (design 8).
  * A sign-in that ended or a member removed elsewhere reaches it as the member signal
@@ -137,7 +137,7 @@ export interface SyncProcessOptions {
   readonly wakeUp?: StoreWakeUpOptions
   /** Tests: the heartbeat's timers. */
   readonly heartbeatTimers?: SweepTimers
-  /** Tests only: replace selected compositions while keeping real admission and socket holds. */
+  /** Tests only: replace selected compositions while keeping real admission and socket lifetime. */
   readonly composeForTests?: (
     id: WorkspaceId,
     compose: () => Promise<SyncWorkspace>,
@@ -413,8 +413,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       if (change.effect === 'revoked' || change.role === null) {
         endAccess(conn)
       } else {
-        // Feed visibility does not depend on the role (design 4.1); the heartbeat holds the
-        // socket to the role it has now.
+        // Feed visibility does not depend on the role (design 4.1); the heartbeat checks the
+        // socket against the role it has now.
         conn.principal = userClientPrincipal(conn.id, conn.principal.user, change.role)
         conn.authzGeneration = change.generation
       }
