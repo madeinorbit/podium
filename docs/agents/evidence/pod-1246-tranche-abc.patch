@@ -9375,18 +9375,6 @@ index 64258263..10050b24 100644
    })
  
 * Unmerged path apps/server/src/router.upstream-issues.test.ts
-diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index b61f21a9..3296bdf5 100644
---- a/apps/server/src/server.ts
-+++ b/apps/server/src/server.ts
-@@ -291,6 +291,7 @@ export async function startServer(
-     telegramBotToken: () => store.secrets.getOrEmpty('notifications.telegramBotToken'),
-     superagent,
-     issues: registry.modules.issues,
-+    sessions: registry.modules.sessions,
-     topics: store.messagingTopics,
-     sessionIssueId: (sessionId) => registry.modules.sessions.getSessionIssueId(sessionId),
-     // Issue-topic entry recap: last messages from the bound
 diff --git a/apps/server/src/sessions.ledger.test.ts b/apps/server/src/sessions.ledger.test.ts
 index 1cbca10f..a37bdaea 100644
 --- a/apps/server/src/sessions.ledger.test.ts

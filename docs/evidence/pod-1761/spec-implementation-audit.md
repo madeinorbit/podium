@@ -419,7 +419,6 @@ but does not consume only the Agent Runtime surface, so it is not complete again
 | Steward triggers/nudges/wake | **Partial receipt seam; legacy methods remain** |
 | Auto-continue | **Legacy state/failure path, not uniform RuntimeEvents taxonomy** |
 | Push notifications | **Legacy state/interaction projection** |
-| Telegram two-way/recap | **Legacy send/transcript paths** |
 
 ### A.6 Transcripts, history, search
 

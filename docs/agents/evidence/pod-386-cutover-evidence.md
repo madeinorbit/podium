@@ -59,7 +59,6 @@ no other router gained one.
 
 | # | mutant | applied? | compiles? | killed by |
 | --- | --- | --- | --- | --- |
-| 1 | delete `settings.telegramSetupStart` from `router.ts` | 1 match, hash changed, grep-back 0, only target dirty | n/a (deletion) | census `settings-guard` (exit 1) **and** `router.settings-guard.test.ts` (2 of 9 failed) |
 | 2 | plant `specs.smuggled` `.mutation(` after the derived spread | 1 match, hash changed, grep-back 1 | **tsgo exit 0** | `audit:spec` `derived-surface` **and** census `derived-family-clean` + `ratchet` |
 | 3 | drop `...specFamily` from the `specs` router | 1 match, hash changed, grep-back 0 | n/a | `audit:spec` `derived-surface-present` |
 | 4 | restate `specsCreateInput` as an identical inline `z.object` | 1 match, hash changed, grep-back 1 | **tsgo exit 0** | `audit:spec` `one-schema-instance` **and** the `toBe` identity assertion — while `mutations-wire-golden.test.ts` **PASSED** (exit 0) |
