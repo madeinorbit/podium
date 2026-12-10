@@ -516,22 +516,10 @@ export interface IssueDeps {
     ): Promise<{ body: ReadableStream<Uint8Array>; contentType: string; size: number } | null>
     remove(issueId: IssueId, artifactId: ArtifactId): Promise<void>
     removeIssue(issueId: IssueId): Promise<void>
-    /** Move a chat upload's artifact back to `to`, its pending key — a chat
-     *  upload whose task failed to launch returns to pending (POD-2148). */
-    relinquish?(o: { issueId: IssueId; artifactId: ArtifactId; to: BlobKey }): Promise<void>
-    /** Move a claimed chat upload's file, at `from`, in as an artifact (POD-2148). */
-    adopt?(o: { issueId: IssueId; artifactId: ArtifactId; from: BlobKey; entry: string }): Promise<{
-      artifactId: ArtifactId
-      entry: string
-      files: { path: string; size: number }[]
-    }>
   }
   /** Files picked in a composer, held until a send or create claims them
    *  (POD-2148). Absent ⇒ chat uploads cannot be claimed. */
-  pendingUploads?: Pick<
-    PendingUploadStore,
-    'meta' | 'markClaimed' | 'markUnclaimed' | 'fileKey' | 'claimedBy'
-  >
+  pendingUploads?: Pick<PendingUploadStore, 'meta' | 'fileKey' | 'claimedBy'>
 }
 
 /**

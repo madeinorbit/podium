@@ -4953,6 +4953,8 @@ export const pendingUploads = sqliteTable(
     /** The issue a claim moved the file into; both claim columns are set together. */
     claimedIssueId: text('claimed_issue_id').$type<IssueId>(),
     claimedArtifactId: text('claimed_artifact_id').$type<ArtifactId>(),
+    /** The worker is the sole mover; NULL means the file is at rest. */
+    move: text().$type<'claiming' | 'releasing'>(),
     ...workspaceColumn(),
   },
   (t) => [
@@ -4960,6 +4962,7 @@ export const pendingUploads = sqliteTable(
     index('idx_pending_uploads_created').on(t.workspaceId, t.createdAt),
     index('idx_pending_uploads_claimed').on(t.workspaceId, t.claimedIssueId),
     index('idx_pending_uploads_file').on(t.workspaceId, t.claimedIssueId, t.claimedArtifactId),
+    check('pending_uploads_move', sql`move IS NULL OR move IN ('claiming', 'releasing')`),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,

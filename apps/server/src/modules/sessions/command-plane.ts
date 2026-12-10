@@ -277,7 +277,10 @@ export interface SessionCommandDeps {
     bytes: Uint8Array
   }): Promise<{ id: string; filename: string; mediaType: string }>
   /** Claim a held upload into an issue; throws the refusal to show. */
-  claimUpload(issueId: IssueId, input: { uploadId: string; ownerUserId: UserId }): Promise<void>
+  claimUploads(
+    issueId: IssueId,
+    inputs: readonly { uploadId: string; ownerUserId: UserId }[],
+  ): Promise<void>
   /** True for agent sessions (agentKind !== 'shell'), which take the driver
    *  path; shells keep the raw transport. Taxonomy, not a flag — renamed
    *  POD-4440 from `runtimeContractActive`, which read as the deleted switch. */
@@ -809,9 +812,10 @@ async function claimHeldUploads(
   const ownerUserId = attributionOf(ctx.principal).onBehalfOf
   if (!ownerUserId) return 'file attachments need a person to send them'
   try {
-    for (const attachment of held) {
-      await ctx.deps.claimUpload(issueId, { uploadId: attachment.id, ownerUserId })
-    }
+    await ctx.deps.claimUploads(
+      issueId,
+      held.map((attachment) => ({ uploadId: attachment.id, ownerUserId })),
+    )
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }

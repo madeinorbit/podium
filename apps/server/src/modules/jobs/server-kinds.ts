@@ -14,6 +14,7 @@ export async function loadServerJobKinds(): Promise<void> {
   // Deadline maintenance (POD-7295).
   await import('../credentials/expiry-job')
   await import('../files/cleanup-jobs')
+  await import('../files/upload-move-job')
   await import('../../identity/expiry-job')
   // Machine pairing codes (POD-7998).
   await import('../machines/pairing-code-expiry-job')

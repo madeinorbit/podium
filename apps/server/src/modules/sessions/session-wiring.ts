@@ -911,6 +911,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         issueId && deps.chatUploads
           ? await deps.chatUploads.bytes(issueId, attachment.id)
           : undefined
+      if (bytes === 'moving') return { retry: 'file attachment is still moving' }
       if (!bytes)
         return { fail: `${attachment.filename} is no longer stored with this session's issue` }
       const staged = await bag.runtimeGateway.stageAttachment({

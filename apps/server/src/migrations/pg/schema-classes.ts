@@ -360,7 +360,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'id session_id kind source answerable fingerprint status policy_verdict answered_by delivered_via workspace_id',
   },
   pending_uploads: {
-    text: 'id owner_user_id filename entry media_type claimed_issue_id claimed_artifact_id workspace_id',
+    text: 'id owner_user_id filename entry media_type claimed_issue_id claimed_artifact_id move workspace_id',
   },
   pins: {
     timestamp: 'pinned_at',

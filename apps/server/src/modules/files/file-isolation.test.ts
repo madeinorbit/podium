@@ -280,7 +280,7 @@ describe('two workspaces over one bucket, with the same ids', () => {
     await t.a.files.put(blobKey(`artifacts/${ISSUE}/${ARTIFACT}/r.md`), text('rewritten'))
     const writer = await t.a.lake.openWriter(SEGMENT, 20)
     await writer.append(text('-more'))
-    await t.a.artifacts.adopt({
+    await t.a.artifacts.adoptCopy({
       issueId: ISSUE,
       artifactId: asArtifactId('art2'),
       from: t.a.pending.fileKey({ id: t.a.uploadId, entry: 'pic.png' }),

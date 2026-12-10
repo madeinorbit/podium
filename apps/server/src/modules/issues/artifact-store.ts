@@ -716,7 +716,7 @@ export class IssueArtifactStore {
    * `artifactId`: a retried claim whose copy already happened finds the
    * artifact in place and only deletes what is left of the source.
    */
-  async adopt(o: {
+  async adoptCopy(o: {
     issueId: IssueId
     artifactId: ArtifactId
     from: BlobKey
@@ -735,7 +735,6 @@ export class IssueArtifactStore {
       }
       size = (await this.files.head(key))?.size ?? 0
     }
-    await this.files.delete(o.from)
     return {
       artifactId: o.artifactId,
       entry: o.entry,
@@ -744,15 +743,27 @@ export class IssueArtifactStore {
     }
   }
 
+  /** The worker re-reads the move row and its hold after copying, before deleting. */
+  async adoptDelete(from: BlobKey): Promise<void> {
+    await this.files.delete(from)
+  }
+
   /** Copy a chat upload's artifact back to `to`, its pending key, and delete the
-   *  artifact (the reverse of {@link adopt}): a chat upload whose task failed to
+   *  artifact (the reverse of {@link adoptCopy}): a chat upload whose task failed to
    *  launch returns to pending (POD-2148). Nothing to move is left as it is; a
    *  source already back in place (a crash after the copy) is kept, and only the
    *  artifact goes. */
-  async relinquish(o: { issueId: IssueId; artifactId: ArtifactId; to: BlobKey }): Promise<void> {
+  async relinquishCopy(o: {
+    issueId: IssueId
+    artifactId: ArtifactId
+    to: BlobKey
+  }): Promise<void> {
     const prefix = artifactPrefix(o.issueId, o.artifactId)
     const keys = await this.keysUnder(prefix)
-    if (keys.length === 0) return
+    if (keys.length === 0) {
+      if ((await this.files.head(o.to)) === undefined) throw new BlobNotFound(o.to)
+      return
+    }
     const [member] = keys
     if (keys.length !== 1 || member === undefined) {
       throw new TRPCError({
@@ -761,7 +772,11 @@ export class IssueArtifactStore {
       })
     }
     if ((await this.files.head(o.to)) === undefined) await this.files.copy(member, o.to)
-    await this.deletePrefix(prefix)
+  }
+
+  /** Called only after the worker has re-read the move row and checked its hold. */
+  async relinquishDelete(issueId: IssueId, artifactId: ArtifactId): Promise<void> {
+    await this.deletePrefix(artifactPrefix(issueId, artifactId))
   }
 
   /** Recursive sandboxed walk rooted at `dirAbs`; relpaths are relative to it. */

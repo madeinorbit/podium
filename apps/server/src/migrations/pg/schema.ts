@@ -2551,6 +2551,7 @@ export const pendingUploads = pgTable(
       textC('claimed_issue_id').$type<SqliteRow<'pendingUploads'>['claimedIssueId']>(),
     claimedArtifactId:
       textC('claimed_artifact_id').$type<SqliteRow<'pendingUploads'>['claimedArtifactId']>(),
+    move: textC('move').$type<SqliteRow<'pendingUploads'>['move']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'pendingUploads'>['workspaceId']>(),
@@ -2564,6 +2565,7 @@ export const pendingUploads = pgTable(
       table.claimedIssueId,
       table.claimedArtifactId,
     ),
+    check('pending_uploads_move', sql`move IS NULL OR move IN ('claiming', 'releasing')`),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,

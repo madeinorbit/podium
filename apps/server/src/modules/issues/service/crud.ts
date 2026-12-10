@@ -37,6 +37,7 @@ import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
+import { claimChatUploads, releaseChatUploads, type UploadClaim } from '../../files/upload-move'
 import { readIssue } from '../issue-reader'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'
@@ -801,59 +802,26 @@ export class IssueCrudModule {
     }
   }
 
-  /**
-   * CLAIM A COMPOSER UPLOAD INTO THIS ISSUE (POD-2148): the message that
-   * carries it was sent, or the task it was picked for was created. Only the
-   * person who uploaded it may claim it, and only into one issue; claiming it
-   * again into the same issue is the claim already made (a replayed send).
-   *
-   * The bytes move by rename (no re-read) under the server-transfer write
-   * fence, so a fenced store refuses the claim rather than losing the file.
-   * The panel entry carries the upload id: it is what the chat finds the
-   * thumbnail by, and what delivery stages the file from.
-   */
+  /** The worker owns storage; callers begin all rows, then wait once outside a write. */
   async panelChatUploadClaim(
     writer: IssueWriter,
     issueId: IssueId,
-    input: { uploadId: string; ownerUserId: UserId },
+    input: UploadClaim,
   ): Promise<void> {
-    // The uploader is checked before either shortcut (a claim already made, or
-    // one in flight), so a reader of a shared issue cannot reuse an id it sees.
-    await this.assertChatUploadOwner(issueId, input)
-    const key = `${issueId}\0${input.uploadId}`
-    const running = this.chatUploadClaims.get(key)
-    if (running) return await running
-    const claim = this.underChatUploadLock(key, () =>
-      this.claimChatUpload(writer, issueId, input),
-    ).finally(() => {
-      this.chatUploadClaims.delete(key)
-    })
-    this.chatUploadClaims.set(key, claim)
-    return await claim
+    await this.panelChatUploadsClaim(writer, issueId, [input])
   }
 
-  /** Claim, release and the delivery read of one upload on one issue run one
-   *  at a time, so none sees another's half-moved file. */
-  private readonly chatUploadLocks = new Map<string, Promise<void>>()
-
-  private async underChatUploadLock<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const previous = this.chatUploadLocks.get(key) ?? Promise.resolve()
-    const current = previous.then(run)
-    const tail = current.then(
-      () => {},
-      () => {},
-    )
-    this.chatUploadLocks.set(key, tail)
-    try {
-      return await current
-    } finally {
-      if (this.chatUploadLocks.get(key) === tail) this.chatUploadLocks.delete(key)
-    }
+  async panelChatUploadsClaim(
+    _writer: IssueWriter,
+    issueId: IssueId,
+    inputs: readonly UploadClaim[],
+  ): Promise<void> {
+    // Owner first, before a replay or joining a move in progress.
+    for (const input of inputs) await this.assertChatUploadOwner(issueId, input)
+    if (!this.store.deps.pendingUploads || !this.store.deps.artifacts)
+      throw new IssueRefusal('chat uploads are not stored on this server')
+    await claimChatUploads(this.store.deps.store, issueId, inputs)
   }
-
-  /** In-flight claims by issue + upload id: two overlapping sends of one
-   *  upload share a single move. */
-  private readonly chatUploadClaims = new Map<string, Promise<void>>()
 
   private async assertChatUploadOwner(
     issueId: IssueId,
@@ -871,120 +839,9 @@ export class IssueCrudModule {
     }
   }
 
-  /**
-   * Undo a discarded draft's claims before its purge deletes its artifacts
-   * (POD-2148): each chat upload's file moves back to pending and forgets the
-   * claim, so retrying the same create claims it again. Claims are found from
-   * the panel AND from the pending rows naming this issue, so one whose panel
-   * commit never landed is returned too. Answers whether every one came back;
-   * when not, the caller keeps the artifact dir, which may hold its only copy.
-   * Only for a draft whose launch failed with no session on it.
-   */
+  /** Return all at-rest claims together; an in-flight claim keeps its artifact directory. */
   async panelChatUploadRelease(issueId: IssueId): Promise<boolean> {
-    const pending = this.store.deps.pendingUploads
-    const store = this.store.deps.artifacts
-    if (!pending || !store?.relinquish) return true
-    const row = await this.store.rowOrThrow(issueId).catch(() => undefined)
-    const uploadIds = new Set([
-      ...(row
-        ? (await this.store.parsePanel(row)).artifacts.flatMap((a) =>
-            a.chatUploadId ? [a.chatUploadId] : [],
-          )
-        : []),
-      ...(await pending.claimedBy(issueId)).map((meta) => meta.id),
-    ])
-    let returned = true
-    for (const uploadId of uploadIds) {
-      try {
-        await this.underChatUploadLock(`${issueId}\0${uploadId}`, async () => {
-          const meta = await pending.meta(uploadId)
-          if (meta?.claimed?.issueId !== issueId) return
-          await store.relinquish?.({
-            issueId,
-            artifactId: meta.claimed.artifactId,
-            to: pending.fileKey(meta),
-          })
-          await pending.markUnclaimed(uploadId, issueId)
-        })
-      } catch {
-        returned = false
-      }
-    }
-    return returned
-  }
-
-  private async claimChatUpload(
-    writer: IssueWriter,
-    issueId: IssueId,
-    input: { uploadId: string; ownerUserId: UserId },
-  ): Promise<void> {
-    const row = await this.store.rowOrThrow(issueId)
-    const pending = this.store.deps.pendingUploads
-    const store = this.store.deps.artifacts
-    const meta = await pending?.meta(input.uploadId)
-    // Claimed already — unless a failed launch handed the file back since.
-    const entry = (await this.store.parsePanel(row)).artifacts.some(
-      (a) => a.chatUploadId === input.uploadId,
-    )
-    if (entry && (!meta || meta.claimed?.issueId === issueId)) return
-    if (!pending || !store?.adopt)
-      throw new IssueRefusal('chat uploads are not stored on this server')
-    if (!meta || meta.ownerUserId !== input.ownerUserId) {
-      throw new IssueRefusal('this attachment is no longer available; attach the file again')
-    }
-    if (meta.claimed && meta.claimed.issueId !== issueId) {
-      throw new IssueRefusal(
-        'this attachment was already sent with another task; attach the file again',
-      )
-    }
-    // Recorded before the copy, by a conditional update: a claim another
-    // process recorded first wins, and this one copies to its artifact.
-    const claimed =
-      meta.claimed ??
-      (await pending.markClaimed(input.uploadId, {
-        issueId,
-        artifactId: asArtifactId(randomBytes(6).toString('hex')),
-      }))
-    if (!claimed) {
-      throw new IssueRefusal('this attachment is no longer available; attach the file again')
-    }
-    if (claimed.issueId !== issueId) {
-      throw new IssueRefusal(
-        'this attachment was already sent with another task; attach the file again',
-      )
-    }
-    const snap = await store.adopt({
-      issueId,
-      artifactId: claimed.artifactId,
-      from: pending.fileKey(meta),
-      entry: meta.entry,
-    })
-    try {
-      await this.panelApply(writer, issueId, {
-        op: 'artifact-add',
-        path: `chat-uploads/${input.uploadId}/${snap.entry}`,
-        title: meta.filename,
-        artifactId: snap.artifactId,
-        entry: snap.entry,
-        files: snap.files,
-        chatUploadId: input.uploadId,
-        chatUploadOwner: input.ownerUserId,
-      })
-    } catch (error) {
-      // No entry names the moved file: put it back in pending and forget the
-      // claim (still under this upload's lock), so the same ref can be claimed
-      // again. If that fails too, the row still names this issue, and a draft
-      // discard finds it there and keeps the artifact rather than purge it.
-      try {
-        await store.relinquish?.({
-          issueId,
-          artifactId: snap.artifactId,
-          to: pending.fileKey(meta),
-        })
-        await pending.markUnclaimed(input.uploadId, issueId)
-      } catch {}
-      throw error
-    }
+    return await releaseChatUploads(this.store.deps.store, issueId)
   }
 
   /** Who uploaded the chat upload this issue holds under this id (POD-2148):
@@ -1002,9 +859,11 @@ export class IssueCrudModule {
 
   /** A claimed chat upload's bytes, for staging on the agent's machine at
    *  delivery (POD-2148). Undefined when the issue no longer holds them. */
-  async chatUploadBytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | undefined> {
-    // Never mid-move: wait out a claim or release of this upload.
-    await this.chatUploadLocks.get(`${issueId}\0${uploadId}`)
+  async chatUploadBytes(
+    issueId: IssueId,
+    uploadId: string,
+  ): Promise<Uint8Array | 'moving' | undefined> {
+    if ((await this.store.deps.store.pendingUploads.get(uploadId))?.move) return 'moving'
     const row = await this.store.rowOrThrow(issueId).catch(() => undefined)
     const store = this.store.deps.artifacts
     if (!row || !store) return undefined
@@ -1017,7 +876,10 @@ export class IssueCrudModule {
       entry.artifactId,
       entry.entry ?? machinePathBasename(entry.path) ?? '',
     )
-    return found ? new Uint8Array(await new Response(found.body).arrayBuffer()) : undefined
+    const bytes = found ? new Uint8Array(await new Response(found.body).arrayBuffer()) : undefined
+    const current = await this.store.deps.store.pendingUploads.get(uploadId)
+    if (current?.move) return 'moving'
+    return current?.claimed?.issueId === issueId ? bytes : undefined
   }
 
   /** artifact-remove that also deletes the snapshot's store dir.

@@ -55,6 +55,10 @@ export interface SystemWriteOriginSpec {
 }
 
 export const SYSTEM_WRITE_ORIGINS = {
+  'files.upload-move': {
+    what: 'the background worker commits a chat upload move and its panel entry',
+    kind: 'server',
+  },
   'credentials.expiry': {
     what: 'credential expiry notices and the attention audit from the background worker',
     kind: 'server',

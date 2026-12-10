@@ -167,8 +167,8 @@ async function ctxFor(
     sessions: () => sessionCommandServices(modules),
     stageAttachment: (input) => modules.sessions.runtimeGateway.stageAttachment(input),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
-    claimUpload: async (issueId, input) =>
-      await modules.issues.crud.panelChatUploadClaim(
+    claimUploads: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsClaim(
         modules.issues.reports.store.serverWriter,
         issueId,
         input,
@@ -596,7 +596,7 @@ describe('held chat uploads (POD-2148)', () => {
         },
         stageAttachment: async () => staged,
         holdUpload,
-        claimUpload: async () => {},
+        claimUploads: async () => {},
         isAgentDriven: async () => true,
         rpc: () => ({}) as never,
       } as unknown as SessionCommandDeps,
@@ -1631,7 +1631,7 @@ describe('session id prefix (POD-4536)', () => {
         holdUpload: async () => {
           throw new Error('unused')
         },
-        claimUpload: async () => {
+        claimUploads: async () => {
           throw new Error('unused')
         },
         isAgentDriven: async () => false,

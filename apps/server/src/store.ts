@@ -1681,6 +1681,7 @@ export class SessionStore {
       this.queries,
       async (at) =>
         await scheduleUploadExpiry(this.database, this.workspaceId, PENDING_UPLOAD_EXPIRY.kind, at),
+      () => database.wakeUps.publishJob(workspaceId),
     )
     this.fileAudit = new FileAuditRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)

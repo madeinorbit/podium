@@ -20,7 +20,8 @@
  */
 
 import type { ArtifactId, IssueId, UserId } from '@podium/model'
-import { asc, eq, gt, isNull, lte, sql } from 'drizzle-orm'
+import { asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { afterCommit } from './executor/executor'
 import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
   inListOf,
@@ -32,6 +33,8 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
+
+export type UploadMove = 'claiming' | 'releasing'
 
 /** One held upload. */
 export interface PendingUploadRow {
@@ -46,6 +49,7 @@ export interface PendingUploadRow {
   /** Epoch ms. */
   readonly createdAt: number
   /** Set by the first claim, before the file is copied into the artifact. */
+  readonly move?: UploadMove
   readonly claimed?: { readonly issueId: IssueId; readonly artifactId: ArtifactId }
 }
 
@@ -71,6 +75,7 @@ const insertUpload = prepared((db, t) =>
       createdAt: sql.placeholder('createdAt'),
       claimedIssueId: sql.placeholder('claimedIssueId'),
       claimedArtifactId: sql.placeholder('claimedArtifactId'),
+      move: sql.placeholder('move'),
     })
     .onConflictDoNothing({ target: [t.pendingUploads.workspaceId, t.pendingUploads.id] })
     .prepare(),
@@ -88,6 +93,7 @@ const uploadById = prepared((db, t) =>
       createdAt: t.pendingUploads.createdAt,
       claimedIssueId: t.pendingUploads.claimedIssueId,
       claimedArtifactId: t.pendingUploads.claimedArtifactId,
+      move: t.pendingUploads.move,
     })
     .from(t.pendingUploads)
     .where(inWorkspace(t.pendingUploads, eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id'))))
@@ -106,6 +112,7 @@ const uploadsClaimedBy = prepared((db, t) =>
       createdAt: t.pendingUploads.createdAt,
       claimedIssueId: t.pendingUploads.claimedIssueId,
       claimedArtifactId: t.pendingUploads.claimedArtifactId,
+      move: t.pendingUploads.move,
     })
     .from(t.pendingUploads)
     .where(
@@ -143,6 +150,104 @@ const unclaimUpload = prepared((db, t) =>
         t.pendingUploads,
         eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
         eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+      ),
+    )
+    .prepare(),
+)
+
+const beginClaimUpload = prepared((db, t) =>
+  db
+    .update(t.pendingUploads)
+    .set({
+      claimedIssueId: sql.placeholder('issueId'),
+      claimedArtifactId: sql.placeholder('artifactId'),
+      move: 'claiming',
+    })
+    .where(
+      inWorkspace(
+        t.pendingUploads,
+        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
+        isNull(t.pendingUploads.move),
+        or(
+          isNull(t.pendingUploads.claimedIssueId),
+          eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+const finishClaimUpload = prepared((db, t) =>
+  db
+    .update(t.pendingUploads)
+    .set({ move: null })
+    .where(
+      inWorkspace(
+        t.pendingUploads,
+        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
+        eq(t.pendingUploads.move, 'claiming'),
+        eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+        eq(
+          t.pendingUploads.claimedArtifactId,
+          param(t.pendingUploads.claimedArtifactId, 'artifactId'),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+const beginReleaseUpload = prepared((db, t) =>
+  db
+    .update(t.pendingUploads)
+    .set({ move: 'releasing' })
+    .where(
+      inWorkspace(
+        t.pendingUploads,
+        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
+        eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+        eq(
+          t.pendingUploads.claimedArtifactId,
+          param(t.pendingUploads.claimedArtifactId, 'artifactId'),
+        ),
+        isNull(t.pendingUploads.move),
+      ),
+    )
+    .prepare(),
+)
+
+const releaseDeletedIssueUpload = prepared((db, t) =>
+  db
+    .update(t.pendingUploads)
+    .set({ move: 'releasing' })
+    .where(
+      inWorkspace(
+        t.pendingUploads,
+        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
+        eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+        eq(
+          t.pendingUploads.claimedArtifactId,
+          param(t.pendingUploads.claimedArtifactId, 'artifactId'),
+        ),
+        eq(t.pendingUploads.move, 'claiming'),
+      ),
+    )
+    .prepare(),
+)
+
+const finishReleaseUpload = prepared((db, t) =>
+  db
+    .update(t.pendingUploads)
+    .set({ claimedIssueId: null, claimedArtifactId: null, move: null })
+    .where(
+      inWorkspace(
+        t.pendingUploads,
+        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
+        eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
+        eq(
+          t.pendingUploads.claimedArtifactId,
+          param(t.pendingUploads.claimedArtifactId, 'artifactId'),
+        ),
+        eq(t.pendingUploads.move, 'releasing'),
       ),
     )
     .prepare(),
@@ -213,6 +318,7 @@ const uploadsAfter = prepared((db, t) =>
       createdAt: t.pendingUploads.createdAt,
       claimedIssueId: t.pendingUploads.claimedIssueId,
       claimedArtifactId: t.pendingUploads.claimedArtifactId,
+      move: t.pendingUploads.move,
     })
     .from(t.pendingUploads)
     .where(
@@ -233,10 +339,12 @@ type StoredRow = {
   createdAt: number
   claimedIssueId: IssueId | null
   claimedArtifactId: ArtifactId | null
+  move: UploadMove | null
 }
 
 function fromStored(row: StoredRow): PendingUploadRow {
-  const { claimedIssueId, claimedArtifactId, ...rest } = row
+  const { claimedIssueId, claimedArtifactId, move, ...base } = row
+  const rest = move === null ? base : { ...base, move }
   return claimedIssueId !== null && claimedArtifactId !== null
     ? { ...rest, claimed: { issueId: claimedIssueId, artifactId: claimedArtifactId } }
     : rest
@@ -249,6 +357,7 @@ export class PendingUploadsRepository {
   constructor(
     queries: WorkspaceQueries,
     private readonly expiryCreated?: (at: number) => Promise<void>,
+    private readonly changed?: (id: string) => void,
   ) {
     this.db = queries.db
     this.transact = queries.createOrJoinTransaction
@@ -267,6 +376,7 @@ export class PendingUploadsRepository {
         createdAt: row.createdAt,
         claimedIssueId: row.claimed?.issueId ?? null,
         claimedArtifactId: row.claimed?.artifactId ?? null,
+        move: row.move ?? null,
       })
       if (Number(result.changes) === 1) await this.expiryCreated?.(row.createdAt)
       return Number(result.changes) === 1
@@ -295,6 +405,57 @@ export class PendingUploadsRepository {
   /** Forget this issue's claim (its file was copied back); another issue's claim stays. */
   async unclaim(id: string, issueId: IssueId): Promise<void> {
     await unclaimUpload(this.db).run({ id, issueId })
+  }
+
+  async beginClaim(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {
+    return await this.moved(
+      id,
+      async () => await beginClaimUpload(this.db).run({ id, issueId, artifactId }),
+    )
+  }
+
+  async finishClaim(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {
+    return await this.moved(
+      id,
+      async () => await finishClaimUpload(this.db).run({ id, issueId, artifactId }),
+    )
+  }
+
+  async beginRelease(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {
+    return await this.moved(
+      id,
+      async () => await beginReleaseUpload(this.db).run({ id, issueId, artifactId }),
+    )
+  }
+
+  /** A claim whose issue disappeared must return the file before forgetting its claim. */
+  async releaseDeletedIssue(
+    id: string,
+    issueId: IssueId,
+    artifactId: ArtifactId,
+  ): Promise<boolean> {
+    return await this.moved(
+      id,
+      async () => await releaseDeletedIssueUpload(this.db).run({ id, issueId, artifactId }),
+    )
+  }
+
+  async finishRelease(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {
+    return await this.moved(
+      id,
+      async () => await finishReleaseUpload(this.db).run({ id, issueId, artifactId }),
+    )
+  }
+
+  private async moved(
+    id: string,
+    write: () => Promise<{ changes: number | bigint }>,
+  ): Promise<boolean> {
+    return await this.transact(async () => {
+      const changed = Number((await write()).changes) === 1
+      if (changed) afterCommit(() => this.changed?.(id), 'pending-upload:changed-wake-up')
+      return changed
+    })
   }
 
   /** Delete the owner's upload if nobody has claimed it. False when it was not deleted. */

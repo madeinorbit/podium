@@ -453,19 +453,22 @@ describe.each([
       const from = blobKey('pending-uploads/p1/file/shot-one.png')
       await files.put(from, Buffer.from('PNG'))
       const args = { issueId, artifactId: asArtifactId('chat1'), entry: 'shot one.png' }
-      const adopted = await store.adopt({ ...args, from })
+      const adopted = await store.adoptCopy({ ...args, from })
       expect(adopted.files).toEqual([{ path: 'shot one.png', size: 3 }])
+      await store.adoptDelete(from)
       expect(await files.head(from)).toBeUndefined()
       // A retried claim finds the artifact in place.
-      expect((await store.adopt({ ...args, from })).files).toEqual(adopted.files)
+      expect((await store.adoptCopy({ ...args, from })).files).toEqual(adopted.files)
       expect((await readWhole(store, issueId, args.artifactId, 'shot one.png'))?.bytes).toEqual(
         Buffer.from('PNG'),
       )
-      await store.relinquish({ ...args, to: from })
+      await store.relinquishCopy({ ...args, to: from })
+      await store.relinquishDelete(issueId, args.artifactId)
       expect(await bytesAt(files, from)).toEqual(Buffer.from('PNG'))
       expect(await keysUnder(files, `artifacts/${issueId}`)).toEqual([])
       // Nothing to move a second time.
-      await store.relinquish({ ...args, to: from })
+      await store.relinquishCopy({ ...args, to: from })
+      await store.relinquishDelete(issueId, args.artifactId)
       expect(await bytesAt(files, from)).toEqual(Buffer.from('PNG'))
     })
 
@@ -478,11 +481,15 @@ describe.each([
       // The claim copied, then crashed before deleting the source.
       await files.put(from, Buffer.from('PNG'))
       await files.copy(from, member)
-      expect((await store.adopt({ ...args, from })).files).toEqual([{ path: 'shot.png', size: 3 }])
+      expect((await store.adoptCopy({ ...args, from })).files).toEqual([
+        { path: 'shot.png', size: 3 },
+      ])
+      await store.adoptDelete(from)
       expect(await files.head(from)).toBeUndefined()
       // The release copied back, then crashed before deleting the artifact.
       await files.copy(member, from)
-      await store.relinquish({ ...args, to: from })
+      await store.relinquishCopy({ ...args, to: from })
+      await store.relinquishDelete(issueId, args.artifactId)
       expect(await bytesAt(files, from)).toEqual(Buffer.from('PNG'))
       expect(await keysUnder(files, `artifacts/${issueId}`)).toEqual([])
     })

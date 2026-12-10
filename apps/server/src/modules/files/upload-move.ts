@@ -1,0 +1,181 @@
+import { randomBytes } from 'node:crypto'
+import { createLogger } from '@podium/logger'
+import { asArtifactId, type IssueId, type UserId } from '@podium/model'
+import { composedLedgerOf } from '../../ledger-composition'
+import type { SessionStore } from '../../store'
+import { spanOpen } from '../../store/executor/executor'
+import { IssueRefusal } from '../issues/service/refusal'
+import { scheduleJob } from '../jobs/schedule'
+import {
+  UPLOAD_MOVE,
+  UPLOAD_MOVE_TIMEOUT,
+  UPLOAD_MOVE_UNAVAILABLE,
+  UPLOAD_MOVE_WAIT_MS,
+} from './upload-move-refs'
+
+const log = createLogger('server:upload-move')
+export interface UploadClaim {
+  readonly uploadId: string
+  readonly ownerUserId: UserId
+}
+
+/** No waiting or storage I/O in a workspace write, including a caller's enclosing write. */
+function outsideWrite(): void {
+  if (spanOpen())
+    throw new IssueRefusal('file attachments must be claimed outside the message write')
+}
+
+/** Begin every file together, then await ONE bounded result for the whole message or launch. */
+export async function claimChatUploads(
+  store: SessionStore,
+  issueId: IssueId,
+  inputs: readonly UploadClaim[],
+): Promise<void> {
+  outsideWrite()
+  await store.transact(async () => {
+    const issue = await store.issues.getIssue(issueId)
+    if (!issue || issue.deletedAt) throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+    const panel = await store.issues.panel.read(issueId)
+    for (const { uploadId, ownerUserId } of inputs) {
+      const row = await store.pendingUploads.get(uploadId)
+      if (!row || row.ownerUserId !== ownerUserId) throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+      if (row.claimed && row.claimed.issueId !== issueId)
+        throw new IssueRefusal(
+          'this attachment was already sent with another task; attach the file again',
+        )
+      if (row.move === 'releasing') throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+      if (row.move === 'claiming') continue
+      if (
+        row.claimed?.issueId === issueId &&
+        panel.artifacts.some(
+          (a) => a.chatUploadId === uploadId && a.artifactId === row.claimed?.artifactId,
+        )
+      )
+        continue
+      const artifactId = row.claimed?.artifactId ?? asArtifactId(randomBytes(6).toString('hex'))
+      if (!(await store.pendingUploads.beginClaim(uploadId, issueId, artifactId)))
+        throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+      await scheduleJob(store.database, UPLOAD_MOVE, {
+        workspaceId: store.workspaceId,
+        key: uploadId,
+        payload: undefined,
+      })
+    }
+  })
+  const read = async (): Promise<'moving' | 'done'> => {
+    let moving = false
+    for (const { uploadId, ownerUserId } of inputs) {
+      const row = await store.pendingUploads.get(uploadId)
+      if (
+        !row ||
+        row.ownerUserId !== ownerUserId ||
+        row.claimed?.issueId !== issueId ||
+        row.move === 'releasing'
+      )
+        throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+      if (row.move) moving = true
+      else if (
+        !(await store.issues.panel.read(issueId)).artifacts.some(
+          (a) => a.chatUploadId === uploadId && a.artifactId === row.claimed?.artifactId,
+        )
+      )
+        throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
+    }
+    return moving ? 'moving' : 'done'
+  }
+  if (await awaitUploadMoves(store, read)) return
+  const jobs = await Promise.all(
+    inputs.map((input) =>
+      store.database.jobs.get(store.workspaceId, UPLOAD_MOVE.kind, input.uploadId),
+    ),
+  )
+  if (jobs.some((job) => job?.holder === null && job.attempt === 0))
+    log.error('background worker did not take files.upload-move', {
+      workspaceId: store.workspaceId,
+    })
+  throw new IssueRefusal(UPLOAD_MOVE_TIMEOUT)
+}
+
+/** A claiming upload is kept, so draft compensation cannot delete its only copy. */
+export async function releaseChatUploads(store: SessionStore, issueId: IssueId): Promise<boolean> {
+  outsideWrite()
+  let returned = true
+  const ids = await store.transact(async () => {
+    const rows = await store.pendingUploads.claimedBy(issueId)
+    const waiting: string[] = []
+    for (const row of rows) {
+      if (row.move === 'claiming') {
+        returned = false
+        continue
+      }
+      if (!row.claimed) continue
+      if (row.move !== 'releasing') {
+        if (!(await store.pendingUploads.beginRelease(row.id, issueId, row.claimed.artifactId))) {
+          returned = false
+          continue
+        }
+        const writer = composedLedgerOf(store)?.writes.system('files.upload-move')
+        if (!writer) throw new Error('upload release requires its Ledger composition')
+        await writer.commit({
+          write: async (scope) => {
+            for (const entry of (await store.issues.panel.read(issueId)).artifacts)
+              if (entry.chatUploadId === row.id)
+                await store.issues.panel.remove(scope, 'issuePanelArtifact', issueId, entry.id)
+          },
+        })
+        await scheduleJob(store.database, UPLOAD_MOVE, {
+          workspaceId: store.workspaceId,
+          key: row.id,
+          payload: undefined,
+        })
+      }
+      waiting.push(row.id)
+    }
+    return waiting
+  })
+  if (!ids.length) return returned
+  const read = async (): Promise<'moving' | 'done'> => {
+    let moving = false
+    for (const id of ids) {
+      const row = await store.pendingUploads.get(id)
+      if (row?.move) moving = true
+      else if (!row || row.claimed) returned = false
+    }
+    return moving ? 'moving' : 'done'
+  }
+  return (await awaitUploadMoves(store, read)) && returned
+}
+
+/**
+ * Subscribe before reading, as awaitEffect does. No read loop: one read per workspace job
+ * wake-up, plus the first and the final read. A move publishes that existing signal after
+ * its commit because a release's final row write creates no client record. One bound covers
+ * every file, including the first read. A dropped signal is healed by the final read.
+ */
+async function awaitUploadMoves(
+  store: SessionStore,
+  read: () => Promise<'moving' | 'done'>,
+): Promise<boolean> {
+  outsideWrite()
+  let resolve!: (done: boolean) => void
+  let reject!: (error: unknown) => void
+  const settled = new Promise<boolean>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  const check = async () => {
+    if ((await read()) === 'done') resolve(true)
+  }
+  const off = store.database.wakeUps.subscribeJobs((workspace) => {
+    if (workspace !== undefined && workspace !== store.workspaceId) return
+    void check().catch(reject)
+  })
+  const timer = setTimeout(() => resolve(false), UPLOAD_MOVE_WAIT_MS)
+  try {
+    await check()
+    return (await settled) || (await read()) === 'done'
+  } finally {
+    clearTimeout(timer)
+    off()
+  }
+}

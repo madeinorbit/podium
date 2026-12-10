@@ -24,6 +24,7 @@ export type IssueCrudCapability = Pick<
   | 'discardArtifact'
   | 'artifactEntries'
   | 'panelChatUploadClaim'
+  | 'panelChatUploadsClaim'
   | 'chatUploadOwner'
   | 'chatUploadBytes'
   | 'create'

@@ -12,14 +12,15 @@ import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
 import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
-import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
+import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
 import { QUEUED_WAKE_SCENARIOS } from './queued-wake'
 import { seedMessage } from './seed-message'
+import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
@@ -135,6 +136,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 }
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
+  ...UPLOAD_MOVE_SCENARIOS,
   ...MESSAGE_HOP_SCENARIOS,
   ...MESSAGE_WAKE_COOLDOWN_SCENARIOS,
   ...QUEUED_WAKE_SCENARIOS,

@@ -155,7 +155,7 @@ export interface SessionLifecycleDeps {
    *  send seam checks a ref names one on the session's issue. Absent = a
    *  server with no issue store; a pathless ref is then refused. */
   chatUploads?: {
-    bytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | undefined>
+    bytes(issueId: IssueId, uploadId: string): Promise<Uint8Array | 'moving' | undefined>
     /** The uploader of the chat upload the issue holds under this id;
      *  undefined when it holds none, null when the entry names nobody. */
     owner(issueId: IssueId, uploadId: string): Promise<UserId | null | undefined>
