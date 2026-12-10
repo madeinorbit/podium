@@ -304,8 +304,11 @@ describe('ChatgptPlanKeeper', () => {
       }
       expect(await f.keeper.accessToken(id)).toBe('FAKE-access-token-original')
       expect(waited(f)).toBe(RENEW_WAIT_MS)
-      // The first read (it opens the secret), the wait's first read, and its read after the bound.
-      expect(versionReads).toBe(3)
+      // The first read (it opens the secret), the wait's first read, its read after the bound, and
+      // at most one more when the hub's listener (re)connects and asks for all: never one per step.
+      expect(f.waitSteps).toHaveLength(RENEW_WAIT_MS / BOUND_STEP_MS)
+      expect(versionReads).toBeGreaterThanOrEqual(3)
+      expect(versionReads).toBeLessThanOrEqual(4)
       expect(opened).toBe(1)
     })
 

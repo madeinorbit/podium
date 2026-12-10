@@ -115,6 +115,12 @@ const caller = (cluster: Cluster) => {
     (error: unknown) => ({ refused: (error as Error).message, ms: Date.now() - started }),
   )
 }
+/**
+ * Wait for the renewal row to go. A caller is woken by the save, which commits before the job's
+ * finish, so a check of the row right after an answer would race it.
+ */
+const finished = async (cluster: Cluster) =>
+  await until(async () => (await state(cluster)).row === null, 'the renewal to finish')
 /** The index of the worker process that holds the renewal row now. */
 async function holderIndex(cluster: Cluster, workers: readonly number[]): Promise<number> {
   let holder: string | null = null
@@ -148,8 +154,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         engine,
         RENEW,
         async (cluster) => {
-          // The job ran in the machine,worker process; nothing is left to run.
-          expect((await state(cluster)).row).toBeNull()
+          // The job ran in the machine,worker process; nothing is left to run. A caller is woken
+          // by the save, which commits before the job's finish: wait for the finish too.
+          await until(async () => (await state(cluster)).row === null, 'the renewal to finish')
         },
         {
           roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
@@ -203,6 +210,7 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     expect(served.ms).toBeLessThan(21_000)
     console.log(`[POD-8106] killed before the call: replaced after ${Date.now() - killedAt} ms`)
     expect(refreshForms(api.openai)).toHaveLength(2)
+    await finished(cluster)
     expect(await state(cluster)).toMatchObject({ seq: 2, status: 'ok', row: null })
     await cluster.start(killed)
 
@@ -219,6 +227,7 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
       'FAKE-refresh-token-1',
       'FAKE-refresh-token-1',
     ])
+    await finished(cluster)
     expect(await state(cluster)).toMatchObject({ seq: 4, status: 'ok', row: null })
     await cluster.start(killed2)
 
@@ -230,6 +239,7 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     const killed3 = await holderIndex(cluster, workers)
     await cluster.kill(killed3)
     expect(await third).toMatchObject({ refused: expect.stringContaining('needs attention') })
+    await finished(cluster)
     expect(await state(cluster)).toMatchObject({ seq: 5, status: 'attention', row: null })
     await Bun.sleep(2_000)
     expect(refreshForms(api.openai)).toHaveLength(6)
@@ -258,6 +268,7 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     await Bun.sleep(2_000)
     // The other worker took the released row, found the saved set and made no second call.
     expect(refreshForms(api.openai)).toHaveLength(7)
+    await finished(cluster)
     expect(await state(cluster)).toMatchObject({ seq: 7, status: 'ok', row: null })
     await cluster.start(stopped)
 
@@ -324,6 +335,8 @@ test('sqlite: one worker; held pool, no worker, a restart of every process, a ki
     console.log(
       `[POD-8106] beside busy ordinary slots the caller waited ${busy.answer.waitedMs} ms`,
     )
+    // The caller is woken by the save, before the job's finish: let the row go first.
+    await until(async () => (await state(cluster)).row === null, 'the renewal to finish')
 
     // Acceptance 3b: no worker runs.
     await cluster.kill(WORKER)

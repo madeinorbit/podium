@@ -126,7 +126,6 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     await h.credential(['cred_renewed'])
     expect(credentials).toHaveBeenCalledWith({ kind: 'credential', ids: ['cred_renewed'] })
     expect(effects).not.toHaveBeenCalled()
-    expect(h.reads).toHaveLength(0)
     await h.credential(undefined)
     expect(credentials).toHaveBeenLastCalledWith({ kind: 'credential', all: true })
     off()

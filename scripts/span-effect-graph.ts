@@ -508,12 +508,12 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
-    line: 80,
+    line: 99,
     why: "the ChatGPT keeper's `transact` dependency (POD-8106): what the renewal's `scheduleJob` runs in. By default it calls its body as it is, one statement on the install table `jobs`, which takes no workspace write lock and opens no span. Only the effect-once restart check passes a store transaction here, to break the schedule.",
   },
   {
     file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
-    line: 107,
+    line: 127,
     why: 'the field that holds the keeper dependency above; the same pass-through, not a span opener.',
   },
 ]

@@ -105,10 +105,26 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
   }
   /** The clock steps of the keeper's bound, in order. */
   const waitSteps: number[] = []
+  // The credential ids published and not yet back through the hub: on Postgres a wake-up is a
+  // NOTIFY that arrives later than its send settles.
+  const inFlight = new Set<string>()
+  const wakeUps = store.database.wakeUps
+  const publishCredentials = wakeUps.publishCredentials.bind(wakeUps)
+  wakeUps.publishCredentials = (workspaceId, ids) => {
+    for (const id of ids) inFlight.add(id)
+    publishCredentials(workspaceId, ids)
+  }
+  wakeUps.subscribeCredentials(store.workspaceId, (ids) => {
+    for (const id of ids ?? []) inFlight.delete(id)
+  })
   /** Let a committed write's wake-up reach the keeper, and the keeper read. */
   const settle = async () => {
+    await wakeUps.settled()
+    const deadline = Date.now() + 5_000
+    while (inFlight.size > 0 && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 2))
+    }
     for (let i = 0; i < 3; i++) {
-      await store.database.wakeUps.settled()
       await localRefreshOf(store).settled()
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
