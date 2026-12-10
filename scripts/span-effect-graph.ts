@@ -2038,10 +2038,11 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the hand-over's access recheck for kinds declared with `recheck` (ADR 15). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineUse`'s answer. Reads only; nothing is written or sent.",
   },
-  'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayManageMachine': {
-    kind: 'contained',
-    why: "the hand-over's access recheck for kinds declared with `recheck: 'manage'` (POD-8074). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineVerb`'s answer for `manage`. Reads only; nothing is written or sent.",
-  },
+  'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayManageMachine':
+    {
+      kind: 'contained',
+      why: "the hand-over's access recheck for kinds declared with `recheck: 'manage'` (POD-8074). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineVerb`'s answer for `manage`. Reads only; nothing is written or sent.",
+    },
   // Machine reports (POD-7725). A kind is defined once with `defineReportKind`; the mechanism
   // runs its `apply` inside the batch's transaction, by contract, after it checked the report.
   'apps/server/src/modules/machine-reports/service.ts#MachineReportService.now': {
