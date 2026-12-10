@@ -688,12 +688,13 @@ export class ReposRepository {
   // Origins come only from the caller's machine-side evidence. Without one, use a
   // path-fallback id until a scan reports the origin (updateRepoOrigin upgrades it).
   // An explicit `prefix` overrides derivation (validated + uniqueness-checked, #474).
+  // True when the row was inserted; false when one was already registered at the path.
   async addRepo(
     path: string,
     machineId: MachineId,
     originUrl?: string,
     prefix?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.sessionRecordWrite
       ? await this.sessionRecordWrite(() =>
           this.createOrJoinTransaction(() => this.addRepoRows(path, machineId, originUrl, prefix)),
@@ -708,7 +709,7 @@ export class ReposRepository {
     machineId: MachineId,
     originUrl?: string,
     prefix?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const requestedPath = normalizeRepoPath(path)
     const normalizedPath =
       machinePathSeparator(requestedPath) === '\\'
@@ -794,6 +795,7 @@ export class ReposRepository {
         await this.ensurePrefixForRepoId(repoId, repoName ?? normalizedPath)
       }
     }
+    return inserted.length > 0
   }
 
   /**

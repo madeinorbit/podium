@@ -19,7 +19,6 @@ import {
   asUserId,
   HOST_REPOS,
   Inventory,
-  isMachinePathForOs,
   isMachinePathWithinRoot,
   type MachineAccessWire,
   type MachineComponent,
@@ -120,6 +119,7 @@ import {
 import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
+import { repoHostRefusal } from './repo-host'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
 import { deriveVersionState } from './version-state'
@@ -2107,30 +2107,13 @@ export class MachinesService {
    * check in {@link requireMachineForRepo}.
    */
   async requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void> {
-    const machine = (await this.listMachines()).find((candidate) => candidate.id === machineId)
+    // The saved row alone, through the one check a machine command's end uses too (POD-8177).
+    const machine = await this.deps.store.machines.getMachine(machineId)
     if (!machine)
       throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
-    const rejection = structuralEligibility(machine, HOST_REPOS)
-    if (rejection !== undefined)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: machineRejectionMessage(machine.name, rejection, 'host repositories'),
-      })
-    // POD-7501: the path helpers take a path's syntax from its spelling. A POSIX
-    // spelling on a Windows machine keeps `\` literal in every server check while
-    // the machine treats it as a separator, so `x\..\..` would pass them as one
-    // name. A machine that has not reported its OS yet is not judged here; the
-    // daemon's realpath check still holds the root inside the repository.
-    const os = machine.inventory?.os
-    if (repoPath !== undefined && os !== undefined && !isMachinePathForOs(repoPath, os)) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message:
-          os === 'win32'
-            ? `repo path must be a Windows path (C:\\… or \\\\server\\share\\…) on ${machine.name}: ${repoPath}`
-            : `repo path must be a POSIX path starting with / on ${machine.name}: ${repoPath}`,
-      })
-    }
+    const refusal = repoHostRefusal(machine, repoPath)
+    if (refusal !== undefined)
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: refusal })
   }
 
   /**

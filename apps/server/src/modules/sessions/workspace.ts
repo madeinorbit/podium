@@ -23,6 +23,7 @@ import { MachineQueryRefused } from '../machine-queries/refusal'
 import type { MachineQueryService } from '../machine-queries/service'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
+import { repoOnMachineByIdentity } from '../repos/identity'
 import {
   transferHandoffPackage,
   verifiedBundleBases,
@@ -360,10 +361,7 @@ export class SessionWorkspace {
     sourceRepo: T,
     targetMachineId: MachineId,
   ) {
-    if (!sourceRepo.repoId) return undefined
-    return (await this.ports.store.repos.listRepos(targetMachineId)).find(
-      (repo) => repo.repoId === sourceRepo.repoId,
-    )
+    return await repoOnMachineByIdentity(this.ports.store.repos, sourceRepo, targetMachineId)
   }
 
   /**

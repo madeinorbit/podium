@@ -1,7 +1,6 @@
 import type { GitDiscoveryDiagnosticWire, MachineId } from '@podium/model'
 import {
   HOST_REPOS,
-  isAbsoluteMachinePath,
   isMachinePathWithinRoot,
   machinePathsEqual,
   structuralEligibility,
@@ -12,6 +11,12 @@ import { TRPCError } from '@trpc/server'
 import { scanCheckouts } from './modules/checkouts/query'
 import { resolveGitMachine } from './modules/git/read'
 import type { IssueWriter } from './modules/issues/service/types'
+import {
+  checkRepoHost,
+  checkRepoPath,
+  type RegisterClonedRepoOutcome,
+  writeRepoRegistration,
+} from './modules/repos/register-cloned'
 import type { SessionRegistry } from './relay'
 import { normalizeRepoPath, type SessionStore } from './store'
 import { afterCommit } from './store/executor/executor'
@@ -48,6 +53,28 @@ export function isBranchName(name: string): boolean {
   return name
     .split('/')
     .every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
+}
+
+type RegistrationRefusal = Extract<RegisterClonedRepoOutcome, { outcome: 'refused' }>
+
+/** A registration's refusal, at a request's edge. */
+function throwRegistrationRefusal(refusal: RegistrationRefusal): never {
+  throw new TRPCError({
+    code:
+      refusal.reason === 'path-invalid'
+        ? 'BAD_REQUEST'
+        : refusal.reason === 'machine-unknown'
+          ? 'NOT_FOUND'
+          : 'PRECONDITION_FAILED',
+    message: refusal.detail,
+  })
+}
+
+/** `path` normalized, or the request's refusal. */
+function pathOrThrow(path: string): string {
+  const checked = checkRepoPath(path)
+  if ('outcome' in checked) throwRegistrationRefusal(checked)
+  return checked.path
 }
 
 /** Registered repository paths, scoped to their machine. An omitted machine
@@ -101,18 +128,15 @@ export class RepoRegistry {
   }
 
   async prepareAdd(path: string, machineId?: MachineId): Promise<PreparedRepoAdd> {
-    const p = normalizeRepoPath(path)
-    if (!p) throw new TRPCError({ code: 'BAD_REQUEST', message: 'repo path is empty' })
-    if (!isAbsoluteMachinePath(p))
-      throw new TRPCError({ code: 'BAD_REQUEST', message: `repo path must be absolute: ${p}` })
+    const p = pathOrThrow(path)
     const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
     // THE GUARD THE REPO SCREEN NEEDED (POD-2700 §2.5). Every path that registers
-    // a repository — `repos.add`, `repos.addMany`, `repos.createRepo`, and
-    // whatever is written next — funnels through here, which is why the check
-    // sits at the WRITE rather than in each handler: a filtered dropdown does
-    // nothing for a stale tab, a direct RPC call or a CLI, and a per-handler
-    // guard is one someone can forget to copy.
-    await this.sessionReg.modules.machines.requireRepoHostStructure(mid, p)
+    // a repository — `repos.add`, `repos.addMany`, `repos.createRepo`, a machine
+    // command's end (`registerClonedRepo`), and whatever is written next — asks
+    // the one check, which is why it sits at the WRITE rather than in each
+    // handler: a filtered dropdown does nothing for a stale tab, a direct RPC call
+    // or a CLI, and a per-handler guard is one someone can forget to copy.
+    await this.requireRepoHost(mid, p)
     // Inspect only this root on its machine, before the insert. An offline or
     // failing daemon leaves a path-fallback id for a later checkout scan to upgrade.
     let originUrl: string | undefined
@@ -136,33 +160,44 @@ export class RepoRegistry {
     // `prefix` (uppercased courtesy) overrides the derived nice-id prefix (#474).
     // A new repo mints a prefix (addRepo → ensurePrefixForRepoId), so it is a
     // new 'repo' entity on the feed [POD-822].
+    // The row and the checkout roots it moved, in one commit: the parts a machine command's end
+    // writes too (`registerClonedRepo`, POD-8177).
     await this.commitRepoWrite(
       writer,
       async () =>
-        await this.store.repos.addRepo(
-          repo.path,
-          repo.machineId,
-          repo.originUrl,
-          prefix?.toUpperCase(),
-        ),
+        await writeRepoRegistration(this.store, {
+          machineId: repo.machineId,
+          path: repo.path,
+          originUrl: repo.originUrl,
+          prefix: prefix?.toUpperCase(),
+        }),
     )
-    await this.checkoutsMoved(repo.machineId)
+    this.registrationPushed(repo.machineId)
   }
 
   /** Register a checkout whose origin was established by a machine-side clone. */
   async addKnownOrigin(path: string, machineId: MachineId, originUrl: string): Promise<void> {
-    const p = normalizeRepoPath(path)
-    if (!p) throw new TRPCError({ code: 'BAD_REQUEST', message: 'repo path is empty' })
-    if (!isAbsoluteMachinePath(p))
-      throw new TRPCError({ code: 'BAD_REQUEST', message: `repo path must be absolute: ${p}` })
+    const p = pathOrThrow(path)
     // Same gate as `add` — a clone lands a repo on a machine just as much as a
     // registration does, and this is the second write path (POD-2700).
-    await this.sessionReg.modules.machines.requireRepoHostStructure(machineId, p)
+    await this.requireRepoHost(machineId, p)
     await this.commitRepoWrite(
       this.serverWriter,
-      async () => await this.store.repos.addRepo(p, machineId, originUrl),
+      async () =>
+        await writeRepoRegistration(this.store, {
+          machineId,
+          path: p,
+          originUrl,
+          prefix: undefined,
+        }),
     )
-    await this.checkoutsMoved(machineId)
+    this.registrationPushed(machineId)
+  }
+
+  /** The one repository-host check (`checkRepoHost`), thrown at the request's edge. */
+  private async requireRepoHost(machineId: MachineId, path: string): Promise<void> {
+    const refusal = await checkRepoHost(this.store, machineId, path)
+    if (refusal !== undefined) throwRegistrationRefusal(refusal)
   }
 
   /** Change a repo's human-facing prefix (#474). Validated ^[A-Z]{2,5}$ + unique
@@ -307,6 +342,11 @@ export class RepoRegistry {
   private async checkoutsMoved(machineId: MachineId): Promise<void> {
     const checkouts = this.sessionReg.modules.checkouts
     await checkouts.registrationsChanged(machineId)
+    this.registrationPushed(machineId)
+  }
+
+  /** After the commit, the changed setting starts or stops the daemon's watch of the roots. */
+  private registrationPushed(machineId: MachineId): void {
     afterCommit(async () => {
       await this.sessionReg.modules.machineSettings?.changed(
         'machine',

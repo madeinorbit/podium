@@ -185,6 +185,43 @@ export function checkoutDiff(
   return { upserts, removes }
 }
 
+/** The registered roots of `machineId`, as a scan sees them. */
+async function registeredOn(
+  repos: Pick<SessionStore['repos'], 'listRepos'>,
+  machineId: MachineId,
+): Promise<Registered[]> {
+  return (await repos.listRepos(machineId)).map((root) => ({
+    path: normalizeRepoPath(root.path),
+    repoId: root.repoId,
+    originUrl: root.originUrl,
+  }))
+}
+
+/**
+ * THE CHECKOUT ROOTS A REGISTRATION MOVED, WITHOUT A SCAN (POD-8177): a registered root with no
+ * row gets one, a row under no registered root goes. Database only, in the caller's transaction
+ * and inside the caller's ledger commit, so their records commit with the registration that
+ * moved them; true when it wrote. A request's registration (`RepoRegistry.addPrepared`,
+ * `addKnownOrigin`) and a machine command's end (`registerClonedRepo`) write it; a removal's
+ * `registrationsChanged` is the same diff with no scan rows, in a commit of its own.
+ */
+export async function writeRegisteredCheckoutRoots(
+  store: {
+    readonly checkouts: Pick<SessionStore['checkouts'], 'ofMachine' | 'apply'>
+    readonly repos: Pick<SessionStore['repos'], 'listRepos'>
+  },
+  machineId: MachineId,
+  now: string,
+): Promise<boolean> {
+  const registered = await registeredOn(store.repos, machineId)
+  const stored = await store.checkouts.ofMachine(machineId)
+  const scanned = checkoutsFromScan(machineId, registered, [])
+  const { upserts, removes } = checkoutDiff(machineId, registered, stored, scanned)
+  if (upserts.length === 0 && removes.length === 0) return false
+  await store.checkouts.apply(upserts, removes, now)
+  return true
+}
+
 export class CheckoutsService {
   constructor(private readonly deps: CheckoutsDeps) {}
 
@@ -194,11 +231,7 @@ export class CheckoutsService {
   }
 
   private async registeredOn(machineId: MachineId): Promise<Registered[]> {
-    return (await this.deps.store.repos.listRepos(machineId)).map((root) => ({
-      path: normalizeRepoPath(root.path),
-      repoId: root.repoId,
-      originUrl: root.originUrl,
-    }))
+    return await registeredOn(this.deps.store.repos, machineId)
   }
 
   /**

@@ -46,8 +46,13 @@ describe('RepoRegistry', () => {
   it('persists across instances on the same db file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-reporeg-'))
     const file = join(dir, 'podium.db')
-    const a = await singleMachineRepos(await openTestStore(file))
+    const first = await openTestStore(file)
+    const a = await singleMachineRepos(first)
     await a.add(a.serverWriter, '/abs/one')
+    // The second store opens in this process and waits for the file's lock synchronously: the
+    // first one's post-commit effects (its records' delivery) settle before it does, as a
+    // restart would let them.
+    await first.effectsSettled()
     const b = await singleMachineRepos(await openTestStore(file))
     expect(await b.list()).toEqual(['/abs/one'])
   })

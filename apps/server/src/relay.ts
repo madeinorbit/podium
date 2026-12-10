@@ -5589,10 +5589,11 @@ export class SessionRegistry {
       // Through the registry's write funnel: a discovered or healed repo's
       // record commits with its row. Bare writes left it off the feed until
       // the next boot reconcile (POD-6769's finding).
-      addRepo: async (path, machineId, originUrl) =>
+      addRepo: async (path, machineId, originUrl) => {
         await this.commitServerRepoWrite(
           async () => await this.store.repos.addRepo(path, machineId, originUrl),
-        ),
+        )
+      },
       removeRepo: async (path, machineId) =>
         await this.commitServerRepoWrite(
           async () => await this.store.repos.removeRepo(path, machineId),

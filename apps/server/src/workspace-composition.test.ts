@@ -19,13 +19,23 @@ import {
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { composedLedgerOf } from './composed-ledger'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
 import { startInstallation } from './installation'
+import { recordWritingStores } from './ledger-composition'
 import { composeLive, type LiveComposition } from './live/live-composition'
+import {
+  cancelMachineCommand,
+  commandEndedContext,
+  createMachineCommand,
+  createMachineCommandKinds,
+  expireDueCommands,
+} from './modules/machine-commands'
+import { type RegisterClonedRepoOutcome, registerClonedRepo } from './modules/repos/register-cloned'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import { openProcessLogWriters } from './process-log-writers'
 import { resolveServerRole } from './roles'
@@ -223,5 +233,106 @@ describe('composeData and composeLive on SQLite', () => {
     // The registry's effect families registered on the data composition's executor registry.
     expect(machine.registry.modules.effects?.executors).toBe(api.effectExecutors)
     expect(api.effectExecutors.get(SESSION_INTERRUPT_KIND)).toBeDefined()
+  })
+
+  it('hands every end handler the ledger its role composed, and registers a clone from it (POD-8177)', async () => {
+    const CLONE_HOST = asMachineId('m-workspace-composition-clone-host')
+    // The command kind of the test, with an end handler that registers what the command made.
+    const kinds = createMachineCommandKinds()
+    kinds.define({ kind: 'test.probe', schema: z.object({ path: z.string() }) })
+    const answers: RegisterClonedRepoOutcome[] = []
+    kinds.onEnded('test.probe', async (command, ctx) => {
+      answers.push(
+        await registerClonedRepo(ctx, {
+          machineId: command.machineId,
+          path: (command.body as { path: string }).path,
+          originUrl: 'git@github.com:acme/clone.git',
+          causationId: command.id,
+        }),
+      )
+    })
+    const create = async (id: string, path: string, startBy?: number) => {
+      if (api === undefined) throw new Error('compose the data composition first')
+      return await createMachineCommand(
+        api.store,
+        {
+          id,
+          machineId: CLONE_HOST,
+          kind: 'test.probe',
+          partition: `repo:${path}`,
+          body: { path },
+          ...(startBy === undefined ? {} : { startBy }),
+        },
+        { kinds },
+      )
+    }
+
+    // THE API ROLE: a data composition alone. An end there (a cancel) registers through it.
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    expect(commandEndedContext(api.store).ledger).toBe(api.ledger)
+    await api.store.machines.upsertMachine({
+      id: CLONE_HOST,
+      name: 'clone host',
+      hostname: 'clone-host',
+      tokenHash: 'clone-host',
+      ownerUserId: null,
+      assignment: { server: false, agentExecution: true },
+    })
+    await create('clone-api', '/clones/at-cancel')
+    await cancelMachineCommand(api.store, 'clone-api', { kinds })
+    expect(answers).toMatchObject([{ outcome: 'registered', path: '/clones/at-cancel' }])
+
+    // THE BACKGROUND WORKER: another process's database on the same file, its store composed
+    // by the job runner's `recordWritingStores`, no data or live composition. The expiry job's
+    // end registers through that composition.
+    // The worker's database opens in this process and waits for the file's lock synchronously:
+    // the api store's post-commit effects settle first, as they do between two processes.
+    await api.store.effectsSettled()
+    // Opened as the background worker opens it (background-worker.ts): a second writer of the
+    // file the serving process booted, which migrates nothing.
+    const workerDatabase = await StoreDatabase.open(join(stateDir, 'podium.db'), HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      migrateAtBoot: false,
+      secondWriter: true,
+    })
+    try {
+      // No effect kinds run in the worker: its effects are published, not run.
+      const workerStores = recordWritingStores(workerDatabase, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      })
+      const workerStore = await workerStores.store(SELF_HOSTED_WORKSPACE_ID)
+      const workerLedger = commandEndedContext(workerStore).ledger
+      expect(workerLedger).toBe(composedLedgerOf(workerStore))
+      expect(workerLedger).not.toBe(api.ledger)
+      const now = Date.now()
+      await create('clone-worker', '/clones/at-expiry', now - 1)
+      await workerStore.transact(
+        async () => await expireDueCommands(workerStore, 100, { kinds, now: () => now }),
+      )
+      expect(answers.at(-1)).toMatchObject({ outcome: 'registered', path: '/clones/at-expiry' })
+      await workerStore.effectsSettled()
+      await workerStores.flush()
+    } finally {
+      await workerDatabase.close()
+    }
+    // Both registrations are rows, records and checkout roots, read from the api's store.
+    expect((await api.store.repos.listRepoPaths(CLONE_HOST)).sort()).toEqual([
+      '/clones/at-cancel',
+      '/clones/at-expiry',
+    ])
+    expect((await api.store.checkouts.ofMachine(CLONE_HOST)).map((row) => row.path).sort()).toEqual(
+      ['/clones/at-cancel', '/clones/at-expiry'],
+    )
+    const changes = await api.store.sync.changesSince(0)
+    expect(changes.filter((change) => change.entity === 'checkout')).toHaveLength(2)
+    expect(changes.some((change) => change.entity === 'repo')).toBe(true)
+
+    // THE MACHINE ROLE: the live composition's registry ends commands on the same store, so its
+    // end handlers get the data composition's ledger.
+    process_.memberOfRequest.install(api.memberOfRequest)
+    await startInstallation(process_, api)
+    machine = await composeLive(process_, api)
+    expect(commandEndedContext(machine.registry.sessionStore).ledger).toBe(api.ledger)
   })
 })
