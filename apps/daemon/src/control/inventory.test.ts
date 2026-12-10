@@ -62,6 +62,7 @@ import {
   testReportStore,
 } from '../fixtures/report-store'
 import { HomeRegistry } from '../homes/registry'
+import { MachineModels } from '../machine-models'
 import { MachineReportSender } from '../machine-reports/sender'
 import {
   codexAppServerVersionProbe,
@@ -579,9 +580,8 @@ describe('daemon model probe (POD-1466)', () => {
     expect(opts.accountFor('claude-code').home).toBe(ctx.homeDir)
   })
 
-  // A silent daemon would only burn the server correlator's 20s timeout, and the
-  // catalog would learn nothing either way — so a broken probe still ANSWERS.
-  it('rejects a failed probe so the query runner answers failed', async () => {
+  // The machine-owned reporter keeps the last list when this primitive fails.
+  it('rejects a failed probe so no model value is replaced', async () => {
     const { ctx, sent } = makeCtx()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     probeModels.mockRejectedValueOnce(new Error('no cli'))
@@ -699,6 +699,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
     return {
       ctx,
       sent,
+      kinds,
       waiting: () => store.waiting().count,
       issued: () => store.position().issued,
     }
@@ -712,6 +713,32 @@ describe('the inventory as two value reports (POD-8005)', () => {
     await reportInventory(ctx, { reprobe: true })
     expect(buildInventory).toHaveBeenCalledTimes(3)
     expect(waiting()).toBe(2)
+  })
+
+  it('only a changed inventory schedules another model probe', async () => {
+    const { ctx, kinds } = await largeMachine()
+    const probe = vi.fn(async () => ({ byAgent: { codex: [] } }))
+    const models = new MachineModels({ report: kinds.machineModels, probe })
+    if (!ctx.inventoryValues) throw new Error('fixture inventory reports missing')
+    ctx.inventoryValues.probed = (changed) => models.inventoryProbed(changed)
+    try {
+      await reportInventory(ctx, { rebuild: true })
+      await vi.waitFor(() => expect(kinds.machineModels.values()).toHaveLength(1))
+      expect(probe).toHaveBeenCalledTimes(1)
+      await reportInventory(ctx, { rebuild: true })
+      expect(probe).toHaveBeenCalledTimes(1)
+      const inventory = await buildInventory()
+      buildInventory.mockResolvedValue({
+        ...inventory,
+        agents: inventory.agents.map((agent) =>
+          agent.kind === 'codex' ? { ...agent, login: { state: 'out' as const } } : agent,
+        ),
+      })
+      await reportInventory(ctx, { rebuild: true })
+      await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2))
+    } finally {
+      models.close()
+    }
   })
 
   it('an inventory query answers true for a changed report, then false without a report or version frame', async () => {

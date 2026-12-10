@@ -25,16 +25,16 @@ async function fixture() {
   await assignHostMachine(store)
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   closers.push(() => registry.dispose())
+  const frames: ControlMessage[] = []
+  await attachHostDaemon(registry, (frame) => frames.push(frame))
   await quietBackgroundWork(registry)
   const machineId = store.hostMachine!.id
-  return { store, registry, machineId }
+  return { store, registry, machineId, frames }
 }
 
 describe('saved machine model list wiring', () => {
   it('serves an empty saved answer without asking any machine', async () => {
-    const { registry, machineId } = await fixture()
-    const frames: ControlMessage[] = []
-    await attachHostDaemon(registry, (frame) => frames.push(frame))
+    const { registry, machineId, frames } = await fixture()
     expect(await registry.modules.settings.getModelCatalog(machineId)).toEqual({
       machineId,
       byAgent: {},
@@ -46,6 +46,8 @@ describe('saved machine model list wiring', () => {
   it('saves a report in the batch transaction and publishes models at USE access', async () => {
     const { store, registry, machineId } = await fixture()
     expect(await reportToServer(registry, machineId, 'machineModels', report)).toBeUndefined()
+    expect(await store.machineReports.parkedOfKind('machineModels', 10)).toEqual([])
+    expect(registry.machineReports.counters().kinds.machineModels?.applied).toBe(1)
     const snapshot = {
       machineId,
       byAgent: report.byAgent,
@@ -96,7 +98,9 @@ describe('saved machine model list wiring', () => {
       ownerUserId: await firstAdminMemberId(store),
     })
     await reportToServer(registry, machineId, 'machineModels', report)
-    await reportToServer(registry, other, 'machineModels', { byAgent: { codex: [] }, probedAt: 2 })
+    await store.transact(() =>
+      registry.modules.machines.applyModelsReport(other, { byAgent: { codex: [] }, probedAt: 2 }),
+    )
     expect((await registry.modules.settings.getModelCatalog(machineId)).byAgent).toEqual(
       report.byAgent,
     )
@@ -111,7 +115,9 @@ describe('saved machine model list wiring', () => {
   })
 
   it('catalog reads are one statement, including a batch for many machines', async () => {
-    const { store, machineId } = await fixture()
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const machineId = store.hostMachine!.id
     const one = await countStatements(store, () => store.settings.getModelCatalog(machineId))
     expect(one.statements).toBe(1)
     for (const size of [5, 200]) {

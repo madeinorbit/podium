@@ -56,7 +56,7 @@ import {
   resolveSetting,
 } from '@podium/runtime/config'
 import { TIER_DEFAULTS } from '@podium/telemetry'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { workspaceMeta } from '../migrations/schema'
 import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
@@ -67,6 +67,9 @@ import type {
   WorkspaceDb,
 } from './executor/sync-drizzle'
 import {
+  inListOf,
+  inListSize,
+  inListValues,
   inWorkspace,
   param,
   prepared,
@@ -122,15 +125,7 @@ const modelCatalogValues = preparedFamily((db, t, size: number) =>
   db
     .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
     .from(t.workspaceMeta)
-    .where(
-      inWorkspace(
-        t.workspaceMeta,
-        inArray(
-          t.workspaceMeta.key,
-          Array.from({ length: size }, (_, i) => param(t.workspaceMeta.key, `key${i}`)),
-        ),
-      ),
-    )
+    .where(inWorkspace(t.workspaceMeta, inListOf(t.workspaceMeta.key, size)))
     .prepare(),
 )
 
@@ -693,20 +688,27 @@ export class SettingsRepository {
     return row ? parseModelCatalog(row.value, machineId) : null
   }
 
-  /** A batch read for machine record builders; one statement for any number of machines. */
+  /** A batch read for machine record builders; one statement per 500 machines. */
   async getModelCatalogs(
     machineIds: readonly MachineId[],
   ): Promise<Map<MachineId, MachineModelCatalog>> {
     const ids = [...new Set(machineIds)]
     if (ids.length === 0) return new Map()
-    const rows = await modelCatalogValues(this.db, ids.length).all(
-      Object.fromEntries(ids.map((id, i) => [`key${i}`, `model_catalog:${id}`])),
-    )
     const out = new Map<MachineId, MachineModelCatalog>()
-    for (const row of rows) {
-      const id = row.key.slice('model_catalog:'.length) as MachineId
-      const snapshot = parseModelCatalog(row.value, id)
-      if (snapshot) out.set(id, snapshot)
+    for (let at = 0; at < ids.length; at += 500) {
+      const chunk = ids.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      const rows = await modelCatalogValues(this.db, size).all(
+        inListValues(
+          chunk.map((id) => `model_catalog:${id}`),
+          size,
+        ),
+      )
+      for (const row of rows) {
+        const id = row.key.slice('model_catalog:'.length) as MachineId
+        const snapshot = parseModelCatalog(row.value, id)
+        if (snapshot) out.set(id, snapshot)
+      }
     }
     return out
   }

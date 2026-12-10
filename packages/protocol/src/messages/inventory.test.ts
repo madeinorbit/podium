@@ -89,7 +89,7 @@ it('bounds a model report with every harness, 100 models each and five sign-in h
     probedAt: 1,
   }
   const kind = MACHINE_REPORT_KINDS.machineModels
-  const bytes = new TextEncoder().encode(JSON.stringify(kind.body.parse(report))).byteLength
-  console.info(`all-harness machineModels fixture: ${bytes} bytes; bound ${kind.maxBytes}`)
-  expect(bytes).toBeLessThan(kind.maxBytes)
+  const bytes = JSON.stringify(kind.body.parse(report)).length
+  // Every fixture character is ASCII, so its JSON length is its UTF-8 byte length.
+  expect(bytes).toBeLessThan(kind.maxBytes / 2)
 })

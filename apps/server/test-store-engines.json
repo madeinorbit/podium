@@ -360,6 +360,7 @@
     "apps/server/src/modules/updates/wave.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/workflows/multi-user.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/workflows/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/relay.model-catalog.test.ts": "Saved model reports publish USE-level machine access records and survive server restart on both engines (POD-8008).",
     "apps/server/src/router.setup.test.ts": "A lean-gate boot-wiring file: the server router's construction and required wiring over a store, held on both engines (POD-6994). The gate's other three boot-wiring files open no store.",
     "apps/server/src/session-companions.test.ts": "Personal session state and machine companion records must preserve publication and visibility behavior on both store engines.",
     "apps/server/src/session-create.statement-count.test.ts": "The session create statement pins (in process and tRPC sessions.create, POD-6983). The in-process pins hold the same counts on both engines; the three tRPC pins run on SQLite only, with the reason in the file (POD-6994).",

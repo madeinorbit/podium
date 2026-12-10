@@ -116,6 +116,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
     ),
   ],
   ['apps/server/src/store/pending-uploads.ts:deleteUploadBatch', SIZES],
+  ['apps/server/src/store/settings.ts:modelCatalogValues', SIZES],
   // The collection fetch (POD-7085): every shape the record declarations can ask.
   ['apps/server/src/store/collections.ts:collectionRows', auditedCollectionShapes()],
   [

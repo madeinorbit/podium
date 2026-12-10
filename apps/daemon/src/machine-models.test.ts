@@ -83,12 +83,14 @@ function machine(dir = temp(), server = fakeReportServerState()) {
 
 describe('machine model value reports', () => {
   it('stores one value for equal probes, ignores probe time, and reports a changed list', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
     const m = machine()
     m.link(true)
     expect(await m.models.refresh()).toBe(true)
     await m.flush()
     const issued = m.store.position().issued
     m.sent.length = 0
+    vi.setSystemTime(Date.now() + 1_000)
     expect(await m.models.refresh()).toBe(false)
     await m.flush()
     expect(m.store.position().issued).toBe(issued)

@@ -29,7 +29,7 @@ import {
   type ServerSecretKey,
 } from '@podium/model'
 import type { PodiumSettings } from '@podium/runtime'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { createBunStoreExecutor } from '../../store/executor'
 import { legacyWorkspaceQueries } from '../../store/executor/sync-drizzle'

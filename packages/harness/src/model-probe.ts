@@ -50,8 +50,7 @@ const log = createLogger('harness:model-probe')
  *                          Anthropic API key if the user runs API-based Claude, else
  *                          the Claude Code OAuth token (subscription; no separate key)
  *
- * Lives in @podium/harness (POD-1466) because BOTH hosts run it: the server for its
- * own machine, and each DAEMON for the machine it serves. A probe only ever reports
+ * Lives in @podium/harness (POD-1466) and runs on each machine through its daemon. A probe only ever reports
  * the CLIs installed on the host it executes on, so a remote machine's catalog has
  * to be built by that machine's daemon and saved in its machineModels report.
  *
