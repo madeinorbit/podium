@@ -96,6 +96,7 @@ interface Subscription {
 }
 /** One row of the conversation index (camelCase mirror of `conversations`). */
 interface ConversationIndexRow {
+    reportEpoch?: number;
     id: string;
     agentKind: string;
     providerId: string;
