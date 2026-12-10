@@ -1,6 +1,6 @@
 /**
  * Browser/common wire messages, split by domain (issue #194). The daemon-plane
- * unions and shipping effects are exported only by `@podium/protocol/daemon`
+ * unions are exported only by `@podium/protocol/daemon`
  * so their runtime schemas never enter the browser graph through this barrel.
  */
 

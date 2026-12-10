@@ -3,7 +3,7 @@
  * D5 E2).
  *
  * Starting an issue's work, stopping it, adding a session or a shell, cleaning
- * up its worktree, shipping it and refreshing its assistant all do work outside
+ * up its worktree and refreshing its assistant all do work outside
  * the database inside the request: a git worktree, a daemon spawn or stop, a
  * daemon's read of a branch tip, an LLM call. None of that may run inside the
  * sync write entry point's unit of work. So each is a one-off effect: a record
@@ -14,7 +14,6 @@
  *   issue.addSession  `issues.addSession` and `issues.addShell` (`shell: true`)
  *   issue.stop        `issues.stop`: every member stopped, then the worktree freed
  *   issue.cleanup     `issues.cleanup`: worktree and branch removed
- *   issue.ship        `issues.ship`: the daemon reads both branch tips, then the order
  *   issue.assistant   `issues.refreshAssistant`: the LLM call
  *
  * THE WRITER AS THEY ARE NOW. Every run re-reads who wrote the record: a
@@ -527,7 +526,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     },
   }
 
-  // ---- issue.cleanup / issue.ship / issue.assistant: the handler as is ------
+  // ---- issue.cleanup / issue.assistant: the handler as is ------
 
   const plain = (
     name: 'cleanup' | 'refreshAssistant',

@@ -215,8 +215,8 @@ hand-built the row would have passed against the broken code). Web terminal lane
 not a wire field.
 
 Two failures are pre-existing and reproduce untouched at the branch point: `branded-ref.test.ts`
-(the schema has carried its 8 `.references(` since before this issue) and a `closed database`
-teardown flake in the shipping service, which the round-one reviewer disclosed independently.
+(the schema has carried its 8 `.references(` since before this issue) and a service `closed database`
+teardown flake, which the round-one reviewer disclosed independently.
 
 **Disclosed workaround.** POD-2316's `e4440f600` evaluates `fileURLToPath(new URL(…,
 import.meta.url))` eagerly in `test-hermetic-env.ts`; under `apps/web`'s vite transform that URL is

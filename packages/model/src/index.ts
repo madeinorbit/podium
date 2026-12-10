@@ -46,6 +46,7 @@ export * from './context'
 export * from './credentials'
 // Pure derivations over entity shapes.
 export * from './dead-letter'
+export * from './issue-integration'
 // Entity aggregates, their vocabularies, and their read projections (POD-300 —
 // relocated out of @podium/protocol, which now imports them from here and keeps
 // only frames). Byte-identical to the pre-move wire; the golden fixtures in

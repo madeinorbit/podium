@@ -1339,7 +1339,8 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 
 | Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
 | --- | --- | --- | --- | --- | --- | --- |
-| S1040 `modules/issues/command-ctx.ts:367` **IssueCommandCtx.caller** | `IssueCaller` | constructor/initializer | writer, requirePrincipal, markerUser, readerUser, mailIdentity, messageSender, capabilitySender, spawnProvenance, mailOwnIssue, shipIssue, deriveSubscriber, assertSourceInSubtree | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
+| S1039 `modules/issues/command-ctx.ts:366` **IssueCommandCtx.deps** | `IssueCommandDeps` | constructor/initializer | writer, crud, hierarchy, commentsMail, attention, gitWorkflow, reports, access, deleteIssue, restoreIssue, withMutation, assertSourceInSubtree | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
+| S1040 `modules/issues/command-ctx.ts:367` **IssueCommandCtx.caller** | `IssueCaller` | constructor/initializer | writer, requirePrincipal, markerUser, readerUser, mailIdentity, messageSender, capabilitySender, spawnProvenance, mailOwnIssue, deriveSubscriber, assertSourceInSubtree | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S1041 `modules/issues/command-ctx.ts:368` **IssueCommandCtx.name** | `string` | constructor/initializer | writer, withMutation | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 
 ### modules/issues/conflict.ts

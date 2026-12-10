@@ -848,7 +848,7 @@ export const BROWSER_ENTRYPOINTS: ReadonlyMap<string, string> = new Map([
  */
 export const PLANE_SPLIT_ENTRIES: ReadonlyMap<string, string> = new Map([
   // @podium/protocol — the browser speaks ClientMessage/ServerMessage; control,
-  // daemon, runtime and shipping frames live on the server-to-daemon socket.
+  // daemon and runtime frames live on the server-to-daemon socket.
   // Before the split, ~19 kB of daemon-plane request/result envelopes sat in
   // every browser bundle and the only thing that noticed was a byte ceiling,
   // which names no cause and goes quiet the moment POD-2560 returns headroom.

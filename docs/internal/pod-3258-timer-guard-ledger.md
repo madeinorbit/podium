@@ -72,11 +72,6 @@ All three were vacuous for a fake-timer reason:
   one-shot's pass returns. Re-entering from inside that first pass fires nothing, because
   there is no interval yet. The fix is to advance past the boot delay first, then re-enter
   from inside a pass the interval drives.
-- The shipping resource lease's tick was an anonymous `setInterval` closure. Fake timers will
-  not re-fire an interval that is currently executing, so no nested advance can produce an
-  overlap there at all — the test could only ever pass. The fix was to extract the tick into
-  a named method (`renewResourceLeaseTick`), the same extraction the other guarded passes
-  took, and drive it directly.
 
 The general lesson: a single-flight test that never actually produced a second entry is
 indistinguishable from a passing one. Delete the fence and re-run before believing any of them.

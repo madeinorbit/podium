@@ -21,19 +21,15 @@ and is not revisited here.
 - `apps/server/src/authz-matrix.test.ts` (5): mechanical async/await additions
   for the D20 block after `ceiling.canSee` went async; every asserted value
   transfers verbatim.
-- `apps/server/src/modules/shipping/service.test.ts` (2): rule-48a sync
-  `expect(() => …).toThrow` → `await expect(…).rejects.toThrow`, same error
-  class asserted.
 - `apps/server/src/modules/updates/service.test.ts` (1): import line only
   (adds `afterEach`).
 
 ### Escape hatches (added lines, whole range) — CLEAN with 4 notes
 
 No `as any`, `@ts-expect-error`, `biome-ignore`, `TODO`, or `sql.raw` in any
-added line. No `DECISION POD-n` markers added. Four `as unknown as` casts, all
+added line. No `DECISION POD-n` markers added. The remaining `as unknown as` casts, all
 in test files (harness/double plumbing, conventional):
-multi-user.test.ts:335, shipping/service.test.ts:2485 and :2488,
-updates/service.test.ts:1945. Severity: informational.
+multi-user.test.ts:335 and updates/service.test.ts:1945. Severity: informational.
 
 ## Findings
 

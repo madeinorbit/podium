@@ -162,7 +162,7 @@ base shards were run.
 | tip `test:store` | 91 | 1269 | 56 |
 
 **Not one of the 56 names appears at the base.** The base's own four failures are
-different tests in different files (`per-user-state-family`, `modules/shipping/queue`,
+different tests in different files (`per-user-state-family`,
 `modules/updates/local-participant`, `session-projection.audit`) and none of them is in
 the 56 — those four ARE pre-existing on dev/mw, and they are somebody else's finding, not
 this one.

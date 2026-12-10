@@ -41,7 +41,7 @@ Replicache's push rule and Linear's rollback (section 2). Section 3 states it fo
    This needs an ADR 3 D12 amendment. It fixes POD-5415 for old and new screens alike, before any pool
    work.
 2. **Server prerequisite.** Every precondition refusal is a typed answer (409/412), never a bare
-   `Error`. Today "already deleted", "not deleted" and "shipping stage" surface as 500. The client
+   `Error`. Today "already deleted" and "not deleted" surface as 500. The client
    retries a 500 for 14 days while holding the partition. Without this, "the server refuses dependants
    itself" is not true.
 3. **The pool's transaction layer** (Linear's shape):
@@ -140,7 +140,6 @@ The server throws a bare `Error`, which reaches the client as a 500, for state p
 
 - `prepareSoftDelete`: `issue … is already deleted` (`apps/server/src/modules/issues/service/crud.ts:1457`)
 - `prepareRestore`: `issue … is not deleted` (`:1596`)
-- `update`: `shipping stage is system-owned …` (`:1109`; the same refusal at `:929`, `:1828` and `:1851`)
 
 Only `IssueNotFound` is mapped to a typed code (`issues/trpc.ts:74-78`). A 500 is transient on the
 client, so such an entry retries for 14 days **and holds its partition the whole time**. That happens

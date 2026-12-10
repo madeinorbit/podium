@@ -250,19 +250,13 @@ describe('machine scope and the writer class', () => {
   it('hands EVERY rpc-owned reply to the one correlator, answerer first', () => {
     // Twenty-three `onXResult(msg)` methods collapsed into one
     // `settleDaemonReply` (POD-318), plus
-    // `inspectServerTransferResult`, plus the shipping job, evidence and repair
-    // RPC replies. The count was
+    // `inspectServerTransferResult`. The count was
     // one BEHIND the table when this was bumped — `githubCliResult` had been
     // routed without moving the ratchet — so it is corrected here as well. This
     // pins that the collapse is total: no reply frame keeps a private door into
     // the rpc port, and none of them arrives anonymously. The count is the
     // ratchet — a new rpc reply must be added here DELIBERATELY, which is how
     // this test noticed POD-1466's frame rather than absorbing it silently.
-    //
-    // 32 after composing POD-2021 with current main: 26 pre-shipping replies,
-    // the shipping job/evidence/repair replies, and the Agent Runtime contract
-    // three correlated receipts. Each takes the same rpc door; no private
-    // transport appeared.
     //
     // 33 after the runtime snapshot bootstrap; 34 with POD-2408's staging result.
     // Both reuse the same correlator rather than adding a port.
@@ -327,7 +321,7 @@ describe('machine scope and the writer class', () => {
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
     // machine queries. 34 after the Codex, file, harness and clone reply removals.
     // Folder commands remove the directory-operation reply (POD-8061).
-    expect(rpcFrames.length).toBe(33)
+    expect(rpcFrames.length).toBe(30)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

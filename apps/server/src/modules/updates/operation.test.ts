@@ -119,11 +119,11 @@ function identityTarget(): UpdateTarget {
 /**
  * A daemon running from SOURCE. It reports no delivery capability at all now:
  * it has no install directory, so a feed artifact is bytes it could verify and
- * then have nowhere to put. Keeping the shipping-train cap makes the point that
+ * then have nowhere to put. Keeping the query capability makes the point that
  * this is about DELIVERY and not about the machine being mute.
  */
-const SOURCE_CAPS = ['podium.shipping-train']
-const FEED_CAPS = ['update.delivery.feed', 'podium.shipping-train']
+const SOURCE_CAPS = ['machine.queries.v1']
+const FEED_CAPS = ['update.delivery.feed', 'machine.queries.v1']
 
 /** The same dev target once a release has been built and published for it. */
 function packedTarget(): UpdateTarget {
@@ -599,7 +599,7 @@ describe('planUpdateOperation', () => {
     const plan = planUpdateOperation(
       planInput({
         target: packedTarget(),
-        fleet: [machine({ id: 'src', deliveryCaps: ['podium.shipping-train'] })],
+        fleet: [machine({ id: 'src', deliveryCaps: ['machine.queries.v1'] })],
       }),
     )
     expect(stepIds(plan)).not.toContain(UPDATE_STEP_MACHINES)

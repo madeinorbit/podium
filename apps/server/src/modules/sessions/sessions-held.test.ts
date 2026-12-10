@@ -246,7 +246,7 @@ describe('the held list on the store', () => {
       await quietBackgroundWork(f.reg)
       f.reg.gateway.detachDaemon(f.machine)
       const { requestId } = await connect(f)
-      // Every connect starts a shipping reconcile (`machine.connected`); let it finish outside
+      // Let background machine connection recovery finish outside
       // the counted window.
       await quietBackgroundWork(f.reg)
       await new Promise((resolve) => setTimeout(resolve, 50))

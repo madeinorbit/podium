@@ -63,7 +63,7 @@ Two mechanism details worth the reader's time:
   reject it.
 
 Converted mutation entry points (the derived set): `crud.ts`
-`shippingCommit`, `shippingCommitMany`, `setState`, `panelApply`, `update`,
+`setState`, `panelApply`, `update`,
 `markIssueRead`, `markIssueUnread`, `setIssueTucked`, `setLabels`, `share`,
 `unshare`, `undefer`, `applySuggestion`, `dismissSuggestion`, `create`,
 `compactSortKeys`; `workflow.ts` `start`, `action`, `freeWorktreeKeepBranch`,

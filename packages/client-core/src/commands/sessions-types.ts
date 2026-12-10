@@ -115,8 +115,8 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
    */
   startIssueSession: StartIssueSession
   /**
-   * Stop, clean up, ship or refresh the assistant of an issue (POD-6526): its
-   * `issue.stop`, `issue.cleanup`, `issue.ship` or `issue.assistant` effect
+   * Stop, clean up or refresh the assistant of an issue (POD-6526): its
+   * `issue.stop`, `issue.cleanup` or `issue.assistant` effect
    * record. Resolves once it is durably queued, with its id; the issue model
    * reads its progress (`workAction`) from the record, on every device, and a
    * caller that says how it ended waits for it (`awaitEffect`).

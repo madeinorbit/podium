@@ -962,8 +962,8 @@ export class IssueStore {
   }
 
   /** Multi-row variant: every affected issue row, its normalized write, and
-   * every declared projection change share ONE ledger commit. Built for
-   * shipping; also the seam a sort-scope compaction writes through, which is why
+   * every declared projection change share ONE ledger commit. This is the seam
+   * a sort-scope compaction writes through, which is why
    * `touch` is an option — see {@link persist} for what `false` means, and
    * POD-1102 for why a scope repair must not mark a whole repo unread. */
   async persistManyWith<T>(

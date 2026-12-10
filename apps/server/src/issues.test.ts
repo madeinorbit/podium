@@ -6424,7 +6424,7 @@ describe('IssueService.integrate (issue #70)', () => {
       { op: 'revParseVerify', cwd: INT_WT, args: { ref: INT_BR } },
     ])
     expect(
-      await h.store.shipping.rootIntegrationReceipt(
+      await h.store.issueIntegration.rootIntegrationReceipt(
         epic.id,
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       ),
@@ -6465,7 +6465,7 @@ describe('IssueService.integrate (issue #70)', () => {
     vi.spyOn(h.store.events, 'appendEvent').mockImplementation(async (event) => {
       if (event.kind === 'issue.integration') {
         visibleAtEvent.push(
-          await h.store.shipping.rootIntegrationReceipt(
+          await h.store.issueIntegration.rootIntegrationReceipt(
             epic.id,
             'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           ),
@@ -6503,7 +6503,7 @@ describe('IssueService.integrate (issue #70)', () => {
     const rootSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const childSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     const grandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
-    await h.store.shipping.recordRootIntegrationReceipt({
+    await h.store.issueIntegration.recordRootIntegrationReceipt({
       rootIssueId: child.id,
       approvedHeadSha: childSha,
       descendants: [{ issueId: grandchild.id, approvedHeadSha: grandchildSha }],
@@ -6524,7 +6524,7 @@ describe('IssueService.integrate (issue #70)', () => {
       { issueId: child.id, approvedHeadSha: childSha },
       { issueId: grandchild.id, approvedHeadSha: grandchildSha },
     ].sort((left, right) => left.issueId.localeCompare(right.issueId))
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
+    expect(await h.store.issueIntegration.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
       rootIssueId: epic.id,
       approvedHeadSha: rootSha,
       descendants: expected,
@@ -6551,7 +6551,7 @@ describe('IssueService.integrate (issue #70)', () => {
     const laterChildSha = 'cccccccccccccccccccccccccccccccccccccccc'
     const frozenGrandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
     const laterGrandchildSha = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
-    await h.store.shipping.recordRootIntegrationReceipt({
+    await h.store.issueIntegration.recordRootIntegrationReceipt({
       rootIssueId: child.id,
       approvedHeadSha: frozenChildSha,
       descendants: [{ issueId: grandchild.id, approvedHeadSha: frozenGrandchildSha }],
@@ -6596,7 +6596,7 @@ describe('IssueService.integrate (issue #70)', () => {
       cwd: INT_WT,
       args: { branch: frozenChildSha },
     })
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
+    expect(await h.store.issueIntegration.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
       rootIssueId: epic.id,
       approvedHeadSha: rootSha,
       descendants: [
@@ -6628,7 +6628,7 @@ describe('IssueService.integrate (issue #70)', () => {
     const childSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     const currentGrandchildSha = 'dddddddddddddddddddddddddddddddddddddddd'
     if (proof === 'stale') {
-      await h.store.shipping.recordRootIntegrationReceipt({
+      await h.store.issueIntegration.recordRootIntegrationReceipt({
         rootIssueId: child.id,
         approvedHeadSha: childSha,
         descendants: [
@@ -6654,7 +6654,7 @@ describe('IssueService.integrate (issue #70)', () => {
     expect(result.output).toMatch(
       /no current integration receipt for its exact nested descendant tips/,
     )
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toBeNull()
+    expect(await h.store.issueIntegration.rootIntegrationReceipt(epic.id, rootSha)).toBeNull()
     expect(
       (await h.store.issues.listIssueComments(epic.id)).filter(
         (comment) => comment.author === 'system:integrate',
@@ -6667,7 +6667,7 @@ describe('IssueService.integrate (issue #70)', () => {
     const h = await harness()
     const { epic } = await epicWith(h, [{}])
     scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    vi.spyOn(h.store.shipping, 'recordRootIntegrationReceipt').mockImplementationOnce(() => {
+    vi.spyOn(h.store.issueIntegration, 'recordRootIntegrationReceipt').mockImplementationOnce(() => {
       throw new Error('receipt store unavailable')
     })
 
@@ -6840,7 +6840,7 @@ describe('IssueService.integrate (issue #70)', () => {
     expect(mergedTempResult).toBe(tempResultSha)
     expect(tempDeleted).toBe(true)
     expect(new Set([rootSha, originalChildSha, tempResultSha]).size).toBe(3)
-    expect(await h.store.shipping.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
+    expect(await h.store.issueIntegration.rootIntegrationReceipt(epic.id, rootSha)).toEqual({
       rootIssueId: epic.id,
       approvedHeadSha: rootSha,
       descendants: [{ issueId: child.id, approvedHeadSha: originalChildSha }],
@@ -6902,7 +6902,7 @@ describe('IssueService.integrate (issue #70)', () => {
     const ev = await h.store.events.listEventsSince(0, { kinds: ['issue.integration'] })
     expect(ev[0]!.payload).toEqual({ epicSeq: 1, integrated: [ok1!.seq], blockedAt: bad!.seq })
     expect(
-      await h.store.shipping.rootIntegrationReceipt(
+      await h.store.issueIntegration.rootIntegrationReceipt(
         epic.id,
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       ),

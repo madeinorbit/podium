@@ -63,14 +63,14 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
     expect(activity.answer({ kind: 'commandRootActivity', roots: [alias] })).toBe(Date.parse(at))
   })
 
-  it('keeps display and shipping paths while matching repository aliases', () => {
+  it('keeps display and repository paths while matching repository aliases', () => {
     const repos = createHeaderRepositoryRelations()
     runInAction(() => {
       repos.set('repo', { path: root, machineId: 'machine', worktrees: [{ path: wt }] } as HeaderRows['repository'])
       repos.flush()
     })
     const seen: unknown[] = []
-    const stop = autorun(() => seen.push(repos.shippingScope(cwd, 'machine')))
+    const stop = autorun(() => seen.push(repos.repositoryScope(cwd, 'machine')))
     try {
       expect(repos.group(alias)).toEqual(['repo'])
       expect(seen[0]).toMatchObject({ repoPath: root, handoff: { repoPath: root, worktreePath: wt } })

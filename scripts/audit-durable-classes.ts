@@ -440,7 +440,7 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   },
   { store: 'issue_text_revisions', kind: 'drizzle-table', row: 'issue-document-fields' },
   { store: 'issue_git_states', kind: 'drizzle-table', row: 'issue-core' },
-  { store: 'root_integration_receipts', kind: 'drizzle-table', row: 'shipping-aggregate-family' },
+  { store: 'root_integration_receipts', kind: 'drizzle-table', row: 'issue-core' },
   { store: 'account_machine_sends', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'native_login_opt_ins', kind: 'drizzle-table', row: 'per-user-state-family' },
   { store: 'native_login_transfers', kind: 'drizzle-table', row: 'managed-credentials' },

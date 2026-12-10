@@ -77,7 +77,7 @@ updates/min.
 | `SessionObservationLeases` | modules/sessions/observation-leases.ts:29 | none, never deleted | daemon lifecycle (POD-3862, never started) |
 
 Boot loads every issue (all columns), every non-deleted session, all of `change_latest` (parsed),
-all grants, users, machines, drafts, shipping orders and dependencies.
+all grants, users, machines, drafts and dependencies.
 
 ## 5. The write path and the feed
 

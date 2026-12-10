@@ -3,7 +3,7 @@ import { useCommands } from '@podium/client-core/react'
 /**
  * HOW AN ISSUE ACTION ENDED, TOLD ON THE DEVICE THAT ASKED (POD-6526).
  *
- * Stopping an issue, cleaning it up, shipping it and refreshing its assistant
+ * Stopping an issue, cleaning it up and refreshing its assistant
  * are effect records: the write resolves once the record is durably queued,
  * and the work answers on the record later (also hours later, when its machine
  * was offline). Every device shows the record's progress from the issue model

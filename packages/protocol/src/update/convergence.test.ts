@@ -88,7 +88,7 @@ describe('planConvergence', () => {
     const p = planConvergence({
       current: 'dev',
       target: target('0.4.2'),
-      caps: ['podium.shipping-train'],
+      caps: ['machine.queries.v1'],
       platform: HOST,
     })
     expect(p).toEqual({ action: 'cannot', reason: 'unsupported-delivery' })
@@ -180,7 +180,7 @@ describe('planConvergence', () => {
     const p = planConvergence({
       current: '0.4.2',
       target: target('0.4.2'),
-      caps: ['podium.shipping-train'],
+      caps: ['machine.queries.v1'],
       platform: HOST,
     })
     expect(p).toEqual({ action: 'already-current' })

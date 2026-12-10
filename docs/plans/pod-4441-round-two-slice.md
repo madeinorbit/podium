@@ -193,7 +193,7 @@ each field's derivation was read from):
   members (proposed, abandoned and vacated origins excluded,
   `mission.ts:1368-1388`); exclusive classification done → blocked → review →
   run/stall → wait (`mission.ts:1395-1404`); `run` splits staffed vs `stall`
-  (started, nobody on it), `shipping` never stalls (`mission.ts:1399-1403`).
+  (started, nobody on it).
 - `band`: 0/1/2 (see R-ORDER).
 - `repoKey`: `repoId ?? repoPath` (`folds.ts:194-197`).
 - `closed`: in the closed fold (see R-GROUP).

@@ -587,7 +587,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     await registry.modules.machines.setMachineBuild(
       host,
       { appVersion: 'dev+6e57311', installKind: 'source' },
-      ['podium.shipping-train'],
+      ['machine.queries.v1'],
       '2026-08-22T00:00:00.000Z',
     )
     await registry.sessionStore.machines.upsertMachine({
@@ -602,7 +602,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     await registry.modules.machines.setMachineBuild(
       asMachineId('packaged'),
       { appVersion: '0.1.1-dev.0+old0000', installKind: 'installed' },
-      ['update.delivery.feed', 'podium.shipping-train'],
+      ['update.delivery.feed', 'machine.queries.v1'],
       '2026-08-22T00:00:00.000Z',
     )
     await registry.modules.updates.setTarget('dev', target(release))
@@ -616,7 +616,7 @@ describe('the fleet counted is the fleet the global action would grant', () => {
     await registry.modules.machines.setMachineBuild(
       asMachineId('packaged'),
       { appVersion: release, installKind: 'installed' },
-      ['update.delivery.feed', 'podium.shipping-train'],
+      ['update.delivery.feed', 'machine.queries.v1'],
       '2026-08-22T00:01:00.000Z',
     )
     const current = await caller.updates.fleet()

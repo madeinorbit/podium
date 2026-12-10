@@ -129,14 +129,14 @@ describe('resumeWorkFolder plans the worktree regardless of how the process died
     )
     resumeWorktreePlan.mockResolvedValueOnce({
       ok: false,
-      reason: 'shipping stage is system-owned and cannot create an issue worktree',
+      reason: 'the issue has no worktree available on this machine',
     })
 
     const result = await workspace.resumeWorkFolder(session({}), issues)
 
     expect(result).toEqual({
       ok: false,
-      reason: 'shipping stage is system-owned and cannot create an issue worktree',
+      reason: 'the issue has no worktree available on this machine',
     })
   })
 

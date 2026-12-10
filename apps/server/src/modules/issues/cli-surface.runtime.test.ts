@@ -17,8 +17,8 @@ import { TEST_MACHINE_ID } from '../../test-support/machine-id'
  * arm is wired and not merely present.
  *
  * NOT executed: `start`, `add-session`, `add-shell`, `action`, `cleanup`, `stop`,
- * `integrate`, `ship`, `cancel-ship`, `resolve-ship-hold`, `delivery-receipt`. Those
- * spawn agent sessions, run git, touch worktrees, or require a durable Shipping order — driving them
+ * `integrate`. Those
+ * spawn agent sessions, run git, or touch worktrees — driving them
  * from a unit lane would spawn real processes on this machine. For those the check is
  * reachability against the real dispatcher object plus the source-half audit, and
  * saying so here is the point: a suite that quietly skipped them would be claiming

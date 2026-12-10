@@ -54,9 +54,9 @@ Turso is SQLite-dialect, so B plus B′ gets you Turso without a schema twin.
 | What | Count | Where |
 |---|---|---|
 | Repository classes | 34 | `apps/server/src/store/*.ts`, `store/conversations/*`, `modules/operations/store.ts`, `packages/sync/src/adapters/sqlite/sync-repository.ts` |
-| `.prepare(` call sites in those repositories (non-test) | 529 | shipping 77, issues 59, sessions 42, workflows 33, messages 33, repos 28, … |
+| `.prepare(` call sites in those repositories (non-test) | 529 | issues 59, sessions 42, workflows 33, messages 33, repos 28, … |
 | Repository method signatures | ~620 | the async blast radius inside the store |
-| `transaction(this.db, …)` inside repositories | 41 | shipping 19, observation-checkpoints 4, conversations 5, … |
+| `transaction(this.db, …)` inside repositories | 41 | observation-checkpoints 4, conversations 5, … |
 | Store call sites in tests | 1,840 | 92 test files |
 | `new SessionStore(` | 475 | 107 test files plus server.ts, relay.ts, daemon recovery worker, scripts |
 
@@ -301,9 +301,8 @@ size-one queue is the community's answer and this plan's.
    hand: ambient routing versus an explicit unit-of-work parameter (F1), the three-lane
    scheduler port (F5) and the after-commit hook (F7); the Postgres spike exercises the `read`
    lane's snapshot isolation (rev 10). The prototype includes a service-shaped write closure
-   using narrowed deps, and the cross-service span `issues.shippingCommitMany`
-   (`shipping/service.ts:2204-2215`, an issues-service commit whose `write` calls shipping
-   repository methods), because that is the shape the executor design must survive; services
+   using narrowed deps and an atomic cross-service write closure, because that is the
+   shape the executor design must survive; services
    hold narrowed dependency lambdas built in `relay.ts`, not the store, so the design cannot
    assume a `uow` in their deps (rev 10.1, F1). `store.outsideTransaction(fn)` is the one
    explicit way to read a committed view from inside a body; nothing uses it yet.
@@ -423,7 +422,7 @@ Stage B′.
    stage.** It will tell you the cost of the schema twin and the journal rule before the
    architecture decision that would justify it.
 6. Land each stage on `main` in small, per-aggregate commits. A long-lived branch converting
-   30 repositories will not survive the rate of change in `shipping.ts` and `issues.ts`.
+   30 repositories will not survive the rate of change in `issues.ts`.
 
 ---
 
@@ -652,7 +651,7 @@ specific to this codebase, or a trap found by checking such a rule against the c
    must not abort a whole table load or crash-loop boot, and eleven read sites depend on that.
    Columns with quarantine semantics keep `text` plus `parseJsonColumn`, or get a `customType`
    that quarantines; the 23 columns already declared `mode: 'json'` are only safe where a
-   throw is the intended behaviour, and shipping's are all read leniently today. Decide per
+   throw is the intended behaviour. Decide per
    column, in a schema-only commit before the aggregate's conversion (step 6).
 5. **Trust the database's types; enforce invariants in the database.** Do not re-validate every
    row with a schema parser. Where a value is genuinely constrained (roles, state enums), the
@@ -675,8 +674,7 @@ specific to this codebase, or a trap found by checking such a rule against the c
    SQL text differs from the hand-written text, so historical top-query comparisons reset once.
 9. **Builder only in Stage A; the relational API is a later, measured change.** Select,
    insert, update, delete, expressions, prepared statements and `sql`. Aggregate assembly
-   keeps its current multi-query shape (issues read `issue_*` tables 29 times, shipping reads
-   its child tables 36 times), batched with `IN` lists where a loop is an obvious N+1. The
+   keeps its current multi-query shape (issues read `issue_*` tables 29 times), batched with `IN` lists where a loop is an obvious N+1. The
    relational query API (v2, `defineRelations`) is the right form for those aggregates on a
    networked backend and is decided separately, after drizzle 1.0 and a remote benchmark, with
    §8.1's evidence and hazards. No generic base repository.
@@ -832,7 +830,7 @@ design".
 
 ## 12. Fourth review, untouched layers and Stage A (Fable 5.1 high, 2026-09-02) and revision 10.1
 
-A reviewer focused on what nobody had read: shipping, the outbox path, the other processes on
+A reviewer focused on what nobody had read: the outbox path, the other processes on
 the database file, the test plumbing, and Stage A in detail. Verdict on revision 9.1:
 **approve with changes**, none of which reopens the architecture. Thirteen findings, all
 verified by the author; two of them corrected facts every earlier revision had wrong. Full
@@ -843,7 +841,6 @@ text: issue artifact "Fable review: untouched layers and Stage A".
 | F1 | Services hold narrowed dependency lambdas, not the store, so a `uow` parameter would rewrite 45 deps interfaces and their fake-deps tests; confirms the Stage B review's F1 | high | Ambient routing (already in rev 10); `store.outsideTransaction`; cross-service span in the 3b prototype |
 | F2 | The rev 9 rowid fix rebuilt `sessions`, `issues` and `messages`, parents of most cascade edges, to obtain a column `ADD COLUMN` provides | high | Additive `ord` filled under the write lane; full classification adopted; step 6, rule 10 |
 | F3 | The await-preparation pass is the Stage B flip in production code, and in tests an `await` yields to the microtask that closes the frame caches | high | Tests and helpers only; frame-cache and fake-timer suites convert with step 14; step 11a |
-| F4 | 23 json-mode columns, not five; shipping reads its own leniently and `claimTrain` would throw on one corrupt blob | high | Per-column schema commit before conversion; shipping keeps quarantine; corrupt-blob test per aggregate; step 6, rule 4 |
 | F5 | The OR REPLACE cascade hazard applies to none of the 13 target tables; the real difference is unnamed-column reset | medium | Guidance rewritten; step 6, §1.7, §4 |
 | F6 | `PRAGMA foreign_keys` is a no-op inside a transaction and drizzle migrates inside one, so only the store's own bracket protects the 13 rebuilds; the plan never named it | medium | Bracket travels with the migration operation on its connection; test; step 12, B′ |
 | F7 | Drizzle uses bun's cached `query()`, not `prepare()`; the wrapper must forward the full surface and register as an alias; the statement cache is a behaviour and memory change | medium | Step 5a, step 17 |

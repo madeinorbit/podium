@@ -38,8 +38,7 @@ as its root.
 | `lint:architecture` | `bun scripts/check-boundaries.ts --manifest-only` | **exit 1, nine violations** — one of them is this epic's (D3) |
 
 The three web failures are `type-floor.test.ts` ×2 (CSS micro-role and stylesheet
-sub-floor budgets) and `replica.test.ts` (`cold hydrate` expects a shape without
-`shipOrders`, which the replica now returns). None names an updater, operations, protocol
+sub-floor budgets) and `replica.test.ts` (`cold hydrate` expects an older replica shape). None names an updater, operations, protocol
 or harness file, and POD-2190's record names the same three as pre-existing at the fork
 point. **I did not A/B them**, so "pre-existing" here is inference from their subject plus
 someone else's measurement, not my own comparison.

@@ -151,17 +151,15 @@ harness.
 
 No generic mechanism. ≈45–60 status vocabularies, ≈25 with real transitions, 4–5 with a declared
 table, each in a different shape (outbox `states.ts`, replica `transition-table.ts`, server-transfer
-`journal.ts`, ship orders `packages/model/src/shipping.ts:439`). Everything else is per-method SQL
+`journal.ts`). Everything else is per-method SQL
 guards that return `false` quietly. `messages.status` moves backwards (`retractOptimisticDelivery`,
-`apps/server/src/store/messages.ts:765`) and hides a sub-state in `injected_at`. Closest to the
-target: ship orders — shared table in `packages/model` + a guarded UPDATE that throws unless exactly
-one row moved (`apps/server/src/store/shipping.ts:885-929`).
+`apps/server/src/store/messages.ts:765`) and hides a sub-state in `injected_at`.
 
 ### 5.3 Daemon storage and the link
 
 - ≈9 hand-written persistence mechanisms, no shared helper (directory fsync copy-pasted 7×): two
   fsynced outboxes, binding store (atomic rename, **no fsync**, `binding-store.ts:901-906`), engine
-  journals (bare `writeFileSync`, errors swallowed, `session/journal.ts:52-62`), shipping journal,
+  journals (bare `writeFileSync`, errors swallowed, `session/journal.ts:52-62`),
   server-transfer staging, `machine.json`, `pending-update.json`, `daemon-health.json`; plus one
   SQLite cache (`discovery.db`, WAL). `@podium/runtime/sqlite` is available to the daemon.
 - Memory-only and unique to the daemon: delivery queue rows/outcomes, held sends, the terminal
@@ -186,7 +184,7 @@ one row moved (`apps/server/src/store/shipping.ts:885-929`).
 2. **Declared state machine.** `packages/model`: a table of allowed moves shared by server, daemon
    and apps. Store helper: one guarded UPDATE that moves only from an allowed previous state and
    reports applied / already there / refused. Test helper: walk the table, prove every missing move
-   is refused. Extracted from ship orders; first user is message delivery; others convert when touched.
+   is refused. First user is message delivery; others convert when touched.
 3. **One local database per process that must remember.** `daemon.db` (SQLite via
    `@podium/runtime/sqlite`, WAL, `synchronous=FULL`, migrations) holding the link's outbox/inbox
    tables and daemon-only facts. It keeps only what nobody can tell the daemon after a restart: side
@@ -260,7 +258,7 @@ readings, not lifecycle statuses (Kubernetes API conventions).
 ### 6.5 Daemon disk writes
 
 ≈35 features. Needs-to-survive: runtime-event outbox, queue-drain outbox, binding store, engine
-journals, shipping journal, pending-update, machine.json, server-transfer. Settings/identity:
+journals, pending-update, machine.json, server-transfer. Settings/identity:
 config.json, instance files, pid/health. Agent wiring: Claude per-session hook settings, Codex/Grok
 hook files, per-session instructions, browser shims, temp MCP config, credential install. Transfers
 and files: handoff packages, workspace peeks, uploads/attachments, user git/file operations.

@@ -522,7 +522,7 @@ the device or its live work.
 | Header working sessions and occupancy (`headerSessions`) | Live sessions | Live collection |
 | Dock's most recent session (`headerRecentSession`) | The latest session for a checkout | Recent collection |
 | Sessions of an issue (`commandIssueSessions`: workspace, navigation) | That issue's sessions | What the issue comes with (sidebar), else the sessions of one issue |
-| Folder owner (`containingIssueId`: dock git, mail, shipping) | Open issues with a worktree | Sidebar collection |
+| Folder owner (`containingIssueId`: dock git, mail) | Open issues with a worktree | Sidebar collection |
 | Default agent, default machine (`setupDefaultAgent`, `latestMachineSession`) | The latest session | The latest session on the device, else the default |
 | Automation and workflow run session (`setupSessionPresent`) | One session | An ordinary lookup |
 | Command palette issues and sessions (`commandIssues`, `commandSessions`) | Matches and recents | POD-7089: device, then server search |
@@ -530,7 +530,7 @@ the device or its live work.
 | Phone link-target picker (`mobileIssueTargets`) | Matches in one repository | POD-7089 |
 | Web issue pickers (duplicate, relation, parent targets, the overflow menu's target count; `pageIssues`) | Matches | POD-7089: one helper, device first, then server search (coordinator, 2026-11-18). Until then `pageIssues` answers the issues the device holds |
 | Board and phone text filter (`localTextIds`) | Title and reference matches | POD-7089 |
-| Never called in shipping, deleted: shell issues and sessions, issue page explorer, settings session list, phone session roster and mention issues, mission issues, header shipping | — | — |
+| Never called in shipping, deleted: shell issues and sessions, issue page explorer, settings session list, phone session roster and mention issues, mission issues | — | — |
 
 `all-records-readers.test.ts` holds the rest to it: it asks the reader index which question
 kinds answer every record of their kind, and fails on any production use of one outside its

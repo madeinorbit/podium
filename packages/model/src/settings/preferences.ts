@@ -111,8 +111,7 @@ export const CodingRole = RoleBackend.extend({
 })
 export type CodingRole = z.infer<typeof CodingRole>
 
-/** Personal backends for interactive sessions, one-shot background work and
- * bounded shipping repair. */
+/** Personal backends for interactive sessions and one-shot background work. */
 export const Roles = z.object({
   coding: CodingRole.default({}),
   background: RoleBackend.default({ model: 'google/gemini-2.5-flash' }),

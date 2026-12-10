@@ -391,7 +391,7 @@ row R-VIS hides may be resident.
 
 | Input | Deadline (legacy definition it bounds) |
 |---|---|
-| The issue itself (`shownUntil`) | active human issue, or closed top-level human issue (the fold does not decay): never passes. Finished human child: the later of the unread window (7 d past finish) and the read window (24 h past the later of finish and `readAt`), `issueVisibleInSidebar`. Excluded (archived, deleted, `proposed`, `shipping`), agent-audience or unfinished-and-inactive: already passed (`rows.ts:62-106`). |
+| The issue itself (`shownUntil`) | active human issue, or closed top-level human issue (the fold does not decay): never passes. Finished human child: the later of the unread window (7 d past finish) and the read window (24 h past the later of finish and `readAt`), `issueVisibleInSidebar`. Excluded (archived, deleted, `proposed`), agent-audience or unfinished-and-inactive: already passed (`rows.ts:62-106`). |
 | Each member session (`keptBy` `members`, over `sessions`) | archived or shell: already passed (`isRowSeat`). Never finished: never passes. Finished run: 7 d unread / 24 h past read (`sessionRetainsWorklistRow`). Idle finished turn: the same windows counted from the issue's finish (`finishOf`), or never while the issue is unfinished (`visibility.ts:44-70`). |
 | Each issueless session its own checkout seats (`keptBy` `lane`, R3, POD-4745) | The same deadline as a member session. |
 

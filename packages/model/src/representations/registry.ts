@@ -579,7 +579,7 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Issue — 19 retained representations (POD-364 §3 plus normalized shipping)
+// Issue — retained representations (POD-364 §3)
 // ---------------------------------------------------------------------------
 
 const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [

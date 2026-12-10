@@ -294,7 +294,7 @@ async function seed(): Promise<Fixture> {
     createdAt: AT,
   })
 
-  await store.shipping.recordRootIntegrationReceipt({
+  await store.issueIntegration.recordRootIntegrationReceipt({
     rootIssueId: asIssueId('iss_1'),
     approvedHeadSha: 'approved-head',
     descendants: [{ issueId: asIssueId('iss_2'), approvedHeadSha: 'covering-head' }],
@@ -411,11 +411,11 @@ const JSON_COLUMNS: readonly OracleEntry[] = [
   {
     table: 'root_integration_receipts',
     column: 'descendants',
-    reader: 'shipping.rootIntegrationReceipt().descendants',
+    reader: 'issueIntegration.rootIntegrationReceipt().descendants',
     where: 'root_issue_id = ?',
     params: () => ['iss_1'],
     read: async (f) =>
-      (await f.store.shipping.rootIntegrationReceipt(asIssueId('iss_1'), 'approved-head'))
+      (await f.store.issueIntegration.rootIntegrationReceipt(asIssueId('iss_1'), 'approved-head'))
         ?.descendants,
     wrongShapeValue: '{"a":1}',
     onInvalidJson: { kind: 'quarantine', value: [] },

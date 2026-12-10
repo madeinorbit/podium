@@ -351,7 +351,7 @@ export function issueStartEffect(
 /**
  * THE ISSUE'S OWN WORK AS EFFECT RECORDS (POD-6414, moved to the apps by
  * POD-6526). Starting an existing issue, adding an agent or a shell to it,
- * stopping it, cleaning it up, shipping it and refreshing its assistant are
+ * stopping it, cleaning it up and refreshing its assistant are
  * each an effect record targeting the issue, created through `effects.create`
  * (the outbox's `effectCreate`). The server's executors are in
  * `apps/server/src/modules/issues/work-effects.ts`; the old `issues.*` routes
@@ -361,7 +361,6 @@ export const ISSUE_BEGIN_KIND = 'issue.begin'
 export const ISSUE_ADD_SESSION_KIND = 'issue.addSession'
 export const ISSUE_STOP_KIND = 'issue.stop'
 export const ISSUE_CLEANUP_KIND = 'issue.cleanup'
-export const ISSUE_SHIP_KIND = 'issue.ship'
 export const ISSUE_ASSISTANT_KIND = 'issue.assistant'
 
 /** The kinds that act on an existing issue's work (not `issue.start`, which
@@ -371,7 +370,6 @@ export const ISSUE_WORK_KINDS: ReadonlySet<string> = new Set([
   ISSUE_ADD_SESSION_KIND,
   ISSUE_STOP_KIND,
   ISSUE_CLEANUP_KIND,
-  ISSUE_SHIP_KIND,
   ISSUE_ASSISTANT_KIND,
 ])
 
@@ -453,13 +451,12 @@ export function issueSessionEffect(args: {
   }
 }
 
-/** The issue work that starts nothing: stop, cleanup, ship, the assistant. */
-export type IssueWorkAction = 'stop' | 'cleanup' | 'ship' | 'assistant'
+/** The issue work that starts nothing: stop, cleanup, the assistant. */
+export type IssueWorkAction = 'stop' | 'cleanup' | 'assistant'
 
 const ISSUE_ACTION_KIND: Readonly<Record<IssueWorkAction, string>> = {
   stop: ISSUE_STOP_KIND,
   cleanup: ISSUE_CLEANUP_KIND,
-  ship: ISSUE_SHIP_KIND,
   assistant: ISSUE_ASSISTANT_KIND,
 }
 

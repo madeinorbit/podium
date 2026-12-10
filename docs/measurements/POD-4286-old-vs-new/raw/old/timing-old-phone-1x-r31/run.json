@@ -580,7 +580,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -1037,7 +1036,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -1589,7 +1587,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -2024,7 +2021,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -2456,7 +2452,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -3008,7 +3003,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -3465,7 +3459,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -3995,7 +3988,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -4439,7 +4431,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -4896,7 +4887,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -5448,7 +5438,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -5883,7 +5872,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -6315,7 +6303,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -6867,7 +6854,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -7324,7 +7310,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",
@@ -7854,7 +7839,6 @@
               "wireSchemaDigest": "5270c90b905d4439",
               "installKind": "source",
               "deliveryCaps": [
-                "shipping.train.v2",
                 "server-move.v1",
                 "terminal.output.binary.v1",
                 "terminal.picture.v1",

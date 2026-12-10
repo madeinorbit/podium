@@ -55,6 +55,7 @@ import {
 } from '../../../../packages/sync/src/adapters/sqlite/test-support'
 import { userClientPrincipal } from '../gateway/client-principal'
 import { FeedServing } from '../gateway/feed-serving'
+import removedDeliveryStorage from './drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS as ALL_MIGRATIONS } from './drizzle-manifest.generated'
 
 const DRIZZLE_MIGRATIONS = ALL_MIGRATIONS.slice(

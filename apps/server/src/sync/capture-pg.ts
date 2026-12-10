@@ -57,11 +57,11 @@
  * stays the plain statement. The write census (`capture-pg.test.ts`) refuses any other
  * Postgres INSERT, UPDATE or DELETE on a source table.
  *
- * THE SHIPPING GUARDS RIDE ON THE SAME CALL (POD-6986, design 2.5). The shipping and
- * receipt tables' immutability rules, declared once in `store/append-only.ts`, are applied
+ * THE EPIC RECEIPT GUARD RIDES ON THE SAME CALL (POD-6986). The
+ * epic receipt's immutability rule, declared in `store/append-only.ts`, is applied
  * by {@link captureWrite} to every write it is handed ({@link guardedView}): an UPDATE or
- * DELETE of an append-only table is refused when it is built, a conditional rule becomes
- * an in-statement refusal. Because every write on a source table must be a capture form,
+ * DELETE of the append-only table is refused when it is built.
+ * Because every write on a source table must be a capture form,
  * a write that bypassed the guard would already fail the write census.
  *
  * THE ASKING FLAG RIDES ON THE SAME CALL (POD-7123). The input/derivation
@@ -99,7 +99,7 @@ import { getTableConfig, SQLiteBoolean, SQLiteTable } from 'drizzle-orm/sqlite-c
 import { textColumnClass } from '../migrations/pg/schema-classes'
 import { CLEARED_ON_DELETE } from '../migrations/schema'
 import { askingNeeded } from '../migrations/session-asks-user'
-import { type WriteGuardForm, writeGuard } from '../store/append-only'
+import { writeGuard } from '../store/append-only'
 import { bindingFor } from '../store/executor/binding'
 import { askingSatelliteCtes, askingSessionView } from './asking-pg'
 import { CAPTURE_COLUMNS, type CaptureColumns } from './capture-columns'
@@ -883,45 +883,10 @@ export function captureWrite<B>(
   return builder
 }
 
-/** The columns an upsert's DO UPDATE assigns, read from its rendered ON CONFLICT. */
-function upsertSetColumns(builder: PgWriteBuilder): string[] {
-  const conflict = builder.config.onConflict
-  if (conflict === undefined) return []
-  const text = builder.dialect.sqlToQuery(conflict).sql
-  const at = text.indexOf(' do update set ')
-  if (at < 0) return []
-  const until = text.indexOf(' where ', at)
-  return [...text.slice(at, until < 0 ? undefined : until).matchAll(/"((?:[^"]|"")+)" = /g)].map(
-    (match) => (match[1] as string).replaceAll('""', '"'),
-  )
-}
-
-/**
- * The builder as its shipping guard writes it (`store/append-only.ts`, `writeGuard`):
- * itself for a table no rule guards; otherwise a view whose WHERE, or whose upsert's
- * DO UPDATE, carries the in-statement refusal. Throws the trigger's refusal for a write
- * no row of the table may take.
- */
+/** Refuse changes to the immutable epic receipt before building a Postgres write. */
 function guardedView(builder: PgWriteBuilder, op: WriteOp): PgWriteBuilder {
-  const upsert = op === 'i' && isUpsert(builder)
-  const form: WriteGuardForm | undefined = writeGuard({
-    table: getTableName(builder.config.table),
-    op,
-    setColumns: op === 'u' ? setColumnsOf(builder) : upsert ? upsertSetColumns(builder) : [],
-    upsert,
-  })
-  if (form === undefined) return builder
-  const config = { ...builder.config }
-  if (form.where !== undefined && op !== 'i') config.where = form.where(builder.config.where)
-  if (form.conflict !== undefined && builder.config.onConflict !== undefined) {
-    const conflict = builder.config.onConflict
-    const text = builder.dialect.sqlToQuery(conflict).sql
-    const hasWhere = text.indexOf(' where ', text.indexOf(' do update set ')) >= 0
-    config.onConflict = hasWhere
-      ? sql`${conflict} and ${form.conflict}`
-      : sql`${conflict} where ${form.conflict}`
-  }
-  return Object.assign(Object.create(builder) as PgWriteBuilder, { config })
+  writeGuard({ table: getTableName(builder.config.table), op, upsert: op === 'i' && isUpsert(builder) })
+  return builder
 }
 
 // ---------------------------------------------------------------------------

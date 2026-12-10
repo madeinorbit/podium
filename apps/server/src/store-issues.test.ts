@@ -5,14 +5,14 @@ import {
   asIssueId,
   asMachineId,
   firstAdminMemberId,
-  integrationReceiptMatchesOrder,
+  integrationReceiptMatches,
 } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from './store'
-import type { RootIntegrationReceiptStore } from './store/shipping'
+import type { RootIntegrationReceiptStore } from './store/issue-integration'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
 import { storeSql } from './test-support/store-sql'
@@ -21,8 +21,8 @@ const T0 = '2026-08-12T09:00:00.000Z'
 const T1 = '2026-08-12T09:01:00.000Z'
 
 /**
- * SQLite's shipping triggers, probed with raw statements: `probe` runs on SQLite only.
- * Postgres has no triggers; its guarded writes carry the rules (`store/shipping-guards.test.ts`)
+ * SQLite's receipt triggers, probed with raw statements: `probe` runs on SQLite only.
+ * Postgres has no triggers; its guarded writes carry the rules (`store/immutability-census.test.ts`)
  * and `store/immutability-census.test.ts` proves no definition can break them (POD-6986).
  */
 function onSqliteTriggers(probe: () => void): void {
@@ -287,9 +287,9 @@ describe('store issues', () => {
   })
 })
 
-describe('shipping durable store', () => {
+describe('issue integration receipt store', () => {
   it('persists typed root integration receipts as immutable pre-admission proof', async () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'podium-root-integration-')), 'shipping.db')
+    const file = join(mkdtempSync(join(tmpdir(), 'podium-root-integration-')), 'issue-integration.db')
     const childA = {
       issueId: asIssueId('iss_child_a'),
       approvedHeadSha: 'sha-a',
@@ -307,14 +307,14 @@ describe('shipping durable store', () => {
     const s = await openTestStore(file)
     await s.issues.upsertIssue(fixtureWriteScope(), base())
 
-    expect(await s.shipping.recordRootIntegrationReceipt(receipt)).toEqual(canonical)
-    expect(await s.shipping.recordRootIntegrationReceipt(canonical)).toEqual(canonical)
+    expect(await s.issueIntegration.recordRootIntegrationReceipt(receipt)).toEqual(canonical)
+    expect(await s.issueIntegration.recordRootIntegrationReceipt(canonical)).toEqual(canonical)
     expect(
-      await s.shipping.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
+      await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
     ).toEqual(canonical)
-    expect(await s.shipping.rootIntegrationReceipt(receipt.rootIssueId, 'other-head')).toBeNull()
+    expect(await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, 'other-head')).toBeNull()
     await expect(
-      s.shipping.recordRootIntegrationReceipt({
+      s.issueIntegration.recordRootIntegrationReceipt({
         ...receipt,
         descendants: [childA],
       }),
@@ -337,7 +337,7 @@ describe('shipping durable store', () => {
     await s.close()
     const restarted = await openTestStore(file)
     expect(
-      await restarted.shipping.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
+      await restarted.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
     ).toEqual(canonical)
     await restarted.close()
   })
@@ -354,13 +354,13 @@ describe('shipping durable store', () => {
       approvedHeadSha: 'sha-b',
     }
     await s.issues.upsertIssue(fixtureWriteScope(), base())
-    await s.shipping.recordRootIntegrationReceipt({
+    await s.issueIntegration.recordRootIntegrationReceipt({
       rootIssueId,
       approvedHeadSha: 'integrated-root-head',
       descendants: [childA, childB],
     })
 
-    const admissionProofs: RootIntegrationReceiptStore = s.shipping
+    const admissionProofs: RootIntegrationReceiptStore = s.issueIntegration
     const current = await admissionProofs.rootIntegrationReceipt(
       rootIssueId,
       'integrated-root-head',
@@ -368,14 +368,14 @@ describe('shipping durable store', () => {
     expect(current).not.toBeNull()
     if (!current) throw new Error('expected typed integration proof')
     expect(
-      integrationReceiptMatchesOrder(current, {
+      integrationReceiptMatches(current, {
         issueId: rootIssueId,
         approvedHeadSha: 'integrated-root-head',
         descendantManifest: [childB, childA],
       }),
     ).toBe(true)
     expect(
-      integrationReceiptMatchesOrder(current, {
+      integrationReceiptMatches(current, {
         issueId: rootIssueId,
         approvedHeadSha: 'integrated-root-head',
         descendantManifest: [childA],

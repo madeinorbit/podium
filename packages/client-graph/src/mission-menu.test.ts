@@ -185,7 +185,7 @@ it('keeps source lanes and targets exact without reading hidden repositories or 
   expect(work[3]).toEqual(work[2])
 })
 
-it('distinguishes same-path peers and picks the longest containing source while shipping keeps its first-group rule', () => {
+it('distinguishes same-path peers and picks the longest containing source while repository scope keeps its first-group rule', () => {
   const { pool, view, input } = fixture(1)
   const sourceId = asMachineId('source'), peerId = asMachineId('peer'), repoId = asRepoId('shared')
   const path = '/repo/.worktrees/task'
@@ -219,8 +219,8 @@ it('distinguishes same-path peers and picks the longest containing source while 
     const deeper = { ...picked, cwd: `${nestedPath}/feature/src` }
     input.set('session:picked', deeper)
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'picked', value: deeper }] })
-    expect(headerEntities(pool).shippingScope(deeper.cwd, sourceId)?.repoPath).toBe('/repo')
-    expect(headerEntities(pool).shippingScope(deeper.cwd, sourceId)?.handoff)
+    expect(headerEntities(pool).repositoryScope(deeper.cwd, sourceId)?.repoPath).toBe('/repo')
+    expect(headerEntities(pool).repositoryScope(deeper.cwd, sourceId)?.handoff)
       .toEqual({ repositoryId: 'nested', repoPath: nestedPath, worktreePath: `${nestedPath}/feature` })
     expect(availability([owned, peer, nested]).blocker).toBeUndefined()
     const wildcard: HeaderRows['repository'] = { ...source, machineId: undefined,
@@ -229,7 +229,7 @@ it('distinguishes same-path peers and picks the longest containing source while 
     const underUnknown = { ...deeper, cwd: `${nestedPath}/feature/unknown/src` }
     input.set('session:picked', underUnknown)
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'picked', value: underUnknown }] })
-    expect(headerEntities(pool).shippingScope(underUnknown.cwd, sourceId)?.handoff)
+    expect(headerEntities(pool).repositoryScope(underUnknown.cwd, sourceId)?.handoff)
       .toEqual({ repositoryId: 'nested', repoPath: nestedPath, worktreePath: `${nestedPath}/feature` })
     expect(availability([owned, peer, nested, wildcard]).blocker).toBeUndefined()
   } finally { menu.stop() }

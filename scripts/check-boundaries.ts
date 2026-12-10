@@ -3447,42 +3447,6 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
       'The private Drizzle adapter compiles a trusted statement string; bound values are handed to the query client separately.',
   },
   {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'refusalTerm',
-    argument: 'literal(text)',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'updateCases',
-    argument: "`${row('workspace_id')} IS NOT NULL`",
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'updateCases',
-    argument: 'rule.fence.refuses(row)',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
-    file: 'apps/server/src/store/append-only.ts',
-    owner: 'writeGuard',
-    argument: 'fence.refuses(rowOf(shape.table))',
-    count: 1,
-    derivedBy: 'apps/server/src/store/shipping-guards.test.ts',
-    reason:
-      'The write-fence compiler uses the finite schema guard declarations and quotes its refusal text.',
-  },
-  {
     file: 'apps/server/src/store/conversations/search-pg.ts',
     owner: 'conversationMatches',
     argument: 'conversationSearchVector((name) => `c."${name}"`)',

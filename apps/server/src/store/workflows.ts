@@ -101,8 +101,7 @@ function required<T>(value: T | null, message: string): T {
  * A JSON text column, parsed for the schema that validates it.
  *
  * KEPT, and it is a rule 6 DECISION rather than a driver artefact. None of this
- * file's JSON columns is `mode: 'json'` (checked against `schema.ts`: the only
- * five in the tree are shipping's), so drizzle hands back the string and this is
+ * file's JSON columns is `mode: 'json'`, so drizzle hands back the string and this is
  * where it becomes a value. The `fallback` swallows a PARSE error and the zod
  * `.parse()` at each call site then refuses a wrong SHAPE — two different
  * failures with two different answers, which is the behaviour the corrupt-blob

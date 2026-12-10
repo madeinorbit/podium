@@ -83,8 +83,8 @@ export const DOCK_ROW = 'text-[12px] leading-[1.4]'
  *  the facts a row parks on its right edge. */
 export const DOCK_STAMP = 'font-mono shell-type-micro leading-none'
 
-/** The status pill: a quiet 24px tag on the card fill, the same object whether
- *  it opens the status menu or (shipping) is held by the service. */
+/** The status pill: a quiet 24px tag on the card fill, the same object when
+ *  it opens the status menu. */
 const STATUS_PILL =
   'h-6 flex-none gap-1.5 rounded-[6px] border border-border bg-card px-[9px] text-[12px] font-normal text-foreground'
 

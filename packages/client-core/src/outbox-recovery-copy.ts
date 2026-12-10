@@ -273,7 +273,6 @@ const EFFECT_LABELS: Readonly<Record<string, string>> = {
   'issue.stop': 'Stop the task',
   'issue.addSession': 'Add a session',
   'issue.cleanup': 'Clean up the task',
-  'issue.ship': 'Ship the task',
   'issue.assistant': 'Refresh the assistant',
   'issue.merge': 'Merge the task',
   'issue.rebase': 'Rebase the task',

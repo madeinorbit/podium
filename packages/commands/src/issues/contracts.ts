@@ -2288,7 +2288,6 @@ const NON_MUTATING_NAMES = [
   'count',
   'deck',
   'depReport',
-  'deliveryReceipt',
   'doctor',
   'epicStatus',
   'events',

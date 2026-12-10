@@ -62,8 +62,6 @@
     "apps/server/src/migrations/session-owner-binding.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/migrations/session-owner-is-its-starter.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/migrations/session-reconnecting-is-live.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
-    "apps/server/src/migrations/shipping-recovery-debt.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
-    "apps/server/src/migrations/shipping-train-proof-authority.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/migrations/snapshot-catalogue.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/migrations/snapshot-verifier-boundary.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/migrations/snapshot-verifier.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
@@ -93,7 +91,8 @@
     "apps/server/src/store/planner-statistics.test.ts": "Tests the SQLite planner statistics refresh (ANALYZE, PRAGMA optimize); on Postgres autoanalyze owns this and the refresh is a no-op (design 2.8).",
     "apps/server/src/store/retention-prune-plans.test.ts": "Pins the SQLite plans of the retention deletes (EXPLAIN QUERY PLAN, POD-7035); their Postgres plans are query-plan-audit.pg.test.ts's planner choices (POD-7118).",
     "apps/server/src/store/retention.test.ts": "Reads the tables the SQLite migration chain creates (sqlite_master) and the FTS shadow tables only SQLite has; the Postgres twin declares the same tables, table for table (migrations/pg/schema-parity.test.ts) (POD-7118).",
-    "apps/server/src/sync/first-download.history.test.ts": "Measures the first download's SQLite plans and statement counts at history x1 and x10 on a file store, under SQLite's ANALYZE (POD-7085); the Postgres plans of the same shapes are query-plan-audit.pg.test.ts's (POD-7118)."
+    "apps/server/src/sync/first-download.history.test.ts": "Measures the first download's SQLite plans and statement counts at history x1 and x10 on a file store, under SQLite's ANALYZE (POD-7085); the Postgres plans of the same shapes are query-plan-audit.pg.test.ts's (POD-7118).",
+    "apps/server/src/migrations/delivery-removal.test.ts": "Tests the SQLite retirement migration against populated historical data. Postgres has its generated baseline and chain parity checks."
   },
   "pending": [],
   "beyondStoreShard": {
@@ -349,11 +348,6 @@
     "apps/server/src/modules/shells/claim.test.ts": "Real dock shell claims through the sync-write transaction, including replacement and workspace isolation, must hold on both engines.",
     "apps/server/src/modules/shells/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/shells/shell-owner-precedence.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/shipping/covered-prefix-recovery.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/shipping/lane-commit-cost.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/shipping/lease-projection-fold.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/shipping/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/shipping/shipwright.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sync-write/entry.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/updates/artifact-route.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/updates/coordinator-convergence.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

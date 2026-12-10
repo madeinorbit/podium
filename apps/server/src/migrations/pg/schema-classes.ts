@@ -22,11 +22,9 @@
  *    them that existed there hold is exact `toISOString()` form (counts in
  *    `schema-overrides.ts`); `workspace_secrets.updated_at` came later (POD-7013) and is
  *    filled from `server_secrets.updated_at`, which was counted.
- *  - `json`: the six `mode: 'json'` columns, the `…_json` columns, and the columns
+ *  - `json`: the `mode: 'json'` columns, the `…_json` columns, and the columns
  *    whose every stored value on that database is a JSON object or array and whose
- *    writer is `JSON.stringify` (issues.blocked_by, offers.actions, …), including the
- *    shipping documents, which have no rows there yet but are written and read only as
- *    JSON. A column holding JSON in some rows and plain text in others (meta.value,
+ *    writer is `JSON.stringify` (issues.blocked_by, offers.actions, …). A column holding JSON in some rows and plain text in others (meta.value,
  *    user_layout.value, applied_mutations.result, and so
  *    workspace_meta.value, which is filled from meta.value) is `text`: `json` would refuse
  *    the plain values.

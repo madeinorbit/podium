@@ -200,7 +200,7 @@ describe('applyGrant', () => {
   it('reports rejected and does not restart when it cannot accept the delivery method', async () => {
     // A source daemon: it reports no delivery capability at all now that git
     // delivery is retired, so a feed target is one it must refuse for itself.
-    const d = deps({ caps: ['podium.shipping-train'] })
+    const d = deps({ caps: ['machine.queries.v1'] })
     await applyGrant({ type: 'updateGrant', grantId: 'g1', target }, d)
     expect(d.restart).not.toHaveBeenCalled()
     expect(d.report).toHaveBeenCalledWith(

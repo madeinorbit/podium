@@ -1048,7 +1048,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       const sqlite = await onSqlite(store, write)
       const pg = await onPostgres(executor, write, differences)
       if ('refused' in sqlite && 'refused' in pg) {
-        // A shipping guard's refusal is the same rule on both, so the same message; a
+        // A receipt guard's refusal is the same rule on both, so the same message; a
         // constraint's wording is each engine's own.
         if (GUARD_TEXTS.has(sqlite.refused) || GUARD_TEXTS.has(pg.refused)) {
           if (sqlite.refused !== pg.refused) {
@@ -1079,7 +1079,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       else differences.push(line)
     }
     console.log(
-      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by the shipping guards on both engines`,
+      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by the receipt guard on both engines`,
     )
     expect(differences).toEqual([])
     expect(compared).toBeGreaterThan(500)

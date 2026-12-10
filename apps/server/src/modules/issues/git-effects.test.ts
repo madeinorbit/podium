@@ -203,7 +203,7 @@ describe('issue git operations stay on the pinned machine', () => {
     await crud.update(writer, nested.id, { branch: 'issue/nested' })
     await crud.close(writer, nested.id)
     await crud.close(writer, child.id)
-    await o.store.shipping.recordRootIntegrationReceipt({
+    await o.store.issueIntegration.recordRootIntegrationReceipt({
       rootIssueId: child.id,
       approvedHeadSha: sha,
       descendants: [{ issueId: nested.id, approvedHeadSha: sha }],
@@ -255,7 +255,7 @@ describe('issue git operations stay on the pinned machine', () => {
         ? []
         : [{ op: 'revParseVerify', cwd: intWorktree, args: { ref: intBranch } }]),
     ])
-    const receipt = await o.store.shipping.rootIntegrationReceipt(id, sha)
+    const receipt = await o.store.issueIntegration.rootIntegrationReceipt(id, sha)
     if (mode === 'conflict') expect(receipt).toBeNull()
     else
       expect(receipt?.descendants).toEqual(

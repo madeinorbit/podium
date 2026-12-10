@@ -108,7 +108,7 @@ export interface SyncWriteContext {
   readonly expectedRevision: number | undefined
   /** The caller's out-of-scope confirmation, as the envelope carried it. The
    *  target check has already honoured it; a family whose service decides
-   *  scope again (shipping) reads it here. */
+   *  scope again reads it here. */
   readonly confirmed: boolean
   readonly ledger: SyncWriteLedger
   /**

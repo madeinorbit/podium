@@ -2,7 +2,7 @@
  * THE ISSUE COMMANDS THAT ACT ON MACHINES OR GIT, ON THE ONE WRITE PATH
  * (POD-6603, ADR 12 D2/D9).
  *
- * Start, add a session or a shell, stop, clean up, ship, refresh the assistant,
+ * Start, add a session or a shell, stop, clean up, refresh the assistant,
  * answer the Tray's question, the git actions and integrate: each command's
  * write is an effect record, created through `effects.create` on `sync.submit`.
  * For each: the record arrives through `sync.submit` with its provenance and a
@@ -74,7 +74,6 @@ const CASES: Readonly<Record<string, CommandCase>> = {
   addShell: { kind: 'issue.addSession', input: () => ({ shell: true, ...sessionId() }) },
   stop: { kind: 'issue.stop', input: () => ({}) },
   cleanup: { kind: 'issue.cleanup', input: () => ({}) },
-  ship: { kind: 'issue.ship', input: () => ({}) },
   refreshAssistant: { kind: 'issue.assistant', input: () => ({}) },
   answerQuestion: { kind: 'session.answer', input: () => ({ via: 'issue', text: 'yes' }) },
   action: { kind: 'issue.merge', input: () => ({}) },
@@ -249,7 +248,6 @@ describe('with no daemon to run it, the old command creates nothing and never do
       vi.spyOn(workflow, 'addSession'),
       vi.spyOn(workflow, 'addShell'),
       vi.spyOn(workflow, 'cleanup'),
-      vi.spyOn(o.reg.shipping, 'enqueueCurrent'),
     ]
     return async (name: keyof typeof CASES, issueId: string) => {
       expect(entry).not.toHaveBeenCalled()
@@ -272,7 +270,6 @@ describe('with no daemon to run it, the old command creates nothing and never do
     'addSession',
     'addShell',
     'cleanup',
-    'ship',
   ] as const)('%s with work for the machine: refused, naming the machine', async (name) => {
     const o = await makeOracle()
     const issue = await pinnedAway(o, `${name} away`, true)

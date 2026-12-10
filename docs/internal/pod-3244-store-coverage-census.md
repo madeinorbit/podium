@@ -158,11 +158,6 @@ Every method in these files is reached only through a caller. There is no test t
 ### The five large repositories
 
 <!-- census:largest-repositories -->
-**`apps/server/src/store/shipping.ts`** — 50 public methods; 3 never executed; 15 executed but never named.
-
-- Never executed: `issueIdForOrder`, `issueIdsForOrders`, `isolateTrainFailure`
-- Executed, never named: `shippingEvidence`, `shippingEvidenceForSource`, `recordShippingEvidence`, `createOrReturnActiveOrder`, `activeTrainsForLane`, `releaseTrain`, `recordNativeStackEdge`, `hasNativeStackEdge`, `hasAttemptCustody`, `assertEffectDispatchCustody`, `commitEffectResult`, `commitCancellationHold`, `commitCustodyHold`, `cancelAttemptAndOrder`, `completeVerifiedTrain`
-
 **`apps/server/src/store/issues.ts`** — 42 public methods; 1 never executed; 10 executed but never named.
 
 - Never executed: `purgeIssueUserState`
