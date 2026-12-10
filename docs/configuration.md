@@ -234,6 +234,14 @@ containers on one host share is fine. A network mount (NFS, SMB) is not: hard li
 create may not be atomic there; use `s3`. A FAT or exFAT disk has no hard links; the store finds
 that out once and uses the lock file there too.
 
+**Every process reaches the same files.** A server with more than one process must give all of
+them the same file storage: the same state directory on one host for `local`, or the same
+bucket for `s3`. One process often writes a file that another reads. A save from the editor is
+the clearest case: the api process that takes the save stores its text, and the machine process
+that holds the machine's link reads it back for the machine. The text stays in file storage
+until the save ends, so a saved file (perhaps a `.env`) is protected at rest only as well as the
+configured storage protects it.
+
 ### `PODIUM_CONNECT`, `PODIUM_CONNECT_URL`, `PODIUM_CONNECT_PROBE_KEYS`
 
 Podium Connect is the small service at `connect.podium.do` that lets a client

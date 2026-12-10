@@ -359,21 +359,22 @@ describe('POD-7505: a root-addressed save never goes into .git', () => {
     expect(writesIntoGitDir(root, path)).toBe(refused)
   })
 
-  it('the request never reaches the machine', async () => {
+  it('the save is refused at creation and no command reaches the machine', async () => {
     const before = f.daemonFrames(f.machines.alice).length
-    expect(
-      await registry().modules.rpc.writeFile({
+    const alice = (await f.as('alice')).trpc
+    await expect(
+      alice.files.write.mutate({
         machineId: f.machines.alice,
         root: REPO_PATH,
         path: `${REPO_PATH}/.git/config`,
         content: '[core]\n\tfsmonitor = touch /tmp/pwned\n',
       }),
-    ).toEqual({ ok: false, error: 'refusing to write inside .git' })
+    ).rejects.toThrow(/refusing to write inside \.git/)
     expect(
       f
         .daemonFrames(f.machines.alice)
         .slice(before)
-        .filter((frame) => frame.type === 'fileWriteRequest'),
+        .filter((frame) => frame.type === 'machineCommand' && frame.kind === 'file.write'),
     ).toEqual([])
   })
 })

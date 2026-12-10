@@ -25,6 +25,12 @@
  * - THE SWEEP is two background jobs (`sweep-jobs.ts`, POD-7291): waiting commands past
  *   `start_by` expire, and ended commands leave after their retention. A background worker runs
  *   them; this service keeps no timer for them.
+ * - COMMAND FILES (POD-8060): the process holding the socket also answers the daemon's reads of
+ *   a running command's files (`command-file-reads.ts`, wired with the link's frames), from the
+ *   database and the workspace's file storage, frame by frame. Nothing else here changes: a
+ *   command's file rows go in the transaction that ends it (`announceEnded`).
+ * - A RESULT OF A COMMAND THE SERVER ALREADY ENDED (a person stopped waiting, the cancel rule
+ *   `abandon`) is dropped; its stored cancel is cleared, so it is not sent again.
  *
  * In memory: which machines have stated their mark on a socket of this process (live runtime
  * state, cleared on disconnect), and a promise chain per machine that keeps its frames in

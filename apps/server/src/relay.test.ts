@@ -7404,8 +7404,8 @@ describe('listDir routing', () => {
         length: 1,
       })
       .catch(() => {})
-    void reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' })
-    const types = ['dirListRequest', 'fileWriteRequest']
+    // A save names its repository in its `file.write` command's body (write-command.test.ts).
+    const types = ['dirListRequest']
     const asset = () =>
       daemon.find((m) => m.type === 'machineQuery' && m.kind === 'file.asset') as
         | Extract<ControlMessage, { type: 'machineQuery' }>
@@ -7440,9 +7440,6 @@ describe('listDir routing', () => {
         length: 1,
       }),
     ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
-    expect(
-      await reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' }),
-    ).toMatchObject({ ok: false, error: refusal })
     expect(
       daemon.filter(
         (m) =>
@@ -7517,10 +7514,6 @@ describe('listDir routing', () => {
         length: 1,
       }),
     ).rejects.toMatchObject({ reason: 'machine-too-old' })
-    expect(await rpc.writeFile({ machineId, root, path: '/w/a', content: 'x' })).toMatchObject({
-      ok: false,
-      error,
-    })
     await expect(
       reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
         op: 'logPanel',

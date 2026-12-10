@@ -2193,13 +2193,24 @@ export class EffectModel extends EntityModel {
   @lazy get cancelling(): boolean {
     return this.cancelRequested && this.inFlight
   }
-  /** Whether a person may cancel the command now, by its kind's cancel rule. */
+  /**
+   * Whether a person may cancel the command now, by its kind's cancel rule. Under `abandon`
+   * (POD-8060) a started command may be given up while its machine is offline ("Stop waiting");
+   * the server refuses it while the machine is online and decides for one it has handed over.
+   */
   @lazy get canCancel(): boolean {
     const rule = this.commandView?.cancel
     if (rule === undefined || rule === 'never' || !this.inFlight || this.cancelRequested) {
       return false
     }
+    if (rule === 'abandon') return this.status === 'pending' || this.machineOnline === false
     return rule === 'any-time' || this.status === 'pending'
+  }
+  /** The cancel's words: "Stop waiting" for a started command its machine may still finish. */
+  @lazy get cancelLabel(): 'Cancel' | 'Stop waiting' {
+    return this.commandView?.cancel === 'abandon' && this.status === 'running'
+      ? 'Stop waiting'
+      : 'Cancel'
   }
   /** The command's status in words: a title, one line, its tone, and any detail. */
   @lazy({ equals: compareStructural }) get statusText(): CommandStatusText | undefined {

@@ -18,6 +18,8 @@ export interface CommandRecordLike {
   readonly kind: string
   readonly inFlight: boolean
   readonly canCancel: boolean
+  /** The cancel's words; "Cancel" when absent. */
+  readonly cancelLabel?: string
   readonly cancelling: boolean
   readonly statusText: CommandStatusText | undefined
 }
@@ -40,6 +42,8 @@ export interface CommandStripRow {
   readonly detail: readonly string[] | undefined
   /** Cancel is offered: the kind allows it now, and nobody asked yet. */
   readonly canCancel: boolean
+  /** Its words: "Cancel", or "Stop waiting" for a started save its machine may still finish. */
+  readonly cancelLabel: string
   /** Ended: the row can be put away. */
   readonly canDismiss: boolean
 }
@@ -65,6 +69,7 @@ export function commandStripView(
       tone: text.tone,
       detail: text.detail,
       canCancel: record.canCancel,
+      cancelLabel: record.cancelLabel ?? 'Cancel',
       canDismiss: !record.inFlight,
     })
   }

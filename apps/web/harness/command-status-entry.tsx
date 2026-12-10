@@ -1,10 +1,13 @@
 /**
  * The issue page's machine command strip (POD-8015), in every state a worktree removal shows,
- * with the declaration's real words. `?theme=light` draws the light theme.
+ * and the states of a file save (POD-8060), with the declarations' real words. `?theme=light`
+ * draws the light theme.
  */
 import {
+  type AnyCommandStatus,
   type CommandStatusInput,
   commandStatusText,
+  fileWriteStatus,
   worktreeFreeStatus,
 } from '@podium/protocol/command-status'
 import { createRoot } from 'react-dom/client'
@@ -34,15 +37,16 @@ const CLOSED = {
 const record = (
   id: string,
   input: Omit<CommandStatusInput, 'kind' | 'formatTime'>,
-  flags: { inFlight: boolean; canCancel: boolean },
+  flags: { inFlight: boolean; canCancel: boolean; cancelLabel?: string },
+  view: AnyCommandStatus = worktreeFreeStatus,
 ): CommandRecordLike => ({
   id,
-  kind: worktreeFreeStatus.kind,
+  kind: view.kind,
   ...flags,
   cancelling: input.cancelRequested && flags.inFlight,
-  statusText: commandStatusText(worktreeFreeStatus, {
+  statusText: commandStatusText(view, {
     ...input,
-    kind: worktreeFreeStatus.kind,
+    kind: view.kind,
     formatTime: () => '14:30',
   }),
 })
@@ -112,6 +116,83 @@ const SCENES: { label: string; records: CommandRecordLike[]; closed?: boolean }[
     closed: false,
   },
   { label: 'Closed issue with a worktree, nothing asked yet', records: [] },
+  {
+    label: 'Save: saving on the machine',
+    records: [
+      record(
+        'fs',
+        { status: 'running', cancelRequested: false, machineOnline: true, machineName: 'build-box' },
+        { inFlight: true, canCancel: false },
+        fileWriteStatus,
+      ),
+    ],
+    closed: false,
+  },
+  {
+    label: 'Save: the machine is offline',
+    records: [
+      record(
+        'fw',
+        {
+          status: 'pending',
+          cancelRequested: false,
+          machineOnline: false,
+          machineName: 'build-box',
+          deadline: '2026-12-09T14:30:00.000Z',
+        },
+        { inFlight: true, canCancel: true },
+        fileWriteStatus,
+      ),
+    ],
+    closed: false,
+  },
+  {
+    label: 'Save: the machine went offline after it took the save',
+    records: [
+      record(
+        'fa',
+        { status: 'running', cancelRequested: false, machineOnline: false, machineName: 'build-box' },
+        { inFlight: true, canCancel: true, cancelLabel: 'Stop waiting' },
+        fileWriteStatus,
+      ),
+    ],
+    closed: false,
+  },
+  {
+    label: 'Save: the file changed on the machine',
+    records: [
+      record(
+        'fc',
+        {
+          status: 'failed',
+          cancelRequested: false,
+          error: { code: 'conflict', message: '' },
+          result: { baseHash: '1765290000000:2048' },
+          machineName: 'build-box',
+        },
+        { inFlight: false, canCancel: false },
+        fileWriteStatus,
+      ),
+    ],
+    closed: false,
+  },
+  {
+    label: 'Save: stopped waiting',
+    records: [
+      record(
+        'fx',
+        {
+          status: 'unknown',
+          cancelRequested: true,
+          error: { code: 'abandoned', message: '' },
+          machineName: 'build-box',
+        },
+        { inFlight: false, canCancel: false },
+        fileWriteStatus,
+      ),
+    ],
+    closed: false,
+  },
 ]
 
 function Harness() {

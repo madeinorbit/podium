@@ -32,6 +32,7 @@ describe('commandStripView', () => {
         tone: 'waiting',
         detail: undefined,
         canCancel: true,
+        cancelLabel: 'Cancel',
         canDismiss: false,
       },
     ])

@@ -1,12 +1,13 @@
 import { TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { ControlMessage, DaemonMessage } from './daemon'
+import { DirListRequestMessage, DirListResultMessage } from './messages'
 import {
-  DirListRequestMessage,
-  DirListResultMessage,
-  FileWriteRequestMessage,
-  FileWriteResultMessage,
-} from './messages'
+  MACHINE_COMMAND_FILE_CHUNK_BYTES,
+  MachineCommandFileDataMessage,
+  MachineCommandFileReadMessage,
+} from './messages/machine-command-files'
+import { FileWriteCommandBody, MACHINE_COMMAND_KINDS } from './messages/machine-commands'
 import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
 
 describe('file RPC messages', () => {
@@ -29,25 +30,17 @@ describe('file RPC messages', () => {
     ).toMatchObject({ content: 'hi' })
   })
 
-  it('parses a fileWriteRequest and a conflict result', () => {
-    expect(
-      FileWriteRequestMessage.parse({
-        type: 'fileWriteRequest',
-        requestId: 'fw1',
-        cwd: '/repo',
-        path: '/repo/a.ts',
-        content: 'x',
-        baseHash: '1:1',
-      }).type,
-    ).toBe('fileWriteRequest')
-    expect(
-      FileWriteResultMessage.parse({
-        type: 'fileWriteResult',
-        requestId: 'fw1',
-        ok: false,
-        conflict: true,
-      }).conflict,
-    ).toBe(true)
+  it('a save is the machine command file.write, whose body holds no text (POD-8060)', () => {
+    expect(MACHINE_COMMAND_KINDS).toContain('file.write')
+    const body = FileWriteCommandBody.parse({
+      cwd: '/repo',
+      repoRoot: '/repo',
+      path: '/repo/a.ts',
+      baseHash: '1:1',
+      size: 1,
+      content: 'x',
+    })
+    expect(body).toEqual({ cwd: '/repo', repoRoot: '/repo', path: '/repo/a.ts', baseHash: '1:1', size: 1 })
   })
 
   it('TranscriptItem accepts optional toolPaths', () => {
@@ -58,6 +51,44 @@ describe('file RPC messages', () => {
       toolPaths: ['/repo/a.ts'],
     })
     expect(item.toolPaths).toEqual(['/repo/a.ts'])
+  })
+})
+
+describe('command file frames (POD-8060)', () => {
+  it('a read goes daemon to server, its chunk or refusal server to daemon', () => {
+    const read = {
+      type: 'machineCommandFileRead',
+      requestId: 'r1',
+      commandId: 'effect:eff_1',
+      name: 'text',
+      offset: 0,
+      length: MACHINE_COMMAND_FILE_CHUNK_BYTES,
+    }
+    expect(DaemonMessage.parse(read)).toEqual(MachineCommandFileReadMessage.parse(read))
+    expect(
+      MachineCommandFileReadMessage.safeParse({ ...read, length: MACHINE_COMMAND_FILE_CHUNK_BYTES + 1 })
+        .success,
+    ).toBe(false)
+    expect(MachineCommandFileReadMessage.safeParse({ ...read, name: '../x' }).success).toBe(false)
+    const data = {
+      type: 'machineCommandFileData',
+      requestId: 'r1',
+      ok: true,
+      size: 1,
+      sha256: 'a'.repeat(64),
+      dataBase64: 'eA==',
+    }
+    expect(ControlMessage.parse(data)).toEqual(MachineCommandFileDataMessage.parse(data))
+    const refused = { type: 'machineCommandFileData', requestId: 'r1', ok: false, reason: 'not-yours' }
+    expect(ControlMessage.parse(refused)).toMatchObject({ ok: false, reason: 'not-yours' })
+    expect(
+      MachineCommandFileDataMessage.safeParse({ ...refused, reason: 'something-else' }).success,
+    ).toBe(false)
+  })
+
+  it('the old write frames are gone from both unions', () => {
+    expect(ControlMessage.safeParse({ type: 'fileWriteRequest', requestId: 'x' }).success).toBe(false)
+    expect(DaemonMessage.safeParse({ type: 'fileWriteResult', requestId: 'x' }).success).toBe(false)
   })
 })
 

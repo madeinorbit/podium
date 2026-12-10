@@ -7,6 +7,7 @@ import {
   asMutationId,
   asSessionId,
   mintDeviceId,
+  resolveMachinePath,
   type UsageBucketWire,
   type UsageSourceWire,
 } from '@podium/model'
@@ -114,25 +115,37 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     const bob = (await f.as('bob')).trpc
     const input = { sessionId: f.sessions.bob, path: 'review.txt', content: 'hello' }
     await expect(alice.files.write.mutate(input)).rejects.toThrow(/not found/i)
+    // A save is a `file.write` command for the session's machine; its text is not in the body.
     const writes = (who: 'alice' | 'bob') =>
       f
         .daemonFrames(f.machines[who])
-        .filter((frame) => frame.type === 'fileWriteRequest' && frame.path === input.path)
+        .flatMap((frame) =>
+          frame.type === 'machineCommand' && frame.kind === 'file.write' ? [frame] : [],
+        )
     expect(writes('bob')).toEqual([])
     expect(writes('alice')).toEqual([])
     const pending = bob.files.write.mutate(input)
     await vi.waitFor(() => expect(writes('bob')).toHaveLength(1))
     const frame = writes('bob')[0]!
-    if (frame.type !== 'fileWriteRequest') throw new Error('wrong fixture frame')
     const session = await registry().sessionStore.sessions.getSession(f.sessions.bob)
-    expect(frame).toMatchObject({ cwd: session!.cwd, path: input.path, content: input.content })
-    expect(writes('alice')).toEqual([])
-    await registry().gateway.routeDaemonFrame(f.machines.bob, {
-      type: 'fileWriteResult',
-      requestId: frame.requestId,
-      ok: true,
+    expect(frame.body).toEqual({
+      sessionId: f.sessions.bob,
+      cwd: session!.cwd,
+      path: resolveMachinePath(session!.cwd, input.path),
+      size: input.content.length,
     })
-    await expect(pending).resolves.toMatchObject({ ok: true })
+    expect(writes('alice')).toEqual([])
+    await registry().machineCommands.reportStarted(f.machines.bob, {
+      epoch: frame.epoch,
+      id: frame.id,
+    })
+    await registry().machineCommands.reportResult(f.machines.bob, {
+      epoch: frame.epoch,
+      id: frame.id,
+      state: 'succeeded',
+      result: { baseHash: '1:5' },
+    })
+    await expect(pending).resolves.toEqual({ ok: true, baseHash: '1:5' })
   })
 
   it('a use grantee can read git; unrelated members and unknown roots are refused', async () => {

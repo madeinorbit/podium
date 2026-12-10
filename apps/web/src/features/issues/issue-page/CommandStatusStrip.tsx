@@ -111,7 +111,7 @@ export function CommandStatusStripView({
             <span className="ml-auto flex shrink-0 gap-1">
               {row.canCancel && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => onCancel(row.id)}>
-                  Cancel
+                  {row.cancelLabel}
                 </Button>
               )}
               {row.canDismiss && (
