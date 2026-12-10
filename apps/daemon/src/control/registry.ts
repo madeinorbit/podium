@@ -25,7 +25,6 @@ import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
 import { topicHandlers } from './topics'
 import { transcriptHandlers } from './transcripts'
-import { workspaceHandlers } from './workspace'
 
 /**
  * THE control-frame registry (#195): one handler per frame type, grouped into
@@ -43,7 +42,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...fileHandlers,
   ...execHandlers,
   ...handoffHandlers,
-  ...workspaceHandlers,
   ...homeHandlers,
   ...conversationHandlers,
   ...topicHandlers,

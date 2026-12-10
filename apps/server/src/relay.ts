@@ -5229,6 +5229,7 @@ export class SessionRegistry {
         modules: () => this.modules,
         readToolkit,
         sessionsSvc,
+        store: this.store,
         workflowCallerForCapability,
         workflows,
       }),

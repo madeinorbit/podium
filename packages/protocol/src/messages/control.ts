@@ -76,11 +76,6 @@ import {
   TranscriptReadRequestMessage,
 } from './transcript'
 import { UpdateGrantMessage } from './update'
-import {
-  WorkspaceCleanRequestMessage,
-  WorkspaceExportRequestMessage,
-  WorkspaceImportRequestMessage,
-} from './workspace'
 
 // ---- Server -> daemon control frames ----
 export const ControlMessage = z.discriminatedUnion('type', [
@@ -93,9 +88,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   HandoffImportChunkMessage,
   HandoffImportRequestMessage,
   HandoffBindingFinalizeRequestMessage,
-  WorkspaceExportRequestMessage,
-  WorkspaceImportRequestMessage,
-  WorkspaceCleanRequestMessage,
   UsageRequestMessage,
   UpdateGrantMessage,
   SpawnMessage,

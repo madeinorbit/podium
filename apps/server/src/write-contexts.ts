@@ -87,6 +87,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a granted model change's requested model and effort, written in the transaction that ended its session.configure machine command, in any server role (POD-8065)",
     kind: 'server',
   },
+  'sessions.workspace-peek': {
+    what: "a workspace fetch's record between two machines (POD-8073): written with its first machine command by the agent's request, and ended in the transaction that ended its last one, in any server role",
+    kind: 'server',
+  },
   'approvals.results': {
     what: "an approved machine operation's approval record, settled in the transaction that ended its machine command, in any server role (POD-8076)",
     kind: 'server',

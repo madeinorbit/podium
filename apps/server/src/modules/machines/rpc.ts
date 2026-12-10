@@ -40,9 +40,6 @@ import type {
   ServerTransferManifestEntry,
   ServerTransferResultMessage,
   SessionPosture,
-  WorkspaceCleanResultMessage,
-  WorkspaceExportResultMessage,
-  WorkspaceImportResultMessage,
 } from '@podium/protocol'
 import {
   CAP_DESKTOP_HOME_V1,
@@ -237,9 +234,6 @@ const HANDOFF_WRITE = daemonRequestKind<Payload<HandoffImportChunkResultMessage>
 const HANDOFF_IMPORT = daemonRequestKind<Payload<HandoffImportResultMessage>>('hi')
 const HANDOFF_BINDING_FINALIZE =
   daemonRequestKind<Payload<HandoffBindingFinalizeResultMessage>>('hf')
-const WORKSPACE_EXPORT = daemonRequestKind<Payload<WorkspaceExportResultMessage>>('we')
-const WORKSPACE_IMPORT = daemonRequestKind<Payload<WorkspaceImportResultMessage>>('wi')
-const WORKSPACE_CLEAN = daemonRequestKind<Payload<WorkspaceCleanResultMessage>>('wc')
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
@@ -323,12 +317,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(HANDOFF_IMPORT, msg.requestId, machineId, payloadOf(msg)),
   handoffBindingFinalizeResult: (broker, machineId, msg) =>
     void broker.settle(HANDOFF_BINDING_FINALIZE, msg.requestId, machineId, payloadOf(msg)),
-  workspaceExportResult: (broker, machineId, msg) =>
-    void broker.settle(WORKSPACE_EXPORT, msg.requestId, machineId, payloadOf(msg)),
-  workspaceImportResult: (broker, machineId, msg) =>
-    void broker.settle(WORKSPACE_IMPORT, msg.requestId, machineId, payloadOf(msg)),
-  workspaceCleanResult: (broker, machineId, msg) =>
-    void broker.settle(WORKSPACE_CLEAN, msg.requestId, machineId, payloadOf(msg)),
   serverTransferResult: (broker, machineId, msg) =>
     void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
   serverEndpointResult: (broker, machineId, msg) =>
@@ -986,55 +974,6 @@ export class DaemonRpcService {
         requestId,
         ...input,
       }),
-      machineId,
-    )
-  }
-
-  /** Lazy workspace snapshot export on the SOURCE daemon [POD-658]. */
-  async workspaceExport(
-    input: {
-      fetchId: string
-      cwd: string
-      baseShas: string[]
-      repoId: RepoId
-      sourceMachineId: MachineId
-    },
-    machineId: MachineId,
-  ): Promise<Omit<WorkspaceExportResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      WORKSPACE_EXPORT,
-      120_000,
-      () => ({ ok: false, error: 'workspace export timed out' }),
-      (requestId) => ({ type: 'workspaceExportRequest', requestId, ...input }),
-      machineId,
-    )
-  }
-
-  /** Materialize a transferred snapshot as a detached peek worktree [POD-658]. */
-  async workspaceImport(
-    fetchId: string,
-    repoPath: string,
-    machineId: MachineId,
-  ): Promise<Omit<WorkspaceImportResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      WORKSPACE_IMPORT,
-      120_000,
-      () => ({ ok: false, error: 'workspace import timed out' }),
-      (requestId) => ({ type: 'workspaceImportRequest', requestId, fetchId, repoPath }),
-      machineId,
-    )
-  }
-
-  /** Remove every peek worktree under a repo [POD-658]. */
-  async workspaceClean(
-    repoPath: string,
-    machineId: MachineId,
-  ): Promise<Omit<WorkspaceCleanResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      WORKSPACE_CLEAN,
-      60_000,
-      () => ({ ok: false, error: 'workspace clean timed out' }),
-      (requestId) => ({ type: 'workspaceCleanRequest', requestId, repoPath }),
       machineId,
     )
   }

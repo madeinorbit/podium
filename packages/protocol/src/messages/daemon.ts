@@ -59,11 +59,6 @@ import {
   TranscriptReadResultMessage,
 } from './transcript'
 import { UpdateStatusMessage } from './update'
-import {
-  WorkspaceCleanResultMessage,
-  WorkspaceExportResultMessage,
-  WorkspaceImportResultMessage,
-} from './workspace'
 
 // The daemon learned how to resume this session later (e.g. the Claude session
 // uuid from its transcript path). Unlocks hibernate→resume for spawned sessions.
@@ -94,9 +89,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   HandoffImportChunkResultMessage,
   HandoffImportResultMessage,
   HandoffBindingFinalizeResultMessage,
-  WorkspaceExportResultMessage,
-  WorkspaceImportResultMessage,
-  WorkspaceCleanResultMessage,
   UsageResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,

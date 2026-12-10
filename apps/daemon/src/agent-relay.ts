@@ -1,21 +1,23 @@
 import { createServer, type Server } from 'node:http'
-import type { SessionId } from '@podium/model'
-import { asSessionId } from '@podium/model'
-import { AGENT_RELAY_BLOCKING_TIMEOUT_MS } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import {
   AGENT_RELAY_ENDPOINT,
   listenStableLoopbackPort,
   type StablePortConflict,
 } from '@podium/harness/driver/host'
+import type { SessionId } from '@podium/model'
+import { asSessionId } from '@podium/model'
+import { AGENT_RELAY_BLOCKING_TIMEOUT_MS } from '@podium/protocol'
+import type { DaemonMessage } from '@podium/protocol/daemon'
 
 /** Procs that legitimately BLOCK server-side longer than a normal RPC, so the hub
  *  must hold their request open past the 30s default or the CLI throws before the
  *  server can answer [POD-854]. `messages.send` runs the urgency-gated blocking
  *  send (waits up to the server's 90s interrupt ceiling for a transcript-observed
- *  confirmation). Keyed `${router}.${proc}`. (`messages.ask`/`messages.awaitAgent`
- *  share the shape for a large `--timeout`; tracked separately, POD-872.) */
-const BLOCKING_RELAY_PROCS = new Set(['messages.send'])
+ *  confirmation). `workspace.fetch` and `workspace.clean` wait on their saved record
+ *  for at most 110 s, then answer "not ready" (POD-8073). Keyed `${router}.${proc}`.
+ *  (`messages.ask`/`messages.awaitAgent` share the shape for a large `--timeout`;
+ *  tracked separately, POD-872.) */
+const BLOCKING_RELAY_PROCS = new Set(['messages.send', 'workspace.fetch', 'workspace.clean'])
 
 export interface AgentRelayRequest {
   sessionId: SessionId

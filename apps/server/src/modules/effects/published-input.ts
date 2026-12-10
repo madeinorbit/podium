@@ -74,6 +74,10 @@ export const EFFECT_PUBLISHED_INPUT = {
   'session.configure': { fields: { model: defined('model'), effort: defined('effort') } },
   'session.compact': { omit: ['sessionId', 'notAfter'] },
   'session.handoff': { fields: { machineId: 'machineId' } },
+  // A workspace fetch (POD-8073) shows whose work folder is looked at; the paths and machines its
+  // legs are built from stay on the server.
+  'workspace.peek': { fields: { sourceSessionId: 'sourceSessionId' } },
+  'peek.clean': { omit: ['callerSessionId'] },
   // A clone (a machine command since POD-8082) shows the repository and the folder, never a user
   // part of an address (`git@`); an address with a secret is never stored.
   'repo.clone': {

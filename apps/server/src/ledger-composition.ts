@@ -31,6 +31,9 @@ import './modules/fleet/folder-commands'
 import './modules/approvals/machine-operations'
 import './modules/sessions/upload-command'
 import './modules/sessions/model-commands'
+// A look at another session's work folder (POD-8073): the request in an api process creates the
+// first leg; each leg's end, in whichever role ended it, creates the next one or ends the record.
+import './modules/sessions/workspace-peek'
 // Removing a copied login and a home, and clearing a person's browser sign-ins (POD-8075): a
 // removal is created by an api process or the background worker, and ended by whichever role
 // ended its command; the sign-ins summary is a machine query any api process passes on.

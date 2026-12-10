@@ -104,9 +104,6 @@ export const DAEMON_FRAME_PORTS = {
   handoffImportChunkResult: ['rpc'],
   handoffImportResult: ['rpc'],
   handoffBindingFinalizeResult: ['rpc'],
-  workspaceExportResult: ['rpc'],
-  workspaceImportResult: ['rpc'],
-  workspaceCleanResult: ['rpc'],
   // Sign in with ChatGPT (credential management §11): the listener's answer, and
   // the callback it relays, which goes to the listener the rpc module opened.
   oauthLoopbackResult: ['rpc'],

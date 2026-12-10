@@ -163,10 +163,10 @@ export async function buildSnapshotCommit(
    * NOT AN ID — a git snapshot REF NAME, and renamed to say so (POD-362).
    *
    * It was `sessionId: string`, but its two callers pass different things: the
-   * handoff path passes a session id, the workspace-fetch path passes a
-   * `ws-<uuid>` fetch id. Both are only ever interpolated into a ref, so neither
+   * handoff path passes a session id, a workspace peek's export passes
+   * `peek-<hash>` (POD-8073). Both are only ever interpolated into a ref, so neither
    * is wrong — what was wrong was the NAME claiming an id space. Branding it
-   * would have laundered the fetch id; widening it to a union would have implied
+   * would have laundered the peek tag; widening it to a union would have implied
    * the ref cares which one it got. It does not.
    */
   snapshotTag: string,
@@ -581,10 +581,10 @@ export function bundleStagePath(home: string, token: string): string {
 
 /**
  * POD-1171 deleted `stagePathFor(home, sessionId)`, the thin alias that took
- * `bundleStagePath`'s honest `token` and re-labelled it a session id. Two of the
- * three transfer paths through this file never carry a session — a `ws-` fetch or
- * a `ref-` base-ref transfer stages here too — so the alias was the daemon end of
- * the same mislabelling the server end had. Both callers now say what they mean:
+ * `bundleStagePath`'s honest `token` and re-labelled it a session id. A transfer
+ * through this file need not carry a session — a `ref-` base-ref transfer stages
+ * here too (a workspace fetch's `ws-` did, until POD-8073) — so the alias was the
+ * daemon end of the same mislabelling the server end had. Both callers now say what they mean:
  * the chunk append takes a token, the import takes the session it is importing.
  */
 export async function appendImportChunk(input: {

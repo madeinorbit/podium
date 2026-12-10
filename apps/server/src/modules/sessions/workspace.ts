@@ -4,12 +4,10 @@ import {
   isMachinePathWithinRoot,
   joinMachinePath,
   type MachineId,
-  machinePathBasename,
   machinePathRelativeToRoot,
   machinePathSegments,
   machinePathsEqual,
   type RepoId,
-  type SessionId,
   type UserId,
 } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
@@ -32,8 +30,6 @@ import {
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 
-type SessionLookup = (sessionId: SessionId) => Session | undefined
-
 export interface SessionWorkspacePorts {
   store: SessionStore
   rpc: DaemonRpcService
@@ -42,9 +38,6 @@ export interface SessionWorkspacePorts {
   machineQueries: Pick<MachineQueryService, 'ask'>
   machines: MachinesService
   issueAccess: DurableIssueAccessIndex
-  getSession: SessionLookup
-  /** A session restored from its row when it is parked out of memory (POD-6160 D2f). */
-  readSession?(sessionId: SessionId): Promise<Session | undefined>
   onWorktreesChanged(repoPath: string, machineId?: MachineId): void
   /** The repo registry write funnel: the row and the logical repo's record
    *  commit together (POD-6770). Absent: the write runs bare (fixtures). */
@@ -465,167 +458,6 @@ export class SessionWorkspace {
     }
     this.ports.onWorktreesChanged(targetPath, targetMachineId)
     return registered
-  }
-
-  async fetch(input: { sourceSessionId: SessionId; callerSessionId: SessionId }): Promise<{
-    path: string
-    sameMachine: boolean
-    sourceMachine: string
-    branch: string
-    headSha: string
-    dirty: boolean
-  }> {
-    const source =
-      this.ports.getSession(input.sourceSessionId) ??
-      (await this.ports.readSession?.(input.sourceSessionId))
-    if (!source) throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown source session' })
-    const caller = this.ports.getSession(input.callerSessionId)
-    if (!caller) throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown calling session' })
-    const sourceMachine = (await this.ports.machines.listMachines()).find(
-      (machine) => machine.id === source.machineId,
-    )
-    if (source.machineId === caller.machineId) {
-      return {
-        path: source.cwd,
-        sameMachine: true,
-        sourceMachine: sourceMachine?.name ?? source.machineId,
-        branch: '',
-        headSha: '',
-        dirty: false,
-      }
-    }
-    if (!sourceMachine?.online)
-      throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'source machine is offline' })
-
-    const repos = await this.ports.store.repos.listRepos()
-    const sourceRepo = repos
-      .filter(
-        (repo) =>
-          repo.machineId === source.machineId && isMachinePathWithinRoot(repo.path, source.cwd),
-      )
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (!sourceRepo?.repoId)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'source repository is not registered',
-      })
-    const fetcherRepo = repos.find(
-      (repo) => repo.machineId === caller.machineId && repo.repoId === sourceRepo.repoId,
-    )
-    if (!fetcherRepo)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'this machine does not have the source repository',
-      })
-
-    const issue = source.issueId ? await this.ports.issueAccess.getMeta(source.issueId) : undefined
-    const branch = issue?.branch ?? machinePathBasename(source.cwd)
-    const candidates = [
-      ...new Set(
-        [issue?.parentBranch, 'main', 'origin/main', branch].filter((ref): ref is string =>
-          Boolean(ref),
-        ),
-      ),
-    ]
-    const sourceVerified = await Promise.all(
-      candidates.map(
-        async (ref) =>
-          await this.ports.readRepo('revParseVerify', sourceRepo.path, { ref }, source.machineId),
-      ),
-    )
-    const sourceBaseShas = verifiedBundleBases(sourceVerified)
-    const fetcherVerified = await Promise.all(
-      sourceBaseShas.map(
-        async (ref) =>
-          await this.ports.readRepo('revParseVerify', fetcherRepo.path, { ref }, caller.machineId),
-      ),
-    )
-    const baseShas = verifiedCommonBundleBases(sourceVerified, fetcherVerified)
-    if (baseShas.length === 0) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'no verified common bundle base with the source repository',
-      })
-    }
-
-    // `as const` so the MINT SITE declares the token's shape, the way the
-    // base-ref token above already does (POD-1171). Without it this infers plain
-    // `string` and the transfer call has to cast — which is the cast reappearing
-    // one line further out, not a cast avoided.
-    const fetchId = `ws-${randomUUID().slice(0, 13)}` as const
-    const exported = await this.ports.rpc.workspaceExport(
-      {
-        fetchId,
-        cwd: source.cwd,
-        baseShas,
-        repoId: sourceRepo.repoId,
-        sourceMachineId: source.machineId,
-      },
-      source.machineId,
-    )
-    if (
-      !exported.ok ||
-      !exported.stagePath ||
-      exported.sizeBytes === undefined ||
-      !exported.manifest
-    ) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: exported.error ?? 'source failed to export its workspace',
-      })
-    }
-    await transferHandoffPackage({
-      workspaceId: this.ports.store.workspaceId,
-      rpc: this.ports.rpc,
-      stageToken: fetchId,
-      sourceMachineId: source.machineId,
-      targetMachineId: caller.machineId,
-      sourceStagePath: exported.stagePath,
-      sizeBytes: exported.sizeBytes,
-    })
-    const imported = await this.ports.rpc.workspaceImport(
-      fetchId,
-      fetcherRepo.path,
-      caller.machineId,
-    )
-    if (!imported.ok || !imported.path) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: imported.error ?? 'failed to materialize the fetched workspace',
-      })
-    }
-    return {
-      path: imported.path,
-      sameMachine: false,
-      sourceMachine: sourceMachine.name,
-      branch: exported.manifest.branch,
-      headSha: exported.manifest.headSha,
-      dirty: exported.manifest.snapshotSha !== null,
-    }
-  }
-
-  async cleanPeeks(input: { callerSessionId: SessionId }): Promise<{ removed: string[] }> {
-    const caller = this.ports.getSession(input.callerSessionId)
-    if (!caller) throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown calling session' })
-    const repo = (await this.ports.store.repos.listRepos())
-      .filter(
-        (candidate) =>
-          candidate.machineId === caller.machineId &&
-          isMachinePathWithinRoot(candidate.path, caller.cwd),
-      )
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (!repo)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'calling session is not inside a registered repository',
-      })
-    const result = await this.ports.rpc.workspaceClean(repo.path, caller.machineId)
-    if (!result.ok)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: result.error ?? 'workspace clean failed',
-      })
-    return { removed: result.removed ?? [] }
   }
 
   /**

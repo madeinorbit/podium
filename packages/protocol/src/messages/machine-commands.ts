@@ -100,6 +100,10 @@ export const MACHINE_COMMAND_KINDS = [
   'worktree.ensure',
   'session.deliver',
   'session.retract',
+  'peek.bases',
+  'peek.export',
+  'peek.import',
+  'peek.clean',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -787,3 +791,96 @@ export type DesktopClearSignInsCommandResult = z.infer<typeof DesktopClearSignIn
 
 /** How long the daemon lets one `desktop.clear-sign-ins` run before it ends it `timed-out`. */
 export const DESKTOP_CLEAR_SIGN_INS_LIMIT_MS = 60_000
+
+/**
+ * A LOOK AT ANOTHER SESSION'S WORK FOLDER FROM ANOTHER MACHINE (POD-8073): `podium workspace
+ * fetch` is three commands in a row, and `podium workspace clean` is one.
+ *
+ * - `peek.bases` on the CALLER'S machine (read only): the commits it has for `candidates` (ref
+ *   names) and up to {@link PEEK_BASES_ANCESTORS} ancestors of each, at most
+ *   {@link PEEK_BASES_MAX} ids in all.
+ * - `peek.export` on the SOURCE machine: a snapshot commit of the work folder `cwd` (tracked and
+ *   untracked files, `.gitignore` respected), bundled against the part of `basis` it has, and
+ *   written as its command file `snapshot`.
+ * - `peek.import` on the caller's machine: reads the file `snapshot` and makes the read-only peek
+ *   worktree of this caller at this snapshot.
+ * - `peek.clean` on the caller's machine: removes this caller's peeks in one repository.
+ *
+ * Each daemon handler ends itself after its own limit (`timed-out`).
+ */
+/** How many ancestors of each candidate `peek.bases` lists. */
+export const PEEK_BASES_ANCESTORS = 200
+/** The most commit ids one `peek.bases` answers. */
+export const PEEK_BASES_MAX = 1000
+/** The daemon's own limit for one `peek.bases`. */
+export const PEEK_BASES_LIMIT_MS = 60_000
+/** The daemon's own limit for one `peek.export` and one `peek.import`. */
+export const PEEK_TRANSFER_LIMIT_MS = 10 * 60_000
+/** The largest snapshot package, untracked files included. */
+export const PEEK_SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024
+
+/** A git object id: SHA-1 (40 hex) or SHA-256 (64 hex). */
+export const PeekSha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
+const Sha = PeekSha
+const RefName = z.string().min(1).max(512)
+const MachinePath = z.string().min(1).max(4096)
+
+export const PeekBasesCommandBody = z.object({
+  repoPath: MachinePath,
+  candidates: z.array(RefName).min(1).max(8),
+})
+export type PeekBasesCommandBody = z.infer<typeof PeekBasesCommandBody>
+export const PeekBasesCommandResult = z.object({
+  have: z.array(Sha).max(PEEK_BASES_MAX),
+})
+export type PeekBasesCommandResult = z.infer<typeof PeekBasesCommandResult>
+
+export const PeekExportCommandBody = z.object({
+  cwd: MachinePath,
+  repoPath: MachinePath,
+  repoId: z.string().min(1).max(512),
+  candidates: z.array(RefName).max(8),
+  basis: z.array(Sha).min(1).max(PEEK_BASES_MAX),
+})
+export type PeekExportCommandBody = z.infer<typeof PeekExportCommandBody>
+/**
+ * What the export made: `bases`, the commits of `basis` the bundle was cut against (the caller
+ * must have them); `snapshot`, the commit the peek checks out; the work folder's name, branch and
+ * head; `dirty`, whether the snapshot holds changes over the head.
+ */
+export const PeekExportCommandResult = z.object({
+  bases: z.array(Sha).min(1).max(PEEK_BASES_MAX),
+  snapshot: Sha,
+  worktreeName: z.string().min(1).max(512),
+  branch: z.string().max(512),
+  headSha: Sha,
+  dirty: z.boolean(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  error: z.string().max(2000).optional(),
+})
+export type PeekExportCommandResult = z.infer<typeof PeekExportCommandResult>
+
+export const PeekImportCommandBody = z.object({
+  repoPath: MachinePath,
+  bases: z.array(Sha).min(1).max(PEEK_BASES_MAX),
+  snapshot: Sha,
+  worktreeName: z.string().min(1).max(512),
+  callerSessionId: z.string().min(1).max(512),
+})
+export type PeekImportCommandBody = z.infer<typeof PeekImportCommandBody>
+export const PeekImportCommandResult = z.object({
+  path: MachinePath,
+  existed: z.boolean().optional(),
+})
+export type PeekImportCommandResult = z.infer<typeof PeekImportCommandResult>
+
+export const PeekCleanCommandBody = z.object({
+  repoPath: MachinePath,
+  callerSessionId: z.string().min(1).max(512),
+})
+export type PeekCleanCommandBody = z.infer<typeof PeekCleanCommandBody>
+export const PeekCleanCommandResult = z.object({
+  removed: z.array(z.string().max(4096)).max(500),
+  truncated: z.literal(true).optional(),
+})
+export type PeekCleanCommandResult = z.infer<typeof PeekCleanCommandResult>

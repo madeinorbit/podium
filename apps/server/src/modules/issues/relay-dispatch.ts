@@ -51,6 +51,7 @@ import { capabilityActsInOrReport, foreignPrincipalRefusal } from '../../command
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import { isGenericClaudeTitle, isTransientTitle } from '../../title-filter'
 import type { ApprovalService } from '../approvals/service'
 import {
@@ -73,6 +74,7 @@ import {
 import type { SessionLifecycle } from '../sessions/lifecycle'
 import type { SessionReadToolkit } from '../sessions/read-toolkit'
 import { handoffThroughEffect } from '../sessions/session-handoff-effect'
+import { requestWorkspaceClean, requestWorkspacePeek } from '../sessions/workspace-peek'
 import { dispatchWorkflowRpc, workflowRelayWrite } from '../workflows/rpc'
 import type { WorkflowCaller, WorkflowService } from '../workflows/service'
 import { NOT_A_RELAY_WRITE, relayPlainWrite, relaySyncWrite } from '../write-routes/relay'
@@ -108,6 +110,8 @@ export interface AgentRelayDispatchDeps {
   readonly quotaFor: (user: UserId) => Promise<MachineQuotaWire[]>
   readonly readToolkit: SessionReadToolkit
   readonly sessionsSvc: SessionLifecycle
+  /** The workspace's store: `workspace.fetch` and `workspace.clean` read and write rows. */
+  readonly store: SessionStore
   readonly workflowCallerForCapability: (
     capability: Capability,
     overrideScope?: boolean,
@@ -192,6 +196,7 @@ export function makeAgentRelayDispatch(
     readToolkit,
     quotaFor,
     sessionsSvc,
+    store,
     workflowCallerForCapability,
     workflows,
   } = deps
@@ -370,7 +375,8 @@ export function makeAgentRelayDispatch(
     // session's working state on the CALLER's machine (fetch), or remove
     // what fetch materialized (clean). Fetch is scope-gated against the
     // TARGET's issue exactly like sessions.status — seeing a peer's dirty
-    // tree is a read of that peer.
+    // tree is a read of that peer. Both are machine commands (POD-8073):
+    // the request reads and writes rows, then waits on the saved record.
     if (router === 'workspace') {
       const actorSessionId = capability.actorSessionId
       if (!actorSessionId) {
@@ -380,7 +386,9 @@ export function makeAgentRelayDispatch(
         })
       }
       if (proc === 'clean') {
-        return await sessionsSvc.workspace.cleanPeeks({
+        return await requestWorkspaceClean({
+          store,
+          principal: await relayPrincipal(),
           callerSessionId: actorSessionId,
         })
       }
@@ -408,7 +416,9 @@ export function makeAgentRelayDispatch(
             targetIssueId,
           )
         }
-        return await sessionsSvc.workspace.fetch({
+        return await requestWorkspacePeek({
+          store,
+          principal: await relayPrincipal(),
           sourceSessionId: target.sessionId,
           callerSessionId: actorSessionId,
         })

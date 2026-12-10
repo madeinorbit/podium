@@ -84,7 +84,9 @@ export function verifiedCommonBundleBases(
  * Renaming a wire field drags in version negotiation and a compatibility window;
  * that is different work with different risk.
  */
-export type HandoffStageToken = SessionId | `ws-${string}` | `ref-${string}`
+// A workspace fetch's `ws-` token went with the fetch's own transfer (POD-8073: it is machine
+// commands with a command file now).
+export type HandoffStageToken = SessionId | `ref-${string}`
 
 /**
  * THE ONE PLACE A STAGE TOKEN IS CALLED A SESSION ID, and it exists because the

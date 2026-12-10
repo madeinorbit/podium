@@ -179,9 +179,6 @@ export const CONTROL_PLANE_CLASS = {
   handoffImportChunk: 'control.command',
   handoffImportRequest: 'control.command',
   handoffBindingFinalizeRequest: 'control.command',
-  workspaceExportRequest: 'control.command',
-  workspaceImportRequest: 'control.command',
-  workspaceCleanRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
   usageRequest: 'control.command',
@@ -302,9 +299,6 @@ export const DAEMON_PLANE_CLASS = {
   handoffImportChunkResult: 'control.command',
   handoffImportResult: 'control.command',
   handoffBindingFinalizeResult: 'control.command',
-  workspaceExportResult: 'control.command',
-  workspaceImportResult: 'control.command',
-  workspaceCleanResult: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
   usageResult: 'control.command',

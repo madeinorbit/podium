@@ -322,13 +322,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
 
   bag.workspace = new SessionWorkspace({
     store,
-    readSession: (sessionId) => bag.residency.ensure(sessionId, 'workspace'),
     rpc: bag.rpc,
     readRepo: bag.deps.readRepo,
     machineQueries: bag.deps.machineQueries,
     machines,
     issueAccess: bag.deps.issueAccess,
-    getSession: (sessionId) => bag.sessions.get(sessionId),
     onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
     ...(bag.deps.commitRepoWrite ? { commitRepoWrite: bag.deps.commitRepoWrite } : {}),
   })

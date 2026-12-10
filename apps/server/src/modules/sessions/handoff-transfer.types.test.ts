@@ -6,11 +6,11 @@
  * transfer paths never carry a session, but a name cannot refuse anything, and
  * the thing that needed refusing was already compiling: `MachineRpc` and
  * `HandoffRpcPort` both declared `handoffWriteChunk(sessionId: SessionId, …)`
- * while satisfying a port whose parameter is `SessionId | ws-${string} |
- * ref-${string}`. TypeScript accepted it because METHOD-syntax parameters are
+ * while satisfying a port whose parameter is `SessionId | ref-${string}` (a
+ * workspace fetch's `ws-` token went with POD-8073). TypeScript accepted it because METHOD-syntax parameters are
  * checked bivariantly — the one variance rule in the language that is unsound by
  * design — so an implementation could swear it only handles session ids and still
- * be handed a `ws-` fetch token by `workspace.ts`.
+ * be handed a `ref-` base-ref token by `workspace.ts`.
  *
  * The fix is that both ports now declare `handoffWriteChunk` with PROPERTY
  * syntax, which `strictFunctionTypes` (repo-wide `strict: true`) checks
@@ -35,11 +35,11 @@ type ChunkResult = Promise<{ ok: boolean; sizeBytes?: number; error?: string }>
 
 /**
  * THE REFUSAL. A writer that accepts only session ids cannot serve this pipe,
- * because `workspace.ts` sends it `ws-` and `ref-` tokens. This is precisely the
+ * because `workspace.ts` sends it `ref-` tokens. This is precisely the
  * assignment that compiled before POD-1171 — at `machines/rpc.ts` and at
  * `handoff/ports.ts`, both reached by real callers, not a hypothetical.
  */
-// @ts-expect-error a SessionId-only chunk writer cannot accept a ws-/ref- stage token
+// @ts-expect-error a SessionId-only chunk writer cannot accept a ref- stage token
 const _narrowedWriterIsRefused: HandoffTransferRpc['handoffWriteChunk'] = (
   _sessionId: SessionId,
   _offset: number,
@@ -64,7 +64,7 @@ const _narrowedPortWriterIsRefused: HandoffRpcPort['handoffWriteChunk'] = (
 /**
  * THE ACCEPTING SIDE, so neither refusal above can be read as a parameter type
  * that simply refuses everything — which would satisfy both directives and prove
- * nothing. A writer typed for the token accepts all three producers.
+ * nothing. A writer typed for the token accepts both producers.
  */
 const _tokenWriterIsAccepted: HandoffTransferRpc['handoffWriteChunk'] = (
   _stageToken: HandoffStageToken,
@@ -73,19 +73,18 @@ const _tokenWriterIsAccepted: HandoffTransferRpc['handoffWriteChunk'] = (
   _machineId: string,
 ): ChunkResult => Promise.resolve({ ok: true })
 
-/** The three id spaces this pipe actually carries, each assignable to the token. */
+/** The two id spaces this pipe actually carries, each assignable to the token. */
 const _sessionToken: HandoffStageToken = 'sess-abc' as SessionId
-const _workspaceFetchToken: HandoffStageToken = 'ws-7f3c1a2b4d5e6'
 const _baseRefToken: HandoffStageToken = 'ref-7f3c1a2b4d5e6'
 
 /**
  * AND THE NARROWING IS STILL REFUSED IN THE OTHER DIRECTION: a stage token is not
- * a session id. This is the half POD-362 already held — a `ws-` fetch id must not
+ * a session id. This is the half POD-362 already held — a `ref-` token must not
  * launder into `SessionId` — and it is asserted here because the widening this
  * issue performed is exactly the kind of change that could have given it away.
  */
-// @ts-expect-error a workspace-fetch stage token is not a session id
-const _tokenIsNotASessionId: SessionId = 'ws-7f3c1a2b4d5e6'
+// @ts-expect-error a base-ref stage token is not a session id
+const _tokenIsNotASessionId: SessionId = 'ref-7f3c1a2b4d5e6'
 
 describe('handoff transfer: the stage token is not a session id', () => {
   it('refuses a chunk writer narrowed to SessionId, at both ports', () => {
@@ -97,12 +96,8 @@ describe('handoff transfer: the stage token is not a session id', () => {
     expect(_tokenWriterIsAccepted).toBeTypeOf('function')
   })
 
-  it('carries all three producers, and still refuses to call a token a session', () => {
-    expect([_sessionToken, _workspaceFetchToken, _baseRefToken]).toEqual([
-      'sess-abc',
-      'ws-7f3c1a2b4d5e6',
-      'ref-7f3c1a2b4d5e6',
-    ])
-    expect(_tokenIsNotASessionId).toBe('ws-7f3c1a2b4d5e6')
+  it('carries both producers, and still refuses to call a token a session', () => {
+    expect([_sessionToken, _baseRefToken]).toEqual(['sess-abc', 'ref-7f3c1a2b4d5e6'])
+    expect(_tokenIsNotASessionId).toBe('ref-7f3c1a2b4d5e6')
   })
 })

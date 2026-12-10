@@ -152,11 +152,12 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'workspace.fetch': {
     kind: 'not-synced',
     reason:
-      "materializes another session's working state on the caller's machine through its daemon",
+      "stores the machine commands that copy another session's working state to the caller's machine, with their record, and waits on the record (POD-8073)",
   },
   'workspace.clean': {
     kind: 'not-synced',
-    reason: 'removes what fetch materialized, on the caller’s machine, through its daemon',
+    reason:
+      "stores the machine command that removes the caller's peeks, with its record, and waits on it (POD-8073)",
   },
   'offer.set': SYNC_ADAPTER,
   'offer.clear': SYNC_ADAPTER,
