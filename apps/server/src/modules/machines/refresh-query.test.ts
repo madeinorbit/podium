@@ -35,10 +35,13 @@ async function fleet() {
     laptopMessages.push(message)
   }
   await registry.gateway.attachDaemon(laptop, laptopSocket, [CAP_MACHINE_QUERIES_V1])
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
+  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   const repos = new RepoRegistry(registry, store)
 
   return {

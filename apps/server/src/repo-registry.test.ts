@@ -16,10 +16,13 @@ import { openTestStore } from './test-support/open-test-store'
 async function singleMachineRepos(store: SessionStore): Promise<RepoRegistry> {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(registry, () => {})
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
+  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   return new RepoRegistry(registry, store)
 }
 

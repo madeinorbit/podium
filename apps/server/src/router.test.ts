@@ -301,10 +301,13 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
   const repos = new RepoRegistry(registry, registry.sessionStore)
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   await attachHostDaemon(registry, (m) => daemon.push(m), { repos: reported })
-  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
+  const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   return {
     registry,
     repos,

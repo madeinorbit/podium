@@ -52,10 +52,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 /** The fixture, once its own attach-time work (inventory, broadcasts) has settled. */
 const oracle = async () => {
   const o = await makeOracle({ offlineMachines: [{ id: OFFLINE, name: 'offline-6417' }] })
-  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue({
-    repositories: [],
-    diagnostics: [],
-  })
+  const actualQueryAsk = o.reg.modules.machineQueries.ask.bind(o.reg.modules.machineQueries)
+  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockImplementation(
+    async (kind, machineId, request, options) =>
+      kind.kind === 'checkout.scan'
+        ? { repositories: [], diagnostics: [] }
+        : await actualQueryAsk(kind, machineId, request, options),
+  )
   await settle()
   return o
 }
