@@ -335,6 +335,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     this.live = new LiveStore({
       onRecordDemand: (kind, id, watched) => topics?.watchRecord(kind, id, watched),
       onUsageDemand: (watched) => topics?.watchUsage(watched),
+      onActivityFeedDemand: (watched) => topics?.watchActivityFeed(watched),
     })
     const connection = new ConnectionService({
       // The member fence (POD-6292): this socket is this principal's, and the

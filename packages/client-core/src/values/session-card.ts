@@ -1,7 +1,8 @@
 import type { SessionId } from '@podium/model'
 import { machinePathBasename } from '@podium/model'
 import { issueRefText } from '@podium/protocol'
-import { type AttentionGroup, attentionGroup, attentionSummary, relativeTime } from '../focus'
+import { relativeAgeText } from '../age'
+import { type AttentionGroup, attentionGroup, attentionSummary } from '../focus'
 import type { SessionView } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
 import { type DotTone, isUnstartedSession, panelLabel, sessionDotTone } from './session-status'
@@ -33,13 +34,32 @@ export function sessionCardModel(
   return {
     sessionId: session.sessionId,
     title: sessionTitle(session),
-    subtitle: `${panelLabel(session.agentKind)} · ${session.status}${now === undefined ? '' : ` · ${relativeTime(session.lastActiveAt, now)}`}`,
+    subtitle: `${panelLabel(session.agentKind)} · ${session.status}${now === undefined ? '' : ` · ${sessionActiveAgo(session, now)}`}`,
     issueLabel: issue ? `${issueRefText(issue.seq)} ${issue.title}` : null,
     summary: attentionSummary(session),
     group: attentionGroup(session),
     dotTone: sessionDotTone(session),
     queuedCount: session.queuedMessageCount,
   }
+}
+
+/**
+ * When the session was last active (epoch ms), as a row or card shows it (POD-8049): the shared
+ * model's activity time, the newer of the record's time and the activity reading's; a stored row
+ * without the model answers its record time.
+ */
+export function sessionActivityMs(
+  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+): number {
+  return session.activityTimeMs ?? Date.parse(session.lastActiveAt)
+}
+
+/** "Active x ago" of a session row or card: "5m ago", from {@link sessionActivityMs}. */
+export function sessionActiveAgo(
+  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+  now: number,
+): string {
+  return relativeAgeText(sessionActivityMs(session), now)
 }
 
 /**

@@ -13,6 +13,9 @@
  * - `session.condition:<id>` and `session.terminalState:<id>` are held only
  *   while a reader watches that session's reading (POD-6764), so the keys this
  *   connection holds follow what is on screen.
+ * - THE ACTIVITY FEED (POD-8049) is held while any reader watches any entry of
+ *   it: one subscription for every running session I may see, whatever is on
+ *   screen. In practice the sidebar holds it for the app's life.
  *
  * The connection condition is the connection service's and the outbox counts
  * the outbox service's (runtime-root/, POD-6681); all three write through the
@@ -28,9 +31,11 @@
 
 import type { RecordLiveTopicKind } from '@podium/model'
 import type { TopicKind, TopicPayload } from '@podium/protocol'
+import type { ActivityFeedListener } from '../socket-transport/activity-feed-subscription'
 import type { TopicListener, TopicState } from '../socket-transport/subscriptions'
 import { LiveFrameQueue, type LiveFrameScheduler } from './frame-queue'
 import {
+  type ActivityFeedFrame,
   knownReading,
   type LiveStore,
   type LiveTopicKind,
@@ -47,6 +52,8 @@ export interface LiveFeedHub {
     id: string,
     listener: TopicListener<TopicPayload<K>>,
   ): () => void
+  /** Hold the activity feed; answers the release. */
+  subscribeActivityFeed(listener: ActivityFeedListener): () => void
 }
 
 /** The machines whose condition the feed holds: the `machine` records the
@@ -99,6 +106,9 @@ export class LiveFeed {
   private readonly readings = new Map<string, () => void>()
   private offs: Array<() => void> = []
   private releaseUsage: (() => void) | undefined
+  private releaseActivityFeed: (() => void) | undefined
+  /** The activity feed's frames since the last animation frame, applied in order then. */
+  private activityFeedFrames: ActivityFeedFrame[] = []
   private started = false
   private disposed = false
 
@@ -119,6 +129,7 @@ export class LiveFeed {
     this.followMachines(machines.ids())
     for (const { kind, id } of this.live.watchedRecords()) this.watchRecord(kind, id, true)
     if (this.live.usageWatched) this.watchUsage(true)
+    if (this.live.activityFeedWatched) this.watchActivityFeed(true)
   }
 
   /** Release every subscription. The readings stay until {@link dispose}. */
@@ -131,6 +142,11 @@ export class LiveFeed {
     this.readings.clear()
     this.releaseUsage?.()
     this.releaseUsage = undefined
+    if (this.releaseActivityFeed) {
+      this.releaseActivityFeed()
+      this.releaseActivityFeed = undefined
+      this.queueActivityFeed({ kind: 'unknown' })
+    }
   }
 
   /** Sign-out. */
@@ -162,6 +178,27 @@ export class LiveFeed {
     if (!this.started || this.releaseUsage) return
     this.releaseUsage = this.hub.subscribeTopic('account.usage', id, {
       onState: (state) => this.queueTopic('account.usage', id, state),
+    })
+  }
+
+  /**
+   * The store's activity feed demand: a reader of any entry mounted, or the last one left.
+   * Released, every entry goes unknown, keeping its value as `last`.
+   */
+  watchActivityFeed(watched: boolean): void {
+    if (this.disposed) return
+    if (!watched) {
+      if (!this.releaseActivityFeed) return
+      this.releaseActivityFeed()
+      this.releaseActivityFeed = undefined
+      this.queueActivityFeed({ kind: 'unknown' })
+      return
+    }
+    if (!this.started || this.releaseActivityFeed) return
+    this.releaseActivityFeed = this.hub.subscribeActivityFeed({
+      onSnapshot: (entries) => this.queueActivityFeed({ kind: 'snapshot', entries }),
+      onUpdate: (changed, removed) => this.queueActivityFeed({ kind: 'update', changed, removed }),
+      onUnknown: () => this.queueActivityFeed({ kind: 'unknown' }),
     })
   }
 
@@ -203,6 +240,18 @@ export class LiveFeed {
   private queueTopic(kind: LiveTopicKind, id: string, state: TopicState<unknown>): void {
     const reading = readingOfTopic(state, this.now())
     this.queue(`${kind}:${id}`, () => this.live.applyTopic(kind, id, reading))
+  }
+
+  /** One store write per animation frame for every feed frame since the last (a snapshot resets). */
+  private queueActivityFeed(frame: ActivityFeedFrame): void {
+    if (this.disposed) return
+    if (frame.kind === 'snapshot') this.activityFeedFrames = [frame]
+    else this.activityFeedFrames.push(frame)
+    this.queue('activityFeed', () => {
+      const frames = this.activityFeedFrames
+      this.activityFeedFrames = []
+      if (frames.length > 0) this.live.applyActivityFeed(frames)
+    })
   }
 
   private queue(key: string, write: () => void): void {

@@ -32,6 +32,7 @@ import {
 import type {
   AccountQuotaPayload,
   AccountUsagePayload,
+  ActivityFeedEntry,
   MachineConditionPayload,
   ServerFeatureFacts,
   SessionConditionPayload,
@@ -119,6 +120,36 @@ export interface LiveStoreOptions {
   readonly onRecordDemand?: (kind: RecordLiveTopicKind, id: string, watched: boolean) => void
   /** Demand for this account's usage remains separate: it belongs to no record. */
   readonly onUsageDemand?: (watched: boolean) => void
+  /** First/last watcher of any entry of the activity feed: one demand for the whole feed. */
+  readonly onActivityFeedDemand?: (watched: boolean) => void
+}
+
+/** One running session's entry of the activity feed (POD-8049). */
+export interface SessionFeedActivity {
+  /** The fine activity time (ISO 8601, the machine's clock); null before the first. */
+  readonly activityAt: string | null
+  readonly busy: boolean
+}
+
+/**
+ * What the live feed applies to {@link LiveStore.sessionActivityFeed}, in order, once per frame:
+ * a snapshot replaces the map, an update sets and deletes entries, `unknown` turns every known
+ * entry unknown (the feed was released, closed, or its connection declared lost), keeping it as
+ * `last`.
+ */
+export type ActivityFeedFrame =
+  | { readonly kind: 'snapshot'; readonly entries: readonly ActivityFeedEntry[] }
+  | {
+      readonly kind: 'update'
+      readonly changed: readonly ActivityFeedEntry[]
+      readonly removed: readonly string[]
+    }
+  | { readonly kind: 'unknown' }
+
+const isoMs = (iso: string | null): number | undefined => {
+  if (iso === null) return undefined
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : undefined
 }
 
 /**
@@ -257,6 +288,18 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
 
   private readonly now: () => number
   private readonly usageDemand
+  /**
+   * THE ACTIVITY FEED (POD-8049): every running session I may see, by id. An entry is known while
+   * the feed is held, its connection is not declared lost and the server says its machine is
+   * live; otherwise it is unknown, its value kept as `last` with its activity time as `lastAt`.
+   * An entry may outlive its record or come before it: nothing reads it without the record, and
+   * the next `removed` or snapshot clears it.
+   */
+  private readonly activityFeedReadings = observable.map<string, Reading<SessionFeedActivity>>(
+    {},
+    { deep: false, name: 'LiveStore.sessionActivityFeed' },
+  )
+  private readonly activityFeedDemand
 
   constructor(options: LiveStoreOptions = {}) {
     super(RECORDS, options.onRecordDemand)
@@ -276,6 +319,34 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
         if (!this.disposed) options.onUsageDemand?.(false)
       },
     })
+    this.activityFeedDemand = createDemandAtoms<'feed'>(() => 'LiveStore.sessionActivityFeed', {
+      onObserved: () => {
+        if (!this.disposed) options.onActivityFeedDemand?.(true)
+      },
+      onUnobserved: () => {
+        if (!this.disposed) options.onActivityFeedDemand?.(false)
+      },
+    })
+  }
+
+  /** The activity feed's map. Reading it adds no demand; {@link sessionActivityOf} does. */
+  get sessionActivityFeed(): ObservableMap<string, Reading<SessionFeedActivity>> {
+    return this.activityFeedReadings
+  }
+
+  /**
+   * One running session's entry of the activity feed. A tracked read holds the whole feed (one
+   * subscription for every session) while anybody watches any entry.
+   */
+  sessionActivityOf(sessionId: string): Reading<SessionFeedActivity> | undefined {
+    if (this.disposed) return undefined
+    this.activityFeedDemand.observe('feed')
+    return this.activityFeedReadings.get(sessionId)
+  }
+
+  /** Whether a reader is watching the activity feed (the live feed's demand). */
+  get activityFeedWatched(): boolean {
+    return this.activityFeedDemand.size > 0
   }
 
   /** Changes sign-out would lose: unapplied writes and authored work kept for recovery.
@@ -402,6 +473,41 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     }
   }
 
+  /** The activity feed's frames (the live feed, once per frame, in the order they came). */
+  @action applyActivityFeed(frames: readonly ActivityFeedFrame[]): void {
+    if (this.disposed) return
+    const now = this.now()
+    const map = this.activityFeedReadings
+    const readingOf = (entry: ActivityFeedEntry): Reading<SessionFeedActivity> => {
+      const value: SessionFeedActivity = Object.freeze({
+        activityAt: entry.activityAt,
+        busy: entry.busy,
+      })
+      return entry.live
+        ? knownReading(value, now)
+        : unknownReading(now, value, isoMs(value.activityAt))
+    }
+    for (const frame of frames) {
+      switch (frame.kind) {
+        case 'snapshot':
+          map.replace(frame.entries.map((entry) => [entry.id, readingOf(entry)] as const))
+          break
+        case 'update':
+          for (const entry of frame.changed) map.set(entry.id, readingOf(entry))
+          for (const id of frame.removed) map.delete(id)
+          break
+        case 'unknown':
+          for (const [id, reading] of map) {
+            if (reading.known)
+              map.set(id, unknownReading(now, reading.value, isoMs(reading.value.activityAt)))
+          }
+          break
+        default:
+          frame satisfies never
+      }
+    }
+  }
+
   @action setConnection(next: ConnectionCondition): void {
     if (this.disposed) return
     this.connection = Object.freeze({ ...next })
@@ -418,6 +524,8 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     if (this.disposed) return
     super.dispose()
     this.usageDemand.clear()
+    this.activityFeedDemand.clear()
+    this.activityFeedReadings.clear()
     this.quota = unknownReading(this.now())
     this.usageReading = unknownReading(this.now())
     this.outbox = EMPTY_OUTBOX

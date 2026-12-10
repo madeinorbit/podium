@@ -10,6 +10,7 @@ import type {
   TranscriptItem,
 } from '@podium/model'
 import {
+  type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -52,6 +53,7 @@ import {
 } from '../live-connection/workspace-close'
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
+import { type ActivityFeedListener, ActivityFeedSubscription } from './activity-feed-subscription'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
 import type { FeedServerFrame, FeedSkewDrop } from './feed-socket'
 import {
@@ -427,6 +429,8 @@ export class SocketHub {
   private serverUrl: string
   private readonly makeSocket: (url: string) => WebSocketLike
   private readonly subscriptionRegistry: ClientSubscriptionRegistry
+  /** The activity feed of running sessions (POD-8049): one subscription per hub. */
+  private readonly activityFeed = new ActivityFeedSubscription()
   /** The feed socket that follows this hub's lifecycle (POD-7768), if any. */
   private readonly companion: CompanionSocket | undefined
   private socket: WebSocketLike | undefined
@@ -565,6 +569,7 @@ export class SocketHub {
     // asked again, and it decides as it always does. It keeps no refusals.
     opts.onAccessMoved?.(() => {
       this.subscriptionRegistry.forgetClosedTopicAsks()
+      this.activityFeed.accessMoved()
       this.askTopics()
     })
     this.makeSocket = opts.makeSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike)
@@ -1141,6 +1146,24 @@ export class SocketHub {
     if (wanted.size > 0) this.askTopics()
   }
 
+  /**
+   * HOLD THE ACTIVITY FEED (POD-8049): every running session this connection may see, with its
+   * activity time and busy flag. Reference-counted: the first holder asks, the last release sends
+   * `activityFeedUnsubscribe`; asked again on each new socket and after each declared loss, with
+   * the topics. A consumer is a service (the live feed), never a component.
+   */
+  subscribeActivityFeed(listener: ActivityFeedListener): () => void {
+    if (this.activityFeed.acquire(listener)) this.askTopics()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (this.activityFeed.release(listener)) {
+        this.sendTopicFrame({ type: 'activityFeedUnsubscribe' })
+      }
+    }
+  }
+
   /** Ask a held producer for a fresh snapshot (focus fallback, never a timer). */
   refreshTopic(kind: TopicKind, id: string): void {
     const entry = this.subscriptionRegistry.topic(kind, id)
@@ -1498,6 +1521,7 @@ export class SocketHub {
       for (const entry of this.subscriptionRegistry.markTopicsUnknown(this.health.since)) {
         this.notifyTopic(entry)
       }
+      this.activityFeed.lost()
     }
     this.askTopics()
     this.emit('connectionHealth', this.health)
@@ -1741,6 +1765,10 @@ export class SocketHub {
     topicUpdate: (msg) => this.applyTopicFrame(msg),
     topicEvent: (msg) => this.applyTopicFrame(msg),
     topicClosed: (msg) => this.applyTopicFrame(msg),
+    // The activity feed (POD-8049): applied here, on the control path, like topic frames.
+    activityFeedSnapshot: (msg) => this.activityFeed.apply(msg),
+    activityFeedUpdate: (msg) => this.activityFeed.apply(msg),
+    activityFeedClosed: (msg) => this.activityFeed.apply(msg),
     attentionEvent: (msg) => {
       this.emit('attention', { sessionId: msg.sessionId, title: msg.title, body: msg.body })
     },
@@ -1836,13 +1864,15 @@ export class SocketHub {
     for (const frame of this.subscriptionRegistry.topicsToAsk(socket)) {
       socket.send(JSON.stringify(frame))
     }
+    const feed = this.activityFeed.toAsk(socket)
+    if (feed) socket.send(JSON.stringify(feed))
   }
 
   /**
    * A topic release goes out only on an open socket and is never queued: a
    * socket that never carried the key holds nothing to release.
    */
-  private sendTopicFrame(frame: TopicClientMessage): void {
+  private sendTopicFrame(frame: TopicClientMessage | ActivityFeedClientMessage): void {
     const socket = this.socket
     if (!this.connectedFlag || socket === undefined || this.invalidSockets.has(socket)) return
     socket.send(JSON.stringify(frame))

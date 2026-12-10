@@ -1,4 +1,4 @@
-import type { Reading, SessionCondition } from '@podium/client-core/live'
+import type { Reading, SessionCondition, SessionFeedActivity } from '@podium/client-core/live'
 import { type LiveStore, lastValue } from '@podium/client-core/live'
 import {
   type IssueNavigationModel,
@@ -1609,14 +1609,44 @@ export class SessionModel extends EntityModel {
   @lazy private get liveReadings(): LiveStore | undefined {
     return this.host.spawnPlaceholders()?.has(this.id) ? undefined : this.host.live
   }
+  /**
+   * This session's activity reading (POD-8049): its entry of the activity feed, which reading
+   * holds the feed (one subscription for every running session); else the per-session
+   * `session.activity` reading when something else watches it (read without adding demand). A
+   * known one wins over an unknown one. Undefined while nothing has arrived.
+   */
+  @lazy get activityReading(): Reading<SessionFeedActivity> | undefined {
+    const live = this.liveReadings
+    if (!live) return undefined
+    const feed = live.sessionActivityOf(this.id)
+    if (feed?.known) return feed
+    const topic: Reading<SessionFeedActivity> | undefined = live
+      .readingsOf('session.activity')
+      .get(this.id)
+    if (topic?.known) return topic
+    return feed ?? topic
+  }
+  /**
+   * When this session was last active (epoch ms): the newer of the record's `lastActiveAt` and
+   * the activity reading's time, live or last known, so it never goes back because a reading
+   * went unknown. A newer live value replaces an older last one, so it may step back once, never
+   * below the record's time. Null when neither parses.
+   */
+  @lazy get activityTimeMs(): number | null {
+    const times = [this.lastActiveAt, lastValue(this.activityReading)?.activityAt]
+      .map((stamp) => Date.parse(stamp ?? ''))
+      .filter(Number.isFinite)
+    return times.length > 0 ? Math.max(...times) : null
+  }
   /** Writing to its terminal now. Only a running session is asked: a stopped
-   *  one is not busy, so a list of finished sessions holds no topic. Busy only
-   *  from a LIVE reading of the saved `session.activity` (POD-8050): while the
-   *  machine is offline the last value is last known, and busy is undefined. */
+   *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the
+   *  feed's entry, else a watched `session.activity`): while the machine is
+   *  offline the last value is last known, and busy is undefined. A list of
+   *  running sessions holds the one feed, no per-session topic. */
   @lazy get busy(): boolean | undefined {
     const status = this.status
     if (status !== 'live' && status !== 'starting') return false
-    const reading = this.liveReadings?.recordReading('session.activity', this.id)
+    const reading = this.activityReading
     return reading?.known ? reading.value.busy : undefined
   }
   /** The last input into the session (ISO 8601), live or last known. */
@@ -2046,7 +2076,10 @@ export class SessionModel extends EntityModel {
   get computingDeadline(): number | undefined {
     if (this.reconnecting) return undefined
     const row = this.declaredRow
-    return computingDeadlineOf(row === LOADING ? undefined : (row as SessionView | undefined))
+    return computingDeadlineOf(
+      row === LOADING ? undefined : (row as SessionView | undefined),
+      lastValue(this.activityReading)?.activityAt,
+    )
   }
 
   @lazy

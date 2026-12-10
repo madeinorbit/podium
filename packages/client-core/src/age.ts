@@ -28,7 +28,12 @@ function relativeAge(since: number, now: number): AgeLabel {
 
 /** "just now" / "5m ago" / "3h ago" / "2d ago", rounded as before. */
 export function relativeTime(iso: string, now: number): string {
-  return relativeAge(Date.parse(iso), now).text
+  return relativeAgeText(Date.parse(iso), now)
+}
+
+/** {@link relativeTime} of an epoch-millisecond time. */
+export function relativeAgeText(since: number, now: number): string {
+  return relativeAge(since, now).text
 }
 
 /** First epoch millisecond at which relativeTime's answer changes. */

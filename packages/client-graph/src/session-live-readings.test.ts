@@ -11,7 +11,7 @@
  */
 
 import '@podium/client-graph/synced-models'
-import { autorun } from 'mobx'
+import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
 import { liveFixture } from './live-fixture'
 import { MobxPool } from './pool'
@@ -114,7 +114,7 @@ describe("a session's live readings", () => {
     }
   })
 
-  it('the roll-up reads a busy shell as working, and asks only sessions with no agent phase', () => {
+  it('the roll-up reads a busy shell as working, from the feed, asking no session topic', () => {
     const { pool, live } = fixture()
     try {
       const verdicts: unknown[] = []
@@ -123,8 +123,10 @@ describe("a session's live readings", () => {
         verdictPartOf(pool.visibleInputs, 'ag')
         verdicts.push(typeof shellVerdict === 'object' ? shellVerdict?.working : null)
       })
-      // Only the shell's activity is watched: the agent has a phase to go by.
-      expect(live.live.watchedSessions('session.activity')).toEqual(['sh'])
+      // The roll-up holds the one activity feed (POD-8049), no per-session topic; only the
+      // shell is asked: the agent has a phase to go by.
+      expect(live.live.activityFeedWatched).toBe(true)
+      expect(live.live.watchedSessions('session.activity')).toEqual([])
       expect(verdicts.at(-1)).toBe(false)
 
       live.sessionActivity('sh', busyActivity(true))
@@ -162,6 +164,96 @@ describe("a session's live readings", () => {
       // Back live.
       live.sessionActivity('sh', busyActivity(false))
       expect(seen.at(-1)).toEqual([false, '2026-11-10T00:00:05.000Z'])
+      stop()
+    } finally {
+      pool.dispose()
+    }
+  })
+})
+
+describe("a session's activity from the feed (POD-8049)", () => {
+  const feedEntry = (
+    id: string,
+    activityAt: string,
+    over: { busy?: boolean; live?: boolean } = {},
+  ) => ({
+    id,
+    activityAt,
+    busy: over.busy ?? false,
+    live: over.live ?? true,
+  })
+  const apply = (
+    live: ReturnType<typeof fixture>['live'],
+    ...frames: Parameters<ReturnType<typeof fixture>['live']['live']['applyActivityFeed']>[0]
+  ) => runInAction(() => live.live.applyActivityFeed(frames))
+
+  it('(10) activity time is the newer of the record and the reading, and never below the record', () => {
+    const { pool, live } = fixture()
+    try {
+      const model = pool.sessionObject('sh')
+      const seen: unknown[] = []
+      const stop = autorun(() => seen.push([model.activityTimeMs, model.busy]))
+      // No reading yet: the record's time, busy unknown.
+      expect(seen.at(-1)).toEqual([NOW, undefined])
+      apply(live, {
+        kind: 'snapshot',
+        entries: [feedEntry('sh', '2026-11-10T00:00:07.000Z', { busy: true })],
+      })
+      expect(seen.at(-1)).toEqual([NOW + 7_000, true])
+      // An older reading than the record leaves the record's time.
+      apply(live, {
+        kind: 'update',
+        changed: [feedEntry('sh', '2026-11-09T23:00:00.000Z')],
+        removed: [],
+      })
+      expect(seen.at(-1)).toEqual([NOW, false])
+      // Machine offline: last known keeps its time, busy unknown.
+      apply(live, {
+        kind: 'update',
+        changed: [feedEntry('sh', '2026-11-10T00:00:09.000Z', { busy: true, live: false })],
+        removed: [],
+      })
+      expect(seen.at(-1)).toEqual([NOW + 9_000, undefined])
+      // The connection is lost: the time stays.
+      apply(live, { kind: 'unknown' })
+      expect(seen.at(-1)).toEqual([NOW + 9_000, undefined])
+      stop()
+    } finally {
+      pool.dispose()
+    }
+  })
+
+  it('(11) a list of running sessions holds the one feed and no session.activity key', () => {
+    const { pool, live } = fixture()
+    try {
+      const stop = autorun(() => {
+        for (const id of ['sh', 'ag', 'done']) {
+          const model = pool.sessionObject(id)
+          void model.busy
+          void model.activityTimeMs
+        }
+      })
+      expect(live.live.activityFeedWatched).toBe(true)
+      expect(live.live.watchedSessions('session.activity')).toEqual([])
+      stop()
+      expect(live.live.activityFeedWatched).toBe(false)
+    } finally {
+      pool.dispose()
+    }
+  })
+
+  it('a known topic reading wins over a last-known feed entry', () => {
+    const { pool, live } = fixture()
+    try {
+      const model = pool.sessionObject('sh')
+      const stop = autorun(() => void model.busy)
+      apply(live, {
+        kind: 'snapshot',
+        entries: [feedEntry('sh', '2026-11-10T00:00:01.000Z', { busy: false, live: false })],
+      })
+      expect(model.busy).toBeUndefined()
+      live.sessionActivity('sh', busyActivity(true))
+      expect(model.busy).toBe(true)
       stop()
     } finally {
       pool.dispose()

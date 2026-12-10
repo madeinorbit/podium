@@ -30,6 +30,11 @@ export interface SessionLiveFields {
   readonly geometry?: Geometry | undefined
   /** The harness's latest exact context-window use. */
   readonly contextUsagePercent?: number | undefined
+  /**
+   * When the session was last active (epoch ms): the newer of the record's `lastActiveAt` and
+   * its activity reading's time (POD-8049). Null when neither parses.
+   */
+  readonly activityTimeMs?: number | null | undefined
 }
 export type SessionView = SessionMeta & SessionValues & SessionLiveFields
 /**
