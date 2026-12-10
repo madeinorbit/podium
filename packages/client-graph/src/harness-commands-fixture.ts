@@ -87,7 +87,10 @@ export interface HarnessCommandAsk {
 
 /** The commands of one fixture machine and the `sync.submit` that makes them. */
 export class HarnessCommandsFixture {
-  @observableRef accessor records: readonly FixtureCommandRecord[] = []
+  /** Newest first. An observable array: a create adds one in place. */
+  @observable accessor records: FixtureCommandRecord[] = []
+  /** The records by id, for a cancel. */
+  private readonly byId = new Map<string, FixtureCommandRecord>()
   readonly asks: HarnessCommandAsk[] = []
   readonly cancels: string[] = []
 
@@ -138,8 +141,9 @@ export class HarnessCommandsFixture {
     if (!action) throw new Error(`not a harness command: ${kind}`)
     const body = input.input as { harness: BuiltinHarnessKind; confirmedConversations?: string[] }
     const record = new FixtureCommandRecord(String(input.id), kind, body, this.machineOnline)
+    this.byId.set(record.id, record)
     runInAction(() => {
-      this.records = [record, ...this.records]
+      this.records.unshift(record)
     })
     const ask: HarnessCommandAsk = {
       id: record.id,
@@ -157,7 +161,7 @@ export class HarnessCommandsFixture {
 
   private cancel(id: string): void {
     this.cancels.push(id)
-    const record = this.records.find((each) => each.id === id)
+    const record = this.byId.get(id)
     if (!record) return
     runInAction(() => {
       record.cancelRequested = true
