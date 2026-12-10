@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -275,9 +273,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -579,6 +575,9 @@
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.ts",
         "src/modules/files/root-machine.ts",
+        "src/modules/files/upload-move-job.ts",
+        "src/modules/files/upload-move-refs.ts",
+        "src/modules/files/upload-move.ts",
         "src/modules/files/write-effect.ts",
         "src/modules/fleet/authz.ts",
         "src/modules/fleet/dir-browse.ts",
@@ -1413,6 +1412,7 @@
         "src/test-support/store-sql.ts",
         "src/test-support/test-identity.ts",
         "src/test-support/test-store-engines.ts",
+        "src/test-support/upload-row.ts",
         "src/test-support/workspace-binding.ts",
         "src/test-support/workspace-seeds/conversations.ts",
         "src/test-support/workspace-seeds/events.ts",
@@ -1437,9 +1437,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -1763,6 +1761,10 @@
         "src/modules/files/registry.ts",
         "src/modules/files/root-machine.ts",
         "src/modules/files/trpc.ts",
+        "src/modules/files/upload-move-job.ts",
+        "src/modules/files/upload-move-refs.ts",
+        "src/modules/files/upload-move.test.ts",
+        "src/modules/files/upload-move.ts",
         "src/modules/files/write-effect.test.ts",
         "src/modules/files/write-effect.ts",
         "src/modules/fleet/authz.test.ts",
@@ -2863,6 +2865,9 @@
         "src/test-support/statement-count.ts",
         "src/test-support/store-sql.ts",
         "src/test-support/test-identity.ts",
+        "src/test-support/upload-move-scenarios.ts",
+        "src/test-support/upload-move-worker.ts",
+        "src/test-support/upload-row.ts",
         "src/test-support/workspace-binding.ts",
         "src/test-support/workspace-seeds/messages.ts",
         "src/test-support/workspace-seeds/sessions.ts",
@@ -2886,9 +2891,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3290,6 +3293,9 @@
         "src/modules/files/registry.ts",
         "src/modules/files/root-machine.ts",
         "src/modules/files/trpc.ts",
+        "src/modules/files/upload-move-job.ts",
+        "src/modules/files/upload-move-refs.ts",
+        "src/modules/files/upload-move.ts",
         "src/modules/files/write-effect.ts",
         "src/modules/fleet/authz.ts",
         "src/modules/fleet/dir-browse.ts",
@@ -4211,6 +4217,8 @@
         "src/test-support/topic-conformance.ts",
         "src/test-support/two-member-instance.ts",
         "src/test-support/upgraded-customer-instance.ts",
+        "src/test-support/upload-move-worker.ts",
+        "src/test-support/upload-row.ts",
         "src/test-support/workspace-binding.ts",
         "src/test-support/workspace-scope-check.ts",
         "src/test-support/workspace-seeds/sessions.ts",
@@ -4283,9 +4291,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4485,6 +4491,8 @@
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.ts",
         "src/modules/files/root-machine.ts",
+        "src/modules/files/upload-move-refs.ts",
+        "src/modules/files/upload-move.ts",
         "src/modules/files/write-effect.ts",
         "src/modules/fleet/authz.ts",
         "src/modules/fleet/dir-browse.ts",
@@ -5099,9 +5107,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

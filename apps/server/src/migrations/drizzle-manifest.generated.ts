@@ -986,6 +986,10 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
     name: '20261210031459_machine-quota-readings',
     sql: 'CREATE TABLE `machine_quota_readings` (\n\t`workspace_id` text NOT NULL,\n\t`machine_id` text NOT NULL,\n\t`body` text NOT NULL,\n\t`reported_at` text NOT NULL,\n\tCONSTRAINT `machine_quota_readings_pk` PRIMARY KEY(`workspace_id`, `machine_id`)\n);\n',
   },
+  {
+    name: '20261210040855_chat-upload-move',
+    sql: 'ALTER TABLE `pending_uploads` ADD `move` text;--> statement-breakpoint\nPRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_pending_uploads` (\n\t`id` text NOT NULL,\n\t`owner_user_id` text NOT NULL,\n\t`filename` text NOT NULL,\n\t`entry` text NOT NULL,\n\t`media_type` text NOT NULL,\n\t`size` integer NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`claimed_issue_id` text,\n\t`claimed_artifact_id` text,\n\t`move` text,\n\t`workspace_id` text NOT NULL,\n\tCONSTRAINT `pending_uploads_pk` PRIMARY KEY(`workspace_id`, `id`),\n\tCONSTRAINT "pending_uploads_move" CHECK(move IS NULL OR move IN (\'claiming\', \'releasing\')),\n\tCONSTRAINT "pending_uploads_claim_pair" CHECK((claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL))\n);\n--> statement-breakpoint\nINSERT INTO `__new_pending_uploads`(`id`, `owner_user_id`, `filename`, `entry`, `media_type`, `size`, `created_at`, `claimed_issue_id`, `claimed_artifact_id`, `workspace_id`) SELECT `id`, `owner_user_id`, `filename`, `entry`, `media_type`, `size`, `created_at`, `claimed_issue_id`, `claimed_artifact_id`, `workspace_id` FROM `pending_uploads`;--> statement-breakpoint\nDROP TABLE `pending_uploads`;--> statement-breakpoint\nALTER TABLE `__new_pending_uploads` RENAME TO `pending_uploads`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE INDEX `idx_pending_uploads_created` ON `pending_uploads` (`workspace_id`,`created_at`);--> statement-breakpoint\nCREATE INDEX `idx_pending_uploads_claimed` ON `pending_uploads` (`workspace_id`,`claimed_issue_id`);--> statement-breakpoint\nCREATE INDEX `idx_pending_uploads_file` ON `pending_uploads` (`workspace_id`,`claimed_issue_id`,`claimed_artifact_id`);',
+  },
 ]
 
 /**

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "44fe0553-2ae7-47d0-8612-10b079bc0e5b",
+  "id": "a40840d8-af64-411f-8222-b081dbf66cb7",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -12225,6 +12225,19 @@
       "generated": null,
       "identity": null,
       "name": "claimed_artifact_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "pending_uploads"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "move",
       "entityType": "columns",
       "schema": "public",
       "table": "pending_uploads"
@@ -31281,6 +31294,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "pending_interactions"
+    },
+    {
+      "value": "move IS NULL OR move IN ('claiming', 'releasing')",
+      "name": "pending_uploads_move",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "pending_uploads"
     },
     {
       "value": "(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)",

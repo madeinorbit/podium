@@ -1230,8 +1230,10 @@ CREATE TABLE "pending_uploads" (
 	"created_at" bigint NOT NULL,
 	"claimed_issue_id" text COLLATE "C",
 	"claimed_artifact_id" text COLLATE "C",
+	"move" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "pending_uploads_pk" PRIMARY KEY("workspace_id","id"),
+	CONSTRAINT "pending_uploads_move" CHECK (move IS NULL OR move IN ('claiming', 'releasing')),
 	CONSTRAINT "pending_uploads_claim_pair" CHECK ((claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL))
 );
 --> statement-breakpoint
