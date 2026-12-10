@@ -259,6 +259,10 @@ async function composeOnRegistry(
   const closing: readonly PersistStep[] = [
     // A frame that arrives from here on is dropped and not acknowledged (design 3.6).
     ['sockets.stopFrames', () => sockets.stopFrames()],
+    // The loops first (design 3.5): an effect run told now that its process stops answers
+    // `running` and is recovered by the next holder, instead of failing on the links the
+    // detach below ends. The registry's dispose waits for the runs to settle.
+    ['effects.signalStop', () => registry.modules.effects?.runner.signalStop()],
     // A timer pass keeps its original executor context: stop and join it before the store goes.
     ['identityFollowing.stop', () => identityFollowing?.stop()],
     // An armed operation deadline that outlives the composition would wake into a released

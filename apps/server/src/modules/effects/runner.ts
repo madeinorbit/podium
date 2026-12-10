@@ -152,6 +152,15 @@ export class EffectsRunner {
 
   /** Stop listening and sweeping; aborts live runs and waits for them to settle. */
   async stop(): Promise<void> {
+    this.signalStop()
+    await this.idle()
+  }
+
+  /**
+   * Stop listening and sweeping, and tell every live run its process stops (`stopped`), without
+   * waiting for them: a closing workspace does this before it ends the parts the runs use.
+   */
+  signalStop(): void {
     this.stopped = true
     this.unsubscribe?.()
     this.unsubscribe = undefined
@@ -161,7 +170,6 @@ export class EffectsRunner {
       run.stop.abort()
       run.abort.abort()
     }
-    await this.idle()
   }
 
   /** Resolves once every dispatch, recovery and sweep started so far has settled. */

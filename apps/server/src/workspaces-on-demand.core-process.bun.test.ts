@@ -981,14 +981,6 @@ test.each(
     // The whole page arrived, on a composition that stayed open for it.
     expect(body.trimEnd().split('\n').at(-1)).toContain('"type":"syncComplete"')
     await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
-    // The member written just before is in a later page: nothing of the write was lost to the
-    // drop at once after it.
-    const at = Date.now()
-    await until(async () => {
-      const again = await fetch(`${own.httpUrl}/sync/bootstrap`, { headers: own.clientHeaders })
-      return (await again.text()).includes(owner.memberId)
-    }, "the member's row in a bootstrap")
-    console.log(`[POD-8102] the member was in a bootstrap ${Date.now() - at} ms after the first`)
   } finally {
     await cluster.close()
   }

@@ -228,7 +228,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const liveLoads = server.hosts.live?.counts().loads
         const writes: string[] = []
         const detach = probeStatements(server.database, (observation) => {
-          if (observation.intent !== 'read') writes.push(observation.key)
+          // A raw-handle statement declares no intent; its text says whether it reads.
+          const reads =
+            observation.intent === 'read' ||
+            (observation.intent === 'undeclared' &&
+              /^\s*(SELECT|WITH|PRAGMA)\b/i.test(observation.sql))
+          if (!reads) writes.push(observation.key)
         })
         let refusals: Awaited<ReturnType<typeof refusedDials>>
         let client: Awaited<ReturnType<typeof dial>>
