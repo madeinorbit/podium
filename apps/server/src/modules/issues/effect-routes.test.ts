@@ -19,12 +19,12 @@ import type { AnyProcedure } from '@trpc/server'
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { getMachineCommand } from '../machine-commands'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { settledEffects } from '../../test-support/effects'
 import type { RouteMeta } from '../../trpc'
+import { getMachineCommand } from '../machine-commands'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -144,7 +144,9 @@ describe('the cases cover every effect-record issue command', () => {
   })
 })
 
-describe.each(Object.keys(CASES).filter(name => name !== 'cleanup'))('issues.%s on sync.submit', (name) => {
+describe.each(
+  Object.keys(CASES).filter((name) => name !== 'cleanup'),
+)('issues.%s on sync.submit', (name) => {
   it('provenance, the receipt at the head, and a replay runs nothing', async () => {
     const o = await makeOracle()
     const issue = await newIssue(o, `${name} on path`)
@@ -240,13 +242,20 @@ describe('issues.cleanup as a machine command', () => {
     const env = recordEnvelope('cleanup', issue.id, id, 'cleanup-durable')
     const first = appliedReply(await submit(o, env))
     const command = await getMachineCommand(o.store, `effect:${id}`)
-    expect(command).toMatchObject({ kind: 'issue.cleanup', state: 'waiting', handedOver: false, onBehalfOf: firstAdminMemberId() })
-    const changes = (await rowsOf(o, env.mutationId)).filter(row => row.entityId === id)
+    expect(command).toMatchObject({
+      kind: 'issue.cleanup',
+      state: 'waiting',
+      handedOver: false,
+      onBehalfOf: firstAdminMemberId(),
+    })
+    const changes = (await rowsOf(o, env.mutationId)).filter((row) => row.entityId === id)
     expect(changes.length).toBeGreaterThan(0)
-    expect(changes.every(row => row.causationId === env.mutationId)).toBe(true)
-    expect(first.receipt.seq).toBeGreaterThanOrEqual(Math.max(...changes.map(row => row.seq)))
+    expect(changes.every((row) => row.causationId === env.mutationId)).toBe(true)
+    expect(first.receipt.seq).toBeGreaterThanOrEqual(Math.max(...changes.map((row) => row.seq)))
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
-    expect((await o.store.machineCommands.openOfKind(OFFLINE, 'issue.cleanup')).map(row => row.id)).toEqual([command!.id])
+    expect(
+      (await o.store.machineCommands.openOfKind(OFFLINE, 'issue.cleanup')).map((row) => row.id),
+    ).toEqual([command!.id])
     expect(o.reg.modules.effects?.executors.get('issue.cleanup')).toBeUndefined()
   })
 
@@ -257,8 +266,17 @@ describe('issues.cleanup as a machine command', () => {
     const user = await member(o, 'usr_cleanup_member')
     const id = mintDeviceId('eff_')
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
-    appliedReply(await o.reg.modules.syncWrite.submit(recordEnvelope('cleanup', issue.id, id, 'cleanup-member'), principal, 'trpc'))
-    expect(await getMachineCommand(o.store, `effect:${id}`)).toMatchObject({ onBehalfOf: user, kind: 'issue.cleanup' })
+    appliedReply(
+      await o.reg.modules.syncWrite.submit(
+        recordEnvelope('cleanup', issue.id, id, 'cleanup-member'),
+        principal,
+        'trpc',
+      ),
+    )
+    expect(await getMachineCommand(o.store, `effect:${id}`)).toMatchObject({
+      onBehalfOf: user,
+      kind: 'issue.cleanup',
+    })
   })
 })
 

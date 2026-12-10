@@ -122,7 +122,9 @@ async function openFrees(
   return (
     await Promise.all(
       [WORKTREE_FREE_KIND, 'issue.cleanup'].map(async (kind) =>
-        (await store.machineCommands.openOfKind(machineId, kind)).map((command) => ({
+        (
+          await store.machineCommands.openOfKind(machineId, kind)
+        ).map((command) => ({
           ...command,
           kind,
         })),

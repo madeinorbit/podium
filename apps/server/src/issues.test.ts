@@ -42,9 +42,9 @@ import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
-import { effectIdOfCommand } from './modules/machine-commands'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { worktreePartition } from './modules/issues/worktree-partition'
+import { effectIdOfCommand } from './modules/machine-commands'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -1591,7 +1591,9 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
     expect(await h.store.effects.get(effectIdOfCommand(commandId)!)).toMatchObject({
-      status: 'failed', error: { code: 'kept-dirty' }, result: { changes: [' M src/unsaved.ts'] },
+      status: 'failed',
+      error: { code: 'kept-dirty' },
+      result: { changes: [' M src/unsaved.ts'] },
     })
   })
 
@@ -1611,13 +1613,32 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
       ...sess('/r/.worktrees/issue-x'),
       issueId: other.id,
     } as unknown as SessionMeta)
-    await seedRows(h.store, async () => await h.store.sessions.insertSession(fixtureWriteScope(), {
-      id: asSessionId('squatter'), ownerUserId: firstAdminMemberId(), agentKind: 'shell',
-      cwd: '/r/.worktrees/issue-x', title: 'Squatter', name: null, originKind: 'spawn',
-      conversationId: null, resumeKind: null, resumeValue: null, status: 'live', exitCode: null,
-      durableLabel: 'squatter', createdAt: '2026-06-30T00:00:00.000Z', lastActiveAt: '2026-06-30T00:00:00.000Z',
-      lastResumedAt: null, machineId: h.store.hostMachine!.id, issueId: other.id, archived: false, workState: null,
-    } as never))
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.sessions.insertSession(fixtureWriteScope(), {
+          id: asSessionId('squatter'),
+          ownerUserId: firstAdminMemberId(),
+          agentKind: 'shell',
+          cwd: '/r/.worktrees/issue-x',
+          title: 'Squatter',
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'live',
+          exitCode: null,
+          durableLabel: 'squatter',
+          createdAt: '2026-06-30T00:00:00.000Z',
+          lastActiveAt: '2026-06-30T00:00:00.000Z',
+          lastResumedAt: null,
+          machineId: h.store.hostMachine!.id,
+          issueId: other.id,
+          archived: false,
+          workState: null,
+        } as never),
+    )
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
 

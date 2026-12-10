@@ -98,6 +98,8 @@
   },
   "pending": [],
   "beyondStoreShard": {
+    "apps/server/src/modules/issues/worktree-removal-commands.test.ts": "Cleanup, post-park frees, conditional row writes, refusal records and cross-process end handling must hold on both engines (POD-8069).",
+    "apps/server/src/modules/shells/worktree-free.test.ts": "The free end removes shell mappings and tombstones redundant shells with their session.remove commands transactionally on both engines (POD-8069).",
     "apps/server/src/admin-audit-filters.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-audit-projection.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-routes.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

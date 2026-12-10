@@ -739,7 +739,9 @@ describe('sessions.stop relay authz', () => {
     // Self-stop must not kill inside stopSession; the gate arms kill only after
     // this agentRelayResult is sent (finalizeDeferredStopKill).
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect((await registry.sessionStore.sessions.getSession(asSessionId(sA)))?.status).toMatch(/hibernated|exited/)
+    expect((await registry.sessionStore.sessions.getSession(asSessionId(sA)))?.status).toMatch(
+      /hibernated|exited/,
+    )
   })
 
   /**
@@ -902,7 +904,8 @@ describe('sessions.stop relay authz', () => {
     ).sessionId
     const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
     const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopIssue')
-    const statusOf = async (id: string) => (await registry.sessionStore.sessions.getSession(id as SessionId))?.status
+    const statusOf = async (id: string) =>
+      (await registry.sessionStore.sessions.getSession(id as SessionId))?.status
     const reply = captureReply(registry, machineId)
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -915,10 +918,14 @@ describe('sessions.stop relay authz', () => {
     const r = await reply
     expect(r.ok).toBe(true)
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect(service).toHaveBeenCalledWith(expect.objectContaining({ issueId: A.id, callerSessionId: sA }))
+    expect(service).toHaveBeenCalledWith(
+      expect.objectContaining({ issueId: A.id, callerSessionId: sA }),
+    )
     expect(await statusOf(sibling)).toMatch(/hibernated|exited/)
     expect(entry.mock.calls.some(([env]) => env.command === 'effects.create')).toBe(true)
-    await vi.waitFor(async () => expect(await openParkCommands(registry.sessionStore, asSessionId(sA))).toHaveLength(1))
+    await vi.waitFor(async () =>
+      expect(await openParkCommands(registry.sessionStore, asSessionId(sA))).toHaveLength(1),
+    )
     expect(await openParkCommands(registry.sessionStore, sibling)).toHaveLength(1)
     expect(await statusOf(sA)).toMatch(/hibernated|exited/)
   })

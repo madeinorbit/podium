@@ -479,9 +479,23 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
   it('worktree free, and the tip of the ref nobody watches any more is deleted', async () => {
     const { h, id } = await started()
     ledgerFor(h.store, { now: Date.now, effectExecutors: { get: () => undefined } })
-    await h.store.machines.upsertMachine({ id: TEST_MACHINE_ID, name: 'host', hostname: 'host', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } })
+    await h.store.machines.upsertMachine({
+      id: TEST_MACHINE_ID,
+      name: 'host',
+      hostname: 'host',
+      tokenHash: 'test',
+      ownerUserId: firstAdminMemberId(),
+      assignment: { server: false, agentExecution: true },
+    })
     const row = (await h.store.issues.getIssue(id))!
-    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), { ...row, worktreePendingSince: null }))
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.issues.upsertIssue(fixtureWriteScope(), {
+          ...row,
+          worktreePendingSince: null,
+        }),
+    )
     await h.report('main', 'tip-1')
     h.repoOp.mockImplementation(async (op) =>
       op === 'status'

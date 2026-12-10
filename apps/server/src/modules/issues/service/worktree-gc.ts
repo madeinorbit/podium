@@ -38,13 +38,13 @@ export class IssueWorktreeGcModule {
     job?: string,
   ): Promise<ReleaseWorktreeResult> {
     return await this.store.d.store.transact(async () => {
-    const row = await this.store.rowOrThrow(id)
-    const worktreePath = row.worktreePath
-    // A planned worktree is not made yet (POD-8068): nothing to release.
-    if (!worktreePath || row.worktreePendingSince) return { asked: false }
-    const result = await this.freeWorktreeKeepBranch(row.id, principal, job ? { job } : undefined)
-    if (result.ok && result.worktreeFreed) return { asked: true }
-    return await this.refuseRelease(row, worktreePath, result.output)
+      const row = await this.store.rowOrThrow(id)
+      const worktreePath = row.worktreePath
+      // A planned worktree is not made yet (POD-8068): nothing to release.
+      if (!worktreePath || row.worktreePendingSince) return { asked: false }
+      const result = await this.freeWorktreeKeepBranch(row.id, principal, job ? { job } : undefined)
+      if (result.ok && result.worktreeFreed) return { asked: true }
+      return await this.refuseRelease(row, worktreePath, result.output)
     })
   }
 
@@ -204,49 +204,49 @@ export class IssueWorktreeGcModule {
    */
   async tryObserved(observed: WorktreeGcObservation, nowMs: number, principal: CommandPrincipal) {
     return await this.store.d.store.transact(async () => {
-    const policy = (await this.store.d.getSettings()).worktreeGc
-    if (
-      policy.mode === 'off' ||
-      policy.mode !== observed.mode ||
-      policy.afterDays !== observed.afterDays
-    ) {
-      return { outcome: 'precondition' as const }
-    }
-    // Revalidated against the row as stored now (POD-6194).
-    const row = await this.store.liveRow(observed.issueId)
-    if (!row) return { outcome: 'precondition' as const }
-    if (row.worktreePath !== observed.worktreePath || row.worktreePendingSince)
-      return { outcome: 'precondition' as const }
-    if (row.stage !== observed.stage || (row.closedReason ?? null) !== observed.closedReason) {
-      return { outcome: 'precondition' as const }
-    }
-    if ((row.closedAt ?? null) !== observed.closedAt) return { outcome: 'precondition' as const }
-    if (row.deletedAt || !this.store.isClosed(row)) return { outcome: 'precondition' as const }
-    if (!this.isCandidate(row, nowMs, policy.afterDays)) return { outcome: 'not-due' as const }
-    const there = (await this.store.d.store.sessions.sessionsUnderPath(row.worktreePath!)).filter(
-      (session) => !row.machineId || session.machineId === row.machineId,
-    )
-    if (
-      there.some(
-        (session) =>
-          session.status === 'live' ||
-          session.status === 'starting' ||
-          session.handoffTargetMachineId,
+      const policy = (await this.store.d.getSettings()).worktreeGc
+      if (
+        policy.mode === 'off' ||
+        policy.mode !== observed.mode ||
+        policy.afterDays !== observed.afterDays
+      ) {
+        return { outcome: 'precondition' as const }
+      }
+      // Revalidated against the row as stored now (POD-6194).
+      const row = await this.store.liveRow(observed.issueId)
+      if (!row) return { outcome: 'precondition' as const }
+      if (row.worktreePath !== observed.worktreePath || row.worktreePendingSince)
+        return { outcome: 'precondition' as const }
+      if (row.stage !== observed.stage || (row.closedReason ?? null) !== observed.closedReason) {
+        return { outcome: 'precondition' as const }
+      }
+      if ((row.closedAt ?? null) !== observed.closedAt) return { outcome: 'precondition' as const }
+      if (row.deletedAt || !this.store.isClosed(row)) return { outcome: 'precondition' as const }
+      if (!this.isCandidate(row, nowMs, policy.afterDays)) return { outcome: 'not-due' as const }
+      const there = (await this.store.d.store.sessions.sessionsUnderPath(row.worktreePath!)).filter(
+        (session) => !row.machineId || session.machineId === row.machineId,
       )
-    )
-      return { outcome: 'precondition' as const }
-    if (observed.mode === 'propose') {
-      await this.store.emitEvent('issue.worktree_gc_proposed', row.id, {
-        seq: row.seq,
-        worktreePath: observed.worktreePath,
-        closedAt: observed.closedAt,
-        afterDays: policy.afterDays,
-      })
-      return { outcome: 'proposed' as const }
-    }
-    const result = await this.releaseWorktreeIfIdle(row.id, principal, 'worktree-gc')
-    if (result.asked) return { outcome: 'asked' as const }
-    return { outcome: 'refused' as const, reason: result.reason ?? 'not released' }
+      if (
+        there.some(
+          (session) =>
+            session.status === 'live' ||
+            session.status === 'starting' ||
+            session.handoffTargetMachineId,
+        )
+      )
+        return { outcome: 'precondition' as const }
+      if (observed.mode === 'propose') {
+        await this.store.emitEvent('issue.worktree_gc_proposed', row.id, {
+          seq: row.seq,
+          worktreePath: observed.worktreePath,
+          closedAt: observed.closedAt,
+          afterDays: policy.afterDays,
+        })
+        return { outcome: 'proposed' as const }
+      }
+      const result = await this.releaseWorktreeIfIdle(row.id, principal, 'worktree-gc')
+      if (result.asked) return { outcome: 'asked' as const }
+      return { outcome: 'refused' as const, reason: result.reason ?? 'not released' }
     })
   }
 

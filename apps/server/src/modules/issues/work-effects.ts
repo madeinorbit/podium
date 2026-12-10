@@ -550,7 +550,9 @@ export function issueWorkEffectPort(
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
       if (name === 'cleanup') {
-        await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), { id: issueId })
+        await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {
+          id: issueId,
+        })
         const refusal = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
         if (refusal !== undefined) return refusal
       }
