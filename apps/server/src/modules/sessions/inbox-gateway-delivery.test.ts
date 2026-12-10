@@ -217,10 +217,10 @@ function harness(
     composerReadiness: harnessComposerReadiness,
     prepareSend: vi.fn(async () => {}),
     ownerOf: async () => ALICE,
-    clearDraftIfText: async ({ text }) => {
+    clearDraftIfText: async ({ text }: { text: string }) => {
       if (draft === text) draft = undefined
     },
-    restoreDraftIfEmpty: async ({ text }) => {
+    restoreDraftIfEmpty: async ({ text }: { text: string }) => {
       if (!draft) draft = text || undefined
     },
     enqueueWithWake: vi.fn(async () => ({ inserted: true, wake: 'requested' as const })),

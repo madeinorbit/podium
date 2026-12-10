@@ -2448,7 +2448,7 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       await route('late-failure', { ...replayed, outcome: 'failed', reason: 'late' })
       expect(acks('replay-2')).toEqual([expect.objectContaining({ outcome: 'committed' })])
       expect(acks('late-failure')).toEqual([expect.objectContaining({ outcome: 'committed' })])
-      expect((await registry.modules.sessions.state.draftText(sessionId)) ?? '').toBe('')
+      expect((await store.sessions.draftDocOf(sessionId))?.text ?? '').toBe('')
 
       // Off the activity timeline: nothing logged, the checkpoint unmoved.
       expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(logged)

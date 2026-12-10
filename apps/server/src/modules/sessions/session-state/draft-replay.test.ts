@@ -3,7 +3,11 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../../gateway/client-registry'
 import type { SessionStore } from '../../../store'
-import { probeStatements, type StatementObservation } from '../../../store/executor/statement-probe'
+import {
+  probeStatements,
+  type StatementObservation,
+  type StatementProbeHolder,
+} from '../../../store/executor/statement-probe'
 import {
   type WorkspaceWriteObservation,
   workspaceWriteMetrics,
@@ -68,7 +72,7 @@ async function world() {
     sessions.push(session)
   }
   const fault = new TransactionFault()
-  const writers = []
+  const writers: ReturnType<typeof recordTestWriter>['writer'][] = []
   for (const store of stores) {
     const { writer } = recordTestWriter(store, { transact: fault.wrap((fn) => store.transact(fn)) })
     await writer.commit({ write: async () => {} })
@@ -169,8 +173,8 @@ describe('draft rows decide edits', () => {
       return row
     })
     const control = new SessionClientControl({
-      editDraft: async (_principal, _client, message) =>
-        await a.state.handleDraftEdit(principal(a.store), message),
+      editDraft: async (...args: Parameters<SessionClientControlPorts['editDraft']>) =>
+        await a.state.handleDraftEdit(principal(a.store), args[2]),
       sessionOwner: async () => ({ owner: OWNER }),
     } as unknown as SessionClientControlPorts)
     const conn = w.connections[0]!
@@ -198,7 +202,7 @@ describe('draft rows decide edits', () => {
     await a.edit('first')
     const writes: StatementObservation[] = [],
       locks: WorkspaceWriteObservation[] = []
-    const detach = probeStatements(a.store, (sample) => {
+    const detach = probeStatements(a.store as unknown as StatementProbeHolder, (sample) => {
       if (sample.intent === 'write') writes.push(sample)
     })
     const detachLock = workspaceWriteMetrics.probe((sample) => {
@@ -388,7 +392,8 @@ describe('inbox draft statements', () => {
           await authorization.promise
         },
       },
-      clearDraftIfText: (input) => a.state.clearDraftIfText(input),
+      clearDraftIfText: (input: Parameters<SessionStateService['clearDraftIfText']>[0]) =>
+        a.state.clearDraftIfText(input),
       queue: { delete: vi.fn() },
     } as unknown as SessionInboxDeps)
     const settle = (
