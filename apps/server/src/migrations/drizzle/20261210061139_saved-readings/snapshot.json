@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "6864a859-bb00-4b44-80de-5313c443967a",
+  "id": "b576440a-e90a-4503-9a1e-1579583387c4",
   "prevIds": [
-    "1b529bb4-51cb-4c08-b634-1cc59a0fd9cc"
+    "2e915a94-816a-4223-9b74-1a3829f719ea"
   ],
   "ddl": [
     {
@@ -244,6 +244,10 @@
     },
     {
       "name": "machine_pairing_codes",
+      "entityType": "tables"
+    },
+    {
+      "name": "machine_quota_readings",
       "entityType": "tables"
     },
     {
@@ -2503,6 +2507,16 @@
       "default": null,
       "generated": null,
       "name": "message_count",
+      "entityType": "columns",
+      "table": "conversations"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "report_epoch",
       "entityType": "columns",
       "table": "conversations"
     },
@@ -6712,6 +6726,46 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "body",
+      "entityType": "columns",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "reported_at",
+      "entityType": "columns",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "machine_id",
       "entityType": "columns",
       "table": "machine_report_heads"
@@ -7073,6 +7127,16 @@
       "default": null,
       "generated": null,
       "name": "harness_descriptors",
+      "entityType": "columns",
+      "table": "machines"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "conversation_scan_diagnostics",
       "entityType": "columns",
       "table": "machines"
     },
@@ -9033,6 +9097,16 @@
       "default": null,
       "generated": null,
       "name": "claimed_artifact_id",
+      "entityType": "columns",
+      "table": "pending_uploads"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "move",
       "entityType": "columns",
       "table": "pending_uploads"
     },
@@ -16759,6 +16833,16 @@
         "machine_id"
       ],
       "nameExplicit": true,
+      "name": "machine_quota_readings_pk",
+      "entityType": "pks",
+      "table": "machine_quota_readings"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id"
+      ],
+      "nameExplicit": true,
       "name": "machine_report_heads_pk",
       "entityType": "pks",
       "table": "machine_report_heads"
@@ -18252,6 +18336,28 @@
       "name": "conversation_segments_path",
       "entityType": "indexes",
       "table": "conversation_segments"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
+          "value": "machine_id",
+          "isExpression": false
+        },
+        {
+          "value": "report_epoch",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "idx_conversations_machine_epoch",
+      "entityType": "indexes",
+      "table": "conversations"
     },
     {
       "columns": [
@@ -22977,6 +23083,12 @@
       "name": "pending_interactions_source_check",
       "entityType": "checks",
       "table": "pending_interactions"
+    },
+    {
+      "value": "move IS NULL OR move IN ('claiming', 'releasing')",
+      "name": "pending_uploads_move",
+      "entityType": "checks",
+      "table": "pending_uploads"
     },
     {
       "value": "(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)",
