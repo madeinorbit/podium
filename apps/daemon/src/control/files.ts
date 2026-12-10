@@ -60,9 +60,7 @@ registerQueryKind(MACHINE_QUERY_KINDS.fileAsset, async (request) => {
     cwd: request.cwd,
     path: request.path,
     knownPath: request.knownPath,
-    ...('repoRoot' in request && request.repoRoot !== undefined
-      ? { repoRoot: request.repoRoot }
-      : {}),
+    ...(request.repoRoot !== undefined ? { repoRoot: request.repoRoot } : {}),
     offset: request.offset,
     length: request.length,
   })

@@ -211,6 +211,7 @@ const FileAssetSlice = {
   length: z.number().int().positive().max(FILE_ASSET_CHUNK_BYTES),
   cwd: z.string().max(4096).optional(),
   knownPath: z.boolean().optional(),
+  repoRoot: z.string().max(4096).optional(),
 }
 
 /**
@@ -335,11 +336,7 @@ export const MACHINE_QUERY_KINDS = {
     kind: 'file.asset',
     request: z.union([
       z.object({ sessionId: SessionIdField, ...FileAssetSlice }),
-      z.object({
-        root: z.string().max(4096),
-        ...FileAssetSlice,
-        repoRoot: z.string().max(4096).optional(),
-      }),
+      z.object({ root: z.string().max(4096), ...FileAssetSlice }),
     ]),
     answer: z.object({
       size: z.number().int().nonnegative(),

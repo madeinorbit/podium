@@ -63,7 +63,12 @@ describe('GET /files/asset: bytes as file.asset slices (POD-8194)', () => {
     expect(res.headers.get('content-length')).toBe(String(source.length))
     expect(res.headers.get('accept-ranges')).toBe('bytes')
     expect((await bytesOf(res)).equals(source)).toBe(true)
-    expect(asks.map((ask) => ask.offset)).toEqual([0, 1, 2].map((n) => n * FILE_ASSET_CHUNK_BYTES))
+    // 9 MiB over 3,141,632-byte slices: three full ones and a fourth of 12,288 bytes.
+    const slices = Math.ceil(source.length / FILE_ASSET_CHUNK_BYTES)
+    expect(slices).toBe(4)
+    expect(asks.map((ask) => ask.offset)).toEqual(
+      Array.from({ length: slices }, (_, n) => n * FILE_ASSET_CHUNK_BYTES),
+    )
     expect(asks[0]?.target).toEqual({ sessionId: 's', path: '/w/a.png' })
   })
 
@@ -389,7 +394,7 @@ it('refuses a Unicode lookalike worktree root before reading an asset', async ()
   const res = await app({
     allowsRoot: (root) => isAllowedRoot([String.raw`C:\work`], root),
     readSlice,
-  }).request(`/files/asset?root=${encodeURIComponent(String.raw`C:\worK\secret`)}&path=shot.png`)
+  }).request(`/files/asset?root=${encodeURIComponent(String.raw`C:\worK\secret`)}&path=shot.png`)
   expect(res.status).toBe(403)
   expect(readSlice).not.toHaveBeenCalled()
 })

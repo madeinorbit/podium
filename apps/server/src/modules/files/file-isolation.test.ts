@@ -68,7 +68,7 @@ const text = (s: string) => new TextEncoder().encode(s)
 /** Exactly 20 bytes: three parts at P = 8. */
 const lakeBytes = (tag: string) => `lake bytes of ws ${tag}!!`
 const noRpc: ArtifactRpc = {
-  readSlice: async () => ({ ok: false, error: 'unused' }),
+  readSlice: async () => ({ ok: false as const, error: 'unused' }),
   listDir: async (input) => ({ ok: false, path: input.root, entries: [] }),
 }
 

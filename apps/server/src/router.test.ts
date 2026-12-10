@@ -170,7 +170,7 @@ describe('appRouter', () => {
       mkdirSync(join(base, 'artifacts', 'iss_1', 'abc123'), { recursive: true })
       writeFileSync(join(base, 'artifacts', 'iss_1', 'abc123', 'entry.html'), '<h1>hi</h1>')
       const stubRpc = {
-        readSlice: async () => ({ ok: false, error: 'unused' }),
+        readSlice: async () => ({ ok: false as const, error: 'unused' }),
         listDir: async () => ({ ok: false, path: '', entries: [], error: 'unused' }),
       }
       registry.modules.issueArtifacts = artifactStoreOnDisk(base, stubRpc)

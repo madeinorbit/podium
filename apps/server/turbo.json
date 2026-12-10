@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -49,8 +51,6 @@
         "src/enrollment-ledger.ts",
         "src/features.test.ts",
         "src/features.ts",
-        "src/file-asset-route.test.ts",
-        "src/file-asset-route.ts",
         "src/file-relay-policy.ts",
         "src/file-relay.test.ts",
         "src/first-admin-password.test.ts",
@@ -77,7 +77,6 @@
         "src/gateway/ws-send.ts",
         "src/harness-enums-derived.test.ts",
         "src/harness-manifest.ts",
-        "src/http-byte-range.ts",
         "src/http-cors.test.ts",
         "src/http-cors.ts",
         "src/hub/import-boundary.test.ts",
@@ -273,7 +272,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/contracts.json"]
+      "outputs": [
+        ".test-shard-reports/contracts.json"
+      ]
     },
     "test:store": {
       "dependsOn": [],
@@ -314,8 +315,6 @@
         "src/enrollment-ledger-import.ts",
         "src/features.ts",
         "src/feed-visibility.ts",
-        "src/file-artifact-route.test.ts",
-        "src/file-artifact-route.ts",
         "src/file-relay-policy.ts",
         "src/fingerprint-key-import.ts",
         "src/gateway/browser-open.ts",
@@ -346,7 +345,6 @@
         "src/harness-manifest.ts",
         "src/host-machine.ts",
         "src/hot-path-ports.ts",
-        "src/http-byte-range.ts",
         "src/http-cors.ts",
         "src/identity/change-notice-refs.ts",
         "src/identity/ensure-local-identity.ts",
@@ -569,6 +567,7 @@
         "src/modules/effects/runner.ts",
         "src/modules/effects/sync-write.ts",
         "src/modules/effects/writer.ts",
+        "src/modules/files/asset-query.ts",
         "src/modules/files/cleanup-jobs.ts",
         "src/modules/files/cleanup-refs.ts",
         "src/modules/files/job-storage.ts",
@@ -1044,7 +1043,6 @@
         "src/private-resources.ts",
         "src/process-log-writers.ts",
         "src/publication-scope.ts",
-        "src/raw-file-headers.ts",
         "src/read-composition.ts",
         "src/readiness-boundary.ts",
         "src/relay.ts",
@@ -1437,7 +1435,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/store.json"]
+      "outputs": [
+        ".test-shard-reports/store.json"
+      ]
     },
     "test:services": {
       "dependsOn": [],
@@ -1747,6 +1747,8 @@
         "src/modules/effects/runner.ts",
         "src/modules/effects/sync-write.ts",
         "src/modules/effects/writer.ts",
+        "src/modules/files/asset-query.test.ts",
+        "src/modules/files/asset-query.ts",
         "src/modules/files/cleanup-jobs.ts",
         "src/modules/files/cleanup-refs.ts",
         "src/modules/files/file-isolation.test.ts",
@@ -2892,7 +2894,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/services.json"]
+      "outputs": [
+        ".test-shard-reports/services.json"
+      ]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3013,7 +3017,9 @@
         "src/feed-visibility.statement-count.test.ts",
         "src/feed-visibility.test.ts",
         "src/feed-visibility.ts",
+        "src/file-artifact-route.test.ts",
         "src/file-artifact-route.ts",
+        "src/file-asset-route.test.ts",
         "src/file-asset-route.ts",
         "src/file-relay-policy.ts",
         "src/file-storage.ts",
@@ -3285,6 +3291,7 @@
         "src/modules/effects/runner.ts",
         "src/modules/effects/sync-write.ts",
         "src/modules/effects/writer.ts",
+        "src/modules/files/asset-query.ts",
         "src/modules/files/cleanup-jobs.ts",
         "src/modules/files/cleanup-refs.ts",
         "src/modules/files/job-storage.ts",
@@ -4292,7 +4299,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/boundary.json"]
+      "outputs": [
+        ".test-shard-reports/boundary.json"
+      ]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4488,6 +4497,7 @@
         "src/modules/effects/runner.ts",
         "src/modules/effects/sync-write.ts",
         "src/modules/effects/writer.ts",
+        "src/modules/files/asset-query.ts",
         "src/modules/files/cleanup-refs.ts",
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.ts",
@@ -5108,7 +5118,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/normalized-wire.json"]
+      "outputs": [
+        ".test-shard-reports/normalized-wire.json"
+      ]
     }
   }
 }

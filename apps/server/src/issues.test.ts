@@ -7618,7 +7618,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     const base = mkdtempSync(join(tmpdir(), 'podium-chat-claim-'))
     const h = await harness([sess('/wt')])
     const artifacts = artifactStoreOnDisk(base, {
-      readSlice: async () => ({ ok: false, error: 'no worktree reads here' }),
+      readSlice: async () => ({ ok: false as const, error: 'no worktree reads here' }),
       listDir: async () => ({ ok: false, path: '', entries: [], error: 'not a directory' }),
     })
     const files = new LocalBlobStorage({ stateDir: base }).forWorkspace(SELF_HOSTED_WORKSPACE_ID)

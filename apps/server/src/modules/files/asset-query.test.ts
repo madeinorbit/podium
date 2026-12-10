@@ -46,8 +46,14 @@ function harness(options: { linked?: boolean } = {}) {
   })
   const ports: AssetReadPorts = { queries: service, store: store as never }
   /** Answer the last query with a slice of `source`. */
+  let answered = 0
+  /** Wait for the next query the machine has not been answered on yet. */
+  const nextFrame = async () => {
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(answered))
+    answered = sent.length
+  }
   const answerWith = async (source: Buffer) => {
-    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0))
+    await nextFrame()
     const frame = sent.at(-1)!
     const request = frame.request as { offset: number; length: number }
     service.onAnswer(MACHINE, {
@@ -64,7 +70,7 @@ function harness(options: { linked?: boolean } = {}) {
     })
   }
   const refuseWith = async (reason: 'failed' | 'forbidden', message: string) => {
-    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0))
+    await nextFrame()
     service.onAnswer(MACHINE, {
       type: 'machineQueryAnswer',
       id: sent.at(-1)!.id,

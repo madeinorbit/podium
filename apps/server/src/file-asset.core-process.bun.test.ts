@@ -157,11 +157,13 @@ test.each([
     expect(whole.status).toBe(200)
     expect(whole.headers.get('content-type')).toBe('image/png')
     expect(Buffer.from(await whole.arrayBuffer()).equals(PICTURE)).toBe(true)
-    expect(machine.asked.map((ask) => ask.offset)).toEqual([
-      0,
-      FILE_ASSET_CHUNK_BYTES,
-      2 * FILE_ASSET_CHUNK_BYTES,
-    ])
+    // 9 MiB over 3,141,632-byte slices: three full ones and a fourth of the rest.
+    expect(machine.asked.map((ask) => ask.offset)).toEqual(
+      Array.from(
+        { length: Math.ceil(PICTURE.length / FILE_ASSET_CHUNK_BYTES) },
+        (_, n) => n * FILE_ASSET_CHUNK_BYTES,
+      ),
+    )
     for (const ask of machine.asked) {
       expect(ask).toMatchObject({ cwd: '/core-test', path: '/core-test/pic.png' })
       expect(ask.length).toBeLessThanOrEqual(FILE_ASSET_CHUNK_BYTES)

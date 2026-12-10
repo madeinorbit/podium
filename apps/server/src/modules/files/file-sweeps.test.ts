@@ -30,7 +30,7 @@ const ALICE = asUserId('user:alice')
 const ISSUE = asIssueId('iss_1')
 
 const noRpc: ArtifactRpc = {
-  readSlice: async () => ({ ok: false, error: 'unused' }),
+  readSlice: async () => ({ ok: false as const, error: 'unused' }),
   listDir: async (input) => ({ ok: false, path: input.root, entries: [] }),
 }
 
