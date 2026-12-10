@@ -113,3 +113,36 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     expect(commandStatusOf('machine.uninstall')?.title).toBe('Uninstall Podium')
   })
 })
+
+/**
+ * THE APPROVED MACHINE OPERATIONS (POD-8076): an api process decides and withdraws, the machine
+ * process hands over and applies the result, the background worker expires. Each role's entry
+ * loads `modules/approvals/machine-operations.ts`, which defines the four kinds and their end
+ * handler at module load.
+ */
+describe('the approved machine operation kinds in every role', () => {
+  const OPERATIONS = join(SRC, 'modules/approvals/machine-operations.ts')
+  for (const [role, entry] of [
+    ['api and machine (the data composition)', 'workspace-composition.ts'],
+    ['machine (the live composition)', 'live/live-composition.ts'],
+    ['worker', 'background-worker.ts'],
+  ] as const) {
+    it(`${role}: ${entry} loads them`, () => {
+      expect(loads(entry).has(OPERATIONS)).toBe(true)
+    })
+  }
+
+  it('loading the data composition defines the four kinds, each with its end handler', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    for (const kind of [
+      'machine.update',
+      'machine.channel',
+      'machine.stop',
+      'machine.set-server',
+    ]) {
+      expect(machineCommandKinds.get(kind)?.recheck, kind).toBe('use')
+      expect(machineCommandKinds.endedHandlers(kind), kind).toHaveLength(1)
+    }
+  })
+})

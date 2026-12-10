@@ -6,10 +6,15 @@
 
 import type { SessionId } from '@podium/model'
 import type { ApprovalEffectInput, ApprovalOp, SyncSubmitReply } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type {
+  ControlMessage,
+  MachineCommandMessage,
+  MachineCommandReportedEnd,
+} from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
 import { expect, vi } from 'vitest'
 import type { EffectRow } from '../../store/effects'
+import { reportToServer } from '../../test-support/machine-reports'
 import type { Oracle } from '../sessions/oracle-support'
 import { envelope, submit } from '../sync-write/outbox-test-support'
 
@@ -95,9 +100,28 @@ export async function decide(
   )
 }
 
-/** The exec requests the server sent to the daemon for one record. */
-export const execRequests = (o: Oracle, id: string) =>
-  o.daemon.filter((m) => m.type === 'approvalExecRequest' && m.requestId === id)
+/** The machine commands handed to the fixture daemon for one approval record (POD-8076). */
+export const opCommands = (o: Oracle, id: string): MachineCommandMessage[] =>
+  o.daemon.filter(
+    (m): m is MachineCommandMessage => m.type === 'machineCommand' && m.id === `approval:${id}`,
+  )
+
+/** The fixture daemon reports how an approved operation's command ended, as a machine report. */
+export async function reportOp(
+  o: Oracle,
+  id: string,
+  end: { state: MachineCommandReportedEnd; reason?: string; result?: unknown },
+): Promise<void> {
+  const [sent] = opCommands(o, id)
+  if (sent === undefined) throw new Error(`approval ${id}: no machine command was handed over`)
+  await reportToServer(o.reg, o.machineId, 'machineCommandResult', {
+    epoch: sent.epoch,
+    id: sent.id,
+    state: end.state,
+    ...(end.reason === undefined ? {} : { reason: end.reason }),
+    ...(end.result === undefined ? {} : { result: end.result }),
+  } as never)
+}
 
 /** The activity events of one request, by kind, oldest first. */
 export async function activity(o: Oracle, id: string): Promise<string[]> {
@@ -117,7 +141,6 @@ export const approvalDeps = (o: Oracle) =>
           body: string,
           writer?: Pick<LedgerWriter, 'commit'>,
         ) => Promise<void>
-        hasDaemon: (machineId: string) => boolean
         opPermission: {
           workflowWrite: (principal: unknown, revisionId: string) => Promise<boolean>
         }

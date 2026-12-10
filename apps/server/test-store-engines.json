@@ -151,6 +151,7 @@
     "apps/server/src/mobile-pairing-route.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/agent-profiles/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/approvals/approvals.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
+    "apps/server/src/modules/approvals/machine-operations.test.ts": "An approved operation on a machine (POD-8076): the decision, its machine command and the refusal that ends the record commit in one transaction, and the end handler settles the record and saves the issue mail in the ending transaction, on both store engines.",
     "apps/server/src/modules/automations/scheduler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/bus.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/checkouts/reports.test.ts": "Checkout reports, replay and saved rows across a server restart on both engines.",

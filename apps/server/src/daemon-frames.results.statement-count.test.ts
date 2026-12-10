@@ -9,8 +9,7 @@
  * statement, and what the awaiting caller does next is the caller's operation,
  * not the frame's. They are pinned together, each settling a real pending
  * request. The replies with a handler of their own (a repo scan's discovery,
- * an approval's execution, a kill receipt, a headless turn, an open-URL
- * answer) are pinned one by one.
+ * a kill receipt, a headless turn, an open-URL answer) are pinned one by one.
  */
 import type { ConversationDiscoveryWire, IssueId, MachineId, SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -21,8 +20,6 @@ import type { MachineReportPorts } from './modules/machine-reports/definitions'
 import { foundConversationReport } from './modules/machine-reports/definitions'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
-import { decideApproval, fileApproval } from './test-support/approvals'
-import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import {
@@ -33,7 +30,6 @@ import {
   quietBackgroundWork,
   type StatementPin,
   type StatementTally,
-  seedMessageExpiry,
   seedStewardPoll,
   settledCommand,
   settledOperation,
@@ -314,95 +310,6 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       })
       return () => spy.mockRestore()
     })
-  })
-
-  interface Approval extends Fixture {
-    messagesBefore: number
-    approvalId: string
-  }
-
-  const approval = pin<Approval>(
-    'approvalExecResult',
-    async (size) => {
-      const f = await fixture(size)
-      // This case owns an executing approval. Start that dispatcher explicitly
-      // in the otherwise maintenance-free fixture; decideApproval awaits it.
-      f.reg.modules.effects?.runner.start()
-      await settledEffects(f.store, f.reg.modules.effects?.runner)
-      const { id } = await settledCommand(() =>
-        fileApproval(f.reg, {
-          op: { kind: 'update' },
-          sessionId: f.ids[0]!,
-          machineId: f.host,
-        }),
-      )
-      await settledCommand(() => decideApproval(f.reg, id))
-      // POD-7845: the decision wakes the local feed before the dispatcher claims it.
-      await settledEffects(f.store, f.reg.modules.effects?.runner)
-      await settle(f.reg)
-      expect((await f.reg.modules.approvals.get({ id })).status).toBe('executing')
-      // The reply itself settles directly; its independent refreshes remain outside this pin.
-      await quietBackgroundWork(f.reg)
-      // POD-7917: cover this target's existing delivery work as well as the workspace expiry.
-      await f.store.messages.scheduleDelivery([{ kind: 'issue', id: f.issueId }], { at: 0 })
-      await seedMessageExpiry(f.store)
-      const messagesBefore = (await f.store.issues.listIssueMessages(f.issueId)).length
-      return { ...f, approvalId: id, messagesBefore }
-    },
-    async (f) => {
-      await route(f, {
-        type: 'approvalExecResult',
-        requestId: f.approvalId,
-        ok: true,
-        exitCode: 0,
-        output: 'updated',
-      })
-      // The notice's legacy issue-mail mirror is an after-commit effect in a
-      // transaction of its own. On Postgres it could end after the window did, so
-      // the count moved by its two statements from run to run (POD-7604).
-      await f.store.database.effectsSettled()
-      await settle(f.reg)
-    },
-    async (f) => {
-      expect((await f.reg.modules.approvals.get({ id: f.approvalId })).status).toBe('succeeded')
-      const notices = await f.store.issues.listIssueMessages(f.issueId)
-      expect(notices).toHaveLength(f.messagesBefore + 1)
-      expect(notices.at(-1)?.body).toBeTruthy()
-    },
-  )
-
-  // The transition, its event, the issue notice (a mail to the issue) and the
-  // approvals broadcast to connected members. POD-6218: the earliest admin in one statement: 19 -> 18.
-  // POD-6229: the notice's apply-time check reads no machines: 18 -> 14.
-  // POD-6341 (measured on the polaris VM, statement lists diffed against the
-  // integration branch's base): 14 -> 12. The access check no longer reads the
-  // session's grants (#92da1c94; sessions are private, design §2.3, POD-6283),
-  // and the broadcast lists approvals per connected member (POD-6284
-  // fad322e0a3), so with no client connected it reads no approvals list
-  // (#5db52787).
-  // POD-6674: 12 -> 17. The approval is an effect record on the feed now, so
-  // its settlement is written through the effects funnel and its change reaches
-  // the change log in the same unit (the record read, the guarded settle, and
-  // the log's append and latest-state rows); the broadcast and its approvals
-  // list are gone.
-  it('approvalExecResult of a session on an issue', async () => {
-    // Diffed against the original pin: issueAccessByIds adds one scoped
-    // SELECT of execution pointers and quarantine fields for the sharing rules
-    // before publishing the notice/effect (POD-7153). Fixed cost 20 -> 21.
-    // POD-7597 (bd9965a2a4): an in-process session read no longer asks first
-    // whether the instance has an active admin: 21 -> 20.
-    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 20 -> 19.
-    // POD-7852 (079b059752): the fallback notice is saved in a transaction and reads its
-    // stored row back before deferring delivery: 19 -> 20.
-    // 3074f7fd7a and POD-7917 add the first workspace-expiry and target-delivery jobs.
-    // This steady-state fixture covers both deadlines outside the counted window, keeping 20.
-    // Their first inserts are pinned in housekeeping.test.ts and messages/delivery-job.test.ts.
-    // POD-8045: the session projection reads the draft times from the table: 20 -> 21.
-    await expectConstantStatements(approval, 21)
-  })
-
-  it('approvalExecResult pin is armed', async () => {
-    await expectArmed(approval, 20, plantPerSession)
   })
 
   it('sessionKillResult that confirms the kill', async () => {

@@ -66,7 +66,6 @@ function fakePorts() {
     hosts: proxyFor('hosts'),
     conversations,
     rpc: proxyFor('rpc'),
-    approvals: proxyFor('approvals'),
     agentRelay: proxyFor('agentRelay'),
     updates: proxyFor('updates'),
     logs: proxyFor('logs'),

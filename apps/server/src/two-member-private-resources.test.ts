@@ -309,6 +309,11 @@ describe('MU-08: an approval is routed to who may decide it, and decided by them
       expect((await store().effects.get(bobs.id))?.decision).toBe('awaiting')
       expect(await decide('alice', bobs.id, 'approve')).toBe('applied')
       expect((await store().effects.get(bobs.id))?.decision).toBe('approve')
+      // The approver is stored, and the operation runs on her behalf (POD-8076).
+      expect((await store().effects.get(bobs.id))?.decidedBy).toBe(MEMBERS.alice.id)
+      expect((await store().machineCommands.get(`approval:${bobs.id}`))?.onBehalfOf).toBe(
+        MEMBERS.alice.id,
+      )
     } finally {
       aliceFeed.close()
     }

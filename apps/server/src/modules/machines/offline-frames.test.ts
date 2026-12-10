@@ -69,11 +69,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
           cancelRowId: 'row-1',
         },
         { type: 'repoOpRequest', requestId: 'git-1', op: 'mergeFfOnly', cwd: '/repo' },
-        {
-          type: 'approvalExecRequest',
-          requestId: 'approval-1',
-          op: { kind: 'stop' },
-        } as ControlMessage,
       ]
       for (const message of requests) {
         let refused: unknown

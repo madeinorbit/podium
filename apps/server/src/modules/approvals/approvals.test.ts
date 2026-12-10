@@ -8,14 +8,14 @@
  *    decision wins, a stale revision and a second decision are conflicts,
  *    another person and a cleared decision are refused, a replay decides
  *    nothing again.
- *  - Approve: the effect trigger claims it once and runs it: a server-catalog op
- *    on the server, every other op on its daemon, whose result settles it. Deny:
- *    `cancelled`, and the agent is mailed.
+ *  - Approve: a server-catalog op is claimed once by the effect trigger and run
+ *    on the server; an operation on the machine is a machine command stored with
+ *    the decision (POD-8076), whose end settles the record. Deny: `cancelled`,
+ *    and the agent is mailed.
  *  - Exactly once: a replayed decision, a second trigger and a restarted runner
- *    never send the daemon a second request or run a server op twice.
- *  - The stall deadline (POD-2223): a connected daemon that never answers makes
- *    the record `unknown` after it; a parked one waits; a late result corrects it.
- *  - Every step lands in the issue's activity log, as before.
+ *    never store a second command or run a server op twice.
+ *  - Every step lands in the issue's activity log, and every outcome in the
+ *    issue's mail, with the line that it may be a second copy.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -30,42 +30,37 @@ import {
 import { outsideWriteProvenance } from '../../write-provenance'
 import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
+import { expireDueCommands } from '../machine-commands'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { changeRows, envelope, submit } from '../sync-write/outbox-test-support'
-import { APPROVAL_EXEC_DEADLINE_MS } from './service'
+import { approvalCommandId, POLL_NOTE } from './machine-operations'
 import {
   activity,
   approvalDeps,
   askFor,
   awaiting,
   decide,
-  execRequests,
   inputOf,
+  opCommands,
   record,
   relay,
+  reportOp,
   settled,
 } from './test-support'
 
 afterEach(() => disposeOracles())
 
-const result = (o: Oracle, id: string, ok: boolean, output: string) =>
-  o.reg.modules.approvals.onExecResult({
-    type: 'approvalExecResult',
-    requestId: id,
-    ok,
-    exitCode: ok ? 0 : 1,
-    output,
-  })
-
 /** The test's revisions are made up: stand in for the workflow's own write check. */
 const grantWorkflowWrite = (o: Oracle) =>
   vi.spyOn(approvalDeps(o).opPermission, 'workflowWrite').mockResolvedValue(true)
 
-async function clocked() {
-  const clock = { ms: Date.parse('2026-11-08T10:00:00.000Z') }
-  const o = await makeOracle({ now: () => clock.ms })
-  return { o, clock }
+/** The approval broker's mails to the issue of a record. */
+const mailsOf = async (o: Oracle, id: string): Promise<string[]> => {
+  const issueId = inputOf(await record(o, id)).issueId!
+  return (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId }))
+    .filter((row) => row.fromName === 'approval-broker')
+    .map((row) => row.body)
 }
 
 describe('an agent asks', () => {
@@ -90,7 +85,8 @@ describe('an agent asks', () => {
     await o.reg.modules.effects?.runner.sweep()
     await settled(o)
     expect((await record(o, id)).status).toBe('pending')
-    expect(execRequests(o, id)).toEqual([])
+    expect(opCommands(o, id)).toEqual([])
+    expect(await o.store.machineCommands.get(approvalCommandId(id))).toBeUndefined()
   })
 
   it('an identical waiting op on the same machine is answered, not stacked', async () => {
@@ -145,7 +141,7 @@ describe('an agent asks', () => {
 })
 
 describe('the person decides with records.effect.edit', () => {
-  it('approve: a receipt, one exec request after the commit, and a replay sends nothing', async () => {
+  it('approve: a receipt, one machine command stored with the decision, and a replay stores nothing', async () => {
     const o = await makeOracle()
     const { id } = await askFor(o, { kind: 'update' })
     const env = envelope(
@@ -157,30 +153,48 @@ describe('the person decides with records.effect.edit', () => {
     expect(
       await o.store.sync.getAppliedMutation(scopedMutationId(o.principal, env.mutationId)),
     ).toBeDefined()
-    await vi.waitFor(() => expect(execRequests(o, id)).toHaveLength(1))
-    expect(execRequests(o, id)[0]).toMatchObject({ op: { kind: 'update' } })
+    // The decision's own transaction: the record runs, who decided is stored, the command waits.
     expect(await record(o, id)).toMatchObject({
       status: 'running',
       decision: 'approve',
+      decidedBy: o.principal.kind === 'user' ? o.principal.user : undefined,
       stage: 'executing',
       attempts: 1,
     })
+    const command = await o.store.machineCommands.get(approvalCommandId(id))
+    expect(command).toMatchObject({
+      kind: 'machine.update',
+      partition: `machine:${o.machineId}`,
+      onBehalfOf: o.principal.kind === 'user' ? o.principal.user : null,
+    })
+    expect(command?.startBy).toBe((command?.createdAt ?? 0) + 60_000)
+    // The machine takes it: the version it reported rides in the body for its restart check.
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
 
     expect(await submit(o, env)).toMatchObject({ outcome: 'applied', replayed: true })
     await o.reg.modules.effects?.runner.sweep()
     await settled(o)
-    expect(execRequests(o, id)).toHaveLength(1)
+    expect(opCommands(o, id)).toHaveLength(1)
+    expect((await record(o, id)).status).toBe('running')
 
-    await result(o, id, true, 'updated')
+    await reportOp(o, id, {
+      state: 'succeeded',
+      result: { output: 'updated 0.1.0 -> 0.1.1', exitCode: 10, updated: true },
+    })
     expect(await record(o, id)).toMatchObject({
       status: 'succeeded',
-      result: { resultText: 'updated' },
+      result: { resultText: 'updated 0.1.0 -> 0.1.1' },
     })
     expect(await activity(o, id)).toEqual([
       'issue.approval_requested',
       'issue.approval_approved',
       'issue.approval_succeeded',
     ])
+    expect(await mailsOf(o, id)).toEqual([
+      expect.stringMatching(/succeeded — updated 0\.1\.0 -> 0\.1\.1\n/),
+    ])
+    expect((await mailsOf(o, id))[0]).toContain(POLL_NOTE)
+    expect(await o.store.machineReports.parkedAll(10)).toEqual([])
   })
 
   it('the first decision wins: a second one, and one on a stale revision, are conflicts', async () => {
@@ -194,7 +208,7 @@ describe('the person decides with records.effect.edit', () => {
     })
     expect(await decide(o, id, 'approve')).toMatchObject({ outcome: 'rejected' })
     await settled(o)
-    expect(execRequests(o, id)).toEqual([])
+    expect(opCommands(o, id)).toEqual([])
     expect(await record(o, id)).toMatchObject({ status: 'cancelled', decision: 'deny' })
   })
 
@@ -209,6 +223,7 @@ describe('the person decides with records.effect.edit', () => {
     await vi.waitFor(() =>
       expect(mails).toEqual([expect.stringContaining('denied by the operator')]),
     )
+    expect(mails[0]).toContain(POLL_NOTE)
     expect(await activity(o, id)).toEqual(['issue.approval_requested', 'issue.approval_denied'])
     const read = await o.reg.modules.approvals.get({ id })
     expect(read).toMatchObject({ status: 'denied', resultText: 'denied by the operator' })
@@ -228,7 +243,7 @@ describe('the person decides with records.effect.edit', () => {
     const shown = await record(o, id)
     const write = o.store.transact(async () => {
       await o.reg.modules.approvals.decide(
-        { ledger: o.reg.issues.reports.store.serverWriter },
+        { ledger: o.reg.issues.reports.store.serverWriter, principal: o.principal },
         shown,
         'deny',
         shown.revision,
@@ -293,14 +308,18 @@ describe('the person decides with records.effect.edit', () => {
     expect(saved.statements, JSON.stringify(delta)).toBeLessThanOrEqual(deferred.statements)
   })
 
-  it('no mail when the requesting CLI is still blocked on the decision (it reports itself)', async () => {
+  it('mails the outcome even while the command line polls, saying it may be a second copy', async () => {
     const o = await makeOracle()
     const notify = vi.spyOn(approvalDeps(o), 'notifyIssue').mockResolvedValue()
     const { id, sessionId } = await askFor(o, { kind: 'update' })
     await relay(o, sessionId, 'r-poll', 'approvals', 'get', { id })
     await decide(o, id, 'deny')
     await settled(o)
-    expect(notify).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining(POLL_NOTE),
+      expect.anything(),
+    )
   })
 
   it('an unknown record is not found, and a decision is never cleared', async () => {
@@ -336,7 +355,7 @@ describe('a server-catalog op', () => {
       resultText: 'published workflow revision rev_1',
     })
     expect(execute).toHaveBeenCalledTimes(1)
-    expect(execRequests(o, id)).toEqual([])
+    expect(opCommands(o, id)).toEqual([])
     expect((await activity(o, id)).at(-1)).toBe('issue.approval_succeeded')
   })
 
@@ -380,15 +399,16 @@ describe('a server-catalog op', () => {
   })
 })
 
-describe('a daemon op runs exactly once', () => {
-  it('a restarted runner recovers it without sending the daemon a second request', async () => {
+describe('an operation on the machine is its machine command (POD-8076)', () => {
+  it('a restarted effect runner takes no part: the command alone settles the record', async () => {
     const o = await makeOracle()
-    const { id } = await askFor(o, { kind: 'update' })
+    const { id } = await askFor(o, { kind: 'channel', target: 'dev' })
     await decide(o, id, 'approve')
-    await vi.waitFor(() => expect(execRequests(o, id)).toHaveLength(1))
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
     const effects = o.reg.modules.effects
     if (effects === undefined) throw new Error('no effects module')
     await effects.runner.stop()
+    const recover = vi.spyOn(effects.executors.get('approval')!, 'recover')
     const successor = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
@@ -400,118 +420,122 @@ describe('a daemon op runs exactly once', () => {
     successor.start()
     await successor.sweep()
     await successor.idle()
-    expect(execRequests(o, id)).toHaveLength(1)
+    expect(recover).not.toHaveBeenCalled()
+    expect(opCommands(o, id)).toHaveLength(1)
     expect((await record(o, id)).status).toBe('running')
-    await result(o, id, true, 'updated')
+    await reportOp(o, id, { state: 'succeeded', result: { output: 'channel: dev', exitCode: 0 } })
     expect((await record(o, id)).status).toBe('succeeded')
     await successor.stop()
   })
 
-  it('failed execution records the output and mails the outcome', async () => {
+  it('a failed operation records its output and mails the outcome', async () => {
     const o = await makeOracle()
-    const mails: string[] = []
-    vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (_issue, body) => {
-      mails.push(body)
-    })
     const { id } = await askFor(o, { kind: 'update' })
     await decide(o, id, 'approve')
-    await vi.waitFor(() => expect(execRequests(o, id)).toHaveLength(1))
-    await result(o, id, false, 'signature verification failed')
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
+    await reportOp(o, id, {
+      state: 'failed',
+      reason: 'exit-nonzero',
+      result: { output: 'signature verification failed', exitCode: 1 },
+    })
     const read = await o.reg.modules.approvals.get({ id })
     expect(read.status).toBe('failed')
     expect(read.resultText).toContain('signature')
-    expect(mails.at(-1)).toContain('FAILED')
+    expect((await mailsOf(o, id)).at(-1)).toContain('FAILED')
   })
 
-  it('a stray duplicate result does not move a settled record', async () => {
+  it('a repeated result does not move a settled record, and mails once', async () => {
+    const o = await makeOracle()
+    const { id } = await askFor(o, { kind: 'channel', target: 'edge' })
+    await decide(o, id, 'approve')
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
+    await reportOp(o, id, {
+      state: 'failed',
+      reason: 'exit-nonzero',
+      result: { output: 'no such channel', exitCode: 2 },
+    })
+    await reportOp(o, id, { state: 'succeeded', result: { output: 'surprise', exitCode: 0 } })
+    expect((await o.reg.modules.approvals.get({ id })).resultText).toBe('no such channel')
+    expect(await mailsOf(o, id)).toHaveLength(1)
+  })
+
+  it('a stop ends succeeded from its result, which leaves before the stop starts', async () => {
+    const o = await makeOracle()
+    const { id } = await askFor(o, { kind: 'stop' })
+    await decide(o, id, 'approve')
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
+    await reportOp(o, id, {
+      state: 'succeeded',
+      result: { output: '', exitCode: null, scheduled: true },
+    })
+    expect(await record(o, id)).toMatchObject({ status: 'succeeded' })
+    expect((await o.reg.modules.approvals.get({ id })).resultText).toMatch(/stop scheduled/)
+  })
+
+  it('handed over and never answered: "sent, not confirmed"; a set-server names its target', async () => {
+    const o = await makeOracle()
+    const { id } = await askFor(o, { kind: 'set-server', target: 'wss://next.example' })
+    await decide(o, id, 'approve')
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
+    await o.reg.modules.effects?.runner.sweep()
+    await settled(o)
+    const read = await o.reg.modules.approvals.get({ id })
+    expect(read.status).toBe('executing')
+    expect(read.resultText).toBe(
+      "sent to machine 'Fixture machine'; the machine may now report to wss://next.example; not confirmed",
+    )
+  })
+
+  it('a withdrawal after the hand-over is refused: already sent', async () => {
     const o = await makeOracle()
     const { id } = await askFor(o, { kind: 'update' })
     await decide(o, id, 'approve')
-    await vi.waitFor(() => expect(execRequests(o, id)).toHaveLength(1))
-    await result(o, id, false, 'no such channel')
-    await result(o, id, true, 'surprise')
-    expect((await o.reg.modules.approvals.get({ id })).resultText).toBe('no such channel')
-  })
-
-  it('a stop settles once its request reaches a connected daemon', async () => {
-    const o = await makeOracle()
-    vi.spyOn(approvalDeps(o), 'hasDaemon').mockReturnValue(true)
-    const { id } = await askFor(o, { kind: 'stop' })
-    await decide(o, id, 'approve')
-    await vi.waitFor(async () => expect((await record(o, id)).status).toBe('succeeded'))
-    expect(execRequests(o, id)).toHaveLength(1)
-  })
-})
-
-/**
- * POD-2223 — the stall deadline. A daemon older than an op-catalog widening drops
- * the frame and answers nothing; on the day the widening ships, every daemon in
- * the fleet is one of those. The deadline is what covers that fleet.
- */
-describe('stalled executions (POD-2223)', () => {
-  async function handedOff() {
-    const { o, clock } = await clocked()
-    const daemon = { attached: true }
-    vi.spyOn(approvalDeps(o), 'hasDaemon').mockImplementation(() => daemon.attached)
-    const mails: string[] = []
-    vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (_issue, body) => {
-      mails.push(body)
+    await vi.waitFor(() => expect(opCommands(o, id)).toHaveLength(1))
+    const reply = await submit(o, envelope('effects.cancel', { id }, `m-withdraw-${id}`))
+    expect(reply).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict', message: expect.stringContaining('already sent') },
     })
-    const { id } = await askFor(o, { kind: 'channel', target: 'dev' })
+    expect((await record(o, id)).status).toBe('running')
+  })
+
+  it('4: a machine that does not take it in its minute: expired by the worker, the offline sentence; asking again is a new approval', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const { id, sessionId } = await askFor(o, { kind: 'update' })
     await decide(o, id, 'approve')
-    await vi.waitFor(() => expect(execRequests(o, id)).toHaveLength(1))
-    const sweep = async () => {
-      await o.reg.modules.effects?.runner.sweep()
-      await settled(o)
-    }
-    return { o, clock, daemon, mails, id, sweep }
-  }
-
-  it('makes the record unknown after the deadline, saying what to do about it', async () => {
-    const { o, clock, mails, id, sweep } = await handedOff()
-    await sweep() // first sight starts the clock
-    clock.ms += APPROVAL_EXEC_DEADLINE_MS - 1
-    await sweep()
-    expect((await record(o, id)).status).toBe('running')
-    clock.ms += 1
-    await sweep()
-    const row = await record(o, id)
-    expect(row.status).toBe('unknown')
-    expect(row.error?.message).toMatch(/predates this operation/i)
-    expect(row.error?.message).toMatch(/may or may not have run/i)
-    expect((await o.reg.modules.approvals.get({ id })).status).toBe('failed')
-    expect(mails.at(-1)).toContain('FAILED')
-    expect((await activity(o, id)).at(-1)).toBe('issue.approval_failed')
-  })
-
-  it('does not stall a record parked for an absent daemon, and restarts its clock on attach', async () => {
-    const { o, clock, daemon, id, sweep } = await handedOff()
-    await sweep()
-    daemon.attached = false
-    clock.ms += 24 * 60 * 60_000
-    await sweep()
-    expect((await record(o, id)).status).toBe('running')
-    daemon.attached = true
-    await sweep()
-    clock.ms += APPROVAL_EXEC_DEADLINE_MS - 1
-    await sweep()
-    expect((await record(o, id)).status).toBe('running')
-    clock.ms += 1
-    await sweep()
-    expect((await record(o, id)).status).toBe('unknown')
-  })
-
-  it('lets a late result correct a record the deadline gave up on', async () => {
-    const { o, clock, mails, id, sweep } = await handedOff()
-    await sweep()
-    clock.ms += APPROVAL_EXEC_DEADLINE_MS
-    await sweep()
-    expect((await record(o, id)).status).toBe('unknown')
-    await result(o, id, true, 'channel set to dev')
+    const command = await o.store.machineCommands.get(approvalCommandId(id))
+    const startBy = command?.startBy ?? 0
+    await o.store.transact(
+      async () => await expireDueCommands(o.store, 10, { now: () => startBy + 1 }),
+    )
     expect(await record(o, id)).toMatchObject({
-      status: 'succeeded',
-      result: { resultText: 'channel set to dev' },
+      status: 'failed',
+      error: { code: 'machine-offline' },
     })
-    expect(mails.at(-1)).toMatch(/LATE/)
+    expect((await o.reg.modules.approvals.get({ id })).resultText).toMatch(
+      /is offline: the operation was not sent and did not run\. Ask again once it is back\./,
+    )
+    expect(opCommands(o, id)).toEqual([])
+    const again = await relay(o, sessionId, 'r-again-8076', 'approvals', 'request', {
+      op: { kind: 'update' },
+    })
+    expect((again.result as { id: string }).id).not.toBe(id)
+  })
+
+  it('a withdrawal while the command waits for its machine ends it cancelled; it never runs', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const { id } = await askFor(o, { kind: 'update' })
+    await decide(o, id, 'approve')
+    expect((await o.store.machineCommands.get(approvalCommandId(id)))?.sentAt).toBeNull()
+    expect(await submit(o, envelope('effects.cancel', { id }, `m-withdraw-${id}`))).toMatchObject({
+      outcome: 'applied',
+    })
+    expect(await record(o, id)).toMatchObject({
+      status: 'cancelled',
+      error: { code: 'withdrawn' },
+    })
+    expect((await o.store.machineCommands.get(approvalCommandId(id)))?.state).toBe('cancelled')
+    expect((await mailsOf(o, id)).at(-1)).toContain('WITHDRAWN')
+    expect(await activity(o, id)).toContain('issue.approval_withdrawn')
   })
 })

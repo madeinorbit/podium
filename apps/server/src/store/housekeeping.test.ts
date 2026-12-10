@@ -359,7 +359,7 @@ it.each([
 
 it('saves the first notice with one expiry job insert, then no insert while covered', async () => {
   // 3074f7fd7a added the notice's expiry deadline to its insert transaction.
-  // Count that first wake separately from approvalExecResult's steady-state pin.
+  // Count that first wake separately from a steady-state notice pin.
   store = await openTestStore(':memory:')
   const s = store
   const add = (id: string) => seedMessage(s.messages, expiryMessage(id, null))
