@@ -823,6 +823,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     else headers.delete('x-podium-peer-address')
     const observed = new Request(request, { headers })
     observedRequests.set(request, observed)
+    // A handler that already has the observed request (the HTTP app is given it) gets it back,
+    // not a copy without the edge's binding: on hosted, that copy reads as nobody (POD-8091).
+    observedRequests.set(observed, observed)
     return observed
   }
   const reportOriginRefusal = originRefusalReporter((message, fields) => log.warn(message, fields))
