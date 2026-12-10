@@ -59,7 +59,7 @@ Mount: Always mounted provider; hooks run with each consumer. Pool coverage: Exi
 
 ### Shell, dialogs, dock and global links (11 modules)
 
-Mount: Always mounted authenticated shell; dock body on demand. Pool coverage: Core/header partial; approval, prompt, palette, dock/ship-lane/workspace locals missing. Ownership: POD-5162; mission/navigation portions POD-5077.
+Mount: Always mounted authenticated shell; dock body on demand. Pool coverage: Core/header partial; approval, prompt, palette, dock/workspace locals missing. Ownership: POD-5162; mission/navigation portions POD-5077.
 
 | Module | Call sites (line) | Inputs / entities read | Mount |
 | --- | --- | --- | --- |
