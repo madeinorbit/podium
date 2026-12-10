@@ -120,65 +120,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"ok\":true,\"path\":\"path\",\"content\":\"content\",\"baseHash\":\"baseHash\",\"tooLarge\":true,\"binary\":true,\"error\":\"error\"}"
-    },
-    {
-      "schema": "ImageUploadRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "imageUploadRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "filename": "filename",
-        "mimeType": "mimeType",
-        "dataBase64": "dataBase64"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"imageUploadRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"dataBase64\":\"dataBase64\"}"
-    },
-    {
-      "schema": "ImageUploadRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "imageUploadRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "filename": "filename",
-        "mimeType": "mimeType",
-        "dataBase64": "dataBase64"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"imageUploadRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"dataBase64\":\"dataBase64\"}"
-    },
-    {
-      "schema": "ImageUploadResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "imageUploadResult",
-        "requestId": "requestId",
-        "path": "path"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"imageUploadResult\",\"requestId\":\"requestId\",\"path\":\"path\"}"
-    },
-    {
-      "schema": "ImageUploadResultMessage",
-      "variant": "full",
-      "wire": {
-        "type": "imageUploadResult",
-        "requestId": "requestId",
-        "path": "path",
-        "error": "error"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"imageUploadResult\",\"requestId\":\"requestId\",\"path\":\"path\",\"error\":\"error\"}"
     }
   ]
 }

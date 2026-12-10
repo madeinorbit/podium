@@ -159,11 +159,17 @@ export function useAttachments(opts: {
         size: f.size,
         previewUri: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
         state: f.size > (10 * 1024 * 1024 * 3) / 4 ? ('failed' as const) : ('uploading' as const),
-        ...(f.size > (10 * 1024 * 1024 * 3) / 4 ? { error: 'The image is too large to attach (maximum 7.5 MiB).' } : {}),
+        ...(f.size > (10 * 1024 * 1024 * 3) / 4
+          ? { error: 'The image is too large to attach (maximum 7.5 MiB).' }
+          : {}),
         file: f,
       }))
       setAttachments((prev) => [...prev, ...newAttachments])
-      await Promise.all(newAttachments.filter((att) => att.state === 'uploading').map((att) => upload(att.id, att.file as File, machineId)))
+      await Promise.all(
+        newAttachments
+          .filter((att) => att.state === 'uploading')
+          .map((att) => upload(att.id, att.file as File, machineId)),
+      )
     },
     [machineId, upload, setAttachments],
   )

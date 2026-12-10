@@ -319,7 +319,8 @@ describe('machine scope and the writer class', () => {
     // machine queries. 34 after the Codex, file, harness and clone reply removals.
     // Folder commands remove the directory-operation reply (POD-8061). 29 once "Uninstall
     // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
-    expect(rpcFrames.length).toBe(29)
+    // The shell image reply is a command report too (POD-8063).
+    expect(rpcFrames.length).toBe(28)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

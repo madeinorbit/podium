@@ -41,7 +41,13 @@ const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expec
   },
   {
     kind: 'upload.place',
-    input: { sessionId: 'shell', fileId: 'server-id', filename: 'shot.png', mimeType: 'image/png', size: 12 },
+    input: {
+      sessionId: 'shell',
+      fileId: 'server-id',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      size: 12,
+    },
     expected: { filename: 'shot.png', mimeType: 'image/png', size: 12 },
   },
   {

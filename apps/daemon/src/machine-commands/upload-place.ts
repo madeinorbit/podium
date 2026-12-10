@@ -8,10 +8,7 @@
 import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { asSessionId } from '@podium/model'
-import {
-  UPLOAD_PLACE_BYTES_FILE,
-  UploadPlaceCommandBody,
-} from '@podium/protocol/daemon'
+import { UPLOAD_PLACE_BYTES_FILE, UploadPlaceCommandBody } from '@podium/protocol/daemon'
 import type { PortableStateFence } from '../portable-state-fence'
 import { uploadFilePath } from '../upload'
 import type { CommandKindDefinition, CommandRunOutcome } from './kinds'
@@ -24,7 +21,9 @@ export interface UploadPlaceDeps {
   readonly limitMs?: number
 }
 
-export function uploadPlaceCommand(deps: UploadPlaceDeps): CommandKindDefinition<UploadPlaceCommandBody> {
+export function uploadPlaceCommand(
+  deps: UploadPlaceDeps,
+): CommandKindDefinition<UploadPlaceCommandBody> {
   return {
     schema: UploadPlaceCommandBody,
     onRestart: 'repeat',

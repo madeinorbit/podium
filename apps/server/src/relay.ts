@@ -5057,7 +5057,8 @@ export class SessionRegistry {
       syncWrite,
       shellImageUploads: shellImageUploads({
         store: this.store,
-        submit: async (principal, input) => await syncWrite.submitDetailed(input, principal, 'trpc'),
+        submit: async (principal, input) =>
+          await syncWrite.submitDetailed(input, principal, 'trpc'),
       }),
       dockShells,
 

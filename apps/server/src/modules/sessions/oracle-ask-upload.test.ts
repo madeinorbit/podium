@@ -21,7 +21,6 @@ import { type ControlMessage, UploadPlaceCommandBody } from '@podium/protocol/da
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
-import { shellImageUploads } from './upload-submit'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -30,6 +29,7 @@ import {
   waitFor,
   willChange,
 } from './oracle-support'
+import { shellImageUploads } from './upload-submit'
 
 afterEach(() => disposeOracles())
 
@@ -55,13 +55,18 @@ async function answerUploads(
       const result = reply(UploadPlaceCommandBody.parse(msg.body))
       void (async () => {
         await o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'machineCommandsReceived', databaseId: TEST_DAEMON_DATABASE_ID,
-          epoch: msg.epoch, mark: msg.seq,
+          type: 'machineCommandsReceived',
+          databaseId: TEST_DAEMON_DATABASE_ID,
+          epoch: msg.epoch,
+          mark: msg.seq,
         })
         await reportToServer(o.reg, machineId, 'machineCommandResult', {
-          epoch: msg.epoch, id: msg.id,
+          epoch: msg.epoch,
+          id: msg.id,
           state: result.error ? 'failed' : 'succeeded',
-          ...(result.error ? { reason: 'write-failed', result: { error: result.error } } : { result: { path: result.path } }),
+          ...(result.error
+            ? { reason: 'write-failed', result: { error: result.error } }
+            : { result: { path: result.path } }),
         })
       })()
     }
@@ -69,14 +74,19 @@ async function answerUploads(
   return seen
 }
 
-const uploads = (frames: readonly ControlMessage[]): UploadPlaceCommandBody[] => frames.flatMap((frame) =>
-  frame.type === 'machineCommand' && frame.kind === 'upload.place' ? [UploadPlaceCommandBody.parse(frame.body)] : [],
-)
+const uploads = (frames: readonly ControlMessage[]): UploadPlaceCommandBody[] =>
+  frames.flatMap((frame) =>
+    frame.type === 'machineCommand' && frame.kind === 'upload.place'
+      ? [UploadPlaceCommandBody.parse(frame.body)]
+      : [],
+  )
 
 function shortenUploadWait(o: Awaited<ReturnType<typeof makeOracle>>) {
   o.reg.modules.shellImageUploads = shellImageUploads({
-    store: o.store, waitMs: 25,
-    submit: async (principal, input) => await o.reg.modules.syncWrite.submitDetailed(input, principal, 'trpc'),
+    store: o.store,
+    waitMs: 25,
+    submit: async (principal, input) =>
+      await o.reg.modules.syncWrite.submitDetailed(input, principal, 'trpc'),
   })
 }
 
@@ -294,7 +304,9 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle()
     // A shell: an agent session stages through its driver instead (see above).
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    await answerUploads(o, (msg) => ({ path: `/home/agent/.podium/uploads/${msg.sessionId}/x.png` }))
+    await answerUploads(o, (msg) => ({
+      path: `/home/agent/.podium/uploads/${msg.sessionId}/x.png`,
+    }))
 
     const result = await o.call.sessions.uploadImage({
       sessionId,
@@ -353,7 +365,9 @@ describe('oracle: sessions.uploadImage', () => {
     // The bytes reach the agent's machine with the message, not now.
     expect(
       o.daemon.filter(
-        (msg) => msg.type === 'runtimeStageAttachmentRequest' || (msg.type === 'machineCommand' && msg.kind === 'upload.place'),
+        (msg) =>
+          msg.type === 'runtimeStageAttachmentRequest' ||
+          (msg.type === 'machineCommand' && msg.kind === 'upload.place'),
       ),
     ).toEqual([])
   })
@@ -362,7 +376,14 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await answerUploads(o, () => ({ path: '', error: 'disk full' }))
-    expect(await o.call.sessions.uploadImage({ sessionId, filename: 'shot.png', mimeType: 'image/png', dataBase64: 'AA==' })).toMatchObject({
+    expect(
+      await o.call.sessions.uploadImage({
+        sessionId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        dataBase64: 'AA==',
+      }),
+    ).toMatchObject({
       refusal: { detail: expect.stringContaining('could not write the image') },
     })
   })
@@ -371,7 +392,14 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await answerUploads(o, () => ({ path: '' }))
-    expect(await o.call.sessions.uploadImage({ sessionId, filename: 'shot.png', mimeType: 'image/png', dataBase64: 'AA==' })).toMatchObject({
+    expect(
+      await o.call.sessions.uploadImage({
+        sessionId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        dataBase64: 'AA==',
+      }),
+    ).toMatchObject({
       refusal: { detail: expect.stringContaining('did not confirm an image path') },
     })
   })
@@ -383,7 +411,11 @@ describe('oracle: sessions.uploadImage', () => {
     // side effects, and a handler swap is exactly the kind of ordering
     // dependence that makes a test flake instead of characterize.
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = await answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
     const { sessionId } = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/p',
@@ -441,7 +473,9 @@ describe('oracle: sessions.uploadImage', () => {
     expect(uploads(otherSeen)).toHaveLength(1)
     expect(
       o.daemon.filter(
-        (m) => (m.type === 'machineCommand' && m.kind === 'upload.place') || m.type === 'runtimeStageAttachmentRequest',
+        (m) =>
+          (m.type === 'machineCommand' && m.kind === 'upload.place') ||
+          m.type === 'runtimeStageAttachmentRequest',
       ),
     ).toEqual([])
   })
@@ -508,7 +542,11 @@ describe('oracle: sessions.uploadImage', () => {
    * the routing question the missing session cannot. */
   it(`${MUST_NOT_CHANGE}: routes an upload for a session that does not exist yet to the machine the caller named`, async () => {
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = await answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
 
     const result = await o.call.sessions.uploadImage({
       sessionId: GHOST,
@@ -530,7 +568,11 @@ describe('oracle: sessions.uploadImage', () => {
    * does not have. */
   it(`${MUST_NOT_CHANGE}: a KNOWN session's machine still wins over a caller-named one`, async () => {
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
-    const otherSeen = await answerUploads(o, () => ({ path: '/on/other/x.png' }), asMachineId('other'))
+    const otherSeen = await answerUploads(
+      o,
+      () => ({ path: '/on/other/x.png' }),
+      asMachineId('other'),
+    )
     // A shell, on the RPC path: the one path that reads `input.machineId` at
     // all (the agent stage path routes by the session alone).
     const { sessionId } = await o.call.sessions.create({
@@ -558,13 +600,25 @@ describe('oracle: sessions.uploadImage', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
-      type: 'bind', sessionId, cmd: 'bash', cwd: '/p', agentKind: 'shell', geometry: { cols: 80, rows: 24 },
+      type: 'bind',
+      sessionId,
+      cmd: 'bash',
+      cwd: '/p',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
     })
     o.reg.gateway.detachDaemon(o.store.hostMachine!.id)
     shortenUploadWait(o)
     o.daemon.length = 0
-    const result = await o.call.sessions.uploadImage({ sessionId, filename: 'shot.png', mimeType: 'image/png', dataBase64: 'AA==' })
-    expect(result).toMatchObject({ refusal: { detail: expect.stringContaining('is offline; the image was not uploaded') } })
+    const result = await o.call.sessions.uploadImage({
+      sessionId,
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      dataBase64: 'AA==',
+    })
+    expect(result).toMatchObject({
+      refusal: { detail: expect.stringContaining('is offline; the image was not uploaded') },
+    })
     expect(uploads(o.daemon)).toEqual([])
   })
 
@@ -573,12 +627,24 @@ describe('oracle: sessions.uploadImage', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await attachCommandDaemon(o.reg, o.store.hostMachine!.id, (msg) => o.daemon.push(msg))
     shortenUploadWait(o)
-    const result = await o.call.sessions.uploadImage({ sessionId, filename: 'shot.png', mimeType: 'image/png', dataBase64: 'AA==' })
-    expect(result).toMatchObject({ refusal: { detail: 'The image was not uploaded. Try attaching it again.' } })
+    const result = await o.call.sessions.uploadImage({
+      sessionId,
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      dataBase64: 'AA==',
+    })
+    expect(result).toMatchObject({
+      refusal: { detail: 'The image was not uploaded. Try attaching it again.' },
+    })
     expect(uploads(o.daemon)).toHaveLength(1)
-    const command = o.daemon.find((frame) => frame.type === 'machineCommand' && frame.kind === 'upload.place')
+    const command = o.daemon.find(
+      (frame) => frame.type === 'machineCommand' && frame.kind === 'upload.place',
+    )
     if (command?.type !== 'machineCommand') throw new Error('upload was not handed over')
-    expect(await o.store.machineCommands.get(command.id)).toMatchObject({ state: 'unknown', reason: 'not-uploaded' })
+    expect(await o.store.machineCommands.get(command.id)).toMatchObject({
+      state: 'unknown',
+      reason: 'not-uploaded',
+    })
     expect(await o.store.machineCommandFiles.get(command.id, 'bytes')).toBeUndefined()
   })
 

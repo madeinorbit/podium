@@ -92,9 +92,9 @@ import {
   type SessionTargetRow,
 } from './session-access'
 import type { ExplicitWake } from './session-revival'
-import type { ShellImageUploadPort } from './upload-submit'
 import type { SessionSpawnResult } from './session-start'
 import type { CredentialSwitcher } from './switch-credential'
+import type { ShellImageUploadPort } from './upload-submit'
 // ---------------------------------------------------------------------------
 // Execution context
 // ---------------------------------------------------------------------------

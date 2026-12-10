@@ -92,15 +92,29 @@ describe('useAttachments', () => {
     Object.defineProperty(file, 'size', { value: 7.5 * 1024 * 1024 + 1 })
     const { result } = renderHook(() => useAttachments({ sessionId, trpc }))
     await act(async () => await result.current.processFiles([file]))
-    expect(result.current.attachments[0]).toMatchObject({ state: 'failed', error: 'The image is too large to attach (maximum 7.5 MiB).' })
+    expect(result.current.attachments[0]).toMatchObject({
+      state: 'failed',
+      error: 'The image is too large to attach (maximum 7.5 MiB).',
+    })
     expect(mutate).not.toHaveBeenCalled()
   })
 
   it('shows the offline refusal sentence on the chip', async () => {
-    mutate.mockResolvedValueOnce({ refusal: { reason: 'unsupported', detail: 'Test machine is offline; the image was not uploaded' } })
+    mutate.mockResolvedValueOnce({
+      refusal: {
+        reason: 'unsupported',
+        detail: 'Test machine is offline; the image was not uploaded',
+      },
+    })
     const { result } = renderHook(() => useAttachments({ sessionId, trpc }))
-    await act(async () => await result.current.processFiles([new File(['image'], 'shot.png', { type: 'image/png' })]))
-    expect(result.current.attachments[0]).toMatchObject({ state: 'failed', error: 'Test machine is offline; the image was not uploaded' })
+    await act(
+      async () =>
+        await result.current.processFiles([new File(['image'], 'shot.png', { type: 'image/png' })]),
+    )
+    expect(result.current.attachments[0]).toMatchObject({
+      state: 'failed',
+      error: 'Test machine is offline; the image was not uploaded',
+    })
     expect(result.current.ready().paths).toEqual([])
   })
 

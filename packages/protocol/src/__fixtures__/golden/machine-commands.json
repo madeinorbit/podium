@@ -665,6 +665,57 @@
       "encoded": "{\"wasRunning\":true,\"waited\":\"turn-end\"}"
     },
     {
+      "schema": "UploadPlaceCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "filename": "filename",
+        "mimeType": "mimeType",
+        "size": 1,
+        "fileId": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"size\":1,\"fileId\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "filename": "filename",
+        "mimeType": "mimeType",
+        "size": 1,
+        "fileId": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"filename\":\"filename\",\"mimeType\":\"mimeType\",\"size\":1,\"fileId\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
+      "schema": "UploadPlaceCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
       "schema": "WorktreeFreeCommandBody",
       "variant": "minimal",
       "wire": {

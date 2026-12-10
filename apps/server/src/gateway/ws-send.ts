@@ -59,9 +59,7 @@ export const WS_COMPRESSION_MIN_BYTES = 1024
 export const WS_COMPRESSION_MAX_BYTES = 256 * 1024
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
-export function shouldCompressWebSocketFrame(
-  bytes: string | ArrayBufferView,
-): boolean {
+export function shouldCompressWebSocketFrame(bytes: string | ArrayBufferView): boolean {
   const byteLength = typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.byteLength
   return byteLength >= WS_COMPRESSION_MIN_BYTES && byteLength <= WS_COMPRESSION_MAX_BYTES
 }

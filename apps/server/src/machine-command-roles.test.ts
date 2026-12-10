@@ -92,7 +92,10 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     }
     expect(machineCommandKinds.get('repo.create')?.status?.ended).toBeDefined()
     const upload = machineCommandKinds.get('upload.place')
-    expect(upload?.files?.in?.bytes).toMatchObject({ maxBytes: 7.5 * 1024 * 1024, removeAt: 'command-end' })
+    expect(upload?.files?.in?.bytes).toMatchObject({
+      maxBytes: 7.5 * 1024 * 1024,
+      removeAt: 'command-end',
+    })
     expect(upload?.status?.request?.stage).toBeTypeOf('function')
     expect(commandStatusOf('upload.place')?.title).toBe('Upload image')
   })

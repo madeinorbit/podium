@@ -12,9 +12,13 @@ import { sessionCommandPlaneInputs } from '@podium/commands'
 import { asMachineId, asSessionId, type EffectTarget, type MachineId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { commandReasonText, uploadPlaceStatus } from '@podium/protocol/command-status'
-import { UPLOAD_PLACE_BYTES_FILE, UPLOAD_PLACE_MAX_BYTES, UploadPlaceCommandBody } from '@podium/protocol/daemon'
+import {
+  UPLOAD_PLACE_BYTES_FILE,
+  UPLOAD_PLACE_MAX_BYTES,
+  UploadPlaceCommandBody,
+} from '@podium/protocol/daemon'
 import type { z } from 'zod'
-import { onBehalfOfUser, type CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { isPrivateOwner } from '../../private-resources'
 import type { SessionStore } from '../../store'
@@ -38,20 +42,30 @@ export async function defaultUploadMachine(store: SessionStore): Promise<Machine
     store.machineLinks.machineIds(),
   ])
   const linked = new Set(links)
-  return machines.find((machine) => !machine.revokedAt && machine.serviceAssignment.agentExecution && linked.has(machine.id))?.id
+  return machines.find(
+    (machine) =>
+      !machine.revokedAt && machine.serviceAssignment.agentExecution && linked.has(machine.id),
+  )?.id
 }
 
 /** What the adapter asks for; the build checks it again in the creation's transaction. */
-export async function uploadPlaceTarget(store: SessionStore, input: ShellImageUploadInput): Promise<EffectTarget | SyncSubmitRefusal> {
+export async function uploadPlaceTarget(
+  store: SessionStore,
+  input: ShellImageUploadInput,
+): Promise<EffectTarget | SyncSubmitRefusal> {
   const row = await store.sessions.getSession(input.sessionId)
   if (row !== undefined) return { kind: 'session', id: row.id }
-  const machineId = input.machineId ?? await defaultUploadMachine(store)
+  const machineId = input.machineId ?? (await defaultUploadMachine(store))
   return machineId === undefined
     ? conflict('No assigned and available machine; the image was not uploaded.')
     : { kind: 'machine', id: machineId }
 }
 
-async function mayUse(store: SessionStore, principal: CommandPrincipal, machineId: MachineId): Promise<boolean> {
+async function mayUse(
+  store: SessionStore,
+  principal: CommandPrincipal,
+  machineId: MachineId,
+): Promise<boolean> {
   const ownership = await ownershipSnapshotFromMachines({
     ownershipRows: async () => await store.machines.listMachines(),
     grantsForMachines: async (ids) => await store.grants.listForResources('machine', ids),
@@ -60,32 +74,53 @@ async function mayUse(store: SessionStore, principal: CommandPrincipal, machineI
 }
 
 /** The bytes only exist in the staged file, never in the command's body or record. */
-export function stageShellImage(input: ShellImageUploadInput): Readonly<Record<string, Uint8Array>> | SyncSubmitRefusal {
+export function stageShellImage(
+  input: ShellImageUploadInput,
+): Readonly<Record<string, Uint8Array>> | SyncSubmitRefusal {
   const bytes = Buffer.from(input.dataBase64, 'base64')
   if (bytes.byteLength > UPLOAD_PLACE_MAX_BYTES) {
-    return { kind: 'invalid', details: ['input.dataBase64'], message: commandReasonText(uploadPlaceStatus, 'too-large') }
+    return {
+      kind: 'invalid',
+      details: ['input.dataBase64'],
+      message: commandReasonText(uploadPlaceStatus, 'too-large'),
+    }
   }
   return { [UPLOAD_PLACE_BYTES_FILE]: bytes }
 }
 
-async function buildUpload(store: SessionStore, input: ShellImageUploadInput, target: EffectTarget, principal: CommandPrincipal, size: number): Promise<RequestedCommand<UploadPlaceCommandBody> | SyncSubmitRefusal> {
+async function buildUpload(
+  store: SessionStore,
+  input: ShellImageUploadInput,
+  target: EffectTarget,
+  principal: CommandPrincipal,
+  size: number,
+): Promise<RequestedCommand<UploadPlaceCommandBody> | SyncSubmitRefusal> {
   if (onBehalfOfUser(principal) === null) return conflict('no-accountable-member')
   const row = await store.sessions.getSession(input.sessionId)
   let machineId: MachineId
   if (row !== undefined) {
-    if (target.kind !== 'session' || target.id !== row.id || !isPrivateOwner(onBehalfOfUser(principal), row.ownerUserId)) return { kind: 'target-not-found' }
-    if (row.handoffTargetMachineId) return conflict(commandReasonText(uploadPlaceStatus, 'handoff-open')!)
-    if (row.agentKind !== 'shell') return conflict('Only shell attachments use this upload command.')
+    if (
+      target.kind !== 'session' ||
+      target.id !== row.id ||
+      !isPrivateOwner(onBehalfOfUser(principal), row.ownerUserId)
+    )
+      return { kind: 'target-not-found' }
+    if (row.handoffTargetMachineId)
+      return conflict(commandReasonText(uploadPlaceStatus, 'handoff-open')!)
+    if (row.agentKind !== 'shell')
+      return conflict('Only shell attachments use this upload command.')
     machineId = row.machineId
     if (!(await mayUse(store, principal, machineId))) return { kind: 'unauthorized' }
   } else {
-    const selected = input.machineId ?? await defaultUploadMachine(store)
-    if (target.kind !== 'machine' || selected === undefined || selected !== target.id) return { kind: 'target-not-found' }
+    const selected = input.machineId ?? (await defaultUploadMachine(store))
+    if (target.kind !== 'machine' || selected === undefined || selected !== target.id)
+      return { kind: 'target-not-found' }
     machineId = selected
     // Keep the shipped no-session/default creation rule: it has no machine-use check.
     // An explicitly selected machine still needs use. The framework's unconditional
     // onBehalfOf at hand-over is the remaining default-exception gap recorded for POD-7368.
-    if (input.machineId !== undefined && !(await mayUse(store, principal, machineId))) return { kind: 'unauthorized' }
+    if (input.machineId !== undefined && !(await mayUse(store, principal, machineId)))
+      return { kind: 'unauthorized' }
   }
   return {
     machineId,
@@ -106,12 +141,17 @@ defineCommandKind<UploadPlaceCommandBody>({
   kind: UPLOAD_PLACE_KIND,
   schema: UploadPlaceCommandBody,
   recheck: 'use',
-  files: { in: { [UPLOAD_PLACE_BYTES_FILE]: { maxBytes: UPLOAD_PLACE_MAX_BYTES, removeAt: 'command-end' } } },
+  files: {
+    in: {
+      [UPLOAD_PLACE_BYTES_FILE]: { maxBytes: UPLOAD_PLACE_MAX_BYTES, removeAt: 'command-end' },
+    },
+  },
   status: {
     view: uploadPlaceStatus,
-    about: (body, machineId): EffectTarget => body.sessionId === undefined
-      ? { kind: 'machine', id: machineId }
-      : { kind: 'session', id: body.sessionId },
+    about: (body, machineId): EffectTarget =>
+      body.sessionId === undefined
+        ? { kind: 'machine', id: machineId }
+        : { kind: 'session', id: body.sessionId },
     request: {
       input: sessionCommandPlaneInputs.uploadImage,
       allowed: async (target, principal, { store }) => {
@@ -123,7 +163,10 @@ defineCommandKind<UploadPlaceCommandBody>({
         if (target.kind !== 'machine') return undefined
         const machineId = asMachineId(target.id)
         // build enforces use for explicit targets; a default request retains its old exception.
-        return (await mayUse(store, principal, machineId)) || (await defaultUploadMachine(store)) === machineId ? NO_TARGET : undefined
+        return (await mayUse(store, principal, machineId)) ||
+          (await defaultUploadMachine(store)) === machineId
+          ? NO_TARGET
+          : undefined
       },
       stage: stageShellImage,
       build: async (input: ShellImageUploadInput, target, principal, { store, staged }) => {

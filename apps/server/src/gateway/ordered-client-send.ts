@@ -385,10 +385,7 @@ export class OrderedClientSend implements PlaneSink {
       return false
     }
     const limit = frame.lossy ? this.limits.lossySendBufferLimitBytes : this.opts.maxQueuedBytes
-    if (
-      this.queuedBytes + frame.charge > limit ||
-      this.queuedFrames >= this.opts.maxQueuedFrames
-    ) {
+    if (this.queuedBytes + frame.charge > limit || this.queuedFrames >= this.opts.maxQueuedFrames) {
       if (!frame.lossy) this.fail('application-queue-limit')
       return false
     }
@@ -492,7 +489,8 @@ export class OrderedClientSend implements PlaneSink {
         if (head.outstanding === 0) head.settle({ ok: true })
         continue
       }
-      const frame = msg instanceof SequenceBinary ? this.sequenceBinary(msg) : this.encode(msg, false)
+      const frame =
+        msg instanceof SequenceBinary ? this.sequenceBinary(msg) : this.encode(msg, false)
       if (frame === undefined) return
       frame.sequence = head
       head.outstanding += 1
