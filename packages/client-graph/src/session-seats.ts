@@ -4,7 +4,7 @@ import type { MobxPool } from './pool'
 import { LOADING, type Loaded } from './worklist/rollup'
 
 /** The issue → session collections a seat partition may split. */
-export type SeatRelation = 'missionSessions' | 'sessions' | 'pageSessions'
+export type SeatRelation = 'sessions' | 'pageSessions'
 export interface SeatPartition {
   readonly present: readonly string[]
   readonly archived: readonly string[]
@@ -40,8 +40,8 @@ function createSessionSeats(pool: MobxPool): SessionSeats {
       return pending ? LOADING : { present, archived, unknown: [] }
     }, compareStructural,
   )
-  // Three declared relations, rather than a dynamically growing registry.
-  const partitions = { missionSessions: partitionOf('missionSessions'), sessions: partitionOf('sessions'), pageSessions: partitionOf('pageSessions') }
+  // Two declared relations, rather than a dynamically growing registry.
+  const partitions = { sessions: partitionOf('sessions'), pageSessions: partitionOf('pageSessions') }
   return { seat, partition: (relation, issueId) => partitions[relation](issueId) }
 }
 export function sessionSeats(pool: MobxPool): SessionSeats {

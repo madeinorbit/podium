@@ -1,6 +1,6 @@
 import type { FieldSpec } from './shared/schema'
 
-/** Relations are declared once in shared/schema.ts: missionSessions for the
+/** Relations are declared once in shared/schema.ts: sessions for the
  * drawn roster, pageSessions for raw non-shell membership, pageDependencies /
  * pageDependents for every edge, supersedingIssue and canonicalIssue for
  * continuation. Display summaries are registered before ingest by the pane. */

@@ -138,7 +138,7 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
   ...['IssueModel@*.missionBucket', 'IssueModel.missionBucket'].flatMap((name) => [
     ...reader(
       name,
-      ['issue.missionSessions'],
+      ['issue.sessions'],
       SENDERS,
       'models.ts',
       'get missionBucket(): MissionTaskBucket | null',
@@ -153,7 +153,7 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
   ]),
   ...reader(
     'IssueModel.missionWorking',
-    ['issue.missionSessions'],
+    ['issue.sessions'],
     WORKING,
     'models.ts',
     'get missionWorking(): boolean',
@@ -267,13 +267,6 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
     'header-views.ts',
     'function foldedMission(rootId: string) {',
   ),
-  ...reader(
-    'Seats.sessions@*.partition',
-    ['issue.sessions'],
-    SESSIONS,
-    'session-seats.ts',
-    "'partition', (issueId)",
-  ),
   // ---------------------------------------------------------- navigation
   ...['NavigationActivity@*.subtree', 'NavigationActivity@*.parent'].flatMap((name) =>
     reader(
@@ -318,7 +311,7 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
   ...['BoardTask.mark', 'BoardTask@*.mark'].flatMap((name) =>
     reader(
       name,
-      ['issue.missionSessions'],
+      ['issue.sessions'],
       SESSIONS,
       'mobile-tasks.ts',
       '@lazy get mark(): TaskRowMark {',

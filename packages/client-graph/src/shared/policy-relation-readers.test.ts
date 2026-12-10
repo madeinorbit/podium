@@ -68,9 +68,9 @@ it('rejects a comes-with bound keyed by another field, and a declaration that do
   ])
   // A bound that holds only some of the members must say so: asking sessions are not all of them.
   expect(
-    check({ relation: 'issue.missionSessions', bound: ['session.asking'], covers: '' }),
+    check({ relation: 'issue.sessions', bound: ['session.asking'], covers: '' }),
   ).toEqual([
-    'SidebarRow.children -> issue.missionSessions: a policy reader must say which records its bounds hold (covers)',
+    'SidebarRow.children -> issue.sessions: a policy reader must say which records its bounds hold (covers)',
   ])
 })
 

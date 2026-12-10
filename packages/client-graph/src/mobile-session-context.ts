@@ -51,7 +51,7 @@ export function createMobileSessionReader(pool: MobxPool) {
       const seats = pool.queries.relatedRows<SessionView>(
         'issue',
         id,
-        'missionSessions',
+        'sessions',
         `mobile.issueAgentCount:${id}`,
         (sid) =>
           pool.queries.collapsed(sid)

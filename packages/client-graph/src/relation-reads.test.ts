@@ -329,7 +329,6 @@ describe('a to-many relation held through session.ofIssue', () => {
     expect([...sessionHolds].sort()).toEqual(
       [
         'issue.handoffSessions',
-        'issue.missionSessions',
         'issue.pageSessions',
         'issue.sessions',
       ].sort(),

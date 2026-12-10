@@ -56,7 +56,7 @@ function spyReads(pool: MobxPool) {
       const out = new Set<string>()
       for (const spy of [graph, many, size, subset])
         for (const [from, id, relation] of spy.mock.calls)
-          if (from === 'issue' && ['treeChildren', 'pageSessions', 'missionSessions', 'sessions'].includes(relation))
+          if (from === 'issue' && ['treeChildren', 'pageSessions', 'sessions'].includes(relation))
             out.add(id)
       for (const [id] of children.mock.calls) out.add(id)
       return out

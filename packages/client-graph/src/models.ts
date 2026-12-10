@@ -934,7 +934,7 @@ export class IssueModel extends EntityModel {
 
   @lazy
   get live(): boolean {
-    const sessions = this.missionSessions
+    const sessions = this.sessions
     let live = false,
       pending = sessions.loading > 0
     for (const session of sessions.ready) {
@@ -955,7 +955,7 @@ export class IssueModel extends EntityModel {
     if (row === LOADING) throw LOADING
     const id = (row as { coordinatorSessionId?: string } | undefined)?.coordinatorSessionId
     if (!id) return false
-    for (const member of this.host.relations.many('issue', this.id, 'missionSessions')) {
+    for (const member of this.host.relations.many('issue', this.id, 'sessions')) {
       if (member === id) {
         const session = this.host.sessionObject(id)
         return session.onRoster && session.open
@@ -1193,7 +1193,7 @@ export class IssueModel extends EntityModel {
    * policy (`session.live`) holds every live one, so the sessions in memory
    * (`ready`) answer it without holding the issue's history (POD-7580). */
   @lazy get missionWorking(): boolean {
-    for (const session of this.missionSessions.ready) if (session.workingFact) return true
+    for (const session of this.sessions.ready) if (session.workingFact) return true
     return false
   }
 
@@ -1205,7 +1205,7 @@ export class IssueModel extends EntityModel {
     return missionTaskBucket(
       this,
       this.host.relations.size('issue', this.id, 'bornSessions') > 0 ||
-        this.host.relations.size('issue', this.id, 'missionSessions') > 0,
+        this.host.relations.size('issue', this.id, 'sessions') > 0,
       this.missionWorking,
     )
   }

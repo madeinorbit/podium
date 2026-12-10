@@ -9,7 +9,7 @@ export const MISSION_SCHEMA = {
   },
   members: {
     children: 'children',
-    sessions: 'missionSessions',
+    sessions: 'sessions',
     started: 'missionStartedIssues',
     source: 'missionIssueIds: formal closure, then provenance closure without grafted descendants',
   },

@@ -591,7 +591,7 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
         const issue = input.loadedIssue(id)
         if (issue === LOADING) throw LOADING
         if (!issue) return null
-        const ids = [...input.links.issue.missionSessions.ids(id)]
+        const ids = [...input.links.issue.sessions.ids(id)]
         let working = false
         for (const sessionId of ids) {
           const session = input.loadedSession(sessionId)

@@ -217,7 +217,7 @@ const topology = (deck: MissionDeckModel): DeckTopology | typeof LOADING =>
       const issue = view.facts(id)
       if (!issue.visible || id === deck.id || (issue.parentId && members.has(issue.parentId)))
         continue
-      // The starter's own issue (session.missionIssue, its stored issueId):
+      // The starter's own issue (session.issue, its stored issueId):
       // the starter is looked up by id, so an absent one loads (POD-7580).
       const starter = issue.startedBySession ? view.rawSession(issue.startedBySession) : undefined
       if (starter === LOADING) {
@@ -428,7 +428,7 @@ const crewIds = (row: MissionDeckIssueModel) => {
   // The roster seats (`onRoster`) are what the deck's tree comes with
   // (DECK_SESSION_WHERE): in memory (`ready`) once the tree is, without the
   // archived history (POD-7580).
-  return facts.missionSessions.unarchived.ready
+  return facts.sessions.unarchived.ready
     .map((session) => session.id)
     .filter((id) => view.pool.sessionObject(id).onRoster)
     .sort(
@@ -1492,12 +1492,12 @@ export class MissionViewReader {
   /** What derivations need from the archived mission senders. */
   history(id: string): MissionHistory | typeof LOADING {
     // Most issues have no archived sender: answer without building a cache.
-    return this.hasHistory('missionSessions', id) === false ? NO_HISTORY : this.node(id).history
+    return this.hasHistory('sessions', id) === false ? NO_HISTORY : this.node(id).history
   }
   /** A closed archive observes only roster eligibility, without allocating
    * the activity, prompt and handoff winner questions for every hidden seat. */
   historyRosterCount(id: string): number | typeof LOADING {
-    return this.hasHistory('missionSessions', id) === false ? 0 : this.node(id).historyRosterCount
+    return this.hasHistory('sessions', id) === false ? 0 : this.node(id).historyRosterCount
   }
   /** Whether the relation holds archived or unsettled senders (LOADING while seats load). */
   private hasHistory(relation: SeatRelation, id: string): boolean | typeof LOADING {
@@ -1588,7 +1588,7 @@ export class MissionViewReader {
   readPresent(id: string): readonly SessionView[] | typeof LOADING {
     const found: SessionView[] = []
     let pending = false
-    for (const { id: sessionId } of this.facts(id).missionSessions.unarchived.ready) {
+    for (const { id: sessionId } of this.facts(id).sessions.unarchived.ready) {
       const session = this.pool.sessionObject(sessionId)
       const seated = settled(() => session.exists && !session.archived)
       if (seated === LOADING) pending = true
@@ -1597,7 +1597,7 @@ export class MissionViewReader {
     return pending ? LOADING : found.sort(this.sessionOrder)
   }
   readHistory(id: string): MissionHistory | typeof LOADING {
-    const ids = this.seatIds('missionSessions', id, true)
+    const ids = this.seatIds('sessions', id, true)
     if (ids === LOADING) return LOADING
     const all = this.factsOfIds(ids)
     if (all === LOADING) return LOADING
@@ -1629,7 +1629,7 @@ export class MissionViewReader {
     }
   }
   readHistoryRosterCount(id: string): number | typeof LOADING {
-    const ids = this.seatIds('missionSessions', id, true)
+    const ids = this.seatIds('sessions', id, true)
     if (ids === LOADING) return LOADING
     let count = 0,
       pending = false
@@ -1642,7 +1642,7 @@ export class MissionViewReader {
   }
   readAttached(id: string): readonly SessionView[] | typeof LOADING {
     const present = this.present(id),
-      archived = this.seatRows('missionSessions', id, true)
+      archived = this.seatRows('sessions', id, true)
     if (present === LOADING || archived === LOADING) return LOADING
     return [...present, ...archived].sort(this.sessionOrder)
   }
@@ -1763,7 +1763,7 @@ export class MissionViewReader {
     }) as IssueNavigationModel
   }
   roster(id: string, archived = false): readonly SessionView[] | typeof LOADING {
-    const seats = archived ? this.seatRows('missionSessions', id, true) : this.present(id)
+    const seats = archived ? this.seatRows('sessions', id, true) : this.present(id)
     if (seats === LOADING) return LOADING
     return (archived ? [...seats].sort(this.sessionOrder) : seats).filter((session) => {
       const model = this.pool.sessionObject(session.sessionId)

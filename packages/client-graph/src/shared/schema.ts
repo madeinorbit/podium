@@ -920,11 +920,18 @@ const DECLARED = defineSchema({
           why: 'missionIssueIds / hasLeftMission: a started spin-off departs even when its origin row is absent.',
         },
       }),
-      missionSessions: hasMany({
+      handoffSessions: hasMany({
         to: 'session',
-        inverse: 'missionIssue',
+        inverse: 'handoffIssue',
         lazy: true,
-        why: 'Every explicit mission sender, including archived sessions; never cwd-only seats.',
+        why: 'An open task menu asks only how many movable senders it has, or for its sole sender.',
+      }),
+      sessions: hasMany({
+        to: 'session',
+        inverse: 'issue',
+        lazy: true,
+        slice: 'R2',
+        why: 'Explicitly attached sessions. Precedence over prefix-owned ones is a view rule (L1b), not a schema rule.',
         subsets: {
           agents: {
             fields: ['agentKind'],
@@ -943,19 +950,6 @@ const DECLARED = defineSchema({
             why: 'The dock counts every retired explicit session, including shells, without loading payloads.',
           },
         },
-      }),
-      handoffSessions: hasMany({
-        to: 'session',
-        inverse: 'handoffIssue',
-        lazy: true,
-        why: 'An open task menu asks only how many movable senders it has, or for its sole sender.',
-      }),
-      sessions: hasMany({
-        to: 'session',
-        inverse: 'issue',
-        lazy: true,
-        slice: 'R2',
-        why: 'Explicitly attached sessions. Precedence over prefix-owned ones is a view rule (L1b), not a schema rule.',
       }),
       discoveredFrom: edge({
         to: 'issue',
@@ -1290,13 +1284,6 @@ const DECLARED = defineSchema({
         inverse: 'missionStartedBy',
         lazy: true,
         why: 'Eligible mission provenance candidates, maintained from the declared starter edge.',
-      }),
-      missionIssue: belongsTo({
-        to: 'issue',
-        ...link('session', 'issueId'),
-        inverse: 'missionSessions',
-        lazy: true,
-        why: 'missionSessionIndex uses explicit issueId ownership, including archived sessions.',
       }),
       handoffIssue: belongsTo({
         to: 'issue',

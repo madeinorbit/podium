@@ -374,7 +374,7 @@ describe('addressed phone menu demand', () => {
     expect(
       new Set(rows.mock.calls.filter(([kind]) => kind === 'session').map(([, id]) => id)),
     ).toEqual(new Set(['sess_menu', 'sess_menu_2', 'sess_menu_3', 'archived-seat']))
-    expect(roster).toHaveBeenCalledWith('issue', vesselId, 'missionSessions')
+    expect(roster).toHaveBeenCalledWith('issue', vesselId, 'sessions')
     rows.mockClear()
     roster.mockClear()
     await act(async () => {

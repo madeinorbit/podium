@@ -137,7 +137,7 @@ async function measured(
   let actual: unknown
   let stop: () => void = () => {}
   const fullRoster = () =>
-    [...f.pool.graph.many('issue', 'root', 'missionSessions')]
+    [...f.pool.graph.many('issue', 'root', 'sessions')]
       .sort(
         (a, b) =>
           f.pool.graph.orderKey('session', a).localeCompare(f.pool.graph.orderKey('session', b)) ||

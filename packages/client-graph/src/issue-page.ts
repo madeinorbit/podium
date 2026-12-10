@@ -66,7 +66,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   }
   const seats = (
     name: string,
-    relation: 'pageSessions' | 'missionSessions' | 'bornSessions',
+    relation: 'pageSessions' | 'sessions' | 'bornSessions',
     archived: boolean | undefined,
     keep: (session: SessionModel) => boolean,
     order?: (session: SessionModel) => string,
@@ -156,7 +156,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   // The dock includes explicitly attached shells; raw page membership excludes them.
   const dockActive = seats(
     'dock-active',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.open,
     (session) =>
@@ -166,7 +166,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   // behind the tree its parent already holds, never its whole history.
   const dockOpen = seats(
     'dock-open',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.open,
     (session) =>
@@ -175,7 +175,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   )
   const dockRetired = seats(
     'dock-retired',
-    'missionSessions',
+    'sessions',
     undefined,
     (session) => !session.open,
     (session) => pool.queries.orderKey(session.sessionId),
@@ -189,14 +189,14 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   )
   const phone = seats(
     'phone',
-    'missionSessions',
+    'sessions',
     false,
     () => true,
     (session) => pool.queries.orderKey(session.sessionId),
   )
   const inspector = seats(
     'inspector',
-    'missionSessions',
+    'sessions',
     false,
     (session) => session.agentKind !== 'shell',
     (session) =>
@@ -236,7 +236,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
 /** The instance each session relation's holding read holds, from the declarations. */
 const SESSION_HOLDS = {
   pageSessions: holdingInstanceOf(SCHEMA, 'issue', 'pageSessions'),
-  missionSessions: holdingInstanceOf(SCHEMA, 'issue', 'missionSessions'),
+  sessions: holdingInstanceOf(SCHEMA, 'issue', 'sessions'),
   bornSessions: holdingInstanceOf(SCHEMA, 'issue', 'bornSessions'),
 }
 
@@ -484,13 +484,13 @@ export class IssuePageRow {
   /** The displayed roster collapses resume twins; raw action membership does not.
    *  Every agent session over history, through the holding read (POD-7579). */
   get rosterCount(): Loaded<number> {
-    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
-    return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'agents')
+    if (!sessionsHeld(this.pool, this.issue.id, 'sessions')) return LOADING
+    return this.pool.graph.subsetSize('issue', this.issue.id, 'sessions', 'agents')
   }
   /** Every retired explicit session, shells included, behind the holding read. */
   get retiredCount(): Loaded<number> {
-    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
-    return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'retired')
+    if (!sessionsHeld(this.pool, this.issue.id, 'sessions')) return LOADING
+    return this.pool.graph.subsetSize('issue', this.issue.id, 'sessions', 'retired')
   }
   dispose() {
     this.lists.dispose()
@@ -524,8 +524,8 @@ export function createIssuePageViews(pool: MobxPool) {
     return row && row !== LOADING ? { ...row } : row
   }
   function attachedSessions(id: string): Loaded<SessionView[]> {
-    if (disposed || !sessionsHeld(pool, id, 'missionSessions')) return LOADING
-    return roster(id, 'missionSessions').get()
+    if (disposed || !sessionsHeld(pool, id, 'sessions')) return LOADING
+    return roster(id, 'sessions').get()
   }
   function memberSessions(id: string): Loaded<SessionView[]> {
     if (disposed || !sessionsHeld(pool, id, 'pageSessions')) return LOADING
@@ -533,7 +533,7 @@ export function createIssuePageViews(pool: MobxPool) {
   }
   function roster(
     id: string,
-    relation: 'pageSessions' | 'missionSessions' | 'bornSessions',
+    relation: 'pageSessions' | 'sessions' | 'bornSessions',
     excluded: readonly string[] = [],
   ) {
     const key = `${relation}:${id}:${JSON.stringify(excluded)}`
@@ -550,7 +550,7 @@ export function createIssuePageViews(pool: MobxPool) {
           const value = session(sid)
           if (!value || value === LOADING) return value
           // Keep born/current membership disjoint as sessions move owners.
-          // missionSessions is the declared, unfiltered explicit issueId relation.
+          // sessions is the declared, unfiltered explicit issueId relation.
           return value.issueId && excluded.includes(value.issueId) ? undefined : value
         },
         subscribe: (changed) => pool.queries.onMembers('issue', id, relation, changed),
