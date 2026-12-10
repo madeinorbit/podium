@@ -3,6 +3,351 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
+      "schema": "BranchExportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": [],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchExportCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchExportCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "round": 2,
+        "repoPath": "repoPath",
+        "commit": "commit",
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "resume",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 2
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":2,\"repoPath\":\"repoPath\",\"commit\":\"commit\",\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"resume\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":2}}"
+    },
+    {
+      "schema": "BranchExportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "empty": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"empty\":true}"
+    },
+    {
+      "schema": "BranchExportCommandResult",
+      "variant": "full",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "empty": true,
+        "sizeBytes": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"empty\":true,\"sizeBytes\":1}"
+    },
+    {
+      "schema": "BranchExportFailure",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "BranchExportFailure",
+      "variant": "full",
+      "wire": {
+        "tips": ["0123456789abcdef0123456789abcdef01234567"],
+        "sizeBytes": 1,
+        "error": "error",
+        "lockFile": "lockFile"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tips\":[\"0123456789abcdef0123456789abcdef01234567\"],\"sizeBytes\":1,\"error\":\"error\",\"lockFile\":\"lockFile\"}"
+    },
+    {
+      "schema": "BranchImportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchImportCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchImportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\"}"
+    },
+    {
+      "schema": "BranchImportCommandResult",
+      "variant": "full",
+      "wire": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "existed": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"existed\":true}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"]}}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "round": 1,
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "start",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":1,\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"start\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":1}}"
+    },
+    {
+      "schema": "BranchTipsCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "round": 2,
+        "repoPath": "repoPath",
+        "ask": ["0123456789abcdef0123456789abcdef01234567"],
+        "transfer": {
+          "id": "transfer.id",
+          "for": "resume",
+          "sessionId": "transfer.sessionId",
+          "issueId": "transfer.issueId",
+          "sourceMachineId": "transfer.sourceMachineId",
+          "sourceRepoPath": "transfer.sourceRepoPath",
+          "targetMachineId": "transfer.targetMachineId",
+          "targetRepoPath": "transfer.targetRepoPath",
+          "commit": "transfer.commit",
+          "candidates": ["transfer.candidates[0]"],
+          "retryOf": "transfer.retryOf",
+          "startByMs": 2
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"round\":2,\"repoPath\":\"repoPath\",\"ask\":[\"0123456789abcdef0123456789abcdef01234567\"],\"transfer\":{\"id\":\"transfer.id\",\"for\":\"resume\",\"sessionId\":\"transfer.sessionId\",\"issueId\":\"transfer.issueId\",\"sourceMachineId\":\"transfer.sourceMachineId\",\"sourceRepoPath\":\"transfer.sourceRepoPath\",\"targetMachineId\":\"transfer.targetMachineId\",\"targetRepoPath\":\"transfer.targetRepoPath\",\"commit\":\"transfer.commit\",\"candidates\":[\"transfer.candidates[0]\"],\"retryOf\":\"transfer.retryOf\",\"startByMs\":2}}"
+    },
+    {
+      "schema": "BranchTipsCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "have": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[]}"
+    },
+    {
+      "schema": "BranchTipsCommandResult",
+      "variant": "full",
+      "wire": {
+        "have": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "BranchTransferFacts",
+      "variant": "minimal",
+      "wire": {
+        "id": "id",
+        "for": "start",
+        "sessionId": "sessionId",
+        "issueId": "issueId",
+        "sourceMachineId": "sourceMachineId",
+        "sourceRepoPath": "sourceRepoPath",
+        "targetMachineId": "targetMachineId",
+        "commit": "commit",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"for\":\"start\",\"sessionId\":\"sessionId\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"sourceRepoPath\":\"sourceRepoPath\",\"targetMachineId\":\"targetMachineId\",\"commit\":\"commit\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "BranchTransferFacts",
+      "variant": "full",
+      "wire": {
+        "id": "id",
+        "for": "start",
+        "sessionId": "sessionId",
+        "issueId": "issueId",
+        "sourceMachineId": "sourceMachineId",
+        "sourceRepoPath": "sourceRepoPath",
+        "targetMachineId": "targetMachineId",
+        "targetRepoPath": "targetRepoPath",
+        "commit": "commit",
+        "candidates": ["candidates[0]"],
+        "retryOf": "retryOf",
+        "startByMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"id\":\"id\",\"for\":\"start\",\"sessionId\":\"sessionId\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"sourceRepoPath\":\"sourceRepoPath\",\"targetMachineId\":\"targetMachineId\",\"targetRepoPath\":\"targetRepoPath\",\"commit\":\"commit\",\"candidates\":[\"candidates[0]\"],\"retryOf\":\"retryOf\",\"startByMs\":1}"
+    },
+    {
       "schema": "DesktopClearSignInsCommandBody",
       "variant": "minimal",
       "wire": {
