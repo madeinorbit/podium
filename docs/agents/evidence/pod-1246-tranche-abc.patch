@@ -9143,10 +9143,6 @@ index 401ac03e..01038410 100644
        if (!issue) return this.deadLetter(message, 'issue no longer exists', { notifySender })
        // A closed-and-archived issue is GONE — no future session will prime on it,
        // so holding is a black hole. Dead-letter it [POD-834 §05]. A merely open
-* Unmerged path apps/server/src/modules/messaging/commands.test.ts
-* Unmerged path apps/server/src/modules/messaging/commands.ts
-* Unmerged path apps/server/src/modules/messaging/service.test.ts
-* Unmerged path apps/server/src/modules/messaging/service.ts
 * Unmerged path apps/server/src/modules/sessions/broadcast-issue-skip.test.ts
 * Unmerged path apps/server/src/modules/sessions/service.ts
 diff --git a/apps/server/src/relay-agent-relay.test.ts b/apps/server/src/relay-agent-relay.test.ts

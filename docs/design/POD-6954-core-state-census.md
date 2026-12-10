@@ -2891,16 +2891,6 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 | S0208 `store/messages.ts:1542` **MessagesRepository.feedCapture** | `MessageFeedCapture \| undefined` | setFeedCapture, constructor/callback | constructor/callback, write | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0209 `store/messages.ts:2104` **MessagesRepository.moveWrites** | `Map<string, (db: WorkspaceDb) => MoveWrite>` | write | write | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 
-### store/messaging-session-attachments.ts
-
-| Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
-| --- | --- | --- | --- | --- | --- | --- |
-
-### store/messaging-topics.ts
-
-| Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
-| --- | --- | --- | --- | --- | --- | --- |
-
 ### store/native-logins.ts
 
 | Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
