@@ -7,7 +7,13 @@ const shell = readdirSync(cache)
   .filter((name) => name.startsWith('chromium_headless_shell-'))
   .sort()
   .at(-1)
+// The validation toolchain's shared libraries belong to Bun, not the browser binary.
+const browserEnv: Record<string, string> = {}
+for (const [name, value] of Object.entries(process.env)) {
+  if (name !== 'LD_LIBRARY_PATH' && value !== undefined) browserEnv[name] = value
+}
 const browser = await chromium.launch({
+  env: browserEnv,
   executablePath: `${cache}/${shell}/chrome-headless-shell-linux64/chrome-headless-shell`,
 })
 try {
