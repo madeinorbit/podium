@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { publishPoolFixture } from '@/test-support/pool-fixture'
 import { FirstTaskActivation } from './FirstTaskActivation'
 
-const harnessAction = vi.fn()
+const harnessAsk = vi.fn()
 const login = vi.fn()
 const useOnMyMachines = vi.fn()
 const finishRequest = vi.fn()
@@ -31,7 +31,7 @@ const machineId = asMachineId('machine-a')
 const trpc = {
   machineQueries: { ask: { query: vi.fn() } },
   // A harness action is a machine command (POD-8074): its record is created through
-  // `sync.submit`; `harnessAction` sees each create as the ask it stands for.
+  // `sync.submit`; `harnessAsk` sees each create as the ask it stands for.
   sync: {
     submit: {
       mutate: async (submitted: {
@@ -39,7 +39,7 @@ const trpc = {
         input: { kind: string; target: { id: string }; input: { harness: string } }
       }) => {
         if (submitted.command === 'effects.create')
-          harnessAction({
+          harnessAsk({
             machineId: submitted.input.target.id,
             harness: submitted.input.input.harness,
             action: submitted.input.kind.replace(/^harness\./, ''),
@@ -208,7 +208,7 @@ afterEach(() => {
   otherInstalledAgents = []
   machineOnline = true
   inventoryReady = true
-  harnessAction.mockReset()
+  harnessAsk.mockReset()
 })
 
 describe('FirstTaskActivation', () => {
@@ -216,7 +216,7 @@ describe('FirstTaskActivation', () => {
     codexInstalled = false
     codexLogin = 'out'
     let finishInstall!: (value: unknown) => void
-    harnessAction.mockReturnValue(
+    harnessAsk.mockReturnValue(
       new Promise((resolve) => {
         finishInstall = resolve
       }),
@@ -241,13 +241,13 @@ describe('FirstTaskActivation', () => {
     expect(
       (screen.getByRole('checkbox', { name: 'Install OpenCode' }) as HTMLInputElement).checked,
     ).toBe(true)
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Install 3 agents' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Set up agents' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Continue without installing' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Install 3 and continue' }))
-    expect(harnessAction.mock.calls.map(([input]) => input)).toEqual([
+    expect(harnessAsk.mock.calls.map(([input]) => input)).toEqual([
       { machineId, harness: 'claude-code', action: 'install' },
       { machineId, harness: 'codex', action: 'install' },
       { machineId, harness: 'opencode', action: 'install' },
@@ -265,10 +265,10 @@ describe('FirstTaskActivation', () => {
         />
       </StrictMode>,
     )
-    expect(harnessAction).toHaveBeenCalledTimes(3)
+    expect(harnessAsk).toHaveBeenCalledTimes(3)
     await act(async () => finishInstall({ ok: true, outcome: 'confirmed' }))
     expect(screen.getByRole('heading', { name: 'Podium is good to go.' })).toBeTruthy()
-    expect(harnessAction).toHaveBeenCalledTimes(3)
+    expect(harnessAsk).toHaveBeenCalledTimes(3)
   })
 
   it('keeps deselected suggestions unticked and blocks Continue with nothing ready', () => {
@@ -284,7 +284,7 @@ describe('FirstTaskActivation', () => {
     expect(screen.getAllByRole('checkbox').every((box) => !(box as HTMLInputElement).checked)).toBe(
       true,
     )
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it('shows why a managed install is unavailable', () => {
@@ -295,7 +295,7 @@ describe('FirstTaskActivation', () => {
     expect(within(blocked).getByText('Codex')).toBeTruthy()
     expect(within(blocked).getByText('Podium can’t install Codex on this machine.')).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: 'Install Codex' })).toBeNull()
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it('shows a previous install failure and can continue while its retry runs', () => {
@@ -306,7 +306,7 @@ describe('FirstTaskActivation', () => {
         lastError: { at: '2026-11-23T10:00:00Z', message: 'Download failed' },
       },
     }
-    harnessAction.mockReturnValue(new Promise(() => {}))
+    harnessAsk.mockReturnValue(new Promise(() => {}))
     const onRouteChange = vi.fn()
     render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
     const failed = screen.getByRole('region', { name: 'Didn’t install' })
@@ -318,7 +318,7 @@ describe('FirstTaskActivation', () => {
       true,
     )
     fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }))
-    expect(harnessAction).toHaveBeenCalledWith({ machineId, harness: 'codex', action: 'install' })
+    expect(harnessAsk).toHaveBeenCalledWith({ machineId, harness: 'codex', action: 'install' })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onRouteChange).toHaveBeenCalledWith('first-task')
   })
@@ -337,7 +337,7 @@ describe('FirstTaskActivation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onRouteChange).toHaveBeenCalledWith('first-task')
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -351,7 +351,7 @@ describe('FirstTaskActivation', () => {
     expect(screen.getByRole('button', { name: 'Install 1 and continue' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Continue without installing' }))
     expect(onRouteChange).toHaveBeenCalledWith('first-task')
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it('continues while inventory reports an install already running', () => {
@@ -365,7 +365,7 @@ describe('FirstTaskActivation', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onRouteChange).toHaveBeenCalledWith('first-task')
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it('keeps Continue enabled after an install completes signed out and setup reopens', () => {
@@ -398,7 +398,7 @@ describe('FirstTaskActivation', () => {
     render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onRouteChange).toHaveBeenCalledWith('first-task')
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
     expect(login).not.toHaveBeenCalled()
   })
 
@@ -438,7 +438,7 @@ describe('FirstTaskActivation', () => {
       expect.stringContaining('/auth/admin/setup/finish'),
       expect.objectContaining({ method: 'POST' }),
     )
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
     expect(login).not.toHaveBeenCalled()
   })
 
@@ -453,7 +453,7 @@ describe('FirstTaskActivation', () => {
     inventoryReady = true
     act(() => publishPoolFixture())
     expect(screen.getByRole('button', { name: 'Install 3 and continue' })).toBeTruthy()
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -473,7 +473,7 @@ describe('FirstTaskActivation', () => {
     render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Change project' }))
     expect(onRouteChange).toHaveBeenCalledWith('local-project')
-    expect(harnessAction).not.toHaveBeenCalled()
+    expect(harnessAsk).not.toHaveBeenCalled()
   })
 
   it('keeps setup open and hosts login in a modal terminal', async () => {
