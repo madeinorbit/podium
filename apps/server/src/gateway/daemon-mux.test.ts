@@ -324,9 +324,11 @@ describe('machine scope and the writer class', () => {
     // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
     // The shell image reply is a command report too (POD-8063).
     // 25 once the home, login and sign-in replies went (POD-8075). 24 once a model change became
-    // the machine command `session.configure` (POD-8065): its reply is gone.
-    expect(rpcFrames.length).toBe(24)
+    // the machine command `session.configure` (POD-8065): its reply is gone. 21 once a workspace
+    // fetch and clean became machine commands (POD-8073): their three replies are gone.
+    expect(rpcFrames.length).toBe(21)
     expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
+    expect(rpcFrames.filter((type) => type.startsWith('workspace'))).toEqual([])
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
