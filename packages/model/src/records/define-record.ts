@@ -112,6 +112,7 @@ export interface Collection extends CollectionSpec {
  *   strings, or one of those nullable. No optional field: "absent" is null.
  * - `source.report`: the machine report kind that carries the value. The daemon stamps each
  *   value of that kind with a strictly increasing `observedAt`.
+ * - `source.minGapMs`: the daemon sender's minimum gap between reports of a key; never a server timer.
  *
  * There is deliberately NO age rule (no time after which a value counts as stale). The first saved reading is reported on
  * change: a quiet session's value stays true for hours with no new report, so an age rule would

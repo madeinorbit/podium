@@ -264,6 +264,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/machines.ts:scanDiagnostics', ['all', 'machine']],
   ['apps/server/src/store/issue-git-states.ts:byIds', SIZES],
   ['apps/server/src/store/saved-readings.ts:byIds', SIZES],
+  ['apps/server/src/store/saved-readings.ts:contextByIds', SIZES],
   ['apps/server/src/store/issue-git-states.ts:pageOf', ['start', 'after']],
   ['apps/server/src/store/issue-panel.ts:todoPage', ['start', 'after']],
   ['apps/server/src/store/issue-panel.ts:todoByIds', SIZES],
