@@ -3826,6 +3826,30 @@
       "encoded": "{\"authOpenMode\":true,\"updateChannel\":\"stable\",\"connectEnabled\":true,\"telemetryUsage\":\"on\",\"telemetryCrash\":\"on\",\"telemetryInstallId\":\"telemetryInstallId\",\"telemetrySince\":1}"
     },
     {
+      "schema": "DescendantTip",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "approvedHeadSha": "approvedHeadSha"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"approvedHeadSha\":\"approvedHeadSha\"}"
+    },
+    {
+      "schema": "DescendantTip",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "approvedHeadSha": "approvedHeadSha"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"approvedHeadSha\":\"approvedHeadSha\"}"
+    },
+    {
       "schema": "DeviceId",
       "variant": "minimal",
       "wire": "x",
@@ -13148,6 +13172,37 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"coding\":{\"accountId\":\"coding.accountId\",\"credentialId\":\"coding.credentialId\",\"model\":\"coding.model\",\"effort\":\"coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"background.accountId\",\"credentialId\":\"background.credentialId\",\"model\":\"background.model\",\"effort\":\"background.effort\",\"harness\":\"claude-code\"}}"
+    },
+    {
+      "schema": "RootIntegrationReceipt",
+      "variant": "minimal",
+      "wire": {
+        "rootIssueId": "rootIssueId",
+        "approvedHeadSha": "approvedHeadSha",
+        "descendants": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"rootIssueId\":\"rootIssueId\",\"approvedHeadSha\":\"approvedHeadSha\",\"descendants\":[]}"
+    },
+    {
+      "schema": "RootIntegrationReceipt",
+      "variant": "full",
+      "wire": {
+        "rootIssueId": "rootIssueId",
+        "approvedHeadSha": "approvedHeadSha",
+        "descendants": [
+          {
+            "issueId": "descendants[0].issueId",
+            "approvedHeadSha": "descendants[0].approvedHeadSha"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"rootIssueId\":\"rootIssueId\",\"approvedHeadSha\":\"approvedHeadSha\",\"descendants\":[{\"issueId\":\"descendants[0].issueId\",\"approvedHeadSha\":\"descendants[0].approvedHeadSha\"}]}"
     },
     {
       "schema": "SecretPresenceListWire",

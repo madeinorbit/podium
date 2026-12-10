@@ -615,17 +615,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "19627b674c86d1d7b075a7ce9c0ab8734f981b58161179a8f39c22a967f2fd9b",
+      "fingerprint": "0cbd0d1df214afc89db1d60c5d9ff124ca44cd3e0ce02fc53d236b266c2b41d6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
       "trigger": "Invocation of AppBodyView",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 4cb8e988140e62d4837b5527fbb71bbd45d77259624ec8be7aa5a4ddae6d28f3, f035e5aee1b9e5e9b5042e6e9a711ab35b3854ccebc5131966f3475dbd3211c1. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 65217871e2ba6d7894ba742bc203d025af2c3e542d335ff774cf93ab89410c35.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 4cb8e988140e62d4837b5527fbb71bbd45d77259624ec8be7aa5a4ddae6d28f3, f035e5aee1b9e5e9b5042e6e9a711ab35b3854ccebc5131966f3475dbd3211c1. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 65217871e2ba6d7894ba742bc203d025af2c3e542d335ff774cf93ab89410c35. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -638,17 +637,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "0c4dfdba362907e40f3c11430d2cf055e9e4000346bd11ef1d0f5e85e87f1cc3",
+      "fingerprint": "de74d11788a2494d68c342577dc90e560985272630ed4c89006409c3fbaccdc5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of BrowserOpenOverlay/BrowserOpenOverlay/resolveSession",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -823,31 +821,6 @@
       "file": "apps/web/src/app/RightDock.tsx",
       "holder": "RightDock/RightDock",
       "rule": "reader-summary",
-      "tokens": "19730cb13ceabc42ea9f24e9855cd16904aaed5edb43688a6d2feaf22acb717a",
-      "gate": [
-        "&&:5b3af34ee829f842e53bce7785a326288196f6fa3b6bc95425bf646010d276c1"
-      ],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
-        "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
-        "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
-        "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
-        "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
-      ],
-      "fingerprint": "3fa58a5c464013e91f22765a07d6bab7ebce461886b8bdb6d9a0e5563cec289f",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of RightDock/RightDock",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/web/src/app/RightDock.tsx",
-      "holder": "RightDock/RightDock",
-      "rule": "reader-summary",
       "tokens": "1f51fd8074dfa9a661dc6b396abc4946fd46d8ff6f366ba924d8203abb482e79",
       "gate": [
         "&&:ba6b0e165034905beae689a6d11c19b9ac36b7f6b63bb2cc8f70160c5a3a158e",
@@ -857,17 +830,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "d352d6096ce8ffdca587e9397ea5a32e25ea08079a3d2b262a31e2bef8d3ba2b",
+      "fingerprint": "2316ecbacfda47f63813d7838a0fe9ca066cd094f122cacf8491453ae0a019bd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of RightDock/RightDock",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -883,17 +855,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "f866be93e72f8be50f8962b03b9ba2cb3cbbd0e413b1b8501dba89c46cd172b2",
+      "fingerprint": "77dca83eec8dd4def2e8fc531f47ca31b99a9852da6ee8beeecd46c1716fc16f",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of RightDock/RightDock",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -906,17 +877,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "2f799621e9c9e1c014a5ecb5548132b535a39b3ffdcf79923fe03664212e4ba7",
+      "fingerprint": "32b76c2bc6ae01d77bc18d5d104b968b5fea1f1402319700dc5e10020cec08b5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "The shell or pane reader is observed or called.",
       "bound": "No collection bound is established by this model migration.",
-      "reason": "The shell/pane API split exposes existing collection provenance; moving scalar readers does not repair this collection debt. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "The shell/pane API split exposes existing collection provenance; moving scalar readers does not repair this collection debt. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Retain REQUIRED REPAIR until the collection is bounded or replaced by an addressed answer."
     },
     {
@@ -929,17 +899,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "578a78bfd1ff92cfcc12cf5af5a760e40c8021b15b0507cdc47a416920b39838",
+      "fingerprint": "dd151f88135bedb6ad8acaf87f3307e3c74453cc77ee923a6a766406548d891e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of RightDock/RightDock",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1857,17 +1826,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "eb43fdb01d5fd97741819d173c5319c2ab20f3b178e58c68940b92d558859225",
+      "fingerprint": "6d61583c40f2cf6d78344835156741d89c1a7bcceb01f31ad66a301f782f3fe6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/data",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1880,17 +1848,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "0b520bdc5d1fe5669bef3f34487d44dbd86dc4fea82c6b465a344b22f8daff5e",
+      "fingerprint": "4d778e5453b8e22d027017681d6bfdc02752424f7dcf325a0902c456d186b3c6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/useEffect:callback/activeTabId",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1903,17 +1870,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "93ede5a1965628b4f4d312d16a822b2bd3be815f1fd27d149d9bd2c7017c1e01",
+      "fingerprint": "cd1735e837cc2dbf0cb700536ef638c59dce4c985e7c3474fe9262772aa944e2",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/useEffect:callback/fileIds",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1926,17 +1892,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "71dca7e93f7466642044fb752eab59c7caadb84647498ea371c0b8409e91939a",
+      "fingerprint": "ad0016205b0d2d7395256f82dfece87ba2bd39ec502509413c091b41f582eae6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/useEffect:callback/fileIds",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "materialize:Set carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "materialize:Set carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1951,17 +1916,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "c780fd156c23adc2e69e88e0214613bb71d888dea38389e33be8dd8c2145b42e",
+      "fingerprint": "1f63e887a4e182256cbb08730469d6b7fab234530453e4bfa35efa56b86424ee",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/useEffect:callback/layout",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -1974,17 +1938,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "41284a78abc50cee93df866d2a0f5c498d9438a40f421122a4bbc85bb350cf5a",
+      "fingerprint": "cb5f43911d6e84b49754518549afe485298c107bf28b1745d121e3e264b02154",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useDesktopCloseTab/useEffect:callback/openTabIds",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -4766,18 +4729,18 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback",
       "rule": "helper-consumer",
-      "tokens": "a8586d1a3a43c0a287ce910d7ec14c8876fd9473db6d292953c57eb656fcbe6f",
+      "tokens": "c81314817037bc35f07827bd9f94194892be9b953cb0c058a9f57db75e14d8e0",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "bc6db3959b5d13b16b51cd57e9674d61ba4b69281303f9882d2627ed54d05d6e",
+      "fingerprint": "cc3ec1264af5c48e6f8c1dfc912eb1793d02131c30db9a7279753428cfc9384e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of PoolIssueContextMenu/read/useCallback:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -8805,7 +8768,7 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/sidebar/row/callback",
       "rule": "helper-consumer",
-      "tokens": "05c811619155d0d8a263c57b0009a68c050bf9994c96dc5c5e895137022da9af",
+      "tokens": "d8787659c774d3f3d1b25bc2e2f07be7eaf4ca513907ecaaa21591fe19018560",
       "gate": [
         "exit:then:2b4f18499c8215cdd61f2462bac62beed1908aa8157f047393ee49214db8ff66"
       ],
@@ -8814,13 +8777,13 @@
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "d6f2d278afab0204eb729d7ffc628af9bb453414ecee3efea60f2a994ade41b4",
+      "fingerprint": "58725fc72e2291b4c6393e5be7a7a1411dbd0752cbdd55b4287d1f9a77d499c9",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Fixture sidebar projection over normalized synthetic issues (POD-5566)",
       "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Session execution, presence and timestamp predicates now borrow shared model facts; the same collection and demand bounds remain. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: b00bdaef43c2b434d5a5ff46cc016086300043e14109a25220a18c660e17d3ce. Rebased onto tf.dev while retaining its fixture unread and historical-attachment behavior; the combined callback replaces parent fingerprint 781cf84c14c8452b4e325035e9d9c7abfb304dbcfa59c488a8c7d2fb34420a8d. Predecessor: 14cd9a018f1857b34d9448a14b34101ac44306c2efbd8f78ca96dec2a836af18. Predecessor: 67a98b659663c79cb406a9c2eaab50cc915e4eb69e1647c550c90d20c575dbe3 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
+      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Session execution, presence and timestamp predicates now borrow shared model facts; the same collection and demand bounds remain. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: b00bdaef43c2b434d5a5ff46cc016086300043e14109a25220a18c660e17d3ce. Rebased onto tf.dev while retaining its fixture unread and historical-attachment behavior; the combined callback replaces parent fingerprint 781cf84c14c8452b4e325035e9d9c7abfb304dbcfa59c488a8c7d2fb34420a8d. Predecessor: 14cd9a018f1857b34d9448a14b34101ac44306c2efbd8f78ca96dec2a836af18. Predecessor: 67a98b659663c79cb406a9c2eaab50cc915e4eb69e1647c550c90d20c575dbe3 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged). POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "apps/web/src/features/worklist/SidebarUnified.search.test.tsx; exact fingerprint remains monitored."
     },
     {
@@ -13985,54 +13948,54 @@
       "file": "packages/client-core/src/values/board-scope.ts",
       "holder": "boardIssues",
       "rule": "consume:filter",
-      "tokens": "2cea9c934e1d739ad56a60aac2cacb4a3164eb16897cce6f735259d5f0d2cbd8",
+      "tokens": "b06619f293c6caf9850ccdcc5b87cfb76cf601d0f92df7d3b9a484ad1da14f2e",
       "gate": [],
       "origin": [
         "d6d79cc34672ff88402242ae290b4f8559a5b718c109b3bf812d7f8cdb8178af"
       ],
-      "fingerprint": "ecee975e26eee5b8daa8473386bea52293cbf0496a0a015e0941727938981b6e",
+      "fingerprint": "7c47c3f5f5738d8cbc69e2aa5109acd1d372f2b957b7a29a6d67e00ccd62697b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of boardIssues",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/board-scope.ts",
       "holder": "boardIssues",
       "rule": "helper-consumer",
-      "tokens": "4cc99e0b7926fdd763623001866f612a7cc84c2323ec9a90797ce857d99eb9a1",
+      "tokens": "8dcdc63c3d30709a1b7c54b12b37c4096e318b01de55bcc4b124c8205b30c326",
       "gate": [],
       "origin": [
         "d6d79cc34672ff88402242ae290b4f8559a5b718c109b3bf812d7f8cdb8178af"
       ],
-      "fingerprint": "70de9622207b13ad6b356625164e417c16c38ff9561980d5876f19d26322fe3a",
+      "fingerprint": "d3ad5f8d6712b045efc2c4464f0e5557fcc14c969cc63326f7965026a88c5053",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of boardIssues",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/board-scope.ts",
       "holder": "boardIssues",
       "rule": "reader-summary",
-      "tokens": "57af7045720ff5668ddfbdb8338a91de6d31f4abb2720a962a9c105721bd20d3",
+      "tokens": "d4b6e72ee99dc01f7455b43764fe3a2e891dc298cd504f17a5598c67fcaa6792",
       "gate": [],
       "origin": [
         "d6d79cc34672ff88402242ae290b4f8559a5b718c109b3bf812d7f8cdb8178af"
       ],
-      "fingerprint": "092c0827a9a0ee61a2ee909b2582cf31764b55296ebd7ace6ce58386b5289e82",
+      "fingerprint": "5d6b881b3abccaa15c4691cf5d1f20c5df406b85e1ff15b92c7e299ee78314fa",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of boardIssues",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -20003,7 +19966,7 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionRollup/memoBySlices:callback",
       "rule": "helper-consumer",
-      "tokens": "c668d8acfe67ef640473adb3e2dcaf37a361be738c29b2d9243e495a372aac35",
+      "tokens": "a66b8d5ddf4a934b0d5d941243f0bf7574ae88ad28f9a53cba5bd117d4aaca12",
       "gate": [
         "exit:then:f0a635fb2fab4a48857c14d2bf67cacd54205a89ff726e77888e576b77f8a178"
       ],
@@ -20011,20 +19974,20 @@
         "0bc1e6c030a1f9b93ff1fe4499f8e21d977c8fe3ce1b8874a00d85de467bfebb",
         "0ece8b4a77147488eccac2b10630c44b9b6a0dce4ce8272b8612bc0148b8885b"
       ],
-      "fingerprint": "0a6b8ffc86bb6ee5e689771a36ccc1b9204e92c8642e49e3b04dc4658d738c2f",
+      "fingerprint": "5f8257cd95c53944c6ff33c76711884b7e6c5143d3ebad5fe67d8116483d9502",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionRollup/memoBySlices:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 1708b1f4b4f5aae2c06d2662d510414bce651f1c52be7867d191ed71c5d6b5a3. Predecessor: c49f8c94eeccb3e763d949ab9629976f4fb2ef5fcf373377f9cd928ab50fa6eb. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: 76ed3c0b5e56f3b45bfa5e4fbff3399bb72e418c7c34b69fd22769e88bce8d86. Removal updates source evidence only; predecessor d371091e92e4145995faf924d36c2a4206d5e89b3eb4412c52971945eb17f528.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 1708b1f4b4f5aae2c06d2662d510414bce651f1c52be7867d191ed71c5d6b5a3. Predecessor: c49f8c94eeccb3e763d949ab9629976f4fb2ef5fcf373377f9cd928ab50fa6eb. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: 76ed3c0b5e56f3b45bfa5e4fbff3399bb72e418c7c34b69fd22769e88bce8d86. Removal updates source evidence only; predecessor d371091e92e4145995faf924d36c2a4206d5e89b3eb4412c52971945eb17f528. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionRollup/memoBySlices:callback",
       "rule": "helper-consumer",
-      "tokens": "c668d8acfe67ef640473adb3e2dcaf37a361be738c29b2d9243e495a372aac35",
+      "tokens": "a66b8d5ddf4a934b0d5d941243f0bf7574ae88ad28f9a53cba5bd117d4aaca12",
       "gate": [
         "exit:then:f0a635fb2fab4a48857c14d2bf67cacd54205a89ff726e77888e576b77f8a178"
       ],
@@ -20032,13 +19995,13 @@
         "e1718d763445a15f2425142657526db4eee0711fae691caca45b4efd22ff7b00",
         "e86934b770d2688dea1a7084a4ef7fb9a788bbcc6c5d9dac6bf9273aa99a969d"
       ],
-      "fingerprint": "4c0cb5b9f0d811aa0ff66b820f29c9a5d06bf3b12aa305cb1fa0c4cb768f4d2a",
+      "fingerprint": "fab4e454fba08580819ed6223a22876cd39faabc50e2faf0f9f233b79ecf9293",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionRollup/memoBySlices:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 39ae1730b1bd9860b30756520c88f16768908b06fa3fa4d4cdcdc4232a785b57. Predecessor: c3f9d0974e76e3db4416d009116430e4927169d01741e8fa72bdcf7fc3ed8b91. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: 663bcdb9bce4319127fff660fc73a557a7d3bf03d1c3dd7c57b2ce91a9840048. Removal updates source evidence only; predecessor d9e740164648be8ee9aa49257815289cc6e5adeb388b35e4efb2b03b66acb1ea.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 39ae1730b1bd9860b30756520c88f16768908b06fa3fa4d4cdcdc4232a785b57. Predecessor: c3f9d0974e76e3db4416d009116430e4927169d01741e8fa72bdcf7fc3ed8b91. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: 663bcdb9bce4319127fff660fc73a557a7d3bf03d1c3dd7c57b2ce91a9840048. Removal updates source evidence only; predecessor d9e740164648be8ee9aa49257815289cc6e5adeb388b35e4efb2b03b66acb1ea. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -21103,7 +21066,6 @@
         "exit:then:6faf9b8d4cad2ca4380075922a4235c2b59cd75d3ad6e96422d3be4e4421c5ff",
         "exit:then:3d39e638dd2f14c1c9eabb3baea3ecd5ff184d5ded4d5b8b0ee47ba53327d657",
         "exit:then:c7766931e8c9d05cc56fc29e837e4e91cf92355e0f01ea3703280adb3a349453",
-        "exit:then:13a85247e74a782aa7569bea459ea990ea9ca8ff2d366c234c58cf46f3cad5dc",
         "exit:then:cc71c20fca35ba20b176e7a04d1837e7e207e374d6ee195c208a1f2488055462",
         "exit:then:c92628a50b9e0ad7df87c8c6a4e0423efe343f4101ea5d070d01337ca9989940",
         "exit:then:de60fc47d5a7fa66aa09d38b622fe549467acc4b4a44ad76521c16eba07bd789",
@@ -21113,13 +21075,13 @@
       "origin": [
         "f05e31319d74a1fec622570542fb606e2b9167b8e368fa79f7da7c078aa454f9"
       ],
-      "fingerprint": "e84f371844b2e69ef9b4784723639d5209cd6385e0aa6f07a901e07bc83b0086",
+      "fingerprint": "1127888dfa7d982a7bfe5f7094a4f462d22c9ceaf13d178a6ab73a5cb4aa8860",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of operationalState",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:some carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 11562618ef5608daa9972cc8048c384eaa8033aa8314e2968d232dd7c2d249e2.",
+      "reason": "consume:some carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 11562618ef5608daa9972cc8048c384eaa8033aa8314e2968d232dd7c2d249e2. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -21150,7 +21112,6 @@
       "rule": "helper-consumer",
       "tokens": "9db2ffbd659ab6bbb13b83aae683ea524df25d4368e7c14d5c88975408955f60",
       "gate": [
-        "exit:then:13a85247e74a782aa7569bea459ea990ea9ca8ff2d366c234c58cf46f3cad5dc",
         "exit:then:cc71c20fca35ba20b176e7a04d1837e7e207e374d6ee195c208a1f2488055462",
         "exit:then:c92628a50b9e0ad7df87c8c6a4e0423efe343f4101ea5d070d01337ca9989940",
         "exit:then:de60fc47d5a7fa66aa09d38b622fe549467acc4b4a44ad76521c16eba07bd789",
@@ -21161,13 +21122,13 @@
       "origin": [
         "a178bf8b7e7c2e95fcd911302b5b008ac287c52151553d3e23b064482efb49ff"
       ],
-      "fingerprint": "cf78a4713368db5d5c3b4a5f355604ebef9b46eaf54bdb7ca5f500a56525b67c",
+      "fingerprint": "259ccf61a999d4c37fb924170c68bc840bc1c4964f8e67e2cb721c97f43e6f91",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of operationalState/label",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8f2534e47d2d92f2646b361f21fb0fd9d4105ee68b6234bfbcbb99cbd84c2f28.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8f2534e47d2d92f2646b361f21fb0fd9d4105ee68b6234bfbcbb99cbd84c2f28. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -22999,17 +22960,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "5b3b25d0979e79c82b61a7c6b82c82ff60c3e561267f1a8beac5b343ab97e2d8",
+      "fingerprint": "61aa02e839c7f8e2dd5f5e7614c7fb8312e79ddae36735e9b9fe35794e72b8c8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of allTabIds",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -23773,17 +23733,16 @@
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
         "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "3817085861642f3477af8981efff231e43ebaa439f7be220447549329c60906e",
+      "fingerprint": "67a5412b070b70015a219c1903b77f1517c4ea568152e17720bc19c0092ba937",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of focusedPane",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -29068,26 +29027,6 @@
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
-      "file": "packages/client-graph/src/shell-views.ts",
-      "holder": "createShellViews/lanes",
-      "rule": "helper-consumer",
-      "tokens": "b4f18665b724e099f8cd1b1cd0555d97de3a2dedac0cff7eb56a72a02aa1da48",
-      "gate": [
-        "else:a2adfc102aad14126d504f73bd8df173efd177362e253d4e673d8eef71144771"
-      ],
-      "origin": [
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6"
-      ],
-      "fingerprint": "13b82dceaf3d34cf6a2a0e6624acdc6582208d627bd3d31d11f3fed312083503",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of createShellViews/lanes",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "packages/client-graph/src/worklist/issue.ts",
       "holder": "WorklistIssue/concertmasterSession",
       "rule": "loop:for-of",
@@ -29812,7 +29751,7 @@
       "file": "packages/client-graph/src/worklist/visible.ts",
       "holder": "keepsPartOf",
       "rule": "helper-consumer",
-      "tokens": "1fa694059f2f470629c28cae337e7b48a41b14dc0667e02b5daff2d0c8bad6ac",
+      "tokens": "d25792cb4b54b95a370efe584ec8443cb592ae3986bbf635665ddd74eb83b3b3",
       "gate": [
         "exit:then:17422751f72effdc858072b056d9ddf9fb014184c70e1015c5914d916f076cbb",
         "||:4bb26d2378b753523869607ca2ca03dc054f19fbf20c6caf5d4665d2c1d96710"
@@ -29820,13 +29759,13 @@
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "707dbc07a1a9c927ee60294c47909dab45f3aac5f95aeec29034a08f5f06f3eb",
+      "fingerprint": "d928e9b40d6afd22344d99607b9f1bb87cf4a4b958327ff52a3e8088585fb3fb",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of keepsPartOf on a non-flat issue",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The existing presence rescue walk moved to the independent keeps answer. Its child relation and recursive keptBelowPartOf walk retain the existing REQUIRED REPAIR classification; the split adds no collection or index.",
+      "reason": "The existing presence rescue walk moved to the independent keeps answer. Its child relation and recursive keptBelowPartOf walk retain the existing REQUIRED REPAIR classification; the split adds no collection or index. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -29856,20 +29795,20 @@
       "rule": "helper-consumer",
       "tokens": "c6c76ec5483fdc06fbb12ae4ca7a7c575438be8c830d8f75eb12e5d7887f070c",
       "gate": [
-        "exit:then:420e463bbf0fe1237483299b0ab0f08bcaad8b3e1877d008af60857bf93bf4f1",
+        "exit:then:63ec0342b9eb8feec87d45accf89253ddb98f4abdee94e6dcbdc705744ad9236",
         "exit:then:bcf50fdc05363aae75b39c0da2ee3af45500b5fa516cd3fd1b8e7375bac18530",
         "then:6b78c5f433a3e94ef1d48ef868c90b6459093562ced64bceffbb3fc60eeffb80"
       ],
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "35e55e3c9b8ddbcee3b4ccd8da60661e04d60a26174eb5c954f9f59ed70fbc7c",
+      "fingerprint": "484e7735677b576ea2a92568c1448a970527056b7f010b66884042e70575bac5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of keptBelowPartOf",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -29879,18 +29818,18 @@
       "tokens": "c6c76ec5483fdc06fbb12ae4ca7a7c575438be8c830d8f75eb12e5d7887f070c",
       "gate": [
         "exit:then:bcf50fdc05363aae75b39c0da2ee3af45500b5fa516cd3fd1b8e7375bac18530",
-        "then:420e463bbf0fe1237483299b0ab0f08bcaad8b3e1877d008af60857bf93bf4f1"
+        "then:63ec0342b9eb8feec87d45accf89253ddb98f4abdee94e6dcbdc705744ad9236"
       ],
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "927b73f9dc848df0c3ff3302f50f832a987551124cb7db796f7ea737eb18234e",
+      "fingerprint": "baba2c35d16b2e7fe762bb37092974792faf40eeb1948b0493d7ffb4d9327eec",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of keptBelowPartOf",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -29900,7 +29839,7 @@
       "tokens": "c6c76ec5483fdc06fbb12ae4ca7a7c575438be8c830d8f75eb12e5d7887f070c",
       "gate": [
         "exit:then:6b78c5f433a3e94ef1d48ef868c90b6459093562ced64bceffbb3fc60eeffb80",
-        "exit:then:420e463bbf0fe1237483299b0ab0f08bcaad8b3e1877d008af60857bf93bf4f1",
+        "exit:then:63ec0342b9eb8feec87d45accf89253ddb98f4abdee94e6dcbdc705744ad9236",
         "exit:then:bcf50fdc05363aae75b39c0da2ee3af45500b5fa516cd3fd1b8e7375bac18530",
         "exit:then:b709c5d3093379e39788d7ffb4c663ec04e8dc52bf700701ba08c9081f9b5ea1",
         "then:62d4a4eaee79c822f9e504f36e50aff73807db86b5587a162ab2d4177df50c0a"
@@ -29908,13 +29847,13 @@
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "a0b120b2a478dc33d42c7b530920a067d5469d404e35bd7234cb1944b9afa27e",
+      "fingerprint": "d13e7b9496aed56f2972bfee1c66c15e7923de78e0ab8192b68edc299d3af830",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of keptBelowPartOf",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -29924,20 +29863,20 @@
       "tokens": "c6c76ec5483fdc06fbb12ae4ca7a7c575438be8c830d8f75eb12e5d7887f070c",
       "gate": [
         "exit:then:6b78c5f433a3e94ef1d48ef868c90b6459093562ced64bceffbb3fc60eeffb80",
-        "exit:then:420e463bbf0fe1237483299b0ab0f08bcaad8b3e1877d008af60857bf93bf4f1",
+        "exit:then:63ec0342b9eb8feec87d45accf89253ddb98f4abdee94e6dcbdc705744ad9236",
         "exit:then:bcf50fdc05363aae75b39c0da2ee3af45500b5fa516cd3fd1b8e7375bac18530",
         "then:b709c5d3093379e39788d7ffb4c663ec04e8dc52bf700701ba08c9081f9b5ea1"
       ],
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "dffa774e5a112ef11b192b9b1eaf586910145a511346ddd5a37eb25c721507ee",
+      "fingerprint": "827e1cc19df176341475605b3ada617763270f4a35202f670e425de1decfaff7",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of keptBelowPartOf",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -30150,7 +30089,7 @@
       "file": "packages/client-graph/src/worklist/visible.ts",
       "holder": "presenceOf/keptBelow",
       "rule": "helper-consumer",
-      "tokens": "1fa694059f2f470629c28cae337e7b48a41b14dc0667e02b5daff2d0c8bad6ac",
+      "tokens": "d25792cb4b54b95a370efe584ec8443cb592ae3986bbf635665ddd74eb83b3b3",
       "gate": [
         "exit:then:67ac092905c951483720fe83b80339636f7b535f1c1a4e1cc58ddee332d3cc88",
         "exit:then:17422751f72effdc858072b056d9ddf9fb014184c70e1015c5914d916f076cbb"
@@ -30158,13 +30097,13 @@
       "origin": [
         "e01cd3a943241f1b31029ad32c8afa6316890671ab142d34cc22022f19952085"
       ],
-      "fingerprint": "496a82a4500ed5b499e064de84cc856bde90f46ffd8e807f65924f118f4bcbee",
+      "fingerprint": "c50d72e45c1cb69cecaa883f937621936cec1cb82bd01bc277a7ff12bdb26a63",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of presenceOf/keptBelow",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -30192,7 +30131,7 @@
       "file": "packages/client-graph/src/worklist/visible.ts",
       "holder": "rollupInputsOf/missionBucket/callback",
       "rule": "loop:for-of",
-      "tokens": "d39ed8fc9d9e16e35b31bd9553335324373e4494aae4ef7d551ee5d4d003333c",
+      "tokens": "384e7b69126019f325335abe8592efa31f91c110fba1991bd3ae8a79d6d17917",
       "gate": [
         "??:4a21d5481d26ea73b863933b03dcbad7d7a237830df9f25ac2458ed385848042",
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302",
@@ -30201,13 +30140,13 @@
       "origin": [
         "5a375a0ecfee7cbfa42c258372b591b6c49adcbfa9aab950d857c120b7142198"
       ],
-      "fingerprint": "e11426c248cdac13bed2be0d57b6534d0fc15ce9a3c82815452cca6c128f0d8b",
+      "fingerprint": "d6ff306c0c315068314869646b5ce274ad6912d0ae67e9402fac0d5db35c7910",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2237",
       "trigger": "Independent worklist rebuild computes one task execution bucket.",
       "bound": "The addressed issue ID's declared missionSessions relation only; no issue or session catalogue enumeration.",
-      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: ae102f278b33c6d272000941b12e3c452874e6139ec88c7fa83ab81665777c70 (POD-6764: the loop reads a shell's busy from the session model's live reading instead of the row; collection demand is unchanged).",
+      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: ae102f278b33c6d272000941b12e3c452874e6139ec88c7fa83ab81665777c70 (POD-6764: the loop reads a shell's busy from the session model's live reading instead of the row; collection demand is unchanged). POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "models.test.ts compares demanded unitOwn and unitsBelow with eager parts, including a cycle; mission-full-deck.test.ts execution buckets covers archived, shell and headless sessions."
     },
     {
@@ -30926,37 +30865,37 @@
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "helper-consumer",
-      "tokens": "1ca20441ac1bf1a189354ee300bba8db636f52621577c1dfdb10d8db5032fb51",
+      "tokens": "08a99c8669d64c49f00dfcd3e922637b2449481b4a06b159ab376ebc38d8a7f6",
       "gate": [],
       "origin": [
         "e1c84ca57e58d4fc4e2514dea3bba5302620b0f9640ad01d702cb0965b86c365"
       ],
-      "fingerprint": "55ca836a3cb942c8c36dc960ec3b6e54f045dbedf55a77d5eb878160a30fc349",
+      "fingerprint": "ee767010be7f3ba120b8fd287627479b22f5f8ba29eda96a3ac869cd7fd65f34",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "6c623e4f7890a6fcca2f0694b508a33c70b2d2de21c3f37b311e33d33f774dbc",
+      "tokens": "6b5d4d76a4e526d6e56d2ff265c086c619077bcd5550f38e04405c2f35fb64ba",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "902d61a933382bb1a2b5acccb147a34e9ff2f815ae515273511ae4545eed8238",
+      "fingerprint": "88f9867107edb73c46206fc1c7f78cb14625eb8850c676e5e102e83886b2d6c7",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened task/session menu with a movable handoff subject prepares the destination choices shown by its Handoff submenu.",
       "bound": "One addressed session and selected issue metadata; the sole eligible sender uses a declared count. Machine iteration is limited to the Handoff destination choice list, excluding the sender before payload reads. No issue/session/repository catalogue iteration.",
-      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection.",
+      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "mission-menu.test.ts: equal hidden-data work at 1x/4x, exact handoff parity, and zero menu publications/row reads on sender login changes; PoolSessionContextMenu.test.tsx: no closed demand and equal open work. Complete structural census required before final allowance retirement."
     },
     {
@@ -31001,55 +30940,55 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "d29007c7a323bd54a1d72f7d63d7726c17044917f6087979b3d588a9fc9991cc",
+      "tokens": "18fce8caa1ce4cff88b17cc7e1d168516a1ec64d9b399295952272ee85d5f913",
       "gate": [],
       "origin": [
         "8cf8cdc46a8e75853423dad6a8148d6c14047ae6ebd7c598c9a6d89997a656e1"
       ],
-      "fingerprint": "867e80abf00a404756cbcf7c4df850ac648f2bf8602b33ff86bb55368e5c96cf",
+      "fingerprint": "35b6f5898c134ae6d582efc1ff6f231f914a0fb73a96a60b5018dc1919031367",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "reader-summary",
-      "tokens": "bb105ab27f7e07b351ffa09860e815094c08b78f354630973b110c9520f950ec",
+      "tokens": "39e274863c69cb9ea884e20278317131565750ef1a9e493f7bd4b9ac14cd84ae",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "77a9168d4d5e4191bb1f8a84594c5dfbbab365dbef4cd7c441788d3f53cf922f",
+      "fingerprint": "4e3b7a5e415446bb81ea9506f366591497f72a641e1f64f08bbd0e31e10124e8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "d29007c7a323bd54a1d72f7d63d7726c17044917f6087979b3d588a9fc9991cc",
+      "tokens": "18fce8caa1ce4cff88b17cc7e1d168516a1ec64d9b399295952272ee85d5f913",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "6ee0c22c633a6a4fcb44250e3b772611ead17909b0cde49b3540e9f6351be59f",
+      "fingerprint": "947f86431027ca3aaecf2d1c35cda3b4b60c4ea2b9f3227a04741b06af36ee59",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -31375,57 +31314,57 @@
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback",
       "rule": "reader-summary",
-      "tokens": "a5715542f0ade77cc748979d443b3aaa42bd8f0d1c51dc27cf9f4d4099878d71",
+      "tokens": "fc3e32e10a4c21a27a3c92d7d83ae4beefd0ad6122cf3306f8238e8314469e08",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "c9d477abdd53515aab87e38c77c66d6fdbc3377bb83d5ffc0e75fa1ecb2218a3",
+      "fingerprint": "c112a6ed8be453955fc1cf7bcfc01a88e953dcefcac4be847d68749ee0d7a8ed",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createPoolWorkActions/resolveMenuData/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback/allowImperativeRead:callback/inputs",
       "rule": "reader-summary",
-      "tokens": "4a537eb04ad1d90503b99f68f2d715368317001d4165fc2d19fb8cc51f42ee13",
+      "tokens": "28320dab6ce2608ddea25bf3aa0ba058b0fa85628f03d83ee6b8da83908440d8",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "d4d2d187ced55663267fba438e1ffd2fb126cf3f29878a97bac4b808c10b58a3",
+      "fingerprint": "f5c009606cb8d00ad9e0f40b1f2618cb8a5df1d357d6d2d84d281cb933c83372",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createPoolWorkActions/resolveMenuData/callback/allowImperativeRead:callback/inputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/lib/PoolSessionContextMenu.tsx",
       "holder": "PoolSessionContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "92c45116f5171bb8cb4673b3b19a56a26e8a22749aa8340e09c7d8dd0219c14c",
+      "tokens": "93a5398bc26d26d242040cfc7af54ad0cf21aa4e52489f155e30f71a2fd921c3",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "a5d610aff985dc4ac2796915c42bc8c11bd88ebcb6038365235fc23e7091d7f6",
+      "fingerprint": "76803f2f591cd60c233e2576bec013bcd64514104a6b82645f3f18d69e4f5a03",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened task/session menu with a movable handoff subject prepares the destination choices shown by its Handoff submenu.",
       "bound": "One addressed session and selected issue metadata; the sole eligible sender uses a declared count. Machine iteration is limited to the Handoff destination choice list, excluding the sender before payload reads. No issue/session/repository catalogue iteration.",
-      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection.",
+      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "mission-menu.test.ts: equal hidden-data work at 1x/4x, exact handoff parity, and zero menu publications/row reads on sender login changes; PoolSessionContextMenu.test.tsx: no closed demand and equal open work. Complete structural census required before final allowance retirement."
     },
     {
@@ -31593,40 +31532,40 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useLayoutEffect:callback",
       "rule": "helper-consumer",
-      "tokens": "080818d1b3fba3f7e8fa56a11040945fd6fb644a6c1ba8791f0e0d1c9b2024b9",
+      "tokens": "079b787f4531a09fcbd87165e0dfd329f683aa738d70e805d3c41185999e27ac",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "0ce644bd750a7c32005de20c3d747181a35a2bbd7e181c95c06c39edb2bad44f",
+      "fingerprint": "6aff5326a747c4ab30f3da9567923d060be724b3378c4e1dca35f272e81e28a6",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5872",
       "trigger": "A provider-free screen fixture mounts or publishes its synthetic snapshot.",
       "bound": "Only the finite synthetic record arrays supplied by the mounted test fixture; this module has no production import caller.",
-      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound.",
+      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "apps/web/src/features/chat/ChatView.test.tsx preserves all 37 original assertions; production build excludes the Vitest fixture. Exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/records/callback",
       "rule": "helper-consumer",
-      "tokens": "b3a96d99b737773a38819baf17046c8f6061222c3fcccf6acfed37d61331f43b",
+      "tokens": "6d4f3045eb469cc7a3c62c6752ccb044d93241a9694c6ee32b1742a3d40f35fb",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "cf413fd9ed52c62b49f62e55ca10c190f8cfa0064243bcad9eb55e7e1137a184",
+      "fingerprint": "d78206758e938174a3522785f51dab4787bc9dae312238f05d13f6fb41621917",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5888",
       "trigger": "Provider-free screen fixtures load their declared synthetic records.",
       "bound": "The component suite supplies the complete synthetic snapshot; this test-only bridge seeds the real fixture pool.",
-      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound.",
+      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Focused IssuesView.bulk-close and IssuePanelView.subissue-nav component suites; this helper is test-support only."
     },
     {
@@ -32027,56 +31966,56 @@
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "createHeaderEntities/apply/runInAction:callback",
       "rule": "loop:for-of",
-      "tokens": "8f18c6526a206e60a25bfbb94946d5c5be39363d96441188b7bb2afa4c8f14c3",
+      "tokens": "491436a5cb3aae69517d2500a2bff5ad22167d42498cbff295249a8d44dbe7d2",
       "gate": [],
       "origin": [
         "69071382a5594fda4d2bde35ce2c843ecb216f33aa7d8ab62c368713dd9cbd5d"
       ],
-      "fingerprint": "d346d6460ca9c7bb11bd62a63b6a809dd030a0fd29c8d0eac411657d1e190044",
+      "fingerprint": "67ff6ce43c6029f6e4ca92d0e66efbda32fd64319551dd7b487e0069763d6231",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createHeaderEntities/apply/runInAction:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The existing apply loop consumes the same caller-supplied records. Its body now maintains the idle-cap scalar and the repository-path change token; other unconstrained callers remain REQUIRED REPAIR and this entry does not license a full snapshot on an interaction. Offline eligibility and expiry scalars are maintained for named machine and metric deltas in this same existing loop; header-offline-machines.work.test.ts proves addressed visible demand and flat source work at 1x/4x.",
+      "reason": "The existing apply loop consumes the same caller-supplied records. Its body now maintains the idle-cap scalar and the repository-path change token; other unconstrained callers remain REQUIRED REPAIR and this entry does not license a full snapshot on an interaction. Offline eligibility and expiry scalars are maintained for named machine and metric deltas in this same existing loop; header-offline-machines.work.test.ts proves addressed visible demand and flat source work at 1x/4x. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity; header-source.test.ts proves changed-key production deltas, but unconstrained record callers still require repair."
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities",
       "rule": "reader-summary",
-      "tokens": "23f6bab1f4b521fbc845986b7e84cb7860f452c1759c2c2285f862e886857b76",
+      "tokens": "3f2835983822a2ce979f96fa89587c1d0994f18d593e8f672d9a6789c9727ac8",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "4fa8759060b12d01f081979f8b30b91258b075a7b7fb8a5813225cd6c53d7416",
+      "fingerprint": "7a2ce8b50a6be9c5519bc826a1263fd1daa6b17ac7fb35ad3df655359cab8197",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities/view:callback/view",
       "rule": "reader-summary",
-      "tokens": "66fef09e0c8e8c78184b7e1324533b1699316cdc73b1f5efe962a3febe80fdb8",
+      "tokens": "453fa74a314b32d51e89c0bf5ac9cbba5f0cd7a28266f8f190a8a9d174abc46d",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "a03ef452baeebf8b8396de244db5d7555313dd38afb7b2fac8b97dcd5ee22c5e",
+      "fingerprint": "5ef7e8536dddedd59f60cad840e8d0fd0f91e4a413734a9e7b147543c351f3c5",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
@@ -32336,48 +32275,6 @@
       "bound": "Resident table membership at attachment or replacement; subsequent publications follow named rows.",
       "reason": "Source tracing confines this walk to ingestion or one attachment seed; ongoing interaction answers are separate census entries. POD-7196: attachment and teardown now execute inside their owned applying actions. The underlying collection tokens and classification are unchanged; the extra action appears in the holder path and gate.",
       "guard": "Construction/attachment call sites or publish replace/fresh branch, captured in source tokens and control-gate fingerprints."
-    },
-    {
-      "file": "packages/client-graph/src/header-source.ts",
-      "holder": "attachHeaderSource/runInAction:callback/stops/subscribeAddressedBatch:callback",
-      "rule": "reader-summary",
-      "tokens": "1f3e73f362ce3ff0ef5ddf8ffc3e8e5265cbb8ea49142fac435c6b86d69fc718",
-      "gate": [
-        "exit:then:a4019909801aab5b97b28f3aa1c5d4180a267ce22fa8094ade23bd242f1d9dd5"
-      ],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "422f32a80db9c6673f818fc6f8f4867837ae2abb0e40203c10137c33b5f2f3ea",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-7196: attachment and teardown now execute inside their owned applying actions. The underlying collection tokens and classification are unchanged; the extra action appears in the holder path and gate.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
-    },
-    {
-      "file": "packages/client-graph/src/header-source.ts",
-      "holder": "attachHeaderSource/runInAction:callback/stops/subscribeAddressedBatch:callback",
-      "rule": "reader-summary",
-      "tokens": "6afa4d95d8c83a67ecd0452c3aa1fcdbd3825f3a5695942a8ffc900404b6632c",
-      "gate": [
-        "exit:then:a4019909801aab5b97b28f3aa1c5d4180a267ce22fa8094ade23bd242f1d9dd5"
-      ],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "bfc1fd5aa38b163dc37a2bceace40b8680913bb1aa157b94c9531ddda800da88",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-7196: attachment and teardown now execute inside their owned applying actions. The underlying collection tokens and classification are unchanged; the extra action appears in the holder path and gate.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/header-source.ts",
@@ -33896,19 +33793,19 @@
       "file": "packages/client-graph/src/mission-view.ts",
       "holder": "readMissionHandoffTargets/inputs",
       "rule": "reader-summary",
-      "tokens": "423aa2a1719ce7e6b7d1768df44d8f3813f935fc813fc6e3b40e60ed40d90a63",
+      "tokens": "303ad8b12d04164c5fa677ac4d3445efa23a92035e20e7bef5ae336e52c99e2e",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "e471e93220c0591302987311ffcdb09467639518adc29a3a705007cd19c3b117",
+      "fingerprint": "4a91363e7e69273b2a8aeae1464a67b9879e30aee53ef11de9a099663a63a1af",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
@@ -36201,42 +36098,6 @@
       "guard": "packages/client-graph/src/write/fresh-issue.pool.test.ts proves the queued issue joins its repo through the real pool and fails when the guess is disabled; packages/commands/src/records/records.test.ts proves none or several matches place nothing."
     },
     {
-      "file": "packages/client-graph/src/shell-source.ts",
-      "holder": "ShellSource/callback/lanes/callback",
-      "rule": "collection:rows",
-      "tokens": "ecf80ea45aab618d30b35cd7e8a89f052f8fc90b95ced4c792e20f388079053f",
-      "gate": [],
-      "origin": [
-        "31f7314a0d03a952ceda72b2996917149bb8aae83565dc69dcd97b22af26530c"
-      ],
-      "fingerprint": "fa796c713eb4d1d5b6624bdd0fbc4bfb6717b3bd87f57fcaa267195f59f089ca",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of ShellSource/callback/lanes/callback",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "collection:rows carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-6682 moved the command or transport home; its collection strategy is unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-graph/src/shell-source.ts",
-      "holder": "ShellSource/callback/lanes/callback",
-      "rule": "consume:map",
-      "tokens": "2a1eb26279aecc962bab3d51a581dfcfce0cb612ffbd1fc426fd5935f161ee85",
-      "gate": [],
-      "origin": [
-        "31f7314a0d03a952ceda72b2996917149bb8aae83565dc69dcd97b22af26530c"
-      ],
-      "fingerprint": "f05d44bcb9570a4996caa6c0c8b7621b657f7d4acb08f25194d3edbb3f788156",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of ShellSource/callback/lanes/callback",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-6682 moved the command or transport home; its collection strategy is unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "apps/mobile/src/components/InboxSessionRow.tsx",
       "holder": "NeedsYouCard/NeedsYouCard/answerSession",
       "rule": "reader-summary",
@@ -37053,19 +36914,18 @@
       "rule": "reader-summary",
       "tokens": "f62a8b088e30caa75ab21797ad0c416f41fa155fd2c51fec13a1f89898d31336",
       "gate": [
-        "exit:then:072be4420e192d0a320f4e7e5811c7b9bd6d7627bf4c35afb2d63ed1e067e844",
         "else:58c4f9c55bcf8de16eda50f1488ca43f56b8c92c318f615130906679aeb828cc"
       ],
       "origin": [
         "780457955c73ea86ccc5f913c34b10b4f905e13804c306828aff76071d12d292"
       ],
-      "fingerprint": "7dc9db804b5bf850f25ca8fb725755b84ee5a72ac540034e3fd4be8aeec326af",
+      "fingerprint": "b96a9785351e3d9308963e2aa3b5946fb0b7fb408b5b71bb72bb99940a1e3547",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
       "trigger": "Invocation of IssueCompactControls/IssueCompactControls/startWork/callback/run",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
+      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
@@ -39595,18 +39455,18 @@
       "file": "apps/mobile/src/client/test-replica.ts",
       "holder": "createMobileTestReplica/replica",
       "rule": "reader-summary",
-      "tokens": "6757fc71e93b4b4857e5b69c9801082b82c8287244d433aa558bb8a4aaa01352",
+      "tokens": "11d1c4a9ad21cd1c438468f200d40550307abda485e73a51736fe57d5f019dfb",
       "gate": [],
       "origin": [
         "6f11c75cfd59086594ade3cce541105aa89e50bdeacf7b6418f676ea43226c12"
       ],
-      "fingerprint": "5a050f74a3a115ac5396785a0b8785598e360545d271814f336ce0a7796a62a5",
+      "fingerprint": "3133fb74c78e39d1f96a1eb38469542492afecb3bad8dc70e9332985d8ab0c96",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 389c74275ac25275d636487a82b7ff27d0e9e9ddf96a5883a13183d8cf834013. POD-7970: cold publication now distinguishes its own durable commit from another tab’s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 389c74275ac25275d636487a82b7ff27d0e9e9ddf96a5883a13183d8cf834013. POD-7970: cold publication now distinguishes its own durable commit from another tab\u2019s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
@@ -39631,63 +39491,63 @@
       "file": "apps/mobile/src/client/test-replica.ts",
       "holder": "createMobileTestReplica/replica",
       "rule": "helper-consumer",
-      "tokens": "318715f21bcc0fa90443b52336d3293924a56e2d026d40bee970af15def3af6b",
+      "tokens": "cdf926d4b1822e3ce7de597e979fb5bb19d5286218d871d4903c4eceb8fa904f",
       "gate": [],
       "origin": [
         "6f11c75cfd59086594ade3cce541105aa89e50bdeacf7b6418f676ea43226c12"
       ],
-      "fingerprint": "bc12fd7bd0778eddaf8f75176497cfe896c21ef23dcbcdc31fe680acdde7599c",
+      "fingerprint": "0eadd068c47eec77337a533f27d5241e93fb656a69a224f9996c84baa635730c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Building a mobile test replica, optionally with a transcript cache.",
       "bound": "Constant work: an optional transcript cache is handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "Test-only wiring: the rebase onto upstream (POD-2630) lets a test replica take upstream's per-user transcript cache; the scan follows the transcript-named port through the spread. Predecessor: e7ebff15b4907f4b339b5ccbc4843b9395a701bd1f86da915fd4fbbc4f915237. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor ba8476f54303e6c7d96ed2bd1bf6725750a8a300bcf7390598cc4b40d3fceab4. POD-7970: cold publication now distinguishes its own durable commit from another tab’s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged.",
+      "reason": "Test-only wiring: the rebase onto upstream (POD-2630) lets a test replica take upstream's per-user transcript cache; the scan follows the transcript-named port through the spread. Predecessor: e7ebff15b4907f4b339b5ccbc4843b9395a701bd1f86da915fd4fbbc4f915237. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor ba8476f54303e6c7d96ed2bd1bf6725750a8a300bcf7390598cc4b40d3fceab4. POD-7970: cold publication now distinguishes its own durable commit from another tab\u2019s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "Exact fingerprint and multiplicity only."
     },
     {
       "file": "packages/client-core/src/demo/demo-replica.ts",
       "holder": "createDemoReplica",
       "rule": "reader-summary",
-      "tokens": "89b4fe19cb5df0dd4fdad48cfbb20f817c6033c4e9576840a2bef440d7c00f6d",
+      "tokens": "da4c67b2cf2477d5f3214aeb784872b1e824f7b800c0da0bcf96c760e0e2eafb",
       "gate": [],
       "origin": [
         "6a38dd81c5dae2ff245d1a2187718e0367d4b389f2610fbbf87b1b2efaae894a"
       ],
-      "fingerprint": "9a13debe811a6d4ad4dc888079b87529777e3a9fe8a7f972fd07ca060ccaa521",
+      "fingerprint": "253e09544f23fd814351866bbf85fb8a4e78133b64710c835fa6b12f2cb8314f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 45d6bc7a65f50721fa75376d8424878d31d23c49a5ee9bce0b62743f252780bd. POD-7970: cold publication now distinguishes its own durable commit from another tab’s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor 45d6bc7a65f50721fa75376d8424878d31d23c49a5ee9bce0b62743f252780bd. POD-7970: cold publication now distinguishes its own durable commit from another tab\u2019s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
       "file": "apps/web/src/lib/kernelReplica.ts",
       "holder": "openKernelAssembly/assembly",
       "rule": "helper-consumer",
-      "tokens": "cd0e1fd399d49d45a0c1cb18c414a8b292f984efd5f31916db1c635e3f3dbcbd",
+      "tokens": "85c3b5135b7b2acd852dc532d9fd7beba30fc209f367484727afb95026417f5c",
       "gate": [
         "exit:then:5e2a14e1fded6dcf5bd2bbeb0a38680fd681e01937e3beb0794cbfbe6fbfbbad"
       ],
       "origin": [
         "6eaa0385ee25575a2b8641ff25b6cd72ef2fa78aca967cd7f17f5c096194a7f4"
       ],
-      "fingerprint": "1a351cb05f203c4f009798ba499482cd87d78d725c4acd9970d5e1b1ca8a4dc6",
+      "fingerprint": "1951a0306c315b8ae1141e2967d80326e0a29048dea069c72419bcbde33d9a7a",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-6947: the feed sink's access-move listener (onAccessMoved) in the assembly's feed port changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7165: the Replica's `batchEvents` composes the loader's burst around the facade's (each kind of change told once per burst), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7161: the assembly hands the Replica the browser's memory signals (idle moments and the page going hidden), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7480: namespace retention now requires an empty outbox and no unsent drafts, and reclaims only cache data. This changes the composition fingerprint; transcript ports and their collection bounds are unchanged. POD-7560: the Replica gains a retry timer for a marker walk that did not finish and counts marker walks apart, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7542: the assembly forwards the optional recovery diagnostic reason through its feed port. Transcript ports, collection work, origins, count and bound are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. Merging dev/mw into integrate (POD-7592) combined both sides’ composition changes (POD-7560, POD-7542 and POD-7590 here, the POD-7578 reconcile upstream); transcript access and its collection bound are unchanged. POD-7664: startup phase diagnostics and awaited transcript closure change composition tokens; transcript access, multiplicity and bounds remain unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor b47d68636b94285ff5c8c0bcf38b123a52a4aed6013cb53e2f62e4f79e90e43d. POD-7970: cold publication now distinguishes its own durable commit from another tab’s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-6947: the feed sink's access-move listener (onAccessMoved) in the assembly's feed port changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7165: the Replica's `batchEvents` composes the loader's burst around the facade's (each kind of change told once per burst), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7161: the assembly hands the Replica the browser's memory signals (idle moments and the page going hidden), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7480: namespace retention now requires an empty outbox and no unsent drafts, and reclaims only cache data. This changes the composition fingerprint; transcript ports and their collection bounds are unchanged. POD-7560: the Replica gains a retry timer for a marker walk that did not finish and counts marker walks apart, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7542: the assembly forwards the optional recovery diagnostic reason through its feed port. Transcript ports, collection work, origins, count and bound are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. Merging dev/mw into integrate (POD-7592) combined both sides\u2019 composition changes (POD-7560, POD-7542 and POD-7590 here, the POD-7578 reconcile upstream); transcript access and its collection bound are unchanged. POD-7664: startup phase diagnostics and awaited transcript closure change composition tokens; transcript access, multiplicity and bounds remain unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor b47d68636b94285ff5c8c0bcf38b123a52a4aed6013cb53e2f62e4f79e90e43d. POD-7970: cold publication now distinguishes its own durable commit from another tab\u2019s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
       "file": "packages/client-core/src/replica-assembly/assembly.ts",
       "holder": "openReplicaAssembly/facade",
       "rule": "helper-consumer",
-      "tokens": "1bdcbb56c6ebc669480013f14df58a797d350948405125d5133a56718bd442ce",
+      "tokens": "abe5f61f0355f2888aad448b074a9d0a18b55a5919c39c862f09fff722d253df",
       "gate": [
         "exit:then:2add58fa692a9dfe7737492b2446bf6c801473caeea929a8d748c72f5d0a6624",
         "exit:then:99d6c8122697f27293f4373c3ae6b7dddc99d6a1bbe120cb0edfcfddec8ba89a",
@@ -39696,13 +39556,13 @@
       "origin": [
         "a4d15dd05cff7e7b6d651c6208c8ed24cc3d278d5385d9e776ea242048950750"
       ],
-      "fingerprint": "1b151084d93090423b15d209ca19999e92d62c9d36d15f88ace8b6908c8db53f",
+      "fingerprint": "bcdf0a71931fcae405d7d9077fede1ffd4c84823014be4f6355a77cbc435b504",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7193",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant composition: forwards cache, collection and transcript ports by reference without reading or enumerating transcript rows.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor c17baba746669c3a177fc7a936a45500900603eed317af0cf67622da49670150. POD-7970: cold publication now distinguishes its own durable commit from another tab’s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged. Removal updates source evidence only; predecessor c17baba746669c3a177fc7a936a45500900603eed317af0cf67622da49670150. POD-7970: cold publication now distinguishes its own durable commit from another tab\u2019s cache installation; composition still forwards the same ports without collection work. Count, origins, gates, bound and classification are unchanged. POD-8250 removes retired branches without changing this retained scan's classification.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {

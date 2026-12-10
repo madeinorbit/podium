@@ -1633,7 +1633,7 @@ type Input_issues_search = {
     parentId?: string | undefined;
     priority?: number | undefined;
     repoPath?: string | undefined;
-    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     status?: "blocked" | "closed" | "deferred" | "open" | "ready" | undefined;
     text?: string | undefined;
     type?: "decision" | "phase" | "task" | undefined;
@@ -1646,7 +1646,7 @@ type Input_issues_searchNormalized = {
     parentId?: string | undefined;
     priority?: number | undefined;
     repoPath?: string | undefined;
-    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     status?: "blocked" | "closed" | "deferred" | "open" | "ready" | undefined;
     text?: string | undefined;
     type?: "decision" | "phase" | "task" | undefined;
@@ -1728,7 +1728,7 @@ type Input_issues_update = {
         parentId?: string | undefined;
         priority?: number | undefined;
         sortKey?: string | undefined;
-        stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         title?: string | undefined;
         type?: "decision" | "phase" | "task" | undefined;
     };
@@ -2901,10 +2901,10 @@ type Output_issues_action = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
@@ -3051,10 +3051,10 @@ type Output_issues_action = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
@@ -3228,10 +3228,10 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -3378,10 +3378,10 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -3554,10 +3554,10 @@ type Output_issues_answerQuestion = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
@@ -3704,10 +3704,10 @@ type Output_issues_answerQuestion = {
         revision?: number | undefined;
         seq: number;
         sortKey?: string | undefined;
-        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
         suggestedReason?: string | undefined;
-        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
         title: string;
         type: "decision" | "phase" | "task";
@@ -3738,66 +3738,6 @@ type Output_issues_answerQuestion = {
         repoPath: string;
         worktreePath: null | string;
     };
-};
-type Output_issues_cancelShip = {
-    approvedBaseSha: string;
-    approvedHeadSha: string;
-    closeMode: "after-destination" | "leave-open";
-    currentIntegrationReceipt?: undefined | {
-        approvedHeadSha: string;
-        descendants: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        rootIssueId: string & z.BRAND<"IssueId">;
-    };
-    deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-    descendantManifest: {
-        approvedHeadSha: string;
-        issueId: string & z.BRAND<"IssueId">;
-    }[];
-    destination: string;
-    evidenceManifestRef?: string | undefined;
-    holdCode?: string | undefined;
-    id: string & z.BRAND<"ShipOrderId">;
-    issueId: string & z.BRAND<"IssueId">;
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    policyId: string;
-    providerRef?: undefined | {
-        id: string;
-        provider: string;
-        url?: string | undefined;
-    };
-    repoId: string & z.BRAND<"RepoId">;
-    repoPath?: string | undefined;
-    requestedAt: string;
-    requestedBy: {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-    };
-    state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-    stateChangedAt: string;
-    targetBranch: string;
-    validationProfile?: undefined | {
-        argv: string[];
-        cwd: "integration-root";
-        id: string;
-        resourceLocks: string[];
-        timeoutMs: number;
-    };
-    validationProfileDigest?: string | undefined;
 };
 type Output_issues_comments = Array<{
     author: string;
@@ -3950,10 +3890,10 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -4101,10 +4041,10 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -4275,10 +4215,10 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -4425,10 +4365,10 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -4796,10 +4736,10 @@ type Output_issues_get = (null) | ({
         workflowStepId?: string | undefined;
     }[];
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     tuckedAt: null | string;
@@ -4858,100 +4798,6 @@ type Output_issues_mailSend = ({
     reason?: string | undefined;
     status: "unread";
 });
-type Output_issues_resolveShipHold = {
-    order: {
-        approvedBaseSha: string;
-        approvedHeadSha: string;
-        closeMode: "after-destination" | "leave-open";
-        currentIntegrationReceipt?: undefined | {
-            approvedHeadSha: string;
-            descendants: {
-                approvedHeadSha: string;
-                issueId: string & z.BRAND<"IssueId">;
-            }[];
-            rootIssueId: string & z.BRAND<"IssueId">;
-        };
-        deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-        descendantManifest: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        destination: string;
-        evidenceManifestRef?: string | undefined;
-        holdCode?: string | undefined;
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        policyId: string;
-        providerRef?: undefined | {
-            id: string;
-            provider: string;
-            url?: string | undefined;
-        };
-        repoId: string & z.BRAND<"RepoId">;
-        repoPath?: string | undefined;
-        requestedAt: string;
-        requestedBy: {
-            actor: {
-                id: string & z.BRAND<"AgentIdentityId">;
-                kind: "agent";
-            } | {
-                id: string & z.BRAND<"MachineId">;
-                kind: "machine";
-            } | {
-                id: string & z.BRAND<"UserId">;
-                kind: "user";
-            } | {
-                job: string;
-                kind: "system";
-            };
-            onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        };
-        state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        validationProfile?: undefined | {
-            argv: string[];
-            cwd: "integration-root";
-            id: string;
-            resourceLocks: string[];
-            timeoutMs: number;
-        };
-        validationProfileDigest?: string | undefined;
-    };
-    projection: {
-        activity: "checking" | "composing" | "held" | "landing" | "publishing" | "repairing" | "shipped" | "validating" | "verifying" | "waiting";
-        destination: string;
-        hold?: undefined | {
-            actions: string[];
-            generation: number;
-            headline: string;
-            id: string & z.BRAND<"ShipHoldId">;
-            reasonCode: string;
-        };
-        humanState: "in_progress" | "needs_you" | "shipped" | "waiting";
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        queueRank?: number | undefined;
-        queuedAt: string;
-        receiptId?: (string & z.BRAND<"DeliveryReceiptId">) | undefined;
-        repoId: string & z.BRAND<"RepoId">;
-        state: "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        train?: undefined | {
-            id: string;
-            index: number;
-            size: number;
-        };
-        waitEstimate?: undefined | {
-            basis: "lane-history";
-            lowerBoundMs: number;
-            sampleSize: number;
-            upperBoundMs: number;
-        };
-    };
-};
 type Output_issues_seat = ({
     askUserRefusal?: string | undefined;
     claimable?: string;
@@ -4966,105 +4812,6 @@ type Output_issues_seat = ({
     kind: "below";
     text: string;
 });
-type Output_issues_ship = {
-    created: boolean;
-    descendantManifest: {
-        approvedHeadSha: string;
-        issueId: string & z.BRAND<"IssueId">;
-    }[];
-    order: {
-        approvedBaseSha: string;
-        approvedHeadSha: string;
-        closeMode: "after-destination" | "leave-open";
-        currentIntegrationReceipt?: undefined | {
-            approvedHeadSha: string;
-            descendants: {
-                approvedHeadSha: string;
-                issueId: string & z.BRAND<"IssueId">;
-            }[];
-            rootIssueId: string & z.BRAND<"IssueId">;
-        };
-        deliveryDependsOn: (string & z.BRAND<"ShipOrderId">)[];
-        descendantManifest: {
-            approvedHeadSha: string;
-            issueId: string & z.BRAND<"IssueId">;
-        }[];
-        destination: string;
-        evidenceManifestRef?: string | undefined;
-        holdCode?: string | undefined;
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        policyId: string;
-        providerRef?: undefined | {
-            id: string;
-            provider: string;
-            url?: string | undefined;
-        };
-        repoId: string & z.BRAND<"RepoId">;
-        repoPath?: string | undefined;
-        requestedAt: string;
-        requestedBy: {
-            actor: {
-                id: string & z.BRAND<"AgentIdentityId">;
-                kind: "agent";
-            } | {
-                id: string & z.BRAND<"MachineId">;
-                kind: "machine";
-            } | {
-                id: string & z.BRAND<"UserId">;
-                kind: "user";
-            } | {
-                job: string;
-                kind: "system";
-            };
-            onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        };
-        state: "cancelled" | "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        validationProfile?: undefined | {
-            argv: string[];
-            cwd: "integration-root";
-            id: string;
-            resourceLocks: string[];
-            timeoutMs: number;
-        };
-        validationProfileDigest?: string | undefined;
-    };
-    projection: {
-        activity: "checking" | "composing" | "held" | "landing" | "publishing" | "repairing" | "shipped" | "validating" | "verifying" | "waiting";
-        destination: string;
-        hold?: undefined | {
-            actions: string[];
-            generation: number;
-            headline: string;
-            id: string & z.BRAND<"ShipHoldId">;
-            reasonCode: string;
-        };
-        humanState: "in_progress" | "needs_you" | "shipped" | "waiting";
-        id: string & z.BRAND<"ShipOrderId">;
-        issueId: string & z.BRAND<"IssueId">;
-        queueRank?: number | undefined;
-        queuedAt: string;
-        receiptId?: (string & z.BRAND<"DeliveryReceiptId">) | undefined;
-        repoId: string & z.BRAND<"RepoId">;
-        state: "composing" | "held" | "landing" | "preflight" | "publishing" | "queued" | "repairing" | "shipped" | "validating" | "verifying";
-        stateChangedAt: string;
-        targetBranch: string;
-        train?: undefined | {
-            id: string;
-            index: number;
-            size: number;
-        };
-        waitEstimate?: undefined | {
-            basis: "lane-history";
-            lowerBoundMs: number;
-            sampleSize: number;
-            upperBoundMs: number;
-        };
-    };
-};
 type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     agentId: string;
     effort: null | string;
@@ -5211,10 +4958,10 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -5361,10 +5108,10 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     revision?: number | undefined;
     seq: number;
     sortKey?: string | undefined;
-    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping";
+    stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
     suggestedReason?: string | undefined;
-    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | "shipping" | undefined;
+    suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
     title: string;
     type: "decision" | "phase" | "task";
@@ -6528,7 +6275,7 @@ type Output_telemetry_preview = (null) | ({
     };
     installAge: "0d" | "1-7d" | "31-90d" | "8-30d" | "90d+";
     installId: string;
-    labs?: ("automations" | "command-palette" | "concertmaster" | "git-panel" | "messages-panel" | "podium-development" | "runtime-drivers" | "session-handoff" | "shipping" | "shipwright" | "workflows")[] | undefined;
+    labs?: ("automations" | "command-palette" | "concertmaster" | "git-panel" | "messages-panel" | "podium-development" | "runtime-drivers" | "session-handoff" | "workflows")[] | undefined;
     machines: "1" | "2-5" | "20+" | "6-20";
     os: "darwin" | "linux" | "other" | "win32";
     schema: 1;
@@ -7454,13 +7201,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Array<_podium_model.IssueReport>;
             meta: unknown;
         }>;
-        "cancelShip": TRPC.TRPCMutationProcedure<{
-            input: {
-                orderId: string;
-            };
-            output: Output_issues_cancelShip;
-            meta: unknown;
-        }>;
         "children": TRPC.TRPCQueryProcedure<{
             input: {
                 id: string;
@@ -7565,13 +7305,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 mutationId?: string | undefined;
             };
             output: Output_issues_addComment;
-            meta: unknown;
-        }>;
-        "deliveryReceipt": TRPC.TRPCQueryProcedure<{
-            input: {
-                orderId: string;
-            };
-            output: (_podium_model.DeliveryReceipt) | (null);
             meta: unknown;
         }>;
         "depAdd": TRPC.TRPCMutationProcedure<{
@@ -7847,15 +7580,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             }>;
             meta: unknown;
         }>;
-        "resolveShipHold": TRPC.TRPCMutationProcedure<{
-            input: {
-                action: string;
-                expectedGeneration: number;
-                orderId: string;
-            };
-            output: Output_issues_resolveShipHold;
-            meta: unknown;
-        }>;
         "restore": TRPC.TRPCMutationProcedure<{
             input: {
                 expectedRevision?: number | undefined;
@@ -7935,13 +7659,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 verb: "manage" | "read" | "write";
             };
             output: never;
-            meta: unknown;
-        }>;
-        "ship": TRPC.TRPCMutationProcedure<{
-            input: {
-                id?: string | undefined;
-            };
-            output: Output_issues_ship;
             meta: unknown;
         }>;
         "stale": TRPC.TRPCQueryProcedure<{

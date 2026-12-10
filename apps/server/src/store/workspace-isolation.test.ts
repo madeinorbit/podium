@@ -285,7 +285,10 @@ const issuesGroup: Group = {
   exercises: {
     issueIntegration: {
       read: async ({ store }) => ({
-        receipt: await store.issueIntegration.rootIntegrationReceipt(issues.iss(1), 'approved-head'),
+        receipt: await store.issueIntegration.rootIntegrationReceipt(
+          issues.iss(1),
+          'approved-head',
+        ),
         missing: await store.issueIntegration.rootIntegrationReceipt(issues.iss(1), 'missing-head'),
       }),
       write: async ({ store, tag }) => {
