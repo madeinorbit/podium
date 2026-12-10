@@ -1,28 +1,13 @@
-import {
-  harnessAccepts,
-  harnessPortableCredential,
-  harnessSupportsCredentialPropagation,
-} from '@podium/harness/metadata'
+import { harnessPortableCredential, harnessSupportsCredentialPropagation } from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
-import type { AgentKind, HarnessAgent, Inventory, MachineId, UserId } from '@podium/model'
-import { HOST_REPOS } from '@podium/model'
-import { CAP_CREDENTIAL_IDENTITY_GUARD, type PortableCredentialBundle } from '@podium/protocol'
+import type { AgentKind, HarnessAgent, MachineId, UserId } from '@podium/model'
+import type { PortableCredentialBundle } from '@podium/protocol'
 import { buildLoginCatalog, catalogEntriesForHarness } from '../../login-catalog'
 import type { SessionStore } from '../../store'
-import type { NativeLoginOptIn } from '../../store/native-logins'
-import type { DaemonRpcService } from './rpc'
-import type { MachinesService } from './service'
+import { scheduleJob } from '../jobs/schedule'
+import { LOGIN_COPY, loginCopyKey, recordTransfer } from './login-copy-refs'
 
 const log = createLogger('server:machines')
-
-export const LOGIN_PROPAGATION_MAX_ATTEMPTS = 3
-export const LOGIN_PROPAGATION_INITIAL_BACKOFF_MS = 1_000
-/**
- * How long exported login bytes may wait before they are installed. An older
- * transfer is stale and refused: the owner's choice, custody or the logins on
- * either machine may have changed since it was read.
- */
-export const LOGIN_TRANSFER_MAX_AGE_MS = 30_000
 
 /**
  * Static approximation of "may propagate". The RUNTIME guard
@@ -48,93 +33,56 @@ export interface LoginPropagationTrigger {
 }
 
 export type LoginPropagationResult =
-  | { status: 'propagated'; donorMachineId: MachineId; fingerprint: string }
+  /** A copy job is scheduled: the background worker copies the login (`login-copy-job.ts`). */
+  | { status: 'scheduled'; donorMachineId: MachineId; fingerprint: string }
   /** The target holds a different login, which stays; nothing was copied. */
   | { status: 'preserved'; reason: string }
   | { status: 'skipped'; reason: string }
-  | { status: 'failed'; reason: string; upgradeRequired?: true }
-
-interface AttemptState {
-  attempts: number
-  nextAttemptAt: number
-  inFlight: boolean
-}
+  | { status: 'failed'; reason: string }
 
 interface LoginPropagationDeps {
+  /** The workspace's store: stored facts, and the job table the copy is scheduled in. */
   store: SessionStore
-  machines: Pick<
-    MachinesService,
-    'hasDaemon' | 'capabilityRejection' | 'daemonSupports' | 'loginLinkUnsafe'
-  >
-  rpc: Pick<DaemonRpcService, 'credentialExport' | 'credentialInstall'>
+  /** This process's own live link to a machine, if it holds one (the `machine` role). */
+  linked?: (machineId: MachineId) => boolean
   now?: () => number
 }
 
-/** Who a login file would cross a link from or to. */
-type LinkRole = 'donor' | 'target'
-
-/** The refusal for a login file that may not cross this link, logged once. */
-function refuseLink(
-  role: LinkRole,
-  machineId: MachineId,
-  unsafe: string,
-  input: LoginPropagationTrigger,
-): LoginPropagationResult {
-  log.warn('login propagation refused: the login file may not cross this link', {
-    side: role,
-    machineId,
-    reason: unsafe,
-    targetMachineId: input.targetMachineId,
-    agentKind: input.agentKind,
-  })
-  return {
-    status: 'skipped',
-    reason: `login not copied over the ${role} link (${machineId}): ${unsafe}`,
-  }
-}
-
-function propagationKey(input: LoginPropagationTrigger, ownerUserId: UserId): string {
-  return ownerUserId + ':' + input.targetMachineId + ':' + input.agentKind
-}
-
 /**
- * Server-owned coordinator for native login bytes. The only raw bundle lifetime
- * here is the export → install turn, held in memory by that one call and never
- * written to the database [POD-7044]; no client projection or replicated
- * settings path receives it.
+ * WHICH LOGIN COPIES ARE WANTED (POD-6301; POD-8027). A trigger (a machine paired, a session
+ * starts on a harness, a login was ticked) asks here; this decides from stored facts only and
+ * schedules one job row per wanted copy (`machines.login-copy`, one row per login and target
+ * machine). The copy itself, and every byte of the login file, is the background worker's
+ * (`login-copy-job.ts`): no request and no process here ever holds a login file, and nothing here
+ * keeps state in memory. The row's attempt count is the only retry count.
  *
- * WHAT IS COPIED, AND WHERE (POD-6301; design §2.5, D11; September addendum
- * §4-5). Only a login its owner ticked ("use this connection on all machines I
- * hold custody of, now and in future"), only between machines in that owner's
- * custody, and only as that one account:
+ * WHAT IS COPIED, AND WHERE (POD-6301; design §2.5, D11; September addendum §4-5). Only a login
+ * its owner ticked ("use this connection on all machines I hold custody of, now and in future"),
+ * only between machines in that owner's custody, and only as that one account:
  *
- * - The target's custodian is the owner. Another member's machine, or one the
- *   owner only holds `use` on, never receives a copy.
- * - A target that keeps its own logins (`podiumManaged === false`) never
- *   receives a copy, even when its custodian ticked the donor login.
- * - Export and install each re-read custody and the owner's choice. Export asks
- *   the donor for that account by fingerprint, so a donor whose login changed
- *   since exports nothing; install asks the target to keep any login of a
- *   different or unknown identity, which is then reported as `preserved`.
- * - A transfer whose choice or target custody changed after export, or older
- *   than {@link LOGIN_TRANSFER_MAX_AGE_MS}, is stale and refused.
+ * - The target's custodian is the owner. Another member's machine, or one the owner only holds
+ *   `use` on, never receives a copy.
+ * - A target that keeps its own logins (`podiumManaged === false`) never receives a copy, even
+ *   when its custodian ticked the donor login.
+ * - The job reads custody and the owner's choice again before export and before install; the
+ *   donor exports only that account by fingerprint, and the target keeps any login of a different
+ *   or unknown identity, which is then recorded as `preserved`.
  * - Several ticked logins that fit one harness are not chosen between.
- * - The login file crosses only a link the server judged safe (credential
- *   management §8; POD-6906 S2): the donor's link before export, the target's
- *   before export and again before install. A plain or unclassified link
- *   copies nothing, and the refusal is logged.
+ * - A machine is online when a server process holds its link: this process (`linked`) or the one
+ *   its `machine_links` row names. Whether the link may carry a login file, and whether the daemon
+ *   keeps a different login in place, is judged by the link holder when the job asks
+ *   (`login-queries.ts`), not here: no process but the link holder can judge it.
  */
 export class LoginPropagationService {
-  private readonly attempts = new Map<string, AttemptState>()
   private readonly now: () => number
 
   constructor(private readonly deps: LoginPropagationDeps) {
     this.now = deps.now ?? Date.now
   }
 
-  /** Fire-and-forget trigger used by spawn, harness failure, enrollment and a tick. */
+  /** Fire-and-forget trigger used by spawn, harness failure and enrollment. */
   async trigger(input: LoginPropagationTrigger): Promise<void> {
-    void this.propagate(input)
+    void this.schedule(input)
       .then((result) => {
         if (result.status === 'failed')
           log.warn('login propagation refused', {
@@ -152,16 +100,33 @@ export class LoginPropagationService {
       })
   }
 
-  /** Public for focused tests and for callers that need the settled outcome. */
-  async propagate(input: LoginPropagationTrigger): Promise<LoginPropagationResult> {
+  /** Decide the wanted copy for `input` and schedule it. The settled decision. */
+  async schedule(input: LoginPropagationTrigger): Promise<LoginPropagationResult> {
+    try {
+      return await this.decide(input)
+    } catch (error: unknown) {
+      return { status: 'failed', reason: describeError(error) }
+    }
+  }
+
+  /** Is a server process holding this machine's link? */
+  private async online(machineId: MachineId): Promise<boolean> {
+    if (this.deps.linked?.(machineId)) return true
+    return (await this.deps.store.machineLinks.of(machineId)) !== undefined
+  }
+
+  private async decide(input: LoginPropagationTrigger): Promise<LoginPropagationResult> {
     const harness = harnessSupportsCredentialPropagation(input.agentKind)
-      ? input.agentKind
+      ? (input.agentKind as PropagatableHarness)
       : undefined
     if (!harness) return { status: 'skipped', reason: 'harness does not support propagation' }
-
-    const target = await this.deps.store.machines.getMachine(input.targetMachineId)
-    const ownerUserId =
-      (await this.deps.store.machines.custodian(input.targetMachineId)) ?? undefined
+    if (!harnessPortableCredential(harness)) {
+      return { status: 'skipped', reason: 'harness has no portable credential declaration' }
+    }
+    const store = this.deps.store
+    const targetId = input.targetMachineId
+    const target = await store.machines.getMachine(targetId)
+    const ownerUserId = (await store.machines.custodian(targetId)) ?? undefined
     if (!target || target.revokedAt || !ownerUserId) {
       return { status: 'skipped', reason: 'target has no owner' }
     }
@@ -171,156 +136,28 @@ export class LoginPropagationService {
     if (input.principalUserId && input.principalUserId !== ownerUserId) {
       return { status: 'skipped', reason: 'target owner does not match principal' }
     }
-
-    const key = propagationKey(input, ownerUserId)
-    const state = this.attempts.get(key)
-    const now = this.now()
-    if (state?.inFlight) return { status: 'skipped', reason: 'propagation already running' }
-    if (state && state.attempts >= LOGIN_PROPAGATION_MAX_ATTEMPTS) {
-      return { status: 'skipped', reason: 'propagation attempt cap reached' }
-    }
-    if (state && state.nextAttemptAt > now) {
-      return { status: 'skipped', reason: 'propagation backoff active' }
-    }
-    this.attempts.set(key, {
-      attempts: state?.attempts ?? 0,
-      nextAttemptAt: now,
-      inFlight: true,
-    })
-
-    let result: LoginPropagationResult
-    try {
-      result = await this.run({
-        input,
-        harness,
-        ownerUserId,
-        targetInventory: target.inventory,
-      })
-    } catch (error: unknown) {
-      result = {
-        status: 'failed',
-        reason: describeError(error),
-      }
-    }
-
-    const current = this.attempts.get(key)
-    // Feature refusal makes no transfer attempt. A newly upgraded live peer
-    // must work on the next trigger, without an old refusal's retry budget.
-    if (result.status !== 'failed' || result.upgradeRequired) {
-      this.attempts.delete(key)
-    } else if (current) {
-      const attempts = current.attempts + 1
-      this.attempts.set(key, {
-        attempts,
-        nextAttemptAt:
-          this.now() + LOGIN_PROPAGATION_INITIAL_BACKOFF_MS * 2 ** Math.max(0, attempts - 1),
-        inFlight: false,
-      })
-    }
-    return result
-  }
-
-  /** Is the owner's choice for this login still the ticked one read earlier? */
-  private async stillTicked(ownerUserId: UserId, chosen: NativeLoginOptIn): Promise<boolean> {
-    const fresh = await this.deps.store.nativeLogins.optInFor(
-      ownerUserId,
-      chosen.harness,
-      chosen.fingerprint,
-    )
-    return fresh?.enabled === true && fresh.revision === chosen.revision
-  }
-
-  private async record(
-    ownerUserId: UserId,
-    chosen: NativeLoginOptIn,
-    machineId: MachineId,
-    outcome: 'installed' | 'preserved',
-  ): Promise<void> {
-    await this.deps.store.nativeLogins.recordTransfer(ownerUserId, {
-      harness: chosen.harness,
-      fingerprint: chosen.fingerprint,
-      machineId,
-      outcome,
-      revision: chosen.revision,
-      at: new Date(this.now()).toISOString(),
-    })
-  }
-
-  /**
-   * What Podium placed on the target, for the owner's credential that names
-   * this login (credential management §8 "cleanup"): removing that credential
-   * removes the copied file again. A login no credential names places nothing.
-   */
-  private async recordPlacement(
-    ownerUserId: UserId,
-    harness: PropagatableHarness,
-    fingerprint: string,
-    machineId: MachineId,
-  ): Promise<void> {
-    const homeTypes = harnessAccepts(harness).filter((line) => line.deliver.kind === 'home')
-    for (const line of homeTypes) {
-      const credential = await this.deps.store.credentials.findByIdentity({
-        ownerUserId,
-        type: line.type,
-        fingerprint,
-      })
-      if (!credential) continue
-      await this.deps.store.credentials.recordPlacement({
-        credentialId: credential.id,
-        machineId,
-        kind: 'propagated-file',
-      })
-    }
-  }
-
-  private async run(input: {
-    input: LoginPropagationTrigger
-    harness: PropagatableHarness
-    ownerUserId: UserId
-    targetInventory: Inventory | undefined
-  }): Promise<LoginPropagationResult> {
-    const portable = harnessPortableCredential(input.harness)
-    if (!portable) {
-      return { status: 'skipped', reason: 'harness has no portable credential declaration' }
-    }
-    const targetId = input.input.targetMachineId
-    if (!this.deps.machines.hasDaemon(targetId)) {
-      // POD-2700: the live check below is already the STRONGER one (a live socket
-      // implies an enrolled daemon), so nothing about who is eligible changes
-      // here. What changes is the WORD: a machine that runs no daemon was being
-      // reported as "offline", which reads as "try again later" for a state that
-      // never resolves. The `use` and liveness axes stay exactly where they are.
-      return {
-        status: 'skipped',
-        reason:
-          (await this.deps.machines.capabilityRejection(targetId, HOST_REPOS)) === 'no-daemon'
-            ? 'target runs no Podium daemon'
-            : 'target is offline',
-      }
-    }
+    if (!(await this.online(targetId))) return { status: 'skipped', reason: 'target is offline' }
 
     // THE OWNER'S TICKED LOGINS for this harness. Nothing ticked, nothing copied.
-    const ticked = (await this.deps.store.nativeLogins.optInsFor(input.ownerUserId)).filter(
+    const ticked = (await store.nativeLogins.optInsFor(ownerUserId)).filter(
       (choice) =>
         choice.enabled &&
-        choice.harness === input.harness &&
-        (input.input.fingerprint === undefined || choice.fingerprint === input.input.fingerprint),
+        choice.harness === harness &&
+        (input.fingerprint === undefined || choice.fingerprint === input.fingerprint),
     )
     if (ticked.length === 0) {
       return { status: 'skipped', reason: 'no login is ticked for use on all your machines' }
     }
 
     // WHAT THE TARGET HOLDS NOW. A login of another or unknown identity stays.
-    const targetLogin = input.targetInventory?.agents.find(
-      (agent) => agent.kind === input.harness,
-    )?.login
+    const targetLogin = target.inventory?.agents.find((agent) => agent.kind === harness)?.login
     let wanted = ticked
     if (targetLogin?.state === 'in') {
       const targetFingerprint = targetLogin.identity?.fingerprint
       const same = ticked.filter((choice) => choice.fingerprint === targetFingerprint)
       if (same.length === 0) {
         for (const choice of ticked) {
-          await this.record(input.ownerUserId, choice, targetId, 'preserved')
+          await recordTransfer(store, ownerUserId, choice, targetId, 'preserved', this.now)
         }
         return {
           status: 'preserved',
@@ -330,42 +167,30 @@ export class LoginPropagationService {
         }
       }
       // The same account is already there: reuse it, or refresh it on a retry.
-      if (!input.input.refresh) {
+      if (!input.refresh) {
         return { status: 'skipped', reason: 'the same account is already installed' }
       }
       wanted = same
-    } else if (!input.input.force && targetLogin?.state !== 'out') {
+    } else if (!input.force && targetLogin?.state !== 'out') {
       return { status: 'skipped', reason: 'target is not observed logged out' }
     }
 
     // DONORS: the owner's other custody machines, online, holding a ticked login.
-    const custody = await this.deps.store.machines.custodyMachineIds(input.ownerUserId)
+    const custody = await store.machines.custodyMachineIds(ownerUserId)
     if (!custody.includes(targetId)) return { status: 'skipped', reason: 'target owner changed' }
-    const donorIds = new Set(
-      custody.filter((id) => id !== targetId && this.deps.machines.hasDaemon(id)),
-    )
-    const catalog = buildLoginCatalog([
-      ...(await this.deps.store.machines.getMachines([...donorIds])).values(),
-    ])
-    const entries = catalogEntriesForHarness(catalog, input.harness)
-    // A donor whose link may carry the login file is preferred; one that may not
-    // is still chosen when it is the only one, so the refusal below is logged.
-    const donorFor = async (fingerprint: string): Promise<MachineId | undefined> => {
-      const holders =
-        entries
-          .find((entry) => entry.fingerprint === fingerprint)
-          ?.machines.filter(
-            (machine) => machine.harness === input.harness && donorIds.has(machine.machineId),
-          )
-          .map((machine) => machine.machineId) ?? []
-      for (const id of holders) {
-        if ((await this.deps.machines.loginLinkUnsafe(id)) === undefined) return id
-      }
-      return holders[0]
+    const donorIds = new Set<MachineId>()
+    for (const id of custody) {
+      if (id !== targetId && (await this.online(id))) donorIds.add(id)
     }
+    const catalog = buildLoginCatalog([...(await store.machines.getMachines([...donorIds])).values()])
+    const entries = catalogEntriesForHarness(catalog, harness)
     const fits: { choice: (typeof wanted)[number]; donor: MachineId }[] = []
     for (const choice of wanted) {
-      const donor = await donorFor(choice.fingerprint)
+      const donor = entries
+        .find((entry) => entry.fingerprint === choice.fingerprint)
+        ?.machines.find(
+          (machine) => machine.harness === harness && donorIds.has(machine.machineId),
+        )?.machineId
       if (donor) fits.push({ choice, donor })
     }
     const [fit, ...more] = fits
@@ -376,89 +201,19 @@ export class LoginPropagationService {
         reason: 'several ticked logins fit this machine; Podium does not choose between accounts',
       }
     }
-    const { choice, donor } = fit
-
-    // EXPORT, after re-reading the donor's custody and the owner's choice. The
-    // donor exports only if its login is still that account.
-    if ((await this.deps.store.machines.custodian(donor)) !== input.ownerUserId) {
-      return { status: 'skipped', reason: 'donor owner changed' }
+    const payload = {
+      ownerUserId,
+      harness,
+      fingerprint: fit.choice.fingerprint,
+      donorMachineId: fit.donor,
+      targetMachineId: targetId,
+      ...(input.refresh ? { refresh: true } : {}),
     }
-    if (!(await this.stillTicked(input.ownerUserId, choice))) {
-      return { status: 'skipped', reason: 'the login was unticked' }
-    }
-    const kind = input.harness
-    if (!this.deps.machines.daemonSupports(donor, CAP_CREDENTIAL_IDENTITY_GUARD)) {
-      return {
-        status: 'failed',
-        reason: `Upgrade the donor daemon on ${donor} before copying a login: it cannot verify the selected account.`,
-        upgradeRequired: true,
-      }
-    }
-    if (!this.deps.machines.daemonSupports(targetId, CAP_CREDENTIAL_IDENTITY_GUARD)) {
-      return {
-        status: 'failed',
-        reason: `Upgrade the target daemon on ${targetId} before copying a login: it cannot preserve a different installed account.`,
-        upgradeRequired: true,
-      }
-    }
-    // THE LINKS: the file leaves the donor and reaches the target only over a
-    // link the server judged safe. Both are judged before anything is exported.
-    const donorUnsafe = await this.deps.machines.loginLinkUnsafe(donor)
-    if (donorUnsafe) return refuseLink('donor', donor, donorUnsafe, input.input)
-    const targetUnsafe = await this.deps.machines.loginLinkUnsafe(targetId)
-    if (targetUnsafe) return refuseLink('target', targetId, targetUnsafe, input.input)
-    // The transfer's age counts from the choice it was read under.
-    const readAt = this.now()
-    const exported = await this.deps.rpc.credentialExport([kind], donor, {
-      propagation: true,
-      expectedFingerprint: choice.fingerprint,
+    await scheduleJob(store.database, LOGIN_COPY, {
+      workspaceId: store.workspaceId,
+      key: loginCopyKey(payload),
+      payload,
     })
-    const bundle = exported.bundles.find((candidate) => candidate.kind === kind)
-    if (!bundle) return { status: 'failed', reason: 'donor credential unavailable' }
-
-    // The bundle stays in this call's memory until install [POD-7044]. It was
-    // once parked in a plain server_secrets row, which a crash left behind and
-    // a delete left in free pages; no copy of the database may hold a login.
-    //
-    // INSTALL, after re-reading the owner's choice and the target's custody.
-    // A transfer that outlived either, or its age limit, is stale.
-    if (this.now() - readAt > LOGIN_TRANSFER_MAX_AGE_MS) {
-      return { status: 'skipped', reason: 'stale transfer refused: it waited too long' }
-    }
-    if (!(await this.stillTicked(input.ownerUserId, choice))) {
-      return { status: 'skipped', reason: 'stale transfer refused: the choice changed' }
-    }
-    if ((await this.deps.store.machines.custodian(targetId)) !== input.ownerUserId) {
-      return { status: 'skipped', reason: 'stale transfer refused: the target owner changed' }
-    }
-    if ((await this.deps.store.machines.getMachine(targetId))?.podiumManaged === false) {
-      return { status: 'skipped', reason: 'stale transfer refused: target keeps its own logins' }
-    }
-    // A reconnect during export may have replaced the capable target with an
-    // older daemon. Recheck the live socket immediately before installation.
-    if (!this.deps.machines.daemonSupports(targetId, CAP_CREDENTIAL_IDENTITY_GUARD)) {
-      return {
-        status: 'failed',
-        reason: `Upgrade the target daemon on ${targetId} before copying a login: it cannot preserve a different installed account.`,
-        upgradeRequired: true,
-      }
-    }
-    // The target may have reconnected over another link during the export.
-    const installUnsafe = await this.deps.machines.loginLinkUnsafe(targetId)
-    if (installUnsafe) return refuseLink('target', targetId, installUnsafe, input.input)
-    const installed = await this.deps.rpc.credentialInstall([bundle], targetId, {
-      propagation: true,
-      expectedFingerprint: choice.fingerprint,
-    })
-    if (installed.preserved?.includes(kind)) {
-      await this.record(input.ownerUserId, choice, targetId, 'preserved')
-      return { status: 'preserved', reason: 'the target holds a different login, which was kept' }
-    }
-    if (!installed.installed.includes(kind)) {
-      return { status: 'failed', reason: 'target refused credential propagation' }
-    }
-    await this.record(input.ownerUserId, choice, targetId, 'installed')
-    await this.recordPlacement(input.ownerUserId, input.harness, choice.fingerprint, targetId)
-    return { status: 'propagated', donorMachineId: donor, fingerprint: choice.fingerprint }
+    return { status: 'scheduled', donorMachineId: fit.donor, fingerprint: fit.choice.fingerprint }
   }
 }

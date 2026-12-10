@@ -10,8 +10,8 @@
  * 2. the request fits the kind's shape (`invalid`);
  * 3. a member passes the kind's `mayAsk` (`forbidden`);
  * 4. {@link MachineQueryService.route} decides where the query goes, in two branches:
- *    - HERE, the machine's link in this process: a link that did not accept machine.queries.v1
- *      is `machine-too-old`; a secret kind goes only over a link judged safe now, as a login file
+ *    - HERE, the machine's link in this process: a link that did not accept machine.queries.v1,
+ *      or the kind's own `linkCapability`, is `machine-too-old`; a secret kind goes only over a link judged safe now, as a login file
  *      does (`unsafe-link`); at most {@link MACHINE_QUERY_IN_FLIGHT_PER_MACHINE} queries wait on
  *      one machine (`busy`); the frame is sent, never queued: a send that does not go is
  *      `link-lost`;
@@ -96,6 +96,11 @@ export interface MachineQueryServiceDeps {
   readonly link: (machineId: MachineId) => MachineLink | undefined
   /** The machine's link in this process accepted machine.queries.v1. */
   readonly linkSupports: (machineId: MachineId) => boolean
+  /**
+   * The machine's link in this process accepted `capability`: a kind's `linkCapability`. Absent
+   * (a process without links): no link offers anything.
+   */
+  readonly linkOffers?: (machineId: MachineId, capability: string) => boolean
   /**
    * Send a frame to the machine's daemon over this process's link. False when it was not sent: no
    * link here, or the link did not accept machine.queries.v1. Never queued.
@@ -399,6 +404,10 @@ export class MachineQueryService {
     startedAt: number,
   ): Promise<unknown> {
     if (!this.deps.linkSupports(machineId)) throw new MachineQueryRefused('machine-too-old')
+    const capability = this.kinds.get(spec.kind)?.linkCapability
+    if (capability !== undefined && this.deps.linkOffers?.(machineId, capability) !== true) {
+      throw new MachineQueryRefused('machine-too-old', `The machine's daemon lacks ${capability}.`)
+    }
     if (spec.secret) {
       const unsafe = await this.deps.secretLinkUnsafe(machineId)
       if (unsafe !== undefined) throw new MachineQueryRefused('unsafe-link', unsafe)

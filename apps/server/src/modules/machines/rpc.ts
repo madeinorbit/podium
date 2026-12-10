@@ -26,8 +26,6 @@ import type {
   CodexLlmToolWire,
   ConversationPrepareRequestMessage,
   ConversationPrepareResultMessage,
-  CredentialExportResultMessage,
-  CredentialInstallResultMessage,
   CredentialRemoveResultMessage,
   DesktopAction,
   DesktopActionResult,
@@ -53,8 +51,6 @@ import type {
   OauthLoopbackCallbackMessage,
   OauthLoopbackResultMessage,
   ObservationInputOrigin,
-  PortableCredentialBundle,
-  PortableCredentialKind,
   RepoChangeOp,
   ServerBindHost,
   ServerEndpointResultMessage,
@@ -304,8 +300,6 @@ const HANDOFF_BINDING_FINALIZE =
 const WORKSPACE_EXPORT = daemonRequestKind<Payload<WorkspaceExportResultMessage>>('we')
 const WORKSPACE_IMPORT = daemonRequestKind<Payload<WorkspaceImportResultMessage>>('wi')
 const WORKSPACE_CLEAN = daemonRequestKind<Payload<WorkspaceCleanResultMessage>>('wc')
-const CREDENTIAL_EXPORT = daemonRequestKind<Payload<CredentialExportResultMessage>>('ce')
-const CREDENTIAL_INSTALL = daemonRequestKind<Payload<CredentialInstallResultMessage>>('ci')
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
@@ -430,8 +424,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(WORKSPACE_IMPORT, msg.requestId, machineId, payloadOf(msg)),
   workspaceCleanResult: (broker, machineId, msg) =>
     void broker.settle(WORKSPACE_CLEAN, msg.requestId, machineId, payloadOf(msg)),
-  credentialExportResult: (broker, machineId, msg) =>
-    void broker.settle(CREDENTIAL_EXPORT, msg.requestId, machineId, payloadOf(msg)),
   serverTransferResult: (broker, machineId, msg) =>
     void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
   serverEndpointResult: (broker, machineId, msg) =>
@@ -442,8 +434,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(SHIPPING_EVIDENCE, msg.requestId, machineId, payloadOf(msg)),
   shippingRepairApplyResult: (broker, machineId, msg) =>
     void broker.settle(SHIPPING_REPAIR_APPLY, msg.requestId, machineId, payloadOf(msg)),
-  credentialInstallResult: (broker, machineId, msg) =>
-    void broker.settle(CREDENTIAL_INSTALL, msg.requestId, machineId, payloadOf(msg)),
   oauthLoopbackResult: (broker, machineId, msg) =>
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   harnessInstallResult: (broker, machineId, msg) =>
@@ -1200,31 +1190,6 @@ export class DaemonRpcService {
     )
   }
 
-  /** Read only allowlisted native auth files from one authenticated daemon. */
-  async credentialExport(
-    kinds: PortableCredentialKind[],
-    machineId: MachineId,
-    options?: { propagation?: boolean; expectedFingerprint?: string },
-  ): Promise<Omit<CredentialExportResultMessage, 'type' | 'requestId'>> {
-    const onTimeout = () => ({ bundles: [], unavailable: kinds })
-    return await this.request(
-      CREDENTIAL_EXPORT,
-      15_000,
-      onTimeout,
-      (requestId) => ({
-        type: 'credentialExportRequest',
-        requestId,
-        kinds,
-        ...(options?.propagation ? { propagation: true } : {}),
-        ...(options?.expectedFingerprint
-          ? { expectedFingerprint: options.expectedFingerprint }
-          : {}),
-      }),
-      machineId,
-      this.refusedOffline(machineId, onTimeout),
-    )
-  }
-
   /**
    * Ask one daemon to listen on `127.0.0.1:<port>` for a ChatGPT sign-in's
    * callback (credential management §11). Answers whether it listens and its
@@ -1265,31 +1230,6 @@ export class DaemonRpcService {
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
     }
-  }
-
-  /** Atomically install allowlisted auth files on one authenticated daemon. */
-  async credentialInstall(
-    bundles: PortableCredentialBundle[],
-    machineId: MachineId,
-    options?: { propagation?: boolean; expectedFingerprint?: string },
-  ): Promise<Omit<CredentialInstallResultMessage, 'type' | 'requestId'>> {
-    const onTimeout = () => ({ installed: [], failed: bundles.map((bundle) => bundle.kind) })
-    return await this.request(
-      CREDENTIAL_INSTALL,
-      15_000,
-      onTimeout,
-      (requestId) => ({
-        type: 'credentialInstallRequest',
-        requestId,
-        bundles,
-        ...(options?.propagation ? { propagation: true } : {}),
-        ...(options?.expectedFingerprint
-          ? { expectedFingerprint: options.expectedFingerprint }
-          : {}),
-      }),
-      machineId,
-      this.refusedOffline(machineId, onTimeout),
-    )
   }
 
   /** Capability-gated machine action. The daemon owns every install/version decision. */

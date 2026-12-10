@@ -210,6 +210,7 @@ import './modules/files/machine-queries'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
+import './modules/machines/login-queries'
 import './modules/hibernation/settings'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -1857,6 +1858,8 @@ export class SessionRegistry {
       store: this.store,
       link: (machineId) => machines.daemonLink(machineId),
       linkSupports: machineQueryLink,
+      linkOffers: (machineId, capability) =>
+        machines.hasDaemon(machineId) && machines.daemonSupports(machineId, capability),
       send: (machineId, message) => {
         if (!machineQueryLink(machineId)) return false
         try {
@@ -1905,8 +1908,7 @@ export class SessionRegistry {
     const readRepo = createGitReader(machineQueries, (cwd) => resolveGitMachine(this.store, cwd))
     const loginPropagation = new LoginPropagationService({
       store: this.store,
-      machines,
-      rpc,
+      linked: (machineId) => machines.hasDaemon(machineId),
       now: () => this.now(),
     })
     // A mail sender's capability and a session ref's owner, from who the session

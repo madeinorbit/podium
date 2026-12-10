@@ -92,8 +92,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineReportsSaved: 'refuse',
   machineSessionsHeldRequest: 'refuse',
   // Requests: each carries a request id its caller waits on.
-  credentialExportRequest: 'refuse',
-  credentialInstallRequest: 'refuse',
   oauthLoopbackRequest: 'refuse',
   githubCliRequest: 'refuse',
   repoOpRequest: 'refuse',

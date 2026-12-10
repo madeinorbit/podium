@@ -56,7 +56,6 @@ import type {
   UpdateTarget,
 } from '@podium/protocol'
 import {
-  CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
@@ -184,24 +183,20 @@ const LINK_KEPT_CHANGING = 'its daemon connection kept changing while the server
 /** What a send that went out, or was queued, at once returns. */
 const SENT: Promise<void> = Promise.resolve()
 
-/**
- * A frame that may go only over a link the server judged safe, so its send
- * reads the link's kind first (credential management §7, §8; POD-7484): an
- * access with a secret, a login-file export or install, a server promotion.
- */
 /** A root-addressed file or repo-op frame: it names the repository its root must
  *  resolve inside, which only a daemon with {@link CAP_REPO_ROOT_CHECK} checks. */
 function carriesRepoRoot(message: ControlMessage): boolean {
   return 'repoRoot' in message && message.repoRoot !== undefined
 }
 
+/**
+ * A frame that may go only over a link the server judged safe, so its send
+ * reads the link's kind first (credential management §7, §8; POD-7484): an
+ * access with a secret, a server promotion. A login file travels in a secret
+ * machine query, which the query service judges (POD-8027).
+ */
 function judgedAtSend(message: ControlMessage): boolean {
-  return (
-    message.type === 'credentialExportRequest' ||
-    message.type === 'credentialInstallRequest' ||
-    carriesAccessSecret(message) ||
-    carriesVaultKey(message)
-  )
+  return carriesAccessSecret(message) || carriesVaultKey(message)
 }
 
 const sendControl = (transport: DaemonControlPeer, message: ControlMessage): void => {
@@ -1304,8 +1299,9 @@ export class MachinesService {
 
   /**
    * Why a login file may not cross `machineId`'s live daemon link now, if it
-   * may not, judged with the workspace's settings as they are now. A preflight:
-   * the send judges again.
+   * may not, judged with the workspace's settings as they are now. The machine
+   * query service asks it in the link holder right before a secret kind's query
+   * goes out (`secretLinkUnsafe`, POD-8027).
    */
   async loginLinkUnsafe(machineId: MachineId): Promise<string | undefined> {
     for (let attempt = 0; attempt < LINK_JUDGE_ATTEMPTS; attempt++) {
@@ -1327,7 +1323,7 @@ export class MachinesService {
    * (`RefusedSendError` and the others below) means nothing was sent and
    * nothing queued: a frame refused without waiting throws, one refused after
    * waiting rejects. A frame that may go only over a safe link (one holding
-   * a secret, a login-file request, a server promotion) is judged against the
+   * a secret, a server promotion) is judged against the
    * workspace's settings as they are at the send (POD-7484), so its caller must
    * await this; any other frame goes out before this returns unless one such
    * judgement for the same machine is still in flight, and then right behind it.
@@ -1430,31 +1426,6 @@ export class MachinesService {
     // symlinked root; an older daemon drops that field unseen and would follow the link.
     if (carriesRepoRoot(msg) && linked && !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
       throw new RefusedSendError(REPO_ROOT_UNCHECKED)
-    // A LOGIN FILE CROSSES ONLY A SAFE LINK AND IS NEVER QUEUED (credential
-    // management §8; POD-6906 S2). The install carries the file; the export asks
-    // the daemon to send it back over the same link. Both are judged at the send,
-    // for propagation and for the legacy pairing copy alike.
-    if (msg.type === 'credentialExportRequest' || msg.type === 'credentialInstallRequest') {
-      const unsafe = this.loginKindUnsafe(machineId, kind)
-      if (unsafe) {
-        throw new RefusedSendError(
-          `refusing to ${msg.type === 'credentialExportRequest' ? 'ask for' : 'send'} a login file ${msg.type === 'credentialExportRequest' ? 'from' : 'to'} ${machineId}: ${unsafe}`,
-        )
-      }
-    }
-    // The RPC broker may await before sending, and the live peer can change
-    // after propagation's preflight. Check the peer we actually send to; never
-    // queue credential bytes for an offline or downgraded replacement.
-    if (
-      (msg.type === 'credentialExportRequest' || msg.type === 'credentialInstallRequest') &&
-      msg.propagation &&
-      !this.daemonSupports(machineId, CAP_CREDENTIAL_IDENTITY_GUARD)
-    ) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `Upgrade the daemon on ${machineId} before copying a login: the current peer cannot enforce account identity preservation.`,
-      })
-    }
     // A SECRET IS NEVER QUEUED (credential management §8). The access was
     // attached for the daemon connected when the launch was resolved; if that
     // socket went away or was replaced by an older daemon or a plain link since,

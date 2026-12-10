@@ -49,6 +49,13 @@ export interface ServerQueryKind<Q extends AnyMachineQueryKind = AnyMachineQuery
   readonly mayAsk?: (input: MayAskInput<Q>) => Promise<void> | void
   /** Discard these fields from the caller's request before parsing or checking access. */
   readonly serverFields?: readonly (keyof z.output<Q['request']> & string)[]
+  /**
+   * A capability the machine's link must have accepted besides machine.queries.v1, checked in
+   * the link holder before the frame goes out: a link without it is `machine-too-old`. The login
+   * copy's kinds name the identity guard (POD-8027): a daemon that cannot keep a different login
+   * of the same harness must never receive one.
+   */
+  readonly linkCapability?: string
   /** Fill server-owned fields from stored facts before dispatch, for every asker. */
   readonly forMachine?: (
     request: z.output<Q['request']>,

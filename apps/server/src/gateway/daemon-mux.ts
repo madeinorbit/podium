@@ -184,8 +184,6 @@ const DISPATCH: Dispatcher = {
   workspaceExportResult: toRpc,
   workspaceImportResult: toRpc,
   workspaceCleanResult: toRpc,
-  credentialExportResult: toRpc,
-  credentialInstallResult: toRpc,
   oauthLoopbackResult: toRpc,
   oauthLoopbackCallback: toRpc,
   homeEnsureResult: toRpc,
