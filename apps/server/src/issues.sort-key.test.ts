@@ -6,18 +6,20 @@
  * Exercised through the tRPC command layer, same as the create-provenance suite.
  */
 import { isSortKey, SORT_KEY_COMPACT_LEN, SORT_KEY_MAX_LEN, sortKeyBetween } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import type { SessionStore } from './store'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { pinIssueFor } from './test-support/issue-pin'
+import { openTestStore } from './test-support/open-test-store'
 
 const ctx = (registry: SessionRegistry) =>
   appRouter.createCaller({
     registry,
     repos: {} as never,
-    
+
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
       parentSessionOf: () => undefined,
@@ -26,8 +28,15 @@ const ctx = (registry: SessionRegistry) =>
 
 /** Issues are placed on a machine that reported their repo (2b803efb5 refuses
  *  implicit placement), so the host machine reports the fixture repos. */
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0)) await store.close()
+})
+
 async function newRegistry(): Promise<SessionRegistry> {
-  const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+  const store = await openTestStore(':memory:')
+  stores.push(store)
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   for (const path of ['/r', '/r1', '/r2'])
     await reg.sessionStore.repos.addRepo(path, reg.sessionStore.hostMachine!.id)
   return reg

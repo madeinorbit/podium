@@ -54,7 +54,9 @@ export function coreTestMachineReports(registry: SessionRegistry) {
     }
     if (op.op === 'diagnostics') {
       const rows = (await store.issues.listIssueRows()).filter(
-        (row) => row.createdByActor === 'system:machine-diagnostic',
+        (row) =>
+          row.createdByActor === 'system:machine-diagnostic' &&
+          row.brief?.includes(`Machine: ${machineId}`),
       )
       return await Promise.all(
         rows.map(async (row) => ({

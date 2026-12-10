@@ -83,7 +83,7 @@ export async function createIssueRow(
   const agentProfileId = prepared.agentProfileId
   // What a new issue holds where the input is silent is DECLARED once
   // (POD-6400, `@podium/commands` `records/issue-fresh.ts`): the creating
-  // device paints the same values before this answers.
+  // client app paints the same values before this answers.
   const FIELD = ISSUE_FIELD_DEFAULTS
   const CELL = ISSUE_FRESH_CELLS
   // Built as the IN-MEMORY issue (R1) and encoded ONCE, through the pair that
