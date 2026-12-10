@@ -100,7 +100,6 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     files,
-    backgroundFileWork: false,
   })
   registries.push(reg)
   const principal = userCommandPrincipal(store.workspaceId, owner, 'admin')
