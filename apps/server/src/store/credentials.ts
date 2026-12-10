@@ -22,6 +22,7 @@ import {
 } from '@podium/model'
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { credentialPlacements, credentials } from '../migrations/schema'
+import { afterCommit } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -827,11 +828,14 @@ export class CredentialsRepository {
    * One workspace's queries: its credentials, their secrets and its vault key are
    * that workspace's (POD-6959).
    * @param vault the workspace's vault, once its store has opened it (undefined before).
+   * @param changed tells every process, after the commit, that a credential's secret or status
+   *   changed (the `credential` wake-up, POD-8106): a caller waiting for a renewal re-reads then.
    */
   constructor(
     queries: WorkspaceQueries,
     private readonly vault: () => VaultKeyCheck | undefined,
     private readonly expiryChanged?: (id: CredentialId, expiresAt: string | null) => Promise<void>,
+    private readonly changed?: (id: CredentialId) => void,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -841,6 +845,12 @@ export class CredentialsRepository {
    *  [POD-3221 spec rule 34a]. */
   protected get db(): WorkspaceDb {
     return this.scope
+  }
+
+  /** After the outermost commit (now, outside a transaction): `id` changed. */
+  private announce(id: CredentialId): void {
+    const changed = this.changed
+    if (changed !== undefined) afterCommit(() => changed(id), 'credentials:changed-wake-up')
   }
 
   /**
@@ -954,6 +964,7 @@ export class CredentialsRepository {
     await this.createOrJoinTransaction(async () => {
       await setCredentialStatus(this.db).run({ id, status, statusReason: reason, now: now() })
       if (status === 'revoked') await this.expiryChanged?.(id, null)
+      this.announce(id)
     })
   }
 
@@ -985,6 +996,7 @@ export class CredentialsRepository {
       statusReason: reason,
       now: now(),
     })
+    if (moved.length > 0) this.announce(id)
     return moved.length > 0
   }
 
@@ -1048,6 +1060,7 @@ export class CredentialsRepository {
         statusReason: 'removed',
         now: now(),
       })
+      this.announce(id)
     })
   }
 
@@ -1075,6 +1088,7 @@ export class CredentialsRepository {
         now: now(),
       })
       await deleteOlderSecrets(this.db).run({ credentialId: id, version })
+      this.announce(id)
       return version
     })
   }

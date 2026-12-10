@@ -1,9 +1,11 @@
 /**
  * A CHATGPT SIGN-IN AND ITS RENEWAL JOB IN ONE TEST PROCESS (POD-8106): a real store and vault,
  * OpenAI as the fake of `fake-openai.ts`, the renewal kind in a registry of the test's own, and a
- * keeper whose wait is driven by the test's clock. With `worker: 'inline'` each step of the
- * keeper's wait first runs the renewal row when it is due and not held, as a background worker
- * would; with `worker: 'none'` nothing runs it.
+ * keeper whose wait listens to the store's real local refresh (the `credential` wake-up) and whose
+ * 20 s bound is the test's clock. The bound steps the clock {@link BOUND_STEP_MS} at a time; with
+ * `worker: 'inline'` each step runs the renewal row when it is due and not held, as a background
+ * worker would, and then lets the wake-up reach the keeper before the next step. With
+ * `worker: 'none'` nothing runs it.
  */
 
 import { mkdtempSync } from 'node:fs'
@@ -28,6 +30,7 @@ import { defineChatgptRenewJob } from '../modules/credentials/chatgpt-plan/renew
 import { CHATGPT_RENEW } from '../modules/credentials/chatgpt-plan/renew-refs'
 import { withSecret } from '../modules/credentials/vault'
 import { createJobKinds } from '../modules/jobs/kinds'
+import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionStore } from '../store'
 import { newCredentialId } from '../store/credentials'
 import { memberFacts } from '../store/fixtures/test-support'
@@ -36,6 +39,8 @@ import { openTestStore } from './open-test-store'
 
 export const RENEWAL_OWNER: UserId = asUserId('user:keeper-owner')
 export const RENEWAL_T0 = Date.parse('2026-11-16T12:00:00Z')
+/** How far the fake bound moves the clock per step. Not a read interval: the keeper reads on wake-ups. */
+export const BOUND_STEP_MS = 250
 
 export interface ChatgptRenewalFixtureOptions {
   /** Who runs the renewal row during the keeper's wait. Default `inline`. */
@@ -81,7 +86,7 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
   const worker: {
     mode: 'inline' | 'none'
     runs: number
-    /** Runs at every step of the keeper's wait, before the worker. */
+    /** Runs at every step of the keeper's bound, before the worker. */
     onStep?: (() => Promise<void>) | undefined
   } = { mode: options.worker ?? 'inline', runs: 0 }
   const target = (id: CredentialId) => ({
@@ -98,8 +103,16 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
     worker.runs++
     return await runJobNow(store.database, kinds, target(id))
   }
-  /** What the keeper's wait slept, in order. */
+  /** The clock steps of the keeper's bound, in order. */
   const waitSteps: number[] = []
+  /** Let a committed write's wake-up reach the keeper, and the keeper read. */
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await store.database.wakeUps.settled()
+      await localRefreshOf(store).settled()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
   let waitingFor: CredentialId | undefined
   /** A keeper over the fixture's store, clock and worker; `extra` overrides its dependencies. */
   const newKeeper = (extra: Partial<ChatgptPlanKeeperDeps> = {}) =>
@@ -107,11 +120,18 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
       store,
       fetch: openai.fetch,
       now: clock,
-      sleep: async (ms) => {
-        waitSteps.push(ms)
-        now += ms
-        await worker.onStep?.()
-        if (worker.mode === 'inline' && waitingFor) await runRenewal(waitingFor)
+      bound: async (ms, signal) => {
+        let waited = 0
+        await settle()
+        while (waited < ms && !signal.aborted) {
+          const step = Math.min(BOUND_STEP_MS, ms - waited)
+          waited += step
+          now += step
+          waitSteps.push(step)
+          await worker.onStep?.()
+          if (worker.mode === 'inline' && waitingFor) await runRenewal(waitingFor)
+          await settle()
+        }
       },
       ...extra,
     })

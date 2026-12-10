@@ -57,6 +57,7 @@ const CHANNEL_OF: Readonly<Record<WakeUpSignal, string>> = {
   visibility: VISIBILITY_CHANNEL,
   effect: 'podium_effect_changed',
   'notification-config': 'podium_notification_config',
+  credential: 'podium_credential_changed',
 }
 const SIGNAL_OF: ReadonlyMap<string, WakeUpSignal> = new Map(
   Object.entries(CHANNEL_OF).map(([signal, channel]) => [channel, signal as WakeUpSignal]),

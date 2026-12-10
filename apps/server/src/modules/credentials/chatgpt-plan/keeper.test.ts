@@ -4,14 +4,16 @@
  *
  * A real store and vault; OpenAI is the fake in `fake-openai.ts`, and the clock
  * is the test's. The keeper never calls OpenAI to renew: it schedules the
- * renewal job and waits. Here an inline worker runs the due row at each step of
- * the wait (`test-support/chatgpt-renewal.ts`), or nothing does. Every token is
+ * renewal job and waits for the store's `credential` wake-up. Here an inline
+ * worker runs the due row at each clock step of the wait's bound
+ * (`test-support/chatgpt-renewal.ts`), or nothing does. Every token is
  * obviously fake.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { captureLogs } from '../../../test-support/capture-logs'
 import {
+  BOUND_STEP_MS,
   type ChatgptRenewalFixture,
   type ChatgptRenewalFixtureOptions,
   chatgptRenewalFixture,
@@ -66,8 +68,8 @@ describe('ChatgptPlanKeeper', () => {
       const issued = await f.keeper.issue(id, { minLeftMs: 40 * MIN })
       expect(issued).toEqual({ token: 'FAKE-access-token-1', expiresAt: f.now() + 3600_000 })
       expect(f.openai.state.tokenForms).toHaveLength(1)
-      // The normal added time: one step of the wait.
-      expect(f.waitSteps).toEqual([100])
+      // The normal added time: one step of the fake bound, in which the worker ran.
+      expect(f.waitSteps).toEqual([BOUND_STEP_MS])
       // A model call in between needs only five minutes: no second renewal.
       expect(await f.keeper.accessToken(id)).toBe('FAKE-access-token-1')
       expect(f.openai.state.tokenForms).toHaveLength(1)
@@ -277,10 +279,10 @@ describe('ChatgptPlanKeeper', () => {
         if (f.waitSteps.length === 2) await f.store.credentials.markAttention(id, 'Marked.')
       }
       await expect(f.keeper.accessToken(id)).rejects.toBeInstanceOf(CredentialRefusal)
-      expect(f.waitSteps).toEqual([100, 100])
+      expect(f.waitSteps).toEqual([BOUND_STEP_MS, BOUND_STEP_MS])
     })
 
-    it('steps 100 ms for a second, then 250 ms, and opens the secret only when its version moved', async () => {
+    it('reads on a wake-up, not on a timer: 20 s with nothing saved reads twice and opens nothing', async () => {
       const f = await setup({ worker: 'none' })
       const id = await f.signedIn(4 * MIN)
       let opened = 0
@@ -289,11 +291,46 @@ describe('ChatgptPlanKeeper', () => {
         opened++
         return open(binding, sealed)
       }
-      await f.keeper.accessToken(id)
-      // 10 steps of 100 ms, then 76 of 250 ms; nothing opened after the first read.
-      expect(f.waitSteps.filter((ms) => ms === 100)).toHaveLength(10)
-      expect(f.waitSteps.length).toBeLessThan(90)
+      let versionReads = 0
+      const latestSecret = f.store.credentials.latestSecret.bind(f.store.credentials)
+      f.store.credentials.latestSecret = async (credentialId) => {
+        versionReads++
+        return await latestSecret(credentialId)
+      }
+      // A wake-up for another credential is not this wait's.
+      f.worker.onStep = async () => {
+        if (f.waitSteps.length === 3)
+          f.store.database.wakeUps.publishCredentials(f.store.workspaceId, ['cred_other'])
+      }
+      expect(await f.keeper.accessToken(id)).toBe('FAKE-access-token-original')
+      expect(waited(f)).toBe(RENEW_WAIT_MS)
+      // The first read (it opens the secret), the wait's first read, and its read after the bound.
+      expect(versionReads).toBe(3)
       expect(opened).toBe(1)
+    })
+
+    it('a save in another process wakes the wait: one read more, the new token at once', async () => {
+      const f = await setup({ worker: 'none' })
+      const id = await f.signedIn(MIN)
+      const renewed: ChatgptTokenSet = {
+        ...(await f.stored(id)),
+        seq: 2,
+        accessToken: 'FAKE-access-token-elsewhere',
+        refreshToken: 'FAKE-refresh-token-elsewhere',
+        expiresAt: f.now() + 3600_000,
+      }
+      // The repository publishes the `credential` wake-up after the commit, as in any process.
+      f.worker.onStep = async () => {
+        if (f.waitSteps.length === 2)
+          await sealCredentialSecret(
+            f.store,
+            { id, type: CHATGPT_PLAN_TYPE },
+            JSON.stringify(renewed),
+            1,
+          )
+      }
+      expect(await f.keeper.accessToken(id)).toBe('FAKE-access-token-elsewhere')
+      expect(f.waitSteps).toEqual([BOUND_STEP_MS, BOUND_STEP_MS])
     })
   })
 

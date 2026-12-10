@@ -204,7 +204,11 @@ lock cannot guard it. A job's hold can (POD-8106; the ChatGPT token renewal,
   the row; done already, it finishes; else it makes the call, saves the result with a revision
   check, and finishes.
 - **A caller that needs the result now** schedules the job due now and waits, bounded, for the
-  row to change. It never makes the call itself.
+  row to change. It never makes the call itself. It waits as `awaitEffect` does
+  (`modules/effects/await.ts`): it subscribes to the workspace's local refresh first, then
+  reads, reads again on each refresh naming its row, and has one timer, the bound, after which
+  it reads once more. A result that is no client record must publish a named off-feed wake-up
+  after its commit, as effects (`effect`) and credentials (`credential`) do; no polling loop.
 - **Declare the kind `held: true` with a short `holdMs` (15 s) when a request waits for it.** The
   runner renews the hold while the run lives; a dead holder is replaced within the hold, which is
   shorter than the caller's wait.

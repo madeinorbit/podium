@@ -14,11 +14,14 @@
  * first when fewer are left. `earliest_refresh_at` is advisory (POD-6894: not
  * enforced), so the five-minute rule is the only one.
  *
- * THE WAIT reads the secret's stored version and the credential's status every
- * 100 ms for the first second, then every 250 ms, for at most 20 s; it opens the
- * secret only when the version moved. It ends at once when the credential is
- * marked as needing attention (the job's verdict on a final refusal). When the
- * 20 s are over: a credential needing attention is refused (it was marked
+ * THE WAIT is `awaitEffect`'s (`modules/effects/await.ts`): it subscribes to the
+ * workspace's local refresh for `credential` first, then schedules and reads the
+ * secret's stored version and the credential's status, and reads again on each
+ * refresh naming this credential, from any process (a saved secret or a status
+ * change publishes the `credential` wake-up after its commit). It opens the secret
+ * only when the version moved. Its one timer is the 20 s bound, after which it reads
+ * once more (a lost signal). It ends at once when the credential is marked as
+ * needing attention (the job's verdict on a final refusal). When the 20 s are over: a credential needing attention is refused (it was marked
  * before the wait, so the mark could not end it); a token with more than 30 s
  * left is handed out; else {@link RenewalUnavailable}. A job row nobody claimed in that time means no
  * background worker runs: the server logs an error and the refusal says so. A
@@ -33,6 +36,7 @@ import type { CredentialId, WorkspaceId } from '@podium/model'
 import type { StoreDatabase } from '../../../store'
 import type { JobRow } from '../../../store/jobs'
 import { scheduleJob } from '../../jobs/schedule'
+import { type LocalRefreshFeed, type LocalRefreshStore, localRefreshOf } from '../../local-refresh'
 import { CredentialRefusal } from '../../sessions/launch-config'
 import { ACCESS_REFUSAL_MESSAGES } from '../access'
 import { type SecretDeps, SecretUnavailableError, withSecret } from '../vault'
@@ -47,10 +51,6 @@ export const RENEW_WHEN_LEFT_MS = 5 * 60_000
 export const STILL_USABLE_MS = 30_000
 /** How long a caller waits for the renewal job: longer than its 15 s hold. */
 export const RENEW_WAIT_MS = 20_000
-/** The wait's read steps: fast while a running worker answers, slower after. */
-const WAIT_FAST_STEP_MS = 100
-const WAIT_FAST_FOR_MS = 1_000
-const WAIT_STEP_MS = 250
 
 /** The refusal when OpenAI could not renew in time. */
 export const RENEWAL_UNAVAILABLE_MESSAGE =
@@ -59,20 +59,39 @@ export const RENEWAL_UNAVAILABLE_MESSAGE =
 export const NO_WORKER_MESSAGE =
   "The ChatGPT sign-in could not be renewed: the server's background worker did not take the renewal. Check that the background worker runs."
 
-/** What the keeper reads and schedules with: a workspace's store. */
-export interface KeeperStore extends SecretDeps {
+/** What the keeper reads, schedules and listens with: a workspace's store. */
+export interface KeeperStore extends SecretDeps, LocalRefreshStore {
   readonly database: StoreDatabase
   readonly workspaceId: WorkspaceId
 }
+
+/** The wait's one timer: resolves after `ms`, or at once when `signal` fires. */
+export type WaitBound = (ms: number, signal: AbortSignal) => Promise<void>
+
+const waitBound: WaitBound = (ms, signal) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+  })
 
 export interface ChatgptPlanKeeperDeps {
   store: KeeperStore
   /** OpenAI's revocation endpoint (renewal is the job's). Default: the global `fetch`. */
   fetch?: FetchLike
   now?: () => number
-  sleep?: (ms: number) => Promise<void>
+  /** The wait's bound; default a `setTimeout` of `waitMs`, cleared when the wait ends. */
+  bound?: WaitBound
   /** How long a caller waits for the renewal; default {@link RENEW_WAIT_MS}. */
   waitMs?: number
+  /** The refresh the wait listens to; default the store's ({@link localRefreshOf}). */
+  localRefresh?: Pick<LocalRefreshFeed, 'on'>
   /**
    * What the schedule runs in. Default: as it is, one statement on the install table `jobs`,
    * which takes no workspace write lock. The effect-once restart check breaks it here.
@@ -102,15 +121,17 @@ const needsAttention = () =>
 export class ChatgptPlanKeeper {
   private readonly fetchImpl: FetchLike
   private readonly now: () => number
-  private readonly sleep: (ms: number) => Promise<void>
+  private readonly bound: WaitBound
   private readonly waitMs: number
+  private readonly localRefresh: Pick<LocalRefreshFeed, 'on'>
   private readonly transact: <T>(fn: () => Promise<T>) => Promise<T>
 
   constructor(private readonly deps: ChatgptPlanKeeperDeps) {
     this.fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init))
     this.now = deps.now ?? Date.now
-    this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+    this.bound = deps.bound ?? waitBound
     this.waitMs = deps.waitMs ?? RENEW_WAIT_MS
+    this.localRefresh = deps.localRefresh ?? localRefreshOf(deps.store)
     this.transact = deps.transact ?? (async (fn) => await fn())
   }
 
@@ -146,33 +167,56 @@ export class ChatgptPlanKeeper {
     minLeftMs: number,
   ): Promise<IssuedToken> {
     const { database, workspaceId, credentials } = this.deps.store
-    const startedAt = this.now()
-    await this.transact(
-      async () =>
-        await scheduleJob(database, CHATGPT_RENEW, {
-          workspaceId,
-          key: credentialId,
-          payload: { minLeftMs },
-        }),
-    )
-    const scheduled = await database.jobs.get(workspaceId, CHATGPT_RENEW.kind, credentialId)
-    // A mark that was there before this wait is not the job's verdict on it.
-    const markedBefore = (await credentials.get(credentialId))?.status === 'attention'
-    let latest = current
-    while (this.now() - startedAt < this.waitMs) {
-      const waited = this.now() - startedAt
-      await this.sleep(waited < WAIT_FAST_FOR_MS ? WAIT_FAST_STEP_MS : WAIT_STEP_MS)
-      const record = await credentials.get(credentialId)
-      if (record?.status === 'attention' && !markedBefore) throw needsAttention()
-      const stored = await credentials.latestSecret(credentialId)
-      // Gone, removed or emptied meanwhile: the read says which.
-      if (!record || record.status === 'revoked' || !stored) await this.read(credentialId)
-      if (stored && stored.version !== latest.seq) {
-        latest = await this.read(credentialId)
-        if (latest.expiresAt - this.now() >= minLeftMs) return issued(latest)
+    // SUBSCRIBE BEFORE READING, as `awaitEffect`: a save that commits between a read and the
+    // subscription would otherwise be missed until the bound.
+    let refreshed = false
+    let wake: () => void = () => undefined
+    const off = this.localRefresh.on(['credential'], (change) => {
+      if (!('all' in change) && !change.ids.includes(credentialId)) return
+      refreshed = true
+      wake()
+    })
+    const ended = new AbortController()
+    try {
+      await this.transact(
+        async () =>
+          await scheduleJob(database, CHATGPT_RENEW, {
+            workspaceId,
+            key: credentialId,
+            payload: { minLeftMs },
+          }),
+      )
+      const scheduled = await database.jobs.get(workspaceId, CHATGPT_RENEW.kind, credentialId)
+      // A mark that was there before this wait is not the job's verdict on it.
+      const markedBefore = (await credentials.get(credentialId))?.status === 'attention'
+      const timedOut = this.bound(this.waitMs, ended.signal).then(() => 'timeout' as const)
+      let latest = current
+      let last = false
+      for (;;) {
+        refreshed = false
+        const record = await credentials.get(credentialId)
+        if (record?.status === 'attention' && !markedBefore) throw needsAttention()
+        const stored = await credentials.latestSecret(credentialId)
+        // Gone, removed or emptied meanwhile: the read says which.
+        if (!record || record.status === 'revoked' || !stored) await this.read(credentialId)
+        if (stored && stored.version !== latest.seq) {
+          latest = await this.read(credentialId)
+          if (latest.expiresAt - this.now() >= minLeftMs) return issued(latest)
+        }
+        if (last) break
+        // A refresh during the reads above asks for one more round at once.
+        if (refreshed) continue
+        const next = new Promise<'refresh'>((resolve) => {
+          wake = () => resolve('refresh')
+        })
+        // The bound is over: read once more (a lost signal), then give up.
+        if ((await Promise.race([next, timedOut])) === 'timeout') last = true
       }
+      return await this.gaveUp(credentialId, latest, scheduled)
+    } finally {
+      off()
+      ended.abort()
     }
-    return await this.gaveUp(credentialId, latest, scheduled)
   }
 
   /** The wait is over and the set did not change enough: hand out what is usable, or refuse. */

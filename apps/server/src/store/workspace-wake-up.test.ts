@@ -18,7 +18,13 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asUserId, asWorkspaceId, type UserId, type WorkspaceId } from '@podium/model'
+import {
+  asUserId,
+  asWorkspaceId,
+  type CredentialId,
+  type UserId,
+  type WorkspaceId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
@@ -291,6 +297,38 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
       }),
     ).rejects.toThrow('roll back')
     await insert('eff_person_scan', asUserId('usr_scan'))
+    await store.database.wakeUps.settled()
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(foreign).toEqual([])
+  })
+
+  it('signals a credential id after its commit across processes, never on rollback or to another workspace (POD-8106)', async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store)
+    const received: string[] = []
+    const foreign: string[] = []
+    other.subscribeCredentials(store.workspaceId, (ids) => received.push(...(ids ?? [])))
+    other.subscribeCredentials(asWorkspaceId('ws_other_credentials'), (ids) =>
+      foreign.push(...(ids ?? [])),
+    )
+    const ready = counter()
+    other.subscribe(store.workspaceId, ready.listener)
+    await ready.reach(1)
+    const publish = vi.spyOn(store.database.wakeUps, 'publishCredentials')
+    const committed = 'cred_committed' as CredentialId
+    await store.transact(async () => {
+      await store.credentials.setStatus(committed, 'attention', 'Marked.')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(publish).not.toHaveBeenCalled()
+    })
+    expect(publish).toHaveBeenCalledWith(store.workspaceId, [committed])
+    await vi.waitFor(() => expect(received).toEqual([committed]))
+    await expect(
+      store.transact(async () => {
+        await store.credentials.setStatus('cred_rolled_back' as CredentialId, 'attention', 'No.')
+        throw new Error('roll back')
+      }),
+    ).rejects.toThrow('roll back')
     await store.database.wakeUps.settled()
     expect(publish).toHaveBeenCalledTimes(1)
     expect(foreign).toEqual([])

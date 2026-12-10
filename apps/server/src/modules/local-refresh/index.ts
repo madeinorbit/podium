@@ -20,6 +20,10 @@
  * OFF-FEED EFFECTS have no log row. Their post-commit workspace wake-up names their ids;
  * this feed queues those names into the same effect listeners and re-reads current rows.
  * A reconnect asks those listeners for `all`; a lost signal is healed by the effect sweep.
+ * CREDENTIALS are no client records either (POD-8106): a saved secret or a status change
+ * publishes the credential's id after its commit, and the feed hands it to `credential`
+ * listeners the same way. A listener that waits bounds its wait itself; that bound is what
+ * heals a lost signal.
  *
  * THE POSITION is the log number up to which the listeners were told, in memory only. The feed
  * starts at the log head; a listener loads its own state when it registers, and is told only
@@ -84,7 +88,12 @@ export interface LocalRefreshRef {
 export interface LocalRefreshDeps {
   readonly workspaceId: WorkspaceId
   readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-    Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeNotificationConfig'>>
+    Partial<
+      Pick<
+        WorkspaceWakeUps,
+        'subscribeEffects' | 'subscribeNotificationConfig' | 'subscribeCredentials'
+      >
+    >
   /** The workspace's log head: the highest log number assigned. */
   readonly readHead: () => Promise<number>
   /** The workspace's log floor: the lowest log number still retained (`head + 1` when empty). */
@@ -115,6 +124,8 @@ interface Following {
   effectIds: Set<string>
   allEffects: boolean
   notificationConfig: boolean
+  credentialIds: Set<string>
+  allCredentials: boolean
 }
 
 export class LocalRefreshFeed {
@@ -178,6 +189,8 @@ export class LocalRefreshFeed {
       effectIds: new Set(),
       allEffects: false,
       notificationConfig: false,
+      credentialIds: new Set(),
+      allCredentials: false,
     }
     this.following = following
     // Subscribed BEFORE the head is read: a commit after that read signals this feed.
@@ -204,10 +217,20 @@ export class LocalRefreshFeed {
         void this.kick(following)
       },
     )
+    const offCredentials = this.deps.wakeUps.subscribeCredentials?.(
+      this.deps.workspaceId,
+      (ids) => {
+        if (this.following !== following) return
+        if (ids === undefined) following.allCredentials = true
+        else for (const id of ids) following.credentialIds.add(id)
+        void this.kick(following)
+      },
+    )
     following.unsubscribe = () => {
       offLog()
       offEffects?.()
       offNotificationConfig?.()
+      offCredentials?.()
     }
     void this.kick(following)
   }
@@ -259,6 +282,16 @@ export class LocalRefreshFeed {
         following.effectIds.clear()
         for (const registration of [...this.registrations]) {
           if (registration.kinds.includes('effect')) await this.call(registration, change)
+        }
+      }
+      if (following.allCredentials || following.credentialIds.size > 0) {
+        const change: LocalRefreshChange = following.allCredentials
+          ? { kind: 'credential', all: true }
+          : { kind: 'credential', ids: [...following.credentialIds] }
+        following.allCredentials = false
+        following.credentialIds.clear()
+        for (const registration of [...this.registrations]) {
+          if (registration.kinds.includes('credential')) await this.call(registration, change)
         }
       }
       if (following.position === undefined) {
@@ -350,7 +383,12 @@ export interface LocalRefreshStore {
   readonly workspaceId: WorkspaceId
   readonly database: {
     readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
-      Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeNotificationConfig'>>
+      Partial<
+        Pick<
+          WorkspaceWakeUps,
+          'subscribeEffects' | 'subscribeNotificationConfig' | 'subscribeCredentials'
+        >
+      >
   }
   readonly sync: {
     maxChangeSeq(): Promise<number>

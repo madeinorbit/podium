@@ -3,7 +3,7 @@
  * THE SERVER'S HALF (epic Task 15, acceptance 3 and 6 with a controlled clock).
  *
  * Everything the server does is real: the store and vault, the keeper and its
- * renewal job (run at the keeper's first wait step) against a fake OpenAI,
+ * renewal job (run by the keeper's wait bound) against a fake OpenAI,
  * `attachAccess` issuing each session's token, credential health's restart at
  * a turn boundary, and the renewal schedule. The sessions
  * are simulated: each holds the token its last start delivered and, while a
@@ -26,6 +26,7 @@ import type { SessionStore } from '../../../store'
 import { runJobNow } from '../../../test-support/jobs'
 import { openTestStore } from '../../../test-support/open-test-store'
 import { createJobKinds } from '../../jobs/kinds'
+import { localRefreshOf } from '../../local-refresh'
 import type { SessionAccess } from '../access'
 import { attachAccess } from '../attach-access'
 import { CredentialHealth, type SessionStanding } from '../health'
@@ -88,20 +89,22 @@ async function world() {
   const timers: { at: number; fn: () => void; live: boolean }[] = []
   const restarts = new Set<Promise<unknown>>()
 
-  // The renewal is a background job (POD-8106): run its row at the keeper's first wait step, as
-  // a worker would.
+  // The renewal is a background job (POD-8106): the keeper's wait bound runs its row, as a worker
+  // would, and lets the saved set's `credential` wake-up reach the keeper.
   const kinds = createJobKinds()
   defineChatgptRenewJob(kinds, { fetch: openai.fetch, now: () => now })
   const keeper = new ChatgptPlanKeeper({
     store: s,
     fetch: openai.fetch,
     now: () => now,
-    sleep: async () => {
+    bound: async () => {
       await runJobNow(s.database, kinds, {
         kind: CHATGPT_RENEW.kind,
         workspace: s.workspaceId,
         key: credentialId,
       })
+      await s.database.wakeUps.settled()
+      await localRefreshOf(s).settled()
     },
   })
   let health: CredentialHealth

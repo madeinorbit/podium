@@ -1589,6 +1589,7 @@ export class SessionStore {
           })
         }
       },
+      (id) => database.wakeUps.publishCredentials(workspaceId, [id]),
     )
     this.grants = new GrantsRepository(this.queries)
     this.machines = new MachinesRepository(

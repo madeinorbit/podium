@@ -11,6 +11,7 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
   let floor = 1
   const wakeListeners = new Set<() => void>()
   const effectListeners = new Set<(ids: readonly string[] | undefined) => void>()
+  const credentialListeners = new Set<(ids: readonly string[] | undefined) => void>()
   const reads: Array<{ from: number; limit: number }> = []
   let floorReads = 0
   let failNext = false
@@ -21,6 +22,12 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
         effectListeners.add(listener)
         return () => {
           effectListeners.delete(listener)
+        }
+      },
+      subscribeCredentials: (_workspaceId, listener) => {
+        credentialListeners.add(listener)
+        return () => {
+          credentialListeners.delete(listener)
         }
       },
       subscribe: (_workspaceId, listener) => {
@@ -67,6 +74,10 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
       for (const listener of [...effectListeners]) listener(ids)
       await feed.settled()
     },
+    async credential(ids: readonly string[] | undefined) {
+      for (const listener of [...credentialListeners]) listener(ids)
+      await feed.settled()
+    },
     async wake() {
       for (const listener of [...wakeListeners]) listener()
       await feed.settled()
@@ -103,6 +114,24 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     off()
     await h.effect(['eff_unsubscribed'])
     expect(effects).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes credential ids (no client records) the same way, and asks for all on reconnect (POD-8106)', async () => {
+    const h = harness()
+    const credentials = vi.fn()
+    const effects = vi.fn()
+    const off = h.feed.on(['credential'], credentials)
+    h.feed.on(['effect'], effects)
+    await h.feed.settled()
+    await h.credential(['cred_renewed'])
+    expect(credentials).toHaveBeenCalledWith({ kind: 'credential', ids: ['cred_renewed'] })
+    expect(effects).not.toHaveBeenCalled()
+    expect(h.reads).toHaveLength(0)
+    await h.credential(undefined)
+    expect(credentials).toHaveBeenLastCalledWith({ kind: 'credential', all: true })
+    off()
+    await h.credential(['cred_unsubscribed'])
+    expect(credentials).toHaveBeenCalledTimes(2)
   })
 
   it('groups ids by kind, once each, and tells only the kinds a listener asked for', async () => {
