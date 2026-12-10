@@ -224,6 +224,16 @@ any bucket field or key set while the backend resolves to `local`, which is a
 deployment that meant `s3` and would otherwise keep files on a disk it does not
 keep. A self-hosted operator may choose `s3` too; it is supported, not advertised.
 
+**Several processes on one `local` store.** The server's processes (api, machine, Sync,
+background worker, and the children a default server starts, on Windows too) may share one
+state directory's files. Their conditional writes stay correct between processes because the
+local store uses file-system steps that are atomic there: a hard link for "write only if absent"
+and a per-key lock file made with exclusive create for the rest. That holds on ONE host and ONE
+mount of a local file system: ext4, xfs, btrfs, APFS, and NTFS on Windows. A volume that several
+containers on one host share is fine. A network mount (NFS, SMB) is not: hard links and exclusive
+create may not be atomic there; use `s3`. A FAT or exFAT disk has no hard links; the store finds
+that out once and uses the lock file there too.
+
 ### `PODIUM_CONNECT`, `PODIUM_CONNECT_URL`, `PODIUM_CONNECT_PROBE_KEYS`
 
 Podium Connect is the small service at `connect.podium.do` that lets a client

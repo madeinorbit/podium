@@ -239,6 +239,22 @@ attempts, so a crash after a send can duplicate it once. Inbox pushes do not dep
 visibility. Projector-lag housekeeping and its notice writes run on the worker without machine
 links.
 
+## One at a time across server processes
+
+A guard that lives in one process's memory does not hold when a workspace is served by several
+processes (api, machine, Sync, background worker). Decide inside the write transaction for
+database rows; for files, the file store is the guard.
+
+- **Files.** The database cannot guard a file. Use `put(key, bytes, { ifAbsent: true })` or
+  `{ ifMatch: etag }` and handle `BlobConditionFailed` (the condition was refused: read again,
+  then join or refuse) and `BlobBusy` (another process kept the key busy past the store's wait:
+  nothing was written, try the step again). Never "check, then write" in your own code, and never
+  hold a database transaction open across storage I/O. Both adapters keep the conditions between
+  processes: object storage through the provider's conditional requests, the local state
+  directory through `link` and a per-key lock file (`packages/blob-store/src/local.ts`, header).
+  The local store's limit: one host, one local file system mount; a network mount (NFS, SMB)
+  needs object storage ([configuration.md](../configuration.md#podium_file_storage_)).
+
 ## Reactions
 
 Server code that must run because a record was saved is a **reaction** (POD-7842; POD-7833
