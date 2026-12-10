@@ -304,11 +304,6 @@ routable frame again gives routed=1 before and routed=0 after, replies
 `[peerHelloOk, peerHelloRejected, peerHelloRejected]`. After the second hello nothing is served. The
 protocol connection is dead and only the socket survives, which is what makes this rule-3 compliant.
 
-## 8. CORRECTION: the third lease boundary is type-guarded, so the gap is BEHAVIOURAL not total
-
-`12f2fd8ac`'s message records `service.ts:2633` (the `isolateShippingTrain` boundary) as "NOT GUARDED",
-which overstates the exposure. POD-3488 checked the dropped-await case and the coordinator verified that the promise truthiness lint rejected it.
-
 ## 9. COORDINATOR ERROR: whole-file ownership dropped 19 conversions and made 3 tests vacuous
 
 Section 6 said of `updates/operation.test.ts`: "take POD-3484's — it owns that file." That was right

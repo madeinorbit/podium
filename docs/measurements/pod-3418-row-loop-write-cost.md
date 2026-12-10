@@ -48,7 +48,6 @@ the store boundary (`apps/server/src/store/`, `packages/sync/src/adapters/sqlite
 | `issues.ts:969` `setIssueLabels` | labels on one issue | per label edit | noise |
 | `sessions.ts:384` `softDeleteSessions`, `sessions.ts:668` `listSnoozes` | session ids in one op; expired snoozes | per delete / per read | small |
 | `repos.ts:427`, `repos.ts:516` | repos on one machine | registry edits | small |
-| `shipping.ts` ×5 (`claimTrain`, `isolateTrainFailure`, `invalidateActiveLane`, `cancelAttemptAndOrder`, `raiseHold`) | members/orders in one train | per train operation | small |
 
 The two "worst" rows are measured below. The rest are bounds read off their call sites, not
 measurements, and are labelled as such.

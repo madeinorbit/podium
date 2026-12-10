@@ -770,7 +770,6 @@ counter exists for the worklist arm only.
 - **Evidence:** READ.
   - 16 `webPoolSwitch('mobx…')` keys, all defaulting to the one device flag.
   - 72 `useLegacy*` functions on web and 26 on mobile.
-  - `shellDataLayer()==='pool' ? useShellShipping : headerDataLayer()==='pool' ? usePoolShipping : useLegacyShipping`
 - **What is wrong:**
   - The latching is correct: each switch is read once, hook order is stable, and no component runs both
     derivations.

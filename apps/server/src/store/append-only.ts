@@ -12,10 +12,13 @@ export interface AppendOnly {
 }
 
 export const APPEND_ONLY: ReadonlyMap<string, AppendOnly> = new Map([
-  ['root_integration_receipts', {
-    update: GUARD_TEXT.root_integration_receipts_immutable,
-    delete: GUARD_TEXT.root_integration_receipts_immutable,
-  }],
+  [
+    'root_integration_receipts',
+    {
+      update: GUARD_TEXT.root_integration_receipts_immutable,
+      delete: GUARD_TEXT.root_integration_receipts_immutable,
+    },
+  ],
 ])
 export const GUARDED_TABLES: ReadonlySet<string> = new Set(APPEND_ONLY.keys())
 export const GUARD_TEXTS: ReadonlySet<string> = new Set(Object.values(GUARD_TEXT))
@@ -29,8 +32,12 @@ export interface WriteShape {
 /** Refuse any write that could alter a stored receipt. */
 export function writeGuard(shape: WriteShape): void {
   const rule = APPEND_ONLY.get(shape.table)
-  const refusal = shape.op === 'd' ? rule?.delete
-    : shape.op === 'u' || shape.upsert === true ? rule?.update : undefined
+  const refusal =
+    shape.op === 'd'
+      ? rule?.delete
+      : shape.op === 'u' || shape.upsert === true
+        ? rule?.update
+        : undefined
   if (refusal !== undefined) throw new ImmutableReceiptError(refusal)
 }
 

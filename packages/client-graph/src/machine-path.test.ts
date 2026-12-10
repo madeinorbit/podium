@@ -1,6 +1,6 @@
+import { reposToViews } from '@podium/client-core/values'
 import { autorun, getDependencyTree, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
-import { reposToViews } from '@podium/client-core/values'
 import { automationViews } from './automation-views'
 import { createHeaderRepositoryRelations } from './header-repositories'
 import type { HeaderRows } from './header-schema'
@@ -16,7 +16,12 @@ import { unstarted } from './worklist/sidebar-row'
 
 const cases = [
   ['/Repo', '/Repo', '/Repo/wt', '/Repo/wt/src'],
-  [String.raw`C:\Src\Podium`, 'c:/src/podium', String.raw`C:\Src\Podium\wt`, 'c:/SRC/podium/wt/src'],
+  [
+    String.raw`C:\Src\Podium`,
+    'c:/src/podium',
+    String.raw`C:\Src\Podium\wt`,
+    'c:/SRC/podium/wt/src',
+  ],
 ] as const
 const at = '2026-10-06T12:00:00Z'
 
@@ -25,8 +30,18 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
     const relations = createRelationIndex(SCHEMA)
     relations.begin()
     relations.changed('worktree', root, false, { path: root })
-    relations.changed('issue', 'issue', false, { id: 'issue', worktreePath: wt, repoPath: root, seq: 1 })
-    relations.changed('session', 'session', false, { sessionId: 'session', cwd, agentKind: 'codex', status: 'live' })
+    relations.changed('issue', 'issue', false, {
+      id: 'issue',
+      worktreePath: wt,
+      repoPath: root,
+      seq: 1,
+    })
+    relations.changed('session', 'session', false, {
+      sessionId: 'session',
+      cwd,
+      agentKind: 'codex',
+      status: 'live',
+    })
     relations.flush()
     expect(relations.forward('session', 'session', 'worktree')).toBe(wt)
     expect([...relations.members('worktree', cwd.slice(0, -4), 'issues')]).toEqual(['issue'])
@@ -66,16 +81,25 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
   it('keeps display and repository paths while matching repository aliases', () => {
     const repos = createHeaderRepositoryRelations()
     runInAction(() => {
-      repos.set('repo', { path: root, machineId: 'machine', worktrees: [{ path: wt }] } as HeaderRows['repository'])
+      repos.set('repo', {
+        path: root,
+        machineId: 'machine',
+        worktrees: [{ path: wt }],
+      } as HeaderRows['repository'])
       repos.flush()
     })
     const seen: unknown[] = []
     const stop = autorun(() => seen.push(repos.repositoryScope(cwd, 'machine')))
     try {
       expect(repos.group(alias)).toEqual(['repo'])
-      expect(seen[0]).toMatchObject({ repoPath: root, handoff: { repoPath: root, worktreePath: wt } })
+      expect(seen[0]).toMatchObject({
+        repoPath: root,
+        handoff: { repoPath: root, worktreePath: wt },
+      })
       expect(repoLabelOf(root)).toBe(root === '/Repo' ? 'Repo' : 'Podium')
-    } finally { stop() }
+    } finally {
+      stop()
+    }
   })
 
   it('groups originless repository aliases and suppresses standalone worktree aliases', () => {
@@ -86,39 +110,77 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
     ] as never)
     expect(views).toHaveLength(1)
     expect(views[0]?.path).toBe(root)
-    expect(views[0]?.worktrees.some(tree => tree.path === wt)).toBe(true)
+    expect(views[0]?.worktrees.some((tree) => tree.path === wt)).toBe(true)
   })
 
   it('uses alias keys in moved board and phone target path questions', () => {
     const index = createReaderIndex()
-    index.apply({ type: 'replace', rows: [
-      { kind: 'issue', id: 'direct', value: { seq: 1, title: 'Direct', stage: 'in_progress', repoPath: root } },
-      { kind: 'issue', id: 'joined', value: { seq: 2, title: 'Joined', stage: 'in_progress', repoId: 'repo' } },
-      { kind: 'repo', id: 'repo', value: { repoPath: root } },
-    ] } as never)
-    expect([...index.ids({ kind: 'boardIssues', projectPaths: [alias] })].sort()).toEqual(['direct', 'joined'])
-    const question = { kind: 'mobileIssueTargets', repoPath: alias, query: '', limit: 10, excludeId: '', prefixes: {} } as const
+    index.apply({
+      type: 'replace',
+      rows: [
+        {
+          kind: 'issue',
+          id: 'direct',
+          value: { seq: 1, title: 'Direct', stage: 'in_progress', repoPath: root },
+        },
+        {
+          kind: 'issue',
+          id: 'joined',
+          value: { seq: 2, title: 'Joined', stage: 'in_progress', repoId: 'repo' },
+        },
+        { kind: 'repo', id: 'repo', value: { repoPath: root } },
+      ],
+    } as never)
+    expect([...index.ids({ kind: 'boardIssues', projectPaths: [alias] })].sort()).toEqual([
+      'direct',
+      'joined',
+    ])
+    const question = {
+      kind: 'mobileIssueTargets',
+      repoPath: alias,
+      query: '',
+      limit: 10,
+      excludeId: '',
+      prefixes: {},
+    } as const
     expect([...index.ids(question)]).toEqual(['joined', 'direct'])
     const before = index.revision(question)
-    index.apply({ type: 'update', rows: [
-      { kind: 'issue', id: 'joined', value: { seq: 2, title: 'Renamed', stage: 'in_progress', repoId: 'repo' } },
-    ] } as never)
+    index.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'issue',
+          id: 'joined',
+          value: { seq: 2, title: 'Renamed', stage: 'in_progress', repoId: 'repo' },
+        },
+      ],
+    } as never)
     expect(index.revision(question)).toBeGreaterThan(before)
   })
 
   it('notifies exact and ancestor activity readers across path spelling changes and moves', () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
     const session = (cwd: string, lastActiveAt: string) => ({
-      kind: 'session' as const, id: 'activity',
-      value: { sessionId: 'activity', cwd, lastActiveAt, agentKind: 'codex', status: 'live', archived: false },
+      kind: 'session' as const,
+      id: 'activity',
+      value: {
+        sessionId: 'activity',
+        cwd,
+        lastActiveAt,
+        agentKind: 'codex',
+        status: 'live',
+        archived: false,
+      },
     })
     pool.apply({ type: 'replace', rows: [session(root, at)] })
     const values: number[][] = []
-    const stop = autorun(() => values.push([
-      pool.queries.activity({ kind: 'commandRootActivity', roots: [alias], match: 'exact' }),
-      pool.queries.activity({ kind: 'commandRootActivity', roots: [alias] }),
-      pool.queries.activity({ kind: 'commandRootActivity', roots: [alias], agentsOnly: true }),
-    ]))
+    const stop = autorun(() =>
+      values.push([
+        pool.queries.activity({ kind: 'commandRootActivity', roots: [alias], match: 'exact' }),
+        pool.queries.activity({ kind: 'commandRootActivity', roots: [alias] }),
+        pool.queries.activity({ kind: 'commandRootActivity', roots: [alias], agentsOnly: true }),
+      ]),
+    )
     const later = '2026-10-07T12:00:00Z'
     try {
       expect(values.at(-1)).toEqual([Date.parse(at), Date.parse(at), Date.parse(at)])
@@ -128,48 +190,71 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
       expect(values.at(-1)).toEqual([0, Date.parse(later), Date.parse(later)])
       pool.apply({ type: 'update', rows: [session(alias + 'ish', later)] })
       expect(values.at(-1)).toEqual([0, 0, 0])
-    } finally { stop(); pool.dispose() }
+    } finally {
+      stop()
+      pool.dispose()
+    }
   })
 
   it('shares a containment observer across aliases and invalidates it when the issue moves', () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
     const issue = (worktreePath: string) => ({
-      kind: 'issue' as const, id: 'container',
-      value: { id: 'container', seq: 1, title: 'Container', repoPath: root, worktreePath, stage: 'in_progress', archived: false },
+      kind: 'issue' as const,
+      id: 'container',
+      value: {
+        id: 'container',
+        seq: 1,
+        title: 'Container',
+        repoPath: root,
+        worktreePath,
+        stage: 'in_progress',
+        archived: false,
+      },
     })
     pool.apply({ type: 'replace', rows: [issue(wt)] })
     const values: (string | undefined)[][] = []
-    const stop = autorun(() => values.push([
-      pool.queries.containingIssueId(cwd),
-      pool.queries.containingIssueId(`${wt}/src`),
-    ]))
+    const stop = autorun(() =>
+      values.push([
+        pool.queries.containingIssueId(cwd),
+        pool.queries.containingIssueId(`${wt}/src`),
+      ]),
+    )
     try {
       expect(values.at(-1)).toEqual(['container', 'container'])
       const dependencies = getDependencyTree(stop).dependencies ?? []
-      expect(dependencies.filter(value => value.name.startsWith('history.containingIssue:'))).toHaveLength(1)
+      expect(
+        dependencies.filter((value) => value.name.startsWith('history.containingIssue:')),
+      ).toHaveLength(1)
       pool.apply({ type: 'update', rows: [issue(alias + 'ish')] })
       expect(values.at(-1)).toEqual([undefined, undefined])
-    } finally { stop(); pool.dispose() }
+    } finally {
+      stop()
+      pool.dispose()
+    }
   })
 
   it('resolves saved automation aliases while retaining the original target spelling and label', () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
     pool.sources.register(['settingsCatalog', 'settingsRepository'], {
-      read: (entity: string) => entity === 'settingsCatalog'
-        ? { repositories: ['repository'], machines: [] }
-        : { path: root, kind: 'repository', worktrees: [] },
+      read: (entity: string) =>
+        entity === 'settingsCatalog'
+          ? { repositories: ['repository'], machines: [] }
+          : { path: root, kind: 'repository', worktrees: [] },
       dispose() {},
     } as never)
     const view = automationViews(pool)
     try {
       expect(view.targetForPath(alias, alias)).toEqual({
-        value: root, label: root === '/Repo' ? 'Repo' : 'Podium', availability: 'available',
+        value: root,
+        label: root === '/Repo' ? 'Repo' : 'Podium',
+        availability: 'available',
       })
       expect(view.targets(alias).ids).not.toContain(`saved:${alias}`)
-    } finally { pool.dispose() }
+    } finally {
+      pool.dispose()
+    }
   })
 })
-
 
 it('keeps POSIX root prefix scans consistent with indexed prefix candidates', () => {
   expect(longestPrefixPath('/x', ['/'])).toBeNull()
@@ -185,7 +270,12 @@ it('does not crash graph indexes or labels on malformed Windows paths', () => {
   const relations = createRelationIndex(SCHEMA)
   relations.begin()
   relations.changed('worktree', root, false, { path: root })
-  relations.changed('session', 'bad', false, { sessionId: 'bad', cwd, agentKind: 'codex', status: 'live' })
+  relations.changed('session', 'bad', false, {
+    sessionId: 'bad',
+    cwd,
+    agentKind: 'codex',
+    status: 'live',
+  })
   relations.flush()
   expect(relations.forward('session', 'bad', 'worktree')).toBeNull()
   expect(repoLabelOf(root)).toBe('...')

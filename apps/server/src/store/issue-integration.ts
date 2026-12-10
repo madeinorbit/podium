@@ -1,5 +1,5 @@
 // workspace-scoped (POD-6959)
-import { RootIntegrationReceipt, type RootIntegrationReceipt as Receipt } from '@podium/model'
+import { type RootIntegrationReceipt as Receipt, RootIntegrationReceipt } from '@podium/model'
 import { eq, sql } from 'drizzle-orm'
 import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
@@ -11,8 +11,14 @@ const integrationReceiptByRootHead = prepared((db, t) =>
     .where(
       inWorkspace(
         t.rootIntegrationReceipts,
-        eq(t.rootIntegrationReceipts.rootIssueId, param(t.rootIntegrationReceipts.rootIssueId, 'rootIssueId')),
-        eq(t.rootIntegrationReceipts.approvedHeadSha, param(t.rootIntegrationReceipts.approvedHeadSha, 'approvedHeadSha')),
+        eq(
+          t.rootIntegrationReceipts.rootIssueId,
+          param(t.rootIntegrationReceipts.rootIssueId, 'rootIssueId'),
+        ),
+        eq(
+          t.rootIntegrationReceipts.approvedHeadSha,
+          param(t.rootIntegrationReceipts.approvedHeadSha, 'approvedHeadSha'),
+        ),
       ),
     )
     .prepare(),
@@ -35,7 +41,9 @@ const canonicalIntegrationReceipt = (input: Receipt): Receipt => {
   return {
     ...receipt,
     descendants: [...receipt.descendants].sort(
-      (left, right) => left.issueId.localeCompare(right.issueId) || left.approvedHeadSha.localeCompare(right.approvedHeadSha),
+      (left, right) =>
+        left.issueId.localeCompare(right.issueId) ||
+        left.approvedHeadSha.localeCompare(right.approvedHeadSha),
     ),
   }
 }
@@ -53,7 +61,10 @@ const jsonArray = (value: unknown): unknown[] => {
 
 /** Exact root/head receipts produced and consumed by epic integration. */
 export interface RootIntegrationReceiptStore {
-  rootIntegrationReceipt(rootIssueId: Receipt['rootIssueId'], approvedHeadSha: string): Promise<Receipt | null>
+  rootIntegrationReceipt(
+    rootIssueId: Receipt['rootIssueId'],
+    approvedHeadSha: string,
+  ): Promise<Receipt | null>
   recordRootIntegrationReceipt(input: Receipt): Promise<Receipt>
 }
 
@@ -69,13 +80,20 @@ export class IssueIntegrationRepository implements RootIntegrationReceiptStore {
     return this.scope
   }
 
-  async rootIntegrationReceipt(rootIssueId: Receipt['rootIssueId'], approvedHeadSha: string): Promise<Receipt | null> {
+  async rootIntegrationReceipt(
+    rootIssueId: Receipt['rootIssueId'],
+    approvedHeadSha: string,
+  ): Promise<Receipt | null> {
     const row = await integrationReceiptByRootHead(this.db).get({ rootIssueId, approvedHeadSha })
-    return row ? canonicalIntegrationReceipt(RootIntegrationReceipt.parse({
-      rootIssueId: row.rootIssueId,
-      approvedHeadSha: row.approvedHeadSha,
-      descendants: jsonArray(row.descendants),
-    })) : null
+    return row
+      ? canonicalIntegrationReceipt(
+          RootIntegrationReceipt.parse({
+            rootIssueId: row.rootIssueId,
+            approvedHeadSha: row.approvedHeadSha,
+            descendants: jsonArray(row.descendants),
+          }),
+        )
+      : null
   }
 
   /** Exact replays are idempotent; different facts for the same head are refused. */
@@ -84,7 +102,9 @@ export class IssueIntegrationRepository implements RootIntegrationReceiptStore {
     const existing = await this.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha)
     if (existing) {
       if (JSON.stringify(existing) === JSON.stringify(receipt)) return existing
-      throw new Error(`root integration receipt ${receipt.rootIssueId}@${receipt.approvedHeadSha} already exists with different descendants`)
+      throw new Error(
+        `root integration receipt ${receipt.rootIssueId}@${receipt.approvedHeadSha} already exists with different descendants`,
+      )
     }
     await insertIntegrationReceipt(this.db).run({
       rootIssueId: receipt.rootIssueId,

@@ -114,7 +114,6 @@
     "apps/server/src/daemon-frames.statement-count.test.ts": "Daemon frame behavior and fixed statement costs must hold on both store engines, including their armed per-row growth controls.",
     "apps/server/src/enrollment-durability.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/feed-visibility.issue-access.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/feed-visibility.ship-lane.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/feed-visibility.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/feed-visibility.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/file-artifact-route.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

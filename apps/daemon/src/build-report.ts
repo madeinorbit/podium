@@ -7,10 +7,7 @@ import {
   SERVER_MOVE_VAULT_KEY_CAPABILITY,
   wireSchemaDigest,
 } from '@podium/protocol'
-import {
-  CAP_MACHINE_COMMANDS_V1,
-  MACHINE_SETTINGS_CAPABILITY,
-} from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, MACHINE_SETTINGS_CAPABILITY } from '@podium/protocol/daemon'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
 
 const DEVELOPMENT_SOURCE_ROOT = fileURLToPath(new URL('../../..', import.meta.url))

@@ -28,8 +28,8 @@ import {
   APPEND_ONLY,
   GUARD_TEXT,
   GUARDED_TABLES,
-  immutabilityViolations,
   ImmutableReceiptError,
+  immutabilityViolations,
 } from './append-only'
 import type { bindingFor } from './executor/binding'
 import type { QueryClient } from './executor/driver'
@@ -196,7 +196,9 @@ describe('the immutability census (design 2.5)', () => {
 
   it('reads the issue integration receipt insert', () => {
     const { guarded } = census(keyed)
-    expect(guarded.get('apps/server/src/store/issue-integration.ts:insertIntegrationReceipt')).toEqual(['i root_integration_receipts'])
+    expect(
+      guarded.get('apps/server/src/store/issue-integration.ts:insertIntegrationReceipt'),
+    ).toEqual(['i root_integration_receipts'])
   })
 
   it('declares exactly the tables and texts the SQLite triggers guard', () => {
@@ -211,17 +213,42 @@ describe('the immutability census (design 2.5)', () => {
   })
 
   it('fails on a planted receipt update, delete or updating upsert', () => {
-    const update = planted('editReceipt', (db, t) => db.update(t.rootIntegrationReceipts)
-      .set({ descendants: sql.placeholder('descendants') as never })
-      .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)).prepare())
-    const remove = planted('dropReceipt', (db, t) => db.delete(t.rootIntegrationReceipts)
-      .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)).prepare())
-    const upsert = planted('reReceipt', (db, t) => db.insert(t.rootIntegrationReceipts)
-      .values({ rootIssueId: sql.placeholder('id') } as never)
-      .onConflictDoUpdate({ target: [t.rootIntegrationReceipts.workspaceId, t.rootIntegrationReceipts.rootIssueId, t.rootIntegrationReceipts.approvedHeadSha], set: { descendants: sql.placeholder('descendants') as never } }).prepare())
-    expect(violationsOf(update)).toEqual([`update root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`])
-    expect(violationsOf(remove)).toEqual([`delete from root_integration_receipts: ${APPEND_ONLY.get('root_integration_receipts')?.delete}`])
-    expect(violationsOf(upsert)).toEqual([`upsert into root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`])
+    const update = planted('editReceipt', (db, t) =>
+      db
+        .update(t.rootIntegrationReceipts)
+        .set({ descendants: sql.placeholder('descendants') as never })
+        .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))
+        .prepare(),
+    )
+    const remove = planted('dropReceipt', (db, t) =>
+      db
+        .delete(t.rootIntegrationReceipts)
+        .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))
+        .prepare(),
+    )
+    const upsert = planted('reReceipt', (db, t) =>
+      db
+        .insert(t.rootIntegrationReceipts)
+        .values({ rootIssueId: sql.placeholder('id') } as never)
+        .onConflictDoUpdate({
+          target: [
+            t.rootIntegrationReceipts.workspaceId,
+            t.rootIntegrationReceipts.rootIssueId,
+            t.rootIntegrationReceipts.approvedHeadSha,
+          ],
+          set: { descendants: sql.placeholder('descendants') as never },
+        })
+        .prepare(),
+    )
+    expect(violationsOf(update)).toEqual([
+      `update root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`,
+    ])
+    expect(violationsOf(remove)).toEqual([
+      `delete from root_integration_receipts: ${APPEND_ONLY.get('root_integration_receipts')?.delete}`,
+    ])
+    expect(violationsOf(upsert)).toEqual([
+      `upsert into root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`,
+    ])
   })
 })
 
@@ -230,15 +257,48 @@ describe('the receipt guard captureWrite applies on Postgres', () => {
   const t = PG_TABLES as unknown as Tables
   it('refuses an UPDATE, DELETE or updating upsert when it is built', () => {
     const builds = [
-      () => captureWrite(db.update(t.rootIntegrationReceipts).set({ descendants: '[]' }).where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))),
-      () => captureWrite(db.delete(t.rootIntegrationReceipts).where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))),
-      () => captureWrite(db.insert(t.rootIntegrationReceipts).values({ rootIssueId: sql.placeholder('id') } as never).onConflictDoUpdate({ target: [t.rootIntegrationReceipts.workspaceId, t.rootIntegrationReceipts.rootIssueId, t.rootIntegrationReceipts.approvedHeadSha], set: { descendants: '[]' } })),
+      () =>
+        captureWrite(
+          db
+            .update(t.rootIntegrationReceipts)
+            .set({ descendants: '[]' })
+            .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)),
+        ),
+      () =>
+        captureWrite(
+          db
+            .delete(t.rootIntegrationReceipts)
+            .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)),
+        ),
+      () =>
+        captureWrite(
+          db
+            .insert(t.rootIntegrationReceipts)
+            .values({ rootIssueId: sql.placeholder('id') } as never)
+            .onConflictDoUpdate({
+              target: [
+                t.rootIntegrationReceipts.workspaceId,
+                t.rootIntegrationReceipts.rootIssueId,
+                t.rootIntegrationReceipts.approvedHeadSha,
+              ],
+              set: { descendants: '[]' },
+            }),
+        ),
     ]
     for (const build of builds) {
       let refused: unknown
-      try { build().getSQL() } catch (error) { refused = error }
+      try {
+        build().getSQL()
+      } catch (error) {
+        refused = error
+      }
       expect(refused).toBeInstanceOf(ImmutableReceiptError)
-      expect(refused).toMatchObject({ name: 'SQLiteError', message: GUARD_TEXT.root_integration_receipts_immutable, code: 'SQLITE_CONSTRAINT_TRIGGER', errno: 1811 })
+      expect(refused).toMatchObject({
+        name: 'SQLiteError',
+        message: GUARD_TEXT.root_integration_receipts_immutable,
+        code: 'SQLITE_CONSTRAINT_TRIGGER',
+        errno: 1811,
+      })
     }
   })
 })

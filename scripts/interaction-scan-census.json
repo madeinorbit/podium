@@ -943,29 +943,6 @@
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
-      "file": "apps/web/src/app/RightRail.tsx",
-      "holder": "RightRail/RightRail/shipping",
-      "rule": "reader-summary",
-      "tokens": "80ef9e79fe8a4c93dca021e62cbda7b3fe5a49356cd7f3d02c2d812d3b88b564",
-      "gate": [],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
-        "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
-        "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
-        "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
-        "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
-      ],
-      "fingerprint": "39f5f11888cab6508694f303e02e430fa76b64296f122f9c9c30e18366144813",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of RightRail/RightRail/shipping",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "apps/web/src/app/Workspace.tsx",
       "holder": "Workspace",
       "rule": "helper-consumer",
@@ -22171,46 +22148,6 @@
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
-      "file": "packages/client-core/src/values/shipping-panel.ts",
-      "holder": "shippingPanelModel/issuesById",
-      "rule": "consume:map",
-      "tokens": "5b6262c8982bfdfd9ade8e689ed5d6deeee661626f242dddc5f2d8e4b9f058c9",
-      "gate": [
-        "exit:then:05772335ed83a54205732b77a6813184a21ce5fa83e58918cd30e26008f13671"
-      ],
-      "origin": [
-        "841bca4eb1e2f295ff8fd7adbacf7617ec90574377f7287c2b4bacbca9740ca8"
-      ],
-      "fingerprint": "4bfad9aab78b6ae66fd3e1f03a328c99b25bedbadab472931411a066be3169b2",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of shippingPanelModel/issuesById",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/shipping-panel.ts",
-      "holder": "shippingPanelModel/issuesById",
-      "rule": "materialize:Map",
-      "tokens": "ff3e6c70d673cdeb59219a467330524670256b9e5e5b801d5ae7f147710c6e3c",
-      "gate": [
-        "exit:then:05772335ed83a54205732b77a6813184a21ce5fa83e58918cd30e26008f13671"
-      ],
-      "origin": [
-        "841bca4eb1e2f295ff8fd7adbacf7617ec90574377f7287c2b4bacbca9740ca8"
-      ],
-      "fingerprint": "f1c56010354040d23f7a66c90a2ef59d33fb38378dbb72268e010862ae8a9e81",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of shippingPanelModel/issuesById",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "materialize:Map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "packages/client-core/src/values/task-state.ts",
       "holder": "confirmedWorkingAgentCount",
       "rule": "consume:reduce",
@@ -26501,7 +26438,7 @@
       "trigger": "One addressed repository record changes its identity or linked paths.",
       "bound": "Only the changed record, its own linked paths and its named path/group memberships; no other repository group or catalog is read.",
       "reason": "One source repository updates its identity/path/group relations and maintained per-path machine lane minima. Queries use the addressed group or exact/wildcard lane key; no global repository projection remains.",
-      "guard": "packages/client-graph/src/header-repository-question.test.ts and header-shipping-lookup.work.test.ts: 128/512 unrelated paths and machines sharing a path, cold demand and single-row branch/machine/repoId/removal updates have flat rows/derivations/elements/visits; existing shipping parity covers linked suppression, canonical grouping and source order. Actual phone hook guard remains green."
+      "guard": "packages/client-graph/src/header-repository-question.test.ts: 128/512 unrelated paths and machines sharing a path, cold demand and single-row branch/machine/repoId/removal updates have flat rows/derivations/elements/visits. Actual phone hook guard remains green."
     },
     {
       "file": "packages/client-graph/src/header-repositories.ts",
@@ -32101,8 +32038,8 @@
       "owner": "POD-5530",
       "trigger": "Invocation of createHeaderEntities/apply/runInAction:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The existing apply loop consumes the same caller-supplied records. Its body now maintains shipping cardinalities, per-repository shipping membership (unfinished ID sets and the newest-first shipped index, POD-5835), the idle-cap scalar and the repository-path change token; other unconstrained callers remain REQUIRED REPAIR and this entry does not license a full snapshot on an interaction. Offline eligibility and expiry scalars are maintained for named machine and metric deltas in this same existing loop; header-offline-machines.work.test.ts proves addressed visible demand and flat source work at 1x/4x.",
-      "guard": "Exact fingerprint and multiplicity; header-source.test.ts proves changed-key production deltas and header-shipping-inputs.test.ts proves scalar shipping demand, but unconstrained record callers still require repair."
+      "reason": "The existing apply loop consumes the same caller-supplied records. Its body now maintains the idle-cap scalar and the repository-path change token; other unconstrained callers remain REQUIRED REPAIR and this entry does not license a full snapshot on an interaction. Offline eligibility and expiry scalars are maintained for named machine and metric deltas in this same existing loop; header-offline-machines.work.test.ts proves addressed visible demand and flat source work at 1x/4x.",
+      "guard": "Exact fingerprint and multiplicity; header-source.test.ts proves changed-key production deltas, but unconstrained record callers still require repair."
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
@@ -32296,7 +32233,7 @@
       "classification": "ingest",
       "owner": "POD-5540",
       "trigger": "Full header snapshot arrival: initial attachment/rescope, metrics or connection snapshots, and quota/history/lifecycle API responses.",
-      "bound": "Existing IDs in one header entity table plus the received snapshot IDs. Ordinary keyed machine, repository and shipping-order deltas bypass replace.",
+      "bound": "Existing IDs in one header entity table plus the received snapshot IDs. Ordinary keyed machine and repository deltas bypass replace.",
       "reason": "Reconcile authoritative snapshot membership against actual table keys, including leftovers from a prior partial apply. This replaces the previous known-ID membership walk; it does not enumerate issue or session history. POD-7196: attachment and teardown now execute inside their owned applying actions. The underlying collection tokens and classification are unchanged; the extra action appears in the holder path and gate.",
       "guard": "packages/client-graph/src/header-source.test.ts: removes partially applied quota rows when a later poll replaces them; reads only changed header keys between 1x/4x and preserves removal and rescope. header-attachment-strict.test.ts: attaches the header source under the strict trap and reconciles a stale connection row without untracked reads."
     },
@@ -32316,7 +32253,7 @@
       "classification": "ingest",
       "owner": "POD-5540",
       "trigger": "Full header snapshot arrival: initial attachment/rescope, metrics or connection snapshots, and quota/history/lifecycle API responses.",
-      "bound": "Existing IDs in one header entity table plus the received snapshot IDs. Ordinary keyed machine, repository and shipping-order deltas bypass replace.",
+      "bound": "Existing IDs in one header entity table plus the received snapshot IDs. Ordinary keyed machine and repository deltas bypass replace.",
       "reason": "Reconcile authoritative snapshot membership against actual table keys, including leftovers from a prior partial apply. This replaces the previous known-ID membership walk; it does not enumerate issue or session history. POD-7196: attachment and teardown now execute inside their owned applying actions. The underlying collection tokens and classification are unchanged; the extra action appears in the holder path and gate.",
       "guard": "packages/client-graph/src/header-source.test.ts: removes partially applied quota rows when a later poll replaces them; reads only changed header keys between 1x/4x and preserves removal and rescope. header-attachment-strict.test.ts: attaches the header source under the strict trap and reconciles a stale connection row without untracked reads."
     },
@@ -32813,46 +32750,6 @@
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
       "fingerprint": "efca0b45171ecdbafe05aa103f0ea05b92f0dc2b7076a1f49a046e4048cefdec",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
-    },
-    {
-      "file": "packages/client-graph/src/header-views.ts",
-      "holder": "createHeaderViews/shipping/memo:callback",
-      "rule": "reader-summary",
-      "tokens": "1f3e73f362ce3ff0ef5ddf8ffc3e8e5265cbb8ea49142fac435c6b86d69fc718",
-      "gate": [],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "14f9d72b2c34b79b3554cbff385fc82fd1fb7f88f726e94c5a1c3c109f86e581",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
-    },
-    {
-      "file": "packages/client-graph/src/header-views.ts",
-      "holder": "createHeaderViews/shipping/memo:callback/scope",
-      "rule": "reader-summary",
-      "tokens": "1f3e73f362ce3ff0ef5ddf8ffc3e8e5265cbb8ea49142fac435c6b86d69fc718",
-      "gate": [
-        "then:d11ea76f966a1bbde10412dcbbd76801b992f041e596810599591db99e186ea2"
-      ],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "74f75ed5f82b2fe908b124399aa1593ab198af49ae6fb8fb94849f952e5a5698",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -34300,46 +34197,6 @@
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
       "fingerprint": "5f1e4fc6ee5a16a7ed7a94882012b0453a9de97d2dfdf99dc7da3fe300615402",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
-    },
-    {
-      "file": "packages/client-graph/src/shell-views.ts",
-      "holder": "ShellDock/shipping",
-      "rule": "reader-summary",
-      "tokens": "e0986ca8106831e5e59bd741c44252c2feec120ef712f530fc15b283aa8d6f71",
-      "gate": [
-        "else:97124fcb3c783da75877fff8486404f45339451aef34b6d3addd9e971c8fd608"
-      ],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "8b281a995b857d194c3adf9feff7e66ba86a1993ac32bcf3831b5763117003b5",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6644",
-      "trigger": "A machine or checkout record change, or the first read of my fleet",
-      "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
-      "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
-    },
-    {
-      "file": "packages/client-graph/src/shipping-view.ts",
-      "holder": "poolShippingSource/header",
-      "rule": "reader-summary",
-      "tokens": "1f3e73f362ce3ff0ef5ddf8ffc3e8e5265cbb8ea49142fac435c6b86d69fc718",
-      "gate": [],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "2116ff47b7c55c0deebf0ff70bfbe279286b805a28abdbbd2a88eaed1adf21e8",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",

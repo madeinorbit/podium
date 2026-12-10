@@ -114,7 +114,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
     await registry.gateway.attachDaemon(hostMachineId, hostUpdateReceiver)
   await registry.modules.machines.setUpdateChannel(hostMachineId, 'dev')
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   const readServedWeb =
     typeof opts.servedWebDigest === 'function'
       ? opts.servedWebDigest

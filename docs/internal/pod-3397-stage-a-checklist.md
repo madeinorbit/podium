@@ -197,10 +197,6 @@ armed for when the awaits arrive. Wrapping it in its own transaction would make 
 check atomic with the write but NOT with the caller's other writes, which is a different and weaker
 guarantee than the one `IssueRegistry.persistWith` relies on. Convert the two statements in place.
 
-`transitionShippingStage` (`issues.ts:300`) is a compare-and-swap in ONE statement — the fence is
-`WHERE id = ? AND stage = ? AND deleted_at IS NULL` plus `changes !== 1`. It must stay one
-statement; splitting it into a read and a write would turn the CAS into a race.
-
 No span in either file crosses repositories, and none nests. Immediate mode is the executor's, not
 theirs.
 
@@ -334,15 +330,6 @@ have a named test, and a third pins that the listener is handed the STORED row.
 `INSERT`/`UPDATE`/`DELETE`, declared at the client per spec rule 16, never inferred, and the default
 where anything is unclear is `write`.
 
-**No statement in either file carries a `RETURNING` clause today, so no site declares `writeAll` or
-`writeGet`.** That is the useful half of the answer, and it has one exception waiting to be created:
-`transitionShippingStage` (`issues.ts:300`) does an `UPDATE` and then a separate `getIssue` to return
-the row, and the obvious drizzle spelling of that pair is `.returning()`. drizzle prepares an
-`UPDATE ... RETURNING` with method `all`, so a conversion that takes the tempting shape produces a
-WRITE the executor's lane selection would read as a READ — the exact defect POD-3316/POD-3318 found.
-Either keep the two statements as they are, or use `writeAll`. It is the only site in wave 6 where
-the question arises, and I am keeping the two statements.
-
 Four rows read `deferred`: the statement is prepared into a local and executed in a loop below it
 (`pruneOrphanRefLetters`, `renumberCollidingIssueSeqs`, `assignRepoIdToIssuesUnder`,
 `setIssueLabels`, `markIssueMessagesRead`). The intent is the SQL verb either way; the loop is what
@@ -354,7 +341,6 @@ rule 9 will want batched.
 | ---: | --- | --- | --- | --- | --- |
 | 173 | `upsertIssue` | SELECT | `.get` | read | `get` |
 | 184 | `upsertIssue` | INSERT | `.run` | write | `run` |
-| 314 | `transitionShippingStage` | UPDATE | `.run` | write | `run` |
 | 429 | `getIssue` | SELECT | `.get` | read | `get` |
 | 464 | `listIssueCwdRows` | SELECT | `.all` | read | `all` |
 | 506 | `closedIssueIds` | SELECT | `.all` | read | `all` |

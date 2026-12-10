@@ -229,7 +229,6 @@
       "web:src/app/command-launch-readers.ts": 1140,
       "web:src/app/DockHeaderSlot.tsx": 1137,
       "web:src/lib/sync-progress.ts": 1101,
-      "web:src/features/shipping": 1092,
       "web:src/lib/workspace-request.ts": 1059,
       "web:src/app/flight-deck-display.ts": 977,
       "web:src/app/CommandPaletteBoundary.tsx": 976,

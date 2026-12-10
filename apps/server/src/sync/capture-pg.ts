@@ -885,7 +885,11 @@ export function captureWrite<B>(
 
 /** Refuse changes to the immutable epic receipt before building a Postgres write. */
 function guardedView(builder: PgWriteBuilder, op: WriteOp): PgWriteBuilder {
-  writeGuard({ table: getTableName(builder.config.table), op, upsert: op === 'i' && isUpsert(builder) })
+  writeGuard({
+    table: getTableName(builder.config.table),
+    op,
+    upsert: op === 'i' && isUpsert(builder),
+  })
   return builder
 }
 

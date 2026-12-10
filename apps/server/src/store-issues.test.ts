@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   asIssueId,
   asMachineId,
+  asRepoId,
   firstAdminMemberId,
   integrationReceiptMatches,
 } from '@podium/model'
@@ -289,7 +290,10 @@ describe('store issues', () => {
 
 describe('issue integration receipt store', () => {
   it('persists typed root integration receipts as immutable pre-admission proof', async () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'podium-root-integration-')), 'issue-integration.db')
+    const file = join(
+      mkdtempSync(join(tmpdir(), 'podium-root-integration-')),
+      'issue-integration.db',
+    )
     const childA = {
       issueId: asIssueId('iss_child_a'),
       approvedHeadSha: 'sha-a',
@@ -312,7 +316,9 @@ describe('issue integration receipt store', () => {
     expect(
       await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
     ).toEqual(canonical)
-    expect(await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, 'other-head')).toBeNull()
+    expect(
+      await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, 'other-head'),
+    ).toBeNull()
     await expect(
       s.issueIntegration.recordRootIntegrationReceipt({
         ...receipt,
@@ -337,7 +343,10 @@ describe('issue integration receipt store', () => {
     await s.close()
     const restarted = await openTestStore(file)
     expect(
-      await restarted.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
+      await restarted.issueIntegration.rootIntegrationReceipt(
+        receipt.rootIssueId,
+        receipt.approvedHeadSha,
+      ),
     ).toEqual(canonical)
     await restarted.close()
   })

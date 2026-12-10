@@ -1,5 +1,5 @@
-import type { Trpc } from '@/app/trpc'
 import { useCommands } from '@podium/client-core/react'
+import type { Trpc } from '@/app/trpc'
 /**
  * HOW AN ISSUE ACTION ENDED, TOLD ON THE DEVICE THAT ASKED (POD-6526).
  *

@@ -6667,9 +6667,11 @@ describe('IssueService.integrate (issue #70)', () => {
     const h = await harness()
     const { epic } = await epicWith(h, [{}])
     scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
-    vi.spyOn(h.store.issueIntegration, 'recordRootIntegrationReceipt').mockImplementationOnce(() => {
-      throw new Error('receipt store unavailable')
-    })
+    vi.spyOn(h.store.issueIntegration, 'recordRootIntegrationReceipt').mockImplementationOnce(
+      () => {
+        throw new Error('receipt store unavailable')
+      },
+    )
 
     const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
 

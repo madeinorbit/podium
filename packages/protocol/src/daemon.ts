@@ -1,7 +1,7 @@
 /**
  * Daemon-only wire surface.
  *
- * The browser speaks ClientMessage and ServerMessage. ControlMessage,
+ * The browser speaks ClientMessage and ServerMessage. ControlMessage
  * and DaemonMessage live on the server-to-daemon socket and
  * must not enter the common protocol barrel: their eager Zod schemas otherwise
  * become part of every browser bundle that imports @podium/protocol.

@@ -182,7 +182,7 @@ are not a suite or lean-gate verdict.
   combined per-arm evidence, not a successful full-file gate. Existing budget
   violations in its reports are retained, not presented as new passes.
 - Two pre-existing OFF runtime assertions were reproduced on baseline
-  `bdb9012521` (shipping-lane deletion and two pending unread mutations). The
+  `bdb9012521` (two pending unread mutations). The
   coordinator assigned their repair separately and accepted this issue's
   focused gate; this landing does not claim the complete runtime file is green.
 

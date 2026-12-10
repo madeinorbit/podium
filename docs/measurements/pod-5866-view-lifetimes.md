@@ -17,7 +17,7 @@ Issue detail, settings and automation surfaces now create their view models in t
 
 Detail catalogs and explorer results also belong to their opening. Concurrent openings no longer share a query callback that can retain the first opening. Scalar identity and close-concern controls use shared record readers without creating a detail model. The phone session service keeps its addressed roster in the data layer's existing query-result registry; its last observer releases it, and changing one member reads only that member.
 
-The worklist, board, header, shell chrome and shared phone inbox readers remain always on. Preference, reference lookup, issue activity, navigation activity and session-seat services retain their existing principal lifetime. Mission and launcher ownership remains with POD-5827 and POD-5833. Shipping and proposal screening already create their models in their roots.
+The worklist, board, header, shell chrome and shared phone inbox readers remain always on. Preference, reference lookup, issue activity, navigation activity and session-seat services retain their existing principal lifetime. Mission and launcher ownership remains with POD-5827 and POD-5833. Proposal screening already creates its models in its roots.
 
 ## State preserved across reopening
 

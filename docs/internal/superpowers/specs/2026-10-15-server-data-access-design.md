@@ -211,7 +211,6 @@ Prefix letters are phases, numbers the order inside a phase. Blocking edges in t
 | D3 | Remaining whole-table reads (audit debt, 42 -> 32 entries, each with a reason) | POD-6172 | done, 206eafd6f4 |
 | D4 | Bug: session auto-archive never awaited | POD-6206 | done |
 | D5 | Parked session writes read the row once per operation | POD-6210 | done, 750c077c40 |
-| D6 | Shipping recovery walk reads only open trains | POD-6207 | done, 5fb5b06a5b |
 | D7 | Steward reads only matching subscriptions | POD-6208 | done, d22a8d24ee |
 | D8 | Paged history listings | POD-6209 | done, e4140918a5 |
 | D9 | Bug: search batch reads (also on dev/mw 0c37f9eb50) | POD-6214 | done, ae0361d75f |

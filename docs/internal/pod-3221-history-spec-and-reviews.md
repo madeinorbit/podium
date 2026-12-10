@@ -845,7 +845,6 @@ text: issue artifact "Fable review: untouched layers and Stage A".
 | F6 | `PRAGMA foreign_keys` is a no-op inside a transaction and drizzle migrates inside one, so only the store's own bracket protects the 13 rebuilds; the plan never named it | medium | Bracket travels with the migration operation on its connection; test; step 12, B′ |
 | F7 | Drizzle uses bun's cached `query()`, not `prepare()`; the wrapper must forward the full surface and register as an alias; the statement cache is a behaviour and memory change | medium | Step 5a, step 17 |
 | F8 | Post-commit in-memory mirrors and unguarded interval callbacks were a missing §1.5 category | medium | §1.5 item 8; single-flight and mirror-before-await rules |
-| F9 | Shipping cannot convert as one commit | medium | Family slices; step 6a |
 | F10 | The transfer fence is per connection and the plan implied the scheduler closes the gap | medium | Stated as in-process only until B′; step 12 |
 | F11 | Boundary lint is feasible in the existing shape; it must scan `sql` template bodies; the writer guard needs the `sql\`UPDATE issues` pattern | low | Rule 1, step 5d |
 | F12 | Step 13 is executable; three helper modules carry the fan-out; timers must `unref` | low | Step 13 |

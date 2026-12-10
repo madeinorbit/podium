@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -172,11 +170,6 @@
         "src/modules/sessions/tool-mounts.ts",
         "src/modules/sessions/turn-preview.test.ts",
         "src/modules/sessions/turn-preview.ts",
-        "src/modules/shipping/projection.ts",
-        "src/modules/shipping/queue.test.ts",
-        "src/modules/shipping/queue.ts",
-        "src/modules/shipping/shipwright-router.test.ts",
-        "src/modules/shipping/shipwright-router.ts",
         "src/modules/updates/build-attempt.test.ts",
         "src/modules/updates/build-attempt.ts",
         "src/modules/updates/build-process.ts",
@@ -268,9 +261,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -361,7 +352,6 @@
         "src/live/session-column-reactions.ts",
         "src/live/session-follower.ts",
         "src/llm-error.ts",
-        "src/llm-roles.ts",
         "src/llm.ts",
         "src/log-rate.ts",
         "src/login-catalog.ts",
@@ -393,8 +383,10 @@
         "src/migrations/creation-attachment-source.test.ts",
         "src/migrations/customer-upgrade-fixture.test.ts",
         "src/migrations/dead-sync-feed.test.ts",
+        "src/migrations/delivery-removal.test.ts",
         "src/migrations/drizzle-manifest.generated.ts",
         "src/migrations/drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json",
+        "src/migrations/drizzle/20261210094252_remove-shipper/upgrade-fixture.json",
         "src/migrations/drop-legacy-message-status.test.ts",
         "src/migrations/drop-server-terminal-proof.test.ts",
         "src/migrations/first-flights.test.ts",
@@ -461,8 +453,6 @@
         "src/migrations/session-owner-binding.test.ts",
         "src/migrations/session-owner-is-its-starter.test.ts",
         "src/migrations/session-reconnecting-is-live.test.ts",
-        "src/migrations/shipping-recovery-debt.test.ts",
-        "src/migrations/shipping-train-proof-authority.test.ts",
         "src/migrations/snapshot-catalogue.test.ts",
         "src/migrations/snapshot-catalogue.ts",
         "src/migrations/snapshot-verification.ts",
@@ -986,16 +976,6 @@
         "src/modules/settings/service.ts",
         "src/modules/shells/service.ts",
         "src/modules/shells/sync-write.ts",
-        "src/modules/shipping/index.ts",
-        "src/modules/shipping/lease-projection.test.ts",
-        "src/modules/shipping/lease-projection.ts",
-        "src/modules/shipping/policy.ts",
-        "src/modules/shipping/projection.ts",
-        "src/modules/shipping/queue.ts",
-        "src/modules/shipping/repair-contract.ts",
-        "src/modules/shipping/service.ts",
-        "src/modules/shipping/shipwright-router.ts",
-        "src/modules/shipping/shipwright.ts",
         "src/modules/sync-write/entry.ts",
         "src/modules/sync-write/family-commands.ts",
         "src/modules/sync-write/family.ts",
@@ -1150,7 +1130,6 @@
         "src/store/executor/round-trip-probe.pg.test.ts",
         "src/store/executor/scheduler-workspaces.test.ts",
         "src/store/executor/scheduler.ts",
-        "src/store/executor/service-span.test.ts",
         "src/store/executor/span-side-effects.test.ts",
         "src/store/executor/state-models.test.ts",
         "src/store/executor/state-models.ts",
@@ -1181,6 +1160,7 @@
         "src/store/interactions.golden.test.ts",
         "src/store/interactions.ts",
         "src/store/issue-git-states.ts",
+        "src/store/issue-integration.ts",
         "src/store/issue-listings.ts",
         "src/store/issue-panel.ts",
         "src/store/issue-revision.ts",
@@ -1290,11 +1270,6 @@
         "src/store/settings-audit.ts",
         "src/store/settings.ts",
         "src/store/settings.workspace.test.ts",
-        "src/store/shipping-guards.test.ts",
-        "src/store/shipping-lane-reads.test.ts",
-        "src/store/shipping-uncovered.test.ts",
-        "src/store/shipping.ts",
-        "src/store/shipping.workspace.test.ts",
         "src/store/sign-in-carry-over.ts",
         "src/store/spike/turso-append/client.ts",
         "src/store/spike/turso-append/libsql-driver.test.ts",
@@ -1405,7 +1380,6 @@
         "src/test-support/seed-rows.ts",
         "src/test-support/session-row-seed.ts",
         "src/test-support/session-run.ts",
-        "src/test-support/shipping-store-slice.ts",
         "src/test-support/stage-a-seam.ts",
         "src/test-support/statement-count.ts",
         "src/test-support/store-sql.ts",
@@ -1420,7 +1394,6 @@
         "src/test-support/workspace-seeds/people.ts",
         "src/test-support/workspace-seeds/remaining.ts",
         "src/test-support/workspace-seeds/sessions.ts",
-        "src/test-support/workspace-seeds/shipping.ts",
         "src/test-support/workspace-stores.ts",
         "src/test-support/write-test-backup.ts",
         "src/title-filter.ts",
@@ -1437,15 +1410,12 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
-        "$TURBO_ROOT$/apps/daemon/src/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -1561,7 +1531,6 @@
         "src/live/session-column-reactions.ts",
         "src/live/session-follower.ts",
         "src/llm-error.ts",
-        "src/llm-roles.ts",
         "src/llm.ts",
         "src/locate-proof-route.ts",
         "src/log-rate.ts",
@@ -2499,20 +2468,6 @@
         "src/modules/shells/trpc.test.ts",
         "src/modules/shells/trpc.ts",
         "src/modules/shells/worktree-free.test.ts",
-        "src/modules/shipping/covered-prefix-recovery.statement-count.test.ts",
-        "src/modules/shipping/index.ts",
-        "src/modules/shipping/lane-commit-cost.test.ts",
-        "src/modules/shipping/lease-projection-fold.test.ts",
-        "src/modules/shipping/lease-projection.ts",
-        "src/modules/shipping/policy.ts",
-        "src/modules/shipping/projection.ts",
-        "src/modules/shipping/queue.ts",
-        "src/modules/shipping/repair-contract.ts",
-        "src/modules/shipping/service.test.ts",
-        "src/modules/shipping/service.ts",
-        "src/modules/shipping/shipwright-router.ts",
-        "src/modules/shipping/shipwright.test.ts",
-        "src/modules/shipping/shipwright.ts",
         "src/modules/sync-write/automation-workflow-writes.test.ts",
         "src/modules/sync-write/entry.test.ts",
         "src/modules/sync-write/entry.ts",
@@ -2712,6 +2667,7 @@
         "src/store/index-hints.ts",
         "src/store/interactions.ts",
         "src/store/issue-git-states.ts",
+        "src/store/issue-integration.ts",
         "src/store/issue-listings.ts",
         "src/store/issue-panel.ts",
         "src/store/issue-revision.ts",
@@ -2756,7 +2712,6 @@
         "src/store/sessions.ts",
         "src/store/settings-audit.ts",
         "src/store/settings.ts",
-        "src/store/shipping.ts",
         "src/store/sign-in-carry-over.ts",
         "src/store/table-writes.ts",
         "src/store/transcript-costs.ts",
@@ -2905,9 +2860,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3024,7 +2977,6 @@
         "src/features.ts",
         "src/feed-bootstrap-scaling.test.ts",
         "src/feed-visibility.issue-access.test.ts",
-        "src/feed-visibility.ship-lane.test.ts",
         "src/feed-visibility.statement-count.test.ts",
         "src/feed-visibility.test.ts",
         "src/feed-visibility.ts",
@@ -3159,7 +3111,6 @@
         "src/live/session-column-reactions.ts",
         "src/live/session-follower.ts",
         "src/llm-error.ts",
-        "src/llm-roles.ts",
         "src/llm.ts",
         "src/locate-proof-route.ts",
         "src/log-rate.ts",
@@ -3758,15 +3709,6 @@
         "src/modules/shells/service.ts",
         "src/modules/shells/sync-write.ts",
         "src/modules/shells/trpc.ts",
-        "src/modules/shipping/index.ts",
-        "src/modules/shipping/lease-projection.ts",
-        "src/modules/shipping/policy.ts",
-        "src/modules/shipping/projection.ts",
-        "src/modules/shipping/queue.ts",
-        "src/modules/shipping/repair-contract.ts",
-        "src/modules/shipping/service.ts",
-        "src/modules/shipping/shipwright-router.ts",
-        "src/modules/shipping/shipwright.ts",
         "src/modules/sync-write/entry.ts",
         "src/modules/sync-write/family-commands.ts",
         "src/modules/sync-write/family.ts",
@@ -4043,6 +3985,7 @@
         "src/store/index-hints.ts",
         "src/store/interactions.ts",
         "src/store/issue-git-states.ts",
+        "src/store/issue-integration.ts",
         "src/store/issue-listings.ts",
         "src/store/issue-panel.ts",
         "src/store/issue-revision.ts",
@@ -4091,7 +4034,6 @@
         "src/store/sessions.ts",
         "src/store/settings-audit.ts",
         "src/store/settings.ts",
-        "src/store/shipping.ts",
         "src/store/sign-in-carry-over.ts",
         "src/store/spike/turso-append/namespace.ts",
         "src/store/spike/turso-append/schema.ts",
@@ -4325,9 +4267,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4410,7 +4350,6 @@
         "src/live/session-column-reactions.ts",
         "src/live/session-follower.ts",
         "src/llm-error.ts",
-        "src/llm-roles.ts",
         "src/llm.ts",
         "src/log-rate.ts",
         "src/login-catalog.ts",
@@ -4916,15 +4855,6 @@
         "src/modules/settings/service.ts",
         "src/modules/shells/service.ts",
         "src/modules/shells/sync-write.ts",
-        "src/modules/shipping/index.ts",
-        "src/modules/shipping/lease-projection.ts",
-        "src/modules/shipping/policy.ts",
-        "src/modules/shipping/projection.ts",
-        "src/modules/shipping/queue.ts",
-        "src/modules/shipping/repair-contract.ts",
-        "src/modules/shipping/service.ts",
-        "src/modules/shipping/shipwright-router.ts",
-        "src/modules/shipping/shipwright.ts",
         "src/modules/sync-write/entry.ts",
         "src/modules/sync-write/family-commands.ts",
         "src/modules/sync-write/family.ts",
@@ -5057,6 +4987,7 @@
         "src/store/index-hints.ts",
         "src/store/interactions.ts",
         "src/store/issue-git-states.ts",
+        "src/store/issue-integration.ts",
         "src/store/issue-listings.ts",
         "src/store/issue-panel.ts",
         "src/store/issue-revision.ts",
@@ -5101,7 +5032,6 @@
         "src/store/sessions.ts",
         "src/store/settings-audit.ts",
         "src/store/settings.ts",
-        "src/store/shipping.ts",
         "src/store/sign-in-carry-over.ts",
         "src/store/table-writes.ts",
         "src/store/transcript-costs.ts",
@@ -5152,9 +5082,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

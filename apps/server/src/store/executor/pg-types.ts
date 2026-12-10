@@ -34,7 +34,6 @@
  * normalise.
  */
 
-
 /** Type OIDs the driver converts. */
 export const PG_OID = Object.freeze({
   int8: 20,

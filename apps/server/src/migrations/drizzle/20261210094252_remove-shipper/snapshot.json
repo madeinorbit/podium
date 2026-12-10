@@ -2,9 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "28185835-bc02-4279-bc1a-b4cafc4b7c27",
-  "prevIds": [
-    "008d7422-ae54-4bb1-84ca-9c8624aa2ecc"
-  ],
+  "prevIds": ["008d7422-ae54-4bb1-84ca-9c8624aa2ecc"],
   "ddl": [
     {
       "name": "account_machine_sends",
@@ -13167,15 +13165,9 @@
       "table": "sync_kind"
     },
     {
-      "columns": [
-        "workspace_id",
-        "account_id"
-      ],
+      "columns": ["workspace_id", "account_id"],
       "tableTo": "accounts",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13184,15 +13176,9 @@
       "table": "account_machine_sends"
     },
     {
-      "columns": [
-        "workspace_id",
-        "automation_id"
-      ],
+      "columns": ["workspace_id", "automation_id"],
       "tableTo": "automations",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13201,15 +13187,9 @@
       "table": "automation_runs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id"
-      ],
+      "columns": ["workspace_id", "credential_id"],
       "tableTo": "credentials",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13218,15 +13198,9 @@
       "table": "credential_machines"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id"
-      ],
+      "columns": ["workspace_id", "credential_id"],
       "tableTo": "credentials",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13235,15 +13209,9 @@
       "table": "credential_placements"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id"
-      ],
+      "columns": ["workspace_id", "credential_id"],
       "tableTo": "credentials",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13252,13 +13220,9 @@
       "table": "credential_secrets"
     },
     {
-      "columns": [
-        "user_id"
-      ],
+      "columns": ["user_id"],
       "tableTo": "identity_user",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -13267,13 +13231,9 @@
       "table": "identity_account"
     },
     {
-      "columns": [
-        "account_id"
-      ],
+      "columns": ["account_id"],
       "tableTo": "identity_user",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "nameExplicit": false,
@@ -13282,13 +13242,9 @@
       "table": "identity_membership"
     },
     {
-      "columns": [
-        "account_id"
-      ],
+      "columns": ["account_id"],
       "tableTo": "identity_user",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -13297,13 +13253,9 @@
       "table": "identity_one_time_code"
     },
     {
-      "columns": [
-        "user_id"
-      ],
+      "columns": ["user_id"],
       "tableTo": "identity_user",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
@@ -13312,15 +13264,9 @@
       "table": "identity_session"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13329,15 +13275,9 @@
       "table": "issue_comments"
     },
     {
-      "columns": [
-        "workspace_id",
-        "from_id"
-      ],
+      "columns": ["workspace_id", "from_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13346,15 +13286,9 @@
       "table": "issue_deps"
     },
     {
-      "columns": [
-        "workspace_id",
-        "to_id"
-      ],
+      "columns": ["workspace_id", "to_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13363,15 +13297,9 @@
       "table": "issue_deps"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13380,15 +13308,9 @@
       "table": "issue_git_states"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13397,15 +13319,9 @@
       "table": "issue_labels"
     },
     {
-      "columns": [
-        "workspace_id",
-        "label_id"
-      ],
+      "columns": ["workspace_id", "label_id"],
       "tableTo": "labels",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13414,15 +13330,9 @@
       "table": "issue_labels"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13431,15 +13341,9 @@
       "table": "issue_messages"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13448,15 +13352,9 @@
       "table": "issue_panel_artifacts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13465,15 +13363,9 @@
       "table": "issue_panel_deferred"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13482,15 +13374,9 @@
       "table": "issue_panel_states"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13499,15 +13385,9 @@
       "table": "issue_panel_todos"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13516,15 +13396,9 @@
       "table": "issue_text_revisions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "parent_id"
-      ],
+      "columns": ["workspace_id", "parent_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": true,
@@ -13533,15 +13407,9 @@
       "table": "issues"
     },
     {
-      "columns": [
-        "workspace_id",
-        "superseded_by"
-      ],
+      "columns": ["workspace_id", "superseded_by"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": true,
@@ -13550,15 +13418,9 @@
       "table": "issues"
     },
     {
-      "columns": [
-        "workspace_id",
-        "duplicate_of"
-      ],
+      "columns": ["workspace_id", "duplicate_of"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": true,
@@ -13567,15 +13429,9 @@
       "table": "issues"
     },
     {
-      "columns": [
-        "workspace_id",
-        "root_issue_id"
-      ],
+      "columns": ["workspace_id", "root_issue_id"],
       "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "RESTRICT",
       "nameExplicit": true,
@@ -13584,15 +13440,9 @@
       "table": "root_integration_receipts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "tableTo": "session_observation_checkpoints",
-      "columnsTo": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columnsTo": ["workspace_id", "session_id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13601,15 +13451,9 @@
       "table": "session_observation_rebinds"
     },
     {
-      "columns": [
-        "workspace_id",
-        "revision_id"
-      ],
+      "columns": ["workspace_id", "revision_id"],
       "tableTo": "workflow_revisions",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "RESTRICT",
       "nameExplicit": true,
@@ -13618,15 +13462,9 @@
       "table": "workflow_bindings"
     },
     {
-      "columns": [
-        "workspace_id",
-        "workflow_id"
-      ],
+      "columns": ["workspace_id", "workflow_id"],
       "tableTo": "workflows",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13635,15 +13473,9 @@
       "table": "workflow_revisions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "run_id"
-      ],
+      "columns": ["workspace_id", "run_id"],
       "tableTo": "workflow_runs",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": true,
@@ -13652,15 +13484,9 @@
       "table": "workflow_run_steps"
     },
     {
-      "columns": [
-        "workspace_id",
-        "revision_id"
-      ],
+      "columns": ["workspace_id", "revision_id"],
       "tableTo": "workflow_revisions",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "RESTRICT",
       "nameExplicit": true,
@@ -13669,15 +13495,9 @@
       "table": "workflow_runs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "supersedes_run_id"
-      ],
+      "columns": ["workspace_id", "supersedes_run_id"],
       "tableTo": "workflow_runs",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
+      "columnsTo": ["workspace_id", "id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": true,
@@ -13686,13 +13506,9 @@
       "table": "workflow_runs"
     },
     {
-      "columns": [
-        "undrained"
-      ],
+      "columns": ["undrained"],
       "tableTo": "sync_capture_guard",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "nameExplicit": true,
@@ -13701,1342 +13517,910 @@
       "table": "sync_capture"
     },
     {
-      "columns": [
-        "workspace_id",
-        "account_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "account_id", "machine_id"],
       "nameExplicit": true,
       "name": "account_machine_sends_pk",
       "entityType": "pks",
       "table": "account_machine_sends"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "accounts_pk",
       "entityType": "pks",
       "table": "accounts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "agent_profiles_pk",
       "entityType": "pks",
       "table": "agent_profiles"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "approval_requests_pk",
       "entityType": "pks",
       "table": "approval_requests"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id",
-        "upload_id"
-      ],
+      "columns": ["workspace_id", "issue_id", "upload_id"],
       "nameExplicit": true,
       "name": "artifact_uploads_pk",
       "entityType": "pks",
       "table": "artifact_uploads"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "automation_runs_pk",
       "entityType": "pks",
       "table": "automation_runs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "automations_pk",
       "entityType": "pks",
       "table": "automations"
     },
     {
-      "columns": [
-        "workspace_id",
-        "old_token_hash"
-      ],
+      "columns": ["workspace_id", "old_token_hash"],
       "nameExplicit": true,
       "name": "carried_sign_ins_pk",
       "entityType": "pks",
       "table": "carried_sign_ins"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "chatgpt_sign_in_attempts_pk",
       "entityType": "pks",
       "table": "chatgpt_sign_in_attempts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "machine_id",
-        "path"
-      ],
+      "columns": ["workspace_id", "user_id", "machine_id", "path"],
       "nameExplicit": true,
       "name": "checkout_lost_pk",
       "entityType": "pks",
       "table": "checkout_lost"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "user_id", "machine_id"],
       "nameExplicit": true,
       "name": "checkout_reach_pk",
       "entityType": "pks",
       "table": "checkout_reach"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "path"
-      ],
+      "columns": ["workspace_id", "machine_id", "path"],
       "nameExplicit": true,
       "name": "checkouts_pk",
       "entityType": "pks",
       "table": "checkouts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "token_hash"
-      ],
+      "columns": ["workspace_id", "token_hash"],
       "nameExplicit": true,
       "name": "client_sessions_pk",
       "entityType": "pks",
       "table": "client_sessions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "concertmaster_entries_pk",
       "entityType": "pks",
       "table": "concertmaster_entries"
     },
     {
-      "columns": [
-        "workspace_id",
-        "podium_id"
-      ],
+      "columns": ["workspace_id", "podium_id"],
       "nameExplicit": true,
       "name": "conversation_identities_pk",
       "entityType": "pks",
       "table": "conversation_identities"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "native_id",
-        "sequence"
-      ],
+      "columns": ["workspace_id", "machine_id", "native_id", "sequence"],
       "nameExplicit": true,
       "name": "conversation_segment_incarnations_pk",
       "entityType": "pks",
       "table": "conversation_segment_incarnations"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "native_id"
-      ],
+      "columns": ["workspace_id", "machine_id", "native_id"],
       "nameExplicit": true,
       "name": "conversation_segments_pk",
       "entityType": "pks",
       "table": "conversation_segments"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "conversations_pk",
       "entityType": "pks",
       "table": "conversations"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "credential_id", "machine_id"],
       "nameExplicit": true,
       "name": "credential_machines_pk",
       "entityType": "pks",
       "table": "credential_machines"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id",
-        "machine_id",
-        "kind"
-      ],
+      "columns": ["workspace_id", "credential_id", "machine_id", "kind"],
       "nameExplicit": true,
       "name": "credential_placements_pk",
       "entityType": "pks",
       "table": "credential_placements"
     },
     {
-      "columns": [
-        "workspace_id",
-        "credential_id",
-        "version"
-      ],
+      "columns": ["workspace_id", "credential_id", "version"],
       "nameExplicit": true,
       "name": "credential_secrets_pk",
       "entityType": "pks",
       "table": "credential_secrets"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "credentials_pk",
       "entityType": "pks",
       "table": "credentials"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "effects_pk",
       "entityType": "pks",
       "table": "effects"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "repo_path",
-        "ref"
-      ],
+      "columns": ["workspace_id", "machine_id", "repo_path", "ref"],
       "nameExplicit": true,
       "name": "git_ref_tips_pk",
       "entityType": "pks",
       "table": "git_ref_tips"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "machine_id"],
       "nameExplicit": true,
       "name": "git_watch_lists_pk",
       "entityType": "pks",
       "table": "git_watch_lists"
     },
     {
-      "columns": [
-        "workspace_id",
-        "resource_kind",
-        "resource_id",
-        "grantee"
-      ],
+      "columns": ["workspace_id", "resource_kind", "resource_id", "grantee"],
       "nameExplicit": true,
       "name": "grant_audiences_pk",
       "entityType": "pks",
       "table": "grant_audiences"
     },
     {
-      "columns": [
-        "workspace_id",
-        "resource_kind",
-        "resource_id",
-        "grantee",
-        "verb"
-      ],
+      "columns": ["workspace_id", "resource_kind", "resource_id", "grantee", "verb"],
       "nameExplicit": true,
       "name": "grants_pk",
       "entityType": "pks",
       "table": "grants"
     },
     {
-      "columns": [
-        "workspace_id",
-        "member_id"
-      ],
+      "columns": ["workspace_id", "member_id"],
       "nameExplicit": false,
       "name": "identity_membership_pk",
       "entityType": "pks",
       "table": "identity_membership"
     },
     {
-      "columns": [
-        "workspace_id",
-        "version"
-      ],
+      "columns": ["workspace_id", "version"],
       "nameExplicit": false,
       "name": "identity_membership_event_pk",
       "entityType": "pks",
       "table": "identity_membership_event"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_comments_pk",
       "entityType": "pks",
       "table": "issue_comments"
     },
     {
-      "columns": [
-        "workspace_id",
-        "from_id",
-        "to_id",
-        "type"
-      ],
+      "columns": ["workspace_id", "from_id", "to_id", "type"],
       "nameExplicit": true,
       "name": "issue_deps_pk",
       "entityType": "pks",
       "table": "issue_deps"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "nameExplicit": true,
       "name": "issue_git_states_pk",
       "entityType": "pks",
       "table": "issue_git_states"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id",
-        "label_id"
-      ],
+      "columns": ["workspace_id", "issue_id", "label_id"],
       "nameExplicit": true,
       "name": "issue_labels_pk",
       "entityType": "pks",
       "table": "issue_labels"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "issue_message_id"
-      ],
+      "columns": ["workspace_id", "user_id", "issue_message_id"],
       "nameExplicit": true,
       "name": "issue_message_user_state_pk",
       "entityType": "pks",
       "table": "issue_message_user_state"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_messages_pk",
       "entityType": "pks",
       "table": "issue_messages"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_panel_artifacts_pk",
       "entityType": "pks",
       "table": "issue_panel_artifacts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_panel_deferred_pk",
       "entityType": "pks",
       "table": "issue_panel_deferred"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_panel_states_pk",
       "entityType": "pks",
       "table": "issue_panel_states"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_panel_todos_pk",
       "entityType": "pks",
       "table": "issue_panel_todos"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "issue_id"],
       "nameExplicit": true,
       "name": "issue_ref_letters_pk",
       "entityType": "pks",
       "table": "issue_ref_letters"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "issue_id"
-      ],
+      "columns": ["workspace_id", "user_id", "issue_id"],
       "nameExplicit": true,
       "name": "issue_user_state_pk",
       "entityType": "pks",
       "table": "issue_user_state"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issues_pk",
       "entityType": "pks",
       "table": "issues"
     },
     {
-      "columns": [
-        "workspace_id",
-        "kind",
-        "job_key"
-      ],
+      "columns": ["workspace_id", "kind", "job_key"],
       "nameExplicit": true,
       "name": "jobs_pk",
       "entityType": "pks",
       "table": "jobs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "repo_id",
-        "name"
-      ],
+      "columns": ["workspace_id", "repo_id", "name"],
       "nameExplicit": true,
       "name": "locks_pk",
       "entityType": "pks",
       "table": "locks"
     },
     {
-      "columns": [
-        "workspace_id",
-        "command_id",
-        "name"
-      ],
+      "columns": ["workspace_id", "command_id", "name"],
       "nameExplicit": true,
       "name": "machine_command_files_pk",
       "entityType": "pks",
       "table": "machine_command_files"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "machine_id"],
       "nameExplicit": true,
       "name": "machine_command_heads_pk",
       "entityType": "pks",
       "table": "machine_command_heads"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "machine_commands_pk",
       "entityType": "pks",
       "table": "machine_commands"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "machine_id"],
       "nameExplicit": true,
       "name": "machine_links_pk",
       "entityType": "pks",
       "table": "machine_links"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "topic"
-      ],
+      "columns": ["workspace_id", "machine_id", "topic"],
       "nameExplicit": true,
       "name": "machine_nudges_pk",
       "entityType": "pks",
       "table": "machine_nudges"
     },
     {
-      "columns": [
-        "workspace_id",
-        "code_hash"
-      ],
+      "columns": ["workspace_id", "code_hash"],
       "nameExplicit": true,
       "name": "machine_pairing_codes_pk",
       "entityType": "pks",
       "table": "machine_pairing_codes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "machine_id"],
       "nameExplicit": true,
       "name": "machine_quota_readings_pk",
       "entityType": "pks",
       "table": "machine_quota_readings"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "machine_id"],
       "nameExplicit": true,
       "name": "machine_report_heads_pk",
       "entityType": "pks",
       "table": "machine_report_heads"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "epoch",
-        "seq"
-      ],
+      "columns": ["workspace_id", "machine_id", "epoch", "seq"],
       "nameExplicit": true,
       "name": "machine_reports_parked_pk",
       "entityType": "pks",
       "table": "machine_reports_parked"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "scope",
-        "scope_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "machine_id", "scope", "scope_id", "key"],
       "nameExplicit": true,
       "name": "machine_setting_state_pk",
       "entityType": "pks",
       "table": "machine_setting_state"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "machines_pk",
       "entityType": "pks",
       "table": "machines"
     },
     {
-      "columns": [
-        "workspace_id",
-        "job_kind",
-        "run_key"
-      ],
+      "columns": ["workspace_id", "job_kind", "run_key"],
       "nameExplicit": true,
       "name": "maintenance_commands_pk",
       "entityType": "pks",
       "table": "maintenance_commands"
     },
     {
-      "columns": [
-        "workspace_id",
-        "member_id"
-      ],
+      "columns": ["workspace_id", "member_id"],
       "nameExplicit": false,
       "name": "member_window_presence_pk",
       "entityType": "pks",
       "table": "member_window_presence"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "memory_fact_evidence_pk",
       "entityType": "pks",
       "table": "memory_fact_evidence"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "memory_facts_pk",
       "entityType": "pks",
       "table": "memory_facts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "message_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "message_id", "session_id"],
       "nameExplicit": true,
       "name": "message_reads_pk",
       "entityType": "pks",
       "table": "message_reads"
     },
     {
-      "columns": [
-        "workspace_id",
-        "issue_key",
-        "day"
-      ],
+      "columns": ["workspace_id", "issue_key", "day"],
       "nameExplicit": true,
       "name": "message_spawn_budgets_pk",
       "entityType": "pks",
       "table": "message_spawn_budgets"
     },
     {
-      "columns": [
-        "workspace_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "key"],
       "nameExplicit": true,
       "name": "message_wake_cooldowns_pk",
       "entityType": "pks",
       "table": "message_wake_cooldowns"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "messages_pk",
       "entityType": "pks",
       "table": "messages"
     },
     {
-      "columns": [
-        "workspace_id",
-        "owner_user_id",
-        "harness",
-        "fingerprint"
-      ],
+      "columns": ["workspace_id", "owner_user_id", "harness", "fingerprint"],
       "nameExplicit": true,
       "name": "native_login_opt_ins_pk",
       "entityType": "pks",
       "table": "native_login_opt_ins"
     },
     {
-      "columns": [
-        "workspace_id",
-        "owner_user_id",
-        "harness",
-        "fingerprint",
-        "machine_id"
-      ],
+      "columns": ["workspace_id", "owner_user_id", "harness", "fingerprint", "machine_id"],
       "nameExplicit": true,
       "name": "native_login_transfers_pk",
       "entityType": "pks",
       "table": "native_login_transfers"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "notices_pk",
       "entityType": "pks",
       "table": "notices"
     },
     {
-      "columns": [
-        "workspace_id",
-        "fact_key",
-        "target"
-      ],
+      "columns": ["workspace_id", "fact_key", "target"],
       "nameExplicit": true,
       "name": "notification_facts_pk",
       "entityType": "pks",
       "table": "notification_facts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "offers_pk",
       "entityType": "pks",
       "table": "offers"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "operations_pk",
       "entityType": "pks",
       "table": "operations"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "pending_interactions_pk",
       "entityType": "pks",
       "table": "pending_interactions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "pending_uploads_pk",
       "entityType": "pks",
       "table": "pending_uploads"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "kind",
-        "id"
-      ],
+      "columns": ["workspace_id", "user_id", "kind", "id"],
       "nameExplicit": true,
       "name": "pins_pk",
       "entityType": "pks",
       "table": "pins"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "queued_messages_pk",
       "entityType": "pks",
       "table": "queued_messages"
     },
     {
-      "columns": [
-        "workspace_id",
-        "account_key",
-        "window_key",
-        "resets_at_bucket"
-      ],
+      "columns": ["workspace_id", "account_key", "window_key", "resets_at_bucket"],
       "nameExplicit": true,
       "name": "quota_windows_pk",
       "entityType": "pks",
       "table": "quota_windows"
     },
     {
-      "columns": [
-        "workspace_id",
-        "reader",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "reader", "session_id"],
       "nameExplicit": true,
       "name": "recap_watermarks_pk",
       "entityType": "pks",
       "table": "recap_watermarks"
     },
     {
-      "columns": [
-        "workspace_id",
-        "repo_id"
-      ],
+      "columns": ["workspace_id", "repo_id"],
       "nameExplicit": true,
       "name": "repo_draft_seq_pk",
       "entityType": "pks",
       "table": "repo_draft_seq"
     },
     {
-      "columns": [
-        "workspace_id",
-        "repo_id"
-      ],
+      "columns": ["workspace_id", "repo_id"],
       "nameExplicit": true,
       "name": "repo_prefixes_pk",
       "entityType": "pks",
       "table": "repo_prefixes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "path"
-      ],
+      "columns": ["workspace_id", "machine_id", "path"],
       "nameExplicit": true,
       "name": "repos_pk",
       "entityType": "pks",
       "table": "repos"
     },
     {
-      "columns": [
-        "workspace_id",
-        "root_issue_id",
-        "approved_head_sha"
-      ],
+      "columns": ["workspace_id", "root_issue_id", "approved_head_sha"],
       "nameExplicit": true,
       "name": "root_integration_receipts_pk",
       "entityType": "pks",
       "table": "root_integration_receipts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "runtime_event_checkpoints_pk",
       "entityType": "pks",
       "table": "runtime_event_checkpoints"
     },
     {
-      "columns": [
-        "workspace_id",
-        "projector"
-      ],
+      "columns": ["workspace_id", "projector"],
       "nameExplicit": true,
       "name": "runtime_event_projection_cursors_pk",
       "entityType": "pks",
       "table": "runtime_event_projection_cursors"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_drafts_pk",
       "entityType": "pks",
       "table": "session_drafts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_message_hops_pk",
       "entityType": "pks",
       "table": "session_message_hops"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_observation_checkpoints_pk",
       "entityType": "pks",
       "table": "session_observation_checkpoints"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_observation_rebinds_pk",
       "entityType": "pks",
       "table": "session_observation_rebinds"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_parking_facts_pk",
       "entityType": "pks",
       "table": "session_parking_facts"
     },
     {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "session_id"],
       "nameExplicit": true,
       "name": "session_tool_tokens_pk",
       "entityType": "pks",
       "table": "session_tool_tokens"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "user_id", "session_id"],
       "nameExplicit": true,
       "name": "session_user_state_pk",
       "entityType": "pks",
       "table": "session_user_state"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "sessions_pk",
       "entityType": "pks",
       "table": "sessions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "user_id", "session_id"],
       "nameExplicit": true,
       "name": "snoozes_pk",
       "entityType": "pks",
       "table": "snoozes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "key"],
       "nameExplicit": true,
       "name": "steward_state_pk",
       "entityType": "pks",
       "table": "steward_state"
     },
     {
-      "columns": [
-        "workspace_id",
-        "subscription_id",
-        "event_id"
-      ],
+      "columns": ["workspace_id", "subscription_id", "event_id"],
       "nameExplicit": true,
       "name": "subscription_deliveries_pk",
       "entityType": "pks",
       "table": "subscription_deliveries"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "subscriptions_pk",
       "entityType": "pks",
       "table": "subscriptions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "worktree"
-      ],
+      "columns": ["workspace_id", "user_id", "worktree"],
       "nameExplicit": true,
       "name": "tab_order_pk",
       "entityType": "pks",
       "table": "tab_order"
     },
     {
-      "columns": [
-        "workspace_id",
-        "machine_id",
-        "native_id"
-      ],
+      "columns": ["workspace_id", "machine_id", "native_id"],
       "nameExplicit": true,
       "name": "transcript_costs_pk",
       "entityType": "pks",
       "table": "transcript_costs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "mutation_id"
-      ],
+      "columns": ["workspace_id", "mutation_id"],
       "nameExplicit": true,
       "name": "upstream_outbox_pk",
       "entityType": "pks",
       "table": "upstream_outbox"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "worktree_key"
-      ],
+      "columns": ["workspace_id", "user_id", "worktree_key"],
       "nameExplicit": true,
       "name": "user_dock_shell_pk",
       "entityType": "pks",
       "table": "user_dock_shell"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "user_id", "key"],
       "nameExplicit": true,
       "name": "user_layout_pk",
       "entityType": "pks",
       "table": "user_layout"
     },
     {
-      "columns": [
-        "workspace_id",
-        "user_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "user_id", "key"],
       "nameExplicit": true,
       "name": "user_preferences_pk",
       "entityType": "pks",
       "table": "user_preferences"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "users_pk",
       "entityType": "pks",
       "table": "users"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "vault_key_pk",
       "entityType": "pks",
       "table": "vault_key"
     },
     {
-      "columns": [
-        "workspace_id",
-        "target_kind",
-        "target_id"
-      ],
+      "columns": ["workspace_id", "target_kind", "target_id"],
       "nameExplicit": true,
       "name": "workflow_bindings_pk",
       "entityType": "pks",
       "table": "workflow_bindings"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "workflow_revisions_pk",
       "entityType": "pks",
       "table": "workflow_revisions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "run_id",
-        "step_id"
-      ],
+      "columns": ["workspace_id", "run_id", "step_id"],
       "nameExplicit": true,
       "name": "workflow_run_steps_pk",
       "entityType": "pks",
       "table": "workflow_run_steps"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "workflow_runs_pk",
       "entityType": "pks",
       "table": "workflow_runs"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "workflows_pk",
       "entityType": "pks",
       "table": "workflows"
     },
     {
-      "columns": [
-        "workspace_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "key"],
       "nameExplicit": true,
       "name": "workspace_meta_pk",
       "entityType": "pks",
       "table": "workspace_meta"
     },
     {
-      "columns": [
-        "workspace_id",
-        "key"
-      ],
+      "columns": ["workspace_id", "key"],
       "nameExplicit": true,
       "name": "workspace_secrets_pk",
       "entityType": "pks",
       "table": "workspace_secrets"
     },
     {
-      "columns": [
-        "workspace_id",
-        "mutation_id"
-      ],
+      "columns": ["workspace_id", "mutation_id"],
       "nameExplicit": true,
       "name": "applied_mutations_pk",
       "entityType": "pks",
       "table": "applied_mutations"
     },
     {
-      "columns": [
-        "workspace_id",
-        "seq"
-      ],
+      "columns": ["workspace_id", "seq"],
       "nameExplicit": false,
       "name": "changes_pk",
       "entityType": "pks",
       "table": "changes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "human_id"
-      ],
+      "columns": ["workspace_id", "human_id"],
       "nameExplicit": false,
       "name": "sync_access_moves_pk",
       "entityType": "pks",
       "table": "sync_access_moves"
     },
     {
-      "columns": [
-        "workspace_id"
-      ],
+      "columns": ["workspace_id"],
       "nameExplicit": true,
       "name": "sync_feed_pk",
       "entityType": "pks",
       "table": "sync_feed"
     },
     {
-      "columns": [
-        "workspace_id",
-        "kind"
-      ],
+      "columns": ["workspace_id", "kind"],
       "nameExplicit": false,
       "name": "sync_kind_pk",
       "entityType": "pks",
       "table": "sync_kind"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_account_pk",
       "table": "identity_account",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_invitation_pk",
       "table": "identity_invitation",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_one_time_code_pk",
       "table": "identity_one_time_code",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_session_pk",
       "table": "identity_session",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_user_pk",
       "table": "identity_user",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "identity_verification_pk",
       "table": "identity_verification",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "workspace_id"
-      ],
+      "columns": ["workspace_id"],
       "nameExplicit": false,
       "name": "identity_workspace_revision_pk",
       "table": "identity_workspace_revision",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "issue_text_revisions_pk",
       "table": "issue_text_revisions",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "labels_pk",
       "table": "labels",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "lock_waiters_pk",
       "table": "lock_waiters",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "name": "meta_pk",
       "table": "meta",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "podium_events_pk",
       "table": "podium_events",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "name": "server_secrets_pk",
       "table": "server_secrets",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "settings_audit_events_pk",
       "table": "settings_audit_events",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "workflow_events_pk",
       "table": "workflow_events",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "sync_capture_pk",
       "table": "sync_capture",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "sync_capture_guard_pk",
       "table": "sync_capture_guard",
@@ -19097,159 +18481,112 @@
       "table": "changes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "name"
-      ],
+      "columns": ["workspace_id", "name"],
       "nameExplicit": true,
       "name": "agent_profiles_name_unique",
       "entityType": "uniques",
       "table": "agent_profiles"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "issue_text_revisions_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "issue_text_revisions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "labels_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "labels"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "lock_waiters_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "lock_waiters"
     },
     {
-      "columns": [
-        "workspace_id",
-        "repo_id",
-        "name",
-        "session_id"
-      ],
+      "columns": ["workspace_id", "repo_id", "name", "session_id"],
       "nameExplicit": false,
       "name": "lock_waiters_workspace_id_repo_id_name_session_id_unique",
       "entityType": "uniques",
       "table": "lock_waiters"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "podium_events_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "podium_events"
     },
     {
-      "columns": [
-        "workspace_id",
-        "prefix"
-      ],
+      "columns": ["workspace_id", "prefix"],
       "nameExplicit": true,
       "name": "repo_prefixes_prefix_unique",
       "entityType": "uniques",
       "table": "repo_prefixes"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "settings_audit_events_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "settings_audit_events"
     },
     {
-      "columns": [
-        "workspace_id",
-        "id"
-      ],
+      "columns": ["workspace_id", "id"],
       "nameExplicit": true,
       "name": "workflow_events_workspace_id_id_unique",
       "entityType": "uniques",
       "table": "workflow_events"
     },
     {
-      "columns": [
-        "workspace_id",
-        "workflow_id",
-        "version"
-      ],
+      "columns": ["workspace_id", "workflow_id", "version"],
       "nameExplicit": false,
       "name": "workflow_revisions_workspace_id_workflow_id_version_unique",
       "entityType": "uniques",
       "table": "workflow_revisions"
     },
     {
-      "columns": [
-        "workspace_id",
-        "run_id",
-        "position"
-      ],
+      "columns": ["workspace_id", "run_id", "position"],
       "nameExplicit": false,
       "name": "workflow_run_steps_workspace_id_run_id_position_unique",
       "entityType": "uniques",
       "table": "workflow_run_steps"
     },
     {
-      "columns": [
-        "token_hash"
-      ],
+      "columns": ["token_hash"],
       "nameExplicit": false,
       "name": "identity_invitation_token_hash_unique",
       "entityType": "uniques",
       "table": "identity_invitation"
     },
     {
-      "columns": [
-        "code_hash"
-      ],
+      "columns": ["code_hash"],
       "nameExplicit": false,
       "name": "identity_one_time_code_code_hash_unique",
       "entityType": "uniques",
       "table": "identity_one_time_code"
     },
     {
-      "columns": [
-        "claim_id"
-      ],
+      "columns": ["claim_id"],
       "nameExplicit": false,
       "name": "identity_one_time_code_claim_id_unique",
       "entityType": "uniques",
       "table": "identity_one_time_code"
     },
     {
-      "columns": [
-        "token"
-      ],
+      "columns": ["token"],
       "nameExplicit": false,
       "name": "identity_session_token_unique",
       "entityType": "uniques",
       "table": "identity_session"
     },
     {
-      "columns": [
-        "email"
-      ],
+      "columns": ["email"],
       "nameExplicit": false,
       "name": "identity_user_email_unique",
       "entityType": "uniques",

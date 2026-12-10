@@ -2455,10 +2455,10 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 
 | Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
 | --- | --- | --- | --- | --- | --- | --- |
-| S0446 `store/append-only.ts:537` **ShippingGuardError.name** | `inferred value/definition` | constructor/initializer | ShippingGuardError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
-| S0447 `store/append-only.ts:538` **ShippingGuardError.code** | `inferred value/definition` | constructor/initializer | ShippingGuardError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
-| S0448 `store/append-only.ts:539` **ShippingGuardError.errno** | `number` | constructor/initializer | ShippingGuardError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
-| S0449 `store/append-only.ts:540` **ShippingGuardError.byteOffset** | `number` | constructor/initializer | ShippingGuardError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
+| S0446 `store/append-only.ts:537` **ImmutableReceiptError.name** | `inferred value/definition` | constructor/initializer | ImmutableReceiptError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
+| S0447 `store/append-only.ts:538` **ImmutableReceiptError.code** | `inferred value/definition` | constructor/initializer | ImmutableReceiptError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
+| S0448 `store/append-only.ts:539` **ImmutableReceiptError.errno** | `number` | constructor/initializer | ImmutableReceiptError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
+| S0449 `store/append-only.ts:540` **ImmutableReceiptError.byteOffset** | `number` | constructor/initializer | ImmutableReceiptError consumers | wiring/code only | **delete** | coverage-only code constant or operation-local helper field; no between-request state to migrate |
 
 ### store/artifact-uploads.ts
 

@@ -3,9 +3,9 @@ import {
   decideWave,
   deliveryRefusalReason,
   machineCanTakeDelivery,
-  machineRefusesDelivery,
   machineCanTakeTargetPlatform,
   machineCanUseTargetTrust,
+  machineRefusesDelivery,
   offeredDeliveries,
   planWave,
   type WaveMachine,
@@ -232,7 +232,10 @@ describe('compatibility-window delivery capability', () => {
     expect(plan([mac])).toEqual([])
     // A 0.1.0 VPS daemon listed its deliveries and stays a normal rollout target.
     expect(
-      machineRefusesDelivery({ ...mac, deliveryCaps: ['update.delivery.feed', 'update.delivery.bundle'] }),
+      machineRefusesDelivery({
+        ...mac,
+        deliveryCaps: ['update.delivery.feed', 'update.delivery.bundle'],
+      }),
     ).toBe(false)
   })
 
