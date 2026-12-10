@@ -259,7 +259,7 @@ export class SessionMachineReconciler {
    *   unless a start or a reattach was sent to it after the request (the daemon could not have
    *   listed it), or its label is alive on the machine (the daemon holds no record of a process
    *   that runs, such as one started before its database existed): that one is ordered picked
-   *   up again. Headless rows are left to step 6.
+   *   up again.
    * - f. A session this machine has no row for: logged, nothing more.
    * - g. The other labels alive on the machine: the two census repairs.
    *

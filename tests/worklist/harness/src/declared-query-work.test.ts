@@ -1,26 +1,26 @@
-import { omitGone } from '@podium/client-graph/lookup'
-import { writeFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { SessionView } from '@podium/client-core/session-values'
+import { residentIds } from '@podium/client-graph/enumerate'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { omitGone } from '@podium/client-graph/lookup'
 import { MobxPool } from '@podium/client-graph/pool'
-import { residentIds } from '@podium/client-graph/enumerate'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
 import type { ReaderQuestion } from '@podium/client-graph/shared/reader-questions'
 import type { RowRecord } from '@podium/client-graph/shared/source'
 import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
-import type { SessionView } from '@podium/client-core/session-values'
 import { autorun, compareStructural, getDependencyTree, untracked } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { poolScreenCellsAt } from './pool-screen-work'
 import {
   assertScreenWork,
   SCREEN_ACTIONS,
-  screenWorkVerdicts,
   type ScreenWorkCell,
+  screenWorkVerdicts,
 } from './screen-work-ratios'
 import { insideArm, insideReader, measureWork, type WorkCounts } from './work-meter'
-import { fullDevice } from '@podium/client-graph/full-device-fixture'
 
 const now = Date.parse('2026-10-03T12:00:00Z'),
   old = '2020-01-01T00:00:00Z'
@@ -112,11 +112,13 @@ function fixture(scale: number) {
     },
   })
   const values = new Map(rows.map((row) => [`${row.kind}:${row.id}`, row.value]))
-  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, {
-    load: (entity, id) => values.get(`${entity}:${id}`),
-    worklist: 'demand',
-    schedule: () => () => {},
-  }))
+  const pool = fullDevice(
+    new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, {
+      load: (entity, id) => values.get(`${entity}:${id}`),
+      worklist: 'demand',
+      schedule: () => () => {},
+    }),
+  )
   pool.apply({ type: 'replace', rows })
   const patch = (kind: 'issue' | 'session', id: string, value: object) => {
     values.set(`${kind}:${id}`, value as RowRecord['value'])
@@ -324,7 +326,9 @@ describe('pool screens work ratios: declared query incrementality', () => {
 
 describe('pool screens work ratios: declared query screen counters', () => {
   it('keeps the original summary, roster and count mechanisms green under the scripted clicks', async () => {
-    const only = new Set(['issue-page.detail', 'issue-page.panel',
+    const only = new Set([
+      'issue-page.detail',
+      'issue-page.panel',
       'issue-page.phone',
       'issue-page.inspector',
       'issue-page.catalog',

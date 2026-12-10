@@ -545,7 +545,7 @@ const ConversationTranscript = observer(function ConversationTranscript({
       livePendingAskIndex={chat.view.livePendingAskIndex}
       pendingAskBlock={chat.view.pendingAskBlock}
       lastAnswerBlockIndex={chat.view.presentation.lastAnswer.blockIndex}
-      // Every conversation folds context blocks (POD-7777), headless or not.
+      // Every conversation folds context blocks (POD-7777).
       collapseContext
       stickyEnabled={chat.view.stickyEnabled}
       isOperatorPromptRow={chat.view.isOperatorPromptRow}

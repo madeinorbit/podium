@@ -231,9 +231,7 @@ describe('validateStructure', () => {
       ...relationsOf('issue').sessions!,
       inverse: 'anyIssue',
     } as RelationSpec
-    expect(validateStructure(schema).join('\n')).toMatch(
-      /declares the same edge as session\.issue/,
-    )
+    expect(validateStructure(schema).join('\n')).toMatch(/declares the same edge as session\.issue/)
   })
 
   it('fires when a relation name collides with a declared field name', () => {

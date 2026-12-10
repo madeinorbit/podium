@@ -534,7 +534,7 @@ export function directSessionVisibility(
 
 /** The members group (see the header). */
 export interface Members {
-  /** R2: the explicit members (`issue.sessions`: headless out, twins collapsed), id order. */
+  /** R2: the explicit members (`issue.sessions`: twins collapsed), id order. */
   readonly seatIds: readonly string[]
   /** R3 alone: the lane's sessions with no `issueId`, id order. */
   readonly laneMemberIds: readonly string[]
@@ -724,7 +724,7 @@ export function rosterIdsPartOf(
  * R2's exited seats, not archived, that may still want the human (POD-2171):
  * the ones that crashed (`crashed`, the live summary's list) and the ones
  * holding an open pending interaction. Both are R2 seats (`seatIds`, the
- * declared `session.issue` membership: headless out, twins collapsed), never a
+ * declared `session.issue` membership: twins collapsed), never a
  * raw `issueId`, and never chosen by the display window. Only candidates: the delegate role verdict
  * (`coordinatedSeat`, through `exceptionSeatsOf`) decides whether one asks, by
  * the same rule as every other seat. The two sources keep the scan small: a

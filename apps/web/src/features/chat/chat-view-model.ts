@@ -259,7 +259,7 @@ export class ChatViewModel {
   }
   isOperatorPromptRow = (row: ChatRow): boolean =>
     isOperatorPromptRow(row, {
-      // Every conversation folds context blocks (POD-7777), headless or not.
+      // Every conversation folds context blocks (POD-7777).
       collapseMachineContext: true,
       operatorTextOf: () =>
         row.kind === 'block'

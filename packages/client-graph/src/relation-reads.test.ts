@@ -327,11 +327,7 @@ describe('a to-many relation held through session.ofIssue', () => {
 
   it('covers every relation the check calls holding through session.ofIssue', () => {
     expect([...sessionHolds].sort()).toEqual(
-      [
-        'issue.handoffSessions',
-        'issue.pageSessions',
-        'issue.sessions',
-      ].sort(),
+      ['issue.handoffSessions', 'issue.pageSessions', 'issue.sessions'].sort(),
     )
   })
 

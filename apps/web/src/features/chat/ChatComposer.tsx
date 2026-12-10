@@ -108,12 +108,9 @@ export const ChatComposer = observer(function ChatComposer({
   /** Passages added from a selection (POD-2057), standing in the draft as
    *  tokens (POD-2207). Absent where nothing quotes. */
   quotes?: UseQuotesResult | undefined
-  /** A turn is running — native or headless. Shows the stop control. The
-   *  composer no longer asks WHICH kind: `headless` used to be here only to gate
-   *  that control, and gating it was the bug (POD-1214). */
+  /** A turn is running. Shows the stop control. */
   turnRunning: boolean
-  /** A stop can be ATTEMPTED: a thread is driving the headless turn, or the
-   *  native session is live. Arms the double-Escape chord. */
+  /** A stop can be attempted for the session. Arms the double-Escape chord. */
   canInterrupt: boolean
   onInterrupt: () => void
   /** Why the last stop did not take effect (POD-1214). Shown as its own notice:
@@ -367,10 +364,6 @@ export const ChatComposer = observer(function ChatComposer({
         footRow && 'ml-auto',
       )}
     >
-      {/* NOT headless-only (POD-1214). A native session's turn is just as
-          stoppable — the server sends its harness's abort key — and gating the
-          button on `headless` left the double-Escape chord as the ONLY way to
-          stop a claude/codex session from chat, which is a chord nobody can see. */}
       {!replying && turnRunning && canInterrupt && (
         <Button
           type="button"

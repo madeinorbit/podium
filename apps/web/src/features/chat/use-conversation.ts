@@ -183,7 +183,7 @@ export function createWebConversation(
         pageLimit: PAGE_LIMIT,
         retainHistory: () => conversation?.retainHistory ?? false,
         retainFrom: () => conversation?.retainFrom,
-        // Every conversation folds context blocks (POD-7777), headless or not.
+        // Every conversation folds context blocks (POD-7777).
         collapseMachineContext: true,
         visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
         source: {

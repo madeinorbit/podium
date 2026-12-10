@@ -25,23 +25,34 @@ function createSessionSeats(pool: MobxPool): SessionSeats {
     try {
       const archived = pool.sessionObject(sessionId).archived
       return archived === undefined ? undefined : archived ? RETIRED : SEATED
-    } catch (error) { if (error === LOADING) return LOADING; throw error }
+    } catch (error) {
+      if (error === LOADING) return LOADING
+      throw error
+    }
   }
-  const partitionOf = (relation: SeatRelation) => cachedKey(
-    `Seats.${relation}`, 'partition', (issueId): SeatPartition | typeof LOADING => {
-      const present: string[] = [], archived: string[] = []
-      let pending = false
-      for (const sessionId of pool.graph.many('issue', issueId, relation)) {
-        const value = seat(sessionId)
-        if (value === LOADING) pending = true
-        else if (value === SEATED) present.push(sessionId)
-        else if (value === RETIRED) archived.push(sessionId)
-      }
-      return pending ? LOADING : { present, archived, unknown: [] }
-    }, compareStructural,
-  )
+  const partitionOf = (relation: SeatRelation) =>
+    cachedKey(
+      `Seats.${relation}`,
+      'partition',
+      (issueId): SeatPartition | typeof LOADING => {
+        const present: string[] = [],
+          archived: string[] = []
+        let pending = false
+        for (const sessionId of pool.graph.many('issue', issueId, relation)) {
+          const value = seat(sessionId)
+          if (value === LOADING) pending = true
+          else if (value === SEATED) present.push(sessionId)
+          else if (value === RETIRED) archived.push(sessionId)
+        }
+        return pending ? LOADING : { present, archived, unknown: [] }
+      },
+      compareStructural,
+    )
   // Two declared relations, rather than a dynamically growing registry.
-  const partitions = { sessions: partitionOf('sessions'), pageSessions: partitionOf('pageSessions') }
+  const partitions = {
+    sessions: partitionOf('sessions'),
+    pageSessions: partitionOf('pageSessions'),
+  }
   return { seat, partition: (relation, issueId) => partitions[relation](issueId) }
 }
 export function sessionSeats(pool: MobxPool): SessionSeats {
