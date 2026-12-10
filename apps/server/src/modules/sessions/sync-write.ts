@@ -278,21 +278,23 @@ function registerPlaneCommand(
     },
     ...(key === 'sendText' || key === 'resumeAndSend'
       ? {
-          beforeWrite: async (ctx: SyncWriteContext, raw: unknown) => {
+          beforeWrite: (ctx: SyncWriteContext, raw: unknown) => {
             const input = prepare(ctx, raw as Record<string, unknown>) as unknown as Parameters<
               typeof prepareSendUploads
             >[1]
             if (!input.attachments?.some((attachment) => attachment.path === undefined)) return
-            const plane = await planeCtx(
-              deps,
-              ctx.principal,
-              overrideFor(ctx.confirmed),
-              ctx.ledger,
-            )
-            const refusal = await prepareSendUploads(plane, input)
-            return refusal === undefined
-              ? undefined
-              : { result: { ok: false, reason: refusal, disposition: 'dead_letter' } }
+            return async () => {
+              const plane = await planeCtx(
+                deps,
+                ctx.principal,
+                overrideFor(ctx.confirmed),
+                ctx.ledger,
+              )
+              const refusal = await prepareSendUploads(plane, input)
+              return refusal === undefined
+                ? undefined
+                : { result: { ok: false, reason: refusal, disposition: 'dead_letter' } }
+            }
           },
         }
       : {}),

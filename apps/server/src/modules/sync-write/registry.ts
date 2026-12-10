@@ -122,7 +122,9 @@ export interface SyncWriteContext {
 
 type MaybePromise<T> = T | Promise<T>
 
-/** Prerequisites that commit their own short write, then wait outside the command's write. */
+/** Select an idempotent prerequisite only for inputs that need it. A receipt replay skips
+ * it; on a miss it commits its own short write, then waits outside the command's write.
+ * Returning a result refuses this attempt without recording a message or receipt. */
 type BeforeWrite<In> = (
   ctx: SyncWriteContext,
   input: In,

@@ -138,7 +138,10 @@ function registerPut(
 ): void {
   h.registry.register({
     contract: putContract,
-    beforeWrite: opts.beforeWrite,
+    beforeWrite:
+      opts.beforeWrite === undefined
+        ? undefined
+        : (ctx, input) => async () => await opts.beforeWrite?.(ctx, input),
     target: async (input) => {
       await opts.targetGate?.(input)
       return NO_TARGET
@@ -767,6 +770,7 @@ describe('sync write prerequisites', () => {
       replayed: true,
     })
     expect(runs.count).toBe(1)
+    expect(prerequisites).toBe(2)
   })
 })
 
