@@ -6,6 +6,7 @@
  * the test (`endCommandAsMachine`).
  */
 import {
+  asMachineId,
   asMutationId,
   firstAdminMemberId,
   mintDeviceId,
@@ -14,14 +15,21 @@ import {
 import { HARNESS_COMMAND_KINDS, type HarnessInstallAction } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import '../../ledger-composition'
+import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { grantMachineUse } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
-import { getMachineCommand, machineCommandKinds } from '../machine-commands'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  effectIdOfCommand,
+  expireDueCommands,
+  getMachineCommand,
+  machineCommandKinds,
+} from '../machine-commands'
 
 const COLLEAGUE = 'usr_colleague' as UserId
 const ACTIONS = Object.keys(HARNESS_COMMAND_KINDS) as HarnessInstallAction[]
@@ -285,5 +293,93 @@ describe('the record ends with its command', () => {
     )
     expect(again).toBeFalsy()
     expect(await r.store.effects.get(id)).toEqual(first)
+  })
+})
+
+describe('A, B, C: in a role with no SessionRegistry (an api process, the background worker)', () => {
+  it('stores each kind with its record, waits with no latest start, and ends from rows alone', async () => {
+    const store = await openTestStore(':memory:')
+    try {
+      const owner = await firstAdminMemberId(store)
+      const machineId = asMachineId('machine-elsewhere')
+      await store.machines.upsertMachine({
+        id: machineId,
+        name: 'build-box',
+        hostname: 'build-box',
+        tokenHash: 'test',
+        ownerUserId: owner,
+        assignment: { server: false, agentExecution: true },
+      })
+      // As an api process or the background worker composes its stores: a ledger, no
+      // SessionRegistry, no daemon link, no effect runner.
+      await recordWritingStores(store.database, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      }).store(store.workspaceId)
+      const T = Date.now()
+      const ids = new Map<HarnessInstallAction, string>()
+      for (const action of ACTIONS) {
+        const { command } = await createMachineCommand(
+          store,
+          {
+            kind: HARNESS_COMMAND_KINDS[action],
+            machineId,
+            partition: `harness:${machineId}:codex`,
+            onBehalfOf: owner,
+            body:
+              action === 'remove-home'
+                ? { harness: 'codex', confirmedConversations: [] }
+                : { harness: 'codex' },
+          },
+          { now: T },
+        )
+        ids.set(action, command.id)
+        expect((await store.effects.get(effectIdOfCommand(command.id)!))?.status).toBe('pending')
+      }
+
+      // C, before hand-over: no latest start, so the expiry job leaves every one waiting for its
+      // machine, however late it runs.
+      await store.transact(
+        async () => await expireDueCommands(store, 100, { now: () => T + 365 * 86_400_000 }),
+      )
+      for (const id of ids.values())
+        expect((await getMachineCommand(store, id))?.state).toBe('waiting')
+
+      // The machine process's report, applied over the same rows: the record ends with it.
+      await endCommandAsMachine(store, ids.get('install')!, {
+        state: 'succeeded',
+        result: { outcome: 'installed', version: '0.172.0' },
+      })
+      expect(await store.effects.get(effectIdOfCommand(ids.get('install')!)!)).toMatchObject({
+        status: 'succeeded',
+        result: { outcome: 'installed', version: '0.172.0' },
+      })
+      // C, after hand-over: the daemon's own limit ends it `timed-out`.
+      await endCommandAsMachine(store, ids.get('check')!, { state: 'failed', reason: 'timed-out' })
+      expect((await store.effects.get(effectIdOfCommand(ids.get('check')!)!))?.error?.code).toBe(
+        'timed-out',
+      )
+      // A person's cancel of a waiting command, in this process.
+      await cancelMachineCommand(store, ids.get('pause')!)
+      expect((await store.effects.get(effectIdOfCommand(ids.get('pause')!)!))?.status).toBe(
+        'cancelled',
+      )
+      // B: the same end again changes nothing and throws nothing.
+      const before = await store.effects.get(effectIdOfCommand(ids.get('install')!)!)
+      const row = await store.machineCommands.get(ids.get('install')!)
+      const again = await store.transact(
+        async () =>
+          await store.machineCommands.endReported(row!.id, machineId, {
+            state: 'failed',
+            reason: 'error',
+            resultJson: null,
+            now: T,
+          }),
+      )
+      expect(again).toBeFalsy()
+      expect(await store.effects.get(effectIdOfCommand(ids.get('install')!)!)).toEqual(before)
+    } finally {
+      await store.close()
+    }
   })
 })
