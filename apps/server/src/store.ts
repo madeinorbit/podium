@@ -1563,7 +1563,8 @@ export class SessionStore {
     this.identityUpgrade = new IdentityUpgradeRepository(this.queries, {
       legacyStorage: database.legacyIdentityStorage,
     })
-    this.settings = new SettingsRepository(this.queries)
+    this.grants = new GrantsRepository(this.queries)
+    this.settings = new SettingsRepository(this.queries, this.grants.machineRecordWrites)
     // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
     // rows forgets it when another connection committed to the file. See
     // `forgetForeignWrites`, and `docs/agents/server-data.md` ("Caching") for each rule.
@@ -1591,7 +1592,6 @@ export class SessionStore {
       },
       (id) => database.wakeUps.publishCredentials(workspaceId, [id]),
     )
-    this.grants = new GrantsRepository(this.queries)
     this.machines = new MachinesRepository(
       this.queries,
       this.grants,

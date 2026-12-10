@@ -77,6 +77,7 @@ import {
   preparedGlobal,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { MachineRecordWrites } from './machine-record-writes'
 import { isPersonalPreferenceKey, UserPreferencesRepository } from './user-preferences'
 
 /** What the environment and config.json say about telemetry; `undefined` = no say. */
@@ -311,7 +312,10 @@ export class SettingsRepository {
    * The queries are one workspace's (POD-7013); `rootDb` rides along only for the
    * preference repository, whose own scoping task narrows it.
    */
-  constructor(queries: LegacyWorkspaceQueries) {
+  constructor(
+    queries: LegacyWorkspaceQueries,
+    private readonly machineRecordWrites = new MachineRecordWrites(),
+  ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
     this.userPreferences = new UserPreferencesRepository(queries, () => this.settingsWritten())
@@ -714,7 +718,9 @@ export class SettingsRepository {
   }
 
   async setModelCatalog(snapshot: MachineModelCatalog): Promise<void> {
-    await this.writeMeta(`model_catalog:${snapshot.machineId}`, JSON.stringify(snapshot))
+    await this.machineRecordWrites.compare(async () => {
+      await this.writeMeta(`model_catalog:${snapshot.machineId}`, JSON.stringify(snapshot))
+    })
   }
 
   // RETIRED at POD-309: the node⇄hub cursor (`upstream_sync_cursor`) and the
