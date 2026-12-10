@@ -7682,7 +7682,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           DUE,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toEqual({ outcome: operation === 'auto' ? 'asked' : 'proposed' })
+      ).toEqual(operation === 'auto' ? { outcome: 'asked', asked: 1 } : { outcome: 'proposed' })
     }
 
     expect((await h.svc.reports.get(occupied))?.worktreePath).toBe(path)
