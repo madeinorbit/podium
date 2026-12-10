@@ -493,9 +493,7 @@ export class CheckoutsRepository {
       for (const row of upserts) {
         await upsertCheckout(this.db).run({
           ...row,
-          // Placeholders bind raw values: SQLite stores the booleans as 0/1.
-          locked: row.locked ? 1 : 0,
-          prunable: row.prunable ? 1 : 0,
+          // The boolean-mode columns encode these for SQLite and Postgres.
           updatedAt: at,
         })
       }

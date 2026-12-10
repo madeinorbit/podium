@@ -10,6 +10,7 @@ import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { recordTestWriter } from '../../test-support/record-writer'
 import { seedRows } from '../../test-support/seed-rows'
+import { expectConstantStatements } from '../../test-support/statement-count'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { CheckoutsService, checkoutDiff, checkoutsFromScan } from './service'
 import { registeredRepositoriesSetting } from './setting'
@@ -89,6 +90,38 @@ it('writes only changed checkout rows, and serves them immediately after a servi
   expect(w.captured.map((spec) => [spec.op, parseCheckoutRowId(spec.id).path])).toEqual([
     ['upsert', WT],
   ])
+})
+
+it('stores and clears locked and prunable flags on both database engines', async () => {
+  const w = await world()
+  await w.service.applyReport(M, scanned([{ path: WT, locked: true, prunable: true }]))
+  expect((await w.store.checkouts.ofMachine(M)).find((row) => row.path === WT)).toMatchObject({
+    locked: true,
+    prunable: true,
+  })
+  await w.service.applyReport(M, scanned([{ path: WT, locked: false, prunable: false }]))
+  expect((await w.store.checkouts.ofMachine(M)).find((row) => row.path === WT)).toMatchObject({
+    locked: false,
+    prunable: false,
+  })
+})
+
+it('an unchanged repository value has three reads and no writes at 5 and 200 checkouts', async () => {
+  await expectConstantStatements(
+    {
+      name: 'unchanged repository checkout report',
+      setup: async (size) => {
+        const w = await world()
+        const value = scanned(Array.from({ length: size }, (_, i) => ({ path: `/trees/${i}` })))
+        await w.service.applyReport(M, value)
+        return { ...w, value, write: vi.spyOn(w.store.checkouts, 'apply') }
+      },
+      target: (w) => w.store,
+      run: async (w) => await w.service.applyReport(M, w.value),
+      check: (_, w) => expect(w.write).not.toHaveBeenCalled(),
+    },
+    3,
+  )
 })
 
 it('a missing repository removes its worktrees and keeps the root', async () => {
