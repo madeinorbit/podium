@@ -1,9 +1,10 @@
 import { machinePathDirname, machinePathSeparator, normalizeMachinePath } from '@podium/model'
 import { recordSliceDerivation } from '../perf/store-stats'
-import type { SessionView } from '../session-values'
+import { type SessionView, sessionActivityAt } from '../session-values'
 
-type UsageSession = Pick<SessionView, 'agentKind' | 'cwd' | 'lastActiveAt'>
-type Material = { cwd: string; lastActiveAt: string }
+type UsageSession = Pick<SessionView, 'agentKind' | 'cwd' | 'lastActiveAt' | 'activityAt'>
+/** A session's place and its activity time (`sessionActivityAt`, POD-8048). */
+type Material = { cwd: string; activeAt: string }
 
 /** Component-local, single-snapshot cache. Never shares session scope across stores.
  * Shells alone are excluded, exactly as sidebarSessions does. Session identity,
@@ -20,13 +21,14 @@ export function createRepositoryUsageSelector() {
     let changed = source === undefined
     for (const session of sessions) {
       if (session.agentKind === 'shell') continue
-      const { cwd, lastActiveAt } = session
+      const cwd = session.cwd
+      const activeAt = sessionActivityAt(session)
       const previous = material[next.length]
-      if (previous?.cwd === cwd && previous.lastActiveAt === lastActiveAt) {
+      if (previous?.cwd === cwd && previous.activeAt === activeAt) {
         next.push(previous)
       } else {
         changed = true
-        next.push({ cwd, lastActiveAt })
+        next.push({ cwd, activeAt })
       }
     }
     source = sessions
@@ -34,8 +36,8 @@ export function createRepositoryUsageSelector() {
     material = next
     recordSliceDerivation(select, 'repositoryUsage.indexBuild')
     const index = new Map<string, number>()
-    for (const { cwd, lastActiveAt } of material) {
-      const time = Date.parse(lastActiveAt) || 0
+    for (const { cwd, activeAt } of material) {
+      const time = Date.parse(activeAt) || 0
       if (time <= 0) continue
       const add = (path: string) => {
         if (time > (index.get(path) ?? 0)) index.set(path, time)

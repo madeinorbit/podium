@@ -15,7 +15,7 @@
  * Platform-neutral: no DOM, no storage.
  */
 import { type AgentKind, DEFAULT_HARNESS_AGENT, type MachineId } from '@podium/model'
-import type { SessionView } from '../../../session-values'
+import { type SessionView, sessionActivityAt } from '../../../session-values'
 import type { RepoView, WorktreeView } from '../../types'
 
 // ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ export function resolveDefaultAgent(
   let best: SessionView | undefined
   for (const s of sessions) {
     if (s.agentKind === 'shell') continue
-    if (!best || s.lastActiveAt > best.lastActiveAt) best = s
+    if (!best || sessionActivityAt(s) > sessionActivityAt(best)) best = s
   }
   return best && best.agentKind !== 'shell' ? best.agentKind : DEFAULT_HARNESS_AGENT
 }

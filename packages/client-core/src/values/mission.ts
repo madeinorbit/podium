@@ -14,7 +14,7 @@ import {
   wordWantsAttention,
 } from '@podium/model/browser'
 import { type HarnessDescriptorWire, issueDisplayRef } from '@podium/protocol'
-import type { SessionView, SessionViewWithLink } from '../session-values'
+import { type SessionView, type SessionViewWithLink, sessionActivityAt } from '../session-values'
 import { type IssueNavigationModel, isEmptyDraftVessel, issueAbandoned } from './compose/issues'
 import { sessionParked, sessionPresentOnTask } from './fleet'
 import { agentLabel } from './quota'
@@ -585,8 +585,9 @@ export interface MissionSessionIndex {
   /** Issue ids carrying at least one {@link openSession} — the `some(...)`
    *  presence test the staffing rules ask, precomputed. */
   openIssues: Set<string>
-  /** Issue id → the latest `lastActiveAt` among its NON-ARCHIVED sessions, the
-   *  session half of {@link lastActiveAt}'s max. Absent when it has none. */
+  /** Issue id → the latest activity time (`sessionActivityAt`, POD-8048) among
+   *  its NON-ARCHIVED sessions, the session half of {@link lastActiveAt}'s max.
+   *  Absent when it has none. */
   lastActive: Map<string, string>
 }
 
@@ -643,9 +644,8 @@ export function indexMissionSessions(sessions: readonly SessionView[]): MissionS
     if (openSession(session)) openIssues.add(issueId)
     if (session.archived) continue
     const seen = lastActive.get(issueId)
-    if (seen === undefined || session.lastActiveAt > seen) {
-      lastActive.set(issueId, session.lastActiveAt)
-    }
+    const at = sessionActivityAt(session)
+    if (seen === undefined || at > seen) lastActive.set(issueId, at)
   }
   const index: MissionSessionIndex = { byIssue, bornIssues, openIssues, lastActive }
   return index

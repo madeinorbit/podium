@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
 import {
   type DeckIssueState,
   deckIssueState,
@@ -1610,7 +1610,7 @@ export class MissionViewReader {
       const archived = settled(() => {
         if (!session.archived) return false
         void session.rosterEligible
-        void session.lastActivity
+        void session.activityAt
         void session.moved
         return true
       })
@@ -1620,7 +1620,7 @@ export class MissionViewReader {
     if (pending) return LOADING
     let newest: SessionFacts | undefined
     for (const session of facts)
-      if (!newest || session.lastActivity > newest.lastActivity) newest = session
+      if (!newest || session.activityAt > newest.activityAt) newest = session
     return {
       count: facts.length,
       roster: facts.filter((session) => session.rosterEligible).length,
@@ -1674,9 +1674,11 @@ export class MissionViewReader {
     if (present === LOADING || history === LOADING) throw LOADING
     const left = newestSession(present),
       right = this.resolve(history.newest)
-    if (!left || !right || left.lastActiveAt === right.lastActiveAt)
-      return this.earlier(left, right)
-    return left.lastActiveAt > right.lastActiveAt ? left : right
+    if (!left || !right) return this.earlier(left, right)
+    const leftAt = sessionActivityAt(left),
+      rightAt = sessionActivityAt(right)
+    if (leftAt === rightAt) return this.earlier(left, right)
+    return leftAt > rightAt ? left : right
   }
   /** The first session, present or archived, that moved to another issue. */
   moved(id: string): SessionView | undefined {
@@ -1948,7 +1950,9 @@ export class MissionViewReader {
       ? issue.updatedAt
       : this.presentStrict(issue.id).reduce(
           (latest, session) =>
-            !session.archived && session.lastActiveAt > latest ? session.lastActiveAt : latest,
+            !session.archived && sessionActivityAt(session) > latest
+              ? sessionActivityAt(session)
+              : latest,
           issue.updatedAt,
         )
   }
@@ -2281,7 +2285,7 @@ function deriveMissionArchive(
 function newestSession(sessions: readonly SessionView[]): SessionView | undefined {
   let newest: SessionView | undefined
   for (const session of sessions) {
-    if (!newest || session.lastActiveAt > newest.lastActiveAt) newest = session
+    if (!newest || sessionActivityAt(session) > sessionActivityAt(newest)) newest = session
   }
   return newest
 }

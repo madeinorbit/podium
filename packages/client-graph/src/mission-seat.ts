@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
 import type { SessionModel } from './models'
 
 /**
@@ -22,6 +22,6 @@ export function defaultSeat<S extends SessionModel | SessionView>(
   return (
     active.find((session) => session.sessionId === coordinatorSessionId) ??
     (active.length === 1 ? active[0] : undefined) ??
-    [...active].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0]
+    [...active].sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)))[0]
   )
 }

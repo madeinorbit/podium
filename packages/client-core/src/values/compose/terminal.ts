@@ -26,7 +26,7 @@
  * Platform-neutral: no DOM, no storage.
  */
 import { type SessionId, worktreeForCwd } from '@podium/model'
-import type { SessionView } from '../../session-values'
+import { type SessionView, sessionActivityAt } from '../../session-values'
 import type { IssueViewModel } from '../issue-type'
 import { sessionsForWorktree } from '../session-ownership'
 // POD-1503: coordinator elevation is an ORDERING question, so it lives in F3
@@ -89,7 +89,7 @@ export function isCoordinatorSession(
  *  id in `extraValidIds` — e.g. the row's open file tabs); otherwise open the
  *  first of `coordinators` that is a member, even if exited (POD-2034: the
  *  clicked task's coordinator, then its mission root's); otherwise the row's
- *  most recently active session (lastActiveAt, ISO-comparable). Null = nothing
+ *  most recently active session (its activity time, `sessionActivityAt`). Null = nothing
  *  to open (empty row) — clear the pane so the picker shows. */
 export function pickPaneSession(
   members: SessionView[],
@@ -105,13 +105,17 @@ export function pickPaneSession(
     return paneA
   }
   // One pass: an earlier coordinator outranks a later one, any coordinator
-  // outranks a non-coordinator, and lastActiveAt breaks the remaining ties.
+  // outranks a non-coordinator, and the activity time breaks the remaining ties.
   let best: SessionView | null = null
   let bestRank = coordinators.length
   for (const s of members) {
     const found = coordinators.indexOf(s.sessionId)
     const rank = found === -1 ? coordinators.length : found
-    if (!best || rank < bestRank || (rank === bestRank && s.lastActiveAt > best.lastActiveAt)) {
+    if (
+      !best ||
+      rank < bestRank ||
+      (rank === bestRank && sessionActivityAt(s) > sessionActivityAt(best))
+    ) {
       best = s
       bestRank = rank
     }

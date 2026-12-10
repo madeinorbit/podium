@@ -31,6 +31,8 @@ export interface ConversationSession {
   agentSince?: string
   agentError?: ConversationContext['agentError']
   lastActiveAt?: string | null
+  /** The activity time (the session model's `activityAt`, POD-8048). */
+  activityAt?: string
   busy?: boolean | null
   agentState?: {
     phase?: string

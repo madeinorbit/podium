@@ -867,7 +867,7 @@ export const IssuePanelBody = observer(function IssuePanelBody({
         resolved.find((session) => session.sessionId === target.coordinatorSessionId) ??
         resolved.reduce<(typeof resolved)[number] | undefined>(
           (latest, session) =>
-            !latest || session.lastActiveAt > latest.lastActiveAt ? session : latest,
+            !latest || session.activityAt > latest.activityAt ? session : latest,
           undefined,
         )
       if (targetSession) {

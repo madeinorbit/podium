@@ -6,7 +6,7 @@ import {
 } from '@podium/model'
 import { LOADING } from '../loading'
 import { sessionById } from '../session-index'
-import type { SessionView } from '../session-values'
+import { type SessionView, sessionActivityAt } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
 import type { FileScope } from './file-scope'
 
@@ -86,7 +86,7 @@ export function resolveActiveWorktree(args: {
   let best: SessionView | null = null
   for (const s of sessions) {
     if (s.archived) continue
-    if (!best || s.lastActiveAt > best.lastActiveAt) best = s
+    if (!best || sessionActivityAt(s) > sessionActivityAt(best)) best = s
   }
   return best ? { cwd: best.cwd, machineId: best.machineId, sessionId: best.sessionId } : null
 }

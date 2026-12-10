@@ -38,8 +38,11 @@ import {
   repoNameFromOrigin,
   type SessionStatus,
 } from '@podium/model'
-import type { SessionView } from '../../../session-values'
+import { type SessionView, sessionActivityAt } from '../../../session-values'
 import type { RepoView, WorktreeView } from '../../types'
+
+/** A session as repository usage reads it: its place and its activity time. */
+type UsageSession = Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>
 
 // ---------------------------------------------------------------------------
 // Repo / worktree structure. A machine fact.
@@ -49,7 +52,9 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   // Scanning a path that contains worktrees returns both the parent repo (with its
   // worktrees[]) and each worktree as its own top-level entry. Drop the standalone
   // duplicates so each worktree shows once, nested under its parent.
-  const linkedWorktreePaths = new Set(repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))))
+  const linkedWorktreePaths = new Set(
+    repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))),
+  )
   const candidates = repos.filter((r) => !linkedWorktreePaths.has(machinePathKey(r.path)))
 
   // Group by the server-stamped repoId when present. That lets the server's
@@ -60,7 +65,8 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   for (const r of candidates) {
     const origin = normalizeOriginUrl(r.originUrl)
     const key =
-      r.repoId ?? (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
+      r.repoId ??
+      (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
     const existing = groups.get(key)
     if (existing) {
       existing.push(r)
@@ -168,16 +174,18 @@ export function repoBranchForCwd(
  */
 
 /** Most-recent session activity per raw repo wire (containment over the repo
- *  root and its linked worktrees) — for sorting repo pickers by recent use. */
+ *  root and its linked worktrees) — for sorting repo pickers by recent use. A
+ *  session's activity time (`sessionActivityAt`, POD-8048), so a running one
+ *  counts as used now. */
 export function repoUsageAt(
   repo: { path: string; worktrees: readonly { path: string }[] },
-  sessions: { cwd: string; lastActiveAt: string }[],
+  sessions: UsageSession[],
 ): number {
   const roots = [repo.path, ...repo.worktrees.map((w) => w.path)]
   let max = 0
   for (const s of sessions) {
     if (!roots.some((r) => isMachinePathWithinRoot(r, s.cwd))) continue
-    const ts = Date.parse(s.lastActiveAt) || 0
+    const ts = Date.parse(sessionActivityAt(s)) || 0
     if (ts > max) max = ts
   }
   return max

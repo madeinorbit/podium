@@ -120,21 +120,26 @@ export interface TranscriptActivity {
 }
 
 /** Trailing settle coalesces activity and phase changes before a re-read.
- *  While the phase is unchanged, the daemon advances lastActiveAt at most
- *  once per 5 minutes (`SESSION_LAST_ACTIVE_MIN_GAP_MS`). */
+ *  While a turn runs, the session's activity reading (the activity feed, or
+ *  its `session.activity` reading) moves at most once a minute, the daemon's
+ *  gap; the record's `lastActiveAt` may stand still for the whole turn
+ *  (POD-8048). */
 export const TRANSCRIPT_ACTIVITY_SETTLE_MS = 400
 /** The floor under a live transcript: one newest-item probe, escalating to a
  *  full reconcile only when the tail differs [POD-701]. This six-second probe
- *  heals a dropped stream frame between the 5-minute-spaced activity signals. */
+ *  heals a dropped stream frame between the minute-spaced activity signals. */
 export const TRANSCRIPT_LIVE_HEARTBEAT_MS = 6_000
 
-/** The row fields that advance on exactly the activity a transcript records. */
+/** The session fields that advance on exactly the activity a transcript
+ *  records: its activity time (`sessionActivityAt`, the newer of the record
+ *  and the reading, POD-8048), its phase and its busy reading. */
 export function transcriptActivitySignal(session: {
   lastActiveAt?: string | null
+  activityAt?: string
   busy?: boolean | null
   agentState?: { phase?: string; since?: string } | null
 }): string {
-  return `${session.lastActiveAt ?? ''}|${session.agentState?.phase ?? ''}|${session.agentState?.since ?? ''}|${session.busy ?? ''}`
+  return `${session.activityAt ?? session.lastActiveAt ?? ''}|${session.agentState?.phase ?? ''}|${session.agentState?.since ?? ''}|${session.busy ?? ''}`
 }
 
 export interface TranscriptState {
