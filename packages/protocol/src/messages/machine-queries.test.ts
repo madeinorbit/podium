@@ -103,8 +103,8 @@ describe('declaring a machine query kind', () => {
 })
 
 describe('the frames', () => {
-  it('has thirteen reasons', () => {
-    expect(MACHINE_QUERY_REASONS).toHaveLength(13)
+  it('has twelve reasons', () => {
+    expect(MACHINE_QUERY_REASONS).toHaveLength(12)
   })
 
   it('a query id is a UUID and its time limit at most 130 s', () => {

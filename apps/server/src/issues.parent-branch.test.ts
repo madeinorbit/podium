@@ -34,6 +34,23 @@ async function harness(opts: {
   const git = { refs: new Set(opts.refs), answers: opts.answers ?? true }
   const ops: { op: string; args?: Record<string, string> }[] = []
   const broadcast = vi.fn()
+  const gitOp = async (op: string, _cwd: string, args?: Record<string, string>) => {
+    ops.push({ op, ...(args ? { args } : {}) })
+    if (!git.answers) return { ok: false, output: 'no daemon answered the git request in time' }
+    if (op === 'revParseVerify') {
+      const ref = args?.ref ?? ''
+      return ref === 'HEAD' || git.refs.has(ref)
+        ? { ok: true, output: 'deadbeef' }
+        : { ok: false, output: 'fatal: Needed a single revision' }
+    }
+    if (op === 'statusProbe') return { ok: true, output: `## ${opts.head ?? 'HEAD (no branch)'}\n` }
+    if (op === 'worktreeAdd') {
+      return git.refs.has(args?.startPoint ?? '')
+        ? { ok: true, output: '' }
+        : { ok: false, output: `fatal: invalid reference: ${args?.startPoint}` }
+    }
+    return { ok: true, output: '' }
+  }
   const deps: IssueDeps = {
     store,
     ...sessionReadPorts(() => []),
@@ -46,26 +63,10 @@ async function harness(opts: {
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-    repoOp: async (op: string, _cwd, args) => {
-      ops.push({ op, ...(args ? { args } : {}) })
-      if (!git.answers) return { ok: false, output: 'no daemon answered the git request in time' }
-      if (op === 'revParseVerify') {
-        const ref = args?.ref ?? ''
-        return ref === 'HEAD' || git.refs.has(ref)
-          ? { ok: true, output: 'deadbeef' }
-          : { ok: false, output: 'fatal: Needed a single revision' }
-      }
-      if (op === 'statusProbe')
-        return { ok: true, output: `## ${opts.head ?? 'HEAD (no branch)'}\n` }
-      if (op === 'worktreeAdd') {
-        return git.refs.has(args?.startPoint ?? '')
-          ? { ok: true, output: '' }
-          : { ok: false, output: `fatal: invalid reference: ${args?.startPoint}` }
-      }
-      return { ok: true, output: '' }
-    },
+    repoOp: gitOp,
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
+    readRepo: gitOp,
     setSessionArchived: vi.fn(),
     clearSessionOffer: vi.fn(),
     onWorktreesChanged: vi.fn(),

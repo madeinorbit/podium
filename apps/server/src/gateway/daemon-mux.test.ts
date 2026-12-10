@@ -348,8 +348,6 @@ describe('machine scope and the writer class', () => {
         'runtimeContextReadResult',
         // Cancel-install (POD-7283) answers the same authenticated request path.
         'harnessCancelInstallResult',
-        // The whole git state of a checkout in one machine query (POD-7677).
-        'gitStateResult',
       ]),
     )
     // 62 includes the cancel-install reply added in 8583965993. It was already
@@ -362,8 +360,8 @@ describe('machine scope and the writer class', () => {
       expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
     )
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
-    // File reads and model enumeration now answer through the shared machine-query port.
-    expect(rpcFrames.length).toBe(59)
+    // File reads, git state and model enumeration answer through the shared machine-query port.
+    expect(rpcFrames.length).toBe(58)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
