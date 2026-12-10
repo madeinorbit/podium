@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  BlobBusy,
   BlobConditionFailed,
   type BlobKey,
   BlobNotFound,
@@ -455,6 +456,14 @@ export class IssueArtifactStore {
     try {
       await this.files.put(key, bytes, { ifAbsent: true })
     } catch (error) {
+      // Another process kept the chunk's key busy past the store's wait: nothing
+      // was written, so the packet is sent again, as after a lost row advance.
+      if (error instanceof BlobBusy) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'artifact upload is busy; send the packet again',
+        })
+      }
       if (!(error instanceof BlobConditionFailed)) throw error
       // Written by a replay of this packet, or a crash before its row advanced.
       await this.assertSameChunk(key, bytes)

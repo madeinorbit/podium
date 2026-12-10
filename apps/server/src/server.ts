@@ -1979,14 +1979,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     void live.resolveTargetsOnBoot().then(async () => {
       targetsResolvedOnBoot = true
       bootStage('health exposed', healthStarted)
-      // A put this process started keeps its temp file: only files older than
-      // this boot are a crashed put's. A failed or stopped pass leaves the rest
-      // for the next start.
+      // Only files older than a day are a crashed put's: another process on this
+      // state directory may be in the middle of a put that started before this
+      // boot. A failed or stopped pass leaves the rest for the next start.
       if (!recoveryOnly && runs.worker) {
         started.add('worker.tempFileSweep')
         const sweepStarted = performance.now()
         tempSweepWork = fileStorage
-          .removeLeftoverTempFiles({ olderThan: bootEnteredAt, signal: tempSweepAbort.signal })
+          .removeLeftoverTempFiles({ signal: tempSweepAbort.signal })
           .then((removed) => {
             log.info('swept temp files left by interrupted file writes', {
               removed,
