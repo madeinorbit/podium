@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { LifecyclePort } from '../composition/lifecycle-port'
 import { createServerFileStorage } from '../file-storage'
 import type { MemberOfRequest } from '../identity/member-of-request'
-import { startInstallation } from '../installation'
+import { InstallationChildren, startInstallation } from '../installation'
 import { composeLive } from '../live/live-composition'
 import { bindFileJobStorage } from '../modules/files/job-storage'
 import {
@@ -27,7 +27,11 @@ import { openProcessLogWriters } from '../process-log-writers'
 import { resolveServerRole } from '../roles'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { serverCapabilities } from '../server-mode'
-import type { InstallationFacts, ServerProcess } from '../server-process-context'
+import {
+  type InstallationFacts,
+  type ServerProcess,
+  SocketPlanePort,
+} from '../server-process-context'
 import { StoreDatabase } from '../store'
 import { composeData } from '../workspace-composition'
 
@@ -36,11 +40,17 @@ function selfHostedProcess(
   database: StoreDatabase,
   location: string,
   stateDir: string,
+  role: 'api' | 'machine',
 ): ServerProcess {
   const fence = new PortableStateFence()
   const fileStorage = createServerFileStorage({ backend: 'local' }, { stateDir, fence })
-  const roles = new Set<ServerProcessRole>(['api', 'machine'])
-  return {
+  const roles = new Set<ServerProcessRole>([role])
+  const process_: ServerProcess = {
+    machineQueryPipe: undefined,
+    get children() {
+      return children
+    },
+    sockets: new SocketPlanePort(),
     options: {},
     config: loadConfig(),
     database,
@@ -51,7 +61,7 @@ function selfHostedProcess(
     capabilities: serverCapabilities({}),
     role: resolveServerRole(),
     roles,
-    runs: { api: true, machine: true, worker: false },
+    runs: { api: role === 'api', machine: role === 'machine', worker: false },
     rolesNamed: true,
     recoveryOnly: false,
     rehearsal: false,
@@ -74,9 +84,12 @@ function selfHostedProcess(
     logWriters: openProcessLogWriters(),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
+  const children = new InstallationChildren(process_, 'off')
+  return process_
 }
 
 const role = process.argv[2]
+if (role !== 'api' && role !== 'machine') throw new Error('unknown command-file fixture role')
 const location = process.env.COMMAND_FILE_TEST_DATABASE
 const stateDir = process.env.PODIUM_STATE_DIR
 if (!location || !stateDir)
@@ -109,11 +122,7 @@ const database = await StoreDatabase.open(location, HOST, {
       }
     : {}),
 })
-const process_: ServerProcess = {
-  ...selfHostedProcess(database, location, stateDir),
-  roles: new Set([role as ServerProcessRole]),
-  runs: { api: role === 'api', machine: role === 'machine', worker: false },
-}
+const process_ = selfHostedProcess(database, location, stateDir, role)
 const data = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
 bindFileJobStorage(database, process_.files, process_.fence)
 if (role === 'api')
@@ -127,7 +136,15 @@ if (role === 'api')
 process_.memberOfRequest.install(data.memberOfRequest)
 await database.updateSigningKey({ allowCreate: true })
 if (role === 'machine') await startInstallation(process_, data)
-const live = role === 'machine' ? await composeLive(process_, data) : undefined
+// The fixture owns its data composition for its whole lifetime; no workspace host releases it.
+const live =
+  role === 'machine'
+    ? await composeLive(process_, data, {
+        releaseData: () => {},
+        effect: async () => () => {},
+        recovery: async () => () => {},
+      })
+    : undefined
 if (role === 'api' && ('registry' in data || data.effectExecutors.kinds().length !== 0))
   throw new Error('API fixture has a live composition')
 process.send?.({ ready: true, role, hasLive: live !== undefined })
@@ -189,7 +206,7 @@ process.on('message', (wire) => {
       return await store.machineCommandFiles.get(message.input.id, 'bundle')
     if (message.op === 'close') {
       if (live) await live.close()
-      else await data.close()
+      await data.close()
       await process_.logWriters.close()
       await database.close()
       return 'closed'
