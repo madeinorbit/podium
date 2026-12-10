@@ -141,15 +141,11 @@ describe('SessionLifecycleController', () => {
     expect(f.acks).toEqual([{ id: S, revision: 2 }])
   })
 
-  it('waits, without acting or acknowledging, while the machine has no daemon', async () => {
+  it('stores a stop while the machine is offline; its park command waits there', async () => {
     const f = fixture({ [S]: row('live', 'stopped', 2, 1) }, { connected: false })
-    expect(await f.controller.reconcile(S)).toEqual({
-      kind: 'waiting',
-      revision: 2,
-      why: 'offline',
-    })
-    expect(f.calls).toEqual([])
-    expect(f.acks).toEqual([])
+    expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'acknowledged', revision: 2 })
+    expect(f.calls).toEqual([`stop:${S}:2`])
+    expect(f.acks).toEqual([{ id: S, revision: 2 }])
   })
 
   it('records a refusal as the revision’s failure, and a throw as nothing at all', async () => {
