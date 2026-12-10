@@ -161,6 +161,7 @@
     "apps/server/src/modules/credentials/attach-access.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/chatgpt-plan/authorize.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/chatgpt-plan/keeper.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/credentials/chatgpt-plan/renew-job.test.ts": "The ChatGPT renewal job saves token sets and marks credentials through the vault and the jobs table; its version checks must hold on both store engines (POD-8106).",
     "apps/server/src/modules/credentials/chatgpt-plan/responses.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/chatgpt-plan/session-renewal.flow.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/commands.test.ts": "Credential removal retries preserve authorization and exactly-once audit rows on both store engines.",
