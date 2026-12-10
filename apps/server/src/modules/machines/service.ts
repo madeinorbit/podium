@@ -119,6 +119,7 @@ import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { repoHostRefusal } from './repo-host'
+import { revokeMachineRows } from './revoke'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
 import { deriveVersionState } from './version-state'
@@ -2799,25 +2800,13 @@ export class MachinesService {
     await machineTransition(
       this.enrollmentHost,
       async () => {
-        const now = new Date().toISOString()
-        await this.deps.store.transact(async () => {
-          const row = await this.deps.store.machines.getMachine(id)
-          if (!row || row.revokedAt) return
-          await this.deps.store.grants.removeAllForResource('machine', id, true)
-          await this.deps.store.machines.revokeMachine(id)
-          await this.deps.onMachineRevoked?.(id)
-          await this.deps.store.settingsAudit.append({
-            command: 'machines.revoke',
-            outcome: 'applied',
-            ...(opts.attribution ?? {
-              actorKind: opts.by ? ('user' as const) : ('system' as const),
-              actorId: opts.by ?? 'system:machine-revoke',
-              onBehalfOf: opts.by ?? null,
-            }),
-            detail: { machineId: id },
-            redactedPaths: [],
-            createdAt: now,
-          })
+        await revokeMachineRows(this.deps.store, id, {
+          attribution: opts.attribution ?? {
+            actorKind: opts.by ? ('user' as const) : ('system' as const),
+            actorId: opts.by ?? 'system:machine-revoke',
+            onBehalfOf: opts.by ?? null,
+          },
+          onRevoked: async (machineId) => await this.deps.onMachineRevoked?.(machineId),
         })
       },
       async () => {

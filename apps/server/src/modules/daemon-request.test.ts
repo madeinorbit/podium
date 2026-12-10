@@ -666,7 +666,7 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     return { rpc, toMachine }
   }
 
-  it('a git request and a uninstall say the machine is offline, and send nothing', async () => {
+  it('a git request says the machine is offline, and sends nothing', async () => {
     const { rpc, toMachine } = offlineRpc()
     const machineId = asMachineId('laptop')
     await expect(rpc.repoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
@@ -676,10 +676,6 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     await expect(rpc.rootRepoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
       ok: false,
       output: "machine 'Laptop' is offline",
-    })
-    await expect(rpc.machineUninstall(machineId)).resolves.toEqual({
-      ok: false,
-      error: "machine 'Laptop' is offline",
     })
     expect(toMachine).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)

@@ -302,8 +302,6 @@ describe('machine scope and the writer class', () => {
         'homeRemoveResult',
         'credentialRemoveResult',
         'conversationPrepareResult',
-        // The machine menu's "Uninstall Podium" (managed installs §12 item 14).
-        'machineUninstallResult',
         'runtimeContextReadResult',
       ]),
     )
@@ -320,8 +318,9 @@ describe('machine scope and the writer class', () => {
     // File reads, git state and model enumeration answer through the shared machine-query port.
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
     // machine queries. 34 after the Codex, file, harness and clone reply removals.
-    // Folder commands remove the directory-operation reply (POD-8061).
-    expect(rpcFrames.length).toBe(30)
+    // Folder commands remove the directory-operation reply (POD-8061). 29 once "Uninstall
+    // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
+    expect(rpcFrames.length).toBe(29)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

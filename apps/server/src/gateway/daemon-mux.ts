@@ -184,7 +184,6 @@ const DISPATCH: Dispatcher = {
   desktopResult: toRpc,
   desktopHomeResult: toRpc,
   conversationPrepareResult: toRpc,
-  machineUninstallResult: toRpc,
   homeRemoveResult: toRpc,
   credentialRemoveResult: toRpc,
 

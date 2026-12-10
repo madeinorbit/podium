@@ -212,6 +212,30 @@ export async function announceEnded(
 }
 
 /**
+ * The machine was deleted or revoked, in the caller's transaction: its waiting commands end
+ * `failed` with `machine-deleted`, the ones handed over and not ended `unknown`, and their end
+ * handlers run. Database only, so any process that revokes a machine calls it: the machines
+ * service of a serving process (through `MachineCommandService.onMachineDeleted`, which also
+ * forgets this process's link once the transaction commits), and the background worker's
+ * revoke after an uninstall (POD-8116).
+ */
+export async function endCommandsOfDeletedMachine(
+  store: SessionStore,
+  machineId: MachineId,
+  now: number,
+  kinds: MachineCommandKinds = machineCommandKinds,
+): Promise<void> {
+  const unsent = await store.machineCommands.endUnsentOfMachine(
+    machineId,
+    'failed',
+    'machine-deleted',
+    now,
+  )
+  const sent = await store.machineCommands.endSentOfMachine(machineId, 'machine-deleted', now)
+  await announceEnded(commandEndedContext(store), [...unsent, ...sent], kinds)
+}
+
+/**
  * Create a command, in the caller's transaction (or in one of its own), so the command exists
  * exactly when the thing it serves was stored. The same id again returns the existing command
  * and does nothing else.

@@ -135,7 +135,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   credentialRemoveRequest: 'refuse',
   conversationPrepareRequest: 'refuse',
   transcriptContextRequest: 'refuse',
-  machineUninstallRequest: 'refuse',
   desktopRequest: 'refuse',
   desktopHomeRequest: 'refuse',
 }

@@ -17,6 +17,9 @@ import { registerCommandStatusWriter } from './modules/machine-commands/command-
 // deletes a save's file rows, so its kind is known wherever a store is composed. A clone's end
 // registers the repository in whichever process ended it (POD-8082).
 import './modules/files/write-command'
+// Uninstalling Podium from a machine (POD-8116): created by an api process, ended by the machine
+// process (or a machine's removal, a cancel, the worker's expiry), each of which runs its end.
+import './modules/fleet/uninstall-command'
 // The harness machine command kinds (POD-8074), in every role that composes a ledger: their
 // commands are created by an api process, ended by a machine process and expired by the
 // background worker.

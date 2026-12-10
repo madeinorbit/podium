@@ -137,7 +137,7 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Refuses host enrollment when the installation has no machine.',
   },
   {
-    path: 'modules/fleet/uninstall-effect.ts',
+    path: 'modules/fleet/uninstall-command.ts',
     reason: 'Refuses to uninstall Podium from the machine the server runs on.',
   },
   {

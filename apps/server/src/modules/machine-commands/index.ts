@@ -46,6 +46,7 @@ export {
   cancelMachineCommand,
   commandEndedContext,
   createMachineCommand,
+  endCommandsOfDeletedMachine,
   getMachineCommand,
   MACHINE_COMMAND_BACKLOG_MAX,
   MACHINE_COMMAND_PARTITION_BACKLOG_MAX,

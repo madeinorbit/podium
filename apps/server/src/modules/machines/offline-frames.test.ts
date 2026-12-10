@@ -69,7 +69,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
           cancelRowId: 'row-1',
         },
         { type: 'repoOpRequest', requestId: 'git-1', op: 'mergeFfOnly', cwd: '/repo' },
-        { type: 'machineUninstallRequest', requestId: 'uninstall-1' },
         {
           type: 'approvalExecRequest',
           requestId: 'approval-1',

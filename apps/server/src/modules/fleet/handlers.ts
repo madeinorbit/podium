@@ -67,11 +67,7 @@ import {
   REPO_CREATE_KIND,
 } from './folder-effects'
 import { SERVER_MOVE_EFFECT_KIND } from './server-move-effect'
-import {
-  MACHINE_UNINSTALL_KIND,
-  MACHINE_UNINSTALL_WAIT_MS,
-  type MachineUninstallResult,
-} from './uninstall-effect'
+import { uninstallThroughCommand } from './uninstall-route'
 import { MACHINE_UPDATE_KIND, MACHINE_UPDATE_WAIT_MS } from './update-effect'
 
 const log = createLogger('server:fleet')
@@ -331,25 +327,22 @@ export const machineRevokeHandler = async ({ env, input }: FleetSyncArgs<{ id: s
 }
 
 /**
- * Uninstall Podium from a machine and remove it (managed installs §12 item 14).
- * An adapter like `machines.applyUpdate`: a `machine.uninstall` effect record
- * asks the daemon, which answers with each home edit's outcome; the route
- * answers that and the machines the caller sees now.
+ * Uninstall Podium from a machine and remove it (managed installs §12 item 14). An adapter over
+ * the `machine.uninstall` command (POD-8116, `uninstall-route.ts`): the record is created as the
+ * caller and waited for in the database; the route answers each home edit's outcome and the
+ * machines the caller sees now. The machine leaves by the background worker's job.
  */
-export const machineUninstallHandler = async ({
+export const uninstallMachineHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ id: string; force?: boolean }>) => {
-  const row = await runMachineEffect(ctx, {
-    command: 'machines.uninstall',
-    kind: MACHINE_UNINSTALL_KIND,
-    machineId: asMachineId(input.id),
-    input: input.force ? { force: true } : {},
-    waitMs: MACHINE_UNINSTALL_WAIT_MS,
+  const answer = await uninstallThroughCommand(ctx, {
+    id: asMachineId(input.id),
+    ...(input.force ? { force: true } : {}),
   })
   return {
     machines: await machinesForPrincipal(mods(ctx), (await fleetAuthzDeps(ctx)).principal),
-    ...(row.result as MachineUninstallResult),
+    ...answer,
   }
 }
 

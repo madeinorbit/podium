@@ -53,7 +53,13 @@ import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
 import { commandStarted } from './command-status'
-import { announceEnded, commandEndedContext, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
+import {
+  announceEnded,
+  commandEndedContext,
+  endCommandsOfDeletedMachine,
+  MACHINE_COMMANDS_NUDGE,
+  viewOf,
+} from './commands'
 import {
   type MachineCommandKinds,
   type MachineRecheckVerb,
@@ -253,19 +259,7 @@ export class MachineCommandService {
    * the machine connected, and its commands must still go out.
    */
   async onMachineDeleted(machineId: MachineId): Promise<void> {
-    const now = this.now()
-    const unsent = await this.store.machineCommands.endUnsentOfMachine(
-      machineId,
-      'failed',
-      'machine-deleted',
-      now,
-    )
-    const sent = await this.store.machineCommands.endSentOfMachine(
-      machineId,
-      'machine-deleted',
-      now,
-    )
-    await announceEnded(commandEndedContext(this.store), [...unsent, ...sent], this.kinds)
+    await endCommandsOfDeletedMachine(this.store, machineId, this.now(), this.kinds)
     afterCommit(() => {
       this.links.delete(machineId)
     }, 'machine-commands.forget-link')

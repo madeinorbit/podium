@@ -1,6 +1,6 @@
 /**
- * EVERY SERVER ROLE KNOWS THE MACHINE COMMAND KINDS WITH FILES (POD-8060, acceptance A) AND THE
- * CLONE (POD-8082, acceptance A).
+ * EVERY SERVER ROLE KNOWS THE MACHINE COMMAND KINDS WITH FILES (POD-8060, acceptance A), THE
+ * CLONE (POD-8082, acceptance A) AND THE UNINSTALL (POD-8116, acceptance A).
  *
  * An `api` process creates a save and waits for it, a `machine` process answers the daemon's
  * reads and applies its reports, the background worker expires and purges. Each needs the kind
@@ -8,7 +8,10 @@
  * must load `modules/files/write-command.ts`: `workspace-composition.ts` (the data composition
  * every `api` and `machine` process builds) and `background-worker.ts`. A clone's end registers
  * the repository in whichever of them ended it, so each loads `modules/repos/clone-command.ts`
- * too. The walk reads value imports only, as `workspace-composition.imports.test.ts` does.
+ * too. An uninstall's end schedules the machine's revoke in whichever of them ended it, so each
+ * loads `modules/fleet/uninstall-command.ts`; the background worker runs that revoke, so it also
+ * loads the job (`modules/fleet/revoke-after-uninstall-job.ts`). The walk reads value imports
+ * only, as `workspace-composition.imports.test.ts` does.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -20,6 +23,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/files/write-command.ts'),
   join(SRC, 'modules/repos/clone-command.ts'),
   join(SRC, 'modules/fleet/folder-commands.ts'),
+  join(SRC, 'modules/fleet/uninstall-command.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
@@ -54,7 +58,7 @@ function loads(entry: string): Set<string> {
   return seen
 }
 
-describe('the file.write and repo.clone kinds in every role', () => {
+describe('the file.write, repo.clone and machine.uninstall kinds in every role', () => {
   for (const [role, entry] of [
     ['api and machine (the data composition)', 'workspace-composition.ts'],
     ['worker', 'background-worker.ts'],
@@ -66,6 +70,12 @@ describe('the file.write and repo.clone kinds in every role', () => {
       for (const module of KIND_MODULES) expect(loaded.has(module)).toBe(true)
     })
   }
+
+  it('worker: background-worker.ts loads the revoke after an uninstall', () => {
+    expect(
+      loads('background-worker.ts').has(join(SRC, 'modules/fleet/revoke-after-uninstall-job.ts')),
+    ).toBe(true)
+  })
 
   it('loading the data composition defines the kind, its status and its file', async () => {
     await import('./workspace-composition')
@@ -90,5 +100,16 @@ describe('the file.write and repo.clone kinds in every role', () => {
     // Its end is the kind's own (`status.ended`): the registration, in the ending transaction.
     expect(kind?.status?.ended).toBeDefined()
     expect(commandStatusOf('repo.clone')?.title).toBe('Clone repository')
+  })
+
+  it('loading the data composition defines machine.uninstall, its status, its request and its end', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    const kind = machineCommandKinds.get('machine.uninstall')
+    expect(kind?.status?.request).toBeDefined()
+    expect(kind?.recheck).toBe('manage')
+    // Its end schedules the revoke: an `onCommandEnded` handler, in the ending transaction.
+    expect(machineCommandKinds.endedHandlers('machine.uninstall')).toHaveLength(1)
+    expect(commandStatusOf('machine.uninstall')?.title).toBe('Uninstall Podium')
   })
 })

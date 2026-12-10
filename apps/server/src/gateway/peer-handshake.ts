@@ -39,7 +39,6 @@ import {
   CAP_HARNESS_HOMES_PI,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
-  CAP_MACHINE_UNINSTALL,
   CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
@@ -180,9 +179,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_TOPICS_V1,
       CAP_CHECKOUT_CHANGED_V1,
       CAP_MACHINE_PROCESSES_V1,
-      // Managed installs §12 item 14: this server asks a daemon that accepted
-      // this to uninstall Podium from its machine (the machine menu).
-      CAP_MACHINE_UNINSTALL,
       // POD-7689: this server sends settings to, and reads the held list of, a daemon that
       // accepted this.
       MACHINE_SETTINGS_CAPABILITY,

@@ -195,7 +195,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'issue.start',
   'issue.stop',
   'machine.scan',
-  'machine.uninstall',
   'machine.update',
   'server.move',
   'server.update',

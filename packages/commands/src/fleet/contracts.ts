@@ -747,9 +747,11 @@ export const machineRevokeContract = {
 
 /**
  * Uninstall Podium from a machine, then remove it (managed installs §12 item
- * 14): the machine menu's "Uninstall Podium". The machine's daemon undoes
- * Podium's edits in the person's harness folders and removes Podium's services
- * and files; the server then revokes the machine as `machines.revoke` does.
+ * 14): the machine menu's "Uninstall Podium", an adapter over the machine
+ * command `machine.uninstall` (POD-8116). The machine's daemon undoes Podium's
+ * edits in the person's harness folders and removes Podium's services and
+ * files; once it has reported, the background worker revokes the machine as
+ * `machines.revoke` does.
  */
 export const machineUninstallContract = {
   name: 'machines.uninstall',
@@ -779,13 +781,13 @@ export const machineUninstallContract = {
     callerSuppliedTargetId: true,
     invisibleFailsAs: 'nonexistent',
     distinguishesUnauthorizedFromUnreachable: true,
-    note: 'An invisible machine and an unknown id share one refusal. Inside the caller’s visible set, an offline or too-old daemon and the server’s own machine are refused by name.',
+    note: 'An invisible machine and an unknown id share one refusal. Inside the caller’s visible set, the server’s own machine is refused by name (`hosts-server`); an offline machine is waited for.',
   },
   serverRole: 'hub',
   cli: { summary: 'Uninstall Podium from a machine and remove it' },
   conflict: 'cmd',
   conflictRule:
-    'One effect record per request; the machine is revoked only after its daemon answered, and a second request for a revoked machine is refused as not found',
+    'One machine command and its record per request; the machine is revoked by a background job only after its daemon reported success, and a second request for a revoked machine is refused as not found',
 } as const satisfies FleetCommandContract<typeof machineUninstallInput>
 
 /** Move the server authority and portable state to an already-paired machine. */
