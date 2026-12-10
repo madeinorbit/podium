@@ -91,10 +91,10 @@ export const EFFECT_PUBLISHED_INPUT = {
   'worktree.free': {
     fields: {
       issueId: 'issueId',
-      worktreePath: 'worktreePath',
-      branch: defined('branch'),
+      forced: defined('forced'),
     },
   },
+  'issue.cleanup': { fields: { issueId: 'issueId' } },
   // A worktree's making (POD-8068) shows the folder and the branch, not the start's saved columns.
   'worktree.ensure': {
     fields: {
@@ -201,7 +201,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'issue.artifactRemove',
   'issue.assistant',
   'issue.begin',
-  'issue.cleanup',
   'issue.merge',
   'issue.pr',
   'issue.rebase',

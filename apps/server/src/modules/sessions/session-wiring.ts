@@ -1342,7 +1342,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     bus: bag.bus,
     machines,
     rpc: bag.rpc,
-    readRepo: bag.deps.readRepo,
     now: () => bag.now(),
     runningSessionFacts: () => life.runningSessionFacts(),
     setArchived: (input) => bag.setArchived(bag.deps.writers.lifecycle, input),

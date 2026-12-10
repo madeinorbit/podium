@@ -931,16 +931,17 @@ export class SessionLifecycle {
     revision: number,
     failure?: string,
   ): Promise<void> {
-    return this.leased(sessionId, 'acknowledgeDesiredState', async () => {
-      const current = this.sessions.get(sessionId)?.lifecycle
-      if (!current || current.revision !== revision) return
-      const nextFailure = failure === undefined ? null : { revision, reason: failure }
-      if (current.observedRevision === revision && current.failure?.reason === nextFailure?.reason)
-        return
-      await this.sessionMetaOps.mutateSessionMeta(writer, sessionId, (draft) => {
-        if (draft.lifecycle.revision !== revision) return
-        draft.lifecycle = { ...draft.lifecycle, observedRevision: revision, failure: nextFailure }
-      })
+    return this.store.transact(async () => {
+      const row = await this.store.sessions.getSession(sessionId)
+      const current = row?.lifecycle
+      if (!row || row.deletedAt || !current || current.revision !== revision) return
+      if (current.observedRevision === revision && current.failure?.reason === failure) return
+      await writer.commit({ write: async scope => {
+        await this.store.sessions.updateColumns(scope, sessionId, {
+          observedRevision: revision,
+          lifecycleFailure: failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
+        }, { revision, machineId: row.machineId })
+      } })
     })
   }
   async stopSession(
@@ -959,17 +960,13 @@ export class SessionLifecycle {
   ): Promise<{
     ok: boolean
     reason?: string
-    worktreeFreed?: boolean
+    worktreeFreed?: boolean | 'asked'
     deferredKill?: boolean
   }> {
-    return await this.leased(input.sessionId, 'stop', () =>
-      this.sessionTeardown.stopSession(input, issues),
-    )
+    return await this.sessionTeardown.stopSession(input, issues)
   }
   finalizeDeferredStopKill(sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'deferredStopKill', () =>
-      this.sessionTeardown.finalizeDeferredStopKill(sessionId),
-    )
+    return this.sessionTeardown.finalizeDeferredStopKill(sessionId)
   }
   async stopIssue(
     input: {
@@ -986,7 +983,7 @@ export class SessionLifecycle {
     ok: boolean
     reason?: string
     stopped: string[]
-    worktreeFreed: boolean
+    worktreeFreed: boolean | 'asked'
     deferredKill?: boolean
   }> {
     return await this.sessionTeardown.stopIssue(input, issues)

@@ -35,7 +35,7 @@ interface IssueAttentionWorktreePort {
   releaseWorktreeIfIdle(
     id: IssueId,
     principal: CommandPrincipal,
-  ): Promise<{ freed: boolean; reason?: string }>
+  ): Promise<{ asked: boolean; reason?: string }>
 }
 
 /**

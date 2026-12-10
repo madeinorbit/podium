@@ -120,7 +120,6 @@ export type IssueGitWorkflowCapability = Pick<
   | 'releaseWorktreeIfIdle'
   | 'tryWorktreeGcObserved'
   | 'listReclaimableWorktrees'
-  | 'releaseReclaimableWorktrees'
   | 'resumeWorktreePlan'
   | 'cleanup'
   | 'addSession'

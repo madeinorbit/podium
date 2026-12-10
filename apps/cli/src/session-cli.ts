@@ -39,7 +39,7 @@ type TitleResult = { ok: boolean; name?: string; reason?: string }
 type StopResult = {
   ok: boolean
   reason?: string
-  worktreeFreed?: boolean
+  worktreeFreed?: boolean | 'asked'
   deferredKill?: boolean
 }
 
@@ -274,8 +274,8 @@ function helpText(): string {
     '  stop [<session-id>] [--force] [--outside-scope]',
     '      Cleanly end a session: stop its process, FREE the worktree, KEEP the branch',
     '      + transcript (reversible — resume recreates the worktree from the branch).',
-    "      No id = stop THIS session (an agent's last act when done). Refuses when the",
-    '      working tree has unsaved changes unless --force. Stopping a session outside',
+    "      No id = stop THIS session (an agent's last act when done). Unsaved changes",
+    '      keep the worktree; --force discards them. Stopping a session outside',
     '      your issue subtree requires --outside-scope (human permission asserted).',
   ].join('\n')
 }
@@ -323,7 +323,7 @@ export async function runSessionCli(
     if (!r.ok) throw new SessionCliError(r.reason ?? 'stop was not accepted')
     const parts = [
       sessionId ? `stopped ${sessionId}` : 'stopped this session',
-      r.worktreeFreed ? 'worktree freed (branch kept)' : null,
+      r.worktreeFreed === 'asked' ? 'worktree removal asked' : r.worktreeFreed ? 'worktree freed (branch kept)' : null,
       r.deferredKill ? 'process will exit after this turn' : null,
       r.reason ?? null,
     ].filter(Boolean)
@@ -332,7 +332,7 @@ export async function runSessionCli(
           command: 'stop',
           ok: true,
           ...(sessionId ? { sessionId } : {}),
-          worktreeFreed: r.worktreeFreed === true,
+          worktreeFreed: r.worktreeFreed ?? false,
           deferredKill: r.deferredKill === true,
           ...(r.reason ? { reason: r.reason } : {}),
         })

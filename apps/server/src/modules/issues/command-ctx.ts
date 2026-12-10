@@ -249,7 +249,7 @@ export interface IssueCommandDeps {
     ok: boolean
     reason?: string
     stopped: string[]
-    worktreeFreed: boolean
+    worktreeFreed: boolean | 'asked'
   }>
 }
 

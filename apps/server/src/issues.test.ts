@@ -8207,26 +8207,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     expect(inventory.orphans).toEqual([])
   })
 
-  it('releases the whole reclaimable list on one click, reporting what refused', async () => {
-    const h = await gcHarness({ mode: 'propose', afterDays: 14 })
-    const clean = await closedIssueWithCheckout(h, { title: 'Clean', path: '/r/.worktrees/clean' })
-    const dirty = await closedIssueWithCheckout(h, { title: 'Dirty', path: '/r/.worktrees/dirty' })
-    recordOps(h, (cwd) =>
-      cwd === '/r/.worktrees/dirty' ? '## issue/d\n M src/unsaved.ts' : '## issue/c\n',
-    )
 
-    const result = await h.svc.gitWorkflow.releaseReclaimableWorktrees(
-      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
-      DUE,
-    )
-
-    expect(result.freed).toEqual([clean])
-    expect(result.refused.map((r) => r.issueId)).toEqual([dirty])
-    expect((await h.svc.reports.get(clean))!.worktreePath).toBeNull()
-    expect((await h.svc.reports.get(dirty))!.worktreePath).toBe('/r/.worktrees/dirty')
-    // Reversible on both sides: nothing lost the branch.
-    expect((await h.svc.reports.get(clean))!.branch).toBe(`issue/${clean}`)
-  })
 })
 
 /**

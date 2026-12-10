@@ -247,7 +247,7 @@ export class SessionLifecycleController {
       await this.ports.acknowledge(sessionId, revision)
       return { kind: 'acknowledged', revision }
     }
-    if (!this.ports.connected(machineId)) {
+    if (desired !== 'stopped' && !this.ports.connected(machineId)) {
       // Nothing is lost: the edit is durable and pending, and the machine's
       // reconnect reconciles it.
       return { kind: 'waiting', revision, why: 'offline' }

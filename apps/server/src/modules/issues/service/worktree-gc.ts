@@ -6,17 +6,11 @@ import { liveSessionsUsingWorktree } from '../../../issue-util'
 import type { IssueRow } from '../../../store'
 import type { IssueStore } from './core'
 import { isIssueRefusal } from './refusal'
+import { freeWorktreeIfUnused, freeOptionsOf } from '../worktree-free-command'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-type FreeWorktreeResult = {
-  ok: boolean
-  output: string
-  worktreeFreed: boolean
-}
-
-type FreeWorktree = (id: string, principal: CommandPrincipal) => Promise<FreeWorktreeResult>
-type ReleaseWorktreeResult = { freed: true } | { freed: false; reason?: string }
+type ReleaseWorktreeResult = { asked: true } | { asked: false; reason?: string }
 
 /**
  * Closed-worktree reclamation policy and its fail-safe release gates (POD-564).
@@ -26,7 +20,6 @@ type ReleaseWorktreeResult = { freed: true } | { freed: false; reason?: string }
 export class IssueWorktreeGcModule {
   constructor(
     private readonly store: IssueStore,
-    private readonly freeWorktreeKeepBranch: FreeWorktree,
   ) {}
 
   /**
@@ -40,32 +33,10 @@ export class IssueWorktreeGcModule {
     const row = await this.store.rowOrThrow(id)
     const worktreePath = row.worktreePath
     // A planned worktree is not made yet (POD-8068): nothing to release.
-    if (!worktreePath || row.worktreePendingSince) return { freed: false }
-    let machineId: MachineId
-    try {
-      machineId = await this.store.resolveWorktreeMachine(row.machineId, row.repoPath)
-    } catch (error) {
-      if (!isIssueRefusal(error)) throw error
-      return await this.refuseRelease(row, worktreePath, error.message)
-    }
-    const stillUsing = liveSessionsUsingWorktree(
-      worktreePath,
-      this.store.d.runningSessionFacts(),
-      machineId,
-    )
-    if (stillUsing.length > 0) {
-      return await this.refuseRelease(
-        row,
-        worktreePath,
-        `${stillUsing.length} live session(s) still in ${worktreePath}`,
-      )
-    }
-    const freed = await this.freeWorktreeKeepBranch(id, principal).catch((error: unknown) => {
-      if (!isIssueRefusal(error)) throw error
-      return { ok: false, output: error.message, worktreeFreed: false }
-    })
-    if (!freed.ok) return await this.refuseRelease(row, worktreePath, freed.output)
-    return freed.worktreeFreed ? { freed: true } : { freed: false }
+    if (!worktreePath || row.worktreePendingSince) return { asked: false }
+    const result = await freeWorktreeIfUnused(this.store.d.store, row.id, freeOptionsOf(principal))
+    if (result === 'stored' || result === 'open') return { asked: true }
+    return await this.refuseRelease(row, worktreePath, result)
   }
 
   private isCandidate(row: IssueRow, nowMs: number, afterDays: number): boolean {
@@ -218,19 +189,6 @@ export class IssueWorktreeGcModule {
     }
   }
 
-  /** Apply the current proposal without enabling standing automatic consent. */
-  async releaseReclaimableWorktrees(principal: CommandPrincipal, nowMs: number = Date.now()) {
-    const freed: string[] = []
-    const refused: Array<{ issueId: IssueId; reason: string }> = []
-    const { candidates, skippedUnresolvedMachines } = await this.listReclaimableWorktrees(nowMs)
-    for (const candidate of candidates) {
-      const result = await this.releaseWorktreeIfIdle(candidate.issueId, principal)
-      if (result.freed) freed.push(candidate.issueId)
-      else refused.push({ issueId: candidate.issueId, reason: result.reason ?? 'not released' })
-    }
-    return { freed, refused, skippedUnresolvedMachines }
-  }
-
   /**
    * Revalidate a background-job observation against live settings, row state, age, and
    * live path occupancy before proposing or releasing anything.
@@ -255,20 +213,8 @@ export class IssueWorktreeGcModule {
     if ((row.closedAt ?? null) !== observed.closedAt) return { outcome: 'precondition' as const }
     if (row.deletedAt || !this.store.isClosed(row)) return { outcome: 'precondition' as const }
     if (!this.isCandidate(row, nowMs, policy.afterDays)) return { outcome: 'not-due' as const }
-    let machineId: MachineId
-    try {
-      machineId = await this.store.resolveWorktreeMachine(row.machineId, row.repoPath)
-    } catch (error) {
-      if (!isIssueRefusal(error)) throw error
-      const result = await this.refuseRelease(row, observed.worktreePath, error.message)
-      return { outcome: 'refused' as const, reason: result.reason }
-    }
-    if (
-      liveSessionsUsingWorktree(row.worktreePath, this.store.d.runningSessionFacts(), machineId)
-        .length > 0
-    ) {
-      return { outcome: 'precondition' as const }
-    }
+    const there = (await this.store.d.store.sessions.sessionsUnderPath(row.worktreePath!)).filter(session => !row.machineId || session.machineId === row.machineId)
+    if (there.some(session => session.status === 'live' || session.status === 'starting' || session.handoffTargetMachineId)) return { outcome: 'precondition' as const }
     if (observed.mode === 'propose') {
       await this.store.emitEvent('issue.worktree_gc_proposed', row.id, {
         seq: row.seq,
@@ -279,7 +225,7 @@ export class IssueWorktreeGcModule {
       return { outcome: 'proposed' as const }
     }
     const result = await this.releaseWorktreeIfIdle(row.id, principal)
-    if (result.freed) return { outcome: 'freed' as const }
+    if (result.asked) return { outcome: 'asked' as const }
     return { outcome: 'refused' as const, reason: result.reason ?? 'not released' }
   }
 
@@ -289,6 +235,6 @@ export class IssueWorktreeGcModule {
       worktreePath,
       reason,
     })
-    return { freed: false as const, reason }
+    return { asked: false as const, reason }
   }
 }

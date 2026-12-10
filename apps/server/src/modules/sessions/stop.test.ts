@@ -46,7 +46,7 @@ type RepoOpStub = (
 
 /**
  * `git worktree list --porcelain -z`, as the free path's removal authority reads
- * it (`inspectRemovableWorktree` → `parseGitWorktreeList`). The fixture has to
+ * it (`the daemon’s worktree registry check` → `parseGitWorktreeList`). The fixture has to
  * answer this op: a worktree the registry does not list is refused as "not
  * registered as a linked git worktree", which is the whole point of the check.
  */

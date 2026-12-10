@@ -2,10 +2,8 @@ import { createLogger } from '@podium/logger'
 import {
   asMachineId,
   asSessionId,
-  buildShellLifetimeInputs,
   type CredentialId,
   DEFER_NEXT_MESSAGE,
-  decideShellLifetime,
   type GitProbeTarget,
   type IssueGitState,
   type IssueId,
@@ -16,7 +14,6 @@ import {
   joinMachinePath,
   type MachineId,
   machinePathsEqual,
-  parseGitWorktreeList,
   type SessionId,
   type SessionMeta,
   sameWorktreePath,
@@ -27,11 +24,9 @@ import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
 import {
   type IssueWorkFolderPlan,
   type IssueWorktreeWrite,
-  WorktreeFreeCommandBody,
-  WorktreeFreeCommandResult,
 } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
-import { type CommandPrincipal, systemPrincipal } from '../../../command-principal'
+import type { CommandPrincipal } from '../../../command-principal'
 import { sessionsForIssue } from '../../../issue-util'
 import { type LinearIssue, searchIssues } from '../../../linear'
 import { resolveLaunchSelection } from '../../../model-validation'
@@ -39,14 +34,12 @@ import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
 import type { LocalRefreshChange } from '../../local-refresh'
-import { MachineCommandRefusedError, type MachineCommandView } from '../../machine-commands'
-import { shellActivityInputs } from '../../sessions/session-activity'
-import { resolveShellOwningIssue } from '../../shells/service'
+import { MachineCommandRefusedError } from '../../machine-commands'
 import { BRANCH_START_BY_MS, type StartTransfer } from '../branch-transfer'
-import { deepestOwner } from '../folder-owner'
 import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
-import { registerWorktreeFreeApplier } from '../worktree-free-command'
+import { freeOptionsOf, freeWorktreeIfUnused } from '../worktree-free-command'
+import { cleanupRefusal, orderWorktreeRemoval } from '../worktree-remove-command'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueStore } from './core'
 import type { IssueCrudModule } from './crud'
@@ -147,16 +140,9 @@ export class IssueGitWorkflowModule {
     // Capability methods are also handed to lifecycle ports as callbacks. Keep
     // the module as the receiver so its per-instance timers and git-attribution
     // maps can never fall through to undefined or leak into module-global state.
-    this.worktreeGc = new IssueWorktreeGcModule(
-      store,
-      async (id, principal) => await this.freeWorktreeKeepBranch(id, principal),
-    )
+    this.worktreeGc = new IssueWorktreeGcModule(store)
     // A closed issue's free is a machine command (POD-7674): its result is applied here, in
     // the transaction that ended it, in the process where it ended.
-    registerWorktreeFreeApplier(
-      store.d.store,
-      async (command) => await this.applyWorktreeFreeResult(command),
-    )
 
     this.rehome = this.rehome.bind(this)
     this.start = this.start.bind(this)
@@ -166,7 +152,6 @@ export class IssueGitWorkflowModule {
     this.releaseWorktreeIfIdle = this.releaseWorktreeIfIdle.bind(this)
     this.tryWorktreeGcObserved = this.tryWorktreeGcObserved.bind(this)
     this.listReclaimableWorktrees = this.listReclaimableWorktrees.bind(this)
-    this.releaseReclaimableWorktrees = this.releaseReclaimableWorktrees.bind(this)
     this.resumeWorktreePlan = this.resumeWorktreePlan.bind(this)
     this.cleanup = this.cleanup.bind(this)
     this.addSession = this.addSession.bind(this)
@@ -387,7 +372,7 @@ export class IssueGitWorkflowModule {
     const row = await this.store.rowOrThrow(await this.store.resolveRef(id))
     switch (command) {
       case 'cleanup': {
-        const refusal = this.cleanupRefusal(row)
+        const refusal = cleanupRefusal(row)
         if (refusal === undefined) return undefined
         return { ok: false, output: refusal, issue: await this.store.projection(row) }
       }
@@ -396,16 +381,6 @@ export class IssueGitWorkflowModule {
 
   /** Cleanup's own refusals, before any machine: (a) only a closed issue is
    *  cleanable; (b) nothing recorded is nothing to do. */
-  private cleanupRefusal(at: IssueRow): string | undefined {
-    if (!this.store.isClosed(at)) {
-      return `refusing cleanup: issue #${at.seq} is still open (close it first)`
-    }
-    if (!at.worktreePath && !at.branch) {
-      return 'nothing to clean up: no worktree/branch recorded on this issue'
-    }
-    return undefined
-  }
-
   private async startOnce(
     id: string,
     agentKind?: string,
@@ -991,401 +966,16 @@ export class IssueGitWorkflowModule {
    * A caller with a human behind it (CLI stop) has no job to name and keeps
    * `stop`, which is the only path that ever meant it.
    */
-  /** Takes the machine id rather than the row: it reads nothing else, and the
-   *  callers that used to hand it their draft no longer hold one [POD-3375]. */
-  private async isRegisteredRepoRoot(
-    machineId: MachineId | undefined,
-    path: string,
-  ): Promise<boolean> {
-    return (await this.store.d.store.repos.listRepos(machineId)).some((repo) =>
-      sameWorktreePath(repo.path, path),
-    )
-  }
-
-  /**
-   * ADDRESSED BY ID, AND IT OWNS THE ONE DRAFT IT WRITES [POD-3375].
-   *
-   * This used to take the CALLER'S draft and, after awaiting `worktreeList`, assign
-   * `row.branch` onto it and persist it. That made it a second writer of the caller's
-   * own row from inside the caller's await — the shape POD-3373 fixed in `start()`.
-   * It survived only by accident of implementation: it wrote the SAME object rather
-   * than an independent draft, and `installDraft` re-pins a persisted draft, so the
-   * caller's next write still carried a true precondition. Neither property is
-   * something a caller can see or rely on, and neither survives another writer
-   * committing this row during the await once the store is async.
-   *
-   * So the caller passes an id and keeps no draft across this call. The branch
-   * backfill below cuts its own draft, at the point it writes, from what is committed
-   * after the probe.
-   */
-  private async inspectRemovableWorktree(
-    id: string,
-    worktreePath: string,
-    machineId: MachineId,
-  ): Promise<
-    { ok: true; branch: string | null; head: string | null } | { ok: false; output: string }
-  > {
-    const { repoPath } = await this.store.rowOrThrow(id)
-    if (await this.isRegisteredRepoRoot(machineId, worktreePath)) {
-      return {
-        ok: false,
-        output: `refusing removal: ${worktreePath} is a registered repository root`,
-      }
-    }
-    const listed = await this.store.d.readRepo('worktreeList', repoPath, undefined, machineId)
-    if (!listed.ok) {
-      return {
-        ok: false,
-        output: `refusing removal: cannot inspect git worktree registry: ${listed.output}`,
-      }
-    }
-    const worktrees = parseGitWorktreeList(listed.output)
-    const primary = worktrees[0]
-    if (primary && sameWorktreePath(primary.path, worktreePath)) {
-      return {
-        ok: false,
-        output: `refusing removal: ${worktreePath} is git's primary working tree`,
-      }
-    }
-    const registered = worktrees.find((entry) => sameWorktreePath(entry.path, worktreePath))
-    if (!registered) {
-      return {
-        ok: false,
-        output: `refusing removal: ${worktreePath} is not registered as a linked git worktree`,
-      }
-    }
-
-    // Read AFTER the probe, so the decision is made against what is committed now
-    // rather than against a value the `worktreeList` round trip outlived.
-    const recorded = (await this.store.rowOrThrow(id)).branch
-    if (!recorded && registered.branch) {
-      const row = await this.store.draftOrThrow(id)
-      row.branch = registered.branch
-      await this.store.persistRow(this.store.serverWriter, row)
-      return { ok: true, branch: registered.branch, head: registered.head }
-    }
-    if (recorded) return { ok: true, branch: recorded, head: registered.head }
-
-    if (!registered.detached || !registered.head) {
-      return {
-        ok: false,
-        output: 'refusing removal: worktree has neither a branch nor a readable detached HEAD',
-      }
-    }
-    const unreachable = await this.store.d.readRepo(
-      'revListUnreachableCount',
-      worktreePath,
-      { head: registered.head },
-      machineId,
-    )
-    if (!unreachable.ok) {
-      return {
-        ok: false,
-        output: `refusing removal: cannot prove detached HEAD is reachable elsewhere: ${unreachable.output}`,
-      }
-    }
-    const count = Number.parseInt(unreachable.output.trim(), 10)
-    if (!Number.isSafeInteger(count) || count < 0) {
-      return {
-        ok: false,
-        output: `refusing removal: invalid unreachable-commit count '${unreachable.output.trim()}'`,
-      }
-    }
-    if (count > 0) {
-      return {
-        ok: false,
-        output:
-          `refusing removal: detached HEAD carries ${count} commit${count === 1 ? '' : 's'} ` +
-          'reachable from no other ref; removing it would strand that work',
-      }
-    }
-    return { ok: true, branch: null, head: registered.head }
-  }
-
-  async freeWorktreeKeepBranch(
-    id: string,
-    principal: CommandPrincipal,
-    opts?: { force?: boolean },
-  ): Promise<{ ok: boolean; output: string; issue: IssueProjection; worktreeFreed: boolean }> {
-    /**
-     * NO DRAFT SPANS THE INSPECTION [POD-3375].
-     *
-     * A draft is a copy pinned to the revision it was cut from and may not span a
-     * write to its own row (`IssueRegistry`, spec §3.6 (b)). Freeing runs a status
-     * probe, a worktree-registry inspection and a `worktree remove` — three round
-     * trips to another machine — before it clears `worktreePath`. Once the store is
-     * async each is a point where another request commits this row, and a draft cut
-     * here and persisted at the end would revert what that request wrote and be
-     * refused by `upsertIssue`'s expectedRevision precondition besides.
-     *
-     * The whole prelude is a read, so it reads: the three values the git ops need are
-     * taken once, and the two paths that clear the path of record cut their draft at
-     * the point they write. `refuse` likewise reports the issue as COMMITTED at the
-     * moment it gives up, which is also what it always meant to say.
-     */
-    const at = await this.store.rowOrThrow(id)
-    const job = principal.kind === 'system' ? principal.job : 'stop'
-    const refuse = async (
-      output: string,
-    ): Promise<{
-      ok: boolean
-      output: string
-      issue: IssueProjection
-      worktreeFreed: boolean
-    }> => ({
-      ok: false,
-      output,
-      issue: await this.store.projection(await this.store.rowOrThrow(id)),
-      worktreeFreed: false,
-    })
-    // A planned worktree is being made (POD-8068): the run that makes it owns it.
-    if (at.worktreePendingSince) {
-      return await refuse('refusing free: the worktree is being made by a starting session')
-    }
-    if (!at.worktreePath) {
-      return {
-        ok: true,
-        output: at.branch
-          ? `no worktree on disk; branch '${at.branch}' kept`
-          : 'no worktree/branch recorded',
-        issue: await this.store.projection(at),
-        worktreeFreed: false,
-      }
-    }
-    const worktreePath = at.worktreePath
-    const machineId = await this.store.resolveWorktreeMachine(at.machineId, at.repoPath)
-    const repoPath = at.repoPath
-    // Always route git ops to the issue's machine — a remote-owned worktree must
-    if (await this.isRegisteredRepoRoot(machineId, worktreePath)) {
-      return await refuse(`refusing free: ${worktreePath} is a registered repository root`)
-    }
-    // not be inspected/removed against the hub's local path.
-    const st = await this.store.d.readRepo('status', worktreePath, undefined, machineId)
-    // Already gone on disk — clear the path of record, keep the branch.
-    if (!st.ok && /cannot change to .*: no such file or directory/i.test(st.output)) {
-      const row = await this.store.draftOrThrow(id)
-      row.worktreePath = null
-      await this.store.persistRow(this.store.serverWriter, row)
-      this.store.d.onWorktreesChanged?.(row.repoPath, machineId)
-      await this.releaseDockShells(worktreePath)
-      return {
-        ok: true,
-        output: row.branch
-          ? `worktree already gone at ${worktreePath}; branch '${row.branch}' kept`
-          : `worktree already gone at ${worktreePath}; cleared stale path record`,
-        issue: await this.store.projection(row),
-        worktreeFreed: true,
-      }
-    }
-    if (!st.ok) {
-      return await refuse(`refusing free: cannot inspect worktree: ${st.output}`)
-    }
-    const authority = await this.inspectRemovableWorktree(id, worktreePath, machineId)
-    if (!authority.ok) return await refuse(`refusing free: ${authority.output}`)
-    const branch = authority.branch
-    const kept = branch
-      ? `branch '${branch}' kept for resume/inspect`
-      : `detached HEAD ${authority.head} already protected by another ref`
-
-    const dirty = st.output.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('## '))
-    if (dirty.length > 0 && !opts?.force) {
-      return await refuse(
-        `refusing free: worktree has unsaved changes (re-run with --force to discard the working copy; branch is kept either way):\n${dirty.join('\n')}`,
-      )
-    }
-    const wr = await this.store.d.repoOp(
-      'worktreeRemove',
-      repoPath,
-      {
-        path: worktreePath,
-        ...(opts?.force ? { force: '1' } : {}),
-      },
-      machineId,
-    )
-    if (!wr.ok) return await refuse(`worktree remove failed: ${wr.output}`)
-    const row = await this.store.draftOrThrow(id)
-    row.worktreePath = null
-    await this.store.persistRow(this.store.serverWriter, row)
-    this.store.d.onWorktreesChanged?.(row.repoPath, machineId)
-    const issue = await this.commentsMail().addComment(
-      this.store.serverWriter,
-      row.id,
-      `system:${job}`,
-      `${job}: freed worktree ${worktreePath}; ${kept}`,
-      principal,
-    )
-    await this.store.emitEvent('issue.worktree_freed', row.id, {
-      seq: row.seq,
-      worktreePath,
-      branch,
-      forced: opts?.force === true,
-      job,
-    })
-    await this.releaseDockShells(worktreePath)
+  /** Ask the worktree's machine; all checks and the result are durable command state. */
+  async freeWorktreeKeepBranch(id: string, principal: CommandPrincipal, opts?: { force?: boolean }): Promise<{ ok: boolean; output: string; issue: IssueProjection; worktreeFreed: boolean | 'asked' }> {
+    const row = await this.store.rowOrThrow(id)
+    const result = await freeWorktreeIfUnused(this.store.d.store, row.id, freeOptionsOf(principal, opts?.force))
     return {
-      ok: true,
-      output: `freed ${worktreePath}; ${kept}`,
-      issue,
-      worktreeFreed: true,
+      ok: result === 'stored' || result === 'open' || result === 'no-worktree',
+      output: result === 'stored' || result === 'open' ? 'worktree removal asked' : result,
+      issue: await this.store.projection(await this.store.rowOrThrow(id)),
+      worktreeFreed: result === 'stored' || result === 'open' ? 'asked' : false,
     }
-  }
-
-  /**
-   * THE RESULT OF A CLOSED ISSUE'S `worktree.free` COMMAND (POD-7674), applied in the
-   * transaction that ended the command. `freed` and `gone`: when the row still records that
-   * path, clear it and store the branch the machine found when the row had none; `freed` also
-   * adds the comment and the `issue.worktree_freed` event a stop's free writes. After the commit:
-   * the worktree watchers, and the dock shells of the path with their shell rule. Anything else
-   * (`in-use`, `kept-dirty`, `refused`, a failed, lost or cancelled command) changes nothing
-   * here: the command's effect record, ended before this runs, tells a person (POD-8015).
-   *
-   * A failure here is logged and the command's end still commits: the transaction's own
-   * savepoint takes the half-written apply back.
-   */
-  async applyWorktreeFreeResult(command: MachineCommandView): Promise<void> {
-    const body = WorktreeFreeCommandBody.safeParse(command.body)
-    if (!body.success) return
-    const { issueId, worktreePath } = body.data
-    const parsed =
-      command.state === 'succeeded' ? WorktreeFreeCommandResult.safeParse(command.result) : null
-    const result = parsed?.success ? parsed.data : undefined
-    // Anything else is on the command's effect record, which a person sees (POD-8015).
-    if (!result || (result.outcome !== 'freed' && result.outcome !== 'gone')) return
-    const job = 'issue-close' as const
-    try {
-      await this.store.d.store.transact(async () => {
-        const current = await this.store.row(issueId)
-        if (!current?.worktreePath || !sameWorktreePath(current.worktreePath, worktreePath)) return
-        const row = await this.store.draftOrThrow(issueId)
-        row.worktreePath = null
-        if (!row.branch && result.branch) row.branch = result.branch
-        await this.store.persistRow(this.store.serverWriter, row)
-        const machineId = row.machineId ?? command.machineId
-        afterCommit(async () => {
-          this.store.d.onWorktreesChanged?.(row.repoPath, machineId)
-          await this.releaseDockShells(worktreePath)
-        }, 'worktree-free-applied')
-        if (result.outcome !== 'freed') return
-        const kept = result.branch
-          ? `branch '${result.branch}' kept for resume/inspect`
-          : `detached HEAD ${result.head ?? 'unknown'} already protected by another ref`
-        await this.commentsMail().addComment(
-          this.store.serverWriter,
-          row.id,
-          `system:${job}`,
-          `${job}: freed worktree ${worktreePath}; ${kept}`,
-          systemPrincipal(this.store.d.store.workspaceId, job),
-        )
-        await this.store.emitEvent('issue.worktree_freed', row.id, {
-          seq: row.seq,
-          worktreePath,
-          branch: result.branch ?? null,
-          forced: false,
-          job,
-        })
-      })
-    } catch (error) {
-      log.warn('the free of a closed issue’s worktree could not be applied', {
-        issueId,
-        worktreePath,
-        err: error,
-      })
-    }
-  }
-
-  /**
-   * Release every dock shell mapped to a freed worktree (POD-4436 step 4) and
-   * run the shell lifetime policy on each (POD-4525, phase 5 defect).
-   * Freeing is global — the disk fact holds for all devices — so every user's
-   * dock releases the path. Removal runs FIRST, then the policy: a kill
-   * verdict tombstones an already-unmapped shell, so no `user_dock_shell` row
-   * can be left pointing at a tombstone and no `removeBySession` is needed on
-   * the kill path — stated here, the one place that decides it.
-   * Best-effort: the disk free already happened, so a mapping-delete or a
-   * per-shell policy failure warns rather than failing the free.
-   */
-  private async releaseDockShells(worktreePath: string): Promise<void> {
-    let freed: SessionId[]
-    try {
-      freed = await this.store.d.store.dockShells.removeByWorktree(worktreePath)
-    } catch (error) {
-      log.warn('dock shell release failed for freed worktree', { worktreePath, err: error })
-      return
-    }
-    const policy = this.store.d.shellPolicy
-    if (!policy || freed.length === 0) return
-    for (const sessionId of freed) {
-      try {
-        await this.applyFreedShellPolicy(sessionId)
-      } catch (error) {
-        log.warn('freed dock shell policy failed', { sessionId, worktreePath, err: error })
-      }
-    }
-  }
-
-  /**
-   * THE WORKTREE-FREE TRIGGER (POD-4525): one call site of
-   * decideShellLifetime for the direct-free path. Same inputs the teardown
-   * trigger builds, with worktreeFreed true; park → parkShellSession,
-   * kill → killSession, keep → nothing. No release edge and no grace here:
-   * this trigger answers the free, not a tab, and the backstop stays with
-   * the reaper. Only running shells are evaluated; an already-parked shell
-   * stays as it is.
-   */
-  private async applyFreedShellPolicy(sessionId: SessionId): Promise<void> {
-    const policy = this.store.d.shellPolicy
-    if (!policy) return
-    const live = policy.liveSession(sessionId)
-    if (!live || live.agentKind !== 'shell') return
-    if (live.status !== 'live' && live.status !== 'starting') {
-      return
-    }
-    // The owning issue is the one resolver (POD-4526, mapping-first). The
-    // mapping is already removed, so this falls back to the bound issue;
-    // worktreeFreed true dominates rows 7/8 either way.
-    const ownerIssueId = await resolveShellOwningIssue(
-      {
-        worktreeForSession: (id) => this.store.d.store.dockShells.worktreeForSession(id),
-        issueForCwd: async (cwd) => await this.issueForCwd(cwd),
-      },
-      {
-        sessionId: live.sessionId,
-        agentKind: live.agentKind,
-        ...(live.issueId ? { issueId: live.issueId } : {}),
-      },
-    )
-    const ownerRow = ownerIssueId ? await this.store.row(ownerIssueId) : undefined
-    const issueClosed = ownerRow ? this.store.isClosed(ownerRow) : false
-    const activity = await policy.activity(sessionId)
-    const decision = decideShellLifetime(
-      buildShellLifetimeInputs({
-        purpose: live.loginHarness !== undefined ? 'login' : 'shell',
-        // The saved activity report (POD-7679, POD-8050): an input ever reported, the quiet time.
-        ...shellActivityInputs(Date.now(), live, activity),
-        heldByTab: policy.isHeld(sessionId),
-        watched: policy.isWatched(sessionId),
-        lastTabReleased: false,
-        issueClosed,
-        worktreeFreed: true,
-        unheldMs: undefined,
-        backstopMs: undefined,
-        idleGraceMs: undefined,
-      }),
-    )
-    if (decision.verdict === 'kill') {
-      await policy.kill(sessionId)
-    } else if (decision.verdict === 'park') {
-      const parked = await policy.park(sessionId)
-      if (!parked.ok) {
-        log.warn('freed dock shell park refused', { sessionId, reason: parked.reason })
-      }
-    }
-  }
-
-  /** The issue whose worktree contains `cwd`, or null — the same indexed
-   *  query and ranking the reports read uses (POD-6155). */
-  private async issueForCwd(cwd: string): Promise<IssueId | null> {
-    return deepestOwner(await this.store.d.store.issues.worktreeOwnerCandidates([cwd]), cwd)
   }
 
   async releaseWorktreeIfIdle(id: string, principal: CommandPrincipal) {
@@ -1394,10 +984,6 @@ export class IssueGitWorkflowModule {
 
   async listReclaimableWorktrees(nowMs: number = Date.now(), machineId?: MachineId) {
     return await this.worktreeGc.listReclaimableWorktrees(nowMs, machineId)
-  }
-
-  async releaseReclaimableWorktrees(principal: CommandPrincipal, nowMs: number = Date.now()) {
-    return await this.worktreeGc.releaseReclaimableWorktrees(principal, nowMs)
   }
 
   async tryWorktreeGcObserved(
@@ -1489,220 +1075,12 @@ export class IssueGitWorkflowModule {
    * `principal` is who asked for cleanup (POD-1344). Author stays
    * `system:cleanup` (job label); actor/onBehalfOf name the caller.
    */
-  async cleanup(
-    id: string,
-    principal: CommandPrincipal,
-  ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
-    /**
-     * NO DRAFT SPANS A CLEANUP STEP [POD-3375].
-     *
-     * A draft is a copy pinned to the revision it was cut from and may not span a
-     * write to its own row (`IssueRegistry`, spec §3.6 (b)). Cleanup is the longest
-     * sequence in this module — up to five round trips to another machine, with a
-     * partial-state write between them so the columns match reality if a later step
-     * refuses.
-     *
-     * That repeated write is why this site LOOKED safe: `installDraft` re-pins a
-     * persisted draft, so one draft written four times carries a true precondition
-     * each time. But it is only true against ITSELF. Once the store is async, any of
-     * the awaits between two of those writes is a point where another request commits
-     * this row, and the re-pin from the previous step is then stale — the second write
-     * reverts that request's fields and `upsertIssue`'s expectedRevision precondition
-     * refuses it. Re-pinning answers "did MY last write land", not "is this row still
-     * the one I read".
-     *
-     * So the prelude reads, every write cuts its draft where it happens, and `refuse`
-     * reports the issue as committed at the moment it gives up.
-     */
-    const at = await this.store.rowOrThrow(id)
-    const rowId = at.id
-    const seq = at.seq
-    const { repoPath, parentBranch } = at
-    const refuse = async (
-      output: string,
-    ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> => ({
-      ok: false,
-      output,
-      issue: await this.store.projection(await this.store.rowOrThrow(id)),
-    })
-    // (a) only closed issues are cleanable; (b) nothing recorded → nothing to
-    //     do. Branch-only state (worktree already removed, branch delete
-    //     previously refused — the partial-failure retry) is VALID: fall through
-    //     to the worktree-less delete path below.
-    const refusal = this.cleanupRefusal(at)
-    if (refusal !== undefined) return await refuse(refusal)
-    const machineId = await this.store.resolveWorktreeMachine(at.machineId, at.repoPath)
-    if (!at.worktreePath && at.branch) {
-      // Retry path after a partial cleanup: re-verify ancestry, then delete.
-      const branch = at.branch
-      const merged = await this.store.d.readRepo(
-        'isMergedInto',
-        repoPath,
-        { branch, parentBranch },
-        machineId,
-      )
-      if (!merged.ok) {
-        return await refuse(
-          `refusing cleanup: branch '${branch}' is not fully merged into '${parentBranch}'${merged.output ? ` (${merged.output})` : ''}`,
-        )
-      }
-      const bd = await this.store.d.repoOp('branchDelete', repoPath, { branch }, machineId)
-      if (!bd.ok) return await refuse(this.branchDeleteRefusal(branch, parentBranch, bd.output))
-      const row = await this.store.draftOrThrow(id)
-      row.branch = null
-      await this.store.persistRow(this.store.serverWriter, row)
-      const issue = await this.commentsMail().addComment(
-        this.store.serverWriter,
-        rowId,
-        'system:cleanup',
-        `cleanup: deleted merged branch '${branch}' (worktree was already removed)`,
-        principal,
-      )
-      await this.store.emitEvent('issue.cleaned', rowId, { seq, worktreePath: null, branch })
-      return { ok: true, output: `deleted branch ${branch}`, issue }
-    }
-    const worktreePath = at.worktreePath as string
-    if (await this.isRegisteredRepoRoot(machineId, worktreePath)) {
-      return await refuse(`refusing cleanup: ${worktreePath} is a registered repository root`)
-    }
-    const recordedBranch = at.branch
-    // (c) worktree gone on disk (deleted out-of-band) → reconcile the columns
-    //     and report; nothing destructive to run. STRICT ENOENT match only:
-    //     `git -C <missing>` fails "cannot change to '<p>': No such file or
-    //     directory". EACCES ("Permission denied") or "not a working tree"
-    //     (files still on disk) must REFUSE, not clear a live worktree's columns.
-    const st = await this.store.d.readRepo('status', worktreePath, undefined, machineId)
-    if (!st.ok && /cannot change to .*: no such file or directory/i.test(st.output)) {
-      const row = await this.store.draftOrThrow(id)
-      row.worktreePath = null
-      row.branch = null
-      await this.store.persistRow(this.store.serverWriter, row)
-      this.store.d.onWorktreesChanged?.(repoPath, machineId)
-      const issue = await this.commentsMail().addComment(
-        this.store.serverWriter,
-        rowId,
-        'system:cleanup',
-        `cleanup: worktree ${worktreePath} already gone; cleared recorded worktree/branch (${recordedBranch ?? 'none'})`,
-        principal,
-      )
-      await this.store.emitEvent('issue.cleaned', rowId, {
-        seq,
-        worktreePath,
-        branch: recordedBranch,
-        alreadyGone: true,
-      })
-      return { ok: true, output: `already gone: ${worktreePath} (columns cleared)`, issue }
-    }
-    if (!st.ok) {
-      const hint = /not a working tree/i.test(st.output)
-        ? ' (path exists but is not a git worktree — files are still on disk; inspect and remove manually)'
-        : ''
-      return await refuse(`refusing cleanup: cannot inspect worktree: ${st.output}${hint}`)
-    }
-    const authority = await this.inspectRemovableWorktree(id, worktreePath, machineId)
-    if (!authority.ok) return await refuse(`refusing cleanup: ${authority.output}`)
-    const branch = authority.branch
-
-    // (d) branch must be fully merged into the parent branch. Read-only ancestry
-    //     check against the repo ROOT's ref database — exit 1 (not an ancestor)
-    //     and any error both refuse.
-    if (branch) {
-      const merged = await this.store.d.readRepo(
-        'isMergedInto',
-        repoPath,
-        { branch, parentBranch },
-        machineId,
-      )
-      if (!merged.ok) {
-        return await refuse(
-          `refusing cleanup: branch '${branch}' is not fully merged into '${parentBranch}'${merged.output ? ` (${merged.output})` : ''}`,
-        )
-      }
-    }
-    // (e) worktree must be clean (porcelain lines beyond the `## branch` header = dirty).
-    const dirty = st.output.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('## '))
-    if (dirty.length > 0) {
-      return await refuse(
-        `refusing cleanup: worktree has uncommitted changes:\n${dirty.join('\n')}`,
-      )
-    }
-    // Remove the worktree (non-forcing; git may still refuse and we surface it).
-    const wr = await this.store.d.repoOp(
-      'worktreeRemove',
-      repoPath,
-      { path: worktreePath },
-      machineId,
-    )
-    if (!wr.ok) return await refuse(`worktree remove failed: ${wr.output}`)
-    const removed = await this.store.draftOrThrow(id)
-    removed.worktreePath = null
-    await this.store.persistRow(this.store.serverWriter, removed) // columns reflect reality even if branch delete refuses below
-    this.store.d.onWorktreesChanged?.(repoPath, machineId)
-    if (!branch) {
-      const issue = await this.commentsMail().addComment(
-        this.store.serverWriter,
-        rowId,
-        'system:cleanup',
-        `cleanup: removed detached worktree ${worktreePath}; HEAD ${authority.head} remains reachable from another ref`,
-        principal,
-      )
-      await this.store.emitEvent('issue.cleaned', rowId, {
-        seq,
-        worktreePath,
-        branch: null,
-        detachedHead: authority.head,
-      })
-      return {
-        ok: true,
-        output: `removed detached worktree ${worktreePath}; HEAD remains protected`,
-        issue,
-      }
-    }
-    // Delete the branch (-d only; git refuses unmerged as a belt-and-braces guard).
-    const bd = await this.store.d.repoOp('branchDelete', repoPath, { branch }, machineId)
-    if (!bd.ok) {
-      const why = this.branchDeleteRefusal(branch, parentBranch, bd.output)
-      const issue = await this.commentsMail().addComment(
-        this.store.serverWriter,
-        rowId,
-        'system:cleanup',
-        `cleanup: removed worktree ${worktreePath}; branch '${branch}' NOT deleted: ${why}`,
-        principal,
-      )
-      return {
-        ok: false,
-        output: `worktree ${worktreePath} removed, but branch delete refused: ${why}`,
-        issue,
-      }
-    }
-    // A SECOND draft rather than `removed` again: the worktree-remove write above is
-    // what re-pinned that one, and the `branchDelete` round trip since is exactly the
-    // window this issue is about [POD-3375].
-    const deleted = await this.store.draftOrThrow(id)
-    deleted.branch = null
-    await this.store.persistRow(this.store.serverWriter, deleted)
-    const issue = await this.commentsMail().addComment(
-      this.store.serverWriter,
-      rowId,
-      'system:cleanup',
-      `cleanup: removed worktree ${worktreePath} and deleted merged branch '${branch}'`,
-      principal,
-    )
-    await this.store.emitEvent('issue.cleaned', rowId, { seq, worktreePath, branch })
-    return { ok: true, output: `removed ${worktreePath}; deleted branch ${branch}`, issue }
+  async cleanup(id: string, principal: CommandPrincipal): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
+    const row = await this.store.rowOrThrow(id)
+    const answer = await orderWorktreeRemoval(this.store.d.store, row.id, principal)
+    return { ...answer, issue: await this.store.projection(await this.store.rowOrThrow(id)) }
   }
 
-  /** Explain a `git branch -d` refusal. We deliberately keep -d (never -D): for a
-   *  STACKED issue (parentBranch = another issue branch) our ancestry guard passes
-   *  against the parent while git's -d checks merged-into-HEAD (usually main), so
-   *  -d routinely refuses. Retrying `cleanup` after the parent chain reaches the
-   *  root HEAD succeeds — the branch-only retry path exists exactly for that. */
-  private branchDeleteRefusal(branch: string, parentBranch: string, gitOutput: string): string {
-    const stacked = /not fully merged/i.test(gitOutput)
-      ? ` Note: '${branch}' IS merged into '${parentBranch}' (verified), but git -d checks the root HEAD — retry cleanup after '${parentBranch}' reaches the root branch, or delete the branch manually.`
-      : ''
-    return `${gitOutput}${stacked}`
-  }
 
   /**
    * Parse the current branch from `git status --porcelain=v1 -b` output.

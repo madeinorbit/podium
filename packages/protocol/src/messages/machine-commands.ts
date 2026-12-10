@@ -112,6 +112,7 @@ export const MACHINE_COMMAND_KINDS = [
   'branch.tips',
   'branch.export',
   'branch.import',
+  'issue.cleanup',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -157,6 +158,15 @@ export type SessionInterruptCommandResult = z.infer<typeof SessionInterruptComma
 export const SessionParkCommandBody = z.object({
   sessionId: z.string().min(1).max(512),
   durableLabel: z.string().min(1).max(512),
+  /** A stop frees its worktree only after the daemon has parked the session. */
+  freeWorktree: z.object({
+    issueId: z.string().min(1).max(512),
+    forced: z.boolean().optional(),
+    job: z.string().min(1).max(128).optional(),
+    actor: z.string().min(1).max(1024).optional(),
+    onBehalfOf: z.string().min(1).max(512).optional(),
+    shellHeld: z.boolean().optional(),
+  }).optional(),
   /**
    * AN ACCESS STOP (POD-7880): the person the session runs for left, or its credential was
    * withdrawn. The row still runs: the server parks it when the command ends. `for` names what
@@ -245,6 +255,10 @@ export const WorktreeFreeCommandBody = z.object({
   repoPath: z.string().min(1).max(4096),
   worktreePath: z.string().min(1).max(4096),
   branch: z.string().min(1).max(1024).optional(),
+  forced: z.boolean().optional(),
+  job: z.string().min(1).max(128).optional(),
+  actor: z.string().min(1).max(1024).optional(),
+  shellHolds: z.array(z.object({ sessionId: z.string().min(1).max(512), held: z.boolean() })).max(WORKTREE_FREE_SESSIONS_MAX).optional(),
   /**
    * The sessions whose folder is in the worktree, by the server's rows, whatever their status.
    * While one of them has a `session.run` that has not ended on the machine, the free ends
@@ -314,6 +328,32 @@ export const WorktreeFreeCommandResult = z.object({
   reason: z.string().max(4096).optional(),
 })
 export type WorktreeFreeCommandResult = z.infer<typeof WorktreeFreeCommandResult>
+
+/** Closed-issue cleanup: one repeat-safe run, serialized with frees and ensures of this path. */
+export const WorktreeRemoveCommandBody = z.object({
+  issueId: z.string().min(1).max(512),
+  repoPath: z.string().min(1).max(4096),
+  worktreePath: z.string().min(1).max(4096).optional(),
+  branch: z.string().min(1).max(1024).optional(),
+  parentBranch: z.string().min(1).max(1024),
+  sessionIds: z.array(z.string().min(1).max(512)).max(WORKTREE_FREE_SESSIONS_MAX),
+  closedAt: z.string().min(1).max(64),
+  job: z.string().min(1).max(128).optional(),
+  actor: z.string().min(1).max(1024).optional(),
+})
+export type WorktreeRemoveCommandBody = z.infer<typeof WorktreeRemoveCommandBody>
+
+export const WorktreeRemoveCommandResult = z.object({
+  outcome: z.enum(['removed', 'gone', 'in-use', 'kept-dirty', 'not-merged', 'detached', 'refused']),
+  worktreeRemoved: z.boolean(),
+  branchDeleted: z.boolean(),
+  branch: z.string().max(1024).optional(),
+  head: z.string().max(128).optional(),
+  changes: z.array(z.string().max(4096)).max(200).optional(),
+  reason: z.string().max(4096).optional(),
+  truncated: z.boolean().optional(),
+})
+export type WorktreeRemoveCommandResult = z.infer<typeof WorktreeRemoveCommandResult>
 
 /** The largest text a `file.write` command saves, in bytes of its UTF-8. */
 export const FILE_WRITE_MAX_BYTES = 10 * 1024 * 1024

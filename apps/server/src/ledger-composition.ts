@@ -45,6 +45,7 @@ import './modules/credentials/sign-in-attempts'
 // An issue's worktree made for the sessions it has (POD-8068): created by whichever process
 // starts the issue, ended by the machine's report, a cancel or the worker's expiry.
 import './modules/issues/worktree-ensure-command'
+import './modules/issues/worktree-remove-command'
 // A session's run (POD-8068): created by any process that starts or wakes a session, its end
 // written wherever it ended.
 import './modules/sessions/run-command'

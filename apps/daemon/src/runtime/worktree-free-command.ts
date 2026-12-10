@@ -85,7 +85,7 @@ export function changedPaths(status: string): string[] {
 }
 
 /** The changed paths cut to fit a result. */
-function cutChanges(changes: readonly string[]): string[] {
+export function cutChanges(changes: readonly string[]): string[] {
   const out: string[] = []
   let bytes = 0
   for (const change of changes) {
@@ -207,7 +207,7 @@ export function worktreeFreeCommand(
     }
 
     const changes = changedPaths(status.output)
-    if (changes.length > 0)
+    if (changes.length > 0 && !body.forced)
       return succeeded({ outcome: 'kept-dirty', changes: cutChanges(changes) })
 
     // Read again just before the removal: a cancel or a session started meanwhile wins.
@@ -216,7 +216,7 @@ export function worktreeFreeCommand(
     if (skippedLate) return skippedLate
     if (inUse(worktreePath)) return succeeded({ outcome: 'in-use' })
     const removed = await retryOnGitLock(
-      () => repoOp('worktreeRemove', repoPath, { path: worktreePath }),
+      () => repoOp('worktreeRemove', repoPath, { path: worktreePath, ...(body.forced ? { force: '1' } : {}) }),
       deps.retry,
     )
     if (isGitLocked(removed)) {
@@ -230,7 +230,7 @@ export function worktreeFreeCommand(
       }
     }
     if (!removed.ok) {
-      return { state: 'failed', reason: `worktree remove failed: ${removed.output}`.slice(0, 2000) }
+      return { state: 'failed', reason: 'git-failed', result: cutGitOutput(removed.output) }
     }
     return succeeded(
       branch

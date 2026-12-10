@@ -66,7 +66,6 @@ import {
   type IssueId,
   type MachineId,
   type MutationId,
-  machineRejectionMessage,
   mintDeviceId,
   NewSessionId,
   type SessionId,
@@ -76,7 +75,6 @@ import { z } from 'zod'
 import { isUnexpectedFailure } from '../../client-error-diagnostics'
 import { clientRefusalCode } from '../../client-refusal'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import { liveSessionsUsingWorktree } from '../../issue-util'
 import {
   checkMachineUse,
   machineAccessMessage,
@@ -230,15 +228,6 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
   return { capability: principal.capability, principal }
 }
 
-/** Whether a daemon can do the work now: the issue's machine, or any machine
- *  for an issue placed nowhere yet. */
-async function machineReady(modules: RegistryModules, issueId: string): Promise<boolean> {
-  const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
-  return machineId !== null
-    ? modules.machines.hasDaemon(machineId as MachineId)
-    : modules.machines.onlineMachineIds().length > 0
-}
-
 /** Machine USE is an explicit grant, including for admins. It is checked
  * before reachability so an invisible machine does not become an oracle. */
 async function requireIssueMachineUse(
@@ -356,9 +345,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
         // transaction (POD-8068): no row means nothing was written.
         failed('interrupted', 'The server stopped before the session started; nothing was started.')
 
-  const machineKindReady = async (record: EffectRow) =>
-    await machineReady(deps.modules(), record.target.id)
-
   const begin: EffectExecutor<IssueBeginInput> = {
     kind: ISSUE_WORK_EFFECT_KIND.start,
     input: IssueBeginInput as unknown as z.ZodType<IssueBeginInput>,
@@ -392,105 +378,17 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const stopRun = async (record: EffectRow, input: IssueStopInput): Promise<EffectOutcome> => {
     const caller = await writerOf(record)
-    if (caller === undefined) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
-    const principal = caller.principal as CommandPrincipal
-    const modules = deps.modules()
-    const issueId = record.target.id as IssueId
-    const issue = await modules.issues.reports.getMeta(issueId)
-    if (!issue) return failed('PRECONDITION_FAILED', 'unknown issue')
-    const self = writingAgentOf(record)
-    const ownedBy = onBehalfOfUser(principal)
-    if (ownedBy === null) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
-    // Shared tasks do not share their sessions: stop only the writer's human's
-    // sessions, just as the inline stop and close cleanup do.
-    const members = (
-      await modules.sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
-    ).filter((member) => member.ownerUserId === ownedBy)
-    const force = input.force === true
-    const stopped: string[] = []
-    const waiting: string[] = []
-    let deferredKill = false
-    for (const member of members) {
-      if (member.sessionId === self) continue
-      const outcome = await desireStopped(modules, principal, member.sessionId, force, record.id)
-      if (outcome.ok !== true) {
-        return failed(
-          'PRECONDITION_FAILED',
-          outcome.reason ?? `failed to stop session ${member.sessionId}`,
-        )
-      }
-      stopped.push(member.sessionId)
-      if (outcome.waiting === true) waiting.push(member.sessionId)
-    }
-    // The writing agent's own session goes last, after its reply (the relay's
-    // reply hook): its worktree is freed below while it is still alive, as the
-    // self-stop always did.
-    const own = self === undefined ? undefined : members.find((m) => m.sessionId === self)
-    if (own !== undefined) {
-      stopped.push(own.sessionId)
-      deferredKill = own.status === 'live' || own.status === 'starting'
-    }
-    const kill = deferredKill
-      ? {
-          deferredKill: true as const,
-          selfStopPending: true as const,
-          ...(force ? { force: true } : {}),
-        }
-      : {}
-    const current = await modules.issues.reports.getMeta(issueId)
-    const worktree = current?.worktreePath ?? null
-    if (worktree === null) {
-      return {
-        status: 'succeeded',
-        result: { ok: true, stopped, worktreeFreed: Boolean(current?.branch), ...kill },
-      }
-    }
-    // A member still waiting for its machine runs in the worktree, and that
-    // machine is the one that would free it.
-    if (waiting.length > 0) {
-      return {
-        status: 'succeeded',
-        result: {
-          ok: true,
-          reason: `sessions stop when their machine attaches; worktree not freed: ${waiting.join(', ')}`,
-          stopped,
-          worktreeFreed: false,
-          ...kill,
-        },
-      }
-    }
-    const stillUsing = liveSessionsUsingWorktree(
-      worktree,
-      modules.sessions.runningSessionFacts(),
-      current?.machineId,
-      self,
-    )
-    if (stillUsing.length > 0) {
-      return { status: 'succeeded', result: { ok: true, stopped, worktreeFreed: false, ...kill } }
-    }
-    try {
-      const freed = await modules.issues.gitWorkflow.freeWorktreeKeepBranch(issueId, principal, {
-        force,
-      })
-      if (!freed.ok) {
-        return {
-          status: 'succeeded',
-          result: {
-            ok: true,
-            reason: `sessions stopped but worktree not freed: ${freed.output}`,
-            stopped,
-            worktreeFreed: false,
-            ...kill,
-          },
-        }
-      }
-      return {
-        status: 'succeeded',
-        result: { ok: true, stopped, worktreeFreed: freed.worktreeFreed, ...kill },
-      }
-    } catch (error) {
-      return failedOf(error)
-    }
+    if (!caller?.principal) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
+    const ownedBy = onBehalfOfUser(caller.principal)
+    if (!ownedBy) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
+    const result = await deps.modules().issueSessionLifecycle.stopIssue({
+      issueId: record.target.id as IssueId,
+      principal: caller.principal,
+      ownedBy,
+      force: input.force,
+      callerSessionId: writingAgentOf(record),
+    })
+    return { status: result.ok ? 'succeeded' : 'failed', result: { ...result, ...(result.deferredKill ? { selfStopPending: true, force: input.force === true } : {}) }, ...(!result.ok ? { error: { code: 'refused', message: result.reason ?? 'Stop refused' } } : {}) }
   }
 
   const stop: EffectExecutor<IssueStopInput> = {
@@ -507,11 +405,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
       const modules = deps.modules()
       const issue = await modules.issues.reports.getMeta(ctx.record.target.id)
       if (!issue) return LOST_TRACK
-      const running = liveSessionsUsingWorktree(
-        issue.worktreePath ?? null,
-        modules.sessions.runningSessionFacts(),
-        issue.machineId,
-      )
+      const running = (await modules.sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)).filter(row => row.status === 'live' || row.status === 'starting')
       return issue.worktreePath == null && running.length === 0
         ? { status: 'succeeded', result: { ok: true, stopped: [], worktreeFreed: true } }
         : LOST_TRACK
@@ -521,14 +415,13 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   // ---- issue.cleanup / issue.assistant: the handler as is ------
 
   const plain = (
-    name: 'cleanup' | 'refreshAssistant',
+    name: 'refreshAssistant',
     opts: { needsMachine: boolean; recover?: EffectExecutor<object>['recover'] },
   ): EffectExecutor<object> => ({
     kind: ISSUE_WORK_EFFECT_KIND[name],
     input: Nothing as unknown as z.ZodType<object>,
     deadlineMs: ISSUE_WORK_DEADLINE_MS,
     target: targetOf(name),
-    ...(opts.needsMachine ? { ready: machineKindReady } : {}),
     run: async (ctx) => {
       const caller = await writerOf(ctx.record)
       if (caller === undefined) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
@@ -540,18 +433,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   effects.executors.register(begin)
   effects.executors.register(addSession)
   effects.executors.register(stop)
-  effects.executors.register(
-    plain('cleanup', {
-      needsMachine: true,
-      // The worktree and branch gone: the cleanup got there.
-      recover: async (ctx) => {
-        const issue = await deps.modules().issues.reports.getMeta(ctx.record.target.id)
-        return issue && issue.worktreePath == null && issue.branch == null
-          ? { status: 'succeeded', result: { ok: true, output: 'cleaned up' } }
-          : LOST_TRACK
-      },
-    }),
-  )
   effects.executors.register(plain('refreshAssistant', { needsMachine: false }))
 
   // A machine attached: its waiting records can run now rather than at the sweep.
@@ -575,48 +456,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
  * mutation id is the record's and the session's, so a re-run of the same record
  * replays the same edit instead of writing a second one.
  */
-async function desireStopped(
-  modules: RegistryModules,
-  principal: CommandPrincipal,
-  sessionId: SessionId,
-  force: boolean,
-  recordId: string,
-): Promise<{ ok?: boolean; reason?: string; waiting?: boolean; deferredKill?: unknown }> {
-  const state = await modules.sessions.desiredStateOf(sessionId)
-  if (!state) return { ok: true }
-  const { reply } = await modules.syncWrite.submitDetailed(
-    {
-      mutationId: asMutationId(`mut_${recordId}_${sessionId}`),
-      command: 'records.session.edit',
-      version: 1,
-      input: {
-        id: sessionId,
-        patch: { desired: 'stopped', ...(force ? { force: true } : {}) },
-        expectedRevision: state.lifecycle.revision,
-      },
-    },
-    principal,
-    'trpc',
-  )
-  if (reply.outcome !== 'applied') {
-    return {
-      ok: false,
-      reason: `session ${sessionId} could not be stopped (${reply.refusal.kind})`,
-    }
-  }
-  const revision = (reply.result as { revision?: unknown } | null)?.revision
-  if (typeof revision !== 'number')
-    return { ok: false, reason: `session ${sessionId}: no revision` }
-  const controller = modules.sessionLifecycleController
-  // Joins the pass the commit already started, and waits for its action.
-  await controller.reconcile(sessionId, { principal })
-  const outcome = controller.outcomeFor(sessionId, revision)
-  // Its machine is away: the stop is written and the controller acts on it when
-  // the machine attaches (the session is pending until then).
-  if (outcome === undefined) return { ok: true, waiting: true }
-  return outcome
-}
-
 /**
  * The writing agent's own stop, after its reply is on the wire (the relay's
  * reply hook, for an `issues.stop` answered with `deferredKill`): its own
@@ -631,8 +470,7 @@ export async function finishSelfStop(
 ): Promise<void> {
   const principal = await agentCommandPrincipal(modules, sessionId)
   if (principal === undefined) return
-  const outcome = await desireStopped(modules, principal, sessionId, force, `self_${randomUUID()}`)
-  if (outcome.deferredKill === true) await modules.sessions.finalizeDeferredStopKill(sessionId)
+  await modules.sessions.finalizeDeferredStopKill(sessionId)
 }
 
 // ---------------------------------------------------------------------------
@@ -649,62 +487,7 @@ export interface IssueWorkEffectPort {
 const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
   ISSUE_WORK_EFFECT_KIND.start,
   ISSUE_WORK_EFFECT_KIND.addSession,
-  ISSUE_WORK_EFFECT_KIND.cleanup,
 ])
-
-/** The kinds that need a daemon to run now: the rest write rows (a start, an added session: its
- *  run waits for the machine, POD-8068), desired state, call an LLM or deliver an answer, and
- *  wait for nothing. */
-const NEEDS_DAEMON: ReadonlySet<IssueWorkKind> = new Set([ISSUE_WORK_EFFECT_KIND.cleanup])
-
-/**
- * A command with no daemon to run it NOW creates no record (it would sit
- * pending while its caller waits for minutes). It answers what it answers
- * without a machine today: the caller's check as the route makes it, then the
- * command's own refusals and its no-ops (a cleanup of an open issue, or of one
- * with nothing recorded, its `ok: false`), read by `GitWorkflow.answerWithoutMachine`.
- * A start and an added session are rows only (POD-8068) and never land here.
- * Only a command with work for a machine is refused for the machine. The old
- * command did the work inline here, through the issue family's
- * composition-time writer; nothing writes here now (POD-6603).
- */
-async function answerUnready(
-  modules: RegistryModules,
-  caller: IssueCaller,
-  name: IssueWorkCommand,
-  issueId: IssueId,
-): Promise<unknown> {
-  await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {
-    id: issueId,
-  })
-  if (name === 'cleanup') {
-    const answer = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
-    if (answer !== undefined) return answer
-  }
-  const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
-  if (machineId !== null) {
-    const machine = await modules.machines.machineName(machineId)
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: machineRejectionMessage(machine, 'offline', VERB[name]),
-    })
-  }
-  throw new TRPCError({
-    code: 'PRECONDITION_FAILED',
-    message: `no machine is online to ${VERB[name]}`,
-  })
-}
-
-/** What each command needs a machine for, in the refusal's words. */
-const VERB: Readonly<Record<IssueWorkCommand, string>> = {
-  start: "start this issue's work",
-  addSession: 'add a session to this issue',
-  addShell: 'add a shell to this issue',
-  cleanup: "clean up this issue's worktree",
-  stop: "stop this issue's sessions",
-  refreshAssistant: "refresh this issue's assistant",
-  answerQuestion: "answer this issue's question",
-}
 
 /** The issue a command names, resolved as its handler resolves it (`shipIssue`):
  *  a display ref within the caller's repo, or a bound agent's own issue for a
@@ -764,16 +547,14 @@ export function issueWorkEffectPort(
         ...rest
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
+      if (name === 'cleanup') {
+        const refusal = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
+        if (refusal !== undefined) return refusal
+      }
       const kind = ISSUE_WORK_EFFECT_KIND[name]
       // Machine grants (including acknowledged shared USE) authorize execution;
       // administration and an outside-scope confirmation never supply USE.
       if (USES_MACHINE.has(kind)) await requireIssueMachineUse(modules, caller, issueId)
-      if (NEEDS_DAEMON.has(kind)) {
-        // Nothing can run it now: no record, its machine-free answer (answerUnready).
-        if (!(await machineReady(modules, issueId))) {
-          return await answerUnready(modules, caller, name, issueId)
-        }
-      }
       // A retry of the same command (its mutationId) writes the same record,
       // when that id can be one (a device id is its kind's prefix and a UUID).
       const id =
@@ -807,6 +588,7 @@ export function issueWorkEffectPort(
         }
         throw new IssueRefusal(`issues.${name} was refused (${reply.refusal.kind})`)
       }
+      if (name === 'cleanup') return { ok: true, output: 'worktree cleanup asked', effectId: id }
       return answerOf(name, id, await effects.awaitSettled(id, WAIT_MS[name]))
     },
   }

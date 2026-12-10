@@ -847,11 +847,11 @@ describe('sessions.stop relay authz', () => {
     })
     const r = await seen.reply
     expect(r.ok).toBe(false)
-    expect(r.error).toMatch(/refusing stop: unsaved changes in the working tree/)
+    expect(r.error).toMatch(/unsaved changes/)
     expect(r.error).toContain('M src/a.ts')
     expect((await registry.modules.sessions.sessionById(asSessionId(sA)))?.status).toBe(before)
     const lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
-    expect(lifecycle?.failure?.reason).toMatch(/^refusing stop: unsaved changes/)
+    expect(lifecycle?.failure?.reason).toMatch(/^unsaved changes/)
     expect(seen.retiredAt()).toBe(-1)
   })
 

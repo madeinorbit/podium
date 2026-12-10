@@ -252,6 +252,7 @@ import {
 import { ensureWorkFolder } from './runtime/work-folder'
 import { worktreeEnsureCommand } from './runtime/worktree-ensure-command'
 import { worktreeFreeCommand } from './runtime/worktree-free-command'
+import { worktreeRemoveCommand } from './runtime/worktree-remove-command'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
@@ -2446,6 +2447,15 @@ export async function createDaemonHostRuntime(args: {
     'worktree.ensure',
     worktreeEnsureCommand({ checkoutsChanged: args.refreshCheckouts }),
   )
+  args.machineCommandKinds?.register('issue.cleanup', worktreeRemoveCommand({
+    checkoutsChanged: args.refreshCheckouts,
+    heldFolders: () => (heldSessions?.rows() ?? []).map(row => row.cwd),
+    runOpen: sessionId => args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
+    processInUse: async sessionIds => {
+      for (const id of sessionIds) if (await sessionProcessAlive(id as SessionId)) return true
+      return false
+    },
+  }))
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
 
   let pendingAuthReprobe: Promise<void> | undefined

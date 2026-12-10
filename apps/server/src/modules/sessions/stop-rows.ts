@@ -1,0 +1,106 @@
+/** Stops read and write rows only. The park's end asks for the worktree free (POD-8069). */
+import { type IssueId, type SessionId, type UserId } from '@podium/model'
+import type { SessionParkCommandBody } from '@podium/protocol/daemon'
+import type { WriteScope } from '@podium/sync'
+import { attributionOf, type CommandPrincipal, systemPrincipal } from '../../command-principal'
+import { isMemberCwd } from '../../issue-util'
+import type { SessionStore } from '../../store'
+import { deepestOwner } from '../issues/folder-owner'
+import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
+import { shellHeldFromRows } from '../issues/worktree-command-end'
+import { orderPark } from './park-command'
+import type { SessionWriter } from './session-lifecycle-types'
+
+export interface StopRowsInput {
+  sessionId: SessionId
+  force?: boolean
+  selfStop?: boolean
+  closing?: boolean
+  stopReason?: 'self' | 'parent' | 'forced'
+  principal?: CommandPrincipal
+  keepWorktree?: boolean
+  notifyOwner?: boolean
+  processEnded?: boolean
+}
+export interface StopRowsPorts {
+  store: SessionStore
+  writer: SessionWriter
+  now(): number
+  failMessagesToRemovedSessions?(scope: WriteScope, ids: readonly SessionId[], opts?: { notifyOwnersPrompt?: boolean }): Promise<void>
+}
+export interface StopRowsResult {
+  ok: boolean
+  reason?: string
+  worktreeFreed?: boolean | 'asked'
+  deferredKill?: boolean
+}
+
+async function ownerOf(store: SessionStore, row: { id: SessionId; agentKind: string; cwd: string; issueId?: IssueId | null; machineId: unknown }): Promise<IssueId | null> {
+  const mapped = row.agentKind === 'shell' ? await store.dockShells.worktreeForSession(row.id) : null
+  if (!mapped && row.issueId) return row.issueId
+  const cwd = mapped ?? row.cwd
+  return deepestOwner((await store.issues.worktreeOwnerCandidates([cwd])).filter(issue => !issue.machineId || issue.machineId === row.machineId), cwd)
+}
+
+export async function stopSessionRows(ports: StopRowsPorts, input: StopRowsInput): Promise<StopRowsResult> {
+  const { store } = ports
+  return (await ports.writer.commit({ write: async scope => {
+    const row = await store.sessions.getSession(input.sessionId)
+    if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+    if (row.handoffTargetMachineId) return { ok: false, reason: 'handoff-open: The session is moving to another machine; try again when it is there' }
+    const issueId = input.keepWorktree ? null : await ownerOf(store, row)
+    const issue = issueId ? await store.issues.getIssue(issueId) : null
+    if (issue?.worktreePath) {
+      const there = await store.sessions.sessionsUnderPath(issue.worktreePath)
+      if (there.some(session => session.machineId === row.machineId && session.handoffTargetMachineId && isMemberCwd(issue.worktreePath!, session.cwd))) return { ok: false, reason: 'handoff-open: The session is moving to another machine; try again when it is there' }
+    }
+    const principal = input.principal ?? systemPrincipal(store.workspaceId, input.closing ? 'issue-close' : 'stop')
+    const attribution = attributionOf(principal)
+    const running = row.status === 'live' || row.status === 'starting'
+    if (!running && row.status !== 'hibernated' && row.status !== 'exited') return { ok: false, reason: `cannot stop session in status '${row.status}'` }
+    const intent: SessionParkCommandBody['freeWorktree'] = issue?.worktreePath ? {
+      issueId: issue.id,
+      forced: input.force === true,
+      job: principal.kind === 'system' ? principal.job : 'stop',
+      actor: attribution.actor,
+      ...(attribution.onBehalfOf ? { onBehalfOf: attribution.onBehalfOf } : {}),
+      ...(row.agentKind === 'shell' ? { shellHeld: await shellHeldFromRows(store, row.id) } : {}),
+    } : undefined
+    if (running) {
+      const written = await store.sessions.updateColumns(scope, row.id, {
+        status: row.agentKind === 'shell' || row.resumeValue ? 'hibernated' : 'exited',
+        ...(!row.resumeValue && row.agentKind !== 'shell' ? { exitCode: row.exitCode ?? 0 } : {}),
+        stoppedAt: new Date(ports.now()).toISOString(),
+        stopReason: input.force ? 'forced' : input.stopReason ?? (input.selfStop ? 'self' : 'parent'),
+      }, { machineId: row.machineId, status: row.status, handoffTargetMachineId: null })
+      if (written.kind !== 'updated') return { ok: false, reason: 'The session changed while it was being stopped; try again.' }
+      if (!row.resumeValue && row.agentKind !== 'shell') await ports.failMessagesToRemovedSessions?.(scope, [row.id], input.notifyOwner ? { notifyOwnersPrompt: true } : {})
+    }
+    if (!input.selfStop && !input.processEnded) {
+      await orderPark(store, { sessionId: row.id, machineId: row.machineId, durableLabel: row.durableLabel }, { freeWorktree: intent })
+    } else if (input.processEnded && issueId) {
+      await freeWorktreeIfUnused(store, issueId, freeOptionsOf(principal, input.force))
+    }
+    return { ok: true, worktreeFreed: intent ? 'asked' as const : false, ...(input.selfStop && running ? { deferredKill: true } : {}) }
+  } })).result
+}
+
+export async function stopIssueRows(ports: StopRowsPorts, input: { issueId: IssueId; force?: boolean; callerSessionId?: SessionId; closing?: boolean; principal?: CommandPrincipal; ownedBy?: UserId }): Promise<StopRowsResult & { stopped: string[]; worktreeFreed: boolean | 'asked' }> {
+  return await ports.store.transact(async () => {
+    const issue = await ports.store.issues.getIssue(input.issueId)
+    if (!issue || issue.deletedAt) return { ok: false, reason: 'unknown issue', stopped: [], worktreeFreed: false }
+    const bound = await ports.store.sessions.findSessionsByIssueIds([issue.id])
+    const under = issue.worktreePath ? await ports.store.sessions.sessionsUnderPath(issue.worktreePath) : []
+    const members = [...new Map([...bound, ...under.filter(row => row.machineId === issue.machineId)].map(row => [row.id, row])).values()].filter(row => input.ownedBy === undefined || row.ownerUserId === input.ownedBy)
+    const stopped: string[] = []
+    let deferredKill = false
+    for (const row of members) {
+      const result = await stopSessionRows(ports, { ...input, sessionId: row.id, selfStop: row.id === input.callerSessionId })
+      if (!result.ok) return { ...result, stopped, worktreeFreed: false }
+      stopped.push(row.id)
+      deferredKill ||= result.deferredKill === true
+    }
+    const result = await freeWorktreeIfUnused(ports.store, issue.id, freeOptionsOf(input.principal ?? systemPrincipal(ports.store.workspaceId, 'stop'), input.force))
+    return { ok: true, stopped, worktreeFreed: result === 'stored' || result === 'open' || result === 'parking' ? 'asked' : false, ...(deferredKill ? { deferredKill: true } : {}) }
+  })
+}

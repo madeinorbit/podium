@@ -107,13 +107,19 @@ export interface ParkTarget {
 export async function orderPark(
   store: SessionStore,
   target: ParkTarget,
-  opts: { readonly now?: number } = {},
+  opts: { readonly now?: number; readonly freeWorktree?: SessionParkCommandBody['freeWorktree'] } = {},
 ): Promise<MachineCommandView | undefined> {
   const joined = (await openParks(store, target)).find((command) => !command.cancelRequested)
-  if (joined) return await getMachineCommand(store, joined.id)
+  if (joined) {
+    const command = await getMachineCommand(store, joined.id)
+    const previous = SessionParkCommandBody.safeParse(command?.body)
+    if (!opts.freeWorktree || (previous.success && JSON.stringify(previous.data.freeWorktree) === JSON.stringify(opts.freeWorktree))) return command
+    await cancelMachineCommand(store, joined.id)
+  }
   const body: SessionParkCommandBody = {
     sessionId: target.sessionId,
     durableLabel: target.durableLabel,
+    ...(opts.freeWorktree ? { freeWorktree: opts.freeWorktree } : {}),
   }
   try {
     const { command } = await createMachineCommand(

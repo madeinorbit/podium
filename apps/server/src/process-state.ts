@@ -562,12 +562,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's machine housekeeping, reached only with that store",
   ),
   nothing(
-    `${S}modules/issues/worktree-free-command.ts`,
-    'appliers',
-    WEAK_STORE,
-    "a store's worktree-free applier, reached only with that store",
-  ),
-  nothing(
     `${S}modules/local-refresh/index.ts`,
     'feeds',
     'a local refresh store, weakly',
