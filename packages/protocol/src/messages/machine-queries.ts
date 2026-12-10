@@ -33,6 +33,7 @@ import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
 import { HarnessActionResult, InstallHarness } from './installs'
 import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
+import { Refusal, SessionSnapshot } from './runtime'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
 export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const
@@ -197,6 +198,16 @@ export type GitReadAnswer = z.infer<typeof GitReadAnswer>
  *   cannot be opened is a `failed` with the daemon's sentence.
  */
 export const MACHINE_QUERY_KINDS = {
+  sessionSnapshot: machineQueryKind({
+    kind: 'session.snapshot',
+    request: z.object({ sessionId: SessionIdField }),
+    answer: z.object({
+      sessionId: SessionIdField,
+      result: z.union([z.object({ snapshot: SessionSnapshot }), Refusal]),
+    }),
+    timeoutMs: 10_000,
+    askedBy: ['server'],
+  }),
   machineRefresh: machineQueryKind({
     kind: 'machine.refresh',
     request: z.object({ what: z.array(z.literal('inventory')).min(1) }),

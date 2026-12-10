@@ -1,5 +1,9 @@
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
-import { EVENT_PRUNE_BATCH_ROWS, type InteractionEvent } from '@podium/protocol'
+import {
+  EVENT_PRUNE_BATCH_ROWS,
+  type InteractionEvent,
+  MACHINE_QUERY_KINDS as K,
+} from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -8,6 +12,7 @@ import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/s
 import { InteractionService } from '../modules/interactions/service'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
+import { MachineQueryRefused } from '../modules/machine-queries'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
 import type { ParkedRuntimeEvent } from '../modules/sessions/projection-failure'
 import {
@@ -144,7 +149,10 @@ async function bindContract(
   // A daemon that runs machine commands: a new session's first start is a `session.run` it runs
   // (POD-7758), and the hand-over allocates the observation lease the reports below are checked
   // against. A daemon that never ran the first start would bind a session without one.
-  await attachCommandDaemon(registry, store.hostMachine!.id, onCommand)
+  await attachCommandDaemon(registry, store.hostMachine!.id, onCommand, [
+    CAP_SESSION_ACCESS,
+    CAP_MACHINE_QUERIES_V1,
+  ])
   const { sessionId } = await started(
     registry,
     registry.modules.sessions.createSession({
@@ -1220,6 +1228,7 @@ describe('durable runtime observation gate', () => {
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(1)
     expect((await store.events.runtimeEventCheckpoint(sessionId))?.cursor.components.seq).toBe(1)
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
     expect(acks).toEqual([])
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'runtimeEvent',
@@ -2494,6 +2503,7 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
       await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
     expect(await gateway.record(store.hostMachine!.id, { sessionId, event })).toMatchObject({
       kind: 'duplicate',
     })
@@ -2502,6 +2512,7 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
       await registry.modules.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
   } finally {
     await registry.dispose()
     await store.close()
@@ -2570,7 +2581,10 @@ it('admits native bootstrap after the same session early metadata prefix', async
   }
 })
 
-it('restores metadata through the actual bind snapshot RPC on reconnect without compatibility frames', async () => {
+it.each([
+  'idle',
+  'working',
+] as const)('restores metadata through the bind snapshot query on reconnect and preserves reported %s state', async (phase) => {
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   let percent = 33
@@ -2579,7 +2593,8 @@ it('restores metadata through the actual bind snapshot RPC on reconnect without 
   const replies: Promise<void>[] = []
   try {
     const sessionId = await bindContract(registry, store, (message) => {
-      if (message.type !== 'runtimeSnapshotRequest') return
+      if (message.type !== 'machineQuery' || message.kind !== K.sessionSnapshot.kind) return
+      const { sessionId } = K.sessionSnapshot.request.parse(message.request)
       const event = {
         t: 'metadata' as const,
         change: { kind: 'context' as const, source: 'transcript' as const, percent },
@@ -2591,28 +2606,31 @@ it('restores metadata through the actual bind snapshot RPC on reconnect without 
       }
       replies.push(
         registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'runtimeSnapshotResult',
-          requestId: message.requestId,
-          sessionId: message.sessionId,
-          result: {
-            snapshot: {
-              binding: {
-                sessionId: message.sessionId,
-                driver: 'generic-pty',
-                family: 'terminal',
-                harness: 'codex',
-                workdir: '/project',
-                resume: null,
-                process: { key: 'process' },
-                bindingVersion: 1,
+          type: 'machineQueryAnswer',
+          id: message.id,
+          ok: true,
+          answer: {
+            sessionId,
+            result: {
+              snapshot: {
+                binding: {
+                  sessionId,
+                  driver: 'generic-pty',
+                  family: 'terminal',
+                  harness: 'codex',
+                  workdir: '/project',
+                  resume: null,
+                  process: { key: 'process' },
+                  bindingVersion: 1,
+                },
+                state: {},
+                cursor: event.cursor,
+                observerGeneration: 1,
+                turnEpoch: 0,
+                interactions: [],
+                metadata: [event],
+                at,
               },
-              state: {},
-              cursor: event.cursor,
-              observerGeneration: 1,
-              turnEpoch: 0,
-              interactions: [],
-              metadata: [event],
-              at,
             },
           },
         }),
@@ -2625,6 +2643,10 @@ it('restores metadata through the actual bind snapshot RPC on reconnect without 
         contextUsagePercent: 33,
       }),
     )
+    await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
+      sessionId,
+      state: { phase, since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
+    })
     const before = (await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt
     percent = 0
     seq = 2
@@ -2645,12 +2667,34 @@ it('restores metadata through the actual bind snapshot RPC on reconnect without 
       }),
     )
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
   } finally {
     await Promise.all(replies)
     await registry.dispose()
     await store.close()
   }
 })
+it('finishes the bind metadata bootstrap when its machine goes offline', async () => {
+  const store = await openTestStore(':memory:')
+  const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  const ask = vi
+    .spyOn(registry.modules.machineQueries, 'ask')
+    .mockRejectedValue(new MachineQueryRefused('machine-offline'))
+  try {
+    const sessionId = await bindContract(registry, store)
+    await vi.waitFor(() => {
+      expect(ask).toHaveBeenCalledWith(K.sessionSnapshot, store.hostMachine!.id, { sessionId })
+      expect(registry.modules.sessions.sessions.get(sessionId)?.contextBootstrapPending()).toBe(
+        false,
+      )
+    })
+  } finally {
+    ask.mockRestore()
+    await registry.dispose()
+    await store.close()
+  }
+})
+
 describe('durable transcript replacement windows', () => {
   it.each([
     false,

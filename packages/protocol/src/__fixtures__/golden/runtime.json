@@ -2997,47 +2997,6 @@
       "schema": "RuntimeCommandMessage",
       "variant": "full/arm5",
       "wire": {
-        "type": "runtimeSnapshotRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "RuntimeCommandMessage",
-      "variant": "full/arm6",
-      "wire": {
-        "type": "runtimeHistoryRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "range": {
-          "from": {
-            "segmentId": "range.from.segmentId",
-            "predecessorSegmentId": "range.from.predecessorSegmentId",
-            "pathHint": "range.from.pathHint",
-            "device": "range.from.device",
-            "inode": "range.from.inode",
-            "integrity": "range.from.integrity",
-            "components": {
-              "range.from.components.key": 7
-            }
-          },
-          "direction": "after",
-          "limit": 7
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"range\":{\"from\":{\"segmentId\":\"range.from.segmentId\",\"predecessorSegmentId\":\"range.from.predecessorSegmentId\",\"pathHint\":\"range.from.pathHint\",\"device\":\"range.from.device\",\"inode\":\"range.from.inode\",\"integrity\":\"range.from.integrity\",\"components\":{\"range.from.components.key\":7}},\"direction\":\"after\",\"limit\":7}}"
-    },
-    {
-      "schema": "RuntimeCommandMessage",
-      "variant": "full/arm7",
-      "wire": {
         "type": "runtimeQueueDrainAbandonedAck",
         "reportId": "reportId"
       },
@@ -3045,6 +3004,33 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"runtimeQueueDrainAbandonedAck\",\"reportId\":\"reportId\"}"
+    },
+    {
+      "schema": "RuntimeCommandMessage",
+      "variant": "full/arm6",
+      "wire": {
+        "type": "runtimeEventAck",
+        "deliveryId": "deliveryId",
+        "outcome": "rejected",
+        "rejectionReason": "rejectionReason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"runtimeEventAck\",\"deliveryId\":\"deliveryId\",\"outcome\":\"rejected\",\"rejectionReason\":\"rejectionReason\"}"
+    },
+    {
+      "schema": "RuntimeCommandMessage",
+      "variant": "full/arm7",
+      "wire": {
+        "type": "runtimeWatch",
+        "sessionId": "sessionId",
+        "level": "fine"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"runtimeWatch\",\"sessionId\":\"sessionId\",\"level\":\"fine\"}"
     },
     {
       "schema": "RuntimeCompactRequestMessage",
@@ -3678,37 +3664,144 @@
       "schema": "RuntimeDaemonMessage",
       "variant": "full/arm6",
       "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
+        "type": "runtimeEvent",
+        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
-        "result": {
-          "reason": "staging_failed",
-          "detail": "result.detail",
-          "cause": "agent-exited"
+        "event": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "event.cursor.segmentId",
+            "predecessorSegmentId": "event.cursor.predecessorSegmentId",
+            "pathHint": "event.cursor.pathHint",
+            "device": "event.cursor.device",
+            "inode": "event.cursor.inode",
+            "integrity": "event.cursor.integrity",
+            "components": {
+              "event.cursor.components.key": 7
+            }
+          },
+          "observerGeneration": 7,
+          "turnEpoch": 7,
+          "t": "turn",
+          "ev": {
+            "ev": "failed",
+            "turnEpoch": 7,
+            "reason": "interrupted",
+            "disposition": "fatal",
+            "detail": "event.ev.detail"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"staging_failed\",\"detail\":\"result.detail\",\"cause\":\"agent-exited\"}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":7,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"event.ev.detail\"}}}"
     },
     {
       "schema": "RuntimeDaemonMessage",
       "variant": "full/arm7",
       "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
+        "type": "runtimeFineEvent",
         "sessionId": "sessionId",
-        "result": {
-          "reason": "busy",
-          "detail": "result.detail",
-          "cause": "agent-exited"
+        "event": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "event.cursor.segmentId",
+            "predecessorSegmentId": "event.cursor.predecessorSegmentId",
+            "pathHint": "event.cursor.pathHint",
+            "device": "event.cursor.device",
+            "inode": "event.cursor.inode",
+            "integrity": "event.cursor.integrity",
+            "components": {
+              "event.cursor.components.key": 8
+            }
+          },
+          "observerGeneration": 8,
+          "turnEpoch": 8,
+          "t": "item",
+          "item": {
+            "kind": "partial",
+            "item": {
+              "id": "event.item.item.id",
+              "streamId": "event.item.item.streamId",
+              "cursor": "event.item.item.cursor",
+              "role": "system",
+              "promptEntry": false,
+              "harnessRef": [
+                {
+                  "kind": "event.item.item.harnessRef[0].kind",
+                  "id": "event.item.item.harnessRef[0].id"
+                }
+              ],
+              "queued": false,
+              "dropped": false,
+              "ts": "event.item.item.ts",
+              "text": "event.item.item.text",
+              "toolName": "event.item.item.toolName",
+              "toolInput": "event.item.item.toolInput",
+              "toolTitle": "event.item.item.toolTitle",
+              "toolInputJson": "event.item.item.toolInputJson",
+              "toolResult": "event.item.item.toolResult",
+              "toolEffects": [
+                {
+                  "kind": "unknown",
+                  "key": "event.item.item.toolEffects[0].key"
+                }
+              ],
+              "toolUseId": "event.item.item.toolUseId",
+              "toolExecution": {
+                "kind": "continuation",
+                "inputs": [
+                  {
+                    "kind": "continuation",
+                    "toolName": "event.item.item.toolExecution.inputs[0].toolName",
+                    "text": "event.item.item.toolExecution.inputs[0].text",
+                    "description": "event.item.item.toolExecution.inputs[0].description",
+                    "capture": "unknown"
+                  }
+                ],
+                "omittedInputs": 8,
+                "status": "interrupted",
+                "exitCode": 8,
+                "durationMs": 8,
+                "output": {
+                  "capture": "unknown",
+                  "note": "event.item.item.toolExecution.output.note"
+                }
+              },
+              "toolBatch": {
+                "id": "event.item.item.toolBatch.id",
+                "kind": "step"
+              },
+              "tags": [
+                {
+                  "kind": "file",
+                  "label": "event.item.item.tags[0].label"
+                }
+              ],
+              "toolPaths": ["event.item.item.toolPaths[0]"],
+              "event": "interrupt",
+              "answer": false,
+              "systemKind": "tool-summary",
+              "summarizes": ["event.item.item.summarizes[0]"],
+              "compaction": {
+                "trigger": "event.item.item.compaction.trigger",
+                "preTokens": 8,
+                "postTokens": 8,
+                "idle": false,
+                "notice": "event.item.item.compaction.notice"
+              },
+              "durationMs": 8
+            }
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"busy\",\"detail\":\"result.detail\",\"cause\":\"agent-exited\"}}"
+      "encoded": "{\"type\":\"runtimeFineEvent\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"item\",\"item\":{\"kind\":\"partial\",\"item\":{\"id\":\"event.item.item.id\",\"streamId\":\"event.item.item.streamId\",\"cursor\":\"event.item.item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"event.item.item.harnessRef[0].kind\",\"id\":\"event.item.item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"event.item.item.ts\",\"text\":\"event.item.item.text\",\"toolName\":\"event.item.item.toolName\",\"toolInput\":\"event.item.item.toolInput\",\"toolTitle\":\"event.item.item.toolTitle\",\"toolInputJson\":\"event.item.item.toolInputJson\",\"toolResult\":\"event.item.item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"event.item.item.toolEffects[0].key\"}],\"toolUseId\":\"event.item.item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"event.item.item.toolExecution.inputs[0].toolName\",\"text\":\"event.item.item.toolExecution.inputs[0].text\",\"description\":\"event.item.item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":8,\"status\":\"interrupted\",\"exitCode\":8,\"durationMs\":8,\"output\":{\"capture\":\"unknown\",\"note\":\"event.item.item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"event.item.item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"event.item.item.tags[0].label\"}],\"toolPaths\":[\"event.item.item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"tool-summary\",\"summarizes\":[\"event.item.item.summarizes[0]\"],\"compaction\":{\"trigger\":\"event.item.item.compaction.trigger\",\"preTokens\":8,\"postTokens\":8,\"idle\":false,\"notice\":\"event.item.item.compaction.notice\"},\"durationMs\":8}}}}"
     },
     {
       "schema": "RuntimeDurableSendRequestMessage",
@@ -6672,276 +6765,6 @@
       "encoded": "{\"from\":{\"segmentId\":\"from.segmentId\",\"predecessorSegmentId\":\"from.predecessorSegmentId\",\"pathHint\":\"from.pathHint\",\"device\":\"from.device\",\"inode\":\"from.inode\",\"integrity\":\"from.integrity\",\"components\":{\"from.components.key\":1}},\"direction\":\"before\",\"limit\":1}"
     },
     {
-      "schema": "RuntimeHistoryRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeHistoryRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "range": {
-          "limit": 1
-        }
-      },
-      "parseAdded": {
-        "range.direction": "before"
-      },
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"range\":{\"direction\":\"before\",\"limit\":1}}"
-    },
-    {
-      "schema": "RuntimeHistoryRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "runtimeHistoryRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "range": {
-          "from": {
-            "segmentId": "range.from.segmentId",
-            "predecessorSegmentId": "range.from.predecessorSegmentId",
-            "pathHint": "range.from.pathHint",
-            "device": "range.from.device",
-            "inode": "range.from.inode",
-            "integrity": "range.from.integrity",
-            "components": {
-              "range.from.components.key": 1
-            }
-          },
-          "direction": "before",
-          "limit": 1
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"range\":{\"from\":{\"segmentId\":\"range.from.segmentId\",\"predecessorSegmentId\":\"range.from.predecessorSegmentId\",\"pathHint\":\"range.from.pathHint\",\"device\":\"range.from.device\",\"inode\":\"range.from.inode\",\"integrity\":\"range.from.integrity\",\"components\":{\"range.from.components.key\":1}},\"direction\":\"before\",\"limit\":1}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "page": {
-            "items": [],
-            "hasMore": true
-          }
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"page\":{\"items\":[],\"hasMore\":true}}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "full/arm0",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "page": {
-            "items": [
-              {
-                "id": "result.page.items[0].id",
-                "streamId": "result.page.items[0].streamId",
-                "cursor": "result.page.items[0].cursor",
-                "role": "user",
-                "promptEntry": true,
-                "harnessRef": [
-                  {
-                    "kind": "result.page.items[0].harnessRef[0].kind",
-                    "id": "result.page.items[0].harnessRef[0].id"
-                  }
-                ],
-                "queued": true,
-                "dropped": true,
-                "ts": "result.page.items[0].ts",
-                "text": "result.page.items[0].text",
-                "toolName": "result.page.items[0].toolName",
-                "toolInput": "result.page.items[0].toolInput",
-                "toolTitle": "result.page.items[0].toolTitle",
-                "toolInputJson": "result.page.items[0].toolInputJson",
-                "toolResult": "result.page.items[0].toolResult",
-                "toolEffects": [
-                  {
-                    "kind": "file-edit",
-                    "edit": {
-                      "kind": "file-edit",
-                      "path": "result.page.items[0].toolEffects[0].edit.path",
-                      "mode": "replace",
-                      "hunks": [
-                        {
-                          "path": "result.page.items[0].toolEffects[0].edit.hunks[0].path",
-                          "oldText": "result.page.items[0].toolEffects[0].edit.hunks[0].oldText",
-                          "newText": "result.page.items[0].toolEffects[0].edit.hunks[0].newText"
-                        }
-                      ],
-                      "patch": "result.page.items[0].toolEffects[0].edit.patch",
-                      "added": 1,
-                      "removed": 1,
-                      "changedFileCount": 1,
-                      "moreFiles": 1,
-                      "unavailable": true,
-                      "truncated": true
-                    },
-                    "userModified": true
-                  }
-                ],
-                "toolUseId": "result.page.items[0].toolUseId",
-                "toolExecution": {
-                  "kind": "commands",
-                  "inputs": [
-                    {
-                      "kind": "command",
-                      "toolName": "result.page.items[0].toolExecution.inputs[0].toolName",
-                      "text": "result.page.items[0].toolExecution.inputs[0].text",
-                      "description": "result.page.items[0].toolExecution.inputs[0].description",
-                      "capture": "complete"
-                    }
-                  ],
-                  "omittedInputs": 1,
-                  "status": "running",
-                  "exitCode": 1,
-                  "durationMs": 1,
-                  "output": {
-                    "capture": "complete",
-                    "note": "result.page.items[0].toolExecution.output.note"
-                  }
-                },
-                "toolBatch": {
-                  "id": "result.page.items[0].toolBatch.id",
-                  "kind": "message"
-                },
-                "tags": [
-                  {
-                    "kind": "image",
-                    "label": "result.page.items[0].tags[0].label"
-                  }
-                ],
-                "toolPaths": ["result.page.items[0].toolPaths[0]"],
-                "event": "interrupt",
-                "answer": true,
-                "systemKind": "recap",
-                "summarizes": ["result.page.items[0].summarizes[0]"],
-                "compaction": {
-                  "trigger": "result.page.items[0].compaction.trigger",
-                  "preTokens": 1,
-                  "postTokens": 1,
-                  "idle": true,
-                  "notice": "result.page.items[0].compaction.notice"
-                },
-                "durationMs": 1
-              }
-            ],
-            "head": {
-              "segmentId": "result.page.head.segmentId",
-              "predecessorSegmentId": "result.page.head.predecessorSegmentId",
-              "pathHint": "result.page.head.pathHint",
-              "device": "result.page.head.device",
-              "inode": "result.page.head.inode",
-              "integrity": "result.page.head.integrity",
-              "components": {
-                "result.page.head.components.key": 1
-              }
-            },
-            "tail": {
-              "segmentId": "result.page.tail.segmentId",
-              "predecessorSegmentId": "result.page.tail.predecessorSegmentId",
-              "pathHint": "result.page.tail.pathHint",
-              "device": "result.page.tail.device",
-              "inode": "result.page.tail.inode",
-              "integrity": "result.page.tail.integrity",
-              "components": {
-                "result.page.tail.components.key": 1
-              }
-            },
-            "hasMore": true
-          }
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"page\":{\"items\":[{\"id\":\"result.page.items[0].id\",\"streamId\":\"result.page.items[0].streamId\",\"cursor\":\"result.page.items[0].cursor\",\"role\":\"user\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"result.page.items[0].harnessRef[0].kind\",\"id\":\"result.page.items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"result.page.items[0].ts\",\"text\":\"result.page.items[0].text\",\"toolName\":\"result.page.items[0].toolName\",\"toolInput\":\"result.page.items[0].toolInput\",\"toolTitle\":\"result.page.items[0].toolTitle\",\"toolInputJson\":\"result.page.items[0].toolInputJson\",\"toolResult\":\"result.page.items[0].toolResult\",\"toolEffects\":[{\"kind\":\"file-edit\",\"edit\":{\"kind\":\"file-edit\",\"path\":\"result.page.items[0].toolEffects[0].edit.path\",\"mode\":\"replace\",\"hunks\":[{\"path\":\"result.page.items[0].toolEffects[0].edit.hunks[0].path\",\"oldText\":\"result.page.items[0].toolEffects[0].edit.hunks[0].oldText\",\"newText\":\"result.page.items[0].toolEffects[0].edit.hunks[0].newText\"}],\"patch\":\"result.page.items[0].toolEffects[0].edit.patch\",\"added\":1,\"removed\":1,\"changedFileCount\":1,\"moreFiles\":1,\"unavailable\":true,\"truncated\":true},\"userModified\":true}],\"toolUseId\":\"result.page.items[0].toolUseId\",\"toolExecution\":{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"result.page.items[0].toolExecution.inputs[0].toolName\",\"text\":\"result.page.items[0].toolExecution.inputs[0].text\",\"description\":\"result.page.items[0].toolExecution.inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"result.page.items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"result.page.items[0].toolBatch.id\",\"kind\":\"message\"},\"tags\":[{\"kind\":\"image\",\"label\":\"result.page.items[0].tags[0].label\"}],\"toolPaths\":[\"result.page.items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"recap\",\"summarizes\":[\"result.page.items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"result.page.items[0].compaction.trigger\",\"preTokens\":1,\"postTokens\":1,\"idle\":true,\"notice\":\"result.page.items[0].compaction.notice\"},\"durationMs\":1}],\"head\":{\"segmentId\":\"result.page.head.segmentId\",\"predecessorSegmentId\":\"result.page.head.predecessorSegmentId\",\"pathHint\":\"result.page.head.pathHint\",\"device\":\"result.page.head.device\",\"inode\":\"result.page.head.inode\",\"integrity\":\"result.page.head.integrity\",\"components\":{\"result.page.head.components.key\":1}},\"tail\":{\"segmentId\":\"result.page.tail.segmentId\",\"predecessorSegmentId\":\"result.page.tail.predecessorSegmentId\",\"pathHint\":\"result.page.tail.pathHint\",\"device\":\"result.page.tail.device\",\"inode\":\"result.page.tail.inode\",\"integrity\":\"result.page.tail.integrity\",\"components\":{\"result.page.tail.components.key\":1}},\"hasMore\":true}}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "full/arm1",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "lease_held",
-          "detail": "result.detail",
-          "cause": "unconfirmed"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"lease_held\",\"detail\":\"result.detail\",\"cause\":\"unconfirmed\"}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "full/arm2",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "unsupported",
-          "detail": "result.detail",
-          "cause": "rejected-by-agent"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"unsupported\",\"detail\":\"result.detail\",\"cause\":\"rejected-by-agent\"}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "full/arm3",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "no_resume_ref",
-          "detail": "result.detail",
-          "cause": "dropped-by-agent"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"no_resume_ref\",\"detail\":\"result.detail\",\"cause\":\"dropped-by-agent\"}}"
-    },
-    {
-      "schema": "RuntimeHistoryResultMessage",
-      "variant": "full/arm4",
-      "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "session_ended",
-          "detail": "result.detail",
-          "cause": "not-recorded"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"session_ended\",\"detail\":\"result.detail\",\"cause\":\"not-recorded\"}}"
-    },
-    {
       "schema": "RuntimeInteractionAskedMessage",
       "variant": "minimal",
       "wire": {
@@ -7403,37 +7226,144 @@
       "schema": "RuntimeMessage",
       "variant": "full/arm6",
       "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
+        "type": "runtimeEvent",
+        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
-        "result": {
-          "reason": "staging_failed",
-          "detail": "result.detail",
-          "cause": "agent-exited"
+        "event": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "event.cursor.segmentId",
+            "predecessorSegmentId": "event.cursor.predecessorSegmentId",
+            "pathHint": "event.cursor.pathHint",
+            "device": "event.cursor.device",
+            "inode": "event.cursor.inode",
+            "integrity": "event.cursor.integrity",
+            "components": {
+              "event.cursor.components.key": 7
+            }
+          },
+          "observerGeneration": 7,
+          "turnEpoch": 7,
+          "t": "turn",
+          "ev": {
+            "ev": "failed",
+            "turnEpoch": 7,
+            "reason": "interrupted",
+            "disposition": "fatal",
+            "detail": "event.ev.detail"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"staging_failed\",\"detail\":\"result.detail\",\"cause\":\"agent-exited\"}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":7,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"event.ev.detail\"}}}"
     },
     {
       "schema": "RuntimeMessage",
       "variant": "full/arm7",
       "wire": {
-        "type": "runtimeHistoryResult",
-        "requestId": "requestId",
+        "type": "runtimeFineEvent",
         "sessionId": "sessionId",
-        "result": {
-          "reason": "busy",
-          "detail": "result.detail",
-          "cause": "agent-exited"
+        "event": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "event.cursor.segmentId",
+            "predecessorSegmentId": "event.cursor.predecessorSegmentId",
+            "pathHint": "event.cursor.pathHint",
+            "device": "event.cursor.device",
+            "inode": "event.cursor.inode",
+            "integrity": "event.cursor.integrity",
+            "components": {
+              "event.cursor.components.key": 8
+            }
+          },
+          "observerGeneration": 8,
+          "turnEpoch": 8,
+          "t": "item",
+          "item": {
+            "kind": "partial",
+            "item": {
+              "id": "event.item.item.id",
+              "streamId": "event.item.item.streamId",
+              "cursor": "event.item.item.cursor",
+              "role": "system",
+              "promptEntry": false,
+              "harnessRef": [
+                {
+                  "kind": "event.item.item.harnessRef[0].kind",
+                  "id": "event.item.item.harnessRef[0].id"
+                }
+              ],
+              "queued": false,
+              "dropped": false,
+              "ts": "event.item.item.ts",
+              "text": "event.item.item.text",
+              "toolName": "event.item.item.toolName",
+              "toolInput": "event.item.item.toolInput",
+              "toolTitle": "event.item.item.toolTitle",
+              "toolInputJson": "event.item.item.toolInputJson",
+              "toolResult": "event.item.item.toolResult",
+              "toolEffects": [
+                {
+                  "kind": "unknown",
+                  "key": "event.item.item.toolEffects[0].key"
+                }
+              ],
+              "toolUseId": "event.item.item.toolUseId",
+              "toolExecution": {
+                "kind": "continuation",
+                "inputs": [
+                  {
+                    "kind": "continuation",
+                    "toolName": "event.item.item.toolExecution.inputs[0].toolName",
+                    "text": "event.item.item.toolExecution.inputs[0].text",
+                    "description": "event.item.item.toolExecution.inputs[0].description",
+                    "capture": "unknown"
+                  }
+                ],
+                "omittedInputs": 8,
+                "status": "interrupted",
+                "exitCode": 8,
+                "durationMs": 8,
+                "output": {
+                  "capture": "unknown",
+                  "note": "event.item.item.toolExecution.output.note"
+                }
+              },
+              "toolBatch": {
+                "id": "event.item.item.toolBatch.id",
+                "kind": "step"
+              },
+              "tags": [
+                {
+                  "kind": "file",
+                  "label": "event.item.item.tags[0].label"
+                }
+              ],
+              "toolPaths": ["event.item.item.toolPaths[0]"],
+              "event": "interrupt",
+              "answer": false,
+              "systemKind": "tool-summary",
+              "summarizes": ["event.item.item.summarizes[0]"],
+              "compaction": {
+                "trigger": "event.item.item.compaction.trigger",
+                "preTokens": 8,
+                "postTokens": 8,
+                "idle": false,
+                "notice": "event.item.item.compaction.notice"
+              },
+              "durationMs": 8
+            }
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"busy\",\"detail\":\"result.detail\",\"cause\":\"agent-exited\"}}"
+      "encoded": "{\"type\":\"runtimeFineEvent\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"item\",\"item\":{\"kind\":\"partial\",\"item\":{\"id\":\"event.item.item.id\",\"streamId\":\"event.item.item.streamId\",\"cursor\":\"event.item.item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"event.item.item.harnessRef[0].kind\",\"id\":\"event.item.item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"event.item.item.ts\",\"text\":\"event.item.item.text\",\"toolName\":\"event.item.item.toolName\",\"toolInput\":\"event.item.item.toolInput\",\"toolTitle\":\"event.item.item.toolTitle\",\"toolInputJson\":\"event.item.item.toolInputJson\",\"toolResult\":\"event.item.item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"event.item.item.toolEffects[0].key\"}],\"toolUseId\":\"event.item.item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"event.item.item.toolExecution.inputs[0].toolName\",\"text\":\"event.item.item.toolExecution.inputs[0].text\",\"description\":\"event.item.item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":8,\"status\":\"interrupted\",\"exitCode\":8,\"durationMs\":8,\"output\":{\"capture\":\"unknown\",\"note\":\"event.item.item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"event.item.item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"event.item.item.tags[0].label\"}],\"toolPaths\":[\"event.item.item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"tool-summary\",\"summarizes\":[\"event.item.item.summarizes[0]\"],\"compaction\":{\"trigger\":\"event.item.item.compaction.trigger\",\"preTokens\":8,\"postTokens\":8,\"idle\":false,\"notice\":\"event.item.item.compaction.notice\"},\"durationMs\":8}}}}"
     },
     {
       "schema": "RuntimeQueueDrainAbandonedAckMessage",
@@ -7727,348 +7657,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"runtimeSendResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"receipt\":{\"outcome\":\"unverified\",\"deliveredAs\":\"steer\",\"verificationWindowMs\":4,\"at\":\"2026-01-02T03:04:05.000Z\"}}"
-    },
-    {
-      "schema": "RuntimeSnapshotRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeSnapshotRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "RuntimeSnapshotRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "runtimeSnapshotRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "snapshot": {
-            "binding": {
-              "sessionId": "result.snapshot.binding.sessionId",
-              "driver": "result.snapshot.binding.driver",
-              "family": "server",
-              "harness": "result.snapshot.binding.harness",
-              "workdir": "result.snapshot.binding.workdir",
-              "resume": null,
-              "process": {
-                "key": "result.snapshot.binding.process.key"
-              },
-              "bindingVersion": 1
-            },
-            "state": {},
-            "cursor": {
-              "segmentId": "result.snapshot.cursor.segmentId",
-              "components": {}
-            },
-            "observerGeneration": 1,
-            "turnEpoch": 1,
-            "interactions": [],
-            "at": "2026-01-02T03:04:05.000Z"
-          }
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"snapshot\":{\"binding\":{\"sessionId\":\"result.snapshot.binding.sessionId\",\"driver\":\"result.snapshot.binding.driver\",\"family\":\"server\",\"harness\":\"result.snapshot.binding.harness\",\"workdir\":\"result.snapshot.binding.workdir\",\"resume\":null,\"process\":{\"key\":\"result.snapshot.binding.process.key\"},\"bindingVersion\":1},\"state\":{},\"cursor\":{\"segmentId\":\"result.snapshot.cursor.segmentId\",\"components\":{}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[],\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm0",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "snapshot": {
-            "binding": {
-              "sessionId": "result.snapshot.binding.sessionId",
-              "driver": "result.snapshot.binding.driver",
-              "family": "server",
-              "harness": "result.snapshot.binding.harness",
-              "workdir": "result.snapshot.binding.workdir",
-              "resume": {
-                "kind": "result.snapshot.binding.resume.kind",
-                "value": "result.snapshot.binding.resume.value"
-              },
-              "principal": "result.snapshot.binding.principal",
-              "process": {
-                "key": "result.snapshot.binding.process.key",
-                "scopeUnit": "result.snapshot.binding.process.scopeUnit",
-                "pid": 1
-              },
-              "bindingVersion": 1
-            },
-            "state": {
-              "result.snapshot.state.key": {
-                "unknownFixture": "result.snapshot.state.result.snapshot.state.key"
-              }
-            },
-            "cursor": {
-              "segmentId": "result.snapshot.cursor.segmentId",
-              "predecessorSegmentId": "result.snapshot.cursor.predecessorSegmentId",
-              "pathHint": "result.snapshot.cursor.pathHint",
-              "device": "result.snapshot.cursor.device",
-              "inode": "result.snapshot.cursor.inode",
-              "integrity": "result.snapshot.cursor.integrity",
-              "components": {
-                "result.snapshot.cursor.components.key": 1
-              }
-            },
-            "observerGeneration": 1,
-            "turnEpoch": 1,
-            "interactions": [
-              {
-                "id": "result.snapshot.interactions[0].id",
-                "sessionId": "result.snapshot.interactions[0].sessionId",
-                "kind": "permission",
-                "payload": {
-                  "v": 1,
-                  "toolName": "result.snapshot.interactions[0].payload.toolName",
-                  "inputSummary": "result.snapshot.interactions[0].payload.inputSummary",
-                  "canAlwaysAllow": true,
-                  "suggestions": [
-                    {
-                      "unknownFixture": "result.snapshot.interactions[0].payload.suggestions[0]"
-                    }
-                  ]
-                },
-                "askedAt": "2026-01-02T03:04:05.000Z",
-                "source": "protocol",
-                "answerable": "structured",
-                "policyVerdict": "auto-allowed",
-                "expiresAt": "2026-01-02T03:04:05.000Z"
-              }
-            ],
-            "title": "result.snapshot.title",
-            "metadata": [
-              {
-                "at": "2026-01-02T03:04:05.000Z",
-                "provenance": "bootstrap",
-                "cursor": {
-                  "segmentId": "result.snapshot.metadata[0].cursor.segmentId",
-                  "predecessorSegmentId": "result.snapshot.metadata[0].cursor.predecessorSegmentId",
-                  "pathHint": "result.snapshot.metadata[0].cursor.pathHint",
-                  "device": "result.snapshot.metadata[0].cursor.device",
-                  "inode": "result.snapshot.metadata[0].cursor.inode",
-                  "integrity": "result.snapshot.metadata[0].cursor.integrity",
-                  "components": {
-                    "result.snapshot.metadata[0].cursor.components.key": 1
-                  }
-                },
-                "observerGeneration": 1,
-                "turnEpoch": 1,
-                "t": "metadata",
-                "change": {
-                  "kind": "context",
-                  "source": "transcript",
-                  "percent": 1
-                }
-              }
-            ],
-            "context": {
-              "at": "2026-01-02T03:04:05.000Z",
-              "provenance": "bootstrap",
-              "cursor": {
-                "segmentId": "result.snapshot.context.cursor.segmentId",
-                "predecessorSegmentId": "result.snapshot.context.cursor.predecessorSegmentId",
-                "pathHint": "result.snapshot.context.cursor.pathHint",
-                "device": "result.snapshot.context.cursor.device",
-                "inode": "result.snapshot.context.cursor.inode",
-                "integrity": "result.snapshot.context.cursor.integrity",
-                "components": {
-                  "result.snapshot.context.cursor.components.key": 1
-                }
-              },
-              "observerGeneration": 1,
-              "turnEpoch": 1,
-              "context": {
-                "sample": {
-                  "observerGeneration": 1,
-                  "turnEpoch": 1,
-                  "bindingVersion": 1,
-                  "contextRevision": 1,
-                  "id": "result.snapshot.context.context.sample.id",
-                  "at": "2026-01-02T03:04:05.000Z",
-                  "turnRevision": "result.snapshot.context.context.sample.turnRevision",
-                  "nativeSessionId": "result.snapshot.context.context.sample.nativeSessionId",
-                  "nativeSampleId": "result.snapshot.context.context.sample.nativeSampleId"
-                },
-                "model": {
-                  "modelId": "result.snapshot.context.context.model.modelId",
-                  "providerId": "result.snapshot.context.context.model.providerId"
-                },
-                "occupancy": {
-                  "basis": "current-context",
-                  "usedTokens": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.occupancy.usedTokens.source"
-                  },
-                  "remainingTokens": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.occupancy.remainingTokens.source"
-                  },
-                  "percent": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.occupancy.percent.source"
-                  }
-                },
-                "effectiveCapacity": {
-                  "value": 1,
-                  "accuracy": "reported",
-                  "source": "result.snapshot.context.context.effectiveCapacity.source",
-                  "basis": "native"
-                },
-                "modelCapacity": {
-                  "value": 1,
-                  "accuracy": "reported",
-                  "source": "result.snapshot.context.context.modelCapacity.source",
-                  "basis": "native"
-                },
-                "compaction": {
-                  "source": "result.snapshot.context.context.compaction.source",
-                  "enabled": true,
-                  "thresholdTokens": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.compaction.thresholdTokens.source"
-                  },
-                  "thresholdPercent": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.compaction.thresholdPercent.source"
-                  },
-                  "reserveTokens": {
-                    "value": 1,
-                    "accuracy": "reported",
-                    "source": "result.snapshot.context.context.compaction.reserveTokens.source"
-                  }
-                },
-                "version": 1,
-                "status": "available"
-              }
-            },
-            "at": "2026-01-02T03:04:05.000Z"
-          }
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"snapshot\":{\"binding\":{\"sessionId\":\"result.snapshot.binding.sessionId\",\"driver\":\"result.snapshot.binding.driver\",\"family\":\"server\",\"harness\":\"result.snapshot.binding.harness\",\"workdir\":\"result.snapshot.binding.workdir\",\"resume\":{\"kind\":\"result.snapshot.binding.resume.kind\",\"value\":\"result.snapshot.binding.resume.value\"},\"principal\":\"result.snapshot.binding.principal\",\"process\":{\"key\":\"result.snapshot.binding.process.key\",\"scopeUnit\":\"result.snapshot.binding.process.scopeUnit\",\"pid\":1},\"bindingVersion\":1},\"state\":{\"result.snapshot.state.key\":{\"unknownFixture\":\"result.snapshot.state.result.snapshot.state.key\"}},\"cursor\":{\"segmentId\":\"result.snapshot.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.cursor.pathHint\",\"device\":\"result.snapshot.cursor.device\",\"inode\":\"result.snapshot.cursor.inode\",\"integrity\":\"result.snapshot.cursor.integrity\",\"components\":{\"result.snapshot.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[{\"id\":\"result.snapshot.interactions[0].id\",\"sessionId\":\"result.snapshot.interactions[0].sessionId\",\"kind\":\"permission\",\"payload\":{\"v\":1,\"toolName\":\"result.snapshot.interactions[0].payload.toolName\",\"inputSummary\":\"result.snapshot.interactions[0].payload.inputSummary\",\"canAlwaysAllow\":true,\"suggestions\":[{\"unknownFixture\":\"result.snapshot.interactions[0].payload.suggestions[0]\"}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"protocol\",\"answerable\":\"structured\",\"policyVerdict\":\"auto-allowed\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"result.snapshot.title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.metadata[0].cursor.pathHint\",\"device\":\"result.snapshot.metadata[0].cursor.device\",\"inode\":\"result.snapshot.metadata[0].cursor.inode\",\"integrity\":\"result.snapshot.metadata[0].cursor.integrity\",\"components\":{\"result.snapshot.metadata[0].cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.context.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.context.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.context.cursor.pathHint\",\"device\":\"result.snapshot.context.cursor.device\",\"inode\":\"result.snapshot.context.cursor.inode\",\"integrity\":\"result.snapshot.context.cursor.integrity\",\"components\":{\"result.snapshot.context.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"result.snapshot.context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"result.snapshot.context.context.sample.turnRevision\",\"nativeSessionId\":\"result.snapshot.context.context.sample.nativeSessionId\",\"nativeSampleId\":\"result.snapshot.context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"result.snapshot.context.context.model.modelId\",\"providerId\":\"result.snapshot.context.context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"result.snapshot.context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"}},\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm1",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "lease_held",
-          "detail": "result.detail",
-          "cause": "unconfirmed"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"lease_held\",\"detail\":\"result.detail\",\"cause\":\"unconfirmed\"}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm2",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "unsupported",
-          "detail": "result.detail",
-          "cause": "rejected-by-agent"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"unsupported\",\"detail\":\"result.detail\",\"cause\":\"rejected-by-agent\"}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm3",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "no_resume_ref",
-          "detail": "result.detail",
-          "cause": "dropped-by-agent"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"no_resume_ref\",\"detail\":\"result.detail\",\"cause\":\"dropped-by-agent\"}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm4",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "session_ended",
-          "detail": "result.detail",
-          "cause": "not-recorded"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"session_ended\",\"detail\":\"result.detail\",\"cause\":\"not-recorded\"}}"
-    },
-    {
-      "schema": "RuntimeSnapshotResultMessage",
-      "variant": "full/arm5",
-      "wire": {
-        "type": "runtimeSnapshotResult",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "result": {
-          "reason": "not_running",
-          "detail": "result.detail",
-          "cause": "agent-exited"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"reason\":\"not_running\",\"detail\":\"result.detail\",\"cause\":\"agent-exited\"}}"
     },
     {
       "schema": "RuntimeStageAttachmentRequestMessage",

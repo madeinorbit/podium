@@ -1,12 +1,15 @@
 import { asSessionId, type SessionId } from '@podium/model'
-import { CAP_SESSION_ACCESS } from '@podium/protocol'
+import {
+  CAP_MACHINE_QUERIES_V1,
+  CAP_SESSION_ACCESS,
+  MACHINE_QUERY_KINDS as K,
+} from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_MACHINE_COMMANDS_V1,
   type ContextObservation,
   type ControlMessage,
   type RuntimeEventMessage,
-  type RuntimeSnapshotRequestMessage,
   type SessionSnapshot,
 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
@@ -24,6 +27,8 @@ import {
   settledCommand,
   settledOperation,
 } from './test-support/statement-count'
+
+type SnapshotRequest = { id: string; sessionId: SessionId }
 
 interface Fixture {
   reg: SessionRegistry
@@ -52,7 +57,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
     })
     const at = '2026-11-21T12:00:00.000Z'
     const snapshots = new Map<SessionId, SessionSnapshot>()
-    const requests = new Map<string, RuntimeSnapshotRequestMessage>()
+    const requests = new Map<string, SnapshotRequest>()
     const commands: ControlMessage[] = []
     let replyEnabled = bootstrap
     let completedSnapshots = 0
@@ -77,16 +82,13 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
         interactions: [],
         at,
       }
-    const reply = async (
-      request: RuntimeSnapshotRequestMessage,
-      snapshot = snapshotOf(request.sessionId),
-    ) => {
-      requests.delete(request.requestId)
+    const reply = async (request: SnapshotRequest, snapshot = snapshotOf(request.sessionId)) => {
+      requests.delete(request.id)
       await reg.gateway.routeDaemonFrame(machineId, {
-        type: 'runtimeSnapshotResult',
-        requestId: request.requestId,
-        sessionId: request.sessionId,
-        result: { snapshot },
+        type: 'machineQueryAnswer',
+        id: request.id,
+        ok: true,
+        answer: { sessionId: request.sessionId, result: { snapshot } },
       })
     }
     await settledCommand(() =>
@@ -96,12 +98,18 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
           commands.push(message)
           if (message.type === 'runtimeEventAck')
             acknowledgements.set(message.deliveryId, message.outcome)
-          if (message.type !== 'runtimeSnapshotRequest') return
-          requests.set(message.requestId, message)
-          if (replyEnabled) void reply(message)
+          if (message.type !== 'machineQuery' || message.kind !== K.sessionSnapshot.kind) return
+          const request = { id: message.id, ...K.sessionSnapshot.request.parse(message.request) }
+          requests.set(request.id, request)
+          if (replyEnabled) void reply(request)
         },
         {
-          caps: [CAP_SESSION_ACCESS, CAP_CONTEXT_OBSERVATION_V1, CAP_MACHINE_COMMANDS_V1],
+          caps: [
+            CAP_SESSION_ACCESS,
+            CAP_CONTEXT_OBSERVATION_V1,
+            CAP_MACHINE_COMMANDS_V1,
+            CAP_MACHINE_QUERIES_V1,
+          ],
           runSessionRuns: false,
         },
       ),

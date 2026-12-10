@@ -229,9 +229,7 @@ const DISPATCH: Dispatcher = {
   runtimeLifecycleResult: toRpc,
   runtimeConfigureResult: toRpc,
   runtimeAnswerResult: toRpc,
-  runtimeSnapshotResult: toRpc,
   runtimeContextReadResult: toRpc,
-  runtimeHistoryResult: toRpc,
 
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),

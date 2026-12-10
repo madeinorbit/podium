@@ -65,12 +65,10 @@ import {
   RuntimeContextReadResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
-  RuntimeHistoryResultMessage,
   RuntimeInteractionAskedMessage,
   RuntimeLifecycleResultMessage,
   RuntimeQueueDrainAbandonedMessage,
   RuntimeSendResultMessage,
-  RuntimeSnapshotResultMessage,
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
@@ -183,13 +181,8 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   RuntimeQueueDrainAbandonedMessage,
   RuntimeLifecycleResultMessage,
   RuntimeAnswerResultMessage,
-  // POD-2023 (W5) gives both of these a producer, which is what W1's rule asked
-  // for before they could join the union: the opencode driver's protocol asks
-  // reach the interactions aggregate through `runtimeInteractionAsked`, and a
-  // server holding a stream gap re-bootstraps through `runtimeSnapshotResult`.
+  // The driver's protocol asks reach the interactions aggregate here.
   RuntimeInteractionAskedMessage,
-  RuntimeSnapshotResultMessage,
-  RuntimeHistoryResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
   /** The outcome of a sticky configure (POD-3081), appended at the END so the

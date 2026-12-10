@@ -141,6 +141,7 @@ import { sessionStatePrincipalFor } from './session-state/registry'
 import { SessionStateService } from './session-state/service'
 import { SessionTeardown } from './session-teardown'
 import { AutoContinueSettingsRefresh } from './settings-refresh'
+import { sessionSnapshot } from './snapshot-query'
 import { TurnPreviewAccumulator } from './turn-preview'
 import { turnPreviewEnabled } from './turn-preview-flag'
 import { SessionView } from './view'
@@ -597,7 +598,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     relay: () => bag.runtimeGateway,
     store: () => ({
       history: (input) => bag.rpc.readTranscript(input, { kind: 'system', id: 'headless-turn' }),
-      snapshot: (sessionId, machineId) => bag.rpc.runtimeSnapshot(sessionId, machineId),
+      snapshot: (sessionId, machineId) =>
+        sessionSnapshot(deps.machineQueries, sessionId, machineId),
     }),
   })
   // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
@@ -1086,7 +1088,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     const ticket = session.beginContextBootstrap()
     try {
       if (ticket.changed) bag.broadcastSessions()
-      const reply = await bag.rpc.runtimeSnapshot(sessionId, machineId)
+      const reply = await sessionSnapshot(deps.machineQueries, sessionId, machineId)
       if (
         !session ||
         bag.sessions.get(sessionId) !== session ||

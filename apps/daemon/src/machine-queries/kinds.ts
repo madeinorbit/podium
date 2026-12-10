@@ -35,6 +35,7 @@ export interface QueryRunContext {
   ) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.refreshModelCatalog>>
   /** Live machine services, supplied by this daemon's runner, never by the registry. */
   readonly sessions: DaemonContext['sessions']
+  readonly agentRuntime?: DaemonContext['agentRuntime']
   readonly workerClient: DaemonContext['workerClient']
   readonly harnessInstalls?: DaemonContext['harnessInstalls']
 }

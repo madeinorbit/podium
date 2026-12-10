@@ -1,5 +1,6 @@
 import { testEngineTerms } from '@podium/harness/driver/testing'
 import { type AgentRuntimeState, firstAdminMemberId } from '@podium/model'
+import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import type { AgentSessionHandle } from '../../../../packages/harness/src/driver/driver.js'
@@ -101,14 +102,16 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
     async observe(handle: AgentSessionHandle) {
       const snapshot = await handle.snapshot()
       // Answer the bind's real snapshot request with this driver's binding and generation.
-      const request = commands.find((message) => message.type === 'runtimeSnapshotRequest')
-      if (!request || request.type !== 'runtimeSnapshotRequest')
+      const request = commands.find(
+        (message) => message.type === 'machineQuery' && message.kind === K.sessionSnapshot.kind,
+      )
+      if (!request || request.type !== 'machineQuery')
         throw new Error('the bind did not ask for its runtime snapshot')
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'runtimeSnapshotResult',
-        requestId: request.requestId,
-        sessionId,
-        result: { snapshot },
+        type: 'machineQueryAnswer',
+        id: request.id,
+        ok: true,
+        answer: { sessionId, result: { snapshot } },
       })
       await expect
         .poll(() => registry.modules.sessions.sessions.get(sessionId)?.contextBootstrapPending())

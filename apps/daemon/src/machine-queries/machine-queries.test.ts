@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asSessionId } from '@podium/model'
 import {
   FILE_READ_MAX_BYTES,
   MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
@@ -22,6 +23,7 @@ import '../control/inventory'
 import '../control/exec'
 import '../control/transcripts'
 import '../installs/control'
+import '../runtime/handlers'
 import { createQueryKinds, machineQueryKinds, QueryFailure } from './kinds'
 import { MachineQueryRunner } from './runner'
 
@@ -336,5 +338,69 @@ describe('small queries use their daemon context', () => {
       130_000,
       false,
     )
+  })
+})
+
+describe('session.snapshot on the daemon', () => {
+  it.each([
+    'snapshot',
+    'missing',
+    'failed',
+  ] as const)('reads the live driver or answers no snapshot (%s)', async (mode) => {
+    const sessionId = asSessionId('snapshot-session')
+    const snapshot = {
+      binding: {
+        sessionId,
+        driver: 'generic-pty',
+        family: 'terminal',
+        harness: 'codex',
+        workdir: '/project',
+        resume: null,
+        process: { key: 'snapshot-process' },
+        bindingVersion: 1,
+      },
+      state: { phase: 'working' },
+      cursor: { segmentId: 'snapshot-process', components: {} },
+      observerGeneration: 1,
+      turnEpoch: 1,
+      interactions: [],
+      at: '2026-01-02T03:04:05.000Z',
+    }
+    const read = vi.fn(async () => {
+      if (mode === 'failed') throw new Error('driver stopped')
+      return snapshot
+    })
+    const handleFor = vi.fn(() => (mode === 'missing' ? undefined : { snapshot: read }))
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (frame) => {
+        if (frame.type === 'machineQueryAnswer') sent.push(frame)
+      },
+      context: () => ({
+        homeDir: undefined,
+        sessions: {} as never,
+        workerClient: {} as never,
+        agentRuntime: { handleFor } as never,
+      }),
+    })
+    runner.onQuery({
+      type: 'machineQuery',
+      id: 'snapshot-query',
+      kind: 'session.snapshot',
+      request: { sessionId },
+      timeoutMs: 10_000,
+    })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(handleFor).toHaveBeenCalledWith(sessionId)
+    expect(sent[0]).toEqual({
+      type: 'machineQueryAnswer',
+      id: 'snapshot-query',
+      ok: true,
+      answer: { sessionId, result: mode === 'snapshot' ? { snapshot } : { reason: 'not_running' } },
+    })
+    if (mode === 'missing') expect(read).not.toHaveBeenCalled()
+    else expect(read).toHaveBeenCalledTimes(1)
+    expect(runner.inFlight).toBe(0)
   })
 })

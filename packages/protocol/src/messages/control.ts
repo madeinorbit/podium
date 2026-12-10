@@ -63,12 +63,10 @@ import {
   RuntimeContextReadRequestMessage,
   RuntimeDurableSendRequestMessage,
   RuntimeEventAckMessage,
-  RuntimeHistoryRequestMessage,
   RuntimeInterruptRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeSendRequestMessage,
-  RuntimeSnapshotRequestMessage,
   RuntimeStageAttachmentRequestMessage,
   RuntimeWatchMessage,
 } from './runtime'
@@ -181,8 +179,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   RuntimeInterruptRequestMessage,
   RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
-  RuntimeSnapshotRequestMessage,
-  RuntimeHistoryRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   /** The desired watch level for a session's live observation (POD-2293).

@@ -136,8 +136,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   runtimeInterruptRequest: 'refuse',
   runtimeAnswerRequest: 'refuse',
   runtimeLifecycleRequest: 'refuse',
-  runtimeSnapshotRequest: 'refuse',
-  runtimeHistoryRequest: 'refuse',
   runtimeConfigureRequest: 'refuse',
   runtimeCompactRequest: 'refuse',
   runtimeContextReadRequest: 'refuse',

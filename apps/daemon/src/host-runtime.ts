@@ -1518,6 +1518,7 @@ export async function createDaemonHostRuntime(args: {
         refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
         refreshModelCatalog: (signal) => probeModelCatalog(ctx, signal),
         sessions: ctx.sessions,
+        agentRuntime: ctx.agentRuntime,
         workerClient: ctx.workerClient,
         ...(ctx.harnessInstalls ? { harnessInstalls: ctx.harnessInstalls } : {}),
       }),

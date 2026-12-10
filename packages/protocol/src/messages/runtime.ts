@@ -1116,41 +1116,6 @@ export const RuntimeHistoryPage = z.object({
   hasMore: z.boolean(),
 })
 export type RuntimeHistoryPage = z.infer<typeof RuntimeHistoryPage>
-export const RuntimeHistoryRequestMessage = z.object({
-  type: z.literal('runtimeHistoryRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  range: RuntimeHistoryRange,
-})
-export type RuntimeHistoryRequestMessage = z.infer<typeof RuntimeHistoryRequestMessage>
-export const RuntimeHistoryResultMessage = z.object({
-  type: z.literal('runtimeHistoryResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([z.object({ page: RuntimeHistoryPage }), Refusal]),
-})
-export type RuntimeHistoryResultMessage = z.infer<typeof RuntimeHistoryResultMessage>
-
-/** server → daemon: give me this session's observation bootstrap, so I can
- *  resume the stream from its cursor rather than from nothing. */
-export const RuntimeSnapshotRequestMessage = z.object({
-  type: z.literal('runtimeSnapshotRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-})
-export type RuntimeSnapshotRequestMessage = z.infer<typeof RuntimeSnapshotRequestMessage>
-
-/** daemon → server: the bootstrap, or a typed refusal for a session that is not
- *  behind the contract. A refusal is an OUTCOME here exactly as it is on the
- *  lifecycle path — `not_running` is the honest answer, not an error. */
-export const RuntimeSnapshotResultMessage = z.object({
-  type: z.literal('runtimeSnapshotResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  result: z.union([z.object({ snapshot: SessionSnapshot }), Refusal]),
-})
-export type RuntimeSnapshotResultMessage = z.infer<typeof RuntimeSnapshotResultMessage>
-
 /** server → daemon: the named abandonment report has reached its durable
  *  terminal-row consumer. A lost ack is harmless: the daemon replays the report,
  *  the consumer dedupes its turn ids, and the server acknowledges it again. */
@@ -1220,8 +1185,6 @@ export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   RuntimeInterruptRequestMessage,
   RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
-  RuntimeSnapshotRequestMessage,
-  RuntimeHistoryRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   RuntimeWatchMessage,
@@ -1448,8 +1411,6 @@ export const RuntimeDaemonMessage = z.discriminatedUnion('type', [
   RuntimeLifecycleResultMessage,
   RuntimeAnswerResultMessage,
   RuntimeInteractionAskedMessage,
-  RuntimeSnapshotResultMessage,
-  RuntimeHistoryResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
   // APPENDED for the same reason as the command union's last arm: the golden
@@ -1482,8 +1443,6 @@ export const RUNTIME_FRAME_TYPES = [
   'runtimeAnswerRequest',
   'runtimeLifecycleRequest',
   'runtimeConfigureRequest',
-  'runtimeSnapshotRequest',
-  'runtimeHistoryRequest',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
   'runtimeWatch',
@@ -1494,8 +1453,6 @@ export const RUNTIME_FRAME_TYPES = [
   'runtimeConfigureResult',
   'runtimeAnswerResult',
   'runtimeInteractionAsked',
-  'runtimeSnapshotResult',
-  'runtimeHistoryResult',
   'runtimeEvent',
   'runtimeFineEvent',
   'runtimeContextReadRequest',

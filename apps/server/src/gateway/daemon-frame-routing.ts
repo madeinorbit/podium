@@ -154,12 +154,7 @@ export const DAEMON_FRAME_PORTS = {
   runtimeLifecycleResult: ['rpc'],
   runtimeConfigureResult: ['rpc'],
   runtimeAnswerResult: ['rpc'],
-  /** The correlated reply to a snapshot request — the observation bootstrap a
-   *  server re-reads after a stream gap (POD-2023). Same correlator, no new
-   *  port. */
-  runtimeSnapshotResult: ['rpc'],
   runtimeContextReadResult: ['rpc'],
-  runtimeHistoryResult: ['rpc'],
 
   // ---- approvals ----
   approvalExecResult: ['approvals'],

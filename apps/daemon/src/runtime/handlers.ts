@@ -1,16 +1,12 @@
 /**
- * THE RUNTIME CONTROL FRAMES (POD-1761 W3; `snapshot` added by W5).
+ * THE RUNTIME CONTROL FRAMES (POD-1761 W3).
  *
  * FIVE verbs share one shape: find this session's driver handle, call the
  * contract method, answer with the correlated result frame. The sixth frame is
  * the server's acknowledgement that a durable queue-abandonment correction
  * landed; it retires that named daemon outbox record and sends no reply.
  *
- * `attach` is still implemented on the driver with no frame, for W1's original
- * reason: nothing remote negotiates one, and a schema with no caller is a
- * promise this build cannot keep. `snapshot` HAS a caller as of W5 — see
- * `runtimeSnapshotRequest` at the bottom of this file and the argument in
- * `packages/protocol/src/messages/runtime.ts`.
+ * Read-only snapshots use the server-only `session.snapshot` machine query.
  *
  * WHY EVERY VERB MUST ANSWER, ALWAYS. These are correlated request/reply frames
  * over the one RPC correlator. A handler that returned early without sending its
@@ -22,20 +18,20 @@
 import type { AgentSessionHandle, LegacyTurnTerms, TurnInput } from '@podium/harness/driver/host'
 import { isDriverRefusal } from '@podium/harness/driver/host'
 import type { AgentKind, SessionId } from '@podium/model'
-import type { SessionPosture } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, type SessionPosture } from '@podium/protocol'
 import type {
   Refusal,
   RuntimeConfigureResultMessage,
-  RuntimeHistoryResultMessage,
   RuntimeLifecycleResultMessage,
   RuntimeSendRequestMessage,
-  RuntimeSnapshotResultMessage,
+  SessionSnapshot,
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { assertDeliveryPrerequisites, deliveryOverlay } from '../control/access'
 import type { ControlHandlers, DaemonContext } from '../control/context'
 import { stopSessionProcess } from '../control/session'
+import { registerQueryKind } from '../machine-queries/kinds'
 import { runtimeAttachmentBelongsToSession } from './attachment-staging'
 import { driverTiming } from './driver-timing'
 
@@ -128,8 +124,6 @@ export const runtimeHandlers: Pick<
   | 'runtimeAnswerRequest'
   | 'runtimeLifecycleRequest'
   | 'runtimeConfigureRequest'
-  | 'runtimeSnapshotRequest'
-  | 'runtimeHistoryRequest'
   | 'runtimeQueueDrainAbandonedAck'
   | 'runtimeEventAck'
   | 'runtimeWatch'
@@ -533,69 +527,17 @@ export const runtimeHandlers: Pick<
       // being gone, and it is the one this reason exists for.
       .catch((err: unknown) => answer({ reason: 'not_running', detail: String(err) }))
   },
-
-  runtimeHistoryRequest: (ctx, msg) => {
-    const answer = (result: RuntimeHistoryResultMessage['result']): void => {
-      ctx.send({
-        type: 'runtimeHistoryResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      answer({ reason: 'not_running' })
-      return
-    }
-    void Promise.resolve()
-      .then(() => handle.transcript.history(msg.range))
-      .then((page) => answer({ page }))
-      .catch((err: unknown) =>
-        answer(isDriverRefusal(err) ? err.refusal : { reason: 'not_running' }),
-      )
-  },
-
-  /**
-   * THE OBSERVATION BOOTSTRAP (POD-2023) — the frame that makes the runtime event stream's
-   * recovery contract stand on its own.
-   *
-   * A server that missed events re-reads from `snapshot()` and its cursor. That
-   * was the recovery story from W1 onward, and until this handler existed it
-   * named a call no remote caller could make. There is no interpretation here:
-   * the snapshot is what the handle returned, and a session that is not behind
-   * the contract answers `not_running`, which is the true statement rather than
-   * an empty snapshot a consumer would mistake for "nothing has happened".
-   */
-  runtimeSnapshotRequest: (ctx, msg) => {
-    const answer = (result: RuntimeSnapshotResultMessage['result']): void => {
-      ctx.send({
-        type: 'runtimeSnapshotResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      answer({ reason: 'not_running' })
-      return
-    }
-    void handle
-      .snapshot()
-      // CAST AT THE ONE PLACE THE TWO HALVES MEET. `SessionSnapshot`'s wire
-      // schema carries `state` as an open record — `AgentRuntimeState` is
-      // `@podium/model`'s and is re-narrowed above protocol, the same
-      // directional constraint the runtime family's header explains — so the
-      // contract value is WIDER than the schema's inferred type in exactly that
-      // one field and identical everywhere else.
-      .then((snapshot) =>
-        answer({
-          snapshot: snapshot as RuntimeSnapshotResultMessage['result'] extends { snapshot: infer S }
-            ? S
-            : never,
-        }),
-      )
-      .catch(() => answer({ reason: 'not_running' }))
-  },
 }
+
+/** The handle's current bootstrap, without saving a query or changing the driver. */
+registerQueryKind(MACHINE_QUERY_KINDS.sessionSnapshot, async ({ sessionId }, ctx) => {
+  const handle = ctx.agentRuntime?.handleFor(sessionId)
+  if (!handle) return { sessionId, result: { reason: 'not_running' as const } }
+  try {
+    // The wire represents the model-owned agent state as an open record.
+    const snapshot = (await handle.snapshot()) as SessionSnapshot
+    return { sessionId, result: { snapshot } }
+  } catch {
+    return { sessionId, result: { reason: 'not_running' as const } }
+  }
+})

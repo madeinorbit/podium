@@ -75,14 +75,14 @@ function setup(opts?: { predecessors?: boolean; online?: boolean }) {
 }
 
 describe('single Store transcript read path', () => {
-  it('serves a live session from the daemon transcriptRead, never runtimeHistory', async () => {
+  it('serves a live session from the daemon transcriptRead', async () => {
     const { rpc, memory, toMachine, answerDaemon } = setup()
     answerDaemon([daemonRow])
     const page = await rpc.readTranscript(input, reader)
     expect(page.items).toEqual([daemonRow])
     expect(page.reset).toBeUndefined()
     expect(toMachine.mock.calls[0]?.[1]).toMatchObject({ type: 'transcriptRead' })
-    expect(toMachine.mock.calls.some(([, m]) => m.type === 'runtimeHistoryRequest')).toBe(false)
+    expect(toMachine).toHaveBeenCalledTimes(1)
     expect(memory.readTranscriptFromLake).not.toHaveBeenCalled()
   })
 

@@ -267,11 +267,9 @@ export const CONTROL_PLANE_CLASS = {
   /** The observation bootstrap request (POD-2023) — a correlated round-trip
    *  like every other session verb, so the same class for the same reason: a
    *  lost one is a failed RPC the caller already handles. */
-  runtimeSnapshotRequest: 'control.command',
   runtimeContextReadRequest: 'control.command',
   runtimeContextReadCancel: 'control.command',
   runtimeCompactRequest: 'control.command',
-  runtimeHistoryRequest: 'control.command',
   /**
    * The desired watch level (POD-2293). `control.command` like every other
    * session verb, though it correlates no reply: it is a command about a
@@ -428,9 +426,7 @@ export const DAEMON_PLANE_CLASS = {
   /** The correlated reply to a snapshot request — the same class as every other
    *  session verb's reply, for the same reason: a lost one is a failed RPC the
    *  caller already has to handle. */
-  runtimeSnapshotResult: 'control.command',
   runtimeContextReadResult: 'control.command',
-  runtimeHistoryResult: 'control.command',
   runtimeEvent: 'control.entity',
   runtimeFineEvent: 'stream.live',
   // FLEET DAEMON LOG CAPTURE (POD-3156). `control.command` rather than

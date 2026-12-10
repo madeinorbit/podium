@@ -90,9 +90,7 @@ import type {
   DaemonMessage,
   RuntimeConfigureResultMessage,
   RuntimeContextReadResultMessage,
-  RuntimeHistoryResultMessage,
   RuntimeLifecycleResultMessage,
-  RuntimeSnapshotResultMessage,
   RuntimeStageAttachmentResultMessage,
   SessionContextReadInput,
   ShippingEvidenceResultMessage,
@@ -207,7 +205,7 @@ export interface RpcSessionView {
 /** Prefix of the retired runtime-history cursor namespace (POD-4783). The
  *  encoder/decoder are gone; only this prefix check remains so a client
  *  holding an old cursor gets a clean first page instead of an error. */
-const LEGACY_RUNTIME_HISTORY_PREFIX = 'runtime-history:'
+const RETIRED_TRANSCRIPT_CURSOR_PREFIX = 'runtime-history:'
 
 function withRuntimeTranscriptItems(
   slice: TranscriptSlice,
@@ -364,14 +362,6 @@ const RUNTIME_LIFECYCLE = daemonRequestKind<Payload<RuntimeLifecycleResultMessag
 const RUNTIME_ANSWER = daemonRequestKind<InteractionAnswerOutcome>('ra')
 const log = createLogger('server:daemon-rpc')
 
-/** The observation bootstrap (POD-2023). Its result is the union the frame
- *  carries — a snapshot, or the typed refusal for a session that is not behind
- *  the contract. The server no longer SENDS runtimeHistoryRequest (POD-4783:
- *  every family answers transcript.history from disk, so the live branch adds
- *  nothing); the kind and the runtimeHistoryResult settler below stay for one
- *  release so the fan-in remains total over the frames the gateway routes. */
-const RUNTIME_HISTORY = daemonRequestKind<Payload<RuntimeHistoryResultMessage>>('rh')
-const RUNTIME_SNAPSHOT = daemonRequestKind<Payload<RuntimeSnapshotResultMessage>>('rn')
 /** A transcript tail read off disk; bounded so a stuck read never pins a topic. */
 const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
 const CONTEXT_READ = daemonRequestKind<Payload<RuntimeContextReadResultMessage>>('ctxr')
@@ -528,10 +518,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(RUNTIME_LIFECYCLE, msg.requestId, machineId, payloadOf(msg)),
   runtimeAnswerResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_ANSWER, msg.requestId, machineId, msg.outcome),
-  runtimeHistoryResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_HISTORY, msg.requestId, machineId, payloadOf(msg)),
-  runtimeSnapshotResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_SNAPSHOT, msg.requestId, machineId, payloadOf(msg)),
   runtimeConfigureResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_CONFIGURE, msg.requestId, machineId, payloadOf(msg)),
 }
@@ -1257,33 +1243,6 @@ export class DaemonRpcService {
     )
   }
 
-  /**
-   * THE OBSERVATION BOOTSTRAP, ACROSS THE WIRE (POD-2023).
-   *
-   * Coarse `runtimeEvent` frames are `control.entity`: the daemon fsync-retains
-   * them until the server commits and returns a terminal receipt. This snapshot
-   * RPC is an explicit current-state read for control-plane callers, not the
-   * recovery mechanism for the durable event stream or its board projector.
-   *
-   * A TIMEOUT IS `not_running`, and that is the honest default rather than a
-   * convenient one: what a caller learns is "I could not obtain a bootstrap",
-   * and the only safe reading of that is that this machine is not driving the
-   * session. Manufacturing an empty snapshot would hand a consumer a cursor that
-   * silently discards everything before it.
-   */
-  async runtimeSnapshot(
-    sessionId: SessionId,
-    machineId: MachineId,
-  ): Promise<Payload<RuntimeSnapshotResultMessage>> {
-    return await this.request(
-      RUNTIME_SNAPSHOT,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({ type: 'runtimeSnapshotRequest', requestId, sessionId }),
-      machineId,
-    )
-  }
-
   async runtimeAnswer(
     input: {
       sessionId: SessionId
@@ -1963,7 +1922,7 @@ export class DaemonRpcService {
     // holding one gets a clean first page (latest window + reset) rather than
     // an error or a silently appended foreign source.
     let sourceReset = false
-    if (input.anchor?.startsWith(LEGACY_RUNTIME_HISTORY_PREFIX)) {
+    if (input.anchor?.startsWith(RETIRED_TRANSCRIPT_CURSOR_PREFIX)) {
       input = { sessionId: input.sessionId, direction: 'before', limit: input.limit }
       sourceReset = true
     }
