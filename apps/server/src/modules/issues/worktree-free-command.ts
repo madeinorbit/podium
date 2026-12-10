@@ -37,6 +37,7 @@ import { readIssue } from './issue-reader'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { issueTarget } from './sync-write'
 import { endWorktreeFree, releaseFreedShells, shellHeldFromRows } from './worktree-command-end'
+import { worktreeMachineUseRefusal } from './worktree-access'
 import { folderOfWorktreePartition, worktreePartition } from './worktree-partition'
 
 const log = createLogger('server:worktree-free')
@@ -262,6 +263,10 @@ defineCommandKind<WorktreeFreeCommandBody>({
           ...attributionOf(principal),
           job: 'manual',
         })
+        if (typeof planned !== 'string') {
+          const access = await worktreeMachineUseRefusal(context.store, planned.machineId, principal)
+          if (access) return access
+        }
         return typeof planned === 'string'
           ? { kind: 'conflict', message: NOT_NOW[planned] }
           : planned

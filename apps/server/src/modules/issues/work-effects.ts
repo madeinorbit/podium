@@ -95,6 +95,7 @@ import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './reg
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueForbidden, isIssueRefusal } from './service/refusal'
 import { issueTarget } from './sync-write'
+import { worktreeMachineUseRefusal } from './worktree-access'
 
 /** The commands that run as effect records, by procedure name, with their kind. */
 export const ISSUE_WORK_EFFECT_KIND = {
@@ -550,6 +551,11 @@ export function issueWorkEffectPort(
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
       if (name === 'cleanup') {
+        const row = await modules.issues.reports.getMeta(issueId)
+        if (row) {
+          const access = await worktreeMachineUseRefusal(modules.issues.reports.store.deps.store, row.machineId ?? null, principal)
+          if (access) throw refusalAsTrpcError('issues.cleanup', access)
+        }
         await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {
           id: issueId,
         })

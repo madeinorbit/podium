@@ -26,6 +26,7 @@ import type { IssueRow, SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testStoreEngine } from '../../test-support/pg-test-database'
 import { seedRows } from '../../test-support/seed-rows'
 import { commandRecordInput } from '../effects/published-input'
 import {
@@ -176,7 +177,7 @@ describe('cleanup on rows', () => {
       }).line,
     ).toContain('Waiting for build-box')
     expect((await row()).worktreePath).toBe(WT)
-    const machineStore = await openTestStore(location, M, { secondWriter: true })
+    const machineStore = await openTestStore(location, M, testStoreEngine() === 'pg' ? {} : { secondWriter: true, migrateAtBoot: false })
     extraStores.push(machineStore)
     await machineStore.attachChangeLog()
     composeWorkspaceLedger(machineStore, { now: Date.now })
@@ -246,13 +247,13 @@ describe('cleanup on rows', () => {
       effectId: 'eff_expire-free', kind: 'worktree.free', machineId: M, partition: worktreePartition(WT),
       body: { issueId: I, repoPath: '/repo', worktreePath: WT, sessionIds: [] }, startBy: before,
     })
-    const second = await openTestStore(location, M, { secondWriter: true })
+    const second = await openTestStore(location, M, testStoreEngine() === 'pg' ? {} : { secondWriter: true, migrateAtBoot: false })
     extraStores.push(second)
     const workerStore = await recordWritingStores(second.database, { now: Date.now, effectExecutors: { get: () => undefined } }).store(store.workspaceId)
     await workerStore.transact(async () => await expireDueCommands(workerStore, 100, { now: () => Date.now() + 1000 }))
     for (const id of ['effect:eff_expire-cleanup', 'effect:eff_expire-free']) {
       expect((await getMachineCommand(workerStore, id))?.state).toBe('expired')
-      expect(await workerStore.effects.get(effectIdOfCommand(id)!)).toMatchObject({ status: 'failed', error: { code: 'expired' } })
+      expect(await workerStore.effects.get(effectIdOfCommand(id)!)).toMatchObject({ status: 'expired', error: { code: 'start-by-passed' } })
     }
     expect(await row()).toMatchObject({ branch: 'issue/test', worktreePath: WT })
   })

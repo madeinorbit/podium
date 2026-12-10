@@ -177,7 +177,7 @@ export function worktreeFreeCommand(
 
     // The branch the issue records wins; with none, the one git lists. A detached HEAD is freed
     // only when every commit on it is held by another ref.
-    const branch = body.branch ?? registered.branch ?? undefined
+    const branch = registered.detached ? undefined : (body.branch ?? registered.branch ?? undefined)
     if (!branch) {
       if (!registered.detached || !registered.head) {
         return refused(

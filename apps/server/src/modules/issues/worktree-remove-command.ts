@@ -18,6 +18,7 @@ import type { IssueCaller } from './command-ctx'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { issueTarget } from './sync-write'
 import { endWorktreeRemove } from './worktree-command-end'
+import { worktreeMachineUseRefusal } from './worktree-access'
 import { worktreePartition } from './worktree-partition'
 
 export const WORKTREE_REMOVE_KIND = 'issue.cleanup' as const
@@ -36,6 +37,8 @@ export async function planWorktreeRemoval(
 ): Promise<RequestedCommand<WorktreeRemoveCommandBody> | SyncSubmitRefusal> {
   const issue = await store.issues.getIssue(issueId)
   if (!issue || issue.deletedAt) return { kind: 'target-not-found', message: 'unknown issue' }
+  const access = await worktreeMachineUseRefusal(store, issue.machineId, principal)
+  if (access) return access
   const refusal = cleanupRefusal(issue)
   if (refusal) return { kind: 'conflict', message: refusal }
   const machineId = issue.machineId
@@ -98,6 +101,7 @@ export async function planWorktreeRemoval(
 defineCommandKind<WorktreeRemoveCommandBody>({
   kind: WORKTREE_REMOVE_KIND,
   schema: WorktreeRemoveCommandBody,
+  recheck: 'use',
   status: {
     view: worktreeRemoveStatus,
     about: (body): EffectTarget => ({ kind: 'issue', id: body.issueId }),

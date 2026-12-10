@@ -264,6 +264,7 @@ describe('issues.cleanup as a machine command', () => {
     const issue = await newIssue(o, 'Shared cleanup')
     await o.reg.issues.crud.update(w(o), issue.id, { stage: 'done' })
     const user = await member(o, 'usr_cleanup_member')
+    await o.store.grants.upsert({ ...grant(o.machineId, user), resourceKind: 'machine', verb: 'use' })
     const id = mintDeviceId('eff_')
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
     appliedReply(
