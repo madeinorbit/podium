@@ -39,7 +39,7 @@ export interface ConversationPendingTurn {
   /**
    * How the bubble learns the agent has the message. By default (`record`) from
    * the server's synced record: the bubble leaves when the history entry the
-   * record names is on screen. A headless turn makes no message record and
+   * record names is on screen. A recordless send
    * leaves when the next user entry appears (`next-user-item`), whatever its
    * text. A creation prompt (`initial-prompt`)
    * adopts its marked record when it arrives, or settles on its user echo

@@ -102,8 +102,7 @@ export interface ConversationClock {
 
 export interface ConversationSendOptions {
   sessionId: SessionId
-  /** The synced records that say where each sent message stands. Absent for a
-   *  conversation whose sends make no message record (a headless thread). */
+  /** The synced records that say where each sent message stands. Optional for recordless sends. */
   records?: ConversationRecords
   /** The app's shared record pool, also used by notices and the ledger. */
   messageRecords?: {

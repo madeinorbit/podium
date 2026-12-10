@@ -496,8 +496,8 @@ export const PendingBubbles = observer(function PendingBubbles({
 
 /**
  * THE FEED (POD-405) — the scrollable transcript body and everything that rides
- * below it: the optimistic bubbles, the restored queued rows, the headless
- * streaming overlay and the working indicator.
+ * below it: the optimistic bubbles, the restored queued rows, turn previews
+ * and the working indicator.
  *
  * Every decision it renders arrives already made. `phase` says whether to show
  * the loader, the empty copy or rows; `rows` is the derived render window
@@ -912,7 +912,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           drawn here is one the transcript genuinely does not have yet.
 
           Deliberately LIGHTER than the blocks below it: assistant text renders
-          through the same StreamingMarkdown the headless overlay uses, and a
+          through StreamingMarkdown, and a
           running tool is one muted line rather than a ToolBlock. A preview row
           that looked identical to a finished one would be claiming a result it
           does not have. */}
@@ -970,8 +970,8 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             />
           )}
           {props.outcome && <IssueOutcomeCard outcome={props.outcome} />}
-          {/* Where the transcript ENDS: the single live-status owner. Tool rows and
-          headless status frames can refine its wording but never replace it.
+          {/* Where the transcript ENDS: the single live-status owner. Tool rows
+          can refine its wording but never replace it.
 
           THE SLOT STANDS WHETHER OR NOT A TAIL IS DUE (POD-1290 follow-up).
           The tail remounts on every phase change (key={kind}, the morph) and
