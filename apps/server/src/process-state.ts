@@ -586,6 +586,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's park hand-over, reached only with that store",
   ),
   nothing(
+    `${S}modules/sessions/run-end.ts`,
+    'followUps',
+    WEAK_STORE,
+    "the machine process's follow-ups after a run of a store's session ended; reached only with that store",
+  ),
+  nothing(
     `${S}modules/sessions/run-command.ts`,
     'handlers',
     WEAK_STORE,
