@@ -10,6 +10,7 @@
 
 import { createHash } from 'node:crypto'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../relay'
 import { resolveTrustedProxyHops } from '../server'
@@ -96,14 +97,16 @@ async function connect(
   ws.message(
     native,
     JSON.stringify({
-      type: 'hello',
-      machineId: MACHINE,
-      token: TOKEN,
-      hostname: 'box',
+      type: 'peerHello',
+      v: DAEMON_WIRE_VERSION,
+      peerRole: 'machine',
+      caps: [],
+      credential: { kind: 'machineToken', token: TOKEN, machineHint: MACHINE },
+      claims: { machineId: MACHINE, hostname: 'box' },
       ...init.hello,
     }),
   )
-  await vi.waitFor(() => expect(sent.some((frame) => frame.includes('helloOk'))).toBe(true))
+  await vi.waitFor(() => expect(sent.some((frame) => frame.includes('peerHelloOk'))).toBe(true))
   return { close: () => ws.close(native, 1000, '') }
 }
 

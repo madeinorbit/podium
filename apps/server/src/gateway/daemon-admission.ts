@@ -15,9 +15,9 @@
 import {
   type DaemonHandshake,
   type DaemonHandshakeReply,
-  helloFromLegacyDaemonFrame,
   isLegacyDaemonFrame,
   legacyReplyFor,
+  localVersionSupport,
   type PeerHelloRejected,
 } from '@podium/protocol'
 import type { SessionStore } from '../store'
@@ -69,13 +69,19 @@ export async function admitDaemonFrame(
   } catch {
     return refused('malformed-hello', 'the first frame is not a handshake')
   }
-  // A pre-envelope `pair`/`hello` is read as the handshake reads it: translated into the
-  // envelope (packages/protocol legacy-daemon-frames.ts), its refusal translated back.
-  if (!isLegacyDaemonFrame(frame)) return await admitEnvelope(store, frame, now)
-  const legacy = frame as DaemonHandshake
-  const verdict = await admitEnvelope(store, helloFromLegacyDaemonFrame(legacy), now)
-  if (verdict.admitted || verdict.reply.type !== 'peerHelloRejected') return verdict
-  return { admitted: false, reply: legacyReplyFor(legacy, verdict.reply) }
+  // A pre-envelope `pair`/`hello` comes only from a daemon older than every supported one: it
+  // gets the update answer, in its own dialect so it can show it (no legacy path, operator
+  // 2026-12-10). Today's daemon dials with the envelope (`packages/protocol` dialer.ts).
+  if (isLegacyDaemonFrame(frame)) {
+    const update: PeerHelloRejected = {
+      type: 'peerHelloRejected',
+      reason: 'unsupported-version',
+      message: 'peer wire version too old',
+      support: localVersionSupport(),
+    }
+    return { admitted: false, reply: legacyReplyFor(frame as DaemonHandshake, update) }
+  }
+  return await admitEnvelope(store, frame, now)
 }
 
 async function admitEnvelope(

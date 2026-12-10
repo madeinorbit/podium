@@ -70,22 +70,24 @@ describe('admitDaemonFrame', () => {
     })
   })
 
-  it('reads a legacy pair or hello as the handshake does, and refuses it in its own dialect', async () => {
+  it('tells a legacy pair or hello to update, in its own dialect, and reads nothing for it', async () => {
     const store = storeWith({ codes: ['good'], machines: { m1: { token: 't1' } } })
-    const legacyHello = (token: string) =>
-      JSON.stringify({ type: 'hello', machineId: 'm1', token, hostname: 'h' })
-    const legacyPair = (code: string) => JSON.stringify({ type: 'pair', code, hostname: 'h' })
-    expect(await admitDaemonFrame(store, legacyHello('t1'))).toEqual({ admitted: true })
-    expect(await admitDaemonFrame(store, legacyHello('t2'))).toMatchObject({
-      admitted: false,
-      reply: { type: 'helloRejected' },
+    const legacyHello = JSON.stringify({
+      type: 'hello',
+      machineId: 'm1',
+      token: 't1',
+      hostname: 'h',
     })
-    expect(await admitDaemonFrame(store, legacyPair('good'))).toEqual({ admitted: true })
-    expect(await admitDaemonFrame(store, legacyPair('bad'))).toMatchObject({
+    const legacyPair = JSON.stringify({ type: 'pair', code: 'good', hostname: 'h' })
+    expect(await admitDaemonFrame(store, legacyHello)).toEqual({
       admitted: false,
-      reply: { type: 'pairRejected', reason: 'invalid or expired code' },
+      reply: { type: 'helloRejected', reason: 'peer wire version too old' },
     })
-    expect(store.reads).toEqual(['token:m1', 'token:m1', 'code:good', 'code:bad'])
+    expect(await admitDaemonFrame(store, legacyPair)).toEqual({
+      admitted: false,
+      reply: { type: 'pairRejected', reason: 'peer wire version too old' },
+    })
+    expect(store.reads).toEqual([])
   })
 
   it('refuses a frame that is not a handshake, and reads nothing for it', async () => {

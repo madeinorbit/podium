@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { constants, gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 import { asSessionId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ServerHandle } from './server'
@@ -380,14 +381,16 @@ describe('transport compression on real Bun wires', () => {
     daemon.socket.write(
       maskedTextFrame(
         JSON.stringify({
-          type: 'hello',
-          machineId,
-          token: server.machineToken,
-          hostname: 'transport-proof',
+          type: 'peerHello',
+          v: DAEMON_WIRE_VERSION,
+          peerRole: 'machine',
+          caps: [],
+          credential: { kind: 'machineToken', token: server.machineToken, machineHint: machineId },
+          claims: { machineId, hostname: 'transport-proof' },
         }),
       ),
     )
-    const hello = await frameOfType(daemon, 'helloOk')
+    const hello = await frameOfType(daemon, 'peerHelloOk')
     expect(hello.frame.rsv1).toBe(false)
 
     const sendCpuStart = process.cpuUsage()
