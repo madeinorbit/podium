@@ -1950,6 +1950,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The declared machine tests membership in its immutable terminal-state Set; it is pure computation with no publication.',
   },
+  'packages/model/src/state-machine.ts#StateMachine.isState': {
+    kind: 'contained',
+    why: 'The declared machine checks a string against its immutable state Set; it performs no I/O or publication.',
+  },
   // Machine commands (POD-7688). The kind table is an object literal built by
   // `createMachineCommandKinds`, not a class, so the structural search has no
   // implementation to follow; its two lookups are answered here. A kind's own
