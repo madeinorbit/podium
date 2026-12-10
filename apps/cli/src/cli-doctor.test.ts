@@ -332,7 +332,15 @@ describe('install-required service state', () => {
       out: (line) => lines.push(line),
     })
     expect(f.install).toHaveBeenCalledExactlyOnceWith('daemon', f.port, instance)
-    expect(f.run).toHaveBeenCalledWith('systemctl', ['--user', 'enable', '--now', f.unit])
+    // A daemon-mode install queues the start (POD-7807): its parent is ready only once the
+    // daemon reaches its server.
+    expect(f.run).toHaveBeenCalledWith('systemctl', [
+      '--user',
+      'enable',
+      '--now',
+      '--no-block',
+      f.unit,
+    ])
     expect(f.state).toMatchObject({ enabled: true, active: true, linger: true })
     expect(readFileSync(f.path, 'utf8')).toBe(
       renderParentUnit({ instanceId: instance, port: f.port }),

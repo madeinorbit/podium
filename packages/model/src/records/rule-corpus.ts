@@ -382,7 +382,7 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
   { rule: 'issueProjection.treeArchive', args: { root: 'i1' }, expect: ['i1', 'i2', 'i3', 'i8'] },
   { rule: 'issueProjection.treeArchive', args: { root: 'gone' }, expect: ['i11'] },
   { rule: 'issueProjection.byStage', args: { stage: 'in_progress' }, expect: ['i1', 'i8'] },
-  { rule: 'issueProjection.byStage', args: { stage: 'review' }, expect: ['i11'] },
+  { rule: 'issueProjection.byStage', args: { stage: 'review' }, expect: ['i11', 'i7'] },
   {
     rule: 'issueProjection.byStagePriority',
     args: { stage: 'in_progress', priority: 2 },
