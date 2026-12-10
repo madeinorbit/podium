@@ -134,6 +134,9 @@ export class CommandFileClient implements CommandFileReader {
         MACHINE_COMMAND_FILE_CHUNK_BYTES,
       )
       const hash = createHash('sha256')
+      const partsHash = createHash('sha256')
+      let partHash = createHash('sha256')
+      let partBytes = 0
       let size: number | undefined
       let sha256: string | undefined
       let offset = 0
@@ -169,10 +172,29 @@ export class CommandFileClient implements CommandFileReader {
           throw new CommandFileReadError('long', `the file '${name}' is longer than ${size}`)
         }
         hash.update(bytes)
+        // Written files use a hash of fixed-size part digests. Staged/resolved files keep
+        // their ordinary byte hash, with no change to the read frames or their chunk sizes.
+        let at = 0
+        while (at < bytes.length) {
+          const take = Math.min(bytes.length - at, MACHINE_COMMAND_FILE_CHUNK_BYTES - partBytes)
+          partHash.update(bytes.subarray(at, at + take))
+          partBytes += take
+          at += take
+          if (partBytes === MACHINE_COMMAND_FILE_CHUNK_BYTES) {
+            partsHash.update(partHash.digest())
+            partHash = createHash('sha256')
+            partBytes = 0
+          }
+        }
         await sink(bytes)
         offset += bytes.byteLength
       } while (offset < size)
-      if (sha256 !== undefined && hash.digest('hex') !== sha256) {
+      if (partBytes > 0 || size === 0) partsHash.update(partHash.digest())
+      if (
+        sha256 !== undefined &&
+        hash.digest('hex') !== sha256 &&
+        partsHash.digest('hex') !== sha256
+      ) {
         throw new CommandFileReadError(
           'hash-mismatch',
           `the file '${name}' does not match its hash`,

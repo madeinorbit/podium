@@ -84,6 +84,7 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // The daemon asks again after its reconnect.
   sessionStartMaterial: 'refuse',
   machineCommandFileData: 'refuse',
+  machineCommandFileWritten: 'refuse',
   // Machine commands live in the database; the daemon's next mark sends what is missing.
   machineCommand: 'refuse',
   machineCommandCancel: 'refuse',

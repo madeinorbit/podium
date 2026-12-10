@@ -150,6 +150,7 @@ export const DAEMON_FRAME_PORTS = {
   sessionStartMaterialRequest: ['machineCommands'],
   // A chunk of a running command's file (POD-8060): a server call, by machine.
   machineCommandFileRead: ['machineCommands'],
+  machineCommandFileWrite: ['machineCommands'],
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
@@ -231,6 +232,7 @@ export const MACHINE_SCOPE_CARRIER = {
   sessionStartMaterialRequest: 'principal',
   // Answered only for a command of the AUTHENTICATED machine (POD-8060).
   machineCommandFileRead: 'principal',
+  machineCommandFileWrite: 'principal',
   // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',

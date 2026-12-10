@@ -196,6 +196,10 @@ export interface MachineCommandsDaemonPort {
     machineId: MachineId,
     msg: DaemonFrame<'machineCommandFileRead'>,
   ): void | Promise<void>
+  onCommandFileWrite(
+    machineId: MachineId,
+    msg: DaemonFrame<'machineCommandFileWrite'>,
+  ): void | Promise<void>
 }
 
 /**

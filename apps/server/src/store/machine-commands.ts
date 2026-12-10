@@ -53,6 +53,7 @@ export interface MachineCommandRow {
   /** The result's JSON text, or null. */
   readonly resultJson: string | null
   readonly cancelRequested: boolean
+  readonly filesClosed: boolean
   /** Null until the command is handed over. */
   readonly afterSeq: number | null
   readonly epoch: number | null
@@ -108,6 +109,7 @@ const toRow = (r: CommandSelect): MachineCommandRow => ({
   reason: r.reason,
   resultJson: r.resultJson,
   cancelRequested: r.cancelRequested,
+  filesClosed: r.filesClosed,
   afterSeq: r.afterSeq,
   epoch: r.epoch,
   createdAt: r.createdAt,

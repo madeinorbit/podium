@@ -22,7 +22,10 @@ import {
 } from './homes'
 import { HostMetricsMessage, UsageResultMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
-import { MachineCommandFileReadMessage } from './machine-command-files'
+import {
+  MachineCommandFileReadMessage,
+  MachineCommandFileWriteMessage,
+} from './machine-command-files'
 import { MachineCommandsReceivedMessage } from './machine-commands'
 import { MachineQueryAnswerMessage } from './machine-queries'
 import { MachineReportsMessage, MachineReportsStateMessage } from './machine-reports'
@@ -188,6 +191,7 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** A server call of a running machine command (POD-8060): a chunk of one of its files.
    *  Appended at the END for index stability. */
   MachineCommandFileReadMessage,
+  MachineCommandFileWriteMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

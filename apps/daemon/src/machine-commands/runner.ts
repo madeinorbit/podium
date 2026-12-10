@@ -32,10 +32,12 @@ import {
   MACHINE_COMMAND_UNKNOWN_KIND,
   type MachineCommandCancelMessage,
   type MachineCommandFileDataMessage,
+  type MachineCommandFileWrittenMessage,
   type MachineCommandMessage,
   type MachineCommandsResumeMessage,
 } from '@podium/protocol/daemon'
 import type { HeldMachineCommand, MachineCommandEnd, MachineCommandStore } from '../db'
+import type { CommandFileWriter } from './command-file-writes'
 import type { CommandFileClient } from './command-files'
 import {
   type CommandKindDefinition,
@@ -59,6 +61,7 @@ export interface MachineCommandRunnerDeps {
   readonly linked: () => boolean
   /** Reads a running command's files from the server (POD-8060). */
   readonly files?: CommandFileClient
+  readonly fileWriter?: CommandFileWriter
 }
 
 interface ActiveRun {
@@ -85,11 +88,15 @@ export class MachineCommandRunner {
     if (this.closed || !this.deps.linked()) return
     this.sendMark()
     this.deps.files?.linkUp()
+    this.deps.fileWriter?.linkUp()
   }
 
   /** A chunk of a running command's file, or the server's refusal (POD-8060). */
   onFileData(message: MachineCommandFileDataMessage): void {
     this.deps.files?.answer(message)
+  }
+  onFileWritten(message: MachineCommandFileWrittenMessage): void {
+    this.deps.fileWriter?.answer(message)
   }
 
   onCommand(message: MachineCommandMessage): void {
@@ -287,14 +294,24 @@ export class MachineCommandRunner {
   private fileReads(
     commandId: string,
     signal: AbortSignal,
-  ): Pick<CommandRunContext, 'readFile' | 'readFileTo'> {
+  ): Pick<CommandRunContext, 'readFile' | 'readFileTo' | 'writeFile' | 'writtenFile'> {
     const files = this.deps.files
-    if (files === undefined) return NO_COMMAND_FILES
     const either = (other: AbortSignal | undefined): AbortSignal =>
       other === undefined ? signal : AbortSignal.any([signal, other])
     return {
-      readFile: async (name, opts) => await files.read(commandId, name, either(opts?.signal)),
+      ...NO_COMMAND_FILES,
+      writeFile: async (name, source, opts) => {
+        if (this.deps.fileWriter === undefined)
+          return await NO_COMMAND_FILES.writeFile(name, source, opts)
+        return await this.deps.fileWriter.write(commandId, name, source, either(opts?.signal))
+      },
+      writtenFile: async (name) => await this.deps.fileWriter?.writtenFile(commandId, name),
+      readFile: async (name, opts) => {
+        if (files === undefined) return await NO_COMMAND_FILES.readFile(name, opts)
+        return await files.read(commandId, name, either(opts?.signal))
+      },
       readFileTo: async (name, path, opts) => {
+        if (files === undefined) return await NO_COMMAND_FILES.readFileTo(name, path, opts)
         const handle = await open(path, 'w')
         try {
           return await files.readTo(commandId, name, handle, either(opts?.signal))

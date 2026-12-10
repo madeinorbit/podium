@@ -21,7 +21,10 @@ import {
 } from './homes'
 import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
-import { MachineCommandFileDataMessage } from './machine-command-files'
+import {
+  MachineCommandFileDataMessage,
+  MachineCommandFileWrittenMessage,
+} from './machine-command-files'
 import {
   MachineCommandCancelMessage,
   MachineCommandMessage,
@@ -217,6 +220,7 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** The answer to the daemon's `machineCommandFileRead` (POD-8060): a chunk of a command's
    *  file, or why not. Appended at the END for index stability; never queued. */
   MachineCommandFileDataMessage,
+  MachineCommandFileWrittenMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

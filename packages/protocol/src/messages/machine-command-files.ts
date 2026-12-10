@@ -78,3 +78,41 @@ export const MachineCommandFileDataMessage = z.object({
   reason: z.enum(MACHINE_COMMAND_FILE_REFUSALS).optional(),
 })
 export type MachineCommandFileDataMessage = z.infer<typeof MachineCommandFileDataMessage>
+
+export const MACHINE_COMMAND_FILE_WRITE_REFUSALS = [
+  'not-yours',
+  'not-declared',
+  'command-ended',
+  'cancel-requested',
+  'too-large',
+  'bad-part',
+  'stale-generation',
+] as const
+export type MachineCommandFileWriteRefusal = (typeof MACHINE_COMMAND_FILE_WRITE_REFUSALS)[number]
+
+/** A generation is saved by the daemon BEFORE its first send; retries name that same run. */
+export const MachineCommandFileWriteMessage = z.object({
+  type: z.literal('machineCommandFileWrite'),
+  requestId: RequestId,
+  commandId: z.string().min(1).max(512),
+  name: z.string().regex(MACHINE_COMMAND_FILE_NAME),
+  generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  restart: z.boolean(),
+  part: z.number().int().nonnegative().max(64),
+  dataBase64: z.string().max(4 * Math.ceil(MACHINE_COMMAND_FILE_CHUNK_BYTES / 3)),
+  partSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  last: z.boolean(),
+  fileSize: z.number().int().nonnegative().optional(),
+})
+export type MachineCommandFileWriteMessage = z.infer<typeof MachineCommandFileWriteMessage>
+
+/** Like the read answer, one object so `type` discriminates the control union. */
+export const MachineCommandFileWrittenMessage = z.object({
+  type: z.literal('machineCommandFileWritten'),
+  requestId: RequestId,
+  ok: z.boolean(),
+  generation: z.number().int().positive().optional(),
+  parts: z.number().int().nonnegative().max(64).optional(),
+  reason: z.enum(MACHINE_COMMAND_FILE_WRITE_REFUSALS).optional(),
+})
+export type MachineCommandFileWrittenMessage = z.infer<typeof MachineCommandFileWrittenMessage>

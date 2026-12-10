@@ -238,6 +238,7 @@ import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { WorkspaceLogIngest } from './modules/logs/service'
 import {
   answerCommandFileRead,
+  answerCommandFileWrite,
   cancelMachineCommand,
   getMachineCommand,
   MachineCommandService,
@@ -5618,6 +5619,18 @@ export class SessionRegistry {
           // workspace's file storage; nothing is held between two frames. Returned, so a routed
           // frame settles once it is answered. An answer that cannot go is asked for again after
           // the next connect.
+          onCommandFileWrite: async (machineId, msg) => {
+            try {
+              const answer = await answerCommandFileWrite(
+                { store: this.store, files: workspaceFiles },
+                machineId,
+                msg,
+              )
+              await machines.toMachine(machineId, answer)
+            } catch (err) {
+              log.warn('a command file write was not answered', { machineId, err })
+            }
+          },
           onCommandFileRead: async (machineId, msg) => {
             try {
               const answer = await answerCommandFileRead(

@@ -34,6 +34,7 @@ import {
 } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
+import type { CommandFileObjects } from '../../store/machine-command-files'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { scheduleFileAudit } from '../files/cleanup-refs'
 import { fileJobStorage } from '../files/job-storage'
@@ -74,6 +75,9 @@ export interface CommandFileDeclaration {
 /** The files a kind declares, by name. */
 export interface CommandFilesDeclaration {
   readonly in?: Readonly<Record<string, CommandFileDeclaration>>
+  readonly out?: Readonly<
+    Record<string, { readonly maxBytes: number; readonly removeAt: CommandFileRemoval }>
+  >
 }
 
 /** Bytes staged in file storage, to be named by a command at its creation. */
@@ -89,7 +93,7 @@ export function checkCommandFilesDeclaration(
   kind: string,
   files: CommandFilesDeclaration | undefined,
 ): void {
-  for (const [name, declared] of Object.entries(files?.in ?? {})) {
+  for (const [name, declared] of Object.entries({ ...files?.in, ...files?.out })) {
     if (!MACHINE_COMMAND_FILE_NAME.test(name)) {
       throw new Error(`machine command kind '${kind}': '${name}' is not a command file name`)
     }
@@ -102,7 +106,7 @@ export function checkCommandFilesDeclaration(
         `machine command kind '${kind}': file '${name}' may hold at most ${MACHINE_COMMAND_FILE_MAX_BYTES} bytes`,
       )
     }
-    if (declared.from !== undefined && declared.removeAt !== undefined) {
+    if ('from' in declared && declared.from !== undefined && declared.removeAt !== undefined) {
       throw new Error(`machine command kind '${kind}': resolved file '${name}' has no rows`)
     }
   }
@@ -198,15 +202,26 @@ function workspaceFiles(store: SessionStore): BlobStore {
  * Delete these objects once the current transaction commits, each only when no row names its
  * key any more. Best effort: a failure is logged, and the orphan audit removes the object.
  */
-export function deleteObjectsAfterCommit(store: SessionStore, keys: readonly string[]): void {
-  if (keys.length === 0) return
+export function deleteObjectsAfterCommit(
+  store: SessionStore,
+  objects: readonly CommandFileObjects[],
+): void {
+  if (objects.length === 0) return
   afterCommit(async () => {
     try {
-      const named = await store.machineCommandFiles.keysStillNamed(keys)
+      const named = await store.machineCommandFiles.keysStillNamed(
+        objects.map((file) => file.storageKey),
+      )
       const files = workspaceFiles(store)
-      for (const key of new Set(keys)) {
-        if (named.has(key)) continue
-        await files.delete(blobKey(key))
+      for (const file of objects) {
+        if (named.has(file.storageKey)) continue
+        if (file.parts === null) await files.delete(blobKey(file.storageKey))
+        else {
+          // Include one uncommitted part left by a crash between PUT and the row's advance.
+          for (let part = 0; part <= Math.min(file.parts, 63); part++) {
+            await files.delete(blobKey(commandFilePartKey(file.storageKey, part)))
+          }
+        }
       }
     } catch (error) {
       log.warn('command files were not deleted; the orphan audit removes them', {
@@ -224,15 +239,40 @@ export async function deleteCommandFiles(
   store: SessionStore,
   commandIds: readonly string[],
 ): Promise<void> {
+  // A running export may answer late. Deleting its row alone would let its next part recreate it.
+  await store.machineCommandFiles.close(commandIds)
   deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteOfCommands(commandIds))
+}
+
+/** Share complete bytes with a later command, without copying objects. Call in the ending transaction. */
+export async function shareCommandFile(
+  store: SessionStore,
+  input: {
+    readonly from: { readonly commandId: string; readonly name: string }
+    readonly to: { readonly commandId: string; readonly name: string }
+  },
+): Promise<boolean> {
+  const file = await store.machineCommandFiles.get(input.from.commandId, input.from.name)
+  if (file === undefined || file.sha256 === null) return false
+  const command = await store.machineCommands.get(input.to.commandId)
+  if (command === undefined || command.filesClosed) return false
+  await store.machineCommandFiles.insert(
+    input.to.commandId,
+    [{ ...file, name: input.to.name }],
+    file.createdAt,
+  )
+  const shared = await store.machineCommandFiles.get(input.to.commandId, input.to.name)
+  return shared?.storageKey === file.storageKey && shared.generation === file.generation
 }
 
 /** Does `kind` declare a staged file whose rows go with the command? */
 /** The staged files of `kind` that go when its command ends. */
 function removedAtCommandEnd(kinds: MachineCommandKinds, kind: string): string[] {
-  return Object.entries(kinds.get(kind)?.files?.in ?? {})
+  return Object.entries({ ...kinds.get(kind)?.files?.in, ...kinds.get(kind)?.files?.out })
     .filter(
-      ([, file]) => file.from === undefined && (file.removeAt ?? 'command-end') === 'command-end',
+      ([, file]) =>
+        !('from' in file && file.from !== undefined) &&
+        (file.removeAt ?? 'command-end') === 'command-end',
     )
     .map(([name]) => name)
 }
@@ -256,6 +296,17 @@ export async function commandFilesEnded(
     deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteFiles(files))
   }
   for (const row of rows) {
+    // Failed/cancelled/incomplete exports cannot leave readable partial work. A successful
+    // flow-end file is kept for the next command; flow closure already fenced late writers.
+    for (const name of Object.keys(kinds.get(row.kind)?.files?.out ?? {})) {
+      const file = await store.machineCommandFiles.get(row.id, name)
+      if (row.state !== 'succeeded' || row.filesClosed || file?.sha256 === null) {
+        deleteObjectsAfterCommit(
+          store,
+          await store.machineCommandFiles.deleteFiles([{ commandId: row.id, name }]),
+        )
+      }
+    }
     if (kinds.get(row.kind)?.scrubOnEnd) await store.machineCommands.scrubBody(row.id)
   }
 }
@@ -273,4 +324,9 @@ export function declaredCommandFile(
 ): CommandFileDeclaration | undefined {
   const declared = kinds.get(kind)?.files?.in
   return declared !== undefined && Object.hasOwn(declared, name) ? declared[name] : undefined
+}
+
+/** Object address of one part, shared by writes, ranged reads and removal. */
+export function commandFilePartKey(storageKey: string, part: number): string {
+  return `${storageKey}/${String(part).padStart(8, '0')}`
 }

@@ -8,6 +8,7 @@
  * which fall back to the module-load ones.
  */
 import type { MachineCommandKind } from '@podium/protocol/daemon'
+import type { WrittenCommandFile } from './command-file-writes'
 
 /** What `run` and `check` get besides the body. */
 export interface CommandRunContext {
@@ -27,6 +28,14 @@ export interface CommandRunContext {
   readFile(name: string, opts?: CommandFileReadOptions): Promise<Uint8Array>
   /** The command's file `name`, written to `path` (created or replaced); its size. */
   readFileTo(name: string, path: string, opts?: CommandFileReadOptions): Promise<number>
+  /** Upload bytes for this command. No result is reported until its completeness mark is durable. */
+  writeFile(
+    name: string,
+    source: Uint8Array | { readonly path: string },
+    opts?: CommandFileReadOptions,
+  ): Promise<WrittenCommandFile>
+  /** A restart check's durable evidence that the server acknowledged the whole file. */
+  writtenFile(name: string): Promise<WrittenCommandFile | undefined>
 }
 
 export interface CommandFileReadOptions {
@@ -35,13 +44,20 @@ export interface CommandFileReadOptions {
 }
 
 /** The file reads of a context with no link to read through (a test of a kind with no files). */
-export const NO_COMMAND_FILES: Pick<CommandRunContext, 'readFile' | 'readFileTo'> = {
+export const NO_COMMAND_FILES: Pick<
+  CommandRunContext,
+  'readFile' | 'readFileTo' | 'writeFile' | 'writtenFile'
+> = {
   readFile: async (name) => {
     throw new Error(`this command cannot read its file '${name}' here`)
   },
   readFileTo: async (name) => {
     throw new Error(`this command cannot read its file '${name}' here`)
   },
+  writeFile: async (name) => {
+    throw new Error(`this command cannot write its file '${name}' here`)
+  },
+  writtenFile: async () => undefined,
 }
 
 /**

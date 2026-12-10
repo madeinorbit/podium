@@ -20,7 +20,7 @@ import {
   type MachineCommandFileRefusal,
 } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
-import { declaredCommandFile } from './command-files'
+import { commandFilePartKey, declaredCommandFile } from './command-files'
 import { viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 
@@ -90,8 +90,29 @@ export async function answerCommandFileRead(
     return data(source.size, source.sha256, bytes)
   }
   const file = await deps.store.machineCommandFiles.get(msg.commandId, msg.name)
-  if (file === undefined) return refuse('no-such-file')
+  if (file === undefined || file.sha256 === null) return refuse('no-such-file')
   if (msg.offset >= file.size) return data(file.size, file.sha256, new Uint8Array(0))
+  if (file.parts !== null && file.chunkBytes !== null) {
+    // A read may straddle a part boundary. Its total is still at most one read-frame chunk.
+    const chunks: Uint8Array[] = []
+    let offset = msg.offset
+    const end = Math.min(file.size, offset + length)
+    while (offset < end) {
+      const part = Math.floor(offset / file.chunkBytes)
+      const at = offset % file.chunkBytes
+      const take = Math.min(end - offset, file.chunkBytes - at)
+      const got = await deps.files.get(blobKey(commandFilePartKey(file.storageKey, part)), {
+        offset: at,
+        length: take,
+      })
+      if (got === undefined) return refuse('no-such-file')
+      const bytes = await bytesOf(got.body)
+      if (bytes.length !== take) return refuse('no-such-file')
+      chunks.push(bytes)
+      offset += take
+    }
+    return data(file.size, file.sha256, Buffer.concat(chunks))
+  }
   const got = await deps.files.get(blobKey(file.storageKey), { offset: msg.offset, length })
   if (got === undefined) return refuse('no-such-file')
   return data(file.size, file.sha256, await bytesOf(got.body))

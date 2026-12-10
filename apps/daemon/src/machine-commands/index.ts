@@ -1,5 +1,10 @@
 /** Machine commands on the daemon (POD-7688): the kinds a feature registers, and the runner. */
 export {
+  CommandFileWriteError,
+  CommandFileWriter,
+  type WrittenCommandFile,
+} from './command-file-writes'
+export {
   CommandFileClient,
   CommandFileReadError,
   type CommandFileReader,

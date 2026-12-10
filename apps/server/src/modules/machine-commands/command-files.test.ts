@@ -179,7 +179,7 @@ beforeEach(async () => {
             const object = files()
             return {
               size: row.size,
-              sha256: row.sha256,
+              sha256: row.sha256 ?? undefined,
               read: async (offset, length) => {
                 const got = await object.get(blobKey(row.storageKey), { offset, length })
                 if (got === undefined) throw new Error('gone')

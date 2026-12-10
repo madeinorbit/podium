@@ -293,6 +293,7 @@ export const CONTROL_PLANE_CLASS = {
   // A CHUNK OF A COMMAND'S FILE (POD-8060). The answer to a server call the daemon made, settled
   // by request id; never saved, asked again after a reconnect: control · command.
   machineCommandFileData: 'control.command',
+  machineCommandFileWritten: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -416,6 +417,7 @@ export const DAEMON_PLANE_CLASS = {
   // A SERVER CALL of a running machine command (POD-8060): a chunk of one of its files. Neither
   // side saves it; a lost one is asked again after the next connect: control · command.
   machineCommandFileRead: 'control.command',
+  machineCommandFileWrite: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

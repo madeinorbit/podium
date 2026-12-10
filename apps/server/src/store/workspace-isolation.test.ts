@@ -773,7 +773,7 @@ const remainingGroup: Group = {
           await store.machineCommandFiles.deleteFiles([
             { commandId: remaining.COMMAND_ID, name: 'text' },
           ]),
-        ).toEqual([`machine-command-files/${tag}-object`])
+        ).toEqual([{ storageKey: `machine-command-files/${tag}-object`, parts: null }])
         await store.machineCommandFiles.insert(
           remaining.COMMAND_ID,
           [
@@ -787,7 +787,7 @@ const remainingGroup: Group = {
           remaining.SEEN + 1,
         )
         expect(await store.machineCommandFiles.deleteOfCommands([remaining.COMMAND_ID])).toEqual([
-          `machine-command-files/${tag}-new`,
+          { storageKey: `machine-command-files/${tag}-new`, parts: null },
         ])
         expect(await store.machineCommandFiles.deleteOrphaned()).toEqual([])
       },

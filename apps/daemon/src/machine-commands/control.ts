@@ -7,11 +7,16 @@ import type { ControlHandlers } from '../control/context'
 
 export const machineCommandHandlers: Pick<
   ControlHandlers,
-  'machineCommand' | 'machineCommandCancel' | 'machineCommandsResume' | 'machineCommandFileData'
+  | 'machineCommand'
+  | 'machineCommandCancel'
+  | 'machineCommandsResume'
+  | 'machineCommandFileData'
+  | 'machineCommandFileWritten'
 > = {
   machineCommand: (ctx, msg) => ctx.machineCommands?.onCommand(msg),
   machineCommandCancel: (ctx, msg) => ctx.machineCommands?.onCancel(msg),
   machineCommandsResume: (ctx, msg) => ctx.machineCommands?.onResume(msg),
   // A chunk of a running command's file (POD-8060); one for no open read is dropped.
   machineCommandFileData: (ctx, msg) => ctx.machineCommands?.onFileData(msg),
+  machineCommandFileWritten: (ctx, msg) => ctx.machineCommands?.onFileWritten(msg),
 }

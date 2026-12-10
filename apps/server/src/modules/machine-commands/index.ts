@@ -8,6 +8,11 @@ export {
   type CommandFileReadDeps,
 } from './command-file-reads'
 export {
+  answerCommandFileWrite,
+  type CommandFileWriteDeps,
+  commandFileDigest,
+} from './command-file-writes'
+export {
   COMMAND_FILES_ROOT,
   type CommandFileDeclaration,
   type CommandFileRemoval,
@@ -16,6 +21,7 @@ export {
   deleteCommandFiles,
   discardStagedFiles,
   type StagedFile,
+  shareCommandFile,
   stageCommandFile,
 } from './command-files'
 export {

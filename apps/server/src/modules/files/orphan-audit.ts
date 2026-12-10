@@ -327,7 +327,12 @@ function reference(
   if (root === 'machine-command-files') {
     // `machine-command-files/<id>`: named by a row's storage key, or an orphan.
     const [, id] = parts
-    return parts.length === 2 && id !== undefined && ID_RE.test(id) ? { key } : undefined
+    if (id === undefined || !ID_RE.test(id)) return undefined
+    if (parts.length === 2) return { key }
+    // Every object of a generation is named while a row names its storage-key prefix.
+    return parts.length === 3 && /^[0-9]{8}$/.test(parts[2] ?? '')
+      ? { key: parts.slice(0, 2).join('/') }
+      : undefined
   }
   if (root === 'pending-uploads') {
     const [, id, dir, entry] = parts

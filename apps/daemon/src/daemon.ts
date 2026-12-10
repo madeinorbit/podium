@@ -30,6 +30,7 @@ import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
 import {
   CommandFileClient,
+  CommandFileWriter,
   createCommandKinds,
   MachineCommandRunner,
   machineCommandKinds,
@@ -235,6 +236,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     linked: () => connection?.acceptsMachineCommands() ?? false,
     // A running command's files, read from the server over the link (POD-8060).
     files: new CommandFileClient({ send: (message) => connection?.send(message) }),
+    fileWriter: new CommandFileWriter({
+      stateDir: instance.runtimeDir,
+      send: (message) => connection?.send(message),
+    }),
   })
   // THE AGENT STATE THE DAEMON OWNS (POD-7682): one state per session, kept in the daemon
   // database with its machine report in one transaction.
