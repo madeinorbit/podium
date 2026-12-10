@@ -2078,7 +2078,7 @@ type Input_files_write = ({
     sessionId: string;
 });
 type Input_harnessInstalls_action = {
-    action: "back" | "cancel-install" | "changes" | "check" | "home-info" | "install" | "pause" | "remove" | "remove-changes" | "remove-home" | "resume" | "take-settings";
+    action: "back" | "cancel-install" | "check" | "install" | "pause" | "remove" | "remove-changes" | "remove-home" | "resume" | "take-settings";
     confirmedConversations?: string[] | undefined;
     harness: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi";
     machineId: string;
@@ -3269,38 +3269,6 @@ type Output_discovery_scanMachine = {
     machineId: _podium_model.MachineId;
     repos: DiscoveredRepo[];
     startedAt: number;
-};
-type Output_hosts_memoryBreakdown = {
-    agents: {
-        bytes: number;
-        processCount: number;
-        sessionId: string & z.BRAND<"SessionId">;
-    }[];
-    disk?: undefined | {
-        availableBytes: number;
-        path: string;
-        totalBytes: number;
-        usedBytes: number;
-    };
-    hostname: string;
-    memory: {
-        availableBytes: number;
-        swapFreeBytes: number;
-        swapTotalBytes: number;
-        totalBytes: number;
-    };
-    otherBytes: number;
-    projects: {
-        bytes: number;
-        processCount: number;
-        root: string;
-        topProcesses: {
-            bytes: number;
-            name: string;
-        }[];
-    }[];
-    sampledAt: string;
-    supported: boolean;
 };
 type Output_hosts_reclaimInventory = {
     candidates: {
@@ -6439,25 +6407,6 @@ type Output_operations_cancel = ({
     canceled: true;
     operation: Protocol.Operation;
 });
-type Output_repos_githubList = {
-    error?: string | undefined;
-    path?: string | undefined;
-    repositories?: undefined | {
-        description: null | string;
-        isPrivate: boolean;
-        nameWithOwner: string;
-        pushedAt: null | string;
-        url: string;
-    }[];
-    status: {
-        login?: string | undefined;
-        state: "ready";
-    } | {
-        state: "logged-out";
-    } | {
-        state: "missing";
-    };
-};
 type Output_repos_listDetailed = Array<{
     defaultParentBranch: null | string;
     machineId: _podium_model.MachineId;
@@ -7966,13 +7915,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "hosts": {
-        "memoryBreakdown": TRPC.TRPCMutationProcedure<{
-            input: (undefined) | ({
-                machineId?: string | undefined;
-            });
-            output: Output_hosts_memoryBreakdown;
-            meta: unknown;
-        }>;
         "reclaimInventory": TRPC.TRPCMutationProcedure<{
             input: (undefined) | ({
                 machineId?: string | undefined;
@@ -9136,20 +9078,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 path: string;
                 repos: string[];
             };
-            meta: unknown;
-        }>;
-        "githubList": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Output_repos_githubList;
-            meta: unknown;
-        }>;
-        "githubStatus": TRPC.TRPCQueryProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: Output_repos_githubList;
             meta: unknown;
         }>;
         "inferFromPath": TRPC.TRPCQueryProcedure<{
