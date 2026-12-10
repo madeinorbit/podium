@@ -753,8 +753,20 @@ export class IssueModel extends EntityModel {
   @lazy get lastActivityAt(): string | undefined {
     return this.host.issueSessionFact(this.id, 'replicaActivityAt')
   }
+  /**
+   * The latest ACTIVITY time of its unarchived sessions (POD-8048): what picks the most recent
+   * spin-off tip. The feed's maximum of their records, raised by the activity time of each one in
+   * memory: only a running session has a reading that can be newer, and the policy holds every
+   * live one (as `missionWorking` reads them).
+   */
   @lazy get tipActivityAt(): string | undefined {
-    return this.host.issueSessionFact(this.id, 'tipActivityAt')
+    let latest = this.host.issueSessionFact(this.id, 'tipActivityAt')
+    for (const session of this.sessions.ready) {
+      if (session.archived) continue
+      const at = session.activityAt
+      if (at && (latest === undefined || at > latest)) latest = at
+    }
+    return latest
   }
   // Links: exit evidence is an addressed source read, never a neighbour map.
   @lazy get exitKind(): ReferentExit | undefined {
@@ -1011,7 +1023,7 @@ export class IssueModel extends EntityModel {
       try {
         if (session.status === 'exited') continue
         if (id === coordinator) return id
-        at = session.lastActiveAt ?? ''
+        at = session.activityAt
       } catch (error) {
         if (error !== LOADING) throw error
         continue
@@ -1638,6 +1650,19 @@ export class SessionModel extends EntityModel {
       .filter(Number.isFinite)
     return times.length > 0 ? Math.max(...times) : null
   }
+  /**
+   * {@link activityTimeMs} as ISO 8601 (POD-8048): what every list order, "most recent" pick and
+   * shown age reads (`sessionActivityAt`). The record's own string while it is the newer, so a
+   * reading at or behind it changes nothing; else the reading's time, written as `toISOString`
+   * so it compares as a string with every other session's. `''` when neither parses. The record's
+   * time alone (`lastActiveAt`, {@link activityMs}) stays what unread, markRead and retention read.
+   */
+  @lazy get activityAt(): string {
+    const ms = this.activityTimeMs
+    const record = this.lastActiveAt ?? ''
+    if (ms === null) return record
+    return Date.parse(record) === ms ? record : new Date(ms).toISOString()
+  }
   /** Writing to its terminal now. Only a running session is asked: a stopped
    *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the
    *  feed's entry, else a watched `session.activity`): while the machine is
@@ -2148,7 +2173,9 @@ export class SessionModel extends EntityModel {
     )
   }
 
-  // Activity: the same timestamp answers activityMs and raw member history.
+  // Activity: the RECORD's time (`lastActiveAt`), epoch ms: what unread, the read cursor's
+  // cover and retention compare (POD-8048). An order or a "most recent" pick reads
+  // `activityTimeMs` / `activityAt` instead, which a running session's reading moves.
   @lazy
   get activityMs(): number | null {
     return activityMsOf({ lastActiveAt: this.lastActivity } as SliceSession)
