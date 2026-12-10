@@ -8,7 +8,8 @@
  * The request arrives parsed with the kind's shared shape; the runner (`runner.ts`) applies the
  * time limit, measures the answer and sends it. A HANDLER MUST NOT CHANGE THE MACHINE: a query
  * may run twice, or after its asker has gone. Anything that changes the machine is a machine
- * command (`../machine-commands/`). Throw {@link QueryFailure} for an outcome a person should
+ * command (`../machine-commands/`). The one exception is `login.install` (POD-8027): a command is
+ * saved and a login file must never be, and its identity guard makes a repeat harmless. Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
  */
 import type {
@@ -17,6 +18,7 @@ import type {
   QueryAnswer,
   QueryParsedRequest,
 } from '@podium/protocol'
+import type { CredentialHandlerPorts } from '@podium/harness/inventory'
 import type { DaemonContext } from '../control/context'
 
 /** What a handler gets besides the request. */
@@ -36,6 +38,8 @@ export interface QueryRunContext {
   readonly agentRuntime?: DaemonContext['agentRuntime']
   readonly workerClient: DaemonContext['workerClient']
   readonly harnessInstalls?: DaemonContext['harnessInstalls']
+  /** The ports the login copy reads and writes the machine's own login through (POD-8027). */
+  readonly credentials?: () => CredentialHandlerPorts
 }
 
 /** An outcome of the question a person should read: answered `failed` with this message. */

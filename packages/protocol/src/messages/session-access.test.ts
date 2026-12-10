@@ -34,8 +34,14 @@ function armsOf(options: readonly { shape: unknown }[]): { type: string; keys: s
   })
 }
 
-/** A key that holds a secret: an access, the vault's data key, or login-file bundles. */
-const SECRET_KEYS = ['access', 'vaultDataKey', 'bundles']
+/** A key that holds a secret: an access or the vault's data key. */
+const SECRET_KEYS = ['access', 'vaultDataKey']
+/**
+ * The generic machine query frames: their body is a secret when the kind is (`login.export`,
+ * `login.install`, POD-8027), which no key of the frame's shape shows.
+ */
+const QUERY_CONTROL_FRAME = 'machineQuery'
+const QUERY_DAEMON_FRAME = 'machineQueryAnswer'
 
 describe('AccessField', () => {
   it('round-trips an env delivery and a home delivery', () => {
@@ -107,17 +113,19 @@ describe('messages that carry access', () => {
     expect(carriesAccess('not-a-type')).toBe(false)
   })
 
-  it('the never-logged list is exactly the control types whose shape has access, a vault key or login bundles', () => {
-    const withSecret = controlArms()
-      .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
-      .map((arm) => arm.type)
-      .sort()
+  it('the never-logged list is exactly the control types whose shape has access or a vault key, and the machine query', () => {
+    const withSecret = [
+      ...controlArms()
+        .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
+        .map((arm) => arm.type),
+      QUERY_CONTROL_FRAME,
+    ].sort()
     // Canaries: the derivation finds every kind of carrier (a start's secret rides its start
     // material since POD-7758, not the spawn frame).
     expect(withSecret).toContain('sessionStartMaterial')
     expect(withSecret).not.toContain('spawn')
     expect(withSecret).toContain('serverTransferPromoteRequest')
-    expect(withSecret).toContain('credentialInstallRequest')
+    expect(controlArms().map((arm) => arm.type)).toContain(QUERY_CONTROL_FRAME)
     expect([...SECRET_CARRYING_CONTROL_TYPES].sort()).toEqual(withSecret)
     for (const type of withSecret) expect(carriesSecret(type)).toBe(true)
     expect(carriesSecret('serverTransferAbortRequest')).toBe(false)
@@ -138,16 +146,18 @@ describe('messages that carry access', () => {
     }
   })
 
-  it('the daemon frames never logged are exactly those whose shape has a secret key', () => {
-    const withSecret = daemonArms()
-      .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
-      .map((arm) => arm.type)
-      .sort()
-    // Canary: the login-file export is found, so an empty list would mean something.
-    expect(withSecret).toContain('credentialExportResult')
+  it('the daemon frames never logged are exactly those whose shape has a secret key, and the query answer', () => {
+    const withSecret = [
+      ...daemonArms()
+        .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
+        .map((arm) => arm.type),
+      QUERY_DAEMON_FRAME,
+    ].sort()
+    // Canary: the query answer is a frame of the union, so the list names a real frame.
+    expect(daemonArms().map((arm) => arm.type)).toContain(QUERY_DAEMON_FRAME)
     expect([...SECRET_CARRYING_DAEMON_TYPES].sort()).toEqual(withSecret)
     for (const type of withSecret) expect(daemonFrameCarriesSecret(type)).toBe(true)
-    expect(daemonFrameCarriesSecret('credentialInstallResult')).toBe(false)
+    expect(daemonFrameCarriesSecret('machineCommandsReceived')).toBe(false)
     expect(daemonFrameCarriesSecret('not-a-type')).toBe(false)
   })
 })

@@ -1,13 +1,8 @@
+import './credentials'
 import './git-queries'
-import { handleCredentialExport, handleCredentialInstall } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
-import {
-  type DesktopHomeResultMessage,
-  type DesktopResultMessage,
-  HomeHarness,
-} from '@podium/protocol'
+import type { DesktopHomeResultMessage, DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management.js'
 import { heldSessionHandlers } from '../held-sessions/control'
 import { conversationHandlers } from '../homes/conversation'
 import { installHandlers } from '../installs/control'
@@ -25,7 +20,6 @@ import { execHandlers } from './exec'
 import { fileHandlers } from './files'
 import { handoffHandlers } from './handoff'
 import { homeHandlers } from './homes'
-import { reportInventory } from './inventory'
 import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
@@ -37,46 +31,6 @@ import { uninstallHandlers } from './uninstall'
 import { workspaceHandlers } from './workspace'
 
 const log = createLogger('daemon:control')
-
-/**
- * Credential export/install frames are served by the harness Inventory
- * mechanism (`@podium/harness/inventory`), which reads adapter credential
- * sections — the daemon only injects its ports (home, runtime snapshot for
- * the read environment, inventory re-probe after an install) and sends the
- * resulting frame. No harness is named here; kinds flow as values.
- */
-function credentialPorts(ctx: DaemonContext) {
-  // The ACCOUNT's credential home (POD-6534, F09), the one management rule,
-  // not the instance home: model probes, the Codex call and credentials name
-  // the same account. The handlers compose the account env per kind from the
-  // snapshot below and refuse an account operation without one.
-  const homeDir = resolveManagementCredentialHome(ctx)
-  return {
-    ...(homeDir !== undefined ? { homeDir } : {}),
-    onRefusal: (err: Error) => log.warn('credential operation refused', { err: err.message }),
-    snapshotRuntime: async () => {
-      const snapshot = await ctx.harnessRuntime?.current().catch(() => undefined)
-      if (!snapshot) return undefined
-      return {
-        env: snapshot.commandEnvironment.env,
-        versions: new Map(
-          [...snapshot.executables].map(
-            ([kind, executable]) => [kind, executable.version] as const,
-          ),
-        ),
-      }
-    },
-    reportInventory: () => reportInventory(ctx, { rebuild: true }),
-    // A login shared from another machine lands where this machine's own
-    // login lives: the Podium home when only Podium's install runs the
-    // harness, which is where its sessions read it (POD-7815).
-    ownLoginDir: async (harness: string) => {
-      const parsed = HomeHarness.safeParse(harness)
-      if (!parsed.success) return undefined
-      return (await resolveManagementAccount(ctx))?.ownLoginHomes?.[parsed.data]
-    },
-  }
-}
 
 /** The runtime relay still releases a committed turn's host through this frame. */
 const headlessHandlers: Pick<ControlHandlers, 'headlessTurnAck'> = {
@@ -93,18 +47,6 @@ const headlessHandlers: Pick<ControlHandlers, 'headlessTurnAck'> = {
       .catch((err: unknown) =>
         log.warn('headless turn acknowledgement refused', { err, turnId: msg.turnId }),
       )
-  },
-}
-
-const credentialHandlers: Pick<
-  ControlHandlers,
-  'credentialExportRequest' | 'credentialInstallRequest'
-> = {
-  credentialExportRequest: (ctx, msg) => {
-    void handleCredentialExport(credentialPorts(ctx), msg).then((result) => ctx.send(result))
-  },
-  credentialInstallRequest: (ctx, msg) => {
-    void handleCredentialInstall(credentialPorts(ctx), msg).then((result) => ctx.send(result))
   },
 }
 
@@ -129,7 +71,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...handoffHandlers,
   ...workspaceHandlers,
   ...approvalHandlers,
-  ...credentialHandlers,
   ...homeHandlers,
   ...installHandlers,
   ...conversationHandlers,

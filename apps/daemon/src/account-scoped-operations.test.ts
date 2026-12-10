@@ -2,11 +2,13 @@
  * ACCOUNT-SCOPED HARNESS OPERATIONS READ THE ACCOUNT (POD-6534, F06-F09).
  *
  * Operations with no session — the model probe (CLI children and Claude's
- * OAuth token), the Codex Responses call, quota, the usage scan, credential
- * export and transcript reads — must answer for the ACCOUNT the session child
+ * OAuth token), the Codex Responses call, quota, the usage scan and transcript
+ * reads — must answer for the ACCOUNT the session child
  * runs as. Each is driven through the daemon entry point production calls,
  * and the test reads back WHICH folder it touched: a distinct token, rollout,
- * transcript and credential sits in every candidate folder.
+ * transcript and credential sits in every candidate folder. (The login copy's
+ * export reads the machine's own login, guarded by identity, since POD-8027; its
+ * tests are in `@podium/harness` inventory/credentials.test.ts.)
  *
  * Setup: machine home M (the daemon's HOME), account home A (the credential
  * home), and sentinel folders S. CODEX_HOME, GROK_HOME and PI_CODING_AGENT_DIR
@@ -58,7 +60,6 @@ vi.mock('@podium/harness/store', async (original) => {
 import { codexHandlers } from './control/codex'
 import { execHandlers } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
-import { CONTROL_HANDLERS } from './control/registry'
 import { readTranscript } from './control/transcripts'
 import {
   managementAccountFor,
@@ -454,23 +455,6 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
     }
   })
 
-  // Credential export (an account operation, not guarded propagation).
-  await block(rows, 'credential export', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
-      type: 'credentialExportRequest',
-      requestId: 'ce',
-      kinds: ['codex', 'claude-code', 'grok'],
-    })
-    const result = await waitFor(sent, 'credentialExportResult')
-    for (const kind of ['codex', 'claude-code', 'grok'] as const) {
-      const bundle = result.bundles.find((b) => b.kind === kind)
-      const text = bundle ? Buffer.from(bundle.contentBase64, 'base64').toString() : ''
-      const match = /(?:codex|claude|grok)-(account|machine|sentinel|selected)/.exec(text)
-      rows[`credential export ${kind}`] = match?.[1] ?? 'none'
-    }
-  })
-
   // Transcript read roots: the chain each grammar resolved.
   await block(rows, 'transcript', async () => {
     const reads: [string, BuiltinHarnessKind, string, string][] = [
@@ -523,9 +507,6 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'usage claude-code',
       'usage codex',
       'usage grok',
-      'credential export codex',
-      'credential export claude-code',
-      'credential export grok',
       'transcript claude-code',
       'transcript codex',
       'transcript grok',
@@ -550,7 +531,7 @@ describe('account-scoped operations read the account home, never a sentinel', ()
     const claude = managementAccountFor(account, 'claude-code')
     const opencode = managementContextFor(account, 'opencode')
     const rows = await matrix(w, snapshot)
-    expect(Object.keys(rows)).toHaveLength(23)
+    expect(Object.keys(rows)).toHaveLength(20)
     // The OpenCode probe CHILD: its HOME, and the operator's XDG folders.
     const record = await recordOf(w, 'opencode')
     const unsetOr = (value: string | undefined) =>
@@ -599,7 +580,6 @@ describe('account-scoped operations read the account home, never a sentinel', ()
       'probe claude OAuth token',
       'quota claude',
       'usage claude-code',
-      'credential export claude-code',
       'transcript claude-code',
     ]
     expect(Object.fromEntries(claudeRows.map((row) => [row, rows[row]]))).toEqual(
@@ -633,41 +613,3 @@ describe('model probe ANTHROPIC_API_KEY (pinned, POD-6534 decision: unchanged)',
   }, 30_000)
 })
 
-describe('credential operations without an inventory snapshot', () => {
-  it('refuse instead of reading the daemon env (export and install)', async () => {
-    const w = await world()
-    stubDaemonEnv(w)
-    const { ctx, sent } = daemonCtx(w, undefined)
-    CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
-      type: 'credentialExportRequest',
-      requestId: 'ce-none',
-      kinds: ['codex', 'grok'],
-    })
-    expect(await waitFor(sent, 'credentialExportResult')).toEqual({
-      type: 'credentialExportResult',
-      requestId: 'ce-none',
-      bundles: [],
-      unavailable: ['codex', 'grok'],
-    })
-
-    const before = await readFile(join(w.sentinel.codex, 'auth.json'), 'utf8')
-    const donor = Buffer.from(
-      JSON.stringify({ tokens: { access_token: 'codex-donor', account_id: 'acct-donor' } }),
-    ).toString('base64')
-    CONTROL_HANDLERS.credentialInstallRequest(asAny(ctx), {
-      type: 'credentialInstallRequest',
-      requestId: 'ci-none',
-      bundles: [{ kind: 'codex', contentBase64: donor }],
-    })
-    expect(await waitFor(sent, 'credentialInstallResult')).toEqual({
-      type: 'credentialInstallResult',
-      requestId: 'ci-none',
-      installed: [],
-      failed: ['codex'],
-    })
-    expect(await readFile(join(w.sentinel.codex, 'auth.json'), 'utf8')).toBe(before)
-    expect(await readFile(join(w.accountHome, '.codex', 'auth.json'), 'utf8')).not.toContain(
-      'codex-donor',
-    )
-  }, 30_000)
-})

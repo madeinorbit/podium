@@ -31,14 +31,13 @@ export {
 } from './inventory/build-inventory.js'
 export { FileCredentialStore, MAX_CREDENTIAL_BYTES } from './inventory/credential-store.js'
 export type {
-  CredentialExportMessage,
   CredentialHandlerPorts,
-  CredentialInstallMessage,
   CredentialRuntimeSnapshot,
+  LoginExportInput,
+  LoginInstallInput,
   PortableCredentialOptions,
 } from './inventory/credentials.js'
 export {
-  CredentialAccountUnavailableError,
   handleCredentialExport,
   handleCredentialInstall,
   installPortableCredential,

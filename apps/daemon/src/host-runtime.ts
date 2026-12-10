@@ -137,6 +137,7 @@ import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
+import { credentialPorts } from './control/credentials'
 import { readMemoryBreakdown } from './control/discovery'
 import {
   type InventoryReports,
@@ -1537,6 +1538,7 @@ export async function createDaemonHostRuntime(args: {
         agentRuntime: ctx.agentRuntime,
         workerClient: ctx.workerClient,
         ...(ctx.harnessInstalls ? { harnessInstalls: ctx.harnessInstalls } : {}),
+        credentials: () => credentialPorts(ctx),
       }),
     }),
     ...(args.agentState ? { agentState: args.agentState } : {}),

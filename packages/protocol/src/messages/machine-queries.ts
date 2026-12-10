@@ -31,6 +31,12 @@ import {
   SessionIdField,
 } from '@podium/model'
 import { z } from 'zod'
+import {
+  LoginExportAnswer,
+  LoginExportRequest,
+  LoginInstallAnswer,
+  LoginInstallRequest,
+} from './credentials'
 import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
@@ -220,8 +226,34 @@ const FileAssetSlice = {
  * - `dir.browse`: one folder's sub-folders on the machine's disk, for the repository picker
  *   (POD-814). `path` absent lists the home folder; `~` and `~/…` are read from it. A path that
  *   cannot be opened is a `failed` with the daemon's sentence.
+ * - `login.export` and `login.install` (POD-8027): the two steps of copying a person's ticked
+ *   login to another of their machines, asked only by the server's login copy job. They are
+ *   SECRET: the export's answer and the install's request hold the login file, so they cross only
+ *   a daemon link judged safe and a private pipe between server processes, are never logged and
+ *   never saved. The install is the one query that changes the machine: it may not be a machine
+ *   command, because a command is saved and the login file must never be. Its daemon side is
+ *   guarded by the login's identity, so a repeat installs the same account or keeps a different
+ *   one, never a third.
  */
 export const MACHINE_QUERY_KINDS = {
+  loginExport: machineQueryKind({
+    kind: 'login.export',
+    request: LoginExportRequest,
+    answer: LoginExportAnswer,
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  loginInstall: machineQueryKind({
+    kind: 'login.install',
+    request: LoginInstallRequest,
+    answer: LoginInstallAnswer,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
   sessionSnapshot: machineQueryKind({
     kind: 'session.snapshot',
     request: z.object({ sessionId: z.string().min(1).pipe(SessionIdField) }),

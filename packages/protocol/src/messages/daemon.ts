@@ -5,7 +5,6 @@ import { ApprovalExecResultMessage } from './approvals'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
-import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
 import { DirListResultMessage, FileWriteResultMessage, ImageUploadResultMessage } from './files'
@@ -109,8 +108,6 @@ export const SessionResumeRefMessage = z.object({
 // ---- Daemon -> server ----
 export const DaemonMessage = z.discriminatedUnion('type', [
   RepoOpResultMessage,
-  CredentialExportResultMessage,
-  CredentialInstallResultMessage,
   OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
   GitHubCliResultMessage,
@@ -233,13 +230,13 @@ export type DaemonMessage = z.infer<typeof DaemonMessage>
 
 /**
  * THE DAEMON FRAMES THAT CAN CARRY A SECRET (credential management §8, "Never
- * logged"): the login-file export, whose `bundles` hold a harness's login file.
- * The twin of `SECRET_CARRYING_CONTROL_TYPES` for the other direction. Such a
+ * logged"): the machine query answer, whose `answer` holds a harness's login
+ * file when its kind is `login.export` (a secret kind, POD-8027). The twin of `SECRET_CARRYING_CONTROL_TYPES` for the other direction. Such a
  * frame is named by its type only in a log or a dropped-frame warning. Pinned
  * against the union's shapes by `session-access.test.ts`.
  */
 export const SECRET_CARRYING_DAEMON_TYPES: ReadonlySet<DaemonMessage['type']> = new Set([
-  'credentialExportResult',
+  'machineQueryAnswer',
 ] as const satisfies readonly DaemonMessage['type'][])
 
 /** Can a daemon frame of this type carry a secret? Log it by type only. */

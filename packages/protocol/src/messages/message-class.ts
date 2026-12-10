@@ -167,8 +167,6 @@ export const CLIENT_PLANE_CLASS = {
  * a standing paged channel (ADR 7 D6.3).
  */
 export const CONTROL_PLANE_CLASS = {
-  credentialExportRequest: 'control.command',
-  credentialInstallRequest: 'control.command',
   oauthLoopbackRequest: 'control.command',
   oauthLoopbackCancel: 'control.command',
   credentialRemoveRequest: 'control.command',
@@ -321,8 +319,6 @@ export const CONTROL_PLANE_CLASS = {
  * is bulk; machineReports is control·entity (saved daemon facts, including disk discoveries).
  */
 export const DAEMON_PLANE_CLASS = {
-  credentialExportResult: 'control.command',
-  credentialInstallResult: 'control.command',
   oauthLoopbackResult: 'control.command',
   oauthLoopbackCallback: 'control.command',
   credentialRemoveResult: 'control.command',

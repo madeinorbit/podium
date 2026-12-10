@@ -28,47 +28,33 @@ export const PortableCredentialBundle = z.object({
 })
 export type PortableCredentialBundle = z.infer<typeof PortableCredentialBundle>
 
-export const CredentialExportRequestMessage = z.object({
-  type: z.literal('credentialExportRequest'),
-  requestId: z.string(),
+/**
+ * WHAT A LOGIN COPY ASKS A MACHINE (POD-8027): the two secret machine query kinds
+ * `login.export` and `login.install` (`MACHINE_QUERY_KINDS` in `./machine-queries`)
+ * carry these. Every copy is guarded by the login's identity: the donor exports
+ * only the account named by `expectedFingerprint`, and a target holding a login of
+ * a different or unknown identity keeps it and lists the kind under `preserved`.
+ */
+export const LoginExportRequest = z.object({
   kinds: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
-  /** Server-only native login propagation; absent keeps legacy pairing behavior. */
-  propagation: z.boolean().optional(),
-  /**
-   * The identity fingerprint of the login the server means to copy (POD-6301).
-   * A daemon whose login has a different (or unknown) identity exports nothing:
-   * the D11 choice belongs to that one account, not to whatever is there now.
-   */
+  /** The identity fingerprint of the login the server means to copy (POD-6301). */
   expectedFingerprint: z.string().min(1).max(256).optional(),
 })
-export const CredentialExportResultMessage = z.object({
-  type: z.literal('credentialExportResult'),
-  requestId: z.string(),
+export const LoginExportAnswer = z.object({
   bundles: z.array(PortableCredentialBundle).max(PortableCredentialKind.options.length),
   unavailable: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
 })
-export type CredentialExportResultMessage = z.infer<typeof CredentialExportResultMessage>
+export type LoginExportAnswer = z.infer<typeof LoginExportAnswer>
 
-export const CredentialInstallRequestMessage = z.object({
-  type: z.literal('credentialInstallRequest'),
-  requestId: z.string(),
+export const LoginInstallRequest = z.object({
   bundles: z.array(PortableCredentialBundle).max(PortableCredentialKind.options.length),
-  /** Server-only native login propagation; absent keeps legacy pairing behavior. */
-  propagation: z.boolean().optional(),
-  /**
-   * The identity fingerprint of the login being installed (POD-6301). A
-   * destination already holding a login of a different or unknown identity
-   * keeps it and reports the kind under `preserved`.
-   */
+  /** The identity fingerprint of the login being installed (POD-6301). */
   expectedFingerprint: z.string().min(1).max(256).optional(),
 })
-export const CredentialInstallResultMessage = z.object({
-  type: z.literal('credentialInstallResult'),
-  requestId: z.string(),
+export const LoginInstallAnswer = z.object({
   installed: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
   failed: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length),
-  /** Not installed because the destination holds a different login, which
-   *  stays in place (POD-6301). Also listed under `failed` for older servers. */
+  /** Not installed because the destination holds a different login, which stays. */
   preserved: z.array(PortableCredentialKind).max(PortableCredentialKind.options.length).optional(),
 })
-export type CredentialInstallResultMessage = z.infer<typeof CredentialInstallResultMessage>
+export type LoginInstallAnswer = z.infer<typeof LoginInstallAnswer>
