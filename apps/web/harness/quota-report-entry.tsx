@@ -8,6 +8,7 @@ import '@/index.css'
 import '@/styles.css'
 
 const now = Date.now()
+document.documentElement.setAttribute('data-theme', 'podium')
 document.documentElement.classList.toggle(
   'dark',
   new URLSearchParams(location.search).get('theme') !== 'light',
