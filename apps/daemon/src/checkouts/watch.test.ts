@@ -357,6 +357,7 @@ it('keeps a registered symlink as the key while matching the root the scanner re
       path: alias,
       kind: 'repository',
       worktrees: expect.arrayContaining([
+        expect.objectContaining({ path: alias, branch: 'main' }),
         expect.objectContaining({ path: tree, branch: 'feature' }),
       ]),
     }),

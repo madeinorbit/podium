@@ -19,15 +19,18 @@ const log = createLogger('daemon:checkouts')
 export const CHECKOUT_WATCH_INTERVAL_MS = 30_000
 
 /** One canonical value: commits and enumeration order are not checkout changes. */
-export function repositoryCheckoutsValue(repo: GitRepositoryWire): RepositoryCheckoutsReport {
+export function repositoryCheckoutsValue(
+  repo: GitRepositoryWire,
+  path = repo.path,
+): RepositoryCheckoutsReport {
   return {
-    path: repo.path,
+    path,
     kind: repo.kind,
     ...(repo.branch === undefined ? {} : { branch: repo.branch }),
     ...(repo.originUrl === undefined ? {} : { originUrl: repo.originUrl }),
     worktrees: repo.worktrees
       .map((worktree) => ({
-        path: worktree.path,
+        path: machinePathsEqual(worktree.path, repo.path) ? path : worktree.path,
         ...(worktree.branch === undefined ? {} : { branch: worktree.branch }),
         locked: worktree.locked === true,
         prunable: worktree.prunable === true,
@@ -95,9 +98,7 @@ export function createRepositoryCheckoutWatch(deps: {
       // A setting can change during git's work. Forget that root without publishing a late look.
       if (closed || !roots().includes(path)) continue
       try {
-        const value = repo
-          ? { ...repositoryCheckoutsValue(repo), path }
-          : { path, missing: true as const }
+        const value = repo ? repositoryCheckoutsValue(repo, path) : { path, missing: true as const }
         changed = deps.values.set(value) !== undefined || changed
       } catch (err) {
         log.warn('could not store repository checkouts', { path, err })
