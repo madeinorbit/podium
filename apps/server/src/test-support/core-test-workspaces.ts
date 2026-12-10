@@ -8,7 +8,7 @@
  */
 
 import { appendFileSync } from 'node:fs'
-import { asMachineId, asUserId, asWorkspaceId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
@@ -19,6 +19,7 @@ import {
   type CoreWorkspaceOp,
   onDemandWorkspaces,
 } from './core-test-on-demand'
+import { seedSessionRow } from './session-row-seed'
 import { cookieOf } from './test-identity'
 
 type Server = Awaited<ReturnType<typeof startServer>>
@@ -90,6 +91,40 @@ export function watchHostDrops(server: Server, sequenceFile?: string): void {
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {
   if (op.op === 'hosts') return hostsOf(server)
   const id = asWorkspaceId(op.workspaceId)
+  if (op.op === 'seedSession') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const { store } = held.workspace
+      const owner = await store.users.earliestAdmin()
+      if (!owner) throw new Error('Core fixture workspace has no administrator')
+      await seedSessionRow(store, fixtureWriteScope(), {
+        id: asSessionId(op.sessionId),
+        ownerUserId: asUserId(owner.id),
+        agentKind: 'shell',
+        cwd: '/core-test',
+        title: op.title,
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'exited',
+        exitCode: 0,
+        durableLabel: `podium-${op.sessionId}`,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        lastOutputAt: null,
+        lastInputAt: null,
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId: asMachineId(op.machineId),
+      })
+      return null
+    } finally {
+      held.release()
+    }
+  }
   if (op.op === 'member') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {

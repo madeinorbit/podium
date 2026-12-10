@@ -36,6 +36,7 @@ import { openWorkspaceStores } from './test-support/workspace-stores'
 import {
   boundMemberOfRequest,
   createWorkspaceEdge,
+  type EdgeHost,
   type EntryPoint,
   entryPointOf,
   fallbackEntry,
@@ -45,8 +46,20 @@ import {
   WORKSPACE_ENTRY_POINTS,
   type WorkspaceEdge,
 } from './workspace-edge'
+import { HostRefusal } from './workspace-host'
 
 const ORIGIN = 'https://podium.test'
+
+/** Fixed compositions behind the same host interface production uses. */
+function fixedHost(workspaces: readonly ServedWorkspace[]): EdgeHost<ServedWorkspace> {
+  return {
+    async acquire(id) {
+      const workspace = workspaces.find((candidate) => candidate.id === id)
+      if (!workspace) throw new HostRefusal('workspace_not_served', id)
+      return { workspace, release() {} }
+    },
+  }
+}
 
 /** A concrete path an entry point answers. */
 function samplePath(entry: EntryPoint): string {
@@ -231,7 +244,7 @@ describe('hosted edge, two workspaces in one database', () => {
       })
     servedA = { id: A.workspaceId, slug: 'acme', memberOfRequest: resolver(identityA, A) }
     servedB = { id: B.workspaceId, slug: 'beta', memberOfRequest: resolver(identityB, B) }
-    edge = createWorkspaceEdge({ mode: 'hosted', served: [servedA, servedB] })
+    edge = createWorkspaceEdge({ mode: 'hosted', host: fixedHost([servedA, servedB]) })
     memberOfRequest = boundMemberOfRequest({
       mode: 'hosted',
       factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
@@ -376,7 +389,7 @@ describe('hosted edge, two workspaces in one database', () => {
     // resolves as a member and her principal names ws_a, not ws_b.
     const miswired = createWorkspaceEdge({
       mode: 'hosted',
-      served: [servedA, { ...servedB, memberOfRequest: servedA.memberOfRequest }],
+      host: fixedHost([servedA, { ...servedB, memberOfRequest: servedA.memberOfRequest }]),
     })
     const request = new Request(`${ORIGIN}/trpc/x`, {
       headers: { cookie: aliceCookie, 'Podium-Workspace': 'ws_b' },
@@ -733,7 +746,7 @@ describe('self-hosted edge', () => {
   }
 
   it('binds every request to its one workspace and reads no selector', async () => {
-    const edge = createWorkspaceEdge({ mode: 'self-hosted', served: [served] })
+    const edge = createWorkspaceEdge({ mode: 'self-hosted', host: fixedHost([served]) })
     for (const headers of [
       {},
       { 'Podium-Workspace': 'some-slug' },
@@ -744,12 +757,15 @@ describe('self-hosted edge', () => {
     }
   })
 
-  it('refuses to serve more than one workspace', () => {
-    expect(() =>
-      createWorkspaceEdge({
-        mode: 'self-hosted',
-        served: [served, { ...served, id: testWorkspaceId('ws_b') }],
-      }),
-    ).toThrow(/exactly one/)
+  it('asks its host for only the self-hosted workspace', async () => {
+    const edge = createWorkspaceEdge({
+      mode: 'self-hosted',
+      host: fixedHost([served, { ...served, id: testWorkspaceId('ws_b') }]),
+    })
+    const request = new Request(`${ORIGIN}/trpc/x?workspace=ws_b`)
+    expect(await edge.bind(request)).toMatchObject({
+      kind: 'bound',
+      workspace: { id: SELF_HOSTED_WORKSPACE_ID },
+    })
   })
 })

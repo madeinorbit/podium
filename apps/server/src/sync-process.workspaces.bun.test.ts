@@ -1,13 +1,14 @@
 /**
  * ONE SYNC PROCESS, ANY WORKSPACE OF ITS DATABASE (POD-7766, acceptance 9). Two workspaces in one
- * Postgres database; a writing store in this process provisions both, adds an administrator to
+ * database (SQLite and Postgres); a writing store in this process provisions both, adds an administrator to
  * each and writes their records; a Sync process started here (`startSyncProcess`, read only)
  * serves a `/feed` socket of each. A change in one workspace reaches only that workspace's socket,
  * and a workspace's composition is gone after its last socket closed.
  *
  * In-process rather than in the Core cluster: a cluster Core loads the database's one workspace.
  */
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,204 +23,447 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import WebSocket from 'ws'
+import { MemberAccessFollower } from './gateway/member-access-follower'
 import { openServerIdentity } from './identity/server-identity'
 import { type RecordWritingStores, recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { StoreDatabase } from './store'
-import { type SyncProcessHandle, startSyncProcess } from './sync-process'
+import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { cookieOf } from './test-support/test-identity'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
-const ALPHA = asWorkspaceId('ws-sync-alpha')
-const BETA = asWorkspaceId('ws-sync-beta')
-const MACHINE = asMachineId('machine-sync-workspaces')
+describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine) => {
+  const ALPHA = asWorkspaceId('ws-sync-alpha')
+  const BETA = asWorkspaceId('ws-sync-beta')
+  const MACHINE = asMachineId('machine-sync-workspaces')
 
-let stateDir: string
-let database: Awaited<ReturnType<typeof bunPgTestDatabase>>
-let writer: StoreDatabase
-/** The writer's stores with their ledgers composed: a write drains its capture rows into the log. */
-let stores: RecordWritingStores
-let sync: SyncProcessHandle
-const cookies = new Map<WorkspaceId, string>()
-const priorStateDir = process.env.PODIUM_STATE_DIR
+  let stateDir: string
+  let database: Awaited<ReturnType<typeof bunPgTestDatabase>>
+  let writer: StoreDatabase
+  /** The writer's stores with their ledgers composed: a write drains its capture rows into the log. */
+  let stores: RecordWritingStores
+  let sync: SyncProcessHandle
+  const cookies = new Map<WorkspaceId, string>()
+  const priorStateDir = process.env.PODIUM_STATE_DIR
 
-/** Name the setup step that failed: a Postgres error carries no frame of this file. */
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run()
-  } catch (error) {
-    throw new Error(`setup failed at ${name}: ${String(error)}`, { cause: error })
+  /** Name the setup step that failed: a Postgres error carries no frame of this file. */
+  async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run()
+    } catch (error) {
+      throw new Error(`setup failed at ${name}: ${String(error)}`, { cause: error })
+    }
   }
-}
 
-beforeAll(async () => {
-  stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-workspaces-'))
-  process.env.PODIUM_STATE_DIR = stateDir
-  database = await bunPgTestDatabase()
-  // The change log attaches when the session writers compose (`recordWritingStores`), after
-  // the setup's member writes, whose capture rows are then dropped at their commit.
-  writer = await step('open the writer', async () =>
-    StoreDatabase.open(database.url, null, {
-      bootWorkspace: ALPHA,
-      changeCapture: 'whenLogAttaches',
-    }),
-  )
-  stores = recordWritingStores(writer, {
-    effectExecutors: effectPublication([SESSION_INTERRUPT_KIND]),
-    now: Date.now,
-  })
-  for (const workspaceId of [ALPHA, BETA]) {
-    await step(`provision ${workspaceId}`, async () => await writer.provisionWorkspace(workspaceId))
-    // Before the change log attaches: a member write's capture rows are dropped at its commit
-    // (`pg-capture-detached.ts`). Only a serving process wires a member write to the log
-    // (`relay.ts`), and this test needs only the session writes in it.
-    const store = await writer.workspace(workspaceId)
-    const identity = await step(
-      `identity ${workspaceId}`,
-      async () => await openServerIdentity(store, { workspaceId }),
+  beforeAll(async () => {
+    stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-workspaces-'))
+    process.env.PODIUM_STATE_DIR = stateDir
+    database =
+      engine === 'pg'
+        ? await bunPgTestDatabase()
+        : { url: join(stateDir, 'server.db'), drop: async () => {} }
+    // The change log attaches when the session writers compose (`recordWritingStores`), after
+    // the setup's member writes, whose capture rows are then dropped at their commit.
+    writer = await step('open the writer', async () =>
+      StoreDatabase.open(database.url, null, {
+        bootWorkspace: ALPHA,
+        changeCapture: 'whenLogAttaches',
+      }),
     )
-    const email = `owner-${workspaceId}@example.com`
-    const adopted = await step(
-      `adopt ${workspaceId}`,
-      async () =>
-        await identity.workspace.memberships.adopt({
-          by: 'setup',
-          role: 'admin',
-          status: 'active',
-          account: { kind: 'new', name: `Owner ${workspaceId}`, email },
-        }),
-    )
-    if (!adopted.account) throw new Error(`${workspaceId}'s administrator has no account`)
-    const issued = await step(
-      `sign in ${workspaceId}`,
-      async () =>
-        await identity.workspace.core.deviceSignIns.create(
-          adopted.account.id,
-          { kind: 'browser' },
-          'cookie',
-          { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
-        ),
-    )
-    cookies.set(workspaceId, cookieOf(issued))
-  }
-  for (const workspaceId of [ALPHA, BETA]) {
-    await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
-  }
-  sync = await startSyncProcess({
-    location: database.url,
-    mode: 'hosted',
-    port: 0,
-    host: '127.0.0.1',
-    trustedProxyHops: 1,
-    hostMachine: null,
-  })
-}, 120_000)
+    stores = recordWritingStores(writer, {
+      effectExecutors: effectPublication([SESSION_INTERRUPT_KIND]),
+      now: Date.now,
+    })
+    for (const workspaceId of [ALPHA, BETA]) {
+      await step(
+        `provision ${workspaceId}`,
+        async () => await writer.provisionWorkspace(workspaceId),
+      )
+      // Before the change log attaches: a member write's capture rows are dropped at its commit
+      // (`pg-capture-detached.ts`). Only a serving process wires a member write to the log
+      // (`relay.ts`), and this test needs only the session writes in it.
+      const store = await writer.workspace(workspaceId)
+      const identity = await step(
+        `identity ${workspaceId}`,
+        async () => await openServerIdentity(store, { workspaceId }),
+      )
+      const email = `owner-${workspaceId}@example.com`
+      const adopted = await step(
+        `adopt ${workspaceId}`,
+        async () =>
+          await identity.workspace.memberships.adopt({
+            by: 'setup',
+            role: 'admin',
+            status: 'active',
+            account: { kind: 'new', name: `Owner ${workspaceId}`, email },
+          }),
+      )
+      if (!adopted.account) throw new Error(`${workspaceId}'s administrator has no account`)
+      const issued = await step(
+        `sign in ${workspaceId}`,
+        async () =>
+          await identity.workspace.core.deviceSignIns.create(
+            adopted.account.id,
+            { kind: 'browser' },
+            'cookie',
+            { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
+          ),
+      )
+      cookies.set(workspaceId, cookieOf(issued))
+    }
+    for (const workspaceId of [ALPHA, BETA]) {
+      await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
+    }
+    sync = await startSyncProcess({
+      location: database.url,
+      mode: 'hosted',
+      port: 0,
+      host: '127.0.0.1',
+      trustedProxyHops: 1,
+      hostMachine: null,
+    })
+  }, 120_000)
 
-afterAll(async () => {
-  await sync?.close()
-  await stores?.flush()
-  await writer?.close()
-  await database?.drop()
-  if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
-  else process.env.PODIUM_STATE_DIR = priorStateDir
-  rmSync(stateDir, { recursive: true, force: true })
-}, 60_000)
+  afterAll(async () => {
+    await sync?.close()
+    await stores?.flush()
+    await writer?.close()
+    await database?.drop()
+    if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
+    else process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(stateDir, { recursive: true, force: true })
+  }, 60_000)
 
-const feedOf = async (workspaceId: WorkspaceId) =>
-  await openFeedClient(`ws://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
-    'x-forwarded-proto': 'https',
-    [WORKSPACE_ID_HEADER]: workspaceId,
-    cookie: cookies.get(workspaceId) as string,
-  })
-
-async function writeSession(workspaceId: WorkspaceId): Promise<string> {
-  const store = await stores.store(workspaceId)
-  const owner = await store.users.earliestAdmin()
-  if (!owner) throw new Error(`${workspaceId} has no administrator`)
-  const sessionId = `sess-${workspaceId}-${mintDeviceId('sw_')}`
-  await seedSessionRow(store, fixtureWriteScope(), {
-    id: asSessionId(sessionId),
-    ownerUserId: asUserId(owner.id),
-    agentKind: 'claude-code',
-    cwd: '/sync-workspaces',
-    title: 'Sync process workspace test',
-    name: null,
-    originKind: 'spawn',
-    conversationId: null,
-    resumeKind: null,
-    resumeValue: null,
-    status: 'exited',
-    exitCode: null,
-    durableLabel: `podium-${sessionId}`,
-    createdAt: '2026-12-03T00:00:00.000Z',
-    lastActiveAt: '2026-12-03T00:00:00.000Z',
-    lastOutputAt: null,
-    lastInputAt: null,
-    lastResumedAt: null,
-    archived: false,
-    workState: null,
-    machineId: MACHINE,
-  })
-  return sessionId
-}
-
-const status = () =>
-  sync.status() as unknown as { compositions: number; sockets: number; role: string }
-
-async function until(what: string, done: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms: ${what}`)
-    await delay(20)
-  }
-}
-
-test('one sync process serves two workspaces of one database, each socket only its own changes', async () => {
-  const alpha = await feedOf(ALPHA)
-  const beta = await feedOf(BETA)
-  await alpha.frame('feedResume')
-  await beta.frame('feedResume')
-  expect(status().compositions).toBe(2)
-  // Each workspace has its own feed.
-  const alphaFeed = alpha.frames.find((frame) => frame.type === 'feedResume')?.feedId
-  const betaFeed = beta.frames.find((frame) => frame.type === 'feedResume')?.feedId
-  expect(alphaFeed).not.toBe(betaFeed)
-
-  const sessionsOf = (client: typeof alpha) =>
-    client
-      .changes()
-      .filter((change) => change.entity === 'session')
-      .map((change) => String(change.entityId))
-
-  const inAlpha = await writeSession(ALPHA)
-  await until('the alpha change on the alpha socket', () => sessionsOf(alpha).includes(inAlpha))
-  const inBeta = await writeSession(BETA)
-  await until('the beta change on the beta socket', () => sessionsOf(beta).includes(inBeta))
-  // Let any stray delivery arrive before asserting none did.
-  await delay(500)
-  expect(sessionsOf(alpha)).toEqual([inAlpha])
-  expect(sessionsOf(beta)).toEqual([inBeta])
-
-  await alpha.close()
-  await until('the alpha composition is gone', () => status().compositions === 1)
-  await beta.close()
-  await until('every composition is gone', () => status().compositions === 0)
-}, 60_000)
-
-test('a workspace the database does not hold is 404 on /feed', async () => {
-  const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
-    headers: {
+  const feedOf = async (workspaceId: WorkspaceId) =>
+    await openFeedClient(`ws://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
       'x-forwarded-proto': 'https',
-      [WORKSPACE_ID_HEADER]: 'ws-sync-missing',
-      cookie: cookies.get(ALPHA) as string,
-      connection: 'Upgrade',
-      upgrade: 'websocket',
-      'sec-websocket-version': '13',
-      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
-    },
+      [WORKSPACE_ID_HEADER]: workspaceId,
+      cookie: cookies.get(workspaceId) as string,
+    })
+
+  async function writeSession(
+    workspaceId: WorkspaceId,
+    id?: string,
+    title = 'Sync process workspace test',
+  ): Promise<string> {
+    const store = await stores.store(workspaceId)
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error(`${workspaceId} has no administrator`)
+    const sessionId = id ?? `sess-${workspaceId}-${mintDeviceId('sw_')}`
+    await seedSessionRow(store, fixtureWriteScope(), {
+      id: asSessionId(sessionId),
+      ownerUserId: asUserId(owner.id),
+      agentKind: 'claude-code',
+      cwd: '/sync-workspaces',
+      title,
+      name: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status: 'exited',
+      exitCode: null,
+      durableLabel: `podium-${sessionId}`,
+      createdAt: '2026-12-03T00:00:00.000Z',
+      lastActiveAt: '2026-12-03T00:00:00.000Z',
+      lastOutputAt: null,
+      lastInputAt: null,
+      lastResumedAt: null,
+      archived: false,
+      workState: null,
+      machineId: MACHINE,
+    })
+    return sessionId
+  }
+
+  const status = () =>
+    sync.status() as unknown as { compositions: number; sockets: number; role: string }
+
+  async function until(what: string, done: () => boolean, timeoutMs = 10_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!done()) {
+      if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms: ${what}`)
+      await delay(20)
+    }
+  }
+
+  test('one sync process serves two workspaces of one database, each socket only its own changes', async () => {
+    const alpha = await feedOf(ALPHA)
+    const secondAlpha = await feedOf(ALPHA)
+    const beta = await feedOf(BETA)
+    const startStores = sync.database.workspaceDiagnostics.stores - 2
+    const releases = spyOn(sync.database, 'releaseWorkspace')
+    await alpha.frame('feedResume')
+    await beta.frame('feedResume')
+    expect(status().compositions).toBe(2)
+    // Each workspace has its own feed.
+    const alphaFeed = alpha.frames.find((frame) => frame.type === 'feedResume')?.feedId
+    const betaFeed = beta.frames.find((frame) => frame.type === 'feedResume')?.feedId
+    expect(alphaFeed).not.toBe(betaFeed)
+
+    const sessionsOf = (client: typeof alpha) =>
+      client
+        .changes()
+        .filter((change) => change.entity === 'session')
+        .map((change) => String(change.entityId))
+
+    const inAlpha = await writeSession(ALPHA)
+    await until('the alpha change on the alpha socket', () => sessionsOf(alpha).includes(inAlpha))
+    const inBeta = await writeSession(BETA)
+    await until('the beta change on the beta socket', () => sessionsOf(beta).includes(inBeta))
+    const sharedId = `sess-shared-${mintDeviceId('sw_')}`
+    await writeSession(ALPHA, sharedId, 'Alpha private content')
+    await writeSession(BETA, sharedId, 'Beta private content')
+    await until(
+      'both versions of the shared id',
+      () => sessionsOf(alpha).includes(sharedId) && sessionsOf(beta).includes(sharedId),
+    )
+    expect(JSON.stringify(alpha.changes())).toContain('Alpha private content')
+    expect(JSON.stringify(alpha.changes())).not.toContain('Beta private content')
+    expect(JSON.stringify(beta.changes())).toContain('Beta private content')
+    expect(JSON.stringify(beta.changes())).not.toContain('Alpha private content')
+    // Let any stray delivery arrive before asserting none did.
+    await delay(500)
+    expect(sessionsOf(alpha)).toEqual([inAlpha, sharedId])
+    expect(sessionsOf(beta)).toEqual([inBeta, sharedId])
+
+    await alpha.close()
+    expect(status().compositions).toBe(2)
+    await secondAlpha.close()
+    await until('the alpha composition is gone', () => status().compositions === 1)
+    await beta.close()
+    await until('every composition is gone', () => status().compositions === 0)
+    await until(
+      'the stores are released',
+      () =>
+        sync.database.workspaceDiagnostics.stores === startStores &&
+        sync.database.workspaceDiagnostics.releasing === 0,
+    )
+    expect(releases.mock.calls.map(([id]) => id).sort()).toEqual([ALPHA, BETA].sort())
+    releases.mockRestore()
+  }, 60_000)
+
+  test('a workspace the database does not hold is 404 on /feed', async () => {
+    const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+      headers: {
+        'x-forwarded-proto': 'https',
+        [WORKSPACE_ID_HEADER]: 'ws-sync-missing',
+        cookie: cookies.get(ALPHA) as string,
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      },
+    })
+    expect(response.status).toBe(404)
   })
-  expect(response.status).toBe(404)
+
+  test('a failed composition releases its store and the next socket retries immediately', async () => {
+    const startStores = sync.database.workspaceDiagnostics.stores
+    const start = MemberAccessFollower.prototype.start
+    const failure = spyOn(MemberAccessFollower.prototype, 'start').mockImplementationOnce(function (
+      this: MemberAccessFollower,
+    ) {
+      start.call(this)
+      throw new Error('fixture: member follower failed after subscribing')
+    })
+    try {
+      const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+        headers: {
+          [WORKSPACE_ID_HEADER]: ALPHA,
+          'x-forwarded-proto': 'https',
+          cookie: cookies.get(ALPHA) as string,
+        },
+      })
+      expect(response.status).toBe(503)
+      expect(await response.json()).toMatchObject({ error: 'workspace_unavailable' })
+      expect(sync.database.workspaceDiagnostics.stores).toBe(startStores)
+      expect(sync.database.wakeUps.subscriberCount(ALPHA)).toBe(0)
+      const client = await feedOf(ALPHA)
+      await client.frame('welcome')
+      expect(sync.status().compositions).toBe(1)
+      await client.close()
+      await until('the retried workspace drops', () => sync.status().compositions === 0)
+    } finally {
+      failure.mockRestore()
+    }
+  })
+
+  test('refused upgrades and plain requests release the workspace', async () => {
+    const startStores = sync.database.workspaceDiagnostics.stores
+    for (const cookie of ['', cookies.get(ALPHA) as string]) {
+      const response = await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+        headers: { [WORKSPACE_ID_HEADER]: ALPHA, 'x-forwarded-proto': 'https', cookie },
+      })
+      expect(response.status).toBe(cookie ? 400 : 401)
+      await until(
+        'the refused request drops',
+        () =>
+          sync.status().compositions === 0 &&
+          sync.database.workspaceDiagnostics.stores === startStores,
+      )
+    }
+  })
+
+  test('the production process entry does not forward the composition fixture', async () => {
+    const processEntry = await import('./server-process')
+    const syncEntry = await import('./sync-process')
+    const start = spyOn(syncEntry, 'startSyncProcess').mockResolvedValue(sync)
+    try {
+      await processEntry.startServerProcess({
+        roles: ['sync'],
+        mode: 'hosted',
+        ...{
+          composeForTests: () => {
+            throw new Error('fixture reached production config')
+          },
+        },
+      })
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(start.mock.calls[0]?.[0]).not.toHaveProperty('composeForTests')
+    } finally {
+      start.mockRestore()
+    }
+  })
+
+  test('self-hosted with no feed identity keeps the activation_pending answer', async () => {
+    const selfHosted = await startSyncProcess({ location: database.url })
+    try {
+      const response = await fetch(`http://127.0.0.1:${selfHosted.port}/feed?cap=sync.http.v1`)
+      expect(response.status).toBe(503)
+      expect(await response.json()).toMatchObject({
+        error: 'server_not_ready',
+        readiness: { state: 'activation_pending', reason: 'restart_required' },
+      })
+      await until('the unready composition drops', () => selfHosted.status().compositions === 0)
+      expect(selfHosted.database.workspaceDiagnostics.stores).toBe(0)
+    } finally {
+      await selfHosted.close()
+    }
+  })
+
+  test('process close releases the loaded stores', async () => {
+    const closing = await startSyncProcess({
+      location: database.url,
+      mode: 'hosted',
+      trustedProxyHops: 1,
+    })
+    const releases = spyOn(closing.database, 'releaseWorkspace')
+    const client = await openFeedClient(`ws://127.0.0.1:${closing.port}/feed?cap=sync.http.v1`, {
+      [WORKSPACE_ID_HEADER]: ALPHA,
+      'x-forwarded-proto': 'https',
+      cookie: cookies.get(ALPHA) as string,
+    })
+    try {
+      await client.frame('welcome')
+      await closing.close()
+      expect(releases.mock.calls.map(([id]) => id)).toEqual([ALPHA])
+      expect(closing.database.workspaceDiagnostics.stores).toBe(0)
+    } finally {
+      await client.close()
+      await closing.close()
+      releases.mockRestore()
+    }
+  })
+
+  test('600 workspaces keep their sockets without a capacity refusal and release all 20 real stores', async () => {
+    const realIds = [
+      ALPHA,
+      BETA,
+      ...Array.from({ length: 18 }, (_, i) => asWorkspaceId(`ws-sync-real-${i}`)),
+    ]
+    for (const id of realIds.slice(2)) {
+      await writer.provisionWorkspace(id)
+      const store = await stores.store(id)
+      const identity = await openServerIdentity(store, { workspaceId: id })
+      const adopted = await identity.workspace.memberships.adopt({
+        by: 'setup',
+        role: 'admin',
+        status: 'active',
+        account: { kind: 'new', name: `Owner ${id}`, email: `${id}@example.com` },
+      })
+      if (!adopted.account) throw new Error('fixture account missing')
+      const issued = await identity.workspace.core.deviceSignIns.create(
+        adopted.account.id,
+        { kind: 'browser' },
+        'cookie',
+        { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
+      )
+      cookies.set(id, cookieOf(issued))
+    }
+    const fakeIds = Array.from({ length: 580 }, (_, i) => asWorkspaceId(`ws-sync-fake-${i}`))
+    const real = new Set(realIds)
+    let template: SyncWorkspace | undefined
+    const scale: SyncProcessHandle = await startSyncProcess({
+      location: database.url,
+      mode: 'hosted',
+      trustedProxyHops: 1,
+      composeForTests: async (id, compose) => {
+        if (real.has(id)) {
+          const workspace = await compose()
+          template ??= workspace
+          return workspace
+        }
+        if (!template) throw new Error('open a real workspace first')
+        // The other 580 exercise real upgrades and host lifetime, without opening a store or
+        // following a log. The 20 real compositions retain the production close path.
+        return new SyncWorkspace(
+          id,
+          template.store,
+          template.memberOfRequest,
+          async () => true,
+          template.feed,
+          { admitted() {}, close: async () => {} } as unknown as MemberAccessFollower,
+          scale.database,
+        )
+      },
+    })
+    const startStores = scale.database.workspaceDiagnostics.stores
+    const readIdentity = scale.database.readWorkspaceFeedIdentity.bind(scale.database)
+    const exists = spyOn(scale.database, 'readWorkspaceFeedIdentity').mockImplementation(
+      async (id) =>
+        real.has(id) ? await readIdentity(id) : { feedId: `feed-${id}`, epoch: 'fixture' },
+    )
+    const sockets: WebSocket[] = []
+    try {
+      for (const id of [...realIds, ...fakeIds]) {
+        const socket = new WebSocket(`ws://127.0.0.1:${scale.port}/feed?cap=sync.http.v1`, {
+          headers: {
+            [WORKSPACE_ID_HEADER]: id,
+            'x-forwarded-proto': 'https',
+            cookie: cookies.get(real.has(id) ? id : ALPHA) as string,
+          },
+        })
+        sockets.push(socket)
+        await once(socket, 'open', { signal: AbortSignal.timeout(10_000) })
+      }
+      expect(scale.status()).toMatchObject({ compositions: 600, sockets: 600 })
+      expect(Object.keys(scale.status().tails)).toHaveLength(600)
+      expect(scale.database.workspaceDiagnostics.stores).toBe(startStores + 20)
+      const closed = Promise.all(
+        sockets.map(async (socket) => {
+          const end = once(socket, 'close')
+          socket.close()
+          await end
+        }),
+      )
+      await closed
+      await until(
+        'all 600 compositions and stores drop',
+        () =>
+          scale.status().compositions === 0 &&
+          scale.database.workspaceDiagnostics.stores === startStores &&
+          scale.database.workspaceDiagnostics.releasing === 0,
+      )
+      expect(scale.status().sockets).toBe(0)
+    } finally {
+      for (const socket of sockets) socket.terminate()
+      await scale.close()
+      exists.mockRestore()
+    }
+  }, 120_000)
 })

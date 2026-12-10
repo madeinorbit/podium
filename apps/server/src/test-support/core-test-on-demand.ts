@@ -68,6 +68,8 @@ export type CoreWorkspaceOp =
   | { op: 'pairingCode'; workspaceId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */
   | { op: 'createSession'; workspaceId: string; machineId: string }
+  /** Seed a session row through the data composition, including in an api-only process. */
+  | { op: 'seedSession'; workspaceId: string; sessionId: string; machineId: string; title: string }
   /**
    * A commit of the workspace whose application throws, in this process: the store marks the
    * workspace unhealthy (design point 17).

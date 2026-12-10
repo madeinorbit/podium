@@ -33,14 +33,17 @@ function resolveImport(from: string, spec: string): string | undefined {
 }
 
 /** The chain of files from `entry` to the first serving-edge file it loads, if any. */
-function pathToServingEdge(entry: string): string[] | undefined {
+function pathToServingEdge(
+  entry: string,
+  forbidden: (name: string) => boolean = (name) => SERVING_EDGE.includes(name),
+): string[] | undefined {
   const start = join(SRC, entry)
   const previous = new Map<string, string | undefined>([[start, undefined]])
   const queue = [start]
   while (queue.length > 0) {
     const file = queue.shift() as string
     const name = relative(SRC, file)
-    if (SERVING_EDGE.includes(name)) {
+    if (forbidden(name)) {
       const chain: string[] = []
       for (let at: string | undefined = file; at !== undefined; at = previous.get(at)) {
         chain.unshift(relative(SRC, at))
@@ -68,5 +71,14 @@ describe('the serving edge is loaded by a Sync process only', () => {
       'sync-process.ts',
       'gateway/feed-serving.ts',
     ])
+  })
+
+  it('the Sync process loads no relay or live layer', () => {
+    expect(
+      pathToServingEdge(
+        'sync-process.ts',
+        (name) => name === 'relay.ts' || name.startsWith('live/'),
+      ),
+    ).toBeUndefined()
   })
 })

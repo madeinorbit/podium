@@ -24,6 +24,7 @@ import {
   openFeedClient,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
+import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { reportInventoryOverSocket } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
@@ -94,6 +95,82 @@ const sessionIdsOf = (client: FeedTestClient) =>
 
 const percentile = (sorted: readonly number[], p: number): number =>
   sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? Number.NaN
+
+test.each(
+  ENGINES,
+)('separate api and machine writers reach only their workspace on Sync (%s)', async (engine) => {
+  const alphaId = 'ws-sync-split-alpha'
+  const betaId = 'ws-sync-split-beta'
+  const settings = { [ON_DEMAND_WORKSPACES_ENV]: `${alphaId},${betaId}` }
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api', 1: 'machine', 2: 'sync' },
+    env: { 0: settings, 1: settings },
+  })
+  try {
+    const alphaMember = (await cluster.workspace(0, {
+      op: 'member',
+      workspaceId: alphaId,
+      name: 'sync-alpha',
+      role: 'admin',
+    })) as { cookie: string }
+    const betaMember = (await cluster.workspace(0, {
+      op: 'member',
+      workspaceId: betaId,
+      name: 'sync-beta',
+      role: 'admin',
+    })) as { cookie: string }
+    const alpha = await openFeedClient(
+      cluster.routeIn(2, alphaId, alphaMember.cookie).feedSocketUrl,
+      cluster.routeIn(2, alphaId, alphaMember.cookie).clientHeaders,
+    )
+    const beta = await openFeedClient(
+      cluster.routeIn(2, betaId, betaMember.cookie).feedSocketUrl,
+      cluster.routeIn(2, betaId, betaMember.cookie).clientHeaders,
+    )
+    await alpha.frame('feedResume')
+    await beta.frame('feedResume')
+    const sharedId = `sess-split-${mintDeviceId('sw_')}`
+    for (const [index, title] of [
+      [0, 'API change in Alpha'],
+      [1, 'Machine change in Alpha'],
+    ] as const) {
+      await cluster.workspace(index, {
+        op: 'seedSession',
+        workspaceId: alphaId,
+        sessionId: sharedId,
+        machineId: 'mac_sync_split',
+        title,
+      })
+      await until(title, () => JSON.stringify(alpha.changes()).includes(title))
+      expect(JSON.stringify(beta.changes())).not.toContain(title)
+    }
+    await cluster.workspace(0, {
+      op: 'seedSession',
+      workspaceId: betaId,
+      sessionId: sharedId,
+      machineId: 'mac_sync_split',
+      title: 'Beta private version',
+    })
+    await until('the beta version of the same id', () =>
+      JSON.stringify(beta.changes()).includes('Beta private version'),
+    )
+    // Both tails crossed their own last write; inspect every frame for foreign content.
+    expect(JSON.stringify(alpha.changes())).not.toContain('Beta private version')
+    expect(JSON.stringify(beta.changes())).not.toContain('change in Alpha')
+    const api = (await cluster.workspace(0, { op: 'hosts' })) as {
+      live: unknown
+      registriesConstructed: number
+    }
+    expect(api.live).toBeNull()
+    expect(api.registriesConstructed).toBe(0)
+    await alpha.close()
+    await beta.close()
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
 
 test.each(
   ENGINES,

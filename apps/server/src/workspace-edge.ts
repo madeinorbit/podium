@@ -16,8 +16,7 @@
  * 3. The selector names a workspace by id (POD-8102: the hosted router resolved any slug).
  *    The process's data host holds its data composition for the request, loading it on the
  *    first request; a workspace the database does not hold is refused with
- *    `workspace_not_served`, one that cannot load now with `workspace_unavailable`. The Sync
- *    process names a lookup ({@link WorkspaceEdgeOptions.lookup}) instead, until POD-8094.
+ *    `workspace_not_served`, one that cannot load now with `workspace_unavailable`.
  * 4. Membership is verified in the bound workspace, through that workspace's
  *    own `memberOfRequest` (identity/member-of-request.ts): the device
  *    sign-in, its account, and an active membership OF THIS WORKSPACE. A
@@ -464,7 +463,7 @@ export function readWorkspaceSelectors(request: Request): SelectorRead {
 /** A workspace a request may be bound to, and its own member resolver. */
 export interface ServedWorkspace {
   readonly id: WorkspaceId
-  /** The workspace's slug, when it has one; only the Sync process's lookup reads none. */
+  /** The workspace's slug, when it has one. */
   readonly slug: string | null
   /** Resolves a request to a member of THIS workspace. */
   readonly memberOfRequest: MemberOfRequest
@@ -510,14 +509,7 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    * first request for it. Self-hosted: it serves the one workspace, which a permanent hold
    * keeps loaded.
    */
-  readonly host?: EdgeHost<C>
-  /**
-   * THE SYNC PROCESS'S WAY IN (POD-7766), until it moves onto the host (POD-8094): the one
-   * self-hosted workspace in `served`, or a hosted workspace looked up by id in the process's
-   * database; undefined when there is none, which is refused as not served.
-   */
-  readonly served?: readonly ServedWorkspace[]
-  readonly lookup?: (id: string) => Promise<ServedWorkspace | undefined>
+  readonly host: EdgeHost<C>
   /**
    * Answers a refusal of the HTTP middleware. The server passes its CORS
    * handling here, so a cross-origin client can read the refusal.
@@ -624,37 +616,17 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   options: WorkspaceEdgeOptions<C>,
 ): WorkspaceEdge {
   const { mode, host } = options
-  const served = options.served ?? []
-  if (host === undefined && served.length === 0 && options.lookup === undefined) {
-    throw new Error('a server serves at least one workspace')
-  }
-  if (host === undefined && mode === 'self-hosted' && served.length !== 1) {
-    throw new Error('a self-hosted server serves exactly one workspace')
-  }
-  const byId = new Map(served.map((workspace) => [workspace.id as string, workspace]))
 
   type Found =
     | {
         workspace: ServedWorkspace
-        composition?: C
-        release?: (options?: { linger?: boolean }) => void
+        composition: C
+        release: (options?: { linger?: boolean }) => void
       }
     | { refusal: EdgeRefusal }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
   const hold = async (id: WorkspaceId): Promise<Found> => {
-    if (!host) {
-      const workspace = byId.get(id) ?? (await options.lookup?.(id))
-      return workspace
-        ? { workspace }
-        : {
-            refusal: refusal(
-              404,
-              'workspace_not_served',
-              `This server does not serve the workspace "${id}".`,
-            ),
-          }
-    }
     try {
       const held = await host.acquire(id, 'request')
       const composition = held.workspace
@@ -673,8 +645,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const workspaceOfSelectors = async (request: Request): Promise<Found> => {
     // Self-hosted: the one workspace; a selector, if any, was an outer router's.
     if (mode === 'self-hosted') {
-      const [only] = served
-      return only && !host ? { workspace: only } : await hold(SELF_HOSTED_WORKSPACE_ID)
+      return await hold(SELF_HOSTED_WORKSPACE_ID)
     }
     const read = readWorkspaceSelectors(request)
     if (read.kind === 'invalid') {
