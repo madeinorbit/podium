@@ -26,6 +26,16 @@ import { createDaemonSettings } from '../settings'
 import { createRepositoryCheckoutWatch, repositoryCheckoutsValue } from './watch'
 import '../control/inventory'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    // Virtual scans must resolve in the timer's microtasks; real Git fixtures use real paths.
+    realpath: (path: Parameters<typeof actual.realpath>[0]) =>
+      path === '/repos/project' ? Promise.resolve(path) : actual.realpath(path),
+  }
+})
+
 const MACHINE = 'machine-one'
 const ROOT = '/repos/project'
 const closes: (() => void)[] = []
