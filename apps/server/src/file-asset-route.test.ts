@@ -1,6 +1,6 @@
 // apps/server/src/file-asset-route.test.ts
 import { asMachineId } from '@podium/model'
-import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 import { type AssetReader, registerAssetRoute } from './file-asset-route'
@@ -23,7 +23,7 @@ function machineWith(source: Buffer, contentType = 'image/png') {
   const readSlice = vi.fn(
     async (target: AssetTarget, offset: number, length: number): Promise<AssetSlice> => {
       asks.push({ target, offset, length })
-      expect(length).toBeLessThanOrEqual(FILE_ASSET_CHUNK_BYTES)
+      expect(length).toBeLessThanOrEqual(ASSET_SLICE_BYTES)
       return {
         ok: true,
         size: source.length,
@@ -64,10 +64,10 @@ describe('GET /files/asset: bytes as file.asset slices (POD-8194)', () => {
     expect(res.headers.get('accept-ranges')).toBe('bytes')
     expect((await bytesOf(res)).equals(source)).toBe(true)
     // 9 MiB over 3,141,632-byte slices: three full ones and a fourth of 12,288 bytes.
-    const slices = Math.ceil(source.length / FILE_ASSET_CHUNK_BYTES)
+    const slices = Math.ceil(source.length / ASSET_SLICE_BYTES)
     expect(slices).toBe(4)
     expect(asks.map((ask) => ask.offset)).toEqual(
-      Array.from({ length: slices }, (_, n) => n * FILE_ASSET_CHUNK_BYTES),
+      Array.from({ length: slices }, (_, n) => n * ASSET_SLICE_BYTES),
     )
     expect(asks[0]?.target).toEqual({ sessionId: 's', path: '/w/a.png' })
   })
@@ -116,7 +116,7 @@ describe('GET /files/asset: bytes as file.asset slices (POD-8194)', () => {
 
   it.each([
     ['bytes=4-6', [4, 3], '456', 'bytes 4-6/10'],
-    ['bytes=4-', [4, FILE_ASSET_CHUNK_BYTES], '456789', 'bytes 4-9/10'],
+    ['bytes=4-', [4, ASSET_SLICE_BYTES], '456789', 'bytes 4-9/10'],
     ['bytes=8-99', [8, 92], '89', 'bytes 8-9/10'],
     ['bytes=-3', [7, 3], '789', 'bytes 7-9/10'],
   ])('resolves %s against the total file size', async (header, lastAsk, body, contentRange) => {

@@ -26,7 +26,7 @@ import {
   normalizeMachinePath,
   resolveMachinePath,
 } from '@podium/model'
-import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
 import type { AssetSlice } from '../files/asset-query'
@@ -59,7 +59,7 @@ import type { AssetSlice } from '../files/asset-query'
  */
 
 /** Per-round-trip pull size: the `file.asset` query's largest slice (POD-8194). */
-const PULL_CHUNK_BYTES = FILE_ASSET_CHUNK_BYTES
+const PULL_CHUNK_BYTES = ASSET_SLICE_BYTES
 
 const CONTENT_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -150,7 +150,7 @@ export interface ArtifactUploadInput {
  * machine query (POD-8194, `files/asset-query.ts`), and the daemon's sandboxed listing.
  */
 export interface ArtifactRpc {
-  /** At most {@link FILE_ASSET_CHUNK_BYTES} bytes at `offset`; `size` is the whole file's. */
+  /** At most {@link ASSET_SLICE_BYTES} bytes at `offset`; `size` is the whole file's. */
   readSlice(
     target: { machineId?: MachineId; root: string; path: string },
     offset: number,

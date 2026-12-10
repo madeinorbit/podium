@@ -9,7 +9,7 @@ import {
   normalizeMachinePath,
   type SessionId,
 } from '@podium/model'
-import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import type { Hono } from 'hono'
 import { parseByteRange, type ResolvedByteRange, resolveByteRange } from './http-byte-range'
 import type { AssetSlice, AssetTarget } from './modules/files/asset-query'
@@ -34,7 +34,7 @@ export interface AssetReader {
    * repositories hold the root, read from rows. Undefined when none or several do.
    */
   rootMachine(root: string): Promise<MachineId | undefined>
-  /** One `file.asset` query (POD-8194): at most {@link FILE_ASSET_CHUNK_BYTES} at `offset`. */
+  /** One `file.asset` query (POD-8194): at most {@link ASSET_SLICE_BYTES} at `offset`. */
   readSlice(
     target: AssetTarget,
     offset: number,
@@ -57,7 +57,7 @@ const MAX_WHOLE_BYTES = 10 * 1024 * 1024
  *  machine.
  *
  *  THE BYTES ARRIVE AS MACHINE QUERIES (POD-8194): consecutive `file.asset` slices of
- *  at most {@link FILE_ASSET_CHUNK_BYTES}, streamed to the response as they arrive. The
+ *  at most {@link ASSET_SLICE_BYTES}, streamed to the response as they arrive. The
  *  first answer gives the size and the content type, so the status and the headers are
  *  decided before a byte is sent; a slice that fails after that ends the response (the
  *  browser sees a cut download, as on a dropped link). Nothing is saved or retried. */
@@ -122,14 +122,14 @@ export function registerAssetRoute(app: Hono, registry: AssetReader): void {
         return c.body(null, 416, { 'content-range': `bytes */${probe.size}` })
       }
       range = resolved
-      first = await read(range.offset, Math.min(range.length, FILE_ASSET_CHUNK_BYTES))
+      first = await read(range.offset, Math.min(range.length, ASSET_SLICE_BYTES))
       if (!first.ok) return refused(first)
     } else if (requestedRange) {
       const tentative =
         requestedRange.end === undefined
           ? MAX_RANGE_BYTES
           : Math.min(requestedRange.end - requestedRange.start, MAX_RANGE_BYTES - 1) + 1
-      first = await read(requestedRange.start, Math.min(tentative, FILE_ASSET_CHUNK_BYTES))
+      first = await read(requestedRange.start, Math.min(tentative, ASSET_SLICE_BYTES))
       if (!first.ok) return refused(first)
       const resolved = resolveByteRange(requestedRange, first.size, MAX_RANGE_BYTES)
       if (resolved === 'unsatisfiable') {
@@ -137,7 +137,7 @@ export function registerAssetRoute(app: Hono, registry: AssetReader): void {
       }
       range = resolved
     } else {
-      first = await read(0, FILE_ASSET_CHUNK_BYTES)
+      first = await read(0, ASSET_SLICE_BYTES)
       if (!first.ok) return refused(first)
       // As the old request answered a file over its one-read limit: 413, with its
       // fallback text (it carried no error of its own).
@@ -158,7 +158,7 @@ export function registerAssetRoute(app: Hono, registry: AssetReader): void {
         if (sent >= total) controller.close()
       },
       async pull(controller) {
-        const next = await read(start + sent, Math.min(FILE_ASSET_CHUNK_BYTES, total - sent))
+        const next = await read(start + sent, Math.min(ASSET_SLICE_BYTES, total - sent))
         if (!next.ok || next.bytes.length === 0) {
           // Headers are gone: the only way left to say it failed is to cut the body.
           stop.abort()

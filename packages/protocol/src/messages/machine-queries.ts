@@ -202,13 +202,13 @@ export type GitReadAnswer = z.infer<typeof GitReadAnswer>
  * `contentType`, the quotes and keys). A full 3 MiB would be 4,194,304 bytes of base64 alone,
  * exactly the limit, with no room for the envelope.
  */
-export const FILE_ASSET_CHUNK_BYTES = 3 * 1024 * 1024 - 4 * 1024
+export const ASSET_SLICE_BYTES = 3 * 1024 * 1024 - 4 * 1024
 
 /** One slice of a file's bytes; the server fills the sandbox (`cwd`, `knownPath`, `repoRoot`). */
 const FileAssetSlice = {
   path: z.string().max(4096),
   offset: z.number().int().nonnegative(),
-  length: z.number().int().positive().max(FILE_ASSET_CHUNK_BYTES),
+  length: z.number().int().positive().max(ASSET_SLICE_BYTES),
   cwd: z.string().max(4096).optional(),
   knownPath: z.boolean().optional(),
   repoRoot: z.string().max(4096).optional(),

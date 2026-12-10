@@ -4,11 +4,7 @@
  * real query service; no Session, no SessionRegistry, no request broker.
  */
 import { asMachineId, asSessionId, type MachineId } from '@podium/model'
-import {
-  FILE_ASSET_CHUNK_BYTES,
-  MACHINE_QUERY_KINDS,
-  type MachineQueryMessage,
-} from '@podium/protocol'
+import { ASSET_SLICE_BYTES, MACHINE_QUERY_KINDS, type MachineQueryMessage } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
@@ -122,7 +118,7 @@ describe('file.asset on the server', () => {
       h.ports,
       { machineId: MACHINE, root: '/repo/sub', path: 'a.png' },
       0,
-      FILE_ASSET_CHUNK_BYTES,
+      ASSET_SLICE_BYTES,
     )
     await h.answerWith(Buffer.from('A'))
     expect(await read).toMatchObject({ ok: true, size: 1 })
@@ -133,7 +129,7 @@ describe('file.asset on the server', () => {
       knownPath: false,
       repoRoot: '/repo',
       offset: 0,
-      length: FILE_ASSET_CHUNK_BYTES,
+      length: ASSET_SLICE_BYTES,
     })
     expect(
       await readAssetSlice(h.ports, { machineId: MACHINE, root: '/elsewhere', path: 'a' }, 0, 1),

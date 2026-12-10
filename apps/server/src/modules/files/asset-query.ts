@@ -19,7 +19,7 @@ import { isMachineQueryRefused, type MachineQueryRefused } from '../machine-quer
 import type { MachineQueryService } from '../machine-queries/service'
 import { prepareFileRead } from './machine-queries'
 
-export { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+export { ASSET_SLICE_BYTES } from '@podium/protocol'
 
 const K = MACHINE_QUERY_KINDS
 
@@ -59,7 +59,7 @@ export interface AssetReadPorts {
 }
 
 /**
- * Read `length` bytes at `offset` (at most {@link FILE_ASSET_CHUNK_BYTES}). A session's machine
+ * Read `length` bytes at `offset` (at most {@link ASSET_SLICE_BYTES}). A session's machine
  * comes from its row; a refusal is answered with the words the old request answered, so the
  * route and the artifact pull keep their status codes and texts. Asks once; never retries.
  */

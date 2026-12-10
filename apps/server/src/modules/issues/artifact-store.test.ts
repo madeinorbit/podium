@@ -15,7 +15,7 @@ import {
   type IssueId,
   joinMachinePath,
 } from '@podium/model'
-import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES } from '@podium/protocol'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -260,10 +260,10 @@ describe.each([
         sourcePath: 'big.bin',
       })
       // 12 MiB over 3,141,632-byte slices: four full ones and a fifth of the rest.
-      expect(calls.length).toBe(Math.ceil(big.length / FILE_ASSET_CHUNK_BYTES))
-      expect(calls.every((call) => call.length <= FILE_ASSET_CHUNK_BYTES)).toBe(true)
+      expect(calls.length).toBe(Math.ceil(big.length / ASSET_SLICE_BYTES))
+      expect(calls.every((call) => call.length <= ASSET_SLICE_BYTES)).toBe(true)
       expect(calls.map((call) => call.offset)).toEqual(
-        calls.map((_, index) => index * FILE_ASSET_CHUNK_BYTES),
+        calls.map((_, index) => index * ASSET_SLICE_BYTES),
       )
       expect(snap.files[0]?.size).toBe(big.length)
       const r = await readWhole(store, asIssueId('iss_1'), snap.artifactId, 'big.bin')

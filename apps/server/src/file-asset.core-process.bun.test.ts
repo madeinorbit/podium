@@ -11,7 +11,7 @@
 import { expect, test } from 'bun:test'
 import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_MACHINE_QUERIES_V1, FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
+import { ASSET_SLICE_BYTES, CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
@@ -160,13 +160,13 @@ test.each([
     // 9 MiB over 3,141,632-byte slices: three full ones and a fourth of the rest.
     expect(machine.asked.map((ask) => ask.offset)).toEqual(
       Array.from(
-        { length: Math.ceil(PICTURE.length / FILE_ASSET_CHUNK_BYTES) },
-        (_, n) => n * FILE_ASSET_CHUNK_BYTES,
+        { length: Math.ceil(PICTURE.length / ASSET_SLICE_BYTES) },
+        (_, n) => n * ASSET_SLICE_BYTES,
       ),
     )
     for (const ask of machine.asked) {
       expect(ask).toMatchObject({ cwd: '/core-test', path: '/core-test/pic.png' })
-      expect(ask.length).toBeLessThanOrEqual(FILE_ASSET_CHUNK_BYTES)
+      expect(ask.length).toBeLessThanOrEqual(ASSET_SLICE_BYTES)
     }
 
     const open = await get(session, 'bytes=0-')

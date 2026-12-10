@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import {
-  FILE_ASSET_CHUNK_BYTES,
+  ASSET_SLICE_BYTES,
   FILE_READ_MAX_BYTES,
   MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
   MACHINE_QUERY_KINDS,
@@ -182,7 +182,7 @@ describe('the machine query runner', () => {
       const root = join(dir, 'repo')
       await mkdir(root)
       // Random bytes: base64 of the largest slice must fit the kind's 4 MiB answer.
-      const bytes = Buffer.alloc(FILE_ASSET_CHUNK_BYTES + 1000)
+      const bytes = Buffer.alloc(ASSET_SLICE_BYTES + 1000)
       for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919 + 13) & 0xff
       await writeFile(join(root, 'pic.png'), bytes)
       await writeFile(join(dir, 'outside.png'), 'x')
@@ -191,7 +191,7 @@ describe('the machine query runner', () => {
         ...slice,
         path: join(root, 'pic.png'),
         offset: 0,
-        length: FILE_ASSET_CHUNK_BYTES,
+        length: ASSET_SLICE_BYTES,
       })
       expect(full).toMatchObject({
         ok: true,
@@ -199,17 +199,17 @@ describe('the machine query runner', () => {
       })
       const answer = full.answer as { dataBase64: string }
       expect(
-        Buffer.from(answer.dataBase64, 'base64').equals(bytes.subarray(0, FILE_ASSET_CHUNK_BYTES)),
+        Buffer.from(answer.dataBase64, 'base64').equals(bytes.subarray(0, ASSET_SLICE_BYTES)),
       ).toBe(true)
       const tail = await query({
         ...slice,
         path: join(root, 'pic.png'),
-        offset: FILE_ASSET_CHUNK_BYTES,
-        length: FILE_ASSET_CHUNK_BYTES,
+        offset: ASSET_SLICE_BYTES,
+        length: ASSET_SLICE_BYTES,
       })
       expect(
         Buffer.from((tail.answer as { dataBase64: string }).dataBase64, 'base64').equals(
-          bytes.subarray(FILE_ASSET_CHUNK_BYTES),
+          bytes.subarray(ASSET_SLICE_BYTES),
         ),
       ).toBe(true)
       // A slice over the kind's limit does not fit the request.
@@ -218,7 +218,7 @@ describe('the machine query runner', () => {
           ...slice,
           path: join(root, 'pic.png'),
           offset: 0,
-          length: FILE_ASSET_CHUNK_BYTES + 1,
+          length: ASSET_SLICE_BYTES + 1,
         }),
       ).toMatchObject({ ok: false, reason: 'invalid' })
       expect(
