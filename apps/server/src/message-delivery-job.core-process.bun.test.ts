@@ -51,12 +51,12 @@ function answering(socket: WebSocket) {
     const frame = JSON.parse(raw.toString()) as ControlMessage
     frames.push(frame)
     // The connect scan of an online machine asks for the repositories; none is found.
-    if (frame.type === 'scanReposRequest') {
+    if (frame.type === 'machineQuery' && frame.kind === 'checkout.scan') {
       send({
-        type: 'scanReposResult',
-        requestId: frame.requestId,
-        repositories: [],
-        diagnostics: [],
+        type: 'machineQueryAnswer',
+        id: frame.id,
+        ok: true,
+        answer: { repositories: [], diagnostics: [] },
       } as DaemonMessage)
       return
     }

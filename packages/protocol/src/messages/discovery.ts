@@ -1,7 +1,4 @@
-import {
-  ConversationDiagnosticWire,
-  ConversationDiscoveryWire,
-} from '@podium/model'
+import { ConversationDiagnosticWire, ConversationDiscoveryWire } from '@podium/model'
 import { z } from 'zod'
 
 // The conversation projection and the per-machine repo/worktree/directory wires

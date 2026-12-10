@@ -82,12 +82,16 @@ const NOW = Date.parse('2026-11-17T12:00:00.000Z')
 /** A fake daemon that answers the connect scan as a real one does (as the pin fixtures do). */
 function answeringRepoScans(reg: SessionRegistry): ControlSend {
   return (message) => {
-    if (message.type !== 'scanReposRequest') return
+    if (message.type !== 'machineQuery' || message.kind !== 'checkout.scan') return
+    const request = message.request as { roots: string[] }
     void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: message.requestId,
-      repositories: message.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: message.id,
+      ok: true,
+      answer: {
+        repositories: request.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
+        diagnostics: [],
+      },
     })
   }
 }

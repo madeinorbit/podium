@@ -16,7 +16,7 @@ import { openTestStore } from './test-support/open-test-store'
 async function singleMachineRepos(store: SessionStore): Promise<RepoRegistry> {
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(registry, () => {})
-  vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
     repositories: [],
     diagnostics: [],
   })
@@ -92,8 +92,8 @@ describe('republishing the logical repo row', () => {
         modules: {
           machines: { onlineMachineIds: () => [machineId], defaultMachine: async () => machineId },
           checkouts: { registrationsChanged: async () => {}, rescanSoon: () => {} },
-          rpc: {
-            scanRepos: async () => ({
+          machineQueries: {
+            ask: async () => ({
               repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),
               diagnostics: [],
             }),

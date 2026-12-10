@@ -52,7 +52,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 /** The fixture, once its own attach-time work (inventory, broadcasts) has settled. */
 const oracle = async () => {
   const o = await makeOracle({ offlineMachines: [{ id: OFFLINE, name: 'offline-6417' }] })
-  vi.spyOn(o.reg.modules.rpc, 'scanRepos').mockResolvedValue({ repositories: [], diagnostics: [] })
+  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue({
+    repositories: [],
+    diagnostics: [],
+  })
   await settle()
   return o
 }
@@ -258,20 +261,33 @@ describe('the fleet writes are on the sync write entry point', () => {
     vi.spyOn(o.reg.modules.checkouts, 'rescanSoon').mockImplementation(() => {
       rescanned.push(spanOpen())
     })
-    const scan = vi.spyOn(o.reg.modules.rpc, 'scanRepos').mockImplementation(async (roots) => {
-      asked.push(spanOpen())
-      return {
-        repositories: roots.map((path) => ({ path, originUrl, kind: 'repository', worktrees: [] })),
-        diagnostics: [],
-      }
-    })
+    const scan = vi
+      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .mockImplementation(async (_kind, _mid, request) => {
+        const { roots } = request as { roots: string[] }
+        asked.push(spanOpen())
+        return {
+          repositories: roots.map((path) => ({
+            path,
+            originUrl,
+            kind: 'repository',
+            worktrees: [],
+          })),
+          diagnostics: [],
+        }
+      })
     const insert = vi.spyOn(o.store.repos, 'addRepo')
     const input = command === 'repos.add' ? { path, machineId } : { paths: [path], machineId }
     const reply = await submit(o, envelope(command, input, `m-origin-${command}`))
     expect(reply.outcome).toBe('applied')
     expect(asked).toEqual([false])
     expect(rescanned).toEqual([false])
-    expect(scan).toHaveBeenCalledWith([path], { includeHome: false, maxDepth: 0 }, machineId)
+    expect(scan).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'checkout.scan' }),
+      machineId,
+      { roots: [path], includeHome: false, maxDepth: 0 },
+      undefined,
+    )
     expect(insert).toHaveBeenCalledWith(path, machineId, originUrl, undefined)
     expect(
       (await o.store.repos.listRepos(machineId)).find((repo) => repo.path === path)?.originUrl,

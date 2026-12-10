@@ -9,6 +9,7 @@ import { asMachineId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
 import { defineQueryKind, isMachineQueryRefused } from '../modules/machine-queries'
 import type { LinkRows } from '../modules/machine-queries/link-rows'
 import type { SessionRegistry } from '../relay'
@@ -43,13 +44,14 @@ export type CoreMachineQueriesOp =
   | {
       op: 'ask'
       machineId: string
-      kind: 'dir.browse' | 'github.status' | 'test.echo' | 'test.secret' | 'git.read'
+      kind: 'dir.browse' | 'github.status' | 'test.echo' | 'test.secret' | 'git.read' | 'checkout.scan'
       request: unknown
       /** Count the statements on `machine_links` the ask ran on this process's connection. */
       countStatements?: boolean
     }
   /** The machine's row of `machine_links`, as this process reads it; null without one. */
   | { op: 'link'; machineId: string }
+  | { op: 'checkoutFacts'; machineId: string }
   /** Write the machine's row as another holder would: a row replaced in between. */
   | { op: 'hold'; machineId: string; holder: string; address: string }
   /** Start recording the writes of the link holder's rows and the statements on `machine_links`. */
@@ -70,6 +72,7 @@ export interface LinkWrites {
 }
 
 const KINDS = {
+  'checkout.scan': MACHINE_QUERY_KINDS.checkoutScan,
   'git.read': MACHINE_QUERY_KINDS.gitRead,
   'dir.browse': MACHINE_QUERY_KINDS.dirBrowse,
   'github.status': MACHINE_QUERY_KINDS.githubStatus,
@@ -82,6 +85,20 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
   let watched: LinkWrites | undefined
   let detach: (() => void) | undefined
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
+    if (op.op === 'checkoutFacts') {
+      const machineId = asMachineId(op.machineId)
+      return {
+        roots: await memoryBreakdownRoots(store, machineId),
+        repos: new RepoRegistry(registry, store),
+            machines: registry.modules.machines,
+            machineQueries: registry.modules.machineQueries,
+          },
+          machineId,
+        ),
+        repos: await store.repos.listRepos(machineId),
+        checkouts: await store.checkouts.ofMachine(machineId),
+      }
+    }
     if (op.op === 'ask') {
       const ask = async () => {
         const started = performance.now()

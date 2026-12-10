@@ -40,8 +40,8 @@ import { normalizeRepoPath, type SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { Context } from '../../trpc'
 import { mods } from '../../trpc'
+import type { ScanReposResult } from '../checkouts/query'
 import { awaitEffect } from '../effects/await'
-import type { ScanReposResult } from '../machines/rpc'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
 import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
 import { machinesForPrincipal } from '../sessions/command-ctx'
@@ -760,10 +760,9 @@ export const discoveryScanFolderHandler = async ({
   input,
 }: FleetArgs<{ path: string; maxDepth?: number; machineId?: MachineId }>) => {
   // The machine is optional here; when it is omitted the scan resolves through
-  // `defaultMachine()`, which POD-2700 also taught to prefer a daemon-bearing
-  // machine — so guard the id that will actually be used, not the one supplied.
+  // `defaultMachine()`. The checkout query checks hosting and liveness in
+  // the process that runs the effect, so api processes need no local link.
   const machineId = input.machineId ?? (await mods(ctx).machines.defaultMachine())
-  await requireRepoHost(ctx, machineId, 'scan for repositories')
   const row = await runMachineEffect(ctx, {
     command: 'discovery.scanFolder',
     kind: FOLDER_SCAN_KIND,
@@ -782,7 +781,6 @@ export const discoveryScanMachineHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; deep?: boolean; atPath?: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'scan for repositories')
   const scan: MachineScanInput = {
     deep: input.deep ?? true,
     ...(input.atPath === undefined ? {} : { atPath: input.atPath }),

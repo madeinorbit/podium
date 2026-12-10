@@ -1,7 +1,12 @@
 import type { GitDiscoveryDiagnosticWire, MachineId } from '@podium/model'
-import { isAbsoluteMachinePath, isMachinePathWithinRoot, machinePathsEqual } from '@podium/model'
+import {
+  HOST_REPOS,
+  isAbsoluteMachinePath,
+  isMachinePathWithinRoot,
+  machinePathsEqual,
+  structuralEligibility,
+} from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { HOST_REPOS, structuralEligibility } from '@podium/model'
 import { scanCheckouts } from './modules/checkouts/query'
 import { resolveGitMachine } from './modules/git/read'
 import type { IssueWriter } from './modules/issues/service/types'
@@ -118,7 +123,9 @@ export class RepoRegistry {
     let originUrl: string | undefined
     try {
       const scan = await scanCheckouts(this.sessionReg.modules.machineQueries, mid, {
-        roots: [p], includeHome: false, maxDepth: 0,
+        roots: [p],
+        includeHome: false,
+        maxDepth: 0,
       })
       if (!('reason' in scan)) {
         originUrl = scan.repositories.find((repo) => machinePathsEqual(repo.path, p))?.originUrl
@@ -324,7 +331,9 @@ export class RepoRegistry {
     mayUse: (machineId: MachineId) => boolean,
   ): Promise<GitDiscoveryDiagnosticWire[]> {
     const machineIds = (await this.sessionReg.modules.machines.listMachines())
-      .filter((machine) => structuralEligibility(machine, HOST_REPOS) === undefined && mayUse(machine.id))
+      .filter(
+        (machine) => structuralEligibility(machine, HOST_REPOS) === undefined && mayUse(machine.id),
+      )
       .map((machine) => machine.id)
     if (machineIds.length === 0) {
       return [{ severity: 'error', path: '', message: 'no daemons online' }]

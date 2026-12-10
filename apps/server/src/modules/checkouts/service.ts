@@ -24,10 +24,7 @@ export interface CheckoutsDeps {
     transact: SessionStore['transact']
   }
   /** Ask the machine's daemon for these roots and their worktrees. */
-  scan(
-    machineId: MachineId,
-    roots: string[],
-  ): Promise<CheckoutScanResult>
+  scan(machineId: MachineId, roots: string[]): Promise<CheckoutScanResult>
   /** The server's own writer: the checkout rows are written inside its commit. */
   writer(): Pick<LedgerWriter, 'commit'>
   /**
@@ -233,7 +230,9 @@ export class CheckoutsService {
     const result = await this.deps.scan(machineId, roots)
     if ('reason' in result) {
       await this.reconcile(machineId)
-      return result.reason === 'machine-offline' ? [] : [{ severity: 'error', path: '', message: result.message }]
+      return result.reason === 'machine-offline'
+        ? []
+        : [{ severity: 'error', path: '', message: result.message }]
     }
     const outcome = await this.reconcile(machineId, { number, roots, ...result })
     if (outcome === 'dropped') {

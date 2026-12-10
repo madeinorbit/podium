@@ -1956,23 +1956,32 @@ describe('SessionRegistry', () => {
       )
   })
 
-  it('scanRepos correlates the daemon scanReposResult back to the caller', async () => {
+  it('checkout.scan correlates the daemon query answer back to the caller', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const p = reg.modules.rpc.scanRepos(['/home/u/src'])
-    await expect.poll(() => daemon.some((m) => m.type === 'scanReposRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as
-      | { requestId: string; roots: string[] }
+    const p = reg.modules.machineQueries.ask(
+      MACHINE_QUERY_KINDS.checkoutScan,
+      reg.sessionStore.hostMachine!.id,
+      { roots: ['/home/u/src'] },
+    )
+    await expect
+      .poll(() => daemon.some((m) => m.type === 'machineQuery' && m.kind === 'checkout.scan'))
+      .toBe(true)
+    const req = daemon.find((m) => m.type === 'machineQuery' && m.kind === 'checkout.scan') as
+      | { id: string; request: { roots: string[] } }
       | undefined
     expect(req).toBeDefined()
-    if (!req) throw new Error('scanReposRequest not sent')
-    expect(req.roots).toEqual(['/home/u/src'])
+    if (!req) throw new Error('checkout.scan not sent')
+    expect(req.request.roots).toEqual(['/home/u/src'])
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [{ path: '/r', kind: 'repository', worktrees: [] }],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: {
+        repositories: [{ path: '/r', kind: 'repository', worktrees: [] }],
+        diagnostics: [],
+      },
     })
     await expect(p).resolves.toMatchObject({ repositories: [{ path: '/r' }], diagnostics: [] })
   })

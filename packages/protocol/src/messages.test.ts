@@ -512,7 +512,6 @@ describe('ControlMessage (server -> daemon)', () => {
       geometry,
     },
     { type: 'kill', sessionId: asSessionId('s1') },
-    { type: 'scanReposRequest', requestId: 'rr1', roots: ['/home/u/src'] },
     {
       type: 'machineQuery',
       id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
@@ -601,20 +600,6 @@ describe('DaemonMessage (daemon -> server)', () => {
     },
     { type: 'spawnError', sessionId: asSessionId('s1'), message: 'enoent' },
     { type: 'conversationsChanged', conversations: [conversation], diagnostics: [] },
-    {
-      type: 'scanReposResult',
-      requestId: 'rr1',
-      repositories: [
-        {
-          path: '/home/u/src/app',
-          kind: 'repository',
-          branch: 'main',
-          headSha: 'abc',
-          worktrees: [{ path: '/home/u/src/app-feat', branch: 'feat', locked: false }],
-        },
-      ],
-      diagnostics: [{ severity: 'warning', path: '/bad', message: 'nope' }],
-    },
     {
       type: 'machineQueryAnswer',
       id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',

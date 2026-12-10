@@ -1,6 +1,16 @@
 /** Checkout discovery uses the workspace's query service in every server process. */
-import { HOST_REPOS, type MachineId, machineRejectionMessage, structuralEligibility } from '@podium/model'
-import { MACHINE_QUERY_KINDS, type MachineQueryReason, type QueryAnswer, type QueryRequest } from '@podium/protocol'
+import {
+  HOST_REPOS,
+  type MachineId,
+  machineRejectionMessage,
+  structuralEligibility,
+} from '@podium/model'
+import {
+  MACHINE_QUERY_KINDS,
+  type MachineQueryReason,
+  type QueryAnswer,
+  type QueryRequest,
+} from '@podium/protocol'
 import { defineQueryKind } from '../machine-queries/kinds'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import type { AskOptions, MachineQueryService } from '../machine-queries/service'
@@ -20,7 +30,10 @@ defineQueryKind({
     if (machine) {
       const rejection = structuralEligibility({ ...machine, online: false }, HOST_REPOS)
       if (rejection) {
-        throw new MachineQueryRefused('forbidden', machineRejectionMessage(machine.name, rejection, 'scan for repositories'))
+        throw new MachineQueryRefused(
+          'forbidden',
+          machineRejectionMessage(machine.name, rejection, 'scan for repositories'),
+        )
       }
     }
     return request
@@ -38,6 +51,9 @@ export async function scanCheckouts(
     return await queries.ask(kind, machineId, request, options)
   } catch (error) {
     if (!(error instanceof MachineQueryRefused)) throw error
-    return { reason: error.reason, message: error.reason === 'timeout' ? 'repos scan timed out' : error.message }
+    return {
+      reason: error.reason,
+      message: error.reason === 'timeout' ? 'repos scan timed out' : error.message,
+    }
   }
 }

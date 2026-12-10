@@ -81,7 +81,7 @@ async function fixture(size: number): Promise<Fixture> {
     ],
   }
   vi.spyOn(o.reg.modules.machines, 'hasDaemon').mockReturnValue(true)
-  vi.spyOn(o.reg.modules.rpc, 'scanRepos').mockImplementation(async () => ({
+  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockImplementation(async () => ({
     repositories: scan.repositories,
     diagnostics: [],
   }))

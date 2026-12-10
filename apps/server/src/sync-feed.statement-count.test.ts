@@ -170,12 +170,16 @@ async function world(size: number, delta = false): Promise<World> {
  */
 function answeringRepoScans(reg: SessionRegistry): ControlSend {
   return (message) => {
-    if (message.type !== 'scanReposRequest') return
+    if (message.type !== 'machineQuery' || message.kind !== 'checkout.scan') return
+    const request = message.request as { roots: string[] }
     void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: message.requestId,
-      repositories: message.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: message.id,
+      ok: true,
+      answer: {
+        repositories: request.roots.map((path) => ({ path, kind: 'repository', worktrees: [] })),
+        diagnostics: [],
+      },
     })
   }
 }

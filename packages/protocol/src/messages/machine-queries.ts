@@ -23,7 +23,13 @@
  * Both sides use these only once the other accepted {@link CAP_MACHINE_QUERIES_V1}. There is no
  * second path: a link without it is refused with `machine-too-old`.
  */
-import { DirectoryListingWire, GitDiscoveryDiagnosticWire, GitRepositoryWire, IssueGitState, SessionIdField } from '@podium/model'
+import {
+  DirectoryListingWire,
+  GitDiscoveryDiagnosticWire,
+  GitRepositoryWire,
+  IssueGitState,
+  SessionIdField,
+} from '@podium/model'
 import { z } from 'zod'
 import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'

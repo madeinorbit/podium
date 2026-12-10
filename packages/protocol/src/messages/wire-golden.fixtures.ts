@@ -973,16 +973,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.scanReposResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'scanReposResult',
-      requestId: 'req-4',
-      repositories: [GIT_REPOSITORY_FULL],
-      diagnostics: [{ severity: 'warning', path: '/home/u/x', message: 'skipped' }],
-    },
-  },
-  {
     name: 'frame.conversationsChanged',
     schema: DaemonMessage,
     value: {

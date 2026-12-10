@@ -299,7 +299,7 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
   const repos = new RepoRegistry(registry, registry.sessionStore)
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   await attachHostDaemon(registry, (m) => daemon.push(m), { repos: reported })
-  vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
     repositories: [],
     diagnostics: [],
   })
@@ -399,7 +399,7 @@ describe('repos router', () => {
   })
 
   type ReposReq =
-    | { requestId: string; roots: string[]; includeHome?: boolean; maxDepth?: number }
+    | { id: string; request: { roots: string[]; includeHome?: boolean; maxDepth?: number } }
     | undefined
 
   // KNOWN-RED on main (podium #32): the expectation predates registered-root enrichment —
@@ -411,16 +411,18 @@ describe('repos router', () => {
     await repos.add(repos.serverWriter, '/abs/app')
     const p = call.discovery.refreshRepos()
     await Promise.resolve()
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as ReposReq
-    expect(req?.roots).toEqual(['/abs/app'])
-    expect(req?.includeHome).toBe(false)
-    expect(req?.maxDepth).toBe(0)
-    if (!req) throw new Error('no scanReposRequest')
+    const req = daemon.find(
+      (m) => m.type === 'machineQuery' && m.kind === 'checkout.scan',
+    ) as ReposReq
+    expect(req?.request.roots).toEqual(['/abs/app'])
+    expect(req?.request.includeHome).toBe(false)
+    expect(req?.request.maxDepth).toBe(0)
+    if (!req) throw new Error('no checkout.scan')
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: { repositories: [], diagnostics: [] },
     })
     // The registered root survives an empty scan as a fallback entry (see
     // scanReposAll's registeredFallbacks) — it stays a valid spawn target.
@@ -434,21 +436,23 @@ describe('repos router', () => {
 
   it('discovery.scanFolder scans the chosen folder to a bounded depth', async () => {
     const { call, registry, daemon } = await repoCaller()
-    vi.mocked(registry.modules.rpc.scanRepos).mockRestore()
+    vi.mocked(registry.modules.machineQueries.ask).mockRestore()
     const p = call.discovery.scanFolder({ path: '/some/dir' })
     // scanFolder has a Zod input, so its handler runs a tick later than the
     // input-less procedures; a macrotask flushes the validation + handler first.
     await new Promise((resolve) => setTimeout(resolve))
-    const req = daemon.find((m) => m.type === 'scanReposRequest') as ReposReq
-    expect(req?.roots).toEqual(['/some/dir'])
-    expect(req?.includeHome).toBe(false)
-    expect(req?.maxDepth).toBe(6)
-    if (!req) throw new Error('no scanReposRequest')
+    const req = daemon.find(
+      (m) => m.type === 'machineQuery' && m.kind === 'checkout.scan',
+    ) as ReposReq
+    expect(req?.request.roots).toEqual(['/some/dir'])
+    expect(req?.request.includeHome).toBe(false)
+    expect(req?.request.maxDepth).toBe(6)
+    if (!req) throw new Error('no checkout.scan')
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'scanReposResult',
-      requestId: req.requestId,
-      repositories: [],
-      diagnostics: [],
+      type: 'machineQueryAnswer',
+      id: req.id,
+      ok: true,
+      answer: { repositories: [], diagnostics: [] },
     })
     await expect(p).resolves.toEqual({ repositories: [], diagnostics: [] })
   })

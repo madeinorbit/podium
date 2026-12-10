@@ -807,7 +807,7 @@ describe('daemon multi-bridge', () => {
     expect(identities().slice(first)).toHaveLength(1)
   }, 15000)
 
-  it('scanReposRequest returns a wire-valid repository for a seeded repo root', async () => {
+  it('checkout.scan returns a wire-valid repository for a seeded repo root', async () => {
     // Hand-build a minimal git repo (mirrors packages/harness git scanner fixtures).
     const root = trackTmp('podium-repos-')
     const repo = join(root, 'app')
@@ -816,13 +816,24 @@ describe('daemon multi-bridge', () => {
     await writeFile(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n')
     await writeFile(join(gitDir, 'refs', 'heads', 'main'), `${'1'.repeat(40)}\n`)
 
-    send({ type: 'scanReposRequest', requestId: 'rr-1', roots: [root], includeHome: false })
-    await waitFor(() => received.some((m) => m.type === 'scanReposResult'))
-
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> => m.type === 'scanReposResult',
+    send({
+      type: 'machineQuery',
+      id: '00000000-0000-4000-8000-000000000001',
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [root], includeHome: false },
+    })
+    await waitFor(() =>
+      received.some(
+        (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000001',
+      ),
     )
-    expect(result?.requestId).toBe('rr-1')
+
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000001',
+    )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
     const found = result?.repositories.find((r) => r.path === repo)
     expect(found?.branch).toBe('main')
@@ -909,7 +920,7 @@ describe('daemon multi-bridge', () => {
     expect(result?.entries.some((e) => e.name === 'file.txt')).toBe(true)
   })
 
-  it('scanReposRequest with no roots discovers repositories under HOME', async () => {
+  it('checkout.scan with no roots discovers repositories under HOME', async () => {
     const home = trackTmp('podium-home-repos-')
     const repo = join(home, 'src', 'app')
     const gitDir = join(repo, '.git')
@@ -920,22 +931,31 @@ describe('daemon multi-bridge', () => {
     const prevHome = process.env.HOME
     process.env.HOME = home
     try {
-      send({ type: 'scanReposRequest', requestId: 'rr-home', roots: [] })
+      send({
+        type: 'machineQuery',
+        id: '00000000-0000-4000-8000-000000000002',
+        kind: 'checkout.scan',
+        timeoutMs: 10_000,
+        request: { roots: [] },
+      })
       await waitFor(() =>
-        received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-home'),
+        received.some(
+          (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000002',
+        ),
       )
     } finally {
       process.env.HOME = prevHome
     }
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-home',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000002',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
   })
 
-  it('scanReposRequest includes HOME discovery alongside explicit roots', async () => {
+  it('checkout.scan includes HOME discovery alongside explicit roots', async () => {
     const home = trackTmp('podium-home-plus-roots-')
     const homeRepo = join(home, 'src', 'home-app')
     const extraRoot = trackTmp('podium-extra-root-')
@@ -950,22 +970,31 @@ describe('daemon multi-bridge', () => {
     const prevHome = process.env.HOME
     process.env.HOME = home
     try {
-      send({ type: 'scanReposRequest', requestId: 'rr-home-plus-root', roots: [extraRoot] })
+      send({
+        type: 'machineQuery',
+        id: '00000000-0000-4000-8000-000000000003',
+        kind: 'checkout.scan',
+        timeoutMs: 10_000,
+        request: { roots: [extraRoot] },
+      })
       await waitFor(() =>
-        received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-home-plus-root'),
+        received.some(
+          (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000003',
+        ),
       )
     } finally {
       process.env.HOME = prevHome
     }
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-home-plus-root',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000003',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path).sort()).toEqual([extraRepo, homeRepo].sort())
   })
 
-  it('scanReposRequest isolates a bad root: good repo returned, diagnostic for the bad one', async () => {
+  it('checkout.scan isolates a bad root: good repo returned, diagnostic for the bad one', async () => {
     const root = trackTmp('podium-repos-ok-')
     const repo = join(root, 'app')
     const gitDir = join(repo, '.git')
@@ -976,15 +1005,24 @@ describe('daemon multi-bridge', () => {
 
     // includeHome:false keeps the scan scoped to these temp roots (this test is about
     // isolating a bad root, not about home inclusion) — fast and deterministic.
-    send({ type: 'scanReposRequest', requestId: 'rr-2', roots: [bad, repo], includeHome: false })
+    send({
+      type: 'machineQuery',
+      id: '00000000-0000-4000-8000-000000000004',
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [bad, repo], includeHome: false },
+    })
     await waitFor(() =>
-      received.some((m) => m.type === 'scanReposResult' && m.requestId === 'rr-2'),
+      received.some(
+        (m) => m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000004',
+      ),
     )
 
-    const result = received.find(
-      (m): m is Extract<DaemonMessage, { type: 'scanReposResult' }> =>
-        m.type === 'scanReposResult' && m.requestId === 'rr-2',
+    const frame = received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === '00000000-0000-4000-8000-000000000004',
     )
+    const result = MACHINE_QUERY_KINDS.checkoutScan.answer.parse(frame?.answer)
     expect(result?.repositories.map((r) => r.path)).toContain(repo)
     expect(result?.diagnostics.length ?? 0).toBeGreaterThan(0)
   })

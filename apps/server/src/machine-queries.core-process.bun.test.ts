@@ -8,10 +8,12 @@
  * SQLite runs the local adapter (Unix sockets in the shared state folder); Postgres runs the
  * network adapter (an internal listener per `machine` process and a shared secret).
  */
+
 import { expect, test } from 'bun:test'
 import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { askMachine, MachineQueryError } from '@podium/client-core/machine-queries'
+import type { GitRepositoryWire, MachineId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
@@ -20,6 +22,7 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { RelayResult } from './modules/machine-queries/pipe'
+import { deriveRepoId } from './repo-id'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import type { LinkWrites } from './test-support/core-test-machine-queries'
 import { fixtureInventory } from './test-support/daemon-inventory'
@@ -37,7 +40,7 @@ type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
  * request has `wait`, which it never answers; `file.read` and `file.list` answer a fixed file
  * (POD-8024). Once paused it answers nothing. It records what it was asked and cancelled.
  */
-function answering(socket: WebSocket) {
+function answering(socket: WebSocket, repositories: GitRepositoryWire[] = []) {
   const asked: { id: string; kind: string; request: unknown }[] = []
   const cancelled: string[] = []
   let paused = false
@@ -47,18 +50,6 @@ function answering(socket: WebSocket) {
     try {
       frame = JSON.parse(raw.toString()) as ControlMessage
     } catch {
-      return
-    }
-    // Adding a repository scans the machine; it has none to report.
-    if (frame.type === 'scanReposRequest') {
-      socket.send(
-        JSON.stringify({
-          type: 'scanReposResult',
-          requestId: frame.requestId,
-          repositories: [],
-          diagnostics: [],
-        }),
-      )
       return
     }
     if (frame.type === 'machineQueryCancel') cancelled.push(frame.id)
@@ -71,7 +62,9 @@ function answering(socket: WebSocket) {
       id: frame.id,
       ok: true,
       answer:
-        frame.kind === 'git.read'
+        frame.kind === 'checkout.scan'
+          ? { repositories, diagnostics: [] }
+          : frame.kind === 'git.read'
           ? { ok: true, output: '## main' }
           : frame.kind === 'file.read'
             ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
@@ -180,7 +173,7 @@ const serverAsk = async (
   index: number,
   op: {
     machineId: string
-    kind: 'dir.browse' | 'github.status' | 'test.echo'
+    kind: 'dir.browse' | 'github.status' | 'test.echo' | 'checkout.scan'
     request: unknown
     count?: boolean
   },
@@ -637,3 +630,80 @@ test.each([
     await cluster.close()
   }
 }, 120_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: checkout scans from the api reach the machine and worker process', async (engine) => {
+  const roles = { 0: 'api', 1: 'machine,worker' }
+  const cluster = await startCoreTestCluster(engine, { roles, env: await pipeEnv(engine, roles) })
+  let socket: WebSocket | undefined
+  try {
+    const daemon = await cluster.enrollDaemon(1)
+    const machineId = daemon.machineId as MachineId
+    socket = await cluster.connectDaemon(1, daemon)
+    const repository: GitRepositoryWire = {
+      path: '/checkout-test/project',
+      kind: 'repository',
+      originUrl: 'https://example.test/team/project.git',
+      branch: 'main',
+      worktrees: [{ path: '/checkout-test/feature', branch: 'feature' }],
+    }
+    const machine = answering(socket, [repository])
+    await reportInventoryOverSocket(socket, fixtureInventory())
+    await until(
+      async () => (await linkRow(cluster, 0, machineId)) !== null,
+      'checkout link is visible to the api',
+    )
+    await cluster.client(0).repos.add.mutate({ machineId, path: repository.path })
+    type Facts = {
+      roots: string[]
+      repos: { path: string; repoId: string; originUrl: string | null }[]
+      checkouts: { path: string }[]
+    }
+    const facts = async () =>
+      (await cluster.machineQueries(0, { op: 'checkoutFacts', machineId })) as Facts
+    const added = await facts()
+    expect(added.repos.find((r) => r.path === repository.path)).toMatchObject({
+      originUrl: repository.originUrl,
+      repoId: deriveRepoId({ machineId, path: repository.path, originUrl: repository.originUrl }),
+    })
+    const folder = await cluster
+      .client(0)
+      .discovery.scanFolder.mutate({ machineId, path: '/checkout-test' })
+    expect(folder.repositories.map((r) => r.path)).toContain(repository.path)
+    const discovered = await cluster
+      .client(0)
+      .discovery.scanMachine.mutate({ machineId, deep: false, atPath: '/checkout-test' })
+    expect(discovered.repos.map((r) => r.path)).toContain(repository.path)
+    expect((await facts()).roots).toEqual([repository.path, '/checkout-test/feature'])
+    expect(machine.asked.filter((q) => q.kind === 'checkout.scan').length).toBeGreaterThanOrEqual(4)
+    // The kind is server-only; clients enter through repository commands and effects.
+    expect(
+      await cluster
+        .client(0)
+        .machineQueries.ask.query({ machineId, kind: 'checkout.scan', request: { roots: [] } }),
+    ).toMatchObject({ ok: false, reason: 'forbidden' })
+    socket.close()
+    await until(
+      async () => (await linkRow(cluster, 0, machineId)) === null,
+      'checkout machine is offline',
+    )
+    const offline = await serverAsk(cluster, 0, {
+      machineId,
+      kind: 'checkout.scan',
+      request: { roots: [repository.path] },
+    })
+    expect(offline).toMatchObject({ ok: false, reason: 'machine-offline' })
+    await cluster.client(0).repos.add.mutate({ machineId, path: '/checkout-test/offline' })
+    const absent = await facts()
+    expect(absent.roots).toEqual([repository.path, '/checkout-test/offline'])
+    expect(absent.repos.find((r) => r.path === '/checkout-test/offline')).toMatchObject({
+      originUrl: null,
+      repoId: deriveRepoId({ machineId, path: '/checkout-test/offline' }),
+    })
+  } finally {
+    socket?.close()
+    await cluster.close()
+  }
+}, 90_000)

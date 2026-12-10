@@ -58,7 +58,7 @@ async function fleet() {
     laptopMessages.push(message)
   }
   await registry.gateway.attachDaemon(laptop, laptopSocket, [CAP_MACHINE_QUERIES_V1])
-  vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
+  vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
     repositories: [],
     diagnostics: [],
   })

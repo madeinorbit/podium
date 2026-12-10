@@ -7,11 +7,7 @@ import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
-import {
-  ConversationsChangedMessage,
-  DirOpResultMessage,
-  RepoOpResultMessage,
-} from './discovery'
+import { ConversationsChangedMessage, DirOpResultMessage, RepoOpResultMessage } from './discovery'
 import {
   DirListResultMessage,
   FileAssetResultMessage,

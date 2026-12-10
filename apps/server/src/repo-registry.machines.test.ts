@@ -30,7 +30,10 @@ async function regWithTwoDaemons() {
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   const repos = new RepoRegistry(reg, store)
-  vi.spyOn(reg.modules.rpc, 'scanRepos').mockResolvedValue({ repositories: [], diagnostics: [] })
+  vi.spyOn(reg.modules.machineQueries, 'ask').mockResolvedValue({
+    repositories: [],
+    diagnostics: [],
+  })
   const m1Out: ControlMessage[] = []
   const m2Out: ControlMessage[] = []
   await reg.gateway.attachDaemon('m1', (msg) => m1Out.push(msg))

@@ -372,11 +372,9 @@ import {
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
+export type { ScanReposResult } from './modules/checkouts/query'
 // result shapes from './relay'.
-export type {
-  OpResult,
-  ScanReposResult,
-} from './modules/machines/rpc'
+export type { OpResult } from './modules/machines/rpc'
 
 import { createLogger } from '@podium/logger'
 
@@ -1784,7 +1782,11 @@ export class SessionRegistry {
     checkouts = new CheckoutsService({
       store: this.store,
       scan: async (machineId, roots) =>
-        await scanCheckouts(checkoutQueries.get(), machineId, { roots, includeHome: false, maxDepth: 0 }),
+        await scanCheckouts(checkoutQueries.read(), machineId, {
+          roots,
+          includeHome: false,
+          maxDepth: 0,
+        }),
       writer: () => ({
         commit: async (op) =>
           await asSystemWrite(async () => await this.writes.system('checkouts.scan').commit(op)),
@@ -1910,7 +1912,7 @@ export class SessionRegistry {
       },
       access: { machines, mayUseMachine },
     })
-    checkoutQueries.set(machineQueries)
+    checkoutQueries.install(machineQueries)
     // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
     // link ends here; only while this process's pipe listens (the `machine` role).
     const machineLinkRows = new LinkRows({

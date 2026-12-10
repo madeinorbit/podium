@@ -66,11 +66,13 @@ async function world(
     repositories: [],
     diagnostics: [],
   }
-  const makeService = (scan: CheckoutsDeps['scan'] = async () => answer) =>
+  const makeService = (
+    scan: CheckoutsDeps['scan'] = async () =>
+      opts.online === false ? { reason: 'machine-offline', message: 'offline' } : answer,
+  ) =>
     new CheckoutsService({
       store,
       scan,
-      online: () => opts.online ?? true,
       writer: () => records.writer,
       // A repository registry write is a change-log commit, as the issue
       // service runs it (POD-6920).
@@ -290,10 +292,8 @@ describe('scan order shared by service instances', () => {
     expect((await w.store.checkouts.ofMachine(M)).map((row) => row.path)).toContain(WT)
   })
 
-  it.each([
-    { online: false },
-    { root: false },
-  ])('takes no number when skipped: %j', async (opts) => {
+  it('takes no number with no registered roots', async () => {
+    const opts = { root: false }
     const w = await world(opts)
     const begin = vi.spyOn(w.store.settings, 'beginCheckoutScan')
     const scan = vi.fn<CheckoutsDeps['scan']>()
@@ -301,6 +301,36 @@ describe('scan order shared by service instances', () => {
     expect(begin).not.toHaveBeenCalled()
     expect(scan).not.toHaveBeenCalled()
     expect(await scanNumbers(w.store)).toEqual({ started: null, applied: null })
+  })
+
+  it.each([
+    'machine-offline',
+    'timeout',
+    'link-lost',
+  ] as const)('does not apply an unavailable scan: %s', async (reason) => {
+    const w = await world()
+    w.answer([scanned([{ path: WT, branch: 'feature' }])])
+    await w.service.rescan(M)
+    const before = await w.store.checkouts.ofMachine(M)
+    const diagnostics = await w
+      .makeService(async () => ({
+        reason,
+        message: reason === 'timeout' ? 'repos scan timed out' : reason,
+      }))
+      .rescan(M)
+    expect(await w.store.checkouts.ofMachine(M)).toEqual(before)
+    expect(await scanNumbers(w.store)).toEqual({ started: '2', applied: '1' })
+    expect(diagnostics).toEqual(
+      reason === 'machine-offline'
+        ? []
+        : [
+            {
+              severity: 'error',
+              path: '',
+              message: reason === 'timeout' ? 'repos scan timed out' : reason,
+            },
+          ],
+    )
   })
 
   it('uses up an interrupted number and preserves both numbers across a store restart', async () => {
@@ -471,7 +501,7 @@ describe('a scan writes what moved, and only that', () => {
     expect((await w.store.checkouts.ofMachine(M)).map((row) => row.path)).toEqual([ROOT])
   })
 
-  it('an offline machine is not asked, and its registered root still gets its row', async () => {
+  it('an offline query skips the scan, and its registered root still gets its row', async () => {
     const w = await world({ online: false })
     await w.service.rescan(M)
     expect((await w.store.checkouts.ofMachine(M)).map((row) => [row.path, row.branch])).toEqual([

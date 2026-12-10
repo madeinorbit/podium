@@ -6,7 +6,11 @@ import {
   machinePathSegments,
   machinePathsEqual,
 } from '@podium/model'
-import type { CheckoutScanResult, CheckoutScanUnavailable, ScanReposResult } from './relay'
+import type {
+  CheckoutScanResult,
+  CheckoutScanUnavailable,
+  ScanReposResult,
+} from './modules/checkouts/query'
 import { canonicalizeRepoOrigin } from './repo-id'
 import { normalizeRepoPath } from './store'
 
@@ -56,6 +60,11 @@ export type MachineDiscoveryResult = {
   deep: boolean
   repos: DiscoveredRepo[]
   diagnostics: GitDiscoveryDiagnosticWire[]
+}
+
+/** Internal outcome; failed queries never become a discovery result on the wire. */
+export type MachineDiscoveryScan = MachineDiscoveryResult & {
+  unavailable?: CheckoutScanUnavailable
 }
 
 type RepoRow = { machineId: MachineId; path: string; originUrl: string | null }
@@ -231,13 +240,22 @@ export class MachineRepoDiscovery {
   async scan(
     machineId: MachineId,
     opts: { deep: boolean; atPath?: string },
-  ): Promise<MachineDiscoveryResult | CheckoutScanUnavailable> {
+  ): Promise<MachineDiscoveryScan> {
     const { scanRepos } = this.deps
     const startedAt = this.deps.now?.() ?? Date.now()
     let rows = await this.deps.listRepos()
     const diagnostics: GitDiscoveryDiagnosticWire[] = []
     const found = new Map<string, GitRepositoryWire>()
 
+    const unavailable = (result: CheckoutScanUnavailable): MachineDiscoveryScan => ({
+      machineId,
+      startedAt,
+      durationMs: (this.deps.now?.() ?? Date.now()) - startedAt,
+      deep: opts.deep,
+      repos: [],
+      diagnostics: [],
+      unavailable: result,
+    })
     const collect = (result: ScanReposResult): void => {
       diagnostics.push(...result.diagnostics)
       for (const repo of result.repositories) {
@@ -253,14 +271,14 @@ export class MachineRepoDiscovery {
     // T0 — the folder chosen by the caller anchors origin grouping.
     if (opts.atPath) {
       const result = await scanRepos([opts.atPath], { includeHome: false, maxDepth: 6 }, machineId)
-      if ('reason' in result) return result
+      if ('reason' in result) return unavailable(result)
       collect(result)
     }
     // T1 — exact probes of repository paths known on other machines.
     const probes = probeRootsFor(machineId, rows)
     if (probes.length > 0) {
       const result = await scanRepos(probes, { includeHome: false, maxDepth: 0 }, machineId)
-      if ('reason' in result) return result
+      if ('reason' in result) return unavailable(result)
       collect(result)
     }
     // T2 — shallow walk around this machine's known paths.
@@ -270,13 +288,18 @@ export class MachineRepoDiscovery {
     ])
     if (adjacent.length > 0) {
       const result = await scanRepos(adjacent, { includeHome: false, maxDepth: 2 }, machineId)
-      if ('reason' in result) return result
+      if ('reason' in result) return unavailable(result)
+      collect(result)
+    }
+    if (!opts.atPath && !opts.deep && probes.length === 0 && adjacent.length === 0) {
+      const result = await scanRepos([], { includeHome: false, maxDepth: 0 }, machineId)
+      if ('reason' in result) return unavailable(result)
       collect(result)
     }
     // T3 — bounded home sweep, explicit scans only.
     if (opts.deep) {
       const result = await scanRepos([], { includeHome: true, maxDepth: 4 }, machineId)
-      if ('reason' in result) return result
+      if ('reason' in result) return unavailable(result)
       collect(result)
     }
 

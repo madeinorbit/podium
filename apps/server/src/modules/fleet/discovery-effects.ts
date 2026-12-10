@@ -51,8 +51,8 @@ import {
   HOST_REPOS,
   type MachineId,
   machinePathsEqual,
-  mintDeviceId,
   machineRejectionMessage,
+  mintDeviceId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
@@ -64,9 +64,13 @@ import { canonicalizeRepoOrigin } from '../../repo-id'
 import { normalizeRepoPath } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
+import {
+  type CheckoutScanUnavailable,
+  type ScanReposResult,
+  scanCheckouts,
+} from '../checkouts/query'
 import { familyState } from '../derived-family'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
-import { scanCheckouts, type ScanReposResult, type CheckoutScanUnavailable } from '../checkouts/query'
 import { NO_TARGET } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
@@ -197,13 +201,21 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
     }
   }
 
-  const scanFailure = async (result: CheckoutScanUnavailable, machineId: MachineId): Promise<EffectOutcome> => ({
+  const scanFailure = async (
+    result: CheckoutScanUnavailable,
+    machineId: MachineId,
+  ): Promise<EffectOutcome> => ({
     status: 'failed',
     error: {
       code: result.reason === 'timeout' ? 'timeout' : 'refused',
-      message: result.reason === 'machine-offline'
-        ? machineRejectionMessage(await machines().machineName(machineId), 'offline', 'scan for repositories')
-        : result.message,
+      message:
+        result.reason === 'machine-offline'
+          ? machineRejectionMessage(
+              await machines().machineName(machineId),
+              'offline',
+              'scan for repositories',
+            )
+          : result.message,
     },
   })
 
@@ -216,12 +228,17 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
     deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
-      const refused = await hostRefusal(machineId, 'scan for repositories')
-      if (refused) return refused
       await ctx.stage('scanning')
-      const result = await scanCheckouts(deps.modules().machineQueries, machineId, {
-        roots: [ctx.input.path], includeHome: false, maxDepth: ctx.input.maxDepth ?? 6,
-      }, { signal: ctx.signal })
+      const result = await scanCheckouts(
+        deps.modules().machineQueries,
+        machineId,
+        {
+          roots: [ctx.input.path],
+          includeHome: false,
+          maxDepth: ctx.input.maxDepth ?? 6,
+        },
+        { signal: ctx.signal },
+      )
       if ('reason' in result) return await scanFailure(result, machineId)
       return { status: 'succeeded', result: boundFolderScan(result) }
     },
@@ -235,14 +252,12 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
     deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
-      const refused = await hostRefusal(machineId, 'scan for repositories')
-      if (refused) return refused
       await ctx.stage('scanning')
       const result = await deps.discovery.scan(machineId, {
         deep: ctx.input.deep,
         ...(ctx.input.atPath === undefined ? {} : { atPath: ctx.input.atPath }),
       })
-      if ('reason' in result) return await scanFailure(result, machineId)
+      if (result.unavailable) return await scanFailure(result.unavailable, machineId)
       return { status: 'succeeded', result: boundMachineScan(result) }
     },
     recover: async () => INTERRUPTED_SCAN,
@@ -255,7 +270,9 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
   const registerExistingClone = async (machineId: MachineId, input: RepoCloneInput) => {
     const destination = normalizeRepoPath(input.destination)
     const found = await scanCheckouts(deps.modules().machineQueries, machineId, {
-      roots: [destination], includeHome: false, maxDepth: 0,
+      roots: [destination],
+      includeHome: false,
+      maxDepth: 0,
     })
     if ('reason' in found) return false
     const origin = canonicalizeRepoOrigin(githubOrigin(input.repository))

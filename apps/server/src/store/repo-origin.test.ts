@@ -43,15 +43,16 @@ async function world() {
   vi.spyOn(registry.modules.checkouts, 'rescanSoon').mockImplementation(() => {})
   let response: ScanReposResult = { repositories: [], diagnostics: [] }
   const daemon = vi.fn((message: ControlMessage) => {
-    if (message.type === 'scanReposRequest') {
+    if (message.type === 'machineQuery' && message.kind === 'checkout.scan') {
       void registry.gateway.routeDaemonFrame(MACHINE, {
-        type: 'scanReposResult',
-        requestId: message.requestId,
-        ...response,
+        type: 'machineQueryAnswer',
+        id: message.id,
+        ok: true,
+        answer: response,
       })
     }
   })
-  await registry.gateway.attachDaemon(MACHINE, daemon)
+  await registry.gateway.attachDaemon(MACHINE, daemon, ['machine.queries.v1'])
   daemon.mockClear()
   const repos = new RepoRegistry(registry, store)
   const row = async () => (await store.repos.listRepos(MACHINE)).find((repo) => repo.path === path)
@@ -80,11 +81,11 @@ describe('repository origins belong to the repository machine', () => {
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
 
     expect(w.daemon).toHaveBeenCalledWith({
-      type: 'scanReposRequest',
-      requestId: expect.any(String),
-      roots: [w.path],
-      includeHome: false,
-      maxDepth: 0,
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'checkout.scan',
+      timeoutMs: 10_000,
+      request: { roots: [w.path], includeHome: false, maxDepth: 0 },
     })
     expect(await w.row()).toMatchObject({
       originUrl: MACHINE_ORIGIN,
@@ -98,7 +99,7 @@ describe('repository origins belong to the repository machine', () => {
   it('a failed manual lookup inserts no origin and a later scan upgrades it through updateRepoOrigin', async () => {
     const w = await world()
     const scan = vi
-      .spyOn(w.registry.modules.rpc, 'scanRepos')
+      .spyOn(w.registry.modules.machineQueries, 'ask')
       .mockRejectedValueOnce(new Error('daemon disconnected'))
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
     expect(await w.row()).toMatchObject({
@@ -120,9 +121,10 @@ describe('repository origins belong to the repository machine', () => {
   it('an offline machine registers immediately without a daemon request or server origin', async () => {
     const w = await world()
     w.registry.modules.machines.detach(MACHINE, w.daemon)
-    const scan = vi.spyOn(w.registry.modules.rpc, 'scanRepos')
+    const scan = vi.spyOn(w.registry.modules.machineQueries, 'ask')
     await w.repos.add(w.repos.serverWriter, w.path, MACHINE)
-    expect(scan).not.toHaveBeenCalled()
+    expect(scan).toHaveBeenCalledOnce()
+    expect(w.daemon).not.toHaveBeenCalled()
     expect(await w.row()).toMatchObject({
       originUrl: null,
       repoId: deriveRepoId({ machineId: MACHINE, path: w.path }),

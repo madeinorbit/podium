@@ -656,7 +656,7 @@ describe('the derived fleet router actually calls the gate', () => {
     })
     await registry.modules.machines.ensureHostMachine('machine-under-test')
     await registry.modules.machines.attach(asMachineId('m1'), () => {})
-    vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
+    vi.spyOn(registry.modules.machineQueries, 'ask').mockResolvedValue({
       repositories: [],
       diagnostics: [],
     })
