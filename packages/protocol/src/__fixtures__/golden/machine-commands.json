@@ -566,6 +566,234 @@
       "encoded": "{\"fromVersion\":\"fromVersion\"}"
     },
     {
+      "schema": "PeekBasesCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "PeekBasesCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "candidates": ["candidates[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"candidates\":[\"candidates[0]\"]}"
+    },
+    {
+      "schema": "PeekBasesCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "have": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[]}"
+    },
+    {
+      "schema": "PeekBasesCommandResult",
+      "variant": "full",
+      "wire": {
+        "have": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"have\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekCleanCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekCleanCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekCleanCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "removed": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"removed\":[]}"
+    },
+    {
+      "schema": "PeekCleanCommandResult",
+      "variant": "full",
+      "wire": {
+        "removed": ["removed[0]"],
+        "truncated": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"removed\":[\"removed[0]\"],\"truncated\":true}"
+    },
+    {
+      "schema": "PeekExportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "repoPath": "repoPath",
+        "repoId": "repoId",
+        "candidates": [],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"repoPath\":\"repoPath\",\"repoId\":\"repoId\",\"candidates\":[],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekExportCommandBody",
+      "variant": "full",
+      "wire": {
+        "cwd": "cwd",
+        "repoPath": "repoPath",
+        "repoId": "repoId",
+        "candidates": ["candidates[0]"],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"repoPath\":\"repoPath\",\"repoId\":\"repoId\",\"candidates\":[\"candidates[0]\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"]}"
+    },
+    {
+      "schema": "PeekExportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "branch": "branch",
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"branch\":\"branch\",\"headSha\":\"0123456789abcdef0123456789abcdef01234567\",\"dirty\":true}"
+    },
+    {
+      "schema": "PeekExportCommandResult",
+      "variant": "full",
+      "wire": {
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "branch": "branch",
+        "headSha": "0123456789abcdef0123456789abcdef01234567",
+        "dirty": true,
+        "sizeBytes": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"branch\":\"branch\",\"headSha\":\"0123456789abcdef0123456789abcdef01234567\",\"dirty\":true,\"sizeBytes\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "PeekImportCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekImportCommandBody",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "bases": ["0123456789abcdef0123456789abcdef01234567"],
+        "snapshot": "0123456789abcdef0123456789abcdef01234567",
+        "worktreeName": "worktreeName",
+        "callerSessionId": "callerSessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"bases\":[\"0123456789abcdef0123456789abcdef01234567\"],\"snapshot\":\"0123456789abcdef0123456789abcdef01234567\",\"worktreeName\":\"worktreeName\",\"callerSessionId\":\"callerSessionId\"}"
+    },
+    {
+      "schema": "PeekImportCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\"}"
+    },
+    {
+      "schema": "PeekImportCommandResult",
+      "variant": "full",
+      "wire": {
+        "path": "path",
+        "existed": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"path\":\"path\",\"existed\":true}"
+    },
+    {
+      "schema": "PeekSha",
+      "variant": "minimal",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
+      "schema": "PeekSha",
+      "variant": "full",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
       "schema": "RepoCloneCommandBody",
       "variant": "minimal",
       "wire": {
