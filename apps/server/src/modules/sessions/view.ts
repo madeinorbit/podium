@@ -13,6 +13,7 @@ import { harnessCapabilitiesFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
+import { branchStepOf } from '../issues/branch-transfer-ids'
 import { readIssue, readIssues } from '../issues/issue-reader'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import { isCloneOfStart } from '../repos/clone-follow-ups'
@@ -368,6 +369,13 @@ export async function sessionProjectionPass(
   }
 }
 
+/** What a start waits on, by the kind of the command its row names. */
+function startWaitOf(commandId: string): SessionMeta['startWait'] {
+  if (isCloneOfStart(commandId)) return 'cloning'
+  const leg = branchStepOf(commandId)
+  return leg ? (`branch-${leg}` as const) : undefined
+}
+
 /** Pure projection: only the session, its optional durable draft, and captured facts. */
 export function wireSession(
   session: Session,
@@ -380,11 +388,10 @@ export function wireSession(
 /** {@link wireSession} for a durable record read from the database (POD-6160). */
 export function wireRecord(record: SessionRecord, pass: ProjectionPass): SessionMeta {
   const projected = wireProjected(record, projectSessionMeta(record, record), record, pass)
-  // A start that waits for its repository's clone (POD-8115): what it waits on, by its kind.
-  const meta =
-    record.startWaitsOn && isCloneOfStart(record.startWaitsOn)
-      ? { ...projected, startWait: 'cloning' as const }
-      : projected
+  // A start that waits for its repository's clone (POD-8115) or a leg of its branch's transfer
+  // (POD-8071): what it waits on, by its kind.
+  const startWait = record.startWaitsOn ? startWaitOf(record.startWaitsOn) : undefined
+  const meta = startWait ? { ...projected, startWait } : projected
   if (!record.stopping) return meta
   // Being stopped for access (POD-7880): what a client app shows, not which command or for whom.
   const { when, by } = record.stopping

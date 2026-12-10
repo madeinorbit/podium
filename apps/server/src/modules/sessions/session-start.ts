@@ -95,6 +95,8 @@ import { soleMemberFor } from '../../sole-member'
 import type { SessionRow, SessionStore } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
+import { openBranchTransfer, type StartTransfer, startRevisionOf } from '../issues/branch-transfer'
+import { startTransferId } from '../issues/branch-transfer-ids'
 import { readIssue } from '../issues/issue-reader'
 import { cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand } from '../machine-commands'
@@ -311,6 +313,12 @@ export interface SessionStartInput {
    * the clone's end places the session and creates its run. Its first prompt is queued.
    */
   clone?: StartClone
+  /**
+   * THE ISSUE'S BRANCH IS ON ANOTHER MACHINE (POD-8071): the start writes the session `starting`
+   * with the branch transfer's first leg (or the repository's clone) in the same transaction, and
+   * the transfer's end creates the planned run. Its first prompt is queued. Only with `issueId`.
+   */
+  transfer?: StartTransfer
   /**
    * The folder names a place on any machine (a person's new session pinned to a machine): once
    * the machine is resolved, the start finds the repository there, or saves its clone
@@ -549,6 +557,7 @@ export class SessionStart {
       taskPrompt !== undefined &&
       !initialAttachments &&
       input.clone === undefined &&
+      input.transfer === undefined &&
       harnessSupportsInitialPrompt(agentKind) &&
       jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
@@ -633,6 +642,7 @@ export class SessionStart {
       ...(input.workFolder ? { workFolder: input.workFolder } : {}),
       ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
       ...(input.clone ? { clone: input.clone } : {}),
+      ...(input.transfer ? { transfer: input.transfer } : {}),
       withStart: async (scope) => {
         await input.withStart?.(scope)
         await queueFirstPrompt()
@@ -656,7 +666,6 @@ export class SessionStart {
     }
     return promptMessageId ? { ...spawned, promptMessageId } : spawned
   }
-
 }
 
 /**
@@ -780,6 +789,8 @@ export class SessionSpawn {
     issueWorktree?: IssueWorktreeWrite
     /** The repository's clone the start waits for (POD-8115): see `create()`'s field. */
     clone?: StartClone
+    /** The branch transfer the start waits for (POD-8071): see `create()`'s field. */
+    transfer?: StartTransfer
     /** More writes of the caller in the start's commit, after the row is inserted. */
     withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
@@ -1010,6 +1021,43 @@ export class SessionSpawn {
             }
             placed = { ...row, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
           }
+        }
+        // THE ISSUE'S BRANCH ON ANOTHER MACHINE (POD-8071), in this transaction: the transfer's
+        // first leg (or its repository's clone) is created, and its end creates the run planned
+        // here. A transfer that cannot be asked for refuses the start: nothing is written.
+        if (input.transfer && input.issueId && waitsOn === undefined) {
+          const { transfer } = input
+          const revision = startRevisionOf(row)
+          const opened = await openBranchTransfer(this.ports.store, {
+            facts: {
+              id: startTransferId(sessionId, revision),
+              for: 'start',
+              sessionId,
+              issueId: input.issueId,
+              sourceMachineId: transfer.sourceRepo.machineId,
+              sourceRepoPath: transfer.sourceRepo.path,
+              targetMachineId: machineId,
+              ...(transfer.targetRepoPath ? { targetRepoPath: transfer.targetRepoPath } : {}),
+              commit: transfer.commit,
+              candidates: [...transfer.candidates],
+              ...(transfer.startByMs ? { startByMs: transfer.startByMs } : {}),
+            },
+            sourceRepo: transfer.sourceRepo,
+            onBehalfOf: ownerUserId,
+            run: revision,
+          })
+          if ('refused' in opened) {
+            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: opened.message })
+          }
+          waitsOn = opened.waitsOn
+          const plan: PlannedStart = {
+            runId,
+            run,
+            onBehalfOf: ownerUserId,
+            cwdSuffix: [],
+            transfer: opened.facts,
+          }
+          placed = { ...placed, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
         }
         // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
         // row's own write: one still waiting on the server is never sent after the start.

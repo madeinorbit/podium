@@ -28,6 +28,9 @@
  *   carried; a switch saved during the run stays for the next start, moved on to the account
  *   the run placed the conversation for. Every other end keeps it: the next start places it
  *   again.
+ * - A first start that failed `missing-branch` on a machine that is not its issue's home, and
+ *   did not follow a transfer (`wish.afterTransfer`): the branch transfer of POD-8071 starts and
+ *   the row waits on it (`start_waits_on`) instead of failing; its end creates one second run.
  *
  * `absent` and `condition-failed` are outcomes: the row moved on, and is left as it is. Nothing
  * here throws for an expected case (POD-8058 rule 3b).
@@ -300,6 +303,25 @@ async function writeEnd(
   }
   if (!row || row.deletedAt) return false
   await settlePlacedMove(store, scope, row, command, body)
+  if (
+    command.state === 'failed' &&
+    result.step === 'work-folder' &&
+    result.reason === 'missing-branch' &&
+    result.held !== true &&
+    row.status === 'starting' &&
+    !(await newerRunOpen(store, sessionId))
+  ) {
+    // THE BRANCH IS ON THE ISSUE'S OTHER MACHINE (POD-8071): one transfer brings it, and its end
+    // creates one second run; the row stays `starting` and waits on the transfer. Loaded when
+    // first needed: the transfer's module brings the session start's with it.
+    const { startResumeTransfer } = await import('../issues/branch-transfer')
+    const commit = result.detail?.commit
+    if (
+      await startResumeTransfer(store, scope, { command, body, row, ...(commit ? { commit } : {}) })
+    ) {
+      return false
+    }
+  }
   const end = await sessionEnd(store, { row, command, body, result, failure, now })
   let status = row.status
   if (end.columns) {

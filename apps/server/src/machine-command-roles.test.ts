@@ -27,6 +27,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/sessions/upload-command.ts'),
   join(SRC, 'modules/sessions/model-commands.ts'),
   join(SRC, 'modules/sessions/workspace-peek.ts'),
+  join(SRC, 'modules/issues/branch-transfer.ts'),
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
   join(SRC, 'modules/credentials/sign-in-attempts.ts'),
@@ -193,5 +194,41 @@ describe('the approved machine operation kinds in every role', () => {
       expect(machineCommandKinds.get(kind)?.recheck, kind).toBe('use')
       expect(machineCommandKinds.endedHandlers(kind), kind).toHaveLength(1)
     }
+  })
+})
+
+/**
+ * THE BRANCH TRANSFER (POD-8071): an api process starts an issue (the first leg), the machine
+ * process applies each leg's report, the background worker expires a leg not handed over; each of
+ * them runs the leg's end handler, which creates the next leg or finishes the start. Each role's
+ * entry loads `modules/issues/branch-transfer.ts`, which defines the three kinds and their end
+ * handlers at module load.
+ */
+describe('the branch transfer kinds in every role', () => {
+  const TRANSFER = join(SRC, 'modules/issues/branch-transfer.ts')
+  for (const [role, entry] of [
+    ['api and machine (the data composition)', 'workspace-composition.ts'],
+    ['machine (the live composition)', 'live/live-composition.ts'],
+    ['worker', 'background-worker.ts'],
+  ] as const) {
+    it(`${role}: ${entry} loads them`, () => {
+      expect(loads(entry).has(TRANSFER)).toBe(true)
+    })
+  }
+
+  it('loading the data composition defines the three kinds, each with its end handler and the pack', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    for (const kind of ['branch.tips', 'branch.export', 'branch.import']) {
+      expect(machineCommandKinds.get(kind)?.recheck, kind).toBe('use')
+      expect(machineCommandKinds.endedHandlers(kind), kind).toHaveLength(1)
+    }
+    expect(machineCommandKinds.get('branch.export')?.files?.out?.bundle).toEqual({
+      maxBytes: 64 * 1024 * 1024,
+      removeAt: 'flow-end',
+    })
+    expect(machineCommandKinds.get('branch.import')?.files?.in?.bundle).toMatchObject({
+      removeAt: 'flow-end',
+    })
   })
 })

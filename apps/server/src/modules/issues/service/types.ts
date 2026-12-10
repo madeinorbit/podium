@@ -257,6 +257,8 @@ export interface IssueDeps {
     workFolder?: import('@podium/protocol/daemon').IssueWorkFolderPlan
     /** What the issue's start wrote, for the run's end (POD-8068). */
     issueWorktree?: import('@podium/protocol/daemon').IssueWorktreeWrite
+    /** The issue's branch comes from another machine first (POD-8071). */
+    transfer?: import('../branch-transfer').StartTransfer
   }): Promise<SpawnedSessionResult>
   /**
    * Read-only git questions in issue workflows, including parent-branch detection. This port

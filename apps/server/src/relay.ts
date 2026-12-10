@@ -2789,6 +2789,7 @@ export class SessionRegistry {
           ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
           ...(o.workFolder ? { workFolder: o.workFolder } : {}),
           ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
+          ...(o.transfer ? { transfer: o.transfer } : {}),
         }),
       agentProfiles,
       repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),

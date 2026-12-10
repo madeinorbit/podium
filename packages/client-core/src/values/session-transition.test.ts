@@ -32,6 +32,48 @@ describe('sessionTransition (POD-6399)', () => {
     expect(sessionTransition({ status: 'starting', revision: 1 })?.kind).not.toBe('cloning')
   })
 
+  it('names the step of a branch transfer and the machine it waits for (POD-8071)', () => {
+    const at = (step: 'tips' | 'export' | 'import') => ({
+      status: 'starting' as const,
+      startWait: `branch-${step}` as const,
+      revision: 1,
+      machineName: 'studio',
+    })
+    expect(sessionTransition(at('tips'))).toEqual({
+      kind: 'branch-transfer',
+      step: 'tips',
+      machine: 'studio',
+    })
+    // The session's machine offline: a leg it takes waits for it; the export runs elsewhere.
+    expect(sessionTransition(at('import'), false)).toEqual({
+      kind: 'branch-transfer',
+      step: 'import',
+      machine: 'studio',
+      waiting: true,
+    })
+    expect(sessionTransition(at('export'), false)).toEqual({
+      kind: 'branch-transfer',
+      step: 'export',
+      machine: 'studio',
+    })
+    expect(
+      sessionTransitionLabel({ kind: 'branch-transfer', step: 'tips', machine: 'studio' }),
+    ).toBe('Asking studio what it has… Stop or delete the session to cancel.')
+    expect(
+      sessionTransitionLabel({
+        kind: 'branch-transfer',
+        step: 'import',
+        machine: 'studio',
+        waiting: true,
+      }),
+    ).toBe(
+      'Sending the branch to studio… waiting for studio. Stop or delete the session to cancel.',
+    )
+    expect(sessionTransitionLabel({ kind: 'branch-transfer', step: 'export' })).toBe(
+      'Packing the branch on its machine… Stop or delete the session to cancel.',
+    )
+  })
+
   it('is nothing once the controller acknowledged it, whatever the status says', () => {
     // A session that exited on its own keeps desired running: not "Starting…".
     expect(

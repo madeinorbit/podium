@@ -15,6 +15,7 @@ import {
   issueRefsPattern,
   joinMachinePath,
   type MachineId,
+  machinePathsEqual,
   parseGitWorktreeList,
   type SessionId,
   type SessionMeta,
@@ -45,6 +46,7 @@ import type { LocalRefreshChange } from '../../local-refresh'
 import { MachineCommandRefusedError, type MachineCommandView } from '../../machine-commands'
 import { shellActivityInputs } from '../../sessions/session-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
+import { BRANCH_START_BY_MS, type StartTransfer } from '../branch-transfer'
 import { deepestOwner } from '../folder-owner'
 import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
@@ -518,6 +520,7 @@ export class IssueGitWorkflowModule {
       throw new IssueRefusal(`no machine for this worktree: ${row.worktreePath ?? row.repoPath}`)
     }
     const planned = await this.planStartWorktree(row, homeMachineId, startMachineId)
+    const transfer = await this.planStartTransfer(row, planned, homeMachineId !== undefined)
     // THE START IN ONE TRANSACTION: the issue's columns, its planned worktree, and the session
     // row with its run (or the `worktree.ensure`). A failure writes none of them.
     return await this.store.d.store.transact(async (): Promise<IssueStartResult> => {
@@ -608,6 +611,7 @@ export class IssueGitWorkflowModule {
         machineId: planned.machineId,
         workFolder: planned.plan,
         issueWorktree: { ...issueWorktree, issueStart: true },
+        ...(transfer ? { transfer } : {}),
       })
       return {
         ...wire,
@@ -699,6 +703,55 @@ export class IssueGitWorkflowModule {
         branch,
         create: row.parentBranch ? { startPoint: `refs/heads/${row.parentBranch}` } : {},
       },
+    }
+  }
+
+  /**
+   * THE BRANCH A START NEEDS FROM ANOTHER MACHINE (POD-8071), from rows only, or `undefined` when
+   * the start's machine is the branch's home (no transfer at all: the run is created at once). A
+   * preserved branch comes from the machine the issue was last on; a new branch's parent branch
+   * comes from the machine of the issue's repository. Integration branches reach no shared remote,
+   * so the commits move machine to machine; the run then makes the folder from the commit id. A
+   * recorded worktree is adopted where it is, and a new branch without a parent branch is made
+   * from the target's own HEAD: neither needs a transfer.
+   */
+  private async planStartTransfer(
+    row: IssueRow,
+    planned: { readonly machineId: MachineId; readonly repoPath: string; readonly branch: string },
+    pinned: boolean,
+  ): Promise<StartTransfer | undefined> {
+    if (row.worktreePath && row.branch) return undefined
+    const wanted = row.branch ?? row.parentBranch
+    if (!wanted) return undefined
+    const repos = await this.store.d.store.repos.listRepos()
+    const atPath = repos.filter((repo) => machinePathsEqual(repo.path, row.repoPath))
+    // A pinned start brings the branch from the other machine that has the checkout the issue
+    // names (a checkout with no origin may have the same path on both); an unpinned start runs
+    // where that checkout is, and brings nothing.
+    if (!pinned) return undefined
+    const source = atPath.find((repo) => repo.machineId !== planned.machineId)
+    if (!source) return undefined
+    // The target's checkout by path: the identity rule found it, or it has the same path (a
+    // checkout with no origin has no identity, and is matched by its path only).
+    const target = repos.find(
+      (repo) =>
+        repo.machineId === planned.machineId && machinePathsEqual(repo.path, planned.repoPath),
+    )
+    return {
+      sourceRepo: {
+        machineId: source.machineId,
+        path: source.path,
+        originUrl: source.originUrl,
+        repoId: source.repoId,
+        prefix: source.prefix,
+      },
+      commit: `refs/heads/${wanted}`,
+      candidates: [
+        ...(row.parentBranch ? [`refs/heads/${row.parentBranch}`] : []),
+        `refs/heads/${planned.branch}`,
+      ],
+      ...(target ? { targetRepoPath: target.path } : {}),
+      startByMs: BRANCH_START_BY_MS,
     }
   }
 

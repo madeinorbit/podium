@@ -54,6 +54,10 @@ import './modules/sessions/deliver-command'
 // A deleted session's end on its machine (POD-8066): created by whichever process deletes the
 // session (an api request, the machine's own report, a sign-in's end), ended wherever it ends.
 import './modules/sessions/session-remove-command'
+// Bringing an issue's branch to another machine (POD-8071): the first leg is created by the
+// process that starts the issue or ends the failed run; each leg's end, in whichever role ended
+// it (the worker's expiry included), creates the next one or finishes the start.
+import './modules/issues/branch-transfer'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

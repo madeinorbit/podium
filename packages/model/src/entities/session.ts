@@ -559,9 +559,10 @@ export const SessionMetaEntity = z.object({
   spawnFailure: z.string().optional(),
   /** Being stopped for access (POD-7880); absent: not. */
   stopping: SessionStopping.optional(),
-  /** What a `starting` session's start waits on before its run exists (POD-8115): `cloning`,
-   *  its repository's clone onto its machine. Absent: nothing. */
-  startWait: z.enum(['cloning']).optional(),
+  /** What a `starting` session's start waits on before its run exists: `cloning`, its
+   *  repository's clone onto its machine (POD-8115); `branch-tips`, `branch-export`,
+   *  `branch-import`, a leg of its issue's branch transfer (POD-8071). Absent: nothing. */
+  startWait: z.enum(['cloning', 'branch-tips', 'branch-export', 'branch-import']).optional(),
   // NOT HERE (POD-6764): who controls the terminal and its size, how many
   // clients watch, whether it is busy, its gated requests, last input time and
   // context use. A saved copy of any of them would be wrong tomorrow, so they

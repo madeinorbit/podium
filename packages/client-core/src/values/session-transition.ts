@@ -24,6 +24,14 @@ export type SessionTransition =
   /** A new session's repository is being cloned onto its machine (POD-8115): its start waits
    *  for the clone, however long; stopping or deleting the session ends the wait. */
   | { readonly kind: 'cloning'; readonly machine?: string }
+  /** The issue's branch is being brought to the session's machine (POD-8071): the step, and
+   *  whether that machine is connected (a leg it has not taken waits for it). */
+  | {
+      readonly kind: 'branch-transfer'
+      readonly step: 'tips' | 'export' | 'import'
+      readonly machine?: string
+      readonly waiting?: true
+    }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
       readonly kind: 'refused'
@@ -61,6 +69,15 @@ export function sessionTransition(
     return session.machineName
       ? { kind: 'cloning', machine: session.machineName }
       : { kind: 'cloning' }
+  }
+  if (session?.status === 'starting' && session.startWait?.startsWith('branch-')) {
+    const step = session.startWait.slice('branch-'.length) as 'tips' | 'export' | 'import'
+    return {
+      kind: 'branch-transfer',
+      step,
+      ...(session.machineName ? { machine: session.machineName } : {}),
+      ...(machineOnline === false && step !== 'export' ? { waiting: true as const } : {}),
+    }
   }
   if (
     session?.status === 'starting' &&
@@ -105,6 +122,16 @@ export function sessionTransitionLabel(t: SessionTransition): string {
       return t.machine ? `Waiting for ${t.machine}…` : 'Waiting for the machine…'
     case 'cloning':
       return `Cloning onto ${t.machine ?? 'the machine'}… Stop or delete the session to cancel.`
+    case 'branch-transfer': {
+      const target = t.machine ?? 'the machine'
+      const text =
+        t.step === 'tips'
+          ? `Asking ${target} what it has`
+          : t.step === 'export'
+            ? 'Packing the branch on its machine'
+            : `Sending the branch to ${target}`
+      return `${text}…${t.waiting ? ` waiting for ${target}.` : ''} Stop or delete the session to cancel.`
+    }
     case 'resume-timeout':
       return 'Resume timed out waiting for the agent. The request may still complete.'
     case 'refused':

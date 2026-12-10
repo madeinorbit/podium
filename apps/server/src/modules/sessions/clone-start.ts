@@ -27,7 +27,7 @@
  */
 import type { MachineId, SessionId } from '@podium/model'
 import { joinMachinePath, type UserId } from '@podium/model'
-import { SessionRunCommandBody } from '@podium/protocol/daemon'
+import { BranchTransferFacts, SessionRunCommandBody } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { z } from 'zod'
 import { asSystemWrite } from '../../plain-command-scope'
@@ -70,6 +70,11 @@ export const PlannedStart = z.object({
   onBehalfOf: z.string().min(1).max(256),
   /** The session's folder below the repository's root, as path segments. */
   cwdSuffix: z.array(z.string().min(1).max(4096)).max(256),
+  /**
+   * The start waits for its issue's branch (POD-8071): the transfer's facts, for the clone's end
+   * that goes on to the first leg (the legs carry them in their bodies).
+   */
+  transfer: BranchTransferFacts.optional(),
 })
 export type PlannedStart = z.infer<typeof PlannedStart>
 
@@ -78,7 +83,11 @@ export const cloneFailureSentence = (machine: string, reason: string): string =>
   `Couldn't start: the repository could not be cloned onto ${machine} (${reason})`
 
 /** The columns of a first start that failed before any process ran (as `run-end.ts` writes). */
-function failedStartColumns(row: SessionRow, failure: string, now: string): SessionColumnPatch {
+export function failedStartColumns(
+  row: SessionRow,
+  failure: string,
+  now: string,
+): SessionColumnPatch {
   return {
     status: 'exited',
     exitCode: -1,
@@ -100,7 +109,7 @@ function failedStartColumns(row: SessionRow, failure: string, now: string): Sess
 }
 
 /** The plan on the row, or `undefined` when it does not read. */
-function plannedStartOf(row: SessionRow): PlannedStart | undefined {
+export function plannedStartOf(row: SessionRow): PlannedStart | undefined {
   if (!row.startRunJson) return undefined
   try {
     const parsed = PlannedStart.safeParse(JSON.parse(row.startRunJson))
@@ -173,7 +182,7 @@ async function writeAfterClone(
 }
 
 /** Create the planned run; the reason it was not created, or `undefined`. */
-async function createPlannedRun(
+export async function createPlannedRun(
   store: SessionStore,
   machineId: MachineId,
   sessionId: SessionId,
@@ -201,7 +210,7 @@ async function createPlannedRun(
 }
 
 /** A start's failure, while the row is as `condition` says. */
-async function writeFailure(
+export async function writeFailure(
   store: SessionStore,
   scope: WriteScope,
   row: SessionRow,
@@ -254,7 +263,13 @@ export async function endStartWait(
   )
   if (ended.kind !== 'updated') return false
   const command = await getMachineCommand(store, waitsOn)
-  if (command && command.endedAt === null && !command.handedOver) {
+  // A clone already running finishes (its repository is registered). A leg of a branch transfer
+  // is cancelled even when handed over: its machine is told at once, or at its next connect.
+  if (
+    command &&
+    command.endedAt === null &&
+    (!command.handedOver || command.kind.startsWith('branch.'))
+  ) {
     await cancelMachineCommand(store, waitsOn)
   }
   return true

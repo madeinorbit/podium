@@ -13,7 +13,7 @@
  * | flow                         | effect id                                  | owner    |
  * |------------------------------|--------------------------------------------|----------|
  * | a new session's first start  | `eff_clone-start_<session id>_<run number>`  | POD-8115 |
- * | a branch transfer            | `eff_clone-branch_<transfer id>` (POD-8071 adds it) |  |
+ * | a branch transfer            | `eff_clone-branch_<session id>_<run number>` | POD-8071 |
  * | a session handoff            | `eff_clone-handoff_<move id>` (POD-8072 adds it)    |  |
  *
  * A prefix is added with the code that creates it: no flow here waits on a clone nothing creates.
@@ -31,7 +31,8 @@ import {
 
 /** The flows a clone can serve, by its id. */
 export type CloneFollowUp = {
-  readonly kind: 'start'
+  /** `start`: a new session's first start; `branch`: the branch transfer of an issue's start. */
+  readonly kind: 'start' | 'branch'
   readonly sessionId: SessionId
   readonly run: number
 }
@@ -39,7 +40,7 @@ export type CloneFollowUp = {
 /** How the clone and its registration ended, for the flow that follows it. */
 export type CloneOutcome = { readonly repoPath: string } | { readonly failed: string }
 
-const PREFIX = { start: 'eff_clone-start_' } as const
+const PREFIX = { start: 'eff_clone-start_', branch: 'eff_clone-branch_' } as const
 
 /** The effect id of the clone a flow needs. */
 export function cloneEffectId(followUp: CloneFollowUp): string {
@@ -50,7 +51,7 @@ export function cloneEffectId(followUp: CloneFollowUp): string {
 export function cloneFollowUpOf(commandId: string): CloneFollowUp | undefined {
   const effectId = effectIdOfCommand(commandId)
   if (effectId === undefined) return undefined
-  for (const kind of ['start'] as const) {
+  for (const kind of ['start', 'branch'] as const) {
     if (!effectId.startsWith(PREFIX[kind])) continue
     const rest = effectId.slice(PREFIX[kind].length)
     const cut = rest.lastIndexOf('_')
@@ -81,10 +82,16 @@ export async function afterClone(
   if (followUp === undefined) return
   // Loaded when first needed: this file is loaded with the clone kind by every role, and the
   // session start's module brings the session commands with it.
-  const { continueStartAfterClone } = await import('../sessions/clone-start')
   switch (followUp.kind) {
-    case 'start':
+    case 'start': {
+      const { continueStartAfterClone } = await import('../sessions/clone-start')
       await continueStartAfterClone(command, ctx, followUp, outcome)
       return
+    }
+    case 'branch': {
+      const { continueTransferAfterClone } = await import('../issues/branch-transfer')
+      await continueTransferAfterClone(command, ctx, followUp, outcome)
+      return
+    }
   }
 }
