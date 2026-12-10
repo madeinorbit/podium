@@ -117,6 +117,12 @@ const entry = (registration: string): RelayArm => ({ kind: 'entry', registration
 /** The procs of every relay router the allowlist names proc by proc. */
 export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'sync.submit': entry('*'),
+  // A machine command's record (POD-8015): a create and a cancel are reached only inside a
+  // `sync.submit` envelope (there is no direct arm); `wait` and `list` read records.
+  'effects.create': entry('effects.create'),
+  'effects.cancel': entry('effects.cancel'),
+  'effects.wait': READ,
+  'effects.list': READ,
   'repos.inferFromPath': READ,
   'features.state': READ,
   'quota.summary': READ,

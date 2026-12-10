@@ -78,6 +78,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_links: bounded(
     'One row per machine with a live link; its holder deletes it when the link ends or the holder stops (POD-8030).',
   ),
+  machine_quota_readings: bounded(
+    "One row per machine that ever reported its quota; each report replaces the machine's row.",
+  ),
   git_watch_lists: bounded('One row per machine that ever watched a ref.'),
   git_ref_tips: bounded(
     "One row per ref a machine watches now; a ref leaves with the machine's list (POD-7677).",

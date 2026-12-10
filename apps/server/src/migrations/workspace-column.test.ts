@@ -84,6 +84,11 @@ const CREATED_AFTER_M1 = new Set([
   'native_login_attempts',
   // Created already keyed by workspace: the saved terminal activity (POD-8050).
   'session_activity',
+  // Created already keyed by workspace: which server process holds a machine's link
+  // (POD-8030), each machine's newest quota report and each session's last context reading.
+  'machine_links',
+  'machine_quota_readings',
+  'session_context_use',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */
@@ -108,9 +113,6 @@ const DROPPED_AFTER_M1 = [
 
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
 const RENAMED = ['changes', 'sync_feed', 'sync_kind']
-
-/** Historical insert guards refuse a generic row; the fixture records the exceptions. */
-const UNSEEDABLE = removedDeliveryStorage.historical.unseedable
 
 type Row = Record<string, unknown>
 
@@ -238,9 +240,12 @@ describe('workspace column migration (M1)', () => {
 
   it('upgrades a fixture with rows in nearly every workspace table', () => {
     expect(applied.map((name) => name.replace(/^\d+_/, ''))).toEqual(['workspace-column'])
-    expect(WORKSPACE_TABLES.length).toBeGreaterThan(100)
+    // A floor, not a count: tables removed since M1 and those listed in CREATED_AFTER_M1 leave 84.
+    expect(WORKSPACE_TABLES.length).toBeGreaterThan(80)
     const empty = WORKSPACE_TABLES.filter((table) => before.get(table)?.length === 0)
-    expect(empty).toEqual(UNSEEDABLE)
+    // The tables whose insert guards refused a generic row (ship_orders and its claims) left the
+    // manifest with the shipper (POD-8250): every workspace table now takes one.
+    expect(empty).toEqual([])
     for (const table of RENAMED) {
       expect(before.get(table)?.length, table).toBeGreaterThan(0)
       expect(Object.keys(before.get(table)?.[0] ?? {}), table).toContain('tenant_id')
