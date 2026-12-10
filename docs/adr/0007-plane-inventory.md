@@ -245,7 +245,7 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `harnessExecRequest` | C/c | |
 | `headlessTurnRequest` `headlessInterrupt` `headlessTurnAck` `headlessBind` | C/c | |
 | `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` | C/c | |
-| `fileReadRequest` `fileAssetRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
+| `fileReadRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
 | `approvalExecRequest` | C/c | |
 | `agentRelayResult` | C/c | **Agent relay only** |
 | `sessionOpenUrlCallback` `sessionOpenUrlDismiss` | C/c | Forwarded to owning daemon |
@@ -270,7 +270,7 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `usageResult` `agentQuotaResult` `imageUploadResult` `memoryBreakdownResult` | C/c | |
 | `sessionResumeRef` | C/c | Pairs with `sessionResumeRefAck` (**D2**) |
 | `sessionCwd` | C/c | May trigger durable session/issue updates in service |
-| `fileReadResult` `fileAssetResult` `fileWriteResult` `dirListResult` | C/c | |
+| `fileReadResult` `fileWriteResult` `dirListResult` | C/c | |
 | `approvalExecResult` | C/c | |
 | `agentRelayRequest` | C/c | **Agent relay only** |
 | `handoffExportResult` `handoffChunkReadResult` `handoffImportChunkResult` `handoffImportResult` `handoffBindingFinalizeResult` | C/c | |

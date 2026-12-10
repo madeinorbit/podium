@@ -45,6 +45,38 @@ registerQueryKind(MACHINE_QUERY_KINDS.fileRead, async (request, { signal }) => {
   return result
 })
 
+/**
+ * A slice of a file's bytes (POD-8194). The server filled the sandbox from its rows; the daemon
+ * checks it again here, as for `file.read`, and changes nothing.
+ */
+registerQueryKind(MACHINE_QUERY_KINDS.fileAsset, async (request) => {
+  if (request.cwd === undefined || request.knownPath === undefined) {
+    throw new QueryFailure('The server did not supply the file sandbox.', 'forbidden')
+  }
+  if ('root' in request && request.repoRoot === undefined) {
+    throw new QueryFailure('repository root required', 'forbidden')
+  }
+  const result = await readAssetSandboxed({
+    cwd: request.cwd,
+    path: request.path,
+    knownPath: request.knownPath,
+    ...('repoRoot' in request && request.repoRoot !== undefined
+      ? { repoRoot: request.repoRoot }
+      : {}),
+    offset: request.offset,
+    length: request.length,
+  })
+  if (!result.ok || result.dataBase64 === undefined || result.size === undefined) {
+    fileRefusal(result.error)
+    throw new QueryFailure(result.error ?? 'not found')
+  }
+  return {
+    size: result.size,
+    contentType: result.contentType ?? 'application/octet-stream',
+    dataBase64: result.dataBase64,
+  }
+})
+
 registerQueryKind(MACHINE_QUERY_KINDS.fileList, async (request) => {
   const result = await listDirSandboxed(request)
   fileRefusal(result.error)
@@ -91,30 +123,10 @@ async function handleImageUpload(
  *  hanging until its 10s timeout (audit P0-1) — reply with an error result. */
 export const fileHandlers: Pick<
   ControlHandlers,
-  'fileAssetRequest' | 'fileWriteRequest' | 'dirListRequest' | 'imageUploadRequest'
+  'fileWriteRequest' | 'dirListRequest' | 'imageUploadRequest'
 > = {
   imageUploadRequest: (ctx, msg) => {
     void handleImageUpload(ctx, msg)
-  },
-  fileAssetRequest: (ctx, msg) => {
-    void readAssetSandboxed({
-      cwd: msg.cwd,
-      path: msg.path,
-      knownPath: msg.knownPath,
-      ...(msg.repoRoot !== undefined ? { repoRoot: msg.repoRoot } : {}),
-      ...(msg.offset !== undefined ? { offset: msg.offset } : {}),
-      ...(msg.length !== undefined ? { length: msg.length } : {}),
-    })
-      .then((r) => ctx.send({ type: 'fileAssetResult', requestId: msg.requestId, ...r }))
-      .catch((err) =>
-        ctx.send({
-          type: 'fileAssetResult',
-          requestId: msg.requestId,
-          ok: false,
-          path: msg.path,
-          error: String(err),
-        }),
-      )
   },
   fileWriteRequest: (ctx, msg) => {
     void writeFileSandboxed({

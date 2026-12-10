@@ -10,11 +10,7 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import type {
-  FileAssetResultMessage,
-  FileReadAnswer,
-  FileWriteResultMessage,
-} from '@podium/protocol'
+import type { FileReadAnswer, FileWriteResultMessage } from '@podium/protocol'
 
 import { FILE_READ_MAX_BYTES } from '@podium/protocol'
 
@@ -245,7 +241,18 @@ const ASSET_CONTENT_TYPES: Record<string, string> = {
   flac: 'audio/flac',
 }
 
-type AssetResult = Omit<FileAssetResultMessage, 'type' | 'requestId'>
+/** What one asset read found: the bytes of the slice, or why there are none. */
+interface AssetResult {
+  ok: boolean
+  path: string
+  /** Base64-encoded file bytes (images etc.). */
+  dataBase64?: string
+  contentType?: string
+  tooLarge?: boolean
+  /** Total file size in bytes, so a ranged reader can loop. */
+  size?: number
+  error?: string
+}
 
 /** Read a (possibly binary) asset's bytes for the markdown preview, sandboxed to the
  *  session cwd exactly like readFileSandboxed. Returns base64 + a content-type.

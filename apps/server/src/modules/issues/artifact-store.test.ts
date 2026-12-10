@@ -15,6 +15,7 @@ import {
   type IssueId,
   joinMachinePath,
 } from '@podium/model'
+import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -27,15 +28,14 @@ function fakeRpc(
   dirs: Record<string, { name: string; isDir: boolean }[]> = {},
 ): ArtifactRpc {
   return {
-    async readAsset(input) {
-      const buf = files[input.path]
+    async readSlice(target, offset, length) {
+      const buf = files[target.path]
       if (!buf) return { ok: false, error: 'not found' }
-      const offset = input.offset ?? 0
-      const length = input.length ?? buf.length
       return {
         ok: true,
-        dataBase64: buf.subarray(offset, offset + length).toString('base64'),
+        bytes: buf.subarray(offset, offset + length),
         size: buf.length,
+        contentType: 'application/octet-stream',
       }
     },
     async listDir(input) {
@@ -242,14 +242,16 @@ describe.each([
       expect(await keysUnder(files, 'artifacts/iss_1')).toEqual([])
     })
 
-    it('pulls large files chunk by chunk (multiple ranged round-trips)', async () => {
-      const big = Buffer.alloc(9 * 1024 * 1024, 7) // > 4MB chunk → 3 pulls
-      const calls: Array<number | undefined> = []
+    it('pulls a 12 MiB file whole, in slices of at most the file.asset limit', async () => {
+      const big = Buffer.alloc(12 * 1024 * 1024)
+      for (let i = 0; i < big.length; i++) big[i] = (i * 31 + 7) & 0xff
+      const calls: Array<{ offset: number; length: number; got: number }> = []
       const rpc = fakeRpc({ '/wt/big.bin': big })
-      const inner = rpc.readAsset.bind(rpc)
-      rpc.readAsset = async (i) => {
-        calls.push(i.offset)
-        return await inner(i)
+      const inner = rpc.readSlice.bind(rpc)
+      rpc.readSlice = async (target, offset, length) => {
+        const slice = await inner(target, offset, length)
+        calls.push({ offset, length, got: slice.ok ? slice.bytes.length : -1 })
+        return slice
       }
       const store = make(rpc)
       const snap = await store.snapshot({
@@ -257,7 +259,12 @@ describe.each([
         root: '/wt',
         sourcePath: 'big.bin',
       })
-      expect(calls.length).toBe(3)
+      // 12 MiB over 3,141,632-byte slices: four full ones and a fifth of the rest.
+      expect(calls.length).toBe(Math.ceil(big.length / FILE_ASSET_CHUNK_BYTES))
+      expect(calls.every((call) => call.length <= FILE_ASSET_CHUNK_BYTES)).toBe(true)
+      expect(calls.map((call) => call.offset)).toEqual(
+        calls.map((_, index) => index * FILE_ASSET_CHUNK_BYTES),
+      )
       expect(snap.files[0]?.size).toBe(big.length)
       const r = await readWhole(store, asIssueId('iss_1'), snap.artifactId, 'big.bin')
       expect(r?.bytes.equals(big)).toBe(true)
@@ -324,10 +331,11 @@ describe.each([
     it('enforces the per-file cap', async () => {
       const rpc = fakeRpc({ '/wt/huge.bin': Buffer.from('x') })
       // Lie about the size so the test does not allocate 100MB.
-      rpc.readAsset = async () => ({
+      rpc.readSlice = async () => ({
         ok: true,
-        dataBase64: Buffer.from('x').toString('base64'),
+        bytes: Buffer.from('x'),
         size: ARTIFACT_FILE_CAP_BYTES + 1,
+        contentType: 'application/octet-stream',
       })
       const store = make(rpc)
       await expect(

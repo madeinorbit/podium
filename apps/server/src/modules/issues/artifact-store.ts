@@ -26,15 +26,17 @@ import {
   normalizeMachinePath,
   resolveMachinePath,
 } from '@podium/model'
+import { FILE_ASSET_CHUNK_BYTES } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
+import type { AssetSlice } from '../files/asset-query'
 
 /**
  * Permanent artifact snapshot store (#441), on the workspace's
  * blob store (POD-6963 design 2.4).
  *
  * At `artifact-add` time the server pulls the file bytes from the owning daemon
- * (existing readAsset RPC, chunked for large files) and stores each member at
+ * (the `file.asset` machine query, in slices for large files) and stores each member at
  * `artifacts/<issueId>/<artifactId>/<relpath...>`, so artifacts survive tmp
  * cleanup / worktree deletion / the machine going offline. On local disk that
  * key is the path under the state directory it always was. The stored copy is
@@ -56,8 +58,8 @@ import type { ArtifactUploadsRepository } from '../../store/artifact-uploads'
  * (design 2.8); this store does not call the fence.
  */
 
-/** Per-round-trip pull size — must stay under the daemon's MAX_ASSET_BYTES slice clamp. */
-const PULL_CHUNK_BYTES = 4 * 1024 * 1024
+/** Per-round-trip pull size: the `file.asset` query's largest slice (POD-8194). */
+const PULL_CHUNK_BYTES = FILE_ASSET_CHUNK_BYTES
 
 const CONTENT_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -143,22 +145,17 @@ export interface ArtifactUploadInput {
   dataBase64: string
 }
 
-/** The two daemon RPCs the snapshotter rides (DaemonRpcService, structurally). */
+/**
+ * How the snapshotter reaches a machine: a slice of a file's bytes through the `file.asset`
+ * machine query (POD-8194, `files/asset-query.ts`), and the daemon's sandboxed listing.
+ */
 export interface ArtifactRpc {
-  readAsset(input: {
-    machineId?: MachineId
-    root: string
-    path: string
-    offset?: number
-    length?: number
-  }): Promise<{
-    ok: boolean
-    dataBase64?: string
-    contentType?: string
-    tooLarge?: boolean
-    size?: number
-    error?: string
-  }>
+  /** At most {@link FILE_ASSET_CHUNK_BYTES} bytes at `offset`; `size` is the whole file's. */
+  readSlice(
+    target: { machineId?: MachineId; root: string; path: string },
+    offset: number,
+    length: number,
+  ): Promise<AssetSlice>
   listDir(input: { machineId?: MachineId; root: string; path?: string }): Promise<{
     ok: boolean
     path: string
@@ -827,13 +824,13 @@ export class IssueArtifactStore {
           controller.close()
           return
         }
-        const r = await rpc.readAsset({ ...target, path: srcAbs, offset, length: PULL_CHUNK_BYTES })
-        if (!r.ok || r.dataBase64 == null) {
-          controller.error(new Error(`cannot read ${srcAbs}: ${r.error ?? 'read failed'}`))
+        const r = await rpc.readSlice({ ...target, path: srcAbs }, offset, PULL_CHUNK_BYTES)
+        if (!r.ok) {
+          controller.error(new Error(`cannot read ${srcAbs}: ${r.error}`))
           return
         }
-        const buf = Buffer.from(r.dataBase64, 'base64')
-        total = r.size ?? buf.length
+        const buf = r.bytes
+        total = r.size
         if (total > ARTIFACT_FILE_CAP_BYTES) {
           controller.error(
             new Error(

@@ -45,14 +45,8 @@ describe('websocket compression eligibility', () => {
     expect(shouldCompressWebSocketFrame(new Uint8Array(WS_COMPRESSION_MAX_BYTES + 1))).toBe(false)
   })
 
-  it('skips base64 envelopes carrying already-compressed assets', () => {
+  it('skips base64 image uploads', () => {
     const bytes = 'x'.repeat(WS_COMPRESSION_MIN_BYTES)
-    expect(
-      shouldCompressWebSocketFrame(bytes, {
-        type: 'fileAssetResult',
-        contentType: 'image/png',
-      }),
-    ).toBe(false)
     expect(shouldCompressWebSocketFrame(bytes, { type: 'imageUploadRequest' })).toBe(false)
   })
 

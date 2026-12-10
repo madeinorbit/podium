@@ -8,12 +8,7 @@ import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
-import {
-  DirListResultMessage,
-  FileAssetResultMessage,
-  FileWriteResultMessage,
-  ImageUploadResultMessage,
-} from './files'
+import { DirListResultMessage, FileWriteResultMessage, ImageUploadResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { GitHubCliResultMessage } from './github'
 import {
@@ -148,7 +143,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   HostMetricsMessage,
   TranscriptDeltaMessage,
   TranscriptReadResultMessage,
-  FileAssetResultMessage,
   FileWriteResultMessage,
   DirListResultMessage,
   SessionOpenUrlMessage,

@@ -112,6 +112,7 @@ import { registerMemberRoutes } from './member-routes'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
@@ -1127,6 +1128,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   app.use('/files/*', cors())
   app.use('/files/*', boundary)
   app.use('/files/*', guard)
+  // A process without the machine role holds no daemon link: its asks go to the link holder.
+  const assetQueries = runs.machine
+    ? machine.registry.modules.machineQueries
+    : machineQueriesWithoutLinks(api.store, installation.machineQueryPipe)
   registerAssetRoute(app, {
     mayRead: async (request, target) => {
       const access = privateResourceAccess(
@@ -1141,12 +1146,19 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         ? await access.ownsSession(target.sessionId)
         : await access.mayReadMachineFiles(target.machineId)
     },
-    readAsset: async (a) => await machine.registry.modules.rpc.readAsset(a),
     allowsRoot: async (root, machineId) =>
-      (await machine.repos.inferFromPath(
-        root,
-        machineId ?? (await machine.registry.modules.machines.defaultMachine()),
-      )) !== undefined,
+      (await machine.repos.inferFromPath(root, machineId)) !== undefined,
+    // Rows only (POD-8194): the root's machine, the session's machine and cwd, then a
+    // `file.asset` query, over this process's link or through the link holder.
+    rootMachine: async (root) => await assetRootMachine(api.store, root),
+    readSlice: async (target, offset, length, signal) =>
+      await readAssetSlice(
+        { queries: assetQueries, store: api.store },
+        target,
+        offset,
+        length,
+        signal,
+      ),
   })
   // Permanent artifact snapshots (#441) — server-local, no daemon hop.
   registerArtifactRoute(

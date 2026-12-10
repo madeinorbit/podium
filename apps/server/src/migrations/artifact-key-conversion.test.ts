@@ -61,7 +61,7 @@ function legacyMember(rel: string, bytes = rel): string {
 
 const store = () =>
   artifactStoreOnDisk(state, {
-    readAsset: async () => ({ ok: false, error: 'unused' }),
+    readSlice: async () => ({ ok: false, error: 'unused' }),
     listDir: async () => ({ ok: false, path: '', entries: [], error: 'unused' }),
   })
 

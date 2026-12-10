@@ -7618,7 +7618,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     const base = mkdtempSync(join(tmpdir(), 'podium-chat-claim-'))
     const h = await harness([sess('/wt')])
     const artifacts = artifactStoreOnDisk(base, {
-      readAsset: async () => ({ ok: false, error: 'no worktree reads here' }),
+      readSlice: async () => ({ ok: false, error: 'no worktree reads here' }),
       listDir: async () => ({ ok: false, path: '', entries: [], error: 'not a directory' }),
     })
     const files = new LocalBlobStorage({ stateDir: base }).forWorkspace(SELF_HOSTED_WORKSPACE_ID)
@@ -8004,10 +8004,10 @@ describe('IssueService panelArtifactRead (reading a snapshot back — POD-1999)'
       const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00, 0xfe])
       const rpc = {
         // The daemon's file surface, stubbed to answer for one source file.
-        readAsset: async (i: { path: string }) =>
-          i.path === '/wt/issue-1/shots/a.png'
-            ? { ok: true, dataBase64: png.toString('base64'), size: png.length }
-            : { ok: false, error: `no such file ${i.path}` },
+        readSlice: async (target: { path: string }) =>
+          target.path === '/wt/issue-1/shots/a.png'
+            ? { ok: true as const, bytes: png, size: png.length, contentType: 'image/png' }
+            : { ok: false as const, error: `no such file ${target.path}` },
         listDir: async () => ({ ok: false, path: '', entries: [], error: 'not a directory' }),
       }
       const h = await harness([sess('/wt')])

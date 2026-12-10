@@ -56,7 +56,14 @@ function contained(root: string, path: string, knownPath = false): string {
   return absolute
 }
 
-async function forRead(request: ReadRequest, ctx: ForMachineContext): Promise<ReadRequest> {
+/**
+ * Fill a read's sandbox from stored facts: the session row's cwd and its transcript-known paths,
+ * or the registered repository of a root. `file.asset` (`asset-query.ts`) prepares the same way.
+ */
+export async function prepareFileRead(
+  request: ReadRequest,
+  ctx: ForMachineContext,
+): Promise<ReadRequest> {
   if ('sessionId' in request) {
     const row = await ctx.store.sessions.loadSession(request.sessionId)
     if (!row || row.machineId !== ctx.machineId) forbidden('session not found')
@@ -91,7 +98,7 @@ defineQueryKind({
   kind: K.fileRead,
   serverFields: ['cwd', 'knownPath', 'repoRoot'],
   mayAsk: mayRead,
-  forMachine: forRead,
+  forMachine: prepareFileRead,
 })
 
 defineQueryKind({

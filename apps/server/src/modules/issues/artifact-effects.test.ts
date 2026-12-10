@@ -43,16 +43,15 @@ const WORKTREE = '/r/.worktrees/art'
 function fakeRpc(files: Record<string, Buffer>): ArtifactRpc & { reads: number } {
   const rpc = {
     reads: 0,
-    async readAsset(input: { path: string; offset?: number; length?: number }) {
+    async readSlice(target: { path: string }, offset: number, length: number) {
       rpc.reads++
-      const buf = files[input.path]
-      if (!buf) return { ok: false, error: 'not found' }
-      const offset = input.offset ?? 0
-      const length = input.length ?? buf.length
+      const buf = files[target.path]
+      if (!buf) return { ok: false as const, error: 'not found' }
       return {
-        ok: true,
-        dataBase64: buf.subarray(offset, offset + length).toString('base64'),
+        ok: true as const,
+        bytes: buf.subarray(offset, offset + length),
         size: buf.length,
+        contentType: 'application/octet-stream',
       }
     },
     async listDir(input: { path?: string; root: string }) {

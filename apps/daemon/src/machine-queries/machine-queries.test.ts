@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import {
+  FILE_ASSET_CHUNK_BYTES,
   FILE_READ_MAX_BYTES,
   MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
   MACHINE_QUERY_KINDS,
@@ -160,6 +161,82 @@ describe('the machine query runner', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('file.asset answers a slice of the bytes within the answer limit and keeps the sandbox', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asset-query-'))
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (frame) => {
+        if (frame.type === 'machineQueryAnswer') sent.push(frame)
+      },
+      context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
+    })
+    const query = async (request: unknown) => {
+      const id = randomUUID()
+      runner.onQuery({ type: 'machineQuery', id, kind: 'file.asset', request, timeoutMs: 10_000 })
+      await vi.waitFor(() => expect(sent.some((frame) => frame.id === id)).toBe(true))
+      return sent.find((frame) => frame.id === id)!
+    }
+    try {
+      const root = join(dir, 'repo')
+      await mkdir(root)
+      // Random bytes: base64 of the largest slice must fit the kind's 4 MiB answer.
+      const bytes = Buffer.alloc(FILE_ASSET_CHUNK_BYTES + 1000)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919 + 13) & 0xff
+      await writeFile(join(root, 'pic.png'), bytes)
+      await writeFile(join(dir, 'outside.png'), 'x')
+      const slice = { root, cwd: root, knownPath: false, repoRoot: root }
+      const full = await query({
+        ...slice,
+        path: join(root, 'pic.png'),
+        offset: 0,
+        length: FILE_ASSET_CHUNK_BYTES,
+      })
+      expect(full).toMatchObject({
+        ok: true,
+        answer: { size: bytes.length, contentType: 'image/png' },
+      })
+      const answer = full.answer as { dataBase64: string }
+      expect(
+        Buffer.from(answer.dataBase64, 'base64').equals(bytes.subarray(0, FILE_ASSET_CHUNK_BYTES)),
+      ).toBe(true)
+      const tail = await query({
+        ...slice,
+        path: join(root, 'pic.png'),
+        offset: FILE_ASSET_CHUNK_BYTES,
+        length: FILE_ASSET_CHUNK_BYTES,
+      })
+      expect(
+        Buffer.from((tail.answer as { dataBase64: string }).dataBase64, 'base64').equals(
+          bytes.subarray(FILE_ASSET_CHUNK_BYTES),
+        ),
+      ).toBe(true)
+      // A slice over the kind's limit does not fit the request.
+      expect(
+        await query({
+          ...slice,
+          path: join(root, 'pic.png'),
+          offset: 0,
+          length: FILE_ASSET_CHUNK_BYTES + 1,
+        }),
+      ).toMatchObject({ ok: false, reason: 'invalid' })
+      expect(
+        await query({ ...slice, path: join(dir, 'outside.png'), offset: 0, length: 10 }),
+      ).toMatchObject({ ok: false, reason: 'forbidden' })
+      expect(
+        await query({ ...slice, path: join(root, 'missing.png'), offset: 0, length: 10 }),
+      ).toMatchObject({ ok: false, reason: 'failed', message: 'not found' })
+      // Without the server's sandbox the daemon reads nothing.
+      expect(
+        await query({ root, path: join(root, 'pic.png'), offset: 0, length: 10 }),
+      ).toMatchObject({ ok: false, reason: 'forbidden' })
+    } finally {
+      runner.linkDown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('answers with the handler result', async () => {
     const { runner, ask, answerTo } = harness()
     const id = ask({ text: 'hello' })

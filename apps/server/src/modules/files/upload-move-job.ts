@@ -40,7 +40,7 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
     files: storage.files.forWorkspace(store.workspaceId),
     uploads: store.artifactUploads,
     rpc: {
-      readAsset: async () => {
+      readSlice: async () => {
         throw new Error('upload move has no machine RPC')
       },
       listDir: async () => {

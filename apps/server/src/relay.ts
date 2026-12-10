@@ -207,6 +207,7 @@ import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/fleet/dir-browse'
 import './modules/files/machine-queries'
+import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
 import './modules/hibernation/settings'
@@ -2550,7 +2551,19 @@ export class SessionRegistry {
       files: workspaceFiles,
       uploads: store.artifactUploads,
       rpc: {
-        readAsset: async (i) => await rpc.readAsset(i),
+        // A machine query from rows (POD-8194): the root's machine when the snapshot names none.
+        readSlice: async (target, offset, length) => {
+          const machineId = target.machineId ?? (await assetRootMachine(store, target.root))
+          if (machineId === undefined) {
+            return { ok: false, error: 'root is not a known repository path' }
+          }
+          return await readAssetSlice(
+            { queries: machineQueries, store },
+            { machineId, root: target.root, path: target.path },
+            offset,
+            length,
+          )
+        },
         listDir: async (i) => await rpc.listDir(i),
       },
     })

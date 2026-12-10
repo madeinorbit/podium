@@ -36,7 +36,6 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   DirOp,
-  FileAssetResultMessage,
   FileWriteResultMessage,
   GitHubCliResultMessage,
   HandoffBindingExportInstruction,
@@ -97,7 +96,6 @@ import type {
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import { CAP_RUNTIME_COMPACT, contextReadFailure } from '@podium/protocol/daemon'
-import { knownPathsFor } from '../../file-relay-policy'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
 import { normalizeRepoPath } from '../../store/repos'
@@ -289,7 +287,6 @@ const CODEX_COMPLETE_TIMEOUT_MS = 125_000
 const CODEX_COMPLETE = daemonRequestKind<Payload<CodexCompleteResultMessage>>('cc')
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
-const FILE_ASSET = daemonRequestKind<Payload<FileAssetResultMessage>>('fa')
 const FILE_WRITE = daemonRequestKind<Payload<FileWriteResultMessage>>('fw')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
@@ -413,8 +410,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       ...(msg.tail === undefined ? {} : { tail: msg.tail }),
       hasMore: msg.hasMore,
     }),
-  fileAssetResult: (broker, machineId, msg) =>
-    void broker.settle(FILE_ASSET, msg.requestId, machineId, payloadOf(msg)),
   fileWriteResult: (broker, machineId, msg) =>
     void broker.settle(FILE_WRITE, msg.requestId, machineId, payloadOf(msg)),
   dirListResult: (broker, machineId, msg) =>
@@ -2081,70 +2076,6 @@ export class DaemonRpcService {
         root: input.root,
         path,
         repoRoot,
-      }),
-    )
-  }
-
-  async readAsset(
-    input:
-      | { sessionId: SessionId; path: string; offset?: number; length?: number }
-      | {
-          machineId?: MachineId
-          root: string
-          path: string
-          /** Ranged pull — artifact snapshotting reads large files in chunks. */
-          offset?: number
-          length?: number
-        },
-  ): Promise<Omit<FileAssetResultMessage, 'type' | 'requestId'>> {
-    if ('sessionId' in input) {
-      const session = await this.deps.getSession(input.sessionId)
-      if (!session)
-        return await Promise.resolve({ ok: false, path: input.path, error: 'no session' })
-      const knownPath = knownPathsFor(session.transcriptItems()).has(input.path)
-      return await this.request(
-        FILE_ASSET,
-        FILE_RPC_TIMEOUT_MS,
-        () => ({ ok: false, path: input.path, error: 'timeout' }),
-        (requestId) => ({
-          type: 'fileAssetRequest',
-          requestId,
-          cwd: session.cwd,
-          path: input.path,
-          knownPath,
-          ...(input.offset !== undefined ? { offset: input.offset } : {}),
-          ...(input.length !== undefined ? { length: input.length } : {}),
-        }),
-        session.machineId, // the asset lives in the session's cwd on its machine
-        async (cause) => ({
-          ok: false,
-          path: input.path,
-          error: await this.offlineText(session.machineId, cause),
-        }),
-      )
-    }
-    // Worktree-scoped variant (issue panel artifacts, worktree md images): same
-    // daemon sandbox as file.read — cwd = the worktree root. Artifact paths
-    // may be worktree-relative; the daemon realpaths them, so absolutize here.
-    const absPath = resolveMachinePath(input.root, input.path)
-    return await this.rootRequest(
-      {
-        kind: FILE_ASSET,
-        timeoutMs: FILE_RPC_TIMEOUT_MS,
-        onTimeout: () => ({ ok: false, path: input.path, error: 'timeout' }),
-        refuse: (error) => ({ ok: false, path: input.path, error }),
-        root: input.root,
-        machineId: await this.fileMachine(input.machineId),
-      },
-      (requestId, repoRoot) => ({
-        type: 'fileAssetRequest',
-        requestId,
-        cwd: input.root,
-        path: absPath,
-        knownPath: false,
-        repoRoot,
-        ...(input.offset !== undefined ? { offset: input.offset } : {}),
-        ...(input.length !== undefined ? { length: input.length } : {}),
       }),
     )
   }

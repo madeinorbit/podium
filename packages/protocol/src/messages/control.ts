@@ -7,12 +7,7 @@ import { ConversationPrepareRequestMessage } from './conversation'
 import { CredentialExportRequestMessage, CredentialInstallRequestMessage } from './credentials'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
-import {
-  DirListRequestMessage,
-  FileAssetRequestMessage,
-  FileWriteRequestMessage,
-  ImageUploadRequestMessage,
-} from './files'
+import { DirListRequestMessage, FileWriteRequestMessage, ImageUploadRequestMessage } from './files'
 import { GitHubCliRequestMessage } from './github'
 import {
   HandoffBindingFinalizeRequestMessage,
@@ -149,7 +144,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ResizeMessage,
   RedrawMessage,
   TranscriptReadRequestMessage,
-  FileAssetRequestMessage,
   FileWriteRequestMessage,
   DirListRequestMessage,
   SessionOpenUrlCallbackMessage,

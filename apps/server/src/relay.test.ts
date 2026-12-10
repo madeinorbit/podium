@@ -7396,14 +7396,28 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w/nested', machineId)
     const root = '/w/nested/escape'
     void reg.modules.rpc.listDir({ machineId, root })
-    void reg.modules.rpc.readAsset({ machineId, root, path: 'a.png' })
+    void reg.modules.machineQueries
+      .ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: `${root}/a.png`,
+        offset: 0,
+        length: 1,
+      })
+      .catch(() => {})
     void reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' })
-    const types = ['dirListRequest', 'fileAssetRequest', 'fileWriteRequest']
-    await expect.poll(() => types.every((type) => daemon.some((m) => m.type === type))).toBe(true)
+    const types = ['dirListRequest', 'fileWriteRequest']
+    const asset = () =>
+      daemon.find((m) => m.type === 'machineQuery' && m.kind === 'file.asset') as
+        | Extract<ControlMessage, { type: 'machineQuery' }>
+        | undefined
+    await expect
+      .poll(() => types.every((type) => daemon.some((m) => m.type === type)) && !!asset())
+      .toBe(true)
     for (const type of types) {
       const frame = daemon.find((m) => m.type === type) as { repoRoot?: string } | undefined
       expect(frame?.repoRoot, type).toBe('/w/nested')
     }
+    expect((asset()?.request as { repoRoot?: string }).repoRoot, 'file.asset').toBe('/w/nested')
   })
 
   it('refuses a root under no registered repository without asking the daemon', async () => {
@@ -7418,16 +7432,23 @@ describe('listDir routing', () => {
       ok: false,
       error: refusal,
     })
-    expect(await reg.modules.rpc.readAsset({ machineId, root, path: `${root}/a` })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
+    await expect(
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: `${root}/a`,
+        offset: 0,
+        length: 1,
+      }),
+    ).rejects.toMatchObject({ reason: 'forbidden', message: refusal })
     expect(
       await reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' }),
     ).toMatchObject({ ok: false, error: refusal })
-    expect(daemon.filter((m) => m.type.startsWith('file') || m.type === 'dirListRequest')).toEqual(
-      [],
-    )
+    expect(
+      daemon.filter(
+        (m) =>
+          m.type.startsWith('file') || m.type === 'dirListRequest' || m.type === 'machineQuery',
+      ),
+    ).toEqual([])
   })
 
   // POD-7503: the git panel and file search name a folder by the caller's text too.
@@ -7488,10 +7509,14 @@ describe('listDir routing', () => {
     const error = REPO_ROOT_UNCHECKED
     const rpc = reg.modules.rpc
     expect(await rpc.listDir({ machineId, root })).toMatchObject({ ok: false, error })
-    expect(await rpc.readAsset({ machineId, root, path: 'a.png' })).toMatchObject({
-      ok: false,
-      error,
-    })
+    await expect(
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.fileAsset, machineId, {
+        root,
+        path: '/w/a.png',
+        offset: 0,
+        length: 1,
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
     expect(await rpc.writeFile({ machineId, root, path: '/w/a', content: 'x' })).toMatchObject({
       ok: false,
       error,

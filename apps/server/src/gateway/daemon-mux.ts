@@ -175,7 +175,6 @@ const DISPATCH: Dispatcher = {
   imageUploadResult: toRpc,
   transcriptReadResult: toRpc,
   fileWriteResult: toRpc,
-  fileAssetResult: toRpc,
   dirListResult: toRpc,
   handoffExportResult: toRpc,
   handoffChunkReadResult: toRpc,

@@ -231,16 +231,20 @@ type FakeQuotaAgents = import('@podium/model').AgentQuotaWire[]
  *  requested path, session or machine named in the reply, so a test can see the
  *  read reached the machine and what it asked for. */
 function fakeDaemonAnswer(machineId: MachineId, msg: ControlMessage): DaemonMessage | undefined {
-  if (msg.type === 'fileAssetRequest') {
-    const bytes = Buffer.from(`fixture bytes of ${msg.path}`)
+  if (msg.type === 'machineQuery' && msg.kind === 'file.asset') {
+    const request = msg.request as { path: string; offset: number; length: number }
+    const whole = Buffer.from(`fixture bytes of ${request.path}`)
     return {
-      type: 'fileAssetResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      path: msg.path,
-      dataBase64: bytes.toString('base64'),
-      contentType: 'text/plain',
-      size: bytes.length,
+      answer: {
+        size: whole.length,
+        contentType: 'text/plain',
+        dataBase64: whole
+          .subarray(request.offset, request.offset + request.length)
+          .toString('base64'),
+      },
     }
   }
   if (msg.type === 'machineQuery' && msg.kind === 'file.read') {

@@ -196,6 +196,24 @@ export const GitReadAnswer = z.object({ ok: z.boolean(), output: z.string() })
 export type GitReadAnswer = z.infer<typeof GitReadAnswer>
 
 /**
+ * THE LARGEST SLICE ONE `file.asset` ANSWER CARRIES (POD-8194): 3 MiB less 4 KiB, 3,141,632 bytes.
+ * Its base64 is 4,188,844 bytes, which leaves 5,460 bytes of the 4 MiB answer limit
+ * ({@link MACHINE_QUERY_MAX_ANSWER_BYTES}) for the rest of the answer's JSON (`size`,
+ * `contentType`, the quotes and keys). A full 3 MiB would be 4,194,304 bytes of base64 alone,
+ * exactly the limit, with no room for the envelope.
+ */
+export const FILE_ASSET_CHUNK_BYTES = 3 * 1024 * 1024 - 4 * 1024
+
+/** One slice of a file's bytes; the server fills the sandbox (`cwd`, `knownPath`, `repoRoot`). */
+const FileAssetSlice = {
+  path: z.string().max(4096),
+  offset: z.number().int().nonnegative(),
+  length: z.number().int().positive().max(FILE_ASSET_CHUNK_BYTES),
+  cwd: z.string().max(4096).optional(),
+  knownPath: z.boolean().optional(),
+}
+
+/**
  * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
  *
  * - `dir.browse`: one folder's sub-folders on the machine's disk, for the repository picker
@@ -305,6 +323,32 @@ export const MACHINE_QUERY_KINDS = {
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],
+  }),
+  /**
+   * `file.asset`: a slice of a file's bytes, for the file asset route (a picture, a PDF, a download
+   * in a client app) and for an issue artifact pulled from a machine (POD-8194). `size` is the
+   * whole file's. A file that cannot be read is a `failed` with the daemon's word for it; one
+   * outside its sandbox is `forbidden`. Asked by server code only: the asset route checks the
+   * person first.
+   */
+  fileAsset: machineQueryKind({
+    kind: 'file.asset',
+    request: z.union([
+      z.object({ sessionId: SessionIdField, ...FileAssetSlice }),
+      z.object({
+        root: z.string().max(4096),
+        ...FileAssetSlice,
+        repoRoot: z.string().max(4096).optional(),
+      }),
+    ]),
+    answer: z.object({
+      size: z.number().int().nonnegative(),
+      contentType: z.string(),
+      dataBase64: z.string(),
+    }),
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 10_000,
+    askedBy: ['server'],
   }),
   githubStatus: machineQueryKind({
     kind: 'github.status',

@@ -59,18 +59,9 @@ export const WS_COMPRESSION_MIN_BYTES = 1024
 export const WS_COMPRESSION_MAX_BYTES = 256 * 1024
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
-const PRECOMPRESSED_MIME =
-  /^(?:image\/(?!svg\+xml)|audio\/|video\/|font\/|application\/(?:gzip|zip|x-7z-compressed|x-rar-compressed|pdf|wasm))\b/i
-
 function mustStayIdentity(msg: unknown): boolean {
   if (!msg || typeof msg !== 'object') return false
-  const frame = msg as { type?: unknown; contentType?: unknown }
-  if (frame.type === 'imageUploadRequest') return true
-  return (
-    frame.type === 'fileAssetResult' &&
-    typeof frame.contentType === 'string' &&
-    PRECOMPRESSED_MIME.test(frame.contentType)
-  )
+  return (msg as { type?: unknown }).type === 'imageUploadRequest'
 }
 
 export function shouldCompressWebSocketFrame(

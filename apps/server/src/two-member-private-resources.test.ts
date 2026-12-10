@@ -39,11 +39,9 @@ const askedPaths = (machine: 'alice' | 'bob') =>
   f
     .daemonFrames(f.machines[machine])
     .flatMap((frame) =>
-      frame.type === 'fileAssetRequest'
-        ? [frame.path]
-        : frame.type === 'machineQuery' && frame.kind === 'file.read'
-          ? [(frame.request as { path: string }).path]
-          : [],
+      frame.type === 'machineQuery' && (frame.kind === 'file.asset' || frame.kind === 'file.read')
+        ? [(frame.request as { path: string }).path]
+        : [],
     )
 
 /** A task grant from Alice to Bob, the way sharing a task wrote one. It must open
@@ -78,7 +76,8 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
       assetUrl({ sessionId: f.sessions.bob, path: 'own-session.txt' }),
     )
     expect(response.status).toBe(200)
-    expect(await response.text()).toBe('fixture bytes of own-session.txt')
+    // The session row's cwd resolves the path (POD-8194); the machine gets it absolute.
+    expect(await response.text()).toMatch(/^fixture bytes of .*own-session\.txt$/)
   })
 
   it('admin Alice gets a not-found for a file of Bob’s session, and his machine is never asked', async () => {
@@ -91,7 +90,7 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
     )
     expect(missing.status).toBe(404)
     expect(await response.text()).toBe(await missing.text())
-    expect(askedPaths('bob')).not.toContain('admin-probe.txt')
+    expect(askedPaths('bob').some((path) => path.endsWith('admin-probe.txt'))).toBe(false)
   })
 
   it('control: Bob downloads a file of a checkout on his own machine', async () => {

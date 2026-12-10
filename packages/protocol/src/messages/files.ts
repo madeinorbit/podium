@@ -15,24 +15,6 @@ import { z } from 'zod'
 export const CAP_REPO_ROOT_CHECK = 'files.repoRoot.v1'
 
 // ---- Daemon <-> server: file/directory ops on a session's host ----
-export const FileAssetRequestMessage = z.object({
-  type: z.literal('fileAssetRequest'),
-  requestId: z.string(),
-  cwd: z.string(),
-  path: z.string(),
-  /** Server-asserted transcript-known path; allows reading outside cwd. Read-only. */
-  knownPath: z.boolean(),
-  /** Registered repository matched by the server; the daemon verifies its real path. */
-  repoRoot: z.string().optional(),
-  /** Ranged read: byte offset to start from. With `length`,
-   *  bypasses the single-shot size cap so the server can pull large artifacts
-   *  in chunks. */
-  offset: z.number().int().min(0).optional(),
-  /** Ranged read: max bytes to return (the daemon clamps to its chunk cap). */
-  length: z.number().int().min(1).optional(),
-})
-export type FileAssetRequestMessage = z.infer<typeof FileAssetRequestMessage>
-
 export const FileWriteRequestMessage = z.object({
   type: z.literal('fileWriteRequest'),
   requestId: z.string(),
@@ -97,21 +79,6 @@ export type FileReadAnswer = z.infer<typeof FileReadAnswer>
 /** Text reads keep the file viewer's existing 2 MiB limit, within the 4 MiB query cap. */
 export const FILE_READ_MAX_BYTES = 2 * 1024 * 1024
 export const FILE_READ_TOO_LARGE = 'File is too large to show (max 2 MiB).'
-
-export const FileAssetResultMessage = z.object({
-  type: z.literal('fileAssetResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  path: z.string(),
-  /** Base64-encoded file bytes (images etc.). */
-  dataBase64: z.string().optional(),
-  contentType: z.string().optional(),
-  tooLarge: z.boolean().optional(),
-  /** Total file size in bytes — lets a ranged puller loop. */
-  size: z.number().optional(),
-  error: z.string().optional(),
-})
-export type FileAssetResultMessage = z.infer<typeof FileAssetResultMessage>
 
 export const FileWriteResultMessage = z.object({
   type: z.literal('fileWriteResult'),
