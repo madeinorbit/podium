@@ -333,7 +333,7 @@ describe('MU-27: Alice’s ticked login reaches every machine she holds custody 
 })
 
 describe('a machine paired with copying off keeps its own logins', () => {
-  it('sends no credentialInstall frame at enrollment despite a ticked donor login', async () => {
+  it('asks no login install at enrollment despite a ticked donor login', async () => {
     expect((await codexRow('alice', ALICE))?.useOnMyMachines).toBe(true)
     const { modules, sessionStore } = f.handle.registry
     const propagation = vi.spyOn(modules.loginPropagation, 'schedule')
@@ -370,7 +370,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
     }
   })
 
-  it('sends no credentialInstall frame on a later tick while other managed machines still receive the login', async () => {
+  it('asks no login install on a later tick while other managed machines still receive the login', async () => {
     await choose('alice', ALICE, false)
     const propagation = vi.spyOn(f.handle.registry.modules.loginPropagation, 'schedule')
     try {

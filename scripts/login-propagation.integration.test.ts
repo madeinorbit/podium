@@ -241,7 +241,7 @@ describe('real daemon-to-daemon login propagation', () => {
           loginCopyKey({
             targetMachineId: TARGET_ID,
             harness: 'claude-code',
-            fingerprint: fingerprint!,
+            fingerprint: fingerprint ?? '',
           }),
         )
       await expect(
