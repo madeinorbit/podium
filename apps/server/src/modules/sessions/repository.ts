@@ -1439,17 +1439,14 @@ export class SessionRepository {
 
   /**
    * BOOT RESTORES THE SESSIONS THAT RUN, AND NOTHING ELSE (POD-6160 D2g): the
-   * rows whose status says a process runs or is expected back (and the headless
-   * ones, which stay resident while their row exists), with their
+   * rows whose status says a process runs or is expected back, with their
    * satellites read for those rows alone. A stopped session stays its row
    * until something uses it (`residency.ts`); no draft and no per-user state is
    * loaded here.
    */
   async loadFromStore(): Promise<void> {
     const recoveryStarted = performance.now()
-    // The running rows, and every headless one: a headless session is resident
-    // for as long as its row exists (its thread is driven turn by turn, and a
-    // failed establish, which marks it exited, is retried on machine attach).
+    // Only the running rows are resident at boot.
     const running = await this.store.sessions.sessionsWithStatuses(['starting', 'live'])
     const storedRows = running.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
     const ids = storedRows.map((r) => r.id)

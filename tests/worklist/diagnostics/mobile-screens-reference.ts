@@ -96,7 +96,7 @@ function referenceIssues(source: ReferenceState): Issue[] {
 const sourceFacts = new WeakMap<ReferenceState, ReturnType<typeof buildSourceFacts>>()
 function buildSourceFacts(source: ReferenceState) {
   const issues = referenceIssues(source)
-  const sessions = source.sessions.filter((session) => !session.headless)
+  const sessions = source.sessions
   const members = new Map(issues.map((issue) => [issue.id as string, issue]))
   const paths = reposToViews(source.repos).flatMap((repo) =>
     repo.worktrees.map((tree) => tree.path),

@@ -121,7 +121,6 @@ export interface RowSourceStats {
   applyErrors: number
   sessionFactsVisited: number
   sessionFactsRescanned: number
-  sessionStaffingChanges: number
   reset(): void
 }
 
@@ -550,7 +549,6 @@ export function createRowSource(
     applyErrors: 0,
     sessionFactsVisited: 0,
     sessionFactsRescanned: 0,
-    sessionStaffingChanges: 0,
     reset() {
       stats.rowsVisited = 0
       stats.enumerations = 0
@@ -559,7 +557,6 @@ export function createRowSource(
       stats.applyErrors = 0
       stats.sessionFactsVisited = 0
       stats.sessionFactsRescanned = 0
-      stats.sessionStaffingChanges = 0
     },
   }
 
@@ -642,11 +639,9 @@ export function createRowSource(
 
   function installSessionFacts(id: string, row: AnyRow | undefined): void {
     const scanned = issueSessionFacts.stats.rescanned
-    const staffing = issueSessionFacts.stats.staffingChanges
     issueSessionFacts.install(id, row)
     stats.sessionFactsVisited += 1 + issueSessionFacts.stats.rescanned - scanned
     stats.sessionFactsRescanned += issueSessionFacts.stats.rescanned - scanned
-    stats.sessionStaffingChanges += issueSessionFacts.stats.staffingChanges - staffing
   }
 
   function ensureSessionFacts(): void {

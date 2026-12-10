@@ -2553,7 +2553,6 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
     ...(s.issueId === undefined || s.issueId === null ? {} : { issueId: s.issueId }),
     cwd: s.cwd,
     agentKind: s.agentKind ?? null,
-    headless: (s as { headless?: boolean }).headless ?? false,
     status: s.status ?? null,
     archived: s.archived ?? false,
     lastActiveAt: s.lastActiveAt,

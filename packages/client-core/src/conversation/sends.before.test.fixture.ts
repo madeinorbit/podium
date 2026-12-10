@@ -151,7 +151,6 @@ export class BeforeSends {
       dismissOffer: action,
       interrupt: action,
       markInterrupted: action,
-      finishTurn: action,
       clear: action,
       patch: action,
       observeRecords: actionBound,
@@ -267,17 +266,6 @@ export class BeforeSends {
   clear(): void {
     this.endOpenSend()
     this.pending.clear()
-  }
-
-  /** An accepted headless turn can fail after the send request has resolved. */
-  finishTurn(error: string | null): void {
-    this.endOpenSend()
-    if (!error) return
-    this.pending.replace(
-      this.pending.map((turn) =>
-        turn.state === 'failed' ? turn : freezePlain({ ...turn, state: 'failed' as const, error }),
-      ),
-    )
   }
 
   async submit(input: ConversationSendInput): Promise<ConversationPendingTurn | null> {

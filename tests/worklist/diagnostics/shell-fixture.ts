@@ -85,7 +85,6 @@ export function shellFixture(count = 40) {
     archived: index >= 20,
     status: index >= 20 ? 'exited' : 'live',
     agentKind: DEFAULT_HARNESS_AGENT,
-    headless: false,
     createdAt: stamp,
     lastActiveAt: index < 2 ? '2026-10-01T12:00:00Z' : stamp,
     displayRef: `SYN-${index + 1}-A`,

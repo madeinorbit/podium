@@ -20,7 +20,6 @@ import gitWatch from './git-watch.json' with { type: 'json' }
 import github from './github.json' with { type: 'json' }
 import handoff from './handoff.json' with { type: 'json' }
 import harness from './harness.json' with { type: 'json' }
-import headless from './headless.json' with { type: 'json' }
 import hibernation from './hibernation.json' with { type: 'json' }
 import homes from './homes.json' with { type: 'json' }
 import host from './host.json' with { type: 'json' }
@@ -82,7 +81,6 @@ export const GOLDEN: Record<string, unknown> = {
   github: github,
   handoff: handoff,
   harness: harness,
-  headless: headless,
   hibernation: hibernation,
   homes: homes,
   host: host,

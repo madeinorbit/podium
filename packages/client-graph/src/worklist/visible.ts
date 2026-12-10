@@ -298,6 +298,9 @@ export function standingOf(
     get replicaActivityMs() {
       return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
     },
+    get deleted() {
+      return issue.deletedAt != null
+    },
     get pinned() {
       return facts ? facts.pinned : pinnedOf?.(issue.id) === true
     },

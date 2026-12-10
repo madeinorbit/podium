@@ -257,17 +257,6 @@ export class Sends {
     this.pending.clear()
   }
 
-  /** An accepted headless turn can fail after the send request has resolved. */
-  @action finishTurn(error: string | null): void {
-    this.endOpenSend()
-    if (!error) return
-    this.pending.replace(
-      this.pending.map((turn) =>
-        turn.state === 'failed' ? turn : freezePlain({ ...turn, state: 'failed' as const, error }),
-      ),
-    )
-  }
-
   @action async submit(input: ConversationSendInput): Promise<ConversationPendingTurn | null> {
     const turn = this.createTurn(input, 'message')
     if (!turn) return null

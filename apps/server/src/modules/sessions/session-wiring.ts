@@ -244,8 +244,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       // LEGACY(remove-after: 2027-02): names the credential an old account reads as on its row; removing it drops the write-back for sessions from before credentials
       // The process holds this credential's secret from here on, so the row
       // names it: a removal, an unshare or a member leaving finds the session by
-      // it, and its input hold is keyed by it (POD-7594, F5). A headless row
-      // keeps its account; it is found by that.
+      // it, and its input hold is keyed by it (POD-7594, F5).
       if (!session.credentialId) {
         const credentialId = stored.credentialId
         await bag.repository.write(

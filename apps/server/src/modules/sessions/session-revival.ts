@@ -278,9 +278,6 @@ export class SessionRevival {
     const running = (s: SessionSubject) => s.status === 'live' || s.status === 'starting'
     return (
       (await this.ports.records.withResume(resume, 'findLiveByResume'))
-        // A HEADLESS session shares its harness's resume ref but is not a PTY
-        // reuse target — "open in terminal" resumes the same ref as a real PTY
-        // session alongside it, so headless rows never satisfy this lookup.
         .sort((a, b) => {
           if (running(a) !== running(b)) return running(a) ? -1 : 1
           return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')

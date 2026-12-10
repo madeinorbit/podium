@@ -232,7 +232,8 @@ describe('durable session write ordering', () => {
 
 describe('async session port boundaries', () => {
   it('reattach includes the committed fence identity and resolved transcript hint', async () => {
-    const f = fixture(true)
+    const f = fixture()
+    f.session.requestedDriverId = 'headless'
     f.session.requestedModel = 'selected-model'
     f.session.requestedEffort = 'low'
     const plane = new SessionClientPlane({

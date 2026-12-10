@@ -65,7 +65,7 @@
  *
  *  - **`mode: 'boolean'` on the 0/1 columns**, derived from the store's
  *    own read and write idioms (`r.x === 1`, `Boolean(r.x)`, `x ? 1 : 0`) rather
- *    than from column names: `sessions.archived`/`.headless`,
+ *    than from column names: `sessions.archived`,
  *    `machines.podium_managed`/`.supervised`,
  *    `subscriptions.deliver_nudge`/`.deliver_notify`/`.enabled`,
  *    `issues.needs_human`/`.archived`/`.draft`,

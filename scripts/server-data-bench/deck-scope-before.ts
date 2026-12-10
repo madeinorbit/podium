@@ -103,7 +103,7 @@ export async function readDeckBefore(
   const factsById = new Map(facts.map((s) => [s.sessionId, s]))
   const resumeTwins = new Map<string, SessionId[]>()
   for (const s of facts) {
-    if (!s.resume || s.headless) continue
+    if (!s.resume) continue
     const key = resumeKey(s.resume.kind, s.resume.value)
     const twins = resumeTwins.get(key) ?? []
     twins.push(s.sessionId)
@@ -133,7 +133,7 @@ export async function readDeckBefore(
     // before picking the winner. A private twin cannot hide a visible seat.
     for (const id of candidates) {
       const s = factsById.get(id)
-      if (!s?.resume || s.headless) continue
+      if (!s?.resume) continue
       for (const twin of resumeTwins.get(resumeKey(s.resume.kind, s.resume.value)) ?? [])
         candidates.add(twin)
     }
@@ -225,7 +225,6 @@ export async function readDeckBefore(
       !s.issueId ||
       !admitted.has(s.issueId) ||
       s.archived ||
-      s.headless ||
       s.agentKind === 'shell'
     )
       continue

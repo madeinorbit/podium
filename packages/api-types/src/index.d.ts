@@ -2356,7 +2356,6 @@ type Output_credentials_login = Pick<{
     handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
     harnessHandoff?: boolean | undefined;
     harnessPromptModeHints?: boolean | undefined;
-    headless?: boolean | undefined;
     issueId?: (string & z.BRAND<"IssueId">) | undefined;
     lastActiveAt: string;
     launchPosture?: undefined | {
@@ -2591,7 +2590,6 @@ type Output_credentials_login = Pick<{
     handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
     harnessHandoff?: boolean | undefined;
     harnessPromptModeHints?: boolean | undefined;
-    headless?: boolean | undefined;
     issueId?: (string & z.BRAND<"IssueId">) | undefined;
     lastActiveAt: string;
     launchPosture?: undefined | {
@@ -4663,7 +4661,6 @@ type Output_issues_get = (null) | ({
         handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
         harnessHandoff?: boolean | undefined;
         harnessPromptModeHints?: boolean | undefined;
-        headless?: boolean | undefined;
         issueId?: (string & z.BRAND<"IssueId">) | undefined;
         lastActiveAt: string;
         launchPosture?: undefined | {

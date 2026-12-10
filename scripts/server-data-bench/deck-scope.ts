@@ -164,7 +164,6 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     archived: false,
     workState: null,
     machineId: TEST_MACHINE_ID,
-    headless: false,
     issueId: null,
     stoppedAt: null,
     ...patch,

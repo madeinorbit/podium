@@ -3085,9 +3085,7 @@ export class SessionRegistry {
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
         // Judged as a launch is, from the durable row: no secret is read
-        // (POD-7591). The credential is the one a revival reads, a headless
-        // session's or an old account's included (POD-7594, F5); the driver is
-        // the one a revival would ask for, and none for a headless turn.
+        // (POD-7591). The credential and driver are the ones a revival reads.
         accessOf: async (sessionId) => {
           const row = await this.store.sessions.getSession(sessionId)
           return row ? await judgeSessionAccess(this.store, row) : { ok: true }
@@ -4937,7 +4935,6 @@ export class SessionRegistry {
       void (async () => {
         // Facts, not the projected view: the credential is all this needs.
         const session = await sessionsSvc.readSessionFactsById(sessionId)
-        // A headless session's credential is its account (POD-7594, F5).
         const credentialId = session ? credentialNamedBy(session) : null
         if (enteredError && next.error && credentialId) {
           const failure = classifyCredentialFailure({ errorClass: next.error.class })

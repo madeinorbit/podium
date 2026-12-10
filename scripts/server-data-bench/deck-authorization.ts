@@ -94,7 +94,6 @@ async function seed(store: SessionStore, issues: number) {
         archived: false,
         workState: null,
         machineId: TEST_MACHINE_ID,
-        headless: false,
         issueId: asIssueId('iss_deck_7'),
         stoppedAt: null,
       })

@@ -89,7 +89,6 @@ export async function createChatContextFixture(resumeTwins = false) {
       sessionId: asSessionId('headless-twin'),
       displayRef: 'SYN-2-C',
       refLetter: 'C',
-      headless: true,
     })
   }
   const sessions = dedupeSessionsByResume(rawSessions)

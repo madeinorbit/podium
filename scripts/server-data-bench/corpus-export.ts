@@ -27,7 +27,7 @@ export interface BenchCorpus {
   deps: Array<{ fromId: string; toId: string; type: string }>
   sessions: Array<{
     id: string; agentKind: string; title: string; cwd: string; status: string; archived: boolean
-    createdAt: string; lastActiveAt: string; issueId: string | null; headless: boolean
+    createdAt: string; lastActiveAt: string; issueId: string | null
     resumeKind: string | null; resumeValue: string | null; stoppedAt: string | null
   }>
   repos: string[]
@@ -81,7 +81,6 @@ export async function exportCorpus(cellLabel: string, seed: number): Promise<Ben
       createdAt: session.createdAt,
       lastActiveAt: session.lastActiveAt,
       issueId: session.issueId ?? null,
-      headless: sliceSessions.get(session.sessionId)?.headless ?? false,
       resumeKind: session.resume?.kind ?? null,
       resumeValue: session.resume?.value ?? null,
       stoppedAt: sliceSessions.get(session.sessionId)?.stoppedAt ?? null,

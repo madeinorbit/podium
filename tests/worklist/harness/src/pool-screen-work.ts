@@ -193,7 +193,6 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       cwd: guardSource,
       machineId: ctx.corpus.machines[0]!.id,
       archived: false,
-      headless: false,
       status: 'live',
       // The guard seat runs the product default harness, as an identifier:
       // the flip below must toggle this seat's own kind (POD-5614).
@@ -224,7 +223,6 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       issueId: ROOT,
       archived: true,
       status: 'exited',
-      headless: false,
       lastActiveAt: old,
       finishedAt: old,
       createdAt: old,

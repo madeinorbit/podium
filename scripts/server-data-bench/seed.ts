@@ -252,7 +252,6 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
           archived: session.archived,
           workState: null,
           machineId: machine.id,
-          headless: session.headless,
           issueId: session.issueId && known.has(session.issueId) ? issueId(session.issueId) : null,
           stoppedAt: session.stoppedAt,
         } as unknown as Parameters<typeof seedSessionRow>[2])

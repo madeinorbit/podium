@@ -491,7 +491,6 @@ describe('the resume-twin collapse (session.collapse)', () => {
     sessionId: string
     status: string
     lastActiveAt: string
-    headless?: boolean
     resume?: { kind: string; value: string }
   }
   const ref = { kind: 'codex-thread', value: 't-1' }
@@ -550,11 +549,6 @@ describe('the resume-twin collapse (session.collapse)', () => {
         lastActiveAt: at(4),
         resume: { kind: 'codex-thread', value: 't-2' },
       },
-    ],
-    'a headless row neither collapses nor keeps its group': [
-      { sessionId: 'a', status: 'exited', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'hibernated', lastActiveAt: at(2), resume: ref },
-      { sessionId: 'h', status: 'live', lastActiveAt: at(3), resume: ref, headless: true },
     ],
     'rows without a ref are never merged': [
       { sessionId: 'a', status: 'exited', lastActiveAt: at(1) },

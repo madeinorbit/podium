@@ -84,7 +84,6 @@ function render(
         pending={[]}
         onRetractQueued={async () => {}}
         turnPreview={turnPreview}
-        turnPreview={null}
         activity={null}
         attribution={{} as never}
       />,

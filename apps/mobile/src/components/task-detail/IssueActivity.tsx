@@ -51,6 +51,7 @@ export const MailSection = observer(function MailSection({
 }: {
   mail: IssueMailMessage[]
   /** Inside a fold whose header already names it. */
+  headless?: boolean
 }) {
   if (mail.length === 0) return null
   return (
@@ -95,6 +96,7 @@ export const IssueActivitySection = observer(function IssueActivitySection({
   history?: IssueHistoryView
   /** Inside the page's Activity fold: no second heading, no card of its own;
    *  the rows nest under the fold's header (POD-2666). */
+  headless?: boolean
 }) {
   if (feed === LOADING)
     return (

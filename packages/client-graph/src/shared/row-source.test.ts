@@ -506,7 +506,7 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
     f.put('sessions', 'active', { ...row, lastActiveAt: '2026-10-09' })
     f.update('active')
     const event = f.source.flush()
-    expect(f.source.stats).toMatchObject({ sessionFactsVisited: 1, sessionFactsRescanned: 0, sessionStaffingChanges: 0 })
+    expect(f.source.stats).toMatchObject({ sessionFactsVisited: 1, sessionFactsRescanned: 0 })
     expect(event?.rows.filter(record => record.kind === 'issue')).toHaveLength(0)
     expect(omitGone(handle.pool.row('issue', 'one'))).toBe(original)
     expect(storedRuns).toBe(1)

@@ -16,7 +16,6 @@ function session(over: Partial<SliceSession>): SliceSession {
 const live = session({ sessionId: 'live' })
 const archived = session({ sessionId: 'archived', archived: true })
 const shell = session({ sessionId: 'shell', agentKind: 'shell' })
-const headless = session({ sessionId: 'headless', headless: true })
 
 const R2 = SCHEMA.session.relations['issue'] as RelationSpec
 const R3 = SCHEMA.session.relations['worktree'] as RelationSpec
@@ -39,12 +38,6 @@ describe('archived sessions are graph members (R2, R3)', () => {
     expect(relation.where?.fields ?? []).not.toContain('archived')
   })
 
-  it.each([
-    ['R2', R2],
-    ['R3', R3],
-  ] as const)('ARMED: %s membership can say no (headless is dropped)', (_name, relation) => {
-    expect(member(relation, headless)).toBe(false)
-  })
 })
 
 describe('archived sessions are not row seats (read side)', () => {

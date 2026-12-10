@@ -446,7 +446,7 @@ describe('declared issue page', () => {
     const ctx = open(rows, [
       seat('worker', 'root', { name: 'Visible name', agentState: { phase: 'working' } }),
       seat('shell', 'root', { agentKind: 'shell' }),
-      seat('headless', 'root', { headless: true, agentState: { phase: 'waiting' } }),
+      seat('waiting', 'root', { agentState: { phase: 'waiting' } }),
       seat('twin-a', 'root', {
         status: 'hibernated',
         resume: { kind: 'codex-thread', value: 'same' },

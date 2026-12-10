@@ -27,6 +27,7 @@ export {
 export {
   type HeadlessEmit,
   HeadlessTurnError,
+  type HeadlessTurnEvent,
   type HeadlessTurnHandle,
   type HeadlessTurnHooks,
   type HeadlessTurnSpec,

@@ -2,8 +2,7 @@
  * JUDGE A RUNNING SESSION'S CREDENTIAL AGAIN, FROM THE DATABASE (POD-7591, POD-7594, POD-7880).
  *
  * As a launch would judge it, from the durable row: no secret is read and nothing is delivered.
- * The credential is the one a revival reads, a headless session's or an old account's included;
- * the driver is the one a revival would ask for, and none for a headless turn. A refusal is
+ * The credential and driver are the ones a revival reads. A refusal is
  * recorded on the trail by the resolver. A session on no credential is `ok`, and so is an old
  * account whose key is gone: it names no credential to stop it by.
  *

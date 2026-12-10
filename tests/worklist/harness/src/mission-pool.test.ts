@@ -128,7 +128,7 @@ describe('declared pool mission', () => {
       issue('orphan-start', { startedBySession: 'missing-sender' }),
     ]
     const ctx = open(rows, [
-      session('headless', 'child', { headless: true }),
+      session('headless', 'child'),
       session('archived-sender', 'spin', { archived: true }),
       session('cold-sender', 'cold-spin', { archived: true }),
       // Occupied cycle: sessionless sidebar rescue has a separate recursion bug
@@ -282,7 +282,7 @@ describe('declared pool mission', () => {
     ctx.patchSession('twin', { status: 'hibernated', lastActiveAt: new Date(NOW).toISOString() })
     expect(tracked(() => ctx.view.contains('root', 'spin'))).toBe(false)
     expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
-    ctx.patchSession('sender', { headless: true, archived: true })
+    ctx.patchSession('sender', { archived: true })
     expect(tracked(() => ctx.view.contains('root', 'spin'))).toBe(true)
     expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
     ctx.pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'sender', value: undefined }] })

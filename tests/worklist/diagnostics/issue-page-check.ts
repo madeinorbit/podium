@@ -97,7 +97,6 @@ export const SESSION_FIELDS = [
   'title',
   'agentKind',
   'agentColor',
-  'headless',
   'status',
   'archived',
   'agentState',

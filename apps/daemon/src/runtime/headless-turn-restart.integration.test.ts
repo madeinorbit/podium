@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { clearTestManifests } from '@podium/harness'
 import { acknowledgeHostedTurn } from '@podium/harness/driver/host'
 import { createDurableProcess, hostHasSession, liveHostSocket } from '@podium/process/durable'
-import type { HeadlessTurnEvent } from '@podium/protocol'
+import type { HeadlessTurnEvent } from '@podium/harness/driver/host'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createSessionEngineScope } from '../session/engines.js'
 import {

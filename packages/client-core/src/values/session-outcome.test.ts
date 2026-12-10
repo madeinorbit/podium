@@ -66,7 +66,6 @@ describe('issueClosedPlaceholder (POD-2151)', () => {
   const state = (status: 'hibernated' | 'exited' | 'live', queuedMessageCount = 0) =>
     composerState({
       session: { status, resumable: false, agentState: undefined, queuedMessageCount },
-      turnRunning: false,
       compact: false,
     })
 
