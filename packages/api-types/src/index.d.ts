@@ -2,9 +2,9 @@
 import * as _podium_model from '@podium/model';
 import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
-import * as Protocol from '@podium/protocol';
-import { ConvergenceState, ModelChoiceWire, MobileWebIdentity } from '@podium/protocol';
 import * as TRPC from '@trpc/server';
+import * as Protocol from '@podium/protocol';
+import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
 
 /**
  * THE VAULT (credential management design §7, "Encryption").
@@ -1261,32 +1261,6 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
  *   - `spawning`    a wake spawned a fresh agent to receive it;
  *   - `dead_letter` the target was gone; NOT delivered. */
 type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
-
-/**
- * Live per-agent model lists for ONE machine.
- *
- * KEYED BY `machineId`, deliberately: which models a harness offers is a fact
- * about a specific machine (ADR 1 Amendment 1 D13.5 — visibility class
- * `owned-compute`, owner inherits Machine). An instance-global singleton cannot
- * express that — with two machines whose installed harnesses differ, an unkeyed
- * cache reports whichever host probed last to every user. Carrying the id on the
- * value makes "which machine is this about?" unanswerable-by-accident, matching
- * `MachineHarnessInventory` in `@podium/harness`.
- *
- * This type carries no principal: no owner, no user id, no grant. Authorization
- * is applied at the server projection boundary (POD-1079).
- */
-interface ModelCatalogSnapshot {
-    /** The machine this fact is ABOUT — the scoping key, not decoration. */
-    machineId: MachineId;
-    /** Live models keyed by agent kind. Omitted probe keys keep their last reported
-     *  list; a reported empty list replaces it. */
-    byAgent: Record<string, ModelChoiceWire[]>;
-    /** Epoch ms of the last successful probe; 0 = never fetched yet. */
-    fetchedAt: number;
-    /** Shape version — a persisted snapshot with a different version is discarded. */
-    version?: number;
-}
 
 interface SessionSpawnResult {
     sessionId: SessionId;
@@ -8935,7 +8909,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 machineId?: string | undefined;
             });
-            output: ModelCatalogSnapshot;
+            output: _podium_model.MachineModelCatalog;
             meta: unknown;
         }>;
     };
