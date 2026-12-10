@@ -13,10 +13,30 @@ import type { SessionStore } from './store'
 import { captureLogs } from './test-support/capture-logs'
 import { forceFeature } from './test-support/features'
 import { openTestStore } from './test-support/open-test-store'
+import { openWorkspaceStores } from './test-support/workspace-stores'
 
 // The indexer only runs where a transcript index exists, and that is the
 // `command-palette` flag read at store construction (PDM-25).
 forceFeature('command-palette', true)
+
+type IndexerDeps = ConstructorParameters<typeof TranscriptIndexer>[0]
+
+/** Hold completed lake reads outside the write transaction until the race is arranged. */
+function holdReads(readItems: IndexerDeps['readItems'], count = 1) {
+  const ready = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let reads = 0
+  return {
+    ready: ready.promise,
+    release: () => release.resolve(),
+    readItems: vi.fn<IndexerDeps['readItems']>(async (...args) => {
+      const result = await readItems(...args)
+      if (++reads === count) ready.resolve()
+      await release.promise
+      return result
+    }),
+  }
+}
 
 // TranscriptIndexer (docs/spec/search-v1.md §2.3) driven end-to-end through a real
 // MirrorService over a fake daemon: chunk hooks feed the indexer, so the tests pin
@@ -60,9 +80,9 @@ class FakeDaemonFs {
 }
 
 describe('TranscriptIndexer', () => {
-  const cleanups: (() => void)[] = []
-  afterEach(() => {
-    for (const fn of cleanups.splice(0)) fn()
+  const cleanups: (() => void | Promise<void>)[] = []
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0)) await fn()
   })
 
   /** `unreadable` makes every lake read fail, as an I/O error on the backend would. */
@@ -285,28 +305,207 @@ describe('TranscriptIndexer', () => {
         '2026-07-01T10:00:00.000Z',
       )
     }
-    const indexer = new TranscriptIndexer(
-      {
-        mirror: store.conversations.mirror,
-        index: store.conversations.transcriptIndex,
-        readItems: async (machineId, nativeId, from, to, windowBytes) => {
-          const mapper = transcriptRecordMapperFor('claude-code')
-          if (!mapper) return undefined
-          return await readIndexWindow(
-            fileByteSource(join(lakeDir, 'm1', `${nativeId}.jsonl`)),
-            fileIdFor(nativeId),
-            mapper,
-            from,
-            to,
-            windowBytes,
-          )
-        },
+    const deps: IndexerDeps = {
+      mirror: store.conversations.mirror,
+      index: store.conversations.transcriptIndex,
+      readItems: async (machineId, nativeId, from, to, windowBytes) => {
+        const mapper = transcriptRecordMapperFor('claude-code')
+        if (!mapper) return undefined
+        return await readIndexWindow(
+          fileByteSource(join(lakeDir, 'm1', `${nativeId}.jsonl`)),
+          fileIdFor(nativeId),
+          mapper,
+          from,
+          to,
+          windowBytes,
+        )
       },
-      { chunkDelayMs: 0, ...options },
-    )
+    }
+    const indexer = new TranscriptIndexer(deps, { chunkDelayMs: 0, ...options })
     const lakePathFor = (nativeId: string) => join(lakeDir, 'm1', `${nativeId}.jsonl`)
-    return { store, indexer, lakePathFor }
+    return { store, indexer, lakePathFor, deps }
   }
+
+  it.each([
+    'onBytes',
+    'backfillMachine',
+  ] as const)('two indexers racing through %s store the window once', async (trigger) => {
+    const nativeId = 'racing'
+    const content =
+      userLine('u1', 'shared window question') + assistantLine('a1', 'shared window answer')
+    const { deps } = await backfillSetup([{ nativeId, content }])
+    const held = holdReads(deps.readItems, 2)
+    const first = new TranscriptIndexer({ ...deps, readItems: held.readItems }, { chunkDelayMs: 0 })
+    const second = new TranscriptIndexer(
+      { ...deps, readItems: held.readItems },
+      { chunkDelayMs: 0 },
+    )
+    const append = vi.spyOn(deps.index, 'append')
+    const logs = captureLogs()
+    cleanups.push(() => logs.restore())
+    const machineId = asMachineId('m1')
+    const runs = [first[trigger](machineId, nativeId), second[trigger](machineId, nativeId)]
+    cleanups.unshift(async () => {
+      held.release()
+      await Promise.allSettled(runs)
+    })
+    await held.ready
+    expect(await deps.index.rows(machineId, nativeId)).toEqual([])
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(0)
+    held.release()
+    await Promise.all(runs)
+
+    expect(held.readItems).toHaveBeenCalledTimes(2)
+    expect((await Promise.all(append.mock.results.map((result) => result.value))).sort()).toEqual([
+      false,
+      true,
+    ])
+    expect((await deps.index.rows(machineId, nativeId)).map((row) => row.content)).toEqual([
+      'shared window question',
+      'shared window answer',
+    ])
+    expect(await deps.index.searchCandidates('shared')).toHaveLength(2)
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(Buffer.byteLength(content))
+    expect(logs.at('warn')).toEqual([])
+  })
+
+  it('a stopped indexer writes nothing after its lake read; a fresh indexer resumes once', async () => {
+    const nativeId = 'stopped-read'
+    const content = userLine('u1', 'resume this window once')
+    const { deps } = await backfillSetup([{ nativeId, content }])
+    const held = holdReads(deps.readItems)
+    const stopped = new TranscriptIndexer(
+      { ...deps, readItems: held.readItems },
+      { chunkDelayMs: 0 },
+    )
+    const machineId = asMachineId('m1')
+    const run = stopped.onBytes(machineId, nativeId)
+    cleanups.unshift(async () => {
+      held.release()
+      await run
+    })
+    await held.ready
+    stopped.dispose()
+    held.release()
+    await run
+    expect(await deps.index.rows(machineId, nativeId)).toEqual([])
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(0)
+
+    const restarted = new TranscriptIndexer(deps, { chunkDelayMs: 0 })
+    await restarted.onBytes(machineId, nativeId)
+    await restarted.onBytes(machineId, nativeId)
+    expect(await deps.index.rows(machineId, nativeId)).toHaveLength(1)
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(Buffer.byteLength(content))
+  })
+
+  it('refuses rows read before a truncate reset without warning', async () => {
+    const nativeId = 'stale-read'
+    const first = userLine('u1', 'old first message')
+    const content = first + assistantLine('a1', 'old unindexed message')
+    const { deps } = await backfillSetup([{ nativeId, content }])
+    const machineId = asMachineId('m1')
+    await deps.index.append(machineId, nativeId, [{ content: 'old first message' }], {
+      from: 0,
+      to: Buffer.byteLength(first),
+    })
+    const held = holdReads(deps.readItems)
+    const indexer = new TranscriptIndexer(
+      { ...deps, readItems: held.readItems },
+      { chunkDelayMs: 0 },
+    )
+    const append = vi.spyOn(deps.index, 'append')
+    const logs = captureLogs()
+    cleanups.push(() => logs.restore())
+    const run = indexer.onBytes(machineId, nativeId)
+    cleanups.unshift(async () => {
+      held.release()
+      await run
+    })
+    await held.ready
+    await indexer.onTruncate(machineId, nativeId)
+    held.release()
+    await run
+
+    expect(append).toHaveBeenCalledTimes(1)
+    expect(await append.mock.results[0]?.value).toBe(false)
+    expect(await deps.index.rows(machineId, nativeId)).toEqual([])
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(0)
+    expect(logs.at('warn')).toEqual([])
+  })
+
+  it('does not consume a read window when the index becomes unavailable', async () => {
+    const nativeId = 'disabled-read'
+    const content = userLine('u1', 'index this when search returns')
+    const { deps } = await backfillSetup([{ nativeId, content }])
+    const held = holdReads(deps.readItems)
+    const indexer = new TranscriptIndexer(
+      { ...deps, readItems: held.readItems },
+      { chunkDelayMs: 0 },
+    )
+    const machineId = asMachineId('m1')
+    const run = indexer.onBytes(machineId, nativeId)
+    cleanups.unshift(async () => {
+      held.release()
+      await run
+    })
+    await held.ready
+    deps.index.disableFts()
+    held.release()
+    await run
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(0)
+    await deps.index.enableFts()
+    expect(await deps.index.rows(machineId, nativeId)).toEqual([])
+    await indexer.onBytes(machineId, nativeId)
+    expect(await deps.index.rows(machineId, nativeId)).toHaveLength(1)
+    expect(await deps.index.indexedCursor(machineId, nativeId)).toBe(Buffer.byteLength(content))
+  })
+
+  it('indexes identical segment keys in another workspace while one lake read is held', async () => {
+    const stores = await openWorkspaceStores(['ws_index_a', 'ws_index_b'])
+    cleanups.push(() => stores[0].close())
+    const machineId = asMachineId('m1')
+    const nativeId = 'shared-segment'
+    for (const store of stores) {
+      await seed(store, nativeId)
+      await store.conversations.ensureFts(true)
+      await store.conversations.mirror.setMirrorCursor(
+        machineId,
+        nativeId,
+        0,
+        100,
+        '2026-07-01T10:00:00.000Z',
+      )
+    }
+    const depsFor = (store: SessionStore, text: string): IndexerDeps => ({
+      mirror: store.conversations.mirror,
+      index: store.conversations.transcriptIndex,
+      readItems: async () => ({ items: [{ id: 'u1', role: 'user', text }], consumed: 100 }),
+    })
+    const a = depsFor(stores[0], 'workspace alpha')
+    const b = depsFor(stores[1], 'workspace beta')
+    const held = holdReads(a.readItems)
+    const first = new TranscriptIndexer({ ...a, readItems: held.readItems }, { chunkDelayMs: 0 })
+    const second = new TranscriptIndexer(b, { chunkDelayMs: 0 })
+    const run = first.onBytes(machineId, nativeId)
+    cleanups.unshift(async () => {
+      held.release()
+      await run
+    })
+    await held.ready
+    await second.onBytes(machineId, nativeId)
+    expect(await a.index.indexedCursor(machineId, nativeId)).toBe(0)
+    expect(await b.index.indexedCursor(machineId, nativeId)).toBe(100)
+    held.release()
+    await run
+    expect((await a.index.rows(machineId, nativeId)).map((row) => row.content)).toEqual([
+      'workspace alpha',
+    ])
+    expect((await b.index.rows(machineId, nativeId)).map((row) => row.content)).toEqual([
+      'workspace beta',
+    ])
+    expect(await a.index.searchCandidates('beta')).toEqual([])
+    expect(await b.index.searchCandidates('alpha')).toEqual([])
+  })
 
   it('backfills pre-existing fully-mirrored segments into the FTS index', async () => {
     const { store, indexer, lakePathFor } = await backfillSetup([
@@ -430,7 +629,7 @@ describe('TranscriptIndexer', () => {
         asMachineId('m1'),
         'orphan',
         [{ content: 'stale indexed message', itemUuid: 'u1' }],
-        Buffer.byteLength(first),
+        { from: 0, to: Buffer.byteLength(first) },
       )
       await store.conversations.mirror.setReportedBytes(
         asMachineId('m1'),

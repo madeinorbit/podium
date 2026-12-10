@@ -63,8 +63,8 @@ export class TranscriptIndexer {
   /** Bytes read + parsed per window. */
   static readonly WINDOW_BYTES = 4 * 1024 * 1024
 
-  /** Segment keys with an index run in flight — a second onBytes marks a rerun
-   *  instead of interleaving reads over the same cursor. */
+  /** Coalesce reads within this indexer: a second onBytes marks a rerun.
+   *  The conditional cursor write in append keeps indexing correct across processes. */
   private readonly running = new Map<string, { rerun: boolean }>()
   /** Machines with a backfill sweep in flight (single-flight per machine). */
   private readonly backfilling = new Set<string>()
@@ -130,8 +130,8 @@ export class TranscriptIndexer {
     void (await this.run(key, machineId, nativeId))
   }
   /** Mirror hook: the lake copy was truncated for a re-mirror — the indexed
-   *  content is invalid. Synchronous, so an in-flight run's cursor check below
-   *  observes the reset before it can append stale rows. */
+   *  content is invalid. An in-flight append's conditional cursor write
+   *  observes the reset before it can insert stale rows. */
   async onTruncate(machineId: MachineId, nativeId: string): Promise<void> {
     this.lastBackfillGap.delete(machineScopedKey(machineId, nativeId))
     await this.deps.index.drop(machineId, nativeId)
@@ -311,12 +311,11 @@ export class TranscriptIndexer {
     // hit a closed handle.
     if (this.stopped) return 0
     const rows = toMessageRows(result.items)
-    // Optimistic-concurrency check: an onTruncate during the (async) read above
-    // reset the cursor — these rows were computed from dead content, drop them.
-    // No await between this check and the append, so the check can't go stale.
-    if ((await this.deps.index.indexedCursor(machineId, nativeId)) !== from) return 0
-    await this.deps.index.append(machineId, nativeId, rows, from + result.consumed)
-    return result.consumed
+    const appended = await this.deps.index.append(machineId, nativeId, rows, {
+      from,
+      to: from + result.consumed,
+    })
+    return appended ? result.consumed : 0
   }
 
   /** Unref'd sleep — pacing must never hold the process open at shutdown. */

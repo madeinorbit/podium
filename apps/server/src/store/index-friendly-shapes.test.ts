@@ -12,6 +12,7 @@ import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
+import { ConversationRegistryRepository } from './conversations/registry'
 import { TranscriptIndexRepository } from './conversations/transcript-index'
 import { legacyWorkspaceQueries, syncQueriesOver } from './executor/sync-drizzle'
 import { NotificationFactsRepository } from './notification-facts'
@@ -71,13 +72,14 @@ describe('TranscriptIndexRepository keys', () => {
   const m1 = asMachineId('m1')
   let database: SqlDatabase
   let index: TranscriptIndexRepository
+  let registry: ConversationRegistryRepository
 
   beforeEach(() => {
     database = openMigratedTestDatabase()
     // The self-hosted workspace keys every FTS row, segment or not (POD-7022).
-    index = new TranscriptIndexRepository(
-      legacyWorkspaceQueries(syncQueriesOver(database), SELF_HOSTED_WORKSPACE_ID),
-    )
+    const queries = legacyWorkspaceQueries(syncQueriesOver(database), SELF_HOSTED_WORKSPACE_ID)
+    index = new TranscriptIndexRepository(queries)
+    registry = new ConversationRegistryRepository(queries)
   })
 
   /** An FTS row as a build from before the key table wrote it: no key. */
@@ -91,9 +93,12 @@ describe('TranscriptIndexRepository keys', () => {
 
   it('reads, drops and keeps segments apart through the keys', async () => {
     await index.enableFts()
-    await index.append(m1, 'a', [{ content: 'a1' }, { content: 'a2' }], 10)
-    await index.append(m1, 'b', [{ content: 'b1' }], 10)
-    await index.append(m1, 'a', [{ content: 'a3' }], 20)
+    for (const nativeId of ['a', 'b']) {
+      await registry.ensure({ machineId: m1, nativeId, providerId: 'claude-code-jsonl' })
+    }
+    await index.append(m1, 'a', [{ content: 'a1' }, { content: 'a2' }], { from: 0, to: 10 })
+    await index.append(m1, 'b', [{ content: 'b1' }], { from: 0, to: 10 })
+    await index.append(m1, 'a', [{ content: 'a3' }], { from: 10, to: 20 })
 
     expect(await contents('a')).toEqual(['a1', 'a2', 'a3'])
     expect(await contents('b')).toEqual(['b1'])
@@ -125,7 +130,8 @@ describe('TranscriptIndexRepository keys', () => {
 
   it('keys rows an older build appended after the keys existed, the next time search opens', async () => {
     await index.enableFts()
-    await index.append(m1, 'seg', [{ content: 's1' }], 10)
+    await registry.ensure({ machineId: m1, nativeId: 'seg', providerId: 'claude-code-jsonl' })
+    await index.append(m1, 'seg', [{ content: 's1' }], { from: 0, to: 10 })
     writeUnkeyed('seg', 's2')
     expect(await contents('seg')).toEqual(['s1'])
 

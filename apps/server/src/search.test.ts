@@ -214,7 +214,7 @@ describe('MemoryService omni-search', () => {
         },
         { content: 'unrelated chatter about lunch', itemUuid: 'a-2' },
       ],
-      500,
+      { from: 0, to: 500 },
     )
     return { store, registry, sessionId, issue, commentIssue }
   }
@@ -299,7 +299,7 @@ describe('MemoryService omni-search', () => {
       asMachineId('m1'),
       'native-tx-2',
       [{ content: 'a second capacitor transcript', itemUuid: 'b-1' }],
-      500,
+      { from: 0, to: 500 },
     )
     const liveRows = await store.sessions.loadSessions()
     const issueRows = await store.issues.listIssueRows()
@@ -498,7 +498,7 @@ describe('search.query tRPC', () => {
           itemUuid: 'private-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
     const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
       repoPath: '/private',
@@ -567,7 +567,7 @@ describe('search.query tRPC', () => {
           itemUuid: 'visible-rank-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
     const before = (await registry.modules.memory.search(READER, { text: 'rankneedle' })).find(
       (hit) => hit.kind === 'transcript',
@@ -583,7 +583,7 @@ describe('search.query tRPC', () => {
           itemUuid: 'hidden-rank-message',
         },
       ],
-      100,
+      { from: 0, to: 100 },
     )
     const after = (await registry.modules.memory.search(READER, { text: 'rankneedle' })).find(
       (hit) => hit.kind === 'transcript',

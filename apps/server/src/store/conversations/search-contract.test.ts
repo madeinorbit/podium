@@ -95,7 +95,7 @@ const tags = ['a', 'b'] as const
 
 /** `tag`'s workspace's corpus: conversations (with a subagent that must not match) and transcript rows. */
 async function seed(slice: WorkspaceConversationSlice, tag: string): Promise<void> {
-  const { index, transcriptIndex } = slice.conversations
+  const { index, registry, transcriptIndex } = slice.conversations
   const m = machineOf(tag)
   await index.upsert(scope, [
     ...CORPUS.map((entry, n) => ({
@@ -117,7 +117,15 @@ async function seed(slice: WorkspaceConversationSlice, tag: string): Promise<voi
     },
   ])
   for (const entry of CORPUS) {
-    await transcriptIndex.append(m, idOf(tag, entry.id), [{ content: entry.text }], 1)
+    await registry.ensure({
+      machineId: m,
+      nativeId: idOf(tag, entry.id),
+      providerId: 'claude-code',
+    })
+    await transcriptIndex.append(m, idOf(tag, entry.id), [{ content: entry.text }], {
+      from: 0,
+      to: 1,
+    })
   }
 }
 
@@ -207,11 +215,16 @@ describe(`the search contract (${ON_PG ? 'Postgres' : 'SQLite'})`, () => {
       },
     ])
     await index.setMeta(scope, 'nul', { name: 'na\u0000me', summary: 'sum\u0000mary' })
+    await slices[0].conversations.registry.ensure({
+      machineId: m,
+      nativeId: 'nul',
+      providerId: 'claude-code',
+    })
     await transcriptIndex.append(
       m,
       'nul',
       [{ content: 'nulword\u0000text', itemUuid: 'u\u0000' }],
-      1,
+      { from: 0, to: 1 },
     )
 
     const [record] = await index.records(['nul'])

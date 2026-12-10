@@ -427,7 +427,7 @@ describe('POD-7022 — conversations and search are a workspace’s', () => {
       expect(await ftsRowsOf(stores.b, 'b')).toEqual(bFts)
 
       // The segments both hold: A's rows only.
-      await transcriptIndex.append(m, nat(2), [{ content: 'needle three' }], 5)
+      await transcriptIndex.append(m, nat(2), [{ content: 'needle three' }], { from: 0, to: 5 })
       await transcriptIndex.drop(m, nat(1))
       expect(await transcriptIndex.rows(m, nat(1))).toEqual([])
       expect(

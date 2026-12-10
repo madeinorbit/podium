@@ -222,6 +222,19 @@ const setSegmentIndexedBytes = prepared((db, t) =>
     .prepare(),
 )
 
+const advanceSegmentIndexedBytesIfAt = prepared((db, t) =>
+  db
+    .update(t.conversationSegments)
+    .set({ indexedBytes: sql.placeholder('to') })
+    .where(
+      and(
+        segmentKey(t),
+        eq(t.conversationSegments.indexedBytes, param(t.conversationSegments.indexedBytes, 'from')),
+      ),
+    )
+    .prepare(),
+)
+
 const resetSegmentIfAt = prepared((db, t) =>
   db
     .update(t.conversationSegments)
@@ -437,14 +450,26 @@ export class TranscriptIndexRepository {
     return row?.indexedBytes ?? 0
   }
 
+  /**
+   * Claim the window before inserting its rows, in the same write transaction.
+   * A moved or reset cursor refuses stale rows without consuming the window.
+   * A truncate followed by re-indexing back to exactly `from` is indistinguishable here.
+   */
   async append(
     machineId: MachineId,
     nativeId: string,
     rows: { content: string; itemUuid?: string; ts?: string }[],
-    indexedBytes: number,
-  ): Promise<void> {
-    if (!this.available) return
-    await this.createOrJoinTransaction(async () => {
+    window: { from: number; to: number },
+  ): Promise<boolean> {
+    if (!this.available) return false
+    return await this.createOrJoinTransaction(async () => {
+      const result = await advanceSegmentIndexedBytesIfAt(this.db).run({
+        machineId,
+        nativeId,
+        from: window.from,
+        to: window.to,
+      })
+      if (Number(result.changes) !== 1) return false
       for (const row of rows) {
         // A transcript's text, without U+0000 (POD-6958 design 2.3 rule 9).
         await executeRaw(insertTranscriptRow(this.db), {
@@ -456,7 +481,7 @@ export class TranscriptIndexRepository {
         })
         if (!this.pg) await executeRaw(insertTranscriptKey(this.db), { machineId, nativeId })
       }
-      await setSegmentIndexedBytes(this.db).run({ machineId, nativeId, indexedBytes })
+      return true
     })
   }
 

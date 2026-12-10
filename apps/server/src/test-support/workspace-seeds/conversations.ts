@@ -138,7 +138,7 @@ export async function seedSegment(
     m,
     native,
     [{ content: `needle shared ${tag} one`, itemUuid: `${tag}-u1` }, { content: 'needle two' }],
-    indexed(tag),
+    { from: 0, to: indexed(tag) },
   )
   return id
 }
