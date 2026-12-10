@@ -27,8 +27,8 @@
  * durable truth arrives by another path, and for a server-family session that
  * argument only holds if the daemon actually PUTS it on that path. It does, here.
  * (The second half of that precondition — a wire representation for `snapshot()`
- * so a server holding a gap can re-read — lands with the `runtimeSnapshot`
- * frames; see `packages/protocol/src/messages/runtime.ts`.)
+ * so a server can read the current driver bootstrap — uses the server-only
+ * `session.snapshot` machine query; see `packages/protocol/src/messages/machine-queries.ts`.)
  *
  * ---------------------------------------------------------------------------
  * WHAT IT DOES NOT DO

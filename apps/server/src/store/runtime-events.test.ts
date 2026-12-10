@@ -1,5 +1,7 @@
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import {
+  CAP_MACHINE_QUERIES_V1,
+  CAP_SESSION_ACCESS,
   EVENT_PRUNE_BATCH_ROWS,
   type InteractionEvent,
   MACHINE_QUERY_KINDS as K,
