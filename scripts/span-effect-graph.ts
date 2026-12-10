@@ -506,6 +506,16 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
     line: 154,
     why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
   },
+  {
+    file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
+    line: 80,
+    why: "the ChatGPT keeper's `transact` dependency (POD-8106): what the renewal's `scheduleJob` runs in. By default it calls its body as it is, one statement on the install table `jobs`, which takes no workspace write lock and opens no span. Only the effect-once restart check passes a store transaction here, to break the schedule.",
+  },
+  {
+    file: 'apps/server/src/modules/credentials/chatgpt-plan/keeper.ts',
+    line: 107,
+    why: 'the field that holds the keeper dependency above; the same pass-through, not a span opener.',
+  },
 ]
 
 /**
