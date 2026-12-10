@@ -1862,6 +1862,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock for message and audit timestamps; it writes nothing and publishes nothing.',
   },
+  'apps/server/src/modules/credentials/sign-in.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock for the home login verification timestamp saved in its workspace transaction; it writes nothing and publishes nothing.',
+  },
   'apps/server/src/modules/messages/brakes.ts#DeliveryBrakeDeps.now': {
     kind: 'contained',
     why: 'Reads the injected UTC clock to choose the day of a saved spawn-budget unit; it writes nothing and publishes nothing.',
