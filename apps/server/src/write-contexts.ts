@@ -83,6 +83,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: 'an approved server op (a one-off automation), run by its approval effect record after the decision commits',
     kind: 'server',
   },
+  'sessions.model-change': {
+    what: "a granted model change's requested model and effort, written in the transaction that ended its session.configure machine command, in any server role (POD-8065)",
+    kind: 'server',
+  },
   'approvals.results': {
     what: "an approved machine operation's approval record, settled in the transaction that ended its machine command, in any server role (POD-8076)",
     kind: 'server',
@@ -168,7 +172,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'sessions.lifecycle': {
-    what: 'the server acting on a session after a commit: the lifecycle controller, starts, teardown, revival, and the launch, interrupt, configure and handoff executors',
+    what: 'the server acting on a session after a commit: the lifecycle controller, starts, teardown, revival, and the launch, interrupt and handoff executors',
     kind: 'server',
   },
   'messages.daemon': {

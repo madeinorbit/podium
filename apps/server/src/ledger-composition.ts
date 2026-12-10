@@ -30,6 +30,7 @@ import './modules/fleet/folder-commands'
 // the command ends, the background worker's expiry and an api process's withdrawal included.
 import './modules/approvals/machine-operations'
 import './modules/sessions/upload-command'
+import './modules/sessions/model-commands'
 // Removing a copied login and a home, and clearing a person's browser sign-ins (POD-8075): a
 // removal is created by an api process or the background worker, and ended by whichever role
 // ended its command; the sign-ins summary is a machine query any api process passes on.

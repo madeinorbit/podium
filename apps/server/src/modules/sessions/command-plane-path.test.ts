@@ -543,38 +543,20 @@ describe('configure and resume act through effect records', () => {
       )
       .filter((env) => env.command === 'effects.create')
 
-  it('configure: a rollback asks the driver nothing; the route asks it once, after the commit', async () => {
+  it('configure: the route stores one session.configure command for the full id; it never asks a driver', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    const configureSession = vi
-      .spyOn(o.reg.modules.sessions, 'configureSession')
-      .mockResolvedValue({ ok: true, effective: 'next-turn' })
+    // The machine's answer, as the record carries it once the command ended (POD-8065).
+    const awaited = vi
+      .spyOn(o.reg.modules.effects!, 'awaitSettled')
+      .mockImplementation(async (id) => ({
+        ...(await o.store.effects.get(id))!,
+        status: 'succeeded',
+        result: { ok: true, effective: 'next-turn', granted: { model: 'opus' } },
+      }))
 
-    // A record whose unit rolls back never runs. (`sync.submit` refuses to
-    // open inside a unit, so the record is inserted as its handler would.)
-    await expect(
-      o.store.transact(async () => {
-        await o.store.effects.insert(
-          fixtureWriteScope(),
-          {
-            id: 'eff_configure-rolled-back',
-            kind: 'session.configure',
-            target: { kind: 'session', id: sessionId },
-            input: { model: 'opus' },
-            deadlineAt: undefined,
-            createdBy: null,
-          },
-          Date.now(),
-        )
-        throw new Error('forced rollback')
-      }),
-    ).rejects.toThrow('forced rollback')
-    await settle()
-    expect(await o.store.effects.get('eff_configure-rolled-back')).toBeUndefined()
-    expect(configureSession).not.toHaveBeenCalled()
-
-    // The route, by a prefix: one record for the full id, one driver call.
+    // The route, by a prefix: one record and one command for the full id.
     const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
     expect(
       await o.call.sessions.configure({
@@ -588,26 +570,26 @@ describe('configure and resume act through effect records', () => {
       target: { kind: 'session', id: sessionId },
       input: { model: 'opus' },
     })
-    expect(configureSession).toHaveBeenCalledTimes(1)
-    expect(configureSession).toHaveBeenCalledWith({
-      sessionId,
-      model: 'opus',
-      writer: expect.anything(),
-    })
-    const record = await o.store.effects.get(created?.input.id as string)
-    expect(record).toMatchObject({ kind: 'session.configure', status: 'succeeded' })
-    await settle()
-    expect(configureSession).toHaveBeenCalledTimes(1)
+    expect(awaited).toHaveBeenCalledTimes(1)
+    const command = await o.store.machineCommands.get(`effect:${created?.input.id as string}`)
+    expect(command).toMatchObject({ kind: 'session.configure', partition: `session:${sessionId}` })
+    expect(JSON.parse(command!.bodyJson)).toMatchObject({ sessionId, model: 'opus' })
+    // The request wrote no session column: the requested model waits for the end.
+    expect((await o.store.sessions.getSession(sessionId))?.requestedModel ?? null).toBeNull()
   })
 
   it("configure: the driver's refusal comes back in the route's shape", async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    vi.spyOn(o.reg.modules.sessions, 'configureSession').mockResolvedValue({
-      reason: 'unsupported',
-      detail: 'this harness cannot change its model while it runs',
-    })
+    vi.spyOn(o.reg.modules.effects!, 'awaitSettled').mockImplementation(async (id) => ({
+      ...(await o.store.effects.get(id))!,
+      status: 'failed',
+      result: {
+        reason: 'unsupported',
+        detail: 'this harness cannot change its model while it runs',
+      },
+    }))
 
     expect(await o.call.sessions.configure({ sessionId, effort: 'high' })).toEqual({
       reason: 'unsupported',

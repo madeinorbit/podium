@@ -80,12 +80,6 @@ function harness(
     /** What the fake driver-answer port answers. Omitted means ABSENT, and an
      *  answer without an authoritative interaction id fails closed (POD-4279). */
     contractAnswer?: { ok: true } | { ok: false; reason?: string }
-    contractConfigure?:
-      | { ok: true; effective: 'immediate' | 'next-turn' }
-      | { reason: string; detail?: string }
-    /** What `Session.setRequestedModel` reports back — false = the session was
-     *  already on the requested value. */
-    requestedModelChanged?: boolean
     canSendInput?: () => boolean
     /** The ledger's answer to "how does the program hold this message"
      *  (POD-4886); omitted = the port is absent. */
@@ -100,7 +94,6 @@ function harness(
   )
   const contractResolvers: Array<(receipt: TurnReceipt) => void> = []
   const contractInterrupts: SessionId[] = []
-  const contractConfigures: { sessionId: SessionId; model?: string; effort?: string }[] = []
   const persist = vi.fn(async () => {})
   // The draft seam [POD-3330]. A real `persistDraft` commits the draft and then
   // installs it on the session, so a fixture reproduces the pair: the write is
@@ -204,17 +197,7 @@ function harness(
       phase: options.phase ?? 'idle',
       since: '2026-08-15T00:00:00.000Z',
     },
-    // POD-3081: the launch record, and the sticky write the inbox performs on it.
-    // A recorder rather than a reimplementation — what THIS suite decides is
-    // WHETHER and WITH WHAT the inbox writes; the patch semantics of the write
-    // itself are `Session`'s and are pinned in `session-requested-model.test.ts`.
     model: 'gpt-5-codex',
-    // Returns what the test SAYS it returns. `Session.setRequestedModel` decides
-    // whether a request actually moved anything, and that decision is pinned on
-    // the real class in `session-requested-model.test.ts`; what THIS suite
-    // decides is how the inbox branches on the answer, so the answer is an input
-    // here rather than a reimplementation of the class that computes it.
-    setRequestedModel: vi.fn(() => options.requestedModelChanged ?? true),
     terminal: {
       controllerId: 'client-1',
       transcriptItems: () => transcript,
@@ -344,14 +327,6 @@ function harness(
       wake: await resurrect(row.sessionId, principal),
     }),
     onWakeUnavailable,
-    ...(options.contractConfigure
-      ? {
-          contractConfigure: (input: { sessionId: SessionId; model?: string; effort?: string }) => {
-            contractConfigures.push(input)
-            return Promise.resolve(options.contractConfigure as never)
-          },
-        }
-      : {}),
     ...(options.contractInterrupt
       ? {
           contractInterrupt: (sessionId: SessionId) => {
@@ -412,7 +387,6 @@ function harness(
     contractCancel,
     contractResolvers,
     contractInterrupts,
-    contractConfigures,
     persist,
     persistDraft,
     broadcast,
@@ -545,36 +519,6 @@ describe('SessionInbox persistence completion', () => {
     })
     return { promise, release }
   }
-
-  it('waits for model persistence before broadcasting or returning', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractConfigure: { ok: true, effective: 'next-turn' } })
-    const pending = barrier()
-    h.persistDraft.mockImplementationOnce(() => pending.promise)
-    let finished = false
-    const operation = h.inbox
-      .configureSession({ writer: messageTestWriter(), sessionId: SID, model: 'new-model' })
-      .then(() => {
-        finished = true
-      })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.persistDraft).toHaveBeenCalledOnce()
-    expect(h.broadcast).not.toHaveBeenCalled()
-    expect(finished).toBe(false)
-    pending.release()
-    await operation
-    expect(h.broadcast).toHaveBeenCalledOnce()
-  })
-
-  it('returns a model persistence rejection to the caller', async () => {
-    const h = harness({ contractConfigure: { ok: true, effective: 'next-turn' } })
-    const error = new Error('model commit failed')
-    h.persistDraft.mockRejectedValueOnce(error)
-    await expect(
-      h.inbox.configureSession({ writer: messageTestWriter(), sessionId: SID, model: 'new-model' }),
-    ).rejects.toBe(error)
-    expect(h.broadcast).not.toHaveBeenCalled()
-  })
 
   it('waits for the queued row session commit before returning or broadcasting', async () => {
     vi.useFakeTimers()
@@ -3300,168 +3244,6 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
     await h.inbox.drain(SID)
     await vi.advanceTimersByTimeAsync(9_000)
     expect(typedTexts(h.sent)).toEqual([PROMPT])
-  })
-})
-
-/**
- * STICKY MODEL / EFFORT FROM THE PRODUCT CONTROL (POD-3081).
- *
- * The inbox owns one decision the layers under it cannot make: WHEN to record
- * that the session's requested model changed. `Session.model` is the launch
- * configuration and is immutable, so the change lands on `requestedModel` — and
- * it must land only after the driver granted it, because the whole point of
- * separating requested from observed is that a person can trust what each one
- * says.
- */
-describe('configureSession', () => {
-  const requestedWrites = (h: ReturnType<typeof harness>): unknown[] =>
-    (h.session.setRequestedModel as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(
-      (call) => call[0],
-    )
-
-  it('records the requested model only AFTER the driver granted the change', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      contractConfigure: { ok: true, effective: 'next-turn' },
-    })
-
-    const result = await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      model: 'gpt-5.1-codex-max',
-    })
-
-    expect(result).toEqual({ ok: true, effective: 'next-turn' })
-    expect(h.contractConfigures).toEqual([{ sessionId: SID, model: 'gpt-5.1-codex-max' }])
-    /**
-     * THE WRITE IS A PATCH, and it names only what the caller named. Passing the
-     * effort through as `undefined` would be indistinguishable at `Session` from
-     * a caller asking to change it, and the launch effort would be cleared by a
-     * request that never mentioned it.
-     */
-    expect(requestedWrites(h)).toEqual([{ model: 'gpt-5.1-codex-max' }])
-  })
-
-  it('records NOTHING when the driver refused, and reports the typed reason', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      contractConfigure: { reason: 'invalid_value', detail: 'that is not a codex effort' },
-    })
-
-    const result = await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      effort: 'ludicrous',
-    })
-
-    expect(result).toEqual({ reason: 'invalid_value', detail: 'that is not a codex effort' })
-    /**
-     * THE FAILURE THIS PINS. A requested value written before — or regardless of
-     * — the grant shows a person the effort they picked over a session that
-     * refused it, and every read that falls back to `requestedEffort` then
-     * reports a setting nothing is running.
-     */
-    expect(requestedWrites(h)).toEqual([])
-  })
-
-  it('STORES and ANNOUNCES a granted change, not just the in-memory field', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      contractConfigure: { ok: true, effective: 'next-turn' },
-    })
-
-    await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      model: 'gpt-5.1-codex-max',
-    })
-
-    /**
-     * BOTH HALVES, AND NEITHER IS DECORATION (POD-3081 review found them
-     * missing). Without `persist` the change lives exactly as long as the server
-     * process and the session comes back on its LAUNCH model while its driver —
-     * whose own journal survived — answers as the configured one. Without
-     * `broadcast` every client renders the old value until something unrelated
-     * pushes a session list, so the control the operator just used looks like it
-     * did nothing.
-     */
-    expect(h.persistDraft).toHaveBeenCalledWith(expect.anything(), h.session, expect.anything())
-    expect(h.broadcast).toHaveBeenCalled()
-  })
-
-  it('does NOT store or announce when the session was already on that value', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      contractConfigure: { ok: true, effective: 'next-turn' },
-      requestedModelChanged: false,
-    })
-
-    const result = await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      model: 'gpt-5-codex',
-    })
-
-    // The DRIVER is still asked and still grants it — configuring a session to
-    // the model it is already on is a legitimate no-op, not a refusal.
-    expect(result).toEqual({ ok: true, effective: 'next-turn' })
-    expect(h.contractConfigures).toHaveLength(1)
-    // But the write and the fan-out are guarded on the setter's return, like
-    // every other caller of this pair: neither carries any news.
-    expect(h.persistDraft).not.toHaveBeenCalled()
-    expect(h.broadcast).not.toHaveBeenCalled()
-  })
-
-  it('stores NOTHING when the driver refused', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      contractConfigure: { reason: 'unsupported', detail: 'a TUI reads its model from argv' },
-    })
-
-    await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      model: 'gpt-5.1-codex-max',
-    })
-
-    // A durable record of a change that did not happen is worse than no record:
-    // it outlives the process that invented it.
-    expect(h.persistDraft).not.toHaveBeenCalled()
-    expect(h.broadcast).not.toHaveBeenCalled()
-  })
-
-  it('REFUSES when this server has no runtime connection, rather than confirming', async () => {
-    const h = harness({ agentKind: 'codex' })
-
-    const result = await h.inbox.configureSession({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      model: 'gpt-5-codex',
-    })
-
-    // Unwired refuses, exactly like `contractInterrupt`: a setting change that
-    // could not be delivered is not a setting change.
-    expect(result).toMatchObject({ reason: 'not_running' })
-    expect(requestedWrites(h)).toEqual([])
-  })
-
-  it('REFUSES a session that is not running, and asks the machine nothing', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      status: 'exited',
-      contractConfigure: { ok: true, effective: 'next-turn' },
-    })
-
-    expect(
-      await h.inbox.configureSession({
-        writer: messageTestWriter(),
-        sessionId: SID,
-        model: 'gpt-5-codex',
-      }),
-    ).toMatchObject({
-      reason: 'not_running',
-    })
-    expect(h.contractConfigures).toEqual([])
   })
 })
 

@@ -56,7 +56,6 @@ import type {
   ContextReadResult,
   ControlMessage,
   DaemonMessage,
-  RuntimeConfigureResultMessage,
   RuntimeContextReadResultMessage,
   RuntimeLifecycleResultMessage,
   RuntimeStageAttachmentResultMessage,
@@ -65,7 +64,7 @@ import type {
   TurnDelivery,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import { CAP_RUNTIME_COMPACT, contextReadFailure } from '@podium/protocol/daemon'
+import { contextReadFailure } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
 import { normalizeRepoPath } from '../../store/repos'
@@ -266,7 +265,6 @@ const log = createLogger('server:daemon-rpc')
 /** A transcript tail read off disk; bounded so a stuck read never pins a topic. */
 const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
 const CONTEXT_READ = daemonRequestKind<Payload<RuntimeContextReadResultMessage>>('ctxr')
-const RUNTIME_CONFIGURE = daemonRequestKind<Payload<RuntimeConfigureResultMessage>>('rc')
 
 /** How ONE reply frame settles: pick the family, project the payload, hand both
  *  to the correlator along with the machine that answered. */
@@ -351,8 +349,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(RUNTIME_LIFECYCLE, msg.requestId, machineId, payloadOf(msg)),
   runtimeAnswerResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_ANSWER, msg.requestId, machineId, msg.outcome),
-  runtimeConfigureResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_CONFIGURE, msg.requestId, machineId, payloadOf(msg)),
 }
 
 /**
@@ -796,33 +792,6 @@ export class DaemonRpcService {
     )
   }
 
-  /**
-   * Compact a session's context now (POD-7657). The daemon answers on the
-   * lifecycle result; a daemon that never accepted the capability is told
-   * nothing and the answer is `unsupported`.
-   */
-  async runtimeCompact(
-    sessionId: SessionId,
-    machineId: MachineId,
-  ): Promise<Payload<RuntimeLifecycleResultMessage>> {
-    if (this.deps.daemonSupports?.(machineId, CAP_RUNTIME_COMPACT) !== true) {
-      return {
-        sessionId,
-        result: {
-          reason: this.deps.hasDaemon(machineId) ? 'unsupported' : 'not_running',
-          detail: 'this machine cannot compact on request',
-        },
-      }
-    }
-    return await this.request(
-      RUNTIME_LIFECYCLE,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({ type: 'runtimeCompactRequest', requestId, sessionId }),
-      machineId,
-    )
-  }
-
   async runtimeAnswer(
     input: {
       sessionId: SessionId
@@ -846,36 +815,6 @@ export class DaemonRpcService {
         interactionId: input.interactionId,
         principal: input.principal,
         answer: input.answer,
-      }),
-      machineId,
-    )
-  }
-
-  /**
-   * CHANGE A RUNNING SESSION'S STICKY MODEL / EFFORT (POD-3081).
-   *
-   * A TIMEOUT IS `not_running`, matching every runtime verb above it, and here
-   * the choice carries a little more weight than usual: this reply is what the
-   * server writes the session's REQUESTED model from. Defaulting a lost reply to
-   * anything optimistic would record a change the machine may never have made,
-   * and the requested-vs-observed split would then be showing a requested value
-   * that was never requested of anything.
-   */
-  async runtimeConfigure(
-    input: { sessionId: SessionId; model?: string; effort?: string; permissionMode?: string },
-    machineId: MachineId,
-  ): Promise<Payload<RuntimeConfigureResultMessage>> {
-    return await this.request(
-      RUNTIME_CONFIGURE,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId: input.sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({
-        type: 'runtimeConfigureRequest',
-        requestId,
-        sessionId: input.sessionId,
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.effort !== undefined ? { effort: input.effort } : {}),
-        ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
       }),
       machineId,
     )

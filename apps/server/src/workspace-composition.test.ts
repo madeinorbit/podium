@@ -395,7 +395,7 @@ describe('composeData and composeLive on SQLite', () => {
         principal,
         context,
       )
-      if ('kind' in built) throw new Error('folder build refused')
+      if ('kind' in built || 'answered' in built) throw new Error('folder build refused')
       await createMachineCommand(api!.store, {
         effectId: id,
         kind: 'repo.create',

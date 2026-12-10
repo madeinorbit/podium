@@ -48,15 +48,26 @@ const FIELD_OF_COLUMN: Partial<Record<SessionsColumn, keyof SessionDurableState>
   refIssueId: 'refIssueId',
   refLetter: 'refLetter',
   refDraft: 'refDraft',
+  requestedModel: 'requestedModel',
+  requestedEffort: 'requestedEffort',
 }
 
 /**
+ * The machine columns another writer of the machine's own process changes: a model change's
+ * end handler writes the requested pair (POD-8065, `model-commands.ts`) through the ledger, not
+ * through the session object, so the resident copy follows it like a request column.
+ */
+const FOLLOWED_MACHINE_COLUMNS: readonly SessionsColumn[] = ['requestedModel', 'requestedEffort']
+
+/**
  * The columns a resident session follows: every `request` and `both` column it holds a field
- * for (`stopping_json` is never in the object).
+ * for (`stopping_json` is never in the object), and the requested pair a model change's end
+ * handler writes.
  */
 export const FOLLOWED_COLUMNS: readonly SessionsColumn[] = [
   ...columnsOwnedBy('request'),
   ...columnsOwnedBy('both'),
+  ...FOLLOWED_MACHINE_COLUMNS,
 ].filter((column) => column in FIELD_OF_COLUMN || column in LIFECYCLE_COLUMN)
 
 /**

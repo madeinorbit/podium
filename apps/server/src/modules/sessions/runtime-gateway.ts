@@ -164,14 +164,6 @@ export interface RuntimeDaemonRpcPort {
     input: { sessionId: SessionId; verb: 'stop' | 'hibernate' | 'kill' },
     machineId: MachineId,
   ): Promise<{ result: { ok: true } | Refusal }>
-  runtimeConfigure(
-    input: { sessionId: SessionId; model?: string; effort?: string; permissionMode?: string },
-    machineId: MachineId,
-  ): Promise<{ result: ConfigureOutcome }>
-  runtimeCompact(
-    sessionId: SessionId,
-    machineId: MachineId,
-  ): Promise<{ result: { ok: true } | Refusal }>
 }
 
 export interface SessionRuntimeGatewayPorts {
@@ -404,34 +396,6 @@ export class SessionRuntimeGateway {
     const machineId = this.ports.machineOf(input.sessionId)
     if (!machineId) return { ok: false, reason: 'unknown-interaction' }
     return await this.ports.rpc.runtimeAnswer(input, machineId)
-  }
-
-  /**
-   * CHANGE A RUNNING SESSION'S STICKY MODEL / EFFORT (POD-3081).
-   *
-   * `effective` travels back with the grant rather than being inferred here. The
-   * server cannot know it: `next-turn` versus `immediate` is a fact about the
-   * driver holding the session, and this class is two hops away from it. The
-   * caller needs it to tell a person whether the model they just picked is
-   * answering now or from their next message — and inventing an answer to that
-   * is the "requested, not yet observed" lie in a new place.
-   */
-  async configure(input: {
-    sessionId: SessionId
-    model?: string
-    effort?: string
-    permissionMode?: string
-  }): Promise<ConfigureOutcome> {
-    const machineId = this.ports.machineOf(input.sessionId)
-    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
-    return (await this.ports.rpc.runtimeConfigure(input, machineId)).result
-  }
-
-  /** Compact the session's context now (POD-7657). */
-  async compact(sessionId: SessionId): Promise<{ ok: true } | Refusal> {
-    const machineId = this.ports.machineOf(sessionId)
-    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
-    return (await this.ports.rpc.runtimeCompact(sessionId, machineId)).result
   }
 
   async lifecycle(

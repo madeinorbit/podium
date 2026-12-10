@@ -60,6 +60,8 @@ import {
   createMachineCommand,
   discardStagedFiles,
   getMachineCommand,
+  insertAnsweredRecord,
+  isAnswered,
   isRefusal,
   type MachineCommandKinds,
   MachineCommandRefusedError,
@@ -261,11 +263,32 @@ async function createCommandRecord(
     staged,
   })
   if (isRefusal(built)) throw new SyncWriteRefused(built)
+  const onBehalfOf = onBehalfOfUser(ctx.principal)
+  if (isAnswered(built)) {
+    // Answered without its machine (POD-8065): the record ends at once, and no command exists.
+    return resultOf(
+      await insertAnsweredRecord(
+        deps.store,
+        status,
+        {
+          effectId: input.id,
+          kind: input.kind,
+          machineId: built.machineId,
+          target: input.target,
+          input: parsed.data,
+          onBehalfOf,
+          actor: attributionOf(ctx.principal).actor,
+        },
+        built.answered,
+        deps.now(),
+        ctx.ledger,
+      ),
+    )
+  }
   // The command is about what the person named: a build for another target is a fault.
   if (!sameTarget(status.about(built.body, built.machineId), input.target)) {
     throw new SyncWriteRefused({ kind: 'invalid', details: ['target'] })
   }
-  const onBehalfOf = onBehalfOfUser(ctx.principal)
   try {
     await createMachineCommand(
       deps.store,

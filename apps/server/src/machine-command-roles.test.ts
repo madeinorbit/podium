@@ -25,6 +25,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/fleet/folder-commands.ts'),
   join(SRC, 'modules/fleet/uninstall-command.ts'),
   join(SRC, 'modules/sessions/upload-command.ts'),
+  join(SRC, 'modules/sessions/model-commands.ts'),
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
 ]

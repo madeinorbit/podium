@@ -66,8 +66,6 @@ export function sessionCommandServices(modules: RegistryModules): SessionCommand
     interruptTurn: sessions.interruptTurn,
     // A hand-built context's writes are the composition's; a command's context
     // binds its own writer (sessionCommandCtx), POD-6602.
-    configureSession: (input) =>
-      sessions.configureSession({ ...input, writer: sessions.serverWriter }),
     answerAskUserQuestion: (input) =>
       sessions.answerAskUserQuestion({ ...input, writer: sessions.serverWriter }),
     // A hand-built context's continue is written as the composition gives it;
@@ -124,8 +122,6 @@ export async function sessionCommandCtx(
     // own, as its kill does.
     continueSession: (input: { sessionId: SessionId }) =>
       sessions.continueSession(writer ?? sessions.serverWriter, input),
-    configureSession: (input) =>
-      sessions.configureSession({ ...input, writer: writer ?? sessions.serverWriter }),
     answerAskUserQuestion: (input) =>
       sessions.answerAskUserQuestion({ ...input, writer: writer ?? sessions.serverWriter }),
   }
@@ -346,7 +342,7 @@ export function lifecycleEditsFor(
     },
     // `sessions.interrupt` as a `session.interrupt` effect record (POD-6397).
     interrupt: async (input) => await interruptThroughEffect(modules, principal, input),
-    // `sessions.configure` as a `session.configure` effect record (POD-6416).
+    // `sessions.configure` as a `session.configure` machine command (POD-8065).
     configure: async (input) => await configureThroughEffect(modules, principal, input),
     // `sessions.answerAskUserQuestion` as a `session.answer` record (POD-6415).
     answer: async ({ sessionId, interactionId, choices, skip }) => {

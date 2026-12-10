@@ -1,18 +1,34 @@
-/** Submission adapter; the executor and command composition share this leaf. */
+/**
+ * `sessions.configure` as a `session.configure` machine command (POD-6416, POD-8065): the route
+ * creates the command's record as its caller and answers the old shape once the record has
+ * ended. It never asks the driver itself, and holds no session object.
+ */
 import { randomUUID } from 'node:crypto'
 import { asMutationId, mintDeviceId, type SessionId } from '@podium/model'
+import { SessionConfigureCommandResult } from '@podium/protocol/daemon'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
+import { SESSION_CONFIGURE_KIND } from './model-commands'
 import type { ConfigureOutcome } from './runtime-gateway'
 
-export const SESSION_CONFIGURE_KIND = 'session.configure'
+export { SESSION_CONFIGURE_KIND }
 /** How long the old route waits for its record to settle. */
 export const SESSION_CONFIGURE_WAIT_MS = 30_000
 
+/** A refusal the driver gave, kept on the failed command's result. */
+function driverRefusal(result: unknown): ConfigureOutcome | undefined {
+  if (result === null || typeof result !== 'object' || !('reason' in result)) return undefined
+  const { reason, detail } = result as { reason?: unknown; detail?: unknown }
+  if (typeof reason !== 'string') return undefined
+  return {
+    reason: reason as Extract<ConfigureOutcome, { reason: unknown }>['reason'],
+    ...(typeof detail === 'string' ? { detail } : {}),
+  }
+}
+
 /**
- * `sessions.configure` through the effect path, as its caller (POD-6416): create
- * a `session.configure` record and answer the old shape once it settles. It
- * never asks the driver itself.
+ * `sessions.configure` through the machine command, as its caller: create a `session.configure`
+ * record and answer the old shape once it settles.
  */
 export async function configureThroughEffect(
   modules: RegistryModules,
@@ -49,17 +65,25 @@ export async function configureThroughEffect(
     if (reply.refusal.kind === 'unauthorized' || reply.refusal.kind === 'target-not-found') {
       return unknown
     }
-    return { reason: 'not_running', detail: `the change was refused (${reply.refusal.kind})` }
+    // A session that does not run, or is moving, says so in the refusal's message.
+    const message = 'message' in reply.refusal ? reply.refusal.message : undefined
+    return {
+      reason: 'not_running',
+      detail: message ?? `the change was refused (${reply.refusal.kind})`,
+    }
   }
   const row = await effects.awaitSettled(id, SESSION_CONFIGURE_WAIT_MS)
-  if (row?.status === 'succeeded' || row?.status === 'failed') {
-    const result = row.result as ConfigureOutcome | null
-    if (result !== null && typeof result === 'object' && ('ok' in result || 'reason' in result)) {
-      return result
-    }
-    if (row.status === 'failed') {
-      return { reason: 'not_running', detail: row.error?.message ?? 'the change failed' }
-    }
+  if (row?.status === 'succeeded') {
+    const granted = SessionConfigureCommandResult.safeParse(row.result)
+    if (granted.success) return { ok: true, effective: granted.data.effective }
+  }
+  if (row !== undefined && row.status !== 'pending' && row.status !== 'running') {
+    return (
+      driverRefusal(row.result) ?? {
+        reason: 'not_running',
+        detail: row.error?.message ?? `the change ended ${row.status}`,
+      }
+    )
   }
   return {
     reason: 'not_running',

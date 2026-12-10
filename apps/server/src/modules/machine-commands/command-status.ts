@@ -61,6 +61,23 @@ export interface RequestedCommand<Body> {
 }
 
 /**
+ * A REQUEST THE SERVER ANSWERS WITHOUT ITS MACHINE (POD-8065): a model change to the pair the
+ * session's row already holds, with no change on its way. The create writes the record and
+ * ends it `succeeded` with `answered` in its unit of work ({@link insertAnsweredRecord}), and
+ * creates no command. `machineId` is the machine the record names, so the effect runner never
+ * claims it.
+ */
+export interface RequestAnswered {
+  readonly machineId: MachineId
+  readonly answered: unknown
+}
+
+/** Is `built` an answer rather than a command or a refusal? */
+export const isAnswered = (
+  built: RequestedCommand<unknown> | RequestAnswered | SyncSubmitRefusal,
+): built is RequestAnswered => 'answered' in built && !('partition' in built)
+
+/**
  * What a request reads with: the workspace's store and its composed modules. A kind is declared
  * at module load, before any workspace is composed, so the serving process hands them in.
  */
@@ -98,13 +115,16 @@ export interface CommandStatusRequest<Body, Input = unknown> {
    * refusal here (too large) is the create's answer.
    */
   stage?(input: Input): Readonly<Record<string, Uint8Array>> | SyncSubmitRefusal
-  /** The command for this target, read now; a refusal is the create's answer. */
+  /**
+   * The command for this target, read now; a refusal is the create's answer, and so is an
+   * answer that needs no machine ({@link RequestAnswered}).
+   */
   build(
     input: Input,
     target: EffectTarget,
     principal: CommandPrincipal,
     context: CommandBuildContext,
-  ): Promise<RequestedCommand<Body> | SyncSubmitRefusal>
+  ): Promise<RequestedCommand<Body> | RequestAnswered | SyncSubmitRefusal>
 }
 
 /**
@@ -144,7 +164,7 @@ export interface ServerCommandStatus<Body> {
 
 /** Is `request` a refusal rather than a built command? */
 export const isRefusal = (
-  built: RequestedCommand<unknown> | SyncSubmitRefusal,
+  built: RequestedCommand<unknown> | RequestAnswered | SyncSubmitRefusal,
 ): built is SyncSubmitRefusal =>
   'kind' in built && typeof (built as { kind?: unknown }).kind === 'string'
 
@@ -235,6 +255,66 @@ export async function insertCommandRecord(
   }
   if (writer !== undefined) return (await writer.commit({ write })).result
   return await systemWrite(store, record.effectId, async (scope) => await write(scope))
+}
+
+/**
+ * Write the record of a request answered without its machine ({@link RequestAnswered}), and end
+ * it `succeeded` with `result`, in one write of the create's own writer.
+ */
+export async function insertAnsweredRecord(
+  store: SessionStore,
+  status: ServerCommandStatus<unknown>,
+  record: {
+    readonly effectId: string
+    readonly kind: string
+    readonly machineId: MachineId
+    readonly target: EffectTarget
+    readonly input: unknown
+    readonly onBehalfOf: UserId | null
+    readonly actor?: string
+  },
+  result: unknown,
+  now: number,
+  writer: CommitWriter,
+): Promise<EffectRow> {
+  return (
+    await writer.commit({
+      write: async (scope) => {
+        await store.effects.insert(
+          scope,
+          {
+            id: record.effectId,
+            kind: record.kind,
+            target: record.target,
+            input: record.input,
+            deadlineAt: undefined,
+            createdBy: record.onBehalfOf,
+            actor: record.actor ?? record.onBehalfOf,
+            machineId: record.machineId,
+          },
+          now,
+        )
+        if (status.supersede) {
+          await store.effects.supersedeEnded(
+            scope,
+            record.kind,
+            record.target,
+            record.effectId,
+            now,
+          )
+        }
+        const settled = await store.effects.settle(
+          scope,
+          record.effectId,
+          'succeeded',
+          withResult(result),
+          now,
+        )
+        if (settled === undefined) throw new Error(`effects: ${record.effectId} did not settle`)
+        return settled
+      },
+    })
+  ).result
 }
 
 /** The start report moved `row` to `running`: its record runs. */

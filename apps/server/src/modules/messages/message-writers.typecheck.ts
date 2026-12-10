@@ -52,8 +52,6 @@ export async function messageWritesNeedAWriter(
   await inbox.queueText({ sessionId, text: 'x' })
   // @ts-expect-error a direct send too
   await inbox.sendText({ sessionId, text: 'x' })
-  // @ts-expect-error a stored configure too
-  await inbox.configureSession({ sessionId, model: 'm' })
   // @ts-expect-error an answer's admission too
   await inbox.answerAskUserQuestion({ sessionId, principal })
   // With them, each compiles.

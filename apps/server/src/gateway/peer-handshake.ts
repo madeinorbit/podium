@@ -6,7 +6,6 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
-  CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
@@ -172,9 +171,8 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // their repository on disk; the server sends them only when accepted.
       CAP_REPO_ROOT_CHECK,
       // POD-7657: a stopped session's last context measurement, read from its
-      // transcript on disk; and compacting a session's context on request.
+      // transcript on disk.
       CAP_TRANSCRIPT_CONTEXT,
-      CAP_RUNTIME_COMPACT,
       // POD-7688: this server hands machine commands to a daemon that accepted this, and
       // reads its marks and command reports.
       CAP_MACHINE_COMMANDS_V1,

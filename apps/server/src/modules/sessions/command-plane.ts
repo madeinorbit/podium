@@ -124,9 +124,6 @@ export type SessionCommandServices = Pick<
   killSession(input: { sessionId: SessionId }): Promise<void>
   /** The context binds the writer (POD-6602): the command's own, or for a
    *  hand-built context the composition's. */
-  configureSession(
-    input: Omit<Parameters<SessionLifecycle['configureSession']>[0], 'writer'>,
-  ): ReturnType<SessionLifecycle['configureSession']>
   answerAskUserQuestion(
     input: Omit<Parameters<SessionLifecycle['answerAskUserQuestion']>[0], 'writer'>,
   ): ReturnType<SessionLifecycle['answerAskUserQuestion']>
@@ -202,8 +199,8 @@ export interface LifecycleEditsPort {
    */
   interrupt(input: { sessionId: SessionId; messageId?: string }): Promise<InterruptOutcome>
   /**
-   * `sessions.configure` as a `session.configure` effect record (POD-6416), in
-   * the route's shape. The route never asks the driver itself.
+   * `sessions.configure` as a `session.configure` machine command (POD-8065),
+   * in the route's shape. The route never asks the driver itself.
    */
   configure(input: {
     sessionId: SessionId
@@ -1075,12 +1072,12 @@ export const SESSION_COMMAND_HANDLERS = {
     if (!target) {
       return await Promise.resolve({ reason: 'not_running' as const, detail: 'unknown session' })
     }
-    // The driver is asked by the record's run, after its commit (POD-6416),
-    // for the full id the gate resolved. The direct call serves only the
-    // plane's hand-built test contexts, which compose no effects.
+    // The change is a `session.configure` machine command (POD-8065), for the full
+    // id the gate resolved. A hand-built context composes no effects: it has
+    // nothing that could reach the session's driver.
     const edits = ctx.deps.lifecycleEdits
     if (edits) return await edits.configure({ ...input, sessionId: target.sessionId })
-    return await ctx.sessions.configureSession(input)
+    return { reason: 'not_running' as const, detail: 'no machine command path is composed' }
   },
 
   resurrect: async (ctx: SessionCommandCtx, input: TargetInput) => {

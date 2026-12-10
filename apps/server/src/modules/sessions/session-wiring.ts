@@ -864,8 +864,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     // Stop is a machine command (POD-7675), for headed sessions too.
     contractInterrupt: (sessionId, opts) => bag.runtimeGateway.interrupt(sessionId, opts),
-    // Late-bound for the same reason the two above it are.
-    contractConfigure: (input) => bag.runtimeGateway.configure(input),
   })
   // A send to a parked session holds it resident while the send is handled
   // (POD-6160 D2f): the queue, the wake it asks for and the receipt read it.
@@ -875,7 +873,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     leased(input.sessionId, 'sendText', () => bag.inbox.sendText(input))
   bag.interruptText = (input: any) => bag.inbox.interruptText(input)
   bag.interruptTurn = (input: any) => bag.inbox.interruptTurn(input)
-  bag.configureSession = (input: any) => bag.inbox.configureSession(input)
   bag.queueText = (input: any) =>
     leased(input.sessionId, 'queueText', () => bag.inbox.queueText(input))
   bag.retractQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>

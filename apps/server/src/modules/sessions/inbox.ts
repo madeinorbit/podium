@@ -55,7 +55,6 @@ import { driverIdIsServerFamily, type HarnessInterrupt } from '../../harness-man
 import { spawnPromptMessageId } from '../../message-ids'
 import { holdOperation } from '../../store/executor/operation-scope'
 import { injectionPayload } from './paste'
-import type { ConfigureOutcome } from './runtime-gateway'
 import type { Session, SessionDurableState } from './session'
 import type { ViewportRequest } from './terminal'
 
@@ -629,21 +628,6 @@ export interface SessionInboxDeps {
     sessionId: SessionId,
     opts?: InterruptCommandRequest,
   ): Promise<{ ok: true; commandId?: string } | Refusal>
-  /**
-   * CHANGE a running session's sticky model / effort through the runtime
-   * contract (POD-3081).
-   *
-   * Optional only as a fixture affordance, and the missing case REFUSES rather
-   * than confirming — the same rule as {@link contractInterrupt}, for the same
-   * reason: a setting change that could not be delivered must say so, because
-   * the alternative is a control that renders as applied over a session nobody
-   * told.
-   */
-  contractConfigure?(input: {
-    sessionId: SessionId
-    model?: string
-    effort?: string
-  }): Promise<ConfigureOutcome>
 }
 
 /**
@@ -1061,84 +1045,6 @@ export class SessionInbox {
     }
     const detail = 'detail' in refusal ? refusal.detail : undefined
     return detail ? `${refusal.reason}: ${detail}` : refusal.reason
-  }
-
-  /**
-   * CHANGE THE MODEL OR EFFORT OF A SESSION THAT IS ALREADY RUNNING (POD-3081).
-   *
-   * WHY THIS LIVES BESIDE `interruptTurn` RATHER THAN ANYWHERE ELSE: the two
-   * face the same split. A terminal-family session reads its model from argv at
-   * launch and there is no route that changes it, so this refuses with the
-   * driver's own reason instead of typing a slash command at a TUI and hoping —
-   * the same shape as an interrupt that must not be sent to an idle codex. A
-   * server-family session has a driver that constructs every request it makes,
-   * so the change is real and goes down the contract.
-   *
-   * WHAT `ok` MEANS: the DRIVER accepted the change and said when it takes
-   * effect. It does not mean the session is answering as the new model yet, and
-   * `effective` is how the caller tells a person which of the two they have.
-   *
-   * THE REQUESTED VALUE IS WRITTEN ONLY AFTER THE GRANT. Recording it first
-   * would show a person the model they picked over a session that refused it,
-   * which is the one failure this whole verb exists to avoid.
-   */
-  async configureSession(input: {
-    /** Whose write the stored configure is (POD-6602). */
-    writer: SessionWriter
-    sessionId: SessionId
-    model?: string
-    effort?: string
-  }): Promise<ConfigureOutcome> {
-    const session = this.deps.getSession(input.sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { reason: 'not_running', detail: 'session is not running' }
-    }
-    const request = this.deps.contractConfigure
-    if (!request) {
-      return {
-        reason: 'not_running',
-        detail: `${this.deps.harnessName(session.agentKind)} is running with no runtime connection to this server, so the change could not be delivered`,
-      }
-    }
-    const { writer, ...configure } = input
-    const result = await request(configure)
-    if ('ok' in result) {
-      /**
-       * WRITE IT, STORE IT, THEN SAY SO — all three, and the pair after the
-       * setter is not optional (POD-3081 review).
-       *
-       * `setRequestedModel` moves an in-memory field and nothing more. Without
-       * `persist` the change is gone at the next server restart, and the session
-       * comes back displaying the model it was LAUNCHED with while its driver —
-       * whose own journal DID survive — answers as the one it was configured to.
-       * Without `broadcast` every client goes on rendering the old value until
-       * something unrelated happens to push a session list, so the control the
-       * operator just used appears to have done nothing.
-       *
-       * Guarded on the setter's return for the same reason every other caller of
-       * this pair is: a configure to the model the session is already on changes
-       * nothing, and a write plus a fan-out per no-op is cost with no news in it.
-       */
-      // THE ASK HAPPENS ON THE DRAFT [POD-3330]. The setter answers whether the
-      // request actually moves anything, and that answer is computed against a
-      // copy — so a configure that changes nothing leaves the live session
-      // untouched exactly as it did before, and one that does becomes visible
-      // in memory only once its row says so.
-      const draft = this.deps.draft(session)
-      const changed = session.setRequestedModel(
-        {
-          ...(input.model !== undefined ? { model: input.model } : {}),
-          ...(input.effort !== undefined ? { effort: input.effort } : {}),
-        },
-        draft,
-      )
-      if (changed) {
-        const persistence: Promise<void> = this.deps.persistDraft(writer, session, draft)
-        await persistence
-        this.deps.broadcast()
-      }
-    }
-    return result
   }
 
   /** Apply the same cancellation when the operator used the native CLI instead

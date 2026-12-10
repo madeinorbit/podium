@@ -273,7 +273,7 @@ describe('machine scope and the writer class', () => {
     // above records for `githubCliResult`, which is why this is counted off
     // `DAEMON_FRAME_PORTS` and not off the previous number.
     //
-    // 38 with `runtimeConfigureResult` (POD-3081) — the sixth contract reply, a
+    // 38 with the model change's reply (POD-3081) — the sixth contract reply, a
     // sticky model/effort change answering back from the driver that granted or
     // refused it. It takes the same correlator as its five siblings for the same
     // reason: it is a correlated request/reply whose caller is waiting, not a
@@ -323,8 +323,10 @@ describe('machine scope and the writer class', () => {
     // Folder commands remove the directory-operation reply (POD-8061). 29 once "Uninstall
     // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
     // The shell image reply is a command report too (POD-8063).
-    // 25 once the home, login and sign-in replies went (POD-8075).
-    expect(rpcFrames.length).toBe(25)
+    // 25 once the home, login and sign-in replies went (POD-8075). 24 once a model change became
+    // the machine command `session.configure` (POD-8065): its reply is gone.
+    expect(rpcFrames.length).toBe(24)
+    expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

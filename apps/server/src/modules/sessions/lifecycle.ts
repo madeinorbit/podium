@@ -259,7 +259,6 @@ export class SessionLifecycle {
   readonly sendText!: SessionInbox['sendText']
   readonly interruptText!: SessionInbox['interruptText']
   readonly interruptTurn!: SessionInbox['interruptTurn']
-  readonly configureSession!: SessionInbox['configureSession']
   readonly queueText!: SessionInbox['queueText']
   readonly retractQueuedMessage!: SessionInbox['retract']
   readonly hasQueuedMessage!: SessionInbox['hasQueuedMessage']

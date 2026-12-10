@@ -69,6 +69,10 @@ export const EFFECT_PUBLISHED_INPUT = {
     },
   },
   'upload.place': { fields: { filename: 'filename', mimeType: 'mimeType', size: 'size' } },
+  // A model change (a machine command since POD-8065) shows the model and effort chosen; the
+  // session is its target, and its latest start stays on the server.
+  'session.configure': { fields: { model: defined('model'), effort: defined('effort') } },
+  'session.compact': { omit: ['sessionId', 'notAfter'] },
   'session.handoff': { fields: { machineId: 'machineId' } },
   // A clone (a machine command since POD-8082) shows the repository and the folder, never a user
   // part of an address (`git@`); an address with a secret is never stored.
@@ -199,8 +203,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'server.move',
   'server.update',
   'session.answer',
-  'session.compact',
-  'session.configure',
   'session.handoff',
   'session.interrupt',
   'session.launch',

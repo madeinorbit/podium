@@ -313,6 +313,7 @@
     "apps/server/src/modules/sessions/live-topics.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/machine-reconciler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/message-hop.test.ts": "The idle state report must clear the saved turn hop atomically, including rollback, replay and fixed statement counts on both engines.",
+    "apps/server/src/modules/sessions/model-commands.test.ts": "Model change and compact commands: request on rows, the end handler's requested-pair write, worker expiry and every end must hold on both engines (POD-8065).",
     "apps/server/src/modules/sessions/oracle-decomposition.test.ts": "The session lifecycle, inbox and placement oracle uses portable member fixtures and must enforce the same behavior on both store engines.",
     "apps/server/src/modules/sessions/oracle-session-state.test.ts": "POD-8051: delayed last-active reports and read cursors must preserve server and client unread decisions on both engines.",
     "apps/server/src/modules/sessions/park-command.test.ts": "A park and its machine command are one transaction (POD-7756, acceptance 2): its rollback and restart cases must hold on Postgres too.",

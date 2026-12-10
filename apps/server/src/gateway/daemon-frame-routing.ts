@@ -122,7 +122,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeStageAttachmentResult: ['rpc'],
   runtimeSendResult: ['rpc'],
   runtimeLifecycleResult: ['rpc'],
-  runtimeConfigureResult: ['rpc'],
   runtimeAnswerResult: ['rpc'],
   runtimeContextReadResult: ['rpc'],
 
