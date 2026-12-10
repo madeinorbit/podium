@@ -102,7 +102,12 @@ onCommandEnded('test.probe', async (command, { store }) => {
 })
 const database = await StoreDatabase.open(location, HOST, {
   bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
-  ...(role === 'machine' ? { secondWriter: true, migrateAtBoot: false } : {}),
+  ...(role === 'machine'
+    ? {
+        migrateAtBoot: false,
+        ...(/^postgres(?:ql)?:/.test(location) ? {} : { secondWriter: true }),
+      }
+    : {}),
 })
 const process_: ServerProcess = {
   ...selfHostedProcess(database, location, stateDir),
