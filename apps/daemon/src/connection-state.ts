@@ -12,10 +12,6 @@ import {
   CAP_DESKTOP_HOME_V1,
   CAP_DESKTOP_STREAM_V1,
   CAP_DESKTOP_V1,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_GROK,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_HARNESS_HOMES_PI,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_OAUTH_LOOPBACK,
@@ -1198,19 +1194,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // Credential management §11: this daemon listens on its loopback address
         // for a ChatGPT sign-in's callback and relays only its query fields.
         CAP_OAUTH_LOOPBACK,
-        // Credential management §10: this daemon keeps harness homes, runs
-        // sessions in them and answers the home and credential-removal requests.
-        CAP_HARNESS_HOMES,
-        // Managed installs §4.7: this daemon also keeps Grok homes (GROK_HOME).
-        CAP_HARNESS_HOMES_GROK,
-        // And Pi homes (PI_CODING_AGENT_DIR).
-        CAP_HARNESS_HOMES_PI,
-        // And OpenCode homes (its XDG folder variables, POD-7511).
-        CAP_HARNESS_HOMES_OPENCODE,
         // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
         CAP_DESKTOP_V1,
         CAP_DESKTOP_STREAM_V1,
-        // POD-7732: desktop apps get the person's own home; it answers `desktopHomeRequest`.
+        // POD-7732: desktop apps get the person's own home (`person` on `desktopRequest`).
         CAP_DESKTOP_HOME_V1,
         // Credential management §9: this daemon places a conversation for
         // another credential's home before a resume (`conversationPrepareRequest`).

@@ -197,6 +197,7 @@ import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
 import type { CommandKinds } from './machine-commands/kinds'
+import { registerRemovalCommandKinds } from './machine-commands/removals'
 import type { MachineCommandRunner } from './machine-commands/runner'
 import { uploadPlaceCommand } from './machine-commands/upload-place'
 import { MachineModels } from './machine-models'
@@ -1537,6 +1538,7 @@ export async function createDaemonHostRuntime(args: {
         agentRuntime: ctx.agentRuntime,
         workerClient: ctx.workerClient,
         ...(ctx.harnessInstalls ? { harnessInstalls: ctx.harnessInstalls } : {}),
+        ...(ctx.desktops ? { desktops: ctx.desktops } : {}),
         credentials: () => credentialPorts(ctx),
         managementAccount: async () => await resolveManagementAccount(ctx),
       }),
@@ -1610,6 +1612,9 @@ export async function createDaemonHostRuntime(args: {
   // this daemon runs to its end (POD-8074).
   if (args.machineCommandKinds)
     registerHarnessCommandKinds(args.machineCommandKinds, { installs: () => ctx.harnessInstalls })
+  // Removing a copied login, a home, and a person's browser sign-ins (POD-8075).
+  if (args.machineCommandKinds)
+    registerRemovalCommandKinds(args.machineCommandKinds, { context: () => ctx })
   // A wave that settled before the service existed: catch up on it now.
   const settledAtStart = harnessRuntime?.settled()
   if (settledAtStart?.managed && settledAtStart.managed.size > 0) {

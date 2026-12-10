@@ -40,6 +40,8 @@ export interface QueryRunContext {
   readonly agentRuntime?: DaemonContext['agentRuntime']
   readonly workerClient: DaemonContext['workerClient']
   readonly harnessInstalls?: DaemonContext['harnessInstalls']
+  /** The person's desktop homes (POD-7732), for `desktop.sign-in-summary` (POD-8075). */
+  readonly desktops?: DaemonContext['desktops']
   /** The ports the login copy reads and writes the machine's own login through (POD-8027). */
   readonly credentials?: () => CredentialHandlerPorts
   /** The account the machine's own logins live in (POD-6534), for `codex.complete` (POD-8028). */

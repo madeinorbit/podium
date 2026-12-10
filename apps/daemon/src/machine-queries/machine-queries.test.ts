@@ -19,6 +19,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../control/codex'
 import '../control/credentials'
+import '../control/desktop-sign-ins'
 import '../control/discovery'
 import '../control/files'
 import '../control/git-queries'
