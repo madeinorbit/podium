@@ -17,6 +17,7 @@ import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { resolveTranscriptLake } from '@podium/runtime/config'
 import { prepareLedgerBoot } from '@podium/sync'
+import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
 import { PairingManager } from '../hub/pairing'
 import type { IdentityFollowing } from '../identity/identity-changes'
@@ -262,7 +263,11 @@ async function composeOnRegistry(
     connectScan: async (machineId, signal) =>
       await connectScanThroughEffect(registry.modules, machineId, signal),
   })
-  const sockets = new WorkspaceSockets()
+  // A share of the process's queued client bytes; the self-hosted workspace keeps the whole.
+  const sockets = new WorkspaceSockets(
+    Date.now,
+    workspaceSendBudget(process.capabilities.mode !== 'hosted'),
+  )
   // A member's sign-in ended on another process: this workspace's sockets of that member
   // re-check now (POD-7288), and only this workspace's (a member id is unique only in it).
   registry.memberAccess.recheckSockets = (memberId) => sockets.recheckMember(memberId)

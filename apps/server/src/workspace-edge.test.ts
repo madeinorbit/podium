@@ -16,6 +16,12 @@ import { decodePairingEnvelope } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ADMISSION_REFUSALS_BEFORE_BLOCK,
+  AdmissionRefusals,
+  admissionGuard,
+  resolveRouterAddresses,
+} from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
 import {
   connectionFactsOf,
@@ -335,6 +341,72 @@ describe('hosted edge, two workspaces in one database', () => {
     expect(
       (await call('/some/route', { cookie: aliceCookie, 'Podium-Workspace': 'ws_b' })).status,
     ).toBe(403)
+  })
+
+  it('refuses a caller over its failed admissions 429 before it holds the workspace (POD-8093)', async () => {
+    const refusals = new AdmissionRefusals({ now: () => 0 })
+    const fixed = fixedHost([servedA, servedB])
+    const holds: { id: string; linger: boolean | undefined }[] = []
+    edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: {
+        async acquire(id) {
+          const held = await fixed.acquire(id, 'request')
+          return {
+            workspace: held.workspace,
+            release: (options) => holds.push({ id, linger: options?.linger }),
+          }
+        },
+      },
+      // Every request comes through the router, as on hosted.
+      admission: admissionGuard(refusals, () => '10.0.0.1', {
+        routers: resolveRouterAddresses({}, ['10.0.0.1']),
+      }),
+    })
+    const signedIn = HTTP_BOUND.find((entry) => entry.binding === 'signed-in')
+    if (!signedIn) throw new Error('no signed-in entry point')
+    const from = (address: string) => ({
+      cookie: aliceCookie,
+      'Podium-Workspace-Id': 'ws_b',
+      'x-forwarded-for': address,
+    })
+    // Ten refusals of a member of A in B, from one address: each loaded B and dropped it at once.
+    for (let i = 0; i < ADMISSION_REFUSALS_BEFORE_BLOCK; i++) {
+      const response = await call(samplePath(signedIn), from('203.0.113.7'))
+      expect(response.status).toBe(403)
+      // The hold ends with the body.
+      await response.arrayBuffer()
+    }
+    expect(holds).toHaveLength(ADMISSION_REFUSALS_BEFORE_BLOCK)
+    expect(holds.every((hold) => hold.id === 'ws_b' && hold.linger === false)).toBe(true)
+    // The next request from that address, to either workspace, holds nothing.
+    for (const workspace of ['ws_b', 'ws_a']) {
+      const response = await call(samplePath(signedIn), {
+        ...from('203.0.113.7'),
+        'Podium-Workspace-Id': workspace,
+      })
+      expect(response.status).toBe(429)
+      expect(response.headers.get('retry-after')).toBe('60')
+      expect(await response.json()).toMatchObject({ error: 'admission_refused' })
+    }
+    expect(
+      await upgrade('/client?workspace=ws_a', {
+        cookie: aliceCookie,
+        'x-forwarded-for': '203.0.113.7',
+      }),
+    ).toMatchObject({ kind: 'refused', refusal: { status: 429 } })
+    expect(holds).toHaveLength(ADMISSION_REFUSALS_BEFORE_BLOCK)
+    // Another address is not refused for it: Alice reaches A, and B still answers 403.
+    const own = await call(samplePath(signedIn), {
+      ...from('198.51.100.4'),
+      'Podium-Workspace-Id': 'ws_a',
+    })
+    expect(own.status).toBe(200)
+    await own.arrayBuffer()
+    const other = await call(samplePath(signedIn), from('198.51.100.4'))
+    expect(other.status).toBe(403)
+    await other.arrayBuffer()
+    expect(refusals.totals()).toEqual({ recorded: ADMISSION_REFUSALS_BEFORE_BLOCK + 1, blocked: 3 })
   })
 
   it('binds a credential entry point to the workspace it names, which then proves the credential there', async () => {

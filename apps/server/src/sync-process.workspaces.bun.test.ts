@@ -126,6 +126,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       port: 0,
       host: '127.0.0.1',
       trustedProxyHops: 1,
+      // The test is the router: its x-forwarded-for names each caller (POD-8093).
+      routerAddresses: ['127.0.0.1'],
       hostMachine: null,
     })
   }, 120_000)
@@ -311,6 +313,57 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     }
   })
 
+  test('a caller past ten refused admissions is refused 429 before its workspace composes (POD-8093)', async () => {
+    const upgradeFrom = async (address: string, cookie: string) =>
+      await fetch(`http://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+        headers: {
+          'x-forwarded-proto': 'https',
+          'x-forwarded-for': address,
+          [WORKSPACE_ID_HEADER]: ALPHA,
+          cookie,
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        },
+      })
+    const P = '203.0.113.8'
+    const before = sync.status().admissionRefusals ?? { recorded: 0, blocked: 0 }
+    // BETA's administrator is nobody in ALPHA: ten refusals, each composing ALPHA once at most.
+    let mostCompositions = 0
+    for (let i = 0; i < 10; i++) {
+      const response = await upgradeFrom(P, cookies.get(BETA) as string)
+      expect(response.status).toBeGreaterThanOrEqual(401)
+      expect(response.status).toBeLessThanOrEqual(403)
+      await response.arrayBuffer()
+      mostCompositions = Math.max(mostCompositions, sync.status().compositions)
+    }
+    expect(mostCompositions).toBeLessThanOrEqual(1)
+    await until('the refused upgrades drop', () => sync.status().compositions === 0)
+    const stores = sync.database.workspaceDiagnostics.stores
+    // The eleventh, even with ALPHA's own cookie, composes nothing.
+    const blocked = await upgradeFrom(P, cookies.get(ALPHA) as string)
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers.get('retry-after')).toBe('60')
+    expect(await blocked.json()).toMatchObject({ error: 'admission_refused' })
+    expect(sync.status().compositions).toBe(0)
+    expect(sync.database.workspaceDiagnostics.stores).toBe(stores)
+    expect(sync.status().admissionRefusals).toEqual({
+      recorded: before.recorded + 10,
+      blocked: before.blocked + 1,
+    })
+    // A member from another address is served.
+    const member = await openFeedClient(`ws://127.0.0.1:${sync.port}/feed?cap=sync.http.v1`, {
+      'x-forwarded-proto': 'https',
+      'x-forwarded-for': '198.51.100.10',
+      [WORKSPACE_ID_HEADER]: ALPHA,
+      cookie: cookies.get(ALPHA) as string,
+    })
+    await member.frame('welcome')
+    await member.close()
+    await until('the member socket drops', () => sync.status().compositions === 0)
+  })
+
   test('the production process entry does not forward the composition fixture', async () => {
     const processEntry = await import('./server-process')
     const syncEntry = await import('./sync-process')
@@ -426,6 +479,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
           template.feed,
           { admitted() {}, close: async () => {} } as unknown as MemberAccessFollower,
           scale.database,
+          template.sendBudget,
         )
       },
     })

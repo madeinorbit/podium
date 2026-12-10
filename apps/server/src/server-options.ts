@@ -4,6 +4,7 @@ import type { IdentitySeam } from './identity/server-identity'
 import type { PodiumPlugin } from './plugins'
 import type { ServerRoleConfig } from './roles'
 import type { ServerMode } from './server-mode'
+import type { WorkspaceLimits } from './workspace-limits'
 
 /** What a composition root passes to `startServer` (server.ts). */
 export interface StartServerOptions {
@@ -86,6 +87,21 @@ export interface StartServerOptions {
    * (POD-8102). Default: `DEFAULT_DRAIN_WAIT_MS`. Tests set it short.
    */
   drainWaitMs?: number
+  /**
+   * The limits per workspace and in all (POD-8093, workspace-limits.ts); each one given here
+   * overrides its `PODIUM_WORKSPACE_*` setting.
+   */
+  workspaceLimits?: Partial<WorkspaceLimits>
+  /**
+   * The front router's addresses (POD-8093); overrides `PODIUM_ROUTER_ADDRESSES`. A hosted
+   * process reads a caller's address from `x-forwarded-for` only on a request whose peer is one.
+   */
+  routerAddresses?: readonly string[]
+  /**
+   * How long a caller waits for a live load (or a close in progress) before it is refused
+   * `workspace_loading` (POD-8093). Default: `DEFAULT_LOAD_WAIT_MS`. Tests set it short.
+   */
+  loadWaitMs?: number
   /**
    * Tests only: the ids of the members this server mints when it built its
    * own identity core, so a fixture's members have ids a test can name.

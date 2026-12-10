@@ -61,7 +61,14 @@ export interface WsClientRefusal {
 /** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
 export type WsWorkspaceBinding =
   | { workspaceId: WorkspaceId }
-  | { refused: { status: 400 | 401 | 403 | 404 | 503; body: { error: string; message?: string } } }
+  | {
+      refused: {
+        status: 400 | 401 | 403 | 404 | 429 | 503
+        body: { error: string; message?: string }
+        /** Seconds, sent as `Retry-After` (POD-8093). */
+        retryAfter?: number
+      }
+    }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -208,10 +215,14 @@ export function originRefusal(request: Request, check: OriginCheck): Response | 
 }
 
 /** A JSON refusal that closes the connection. */
-export function jsonRefusal(status: number, body: unknown): Response {
+export function jsonRefusal(status: number, body: unknown, retryAfter?: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { connection: 'close', 'content-type': 'application/json' },
+    headers: {
+      connection: 'close',
+      'content-type': 'application/json',
+      ...(retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) }),
+    },
   })
 }
 
@@ -223,7 +234,13 @@ export async function bindingOf(
 ): Promise<{ workspaceId: WorkspaceId } | { refused: Response }> {
   const binding = await bind(request)
   if ('refused' in binding) {
-    return { refused: jsonRefusal(binding.refused.status, binding.refused.body) }
+    return {
+      refused: jsonRefusal(
+        binding.refused.status,
+        binding.refused.body,
+        binding.refused.retryAfter,
+      ),
+    }
   }
   if (!(await serves(binding.workspaceId))) {
     return { refused: jsonRefusal(404, { error: 'workspace_not_served' }) }

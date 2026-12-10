@@ -339,6 +339,12 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * file's lock, and its wake-ups connect to the server's local socket.
    */
   secondWriter?: boolean
+  /**
+   * POSTGRES ONLY, HOSTED (POD-8093): read leases per workspace. Each workspace's reads hold at
+   * most three of the pool's read connections at once, except a workspace `exempt` names (one
+   * held permanently). SQLite ignores it.
+   */
+  workspaceReadLeases?: { exempt(workspaceId: string): boolean }
 }
 
 /**
@@ -472,6 +478,7 @@ export class StoreDatabase {
       stage: bootStage,
       ...(options.secondWriter === true ? { secondWriter: true } : {}),
       ...(options.readOnly === true ? { readOnly: true } : {}),
+      ...(options.workspaceReadLeases ? { workspaceReads: options.workspaceReadLeases } : {}),
     })
     const executor = lifecycle.executor
     let store: StoreDatabase | undefined

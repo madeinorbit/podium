@@ -82,4 +82,41 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
       'the time a holder of the workspace first did not answer `holds` (POD-8180); holds ' +
       'nothing of a workspace but its id; bounded, least recently used, 1,000 entries',
   },
+  {
+    where:
+      'admission-refusals.ts AdmissionRefusals.byAddress (one per hosted process: server.ts, ' +
+      'sync-process.ts)',
+    key: 'caller address',
+    verdict: 'SHARED-OK',
+    reason:
+      "a caller's refused admissions in the current minute and the end of its block (POD-8093); " +
+      'holds nothing of a workspace; bounded, least recently used, 10,000 entries',
+  },
+  {
+    where:
+      'admission-refusals.ts AdmissionRefusals.byWorkspaceAndAddress (one per hosted process: ' +
+      'server.ts, sync-process.ts)',
+    key: '(workspace id, caller address)',
+    verdict: 'SHARED-OK',
+    reason:
+      "a caller's refused admissions in one workspace in the current minute and the end of its " +
+      'block (POD-8093); holds nothing of a workspace but its id; bounded, least recently used, ' +
+      '10,000 entries',
+  },
+  {
+    where: 'gateway/ordered-client-send.ts sharedBudget (one per process)',
+    key: 'none: one byte count',
+    verdict: 'SHARED-OK',
+    reason:
+      "the queued client bytes of every socket in the process; each workspace's sockets reserve " +
+      'through a WorkspaceSendBudget of their composition, at most a quarter of it (POD-8093)',
+  },
+  {
+    where: 'store/executor/scheduler.ts Scheduler leasesHeld (one per store executor)',
+    key: 'workspace id',
+    verdict: 'SHARED-OK',
+    reason:
+      'the read leases each workspace holds now (POD-8093), at most 3; an entry leaves with the ' +
+      'last lease',
+  },
 ]

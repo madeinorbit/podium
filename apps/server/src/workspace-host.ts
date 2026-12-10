@@ -10,6 +10,22 @@
  * A hold is the only way to get a composition. The states of one entry: `loading`, then
  * `serving`, then `draining`, then gone. A closed composition never serves again: an
  * `acquire` that meets a draining entry waits for the close and loads a new one.
+ *
+ * THE LOAD GATE AND THE CAPACITY (POD-8093, design POD-8084 section 5a; the live host's, the
+ * data host has neither). At most `loadConcurrency` loads run at a time; the others wait in
+ * one queue of WORKSPACES, not of callers, in the order they were asked for. A queued load
+ * keeps its place and runs when its turn comes even if every caller that waited for it gave
+ * up; it then stays loaded for the idle time, so the caller's retry finds it. A caller waits
+ * at most `loadWaitMs` for a load or for a close in progress, then is refused
+ * `workspace_loading`. At most `maxLoaded` workspaces are in the host, holds `permanent`
+ * exempt; a new one past it first takes the place of an idle one, else is refused
+ * `server_at_capacity`.
+ *
+ * LONG WRITES ARE NOT LIMITED HERE. The gate bounds how many loads write at once (a load writes,
+ * and the default of 4 stays below Postgres's 5 write slots), not how long a workspace's
+ * write runs: 5 long writes in 5 workspaces can hold every write slot for up to the write
+ * budget (60 s), and every other workspace's writes wait or give up after 5 s meanwhile.
+ * POD-8096 measures it.
  */
 import { createLogger } from '@podium/logger'
 import { runOutsideLogContext, runWithLogContext } from '@podium/logger/node'
@@ -34,12 +50,19 @@ export interface Hosted {
 
 export interface WorkspaceHostCounts {
   readonly loaded: number
+  /** Entries waiting for their load or loading (queued ones included). */
   readonly loading: number
   readonly draining: number
+  /** Loads running now: past the gate, not yet ended. */
+  readonly loadsRunning: number
+  /** Loads waiting for a place in the gate. */
+  readonly loadsQueued: number
   /** Loads that succeeded since the host was made. */
   readonly loads: number
   /** Compositions closed since the host was made (idle drops and drains). */
   readonly drops: number
+  /** Refused acquires since the host was made, by refusal code. */
+  readonly refusals: Readonly<Partial<Record<HostRefusalCode, number>>>
 }
 
 /** One loaded workspace as the operator sees it (POD-8104): its holds and its load. */
@@ -86,6 +109,10 @@ export type HostRefusalCode =
   | 'workspace_unavailable'
   | 'workspace_held_live'
   | 'workspace_held_elsewhere'
+  /** The caller waited `loadWaitMs` for the load or a close; the load goes on (POD-8093). */
+  | 'workspace_loading'
+  /** The host holds `maxLoaded` workspaces and none of them is idle (POD-8093). */
+  | 'server_at_capacity'
 
 /**
  * Another live process holds the workspace (POD-8180, design 3.2 check 2): `holder` is its id;
@@ -136,6 +163,15 @@ export interface WorkspaceHostOptions<C extends Hosted> {
   closeWaitMs?: number
   /** How many compositions {@link WorkspaceHost.close} closes at once. Default 8. */
   closeConcurrency?: number
+  /** At most this many loads run at once (the load gate). Absent: no gate. */
+  loadConcurrency?: number
+  /**
+   * How long one acquire waits for a load (queued or running) or a close in progress before it
+   * is refused `workspace_loading`. Absent: as long as it takes.
+   */
+  loadWaitMs?: number
+  /** At most this many workspaces in the host, `permanent` ones not counted. Absent: no limit. */
+  maxLoaded?: number
   clock?: HostClock
 }
 
@@ -144,9 +180,22 @@ export const DEFAULT_FAILED_LOAD_BACKOFF_MS = 5_000
 export const DEFAULT_DRAIN_WAIT_MS = 10_000
 export const DEFAULT_CLOSE_WAIT_MS = 10_000
 export const DEFAULT_CLOSE_CONCURRENCY = 8
+/** The live host's load gate (POD-8093): below the 5 Postgres write slots. */
+export const DEFAULT_WORKSPACE_LOAD_CONCURRENCY = 4
+/** The live host's capacity (POD-8093). */
+export const DEFAULT_WORKSPACE_MAX_LOADED = 500
+/** How long a caller of the live host waits for a load before `workspace_loading` (POD-8093). */
+export const DEFAULT_LOAD_WAIT_MS = 15_000
 
 /** The holds a drain waits for: work that ends by itself. Sockets end after the close. */
 const WORK_HOLDS: ReadonlySet<HoldReason> = new Set(['request', 'job', 'effect', 'recovery'])
+
+function positiveOrUndefined(value: number | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined
+  if (!Number.isInteger(value) || value < 1)
+    throw new Error(`workspace host: ${name} must be a positive integer, got ${value}`)
+  return value
+}
 
 const systemClock: HostClock = {
   now: () => Date.now(),
@@ -177,12 +226,14 @@ interface Entry<C extends Hosted> {
   idleTimer: unknown
   /** Set when the entry starts draining; settles when it is gone. */
   closing: Promise<void> | undefined
-  /** When the load started and how long it took (POD-8104). */
-  readonly loadStartedAt: number
+  /** When the load started (past the gate) and how long it took (POD-8104). */
+  loadStartedAt: number
   loadMs: number | undefined
   loadedAt: number | undefined
   /** Woken at each release, for a drain waiting on holds. */
   readonly released: Set<() => void>
+  /** Acquires waiting for this entry's load now. */
+  waiters: number
 }
 
 /**
@@ -205,6 +256,14 @@ export class WorkspaceHost<C extends Hosted> {
   private loads = 0
   private drops = 0
   private closing: Promise<void> | undefined
+  private readonly loadConcurrency: number | undefined
+  private readonly loadWaitMs: number | undefined
+  private readonly maxLoaded: number | undefined
+  /** Loads past the gate and not yet ended. */
+  private running = 0
+  /** Loads waiting for the gate, first asked first. */
+  private readonly gateQueue: (() => void)[] = []
+  private readonly refused = new Map<HostRefusalCode, number>()
 
   constructor(private readonly options: WorkspaceHostOptions<C>) {
     this.idleDropMs = options.idleDropMs ?? DEFAULT_IDLE_DROP_MS
@@ -213,10 +272,25 @@ export class WorkspaceHost<C extends Hosted> {
     this.closeWaitMs = options.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS
     this.closeConcurrency = Math.max(1, options.closeConcurrency ?? DEFAULT_CLOSE_CONCURRENCY)
     this.clock = options.clock ?? systemClock
+    this.loadConcurrency = positiveOrUndefined(options.loadConcurrency, 'loadConcurrency')
+    this.loadWaitMs = positiveOrUndefined(options.loadWaitMs, 'loadWaitMs')
+    this.maxLoaded = positiveOrUndefined(options.maxLoaded, 'maxLoaded')
   }
 
   /** Load the workspace if needed and hold it. Refuses with a {@link HostRefusal}. */
   async acquire(id: WorkspaceId, why: HoldReason): Promise<WorkspaceHold<C>> {
+    try {
+      return await this.acquireOnce(id, why)
+    } catch (error) {
+      if (error instanceof HostRefusal)
+        this.refused.set(error.code, (this.refused.get(error.code) ?? 0) + 1)
+      throw error
+    }
+  }
+
+  private async acquireOnce(id: WorkspaceId, why: HoldReason): Promise<WorkspaceHold<C>> {
+    // ONE WAIT PER ACQUIRE (POD-8093): the load, a close in progress, or both, together.
+    const deadline = this.loadWaitMs === undefined ? undefined : this.clock.now() + this.loadWaitMs
     for (;;) {
       if (this.closing !== undefined) throw new HostRefusal('workspace_moving', id)
       const entry = this.entries.get(id)
@@ -226,17 +300,88 @@ export class WorkspaceHost<C extends Hosted> {
           if (this.clock.now() < until) throw new HostRefusal('workspace_unavailable', id)
           this.failedUntil.delete(id)
         }
+        if (why !== 'permanent') this.makeRoom(id)
         this.startLoad(id)
         continue
       }
       if (entry.state === 'serving') return this.hold(entry, why)
       if (entry.state === 'loading') {
-        await entry.loading
+        entry.waiters += 1
+        try {
+          await this.within(entry.loading, deadline, id)
+        } finally {
+          entry.waiters -= 1
+        }
         continue
       }
       // Draining: wait for the close, then load a new composition.
-      await entry.closing
+      await this.within(entry.closing as Promise<void>, deadline, id)
     }
+  }
+
+  /**
+   * `waited`, or a `workspace_loading` refusal once `deadline` passed. The thing waited for
+   * goes on: a load ends serving and idles; a close ends.
+   */
+  private async within<T>(waited: Promise<T>, deadline: number | undefined, id: WorkspaceId) {
+    if (deadline === undefined) return await waited
+    const left = deadline - this.clock.now()
+    if (left <= 0) throw new HostRefusal('workspace_loading', id)
+    const timer = this.sleep(left)
+    try {
+      const outcome = await Promise.race([
+        waited.then(
+          () => 'done' as const,
+          () => 'done' as const,
+        ),
+        timer.done.then(() => 'late' as const),
+      ])
+      if (outcome === 'late') throw new HostRefusal('workspace_loading', id)
+      return await waited
+    } finally {
+      timer.cancel()
+    }
+  }
+
+  /**
+   * THE CAPACITY (POD-8093): a new workspace past `maxLoaded` takes the place of the idle one
+   * that idled longest (no hold, waiting for its idle time), else is refused. Entries held
+   * `permanent` and entries closing do not count.
+   */
+  private makeRoom(id: WorkspaceId): void {
+    if (this.maxLoaded === undefined) return
+    let counted = 0
+    let idlest: Entry<C> | undefined
+    for (const entry of this.entries.values()) {
+      if (entry.state === 'draining') continue
+      if ([...entry.holds].some((record) => record.why === 'permanent')) continue
+      counted++
+      if (
+        entry.state === 'serving' &&
+        entry.holds.size === 0 &&
+        (idlest === undefined || entry.idleSince < idlest.idleSince)
+      )
+        idlest = entry
+    }
+    if (counted < this.maxLoaded) return
+    if (idlest === undefined) throw new HostRefusal('server_at_capacity', id)
+    void this.closeEntry(idlest, 'idle')
+  }
+
+  /** Wait for a place in the load gate; give it back with {@link leaveGate}. */
+  private async enterGate(): Promise<void> {
+    if (this.loadConcurrency === undefined || this.running < this.loadConcurrency) {
+      this.running += 1
+      return
+    }
+    await new Promise<void>((resolve) => this.gateQueue.push(resolve))
+  }
+
+  private leaveGate(): void {
+    const next = this.gateQueue.shift()
+    // The place passes straight to the next queued load: `running` stays as it is.
+    if (next !== undefined) next()
+    else this.running -= 1
   }
 
   /** The composition if it is loaded and serving; never loads. */
@@ -326,7 +471,22 @@ export class WorkspaceHost<C extends Hosted> {
       else if (entry.state === 'loading') loading++
       else draining++
     }
-    return { loaded, loading, draining, loads: this.loads, drops: this.drops }
+    return {
+      loaded,
+      loading,
+      draining,
+      loadsRunning: this.running,
+      loadsQueued: this.gateQueue.length,
+      loads: this.loads,
+      drops: this.drops,
+      refusals: Object.fromEntries(this.refused),
+    }
+  }
+
+  /** Whether a `permanent` hold is on the workspace (its limits do not apply, POD-8093). */
+  permanent(id: WorkspaceId): boolean {
+    const entry = this.entries.get(id)
+    return entry !== undefined && [...entry.holds].some((record) => record.why === 'permanent')
   }
 
   private sleep(ms: number): { done: Promise<void>; cancel(): void } {
@@ -351,20 +511,27 @@ export class WorkspaceHost<C extends Hosted> {
     // THE LOAD IS THE WORKSPACE'S WORK (POD-8104): its records, and those of every timer and
     // subscription the composition starts, name it, whoever's call caused the load.
     const loading = runWithLogContext({ workspaceId: id }, async (): Promise<C> => {
-      let served: boolean
+      // THE GATE (POD-8093): the whole load, the existence check included, holds one place.
+      await this.enterGate()
+      entry.loadStartedAt = this.clock.now()
       try {
-        served = await this.options.exists(id)
-      } catch (error) {
-        throw new HostRefusal('workspace_unavailable', id, { cause: error })
-      }
-      // An unknown workspace composes nothing, and is not a failure to back off from.
-      if (!served) throw new HostRefusal('workspace_not_served', id)
-      try {
-        return await this.options.compose(id)
-      } catch (error) {
-        // Another process holds it: not a failure of this one, so no backoff (POD-8180).
-        if (error instanceof HostRefusal && error.code === 'workspace_held_elsewhere') throw error
-        throw new HostRefusal('workspace_unavailable', id, { cause: error })
+        let served: boolean
+        try {
+          served = await this.options.exists(id)
+        } catch (error) {
+          throw new HostRefusal('workspace_unavailable', id, { cause: error })
+        }
+        // An unknown workspace composes nothing, and is not a failure to back off from.
+        if (!served) throw new HostRefusal('workspace_not_served', id)
+        try {
+          return await this.options.compose(id)
+        } catch (error) {
+          // Another process holds it: not a failure of this one, so no backoff (POD-8180).
+          if (error instanceof HostRefusal && error.code === 'workspace_held_elsewhere') throw error
+          throw new HostRefusal('workspace_unavailable', id, { cause: error })
+        }
+      } finally {
+        this.leaveGate()
       }
     })
     const entry: Entry<C> = {
@@ -381,6 +548,7 @@ export class WorkspaceHost<C extends Hosted> {
       loadStartedAt: this.clock.now(),
       loadMs: undefined,
       loadedAt: undefined,
+      waiters: 0,
     }
     this.entries.set(id, entry)
     // Registered before any caller awaits the load, so the entry is serving (or gone) by the
@@ -393,6 +561,12 @@ export class WorkspaceHost<C extends Hosted> {
         entry.loadMs = entry.loadedAt - entry.loadStartedAt
         this.loads += 1
         this.notify(this.loadedListeners, composition)
+        // EVERY CALLER GAVE UP (POD-8093): the load idles from now, so a retry finds it.
+        if (entry.waiters === 0 && entry.holds.size === 0) {
+          entry.lingered = true
+          entry.idleSince = this.clock.now()
+          this.scheduleIdle(entry)
+        }
       },
       (error: unknown) => {
         if (this.entries.get(id) === entry) this.entries.delete(id)

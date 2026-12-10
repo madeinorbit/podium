@@ -56,6 +56,12 @@ import {
 } from '@podium/protocol'
 import type { ServerProcessRole } from '@podium/runtime/config'
 import { FeedIdentityRegistry } from '@podium/sync'
+import {
+  AdmissionRefusals,
+  type AdmissionRefusalTotals,
+  admissionGuard,
+  resolveRouterAddresses,
+} from './admission-refusals'
 import { captureServerBuildVersion } from './build-version'
 import { type ClientPrincipal, userClientPrincipal } from './gateway/client-principal'
 import {
@@ -75,7 +81,11 @@ import {
   type NativeWebSocketHandler,
   serveNative,
 } from './gateway/native-socket'
-import { OrderedClientSend } from './gateway/ordered-client-send'
+import {
+  OrderedClientSend,
+  type OrderedSendBudget,
+  workspaceSendBudget,
+} from './gateway/ordered-client-send'
 import {
   CLIENT_PLANE_LIVENESS,
   type HeartbeatSocket,
@@ -133,6 +143,8 @@ export interface SyncProcessOptions {
   readonly hostMachine?: HostMachine
   readonly allowedOrigins?: ReadonlySet<string>
   readonly trustedProxyHops?: number
+  /** The front router's addresses (POD-8093); overrides `PODIUM_ROUTER_ADDRESSES`. */
+  readonly routerAddresses?: readonly string[]
   readonly publicUrl?: () => string | undefined
   readonly wakeUp?: StoreWakeUpOptions
   /** Tests: the heartbeat's timers. */
@@ -161,6 +173,8 @@ export interface SyncProcessStatus {
   readonly sockets: number
   /** Workspace compositions held now (one per workspace with a socket or an upgrade). */
   readonly compositions: number
+  /** Hosted: refused admissions recorded, and dials refused `admission_refused` (POD-8093). */
+  readonly admissionRefusals?: AdmissionRefusalTotals
   /** What this process started, by name: never a relay, registry, job runner or router. */
   readonly started: readonly string[]
   /** Each composed workspace's log tail: where it stands (null when not following) and its reads. */
@@ -242,6 +256,8 @@ export class SyncWorkspace {
     readonly feed: FeedServing,
     readonly follower: MemberAccessFollower,
     private readonly database: StoreDatabase,
+    /** The queued bytes its sockets may hold (POD-8093): a share of the process's. */
+    readonly sendBudget: OrderedSendBudget,
   ) {}
 
   close(): Promise<void> {
@@ -284,6 +300,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   const started = new Set<string>()
   const database = await StoreDatabase.open(options.location, hostMachine, {
     readOnly: true,
+    // READ LEASES PER WORKSPACE (POD-8093): hosted, Postgres.
+    ...(mode === 'hosted' ? { workspaceReadLeases: { exempt: () => false } } : {}),
     migrateAtBoot: false,
     wakeUp: options.wakeUp ?? storeWakeUpOptions(),
   })
@@ -372,6 +390,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
         feed,
         follower,
         database,
+        workspaceSendBudget(mode !== 'hosted'),
       )
       const composed = workspace
       follower.recheckSockets = (memberId) => {
@@ -477,8 +496,9 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
 
   // Sync has no capacity or load gate: each workspace with a client app needs one store and
   // a follower. Compose stays before authentication because the member check needs its
-  // identity. POD-8093's failed-admission counter bounds unauthenticated composes per caller
-  // address and per (workspace, address), never per workspace alone.
+  // identity. The failed-admission counts (POD-8093, admission-refusals.ts) bound the composes
+  // an unauthenticated caller can cause: per caller address and per (workspace, address), never
+  // per workspace alone. Hosted only, as in the serving processes.
   const host = new WorkspaceHost<SyncWorkspace>({
     compose: (id) => options.composeForTests?.(id, () => compose(id)) ?? compose(id),
     // Self-hosted knows its one workspace, including before its feed identity exists.
@@ -496,10 +516,18 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     conn.held.release()
   }
 
-  const edge = createWorkspaceEdge({ mode, host })
-
   /** The request as the members' resolution reads it: the peer this listener saw. */
   const peerAddresses = new WeakMap<Request, string>()
+  const admissionRefusals = mode === 'hosted' ? new AdmissionRefusals() : undefined
+  const admission = admissionRefusals
+    ? admissionGuard(
+        admissionRefusals,
+        (request) =>
+          peerAddresses.get(request) ?? request.headers.get('x-podium-peer-address') ?? undefined,
+        { routers: resolveRouterAddresses(process.env, options.routerAddresses) },
+      )
+    : undefined
+  const edge = createWorkspaceEdge({ mode, host, ...(admission ? { admission } : {}) })
   const observed = (request: Request): Request => {
     const headers = new Headers(request.headers)
     const peer = peerAddresses.get(request)
@@ -595,7 +623,11 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     sendPings: false,
     open(native: NativeServerWebSocket<FeedSocketData>) {
       const socket = new NativeGatewaySocket(native)
-      const sink = new OrderedClientSend(socket, CLIENT_PLANE_LIVENESS)
+      const sink = new OrderedClientSend(
+        socket,
+        CLIENT_PLANE_LIVENESS,
+        native.data.held.workspace.sendBudget,
+      )
       const conn = new FeedConnection(socket, sink, native.data.held, native.data.admitted, now())
       sink.describe(conn.id)
       native.data.connection = conn
@@ -671,7 +703,11 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
           const resolution = await step('resolving the member', () =>
             workspace.memberOfRequest(observedRequest),
           )
-          if (resolution.kind !== 'member') return { refused: refusalAnswer(resolution) }
+          if (resolution.kind !== 'member') {
+            // Refused for its credential or its membership: counted (POD-8093).
+            admission?.record(observedRequest, workspace.id)
+            return { refused: refusalAnswer(resolution) }
+          }
           const { memberId, role, deviceSignIn } = resolution
           const heldSignIn = deviceSignIn
             ? { deviceSignInId: deviceSignIn.id, memberId, role }
@@ -718,6 +754,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     roles: [...SYNC_PROCESS_ROLES],
     sockets: sockets.size,
     compositions: host.counts().loaded,
+    ...(admissionRefusals ? { admissionRefusals: admissionRefusals.totals() } : {}),
     started: [...started].sort(),
     tails: Object.fromEntries(
       host.loadedIds().map((id) => {

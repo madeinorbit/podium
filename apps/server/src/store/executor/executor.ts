@@ -73,7 +73,13 @@ import {
   type PostCommitStep,
 } from './post-commit'
 import { assertReadBatchIntent, batchRead } from './read-batch'
-import { createScheduler, type Lease, type Scheduler, type WatchdogOptions } from './scheduler'
+import {
+  createScheduler,
+  type Lease,
+  type Scheduler,
+  type WatchdogOptions,
+  type WorkspaceReadLeases,
+} from './scheduler'
 import { type QueryLayer, type StoreQueries, storeQueriesOver } from './sync-drizzle'
 
 /**
@@ -340,6 +346,8 @@ export interface StoreExecutorOptions<TClient> {
   effectDrainGraceMs?: number
   drainGraceMs?: number
   watchdog?: WatchdogOptions
+  /** Read leases per workspace (POD-8093, scheduler.ts). */
+  workspaceReads?: WorkspaceReadLeases
   now?: () => number
   /** Mechanism 3's report sink. Failures are reported, never rethrown. */
   effectSink?: (error: unknown, label: string) => void
@@ -466,6 +474,7 @@ export function createStoreExecutor<TClient>(
     drainGraceMs: options.drainGraceMs,
     startOpen: options.startOpen,
     now: options.now,
+    ...(options.workspaceReads ? { workspaceReads: options.workspaceReads } : {}),
     // Publication is flushed on idle, and idle is raised from inside the
     // release of the operation that just committed. Reported, never rethrown.
     onIdleFailure: (error) => report(error, 'scheduler-idle'),
@@ -1256,10 +1265,15 @@ export function createStoreExecutor<TClient>(
         scope.active(),
       )
     }
-    return await scheduler.run('read', async (lease) => {
-      assertHealthy(opens)
-      return await runTopLevel(lease, 'read', openedAt, opens, fn, undefined)
-    })
+    // The context names the read's workspace: its read lease (POD-8093).
+    return await scheduler.run(
+      'read',
+      async (lease) => {
+        assertHealthy(opens)
+        return await runTopLevel(lease, 'read', openedAt, opens, fn, undefined)
+      },
+      opens,
+    )
   }
 
   const rootClient = driver.client(ambientRouter, ambientBatchRouter)

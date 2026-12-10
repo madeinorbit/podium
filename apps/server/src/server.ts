@@ -78,6 +78,7 @@ import { TRPCError } from '@trpc/server'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { registerAdminRoutes } from './admin-routes'
+import { AdmissionRefusals, admissionGuard, resolveRouterAddresses } from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
 import { bootStage } from './boot-timing'
 import { captureServerBuildVersion, serverBuildSourceDigest } from './build-version'
@@ -186,6 +187,7 @@ import {
   storeWakeUpOptions,
 } from './store'
 import { probeStatements } from './store/executor/statement-probe'
+import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -218,10 +220,12 @@ import {
 } from './workspace-edge'
 import {
   DEFAULT_IDLE_DROP_MS,
+  DEFAULT_LOAD_WAIT_MS,
   HostRefusal,
   WorkspaceHost,
   type WorkspaceHostCounts,
 } from './workspace-host'
+import { resolveWorkspaceLimits, type WorkspaceLimits } from './workspace-limits'
 import { loggedWorkspace } from './workspace-log-context'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
@@ -381,6 +385,16 @@ export function registerVersionRoute(
       readonly dataHost: WorkspaceHostCounts
       readonly liveHost: WorkspaceHostCounts | null
       readonly registriesConstructed: number
+      /** The process's limits (POD-8093). */
+      readonly limits?: WorkspaceLimits
+      /**
+       * Refusals since start that no host counts (POD-8093): dials refused
+       * `admission_refused`, sockets closed for their workspace's limit. A host's own are in
+       * its counts.
+       */
+      readonly refusals?: Readonly<Record<string, number>>
+      /** Refused admissions the failed-admission counts recorded since start (POD-8093). */
+      readonly admissionRefusalsRecorded?: number
     }
     /** The installation's durable identity (PDM-51). Optional so a route
      *  assembled without one (the version-route suite) answers as before. */
@@ -733,6 +747,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     migrateAtBoot: storeMigratesAtBoot(),
     wakeUp: storeWakeUpOptions(),
     ...(storeIsSecondWriter(databaseLocation) ? { secondWriter: true } : {}),
+    // READ LEASES PER WORKSPACE (POD-8093): hosted, Postgres; not a workspace held permanently.
+    ...(hosted
+      ? {
+          workspaceReadLeases: { exempt: (id: string) => permanentIds.some((held) => held === id) },
+        }
+      : {}),
   })
   // The process's half of the per-workspace file wiring: the background file jobs of this
   // database are bound to this storage, and each workspace takes its handle in `composeData`.
@@ -869,6 +889,28 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const workspaceExists = async (id: WorkspaceId): Promise<boolean> =>
     (await database.readWorkspaceFeedIdentity(id)) !== null
   const idleDropMs = opts.idleDropMs ?? DEFAULT_IDLE_DROP_MS
+  // THE LIMITS (POD-8093, workspace-limits.ts): read once; a malformed setting fails the start.
+  const workspaceLimits = resolveWorkspaceLimits(process.env, opts.workspaceLimits)
+  workspaceWriteMetrics.resize(workspaceLimits.maxLoaded)
+  // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
+  // address is the router's `x-forwarded-for` entry, else the socket peer.
+  const admissionRefusals = hosted ? new AdmissionRefusals() : undefined
+  const admission = admissionRefusals
+    ? admissionGuard(
+        admissionRefusals,
+        (request) =>
+          requestPeerAddresses.get(request) ??
+          request.headers.get('x-podium-peer-address') ??
+          undefined,
+        {
+          routers: resolveRouterAddresses(process.env, opts.routerAddresses),
+          // A workspace held permanently (a test's) is never loaded for a caller.
+          exempt: (id) => permanentIds.some((held) => held === id),
+        },
+      )
+    : undefined
+  /** The socket plane's limit closes, once it exists. */
+  let socketLimitCloses: WsHandle['limitCloses'] | undefined
   // THE DATA HOST (POD-8102, design 1): every role's. A workspace's data composition: its store,
   // the ledger composition it writes records through, its files, its identity and the member
   // check. Its close releases the store.
@@ -933,6 +975,11 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           ? {}
           : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
         ...(opts.drainWaitMs === undefined ? {} : { drainWaitMs: opts.drainWaitMs }),
+        // THE LOAD GATE AND THE CAPACITY (POD-8093): the live host's only; a data load is one
+        // store open, and a data composition that admitted nobody drops at once.
+        loadConcurrency: workspaceLimits.loadConcurrency,
+        maxLoaded: workspaceLimits.maxLoaded,
+        loadWaitMs: opts.loadWaitMs ?? DEFAULT_LOAD_WAIT_MS,
       })
     : undefined
   // WHAT THIS PROCESS DOES FOR EACH WORKSPACE (POD-8104, workspace-activity.ts): every statement
@@ -1011,6 +1058,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     mode: capabilities.mode,
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
+    ...(admission ? { admission } : {}),
     // A refusal carries the CORS answer of the route it refused, so a
     // cross-origin client (the desktop shell) can read it.
     respond: async (c, refusal) => {
@@ -1246,6 +1294,18 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       dataHost: dataHost.counts(),
       liveHost: liveHost?.counts() ?? null,
       registriesConstructed: SessionRegistry.constructed,
+      // POD-8093: the limits and the refusals by code since start; process totals only.
+      limits: workspaceLimits,
+      refusals: {
+        ...(admissionRefusals
+          ? { admission_refused: admissionRefusals.totals().blocked }
+          : { admission_refused: 0 }),
+        ...(socketLimitCloses?.() ?? {
+          workspace_connection_limit: 0,
+          workspace_machine_limit: 0,
+        }),
+      },
+      admissionRefusalsRecorded: admissionRefusals?.totals().recorded ?? 0,
     }),
     instanceId,
     installationId: installationIdentity.installationId,
@@ -1951,10 +2011,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             desktopStreamsOf,
             daemonLink: (request) =>
               daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
+            // POD-8093: the failed-admission counts (hosted) and the limits per workspace.
+            ...(admission ? { admission } : {}),
+            limits: workspaceLimits,
           },
         )
       : undefined
     if (ws) started.add('machine.sockets')
+    socketLimitCloses = ws ? () => ws.limitCloses() : undefined
     // Which sockets this process answers, said once at start (POD-7766): a role list that
     // lost a role shows here, not as clients that never connect.
     log.info('serving sockets', {

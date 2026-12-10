@@ -498,10 +498,13 @@ export type EdgeRefusalCode =
   | 'workspace_not_served'
   | 'workspace_unavailable'
   | 'workspace_moving'
+  | 'admission_refused'
 
 export interface EdgeRefusal {
-  readonly status: 400 | 401 | 403 | 404 | 503
+  readonly status: 400 | 401 | 403 | 404 | 429 | 503
   readonly body: { error: string; message?: string }
+  /** Seconds, sent as `Retry-After`. */
+  readonly retryAfter?: number
 }
 
 export type EdgeAnswer =
@@ -529,6 +532,15 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    * (`PodiumPlugin.entryPoints`). Matched after the server's own rows.
    */
   readonly pluginEntryPoints?: readonly EntryPoint[]
+  /**
+   * THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts), hosted only: a caller over
+   * them is refused `429 admission_refused` before its workspace is held (so before any load),
+   * and a member refusal of the edge's own counts for its caller.
+   */
+  readonly admission?: {
+    blocked(request: Request, workspaceId: WorkspaceId): boolean
+    record(request: Request, workspaceId: WorkspaceId): void
+  }
 }
 
 export interface WorkspaceEdge {
@@ -611,6 +623,16 @@ function refusal(
   return { status, body: { error, message } }
 }
 
+/** A caller over its failed admissions (POD-8093, admission-refusals.ts). */
+const ADMISSION_REFUSAL: EdgeRefusal = {
+  status: 429,
+  body: {
+    error: 'admission_refused',
+    message: 'Too many refused sign-ins from this address; retry in a minute.',
+  },
+  retryAfter: 60,
+}
+
 /** The answer to a host's refusal (POD-8102): unknown workspace 404, otherwise 503. */
 function hostRefusal(code: string, id: string): EdgeRefusal {
   if (code === 'workspace_not_served')
@@ -634,7 +656,9 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     | { refusal: EdgeRefusal }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
-  const hold = async (id: WorkspaceId): Promise<Found> => {
+  const hold = async (id: WorkspaceId, request: Request): Promise<Found> => {
+    // A caller over its failed admissions loads nothing (POD-8093).
+    if (options.admission?.blocked(request, id)) return { refusal: ADMISSION_REFUSAL }
     try {
       const held = await host.acquire(id, 'request')
       const composition = held.workspace
@@ -653,7 +677,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const workspaceOfSelectors = async (request: Request): Promise<Found> => {
     // Self-hosted: the one workspace; a selector, if any, was an outer router's.
     if (mode === 'self-hosted') {
-      return await hold(SELF_HOSTED_WORKSPACE_ID)
+      return await hold(SELF_HOSTED_WORKSPACE_ID, request)
     }
     const read = readWorkspaceSelectors(request)
     if (read.kind === 'invalid') {
@@ -685,10 +709,12 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         ),
       }
     }
-    return await hold(asWorkspaceId(first.value))
+    return await hold(asWorkspaceId(first.value), request)
   }
 
   const answers = new WeakMap<Request, Promise<EdgeAnswer>>()
+  /** Requests the member gate refused: they admitted nobody. */
+  const refusedByGate = new WeakSet<Request>()
 
   const decide = async (request: Request, upgrade: boolean): Promise<EdgeAnswer> => {
     const entry = entryPointOf(
@@ -713,8 +739,10 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     // self-hosted server's plugins keep admitting their own callers.
     if (mode === 'hosted' && entry.path === '*') {
       const member = await found.workspace.memberOfRequest(request)
-      if (member.kind !== 'member')
+      if (member.kind !== 'member') {
+        options.admission?.record(request, found.workspace.id)
         return { kind: 'refused', entry, refusal: refusalAnswer(member) }
+      }
     }
     return { kind: 'bound', entry, workspace: found.workspace }
   }
@@ -737,6 +765,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
 
   const respond = async (c: Context, refused: EdgeRefusal): Promise<Response> => {
     c.header('cache-control', 'no-store')
+    if (refused.retryAfter !== undefined) c.header('retry-after', String(refused.retryAfter))
     return options.respond
       ? await options.respond(c, refused)
       : c.json(refused.body, refused.status)
@@ -752,7 +781,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       throw error
     }
     if (answer.kind === 'refused') {
-      release(request)
+      // Refused here: it admitted nobody, so its end starts no idle time (POD-8093).
+      release(request, { linger: false })
       return await respond(c, answer.refusal)
     }
     if (answer.kind === 'unbound') return await next()
@@ -762,8 +792,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     const workspaceId = answer.workspace.id
     const startedAt = performance.now()
     let settled = false
-    const settle = (): void => {
-      release(request)
+    const settle = (linger?: { linger: boolean }): void => {
+      release(request, linger)
       if (settled) return
       settled = true
       recordWorkspaceEntry(workspaceId, 'request', performance.now() - startedAt)
@@ -779,9 +809,17 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const serveBound = async (
     c: Context,
     next: () => Promise<void>,
-    bound: { workspaceId: WorkspaceId; settle: () => void; held: boolean },
+    bound: {
+      workspaceId: WorkspaceId
+      settle: (linger?: { linger: boolean }) => void
+      held: boolean
+    },
   ): Promise<void> => {
     const { workspaceId, settle } = bound
+    // A request answered 401, or refused by the member gate, admitted nobody: its end starts no
+    // idle time, so a data composition loaded only for it drops at once (POD-8093).
+    const lingerOf = (): { linger: boolean } | undefined =>
+      c.res?.status === 401 || refusedByGate.has(c.req.raw) ? { linger: false } : undefined
     // THE REQUEST HOLDS ITS WORKSPACE UNTIL ITS BODY ENDED (POD-8102, design 3.2): a streamed
     // body releases it when it ends or is cancelled, any other answer when the handler returned.
     // A request without a hold (a lookup-served edge) settles when its handler returned.
@@ -791,7 +829,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       const body = c.res?.body
       if (body && bound.held) {
         streamed = true
-        const done = settle
+        const linger = lingerOf()
+        const done = () => settle(linger)
         const reader = body.getReader()
         const pull = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
           try {
@@ -817,7 +856,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         c.res = new Response(stream, c.res)
       }
     } finally {
-      if (!streamed) settle()
+      if (!streamed) settle(lingerOf())
     }
   }
 
@@ -826,7 +865,11 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     if (answer.kind !== 'bound' || answer.entry.binding !== 'signed-in') return await next()
     const member: MemberResolution = await answer.workspace.memberOfRequest(c.req.raw)
     // Signed in, not a member here: refused. Nobody signed in: the route asks.
-    if (member.kind === 'not-a-member') return await respond(c, refusalAnswer(member))
+    if (member.kind === 'not-a-member') {
+      refusedByGate.add(c.req.raw)
+      options.admission?.record(c.req.raw, answer.workspace.id)
+      return await respond(c, refusalAnswer(member))
+    }
     return await next()
   }
 

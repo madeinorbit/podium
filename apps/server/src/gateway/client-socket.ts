@@ -29,7 +29,7 @@ import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import type { SessionRegistry } from '../relay'
 import { feedPrincipalOf } from './client-principal'
-import { OrderedClientSend } from './ordered-client-send'
+import { OrderedClientSend, type OrderedSendBudget } from './ordered-client-send'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
 import { type GatewaySocket, warnDroppedFrame } from './ws-send'
 
@@ -40,6 +40,8 @@ export interface ClientAuthorityOptions {
   /** Account resolved from the authenticated upgrade cookie. */
   userId?: UserId
   userRole?: UserRole
+  /** The queued bytes this socket reserves from: its workspace's share (POD-8093). */
+  sendBudget?: OrderedSendBudget
 }
 
 /**
@@ -68,7 +70,10 @@ export function wireClientSocket(
   }
   // The plane applies its own budget: this file never names a byte count, so it
   // cannot name the daemon plane's (POD-391).
-  const sink = new OrderedClientSend(ws, CLIENT_PLANE_LIVENESS)
+  const sink =
+    auth.sendBudget === undefined
+      ? new OrderedClientSend(ws, CLIENT_PLANE_LIVENESS)
+      : new OrderedClientSend(ws, CLIENT_PLANE_LIVENESS, auth.sendBudget)
   const id = registry.clientGateway.attachClient({
     send: sink.send,
     terminate: () => ws.terminate(),

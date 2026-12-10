@@ -15,6 +15,7 @@ import type { UserId, UserRole } from '@podium/model'
 import { WORKSPACE_MOVED_CLOSE } from '@podium/protocol'
 import type { DrainReason } from '../workspace-host'
 import type { NativeGatewaySocket } from './native-socket'
+import { type OrderedSendBudget, workspaceSendBudget } from './ordered-client-send'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
 
 /** What a client socket held, as the heartbeat revalidates it. */
@@ -54,7 +55,11 @@ export class WorkspaceSockets {
    */
   private draining = false
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    /** The queued bytes its client sockets may hold (POD-8093): a share of the process's. */
+    readonly sendBudget: OrderedSendBudget = workspaceSendBudget(true),
+  ) {}
 
   get closing(): boolean {
     return this.draining

@@ -49,7 +49,7 @@ import {
 } from '../../store/executor/executor'
 import { attachLaneIntentAudit } from '../../store/executor/lane-intent-audit'
 import { captureDetachedDriver } from '../../store/executor/pg-capture-detached'
-import { createPgStoreDriver } from '../../store/executor/pg-driver'
+import { createPgStoreDriver, pgWorkspaceReadLeases } from '../../store/executor/pg-driver'
 import { pgQueryLayer } from '../../store/executor/pg-drizzle'
 import {
   installQueryAttributionProbe,
@@ -198,6 +198,13 @@ export async function openPgStoreLifecycle(
     queryLayer: pgQueryLayer(PG_STORE_TABLES),
     startOpen: true,
     ...options.sinks,
+    ...(options.workspaceReads
+      ? {
+          workspaceReads: pgWorkspaceReadLeases(
+            (id) => options.workspaceReads?.exempt(id) ?? false,
+          ),
+        }
+      : {}),
   })
   options.stage('store open', openStarted)
   if (!options.queryOnly && options.readOnly !== true) {

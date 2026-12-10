@@ -126,6 +126,7 @@ import {
   strictTimestampsFromEnvironment,
   translatePgError,
 } from './pg-types'
+import type { WorkspaceReadLeases } from './scheduler'
 import { PlainRoundTripBaseline, WorkspaceWriteTiming } from './workspace-write-metrics'
 
 export interface PgDriverOptions {
@@ -223,6 +224,30 @@ const WORKSPACE_LOCK =
 const NO_FEED_ROW = '22012'
 /** `idle_in_transaction_session_timeout` takes an int of milliseconds. */
 const MAX_TIMEOUT_MS = 2_147_483_647
+
+/** The read leases one workspace holds at most (POD-8093, scheduler.ts). */
+export const WORKSPACE_READ_LEASES = 3
+
+/**
+ * READ LEASES PER WORKSPACE on this pool (POD-8093): at most {@link WORKSPACE_READ_LEASES} of a
+ * workspace's reads hold a connection at once; one past them waits the pool's acquisition
+ * timeout for a lease of its workspace, then fails as a pool timeout does.
+ */
+export function pgWorkspaceReadLeases(
+  exempt: (workspaceId: string) => boolean,
+  waitMs: number = DEFAULT_ACQUIRE_TIMEOUT_MS,
+): WorkspaceReadLeases {
+  return {
+    perWorkspace: WORKSPACE_READ_LEASES,
+    waitMs,
+    exempt,
+    timeout: () => {
+      const error = new PgPoolTimeoutError(waitMs)
+      markBusy(error)
+      return error
+    },
+  }
+}
 
 /** No pooled connection became free within the acquisition timeout. */
 export class PgPoolTimeoutError extends Error {

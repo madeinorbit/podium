@@ -51,6 +51,7 @@ export function registryHosts(registry: {
       acquire: hold(live),
       loaded: (asked) => (asked === id ? live : undefined),
       loadedIds: () => [id],
+      permanent: () => false,
     },
   }
 }

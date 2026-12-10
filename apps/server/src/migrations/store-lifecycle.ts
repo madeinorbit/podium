@@ -122,6 +122,11 @@ export interface StoreLifecycleOptions {
    * open. Nothing of the boot runs, and a write on this store fails at the engine.
    */
   readonly readOnly?: boolean
+  /**
+   * Postgres only, hosted (POD-8093): each workspace's reads hold at most three of the pool's
+   * read connections at once, except a workspace `exempt` names (one held permanently).
+   */
+  readonly workspaceReads?: { exempt(workspaceId: string): boolean }
 }
 
 /**

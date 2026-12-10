@@ -473,3 +473,209 @@ describe('WorkspaceHost: a live host over a data host', () => {
     expect(source).toMatch(/^import type \{ WorkspaceId \} from '@podium\/model'$/m)
   })
 })
+
+/** Compositions whose load takes `loadMs` on the clock; counts loads running at once. */
+function timedWorld(clock: ManualClock, loadMs: number) {
+  let running = 0
+  let maxRunning = 0
+  const composedTimes = new Map<WorkspaceId, number>()
+  const options: WorkspaceHostOptions<Fake> = {
+    clock,
+    exists: async () => true,
+    compose: async (id) => {
+      running += 1
+      maxRunning = Math.max(maxRunning, running)
+      composedTimes.set(id, (composedTimes.get(id) ?? 0) + 1)
+      await new Promise<void>((resolve) => clock.setTimeout(resolve, loadMs))
+      running -= 1
+      return { id, serial: 0, closed: false, close: async () => undefined }
+    },
+  }
+  return {
+    options,
+    composedTimes,
+    maxRunning: () => maxRunning,
+    running: () => running,
+  }
+}
+
+const ids = (n: number, prefix = 'w'): WorkspaceId[] =>
+  Array.from({ length: n }, (_, i) => asWorkspaceId(`${prefix}${i}`))
+
+describe('WorkspaceHost: the load gate (POD-8093)', () => {
+  it('50 workspaces at the same instant: never more than loadConcurrency loads at once, every one served', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 300)
+    const host = new WorkspaceHost({ ...world.options, loadConcurrency: 4, loadWaitMs: 15_000 })
+    const served = new Set<WorkspaceId>()
+    const pending = ids(50).map((id) =>
+      host.acquire(id, 'client-socket').then((hold) => served.add(hold.workspace.id)),
+    )
+    await settle()
+    expect(host.counts()).toMatchObject({ loadsRunning: 4, loadsQueued: 46, loading: 50 })
+    await clock.advance(50 * 300)
+    await Promise.all(pending)
+    expect(world.maxRunning()).toBe(4)
+    expect(served.size).toBe(50)
+    expect(host.counts()).toMatchObject({ loadsRunning: 0, loadsQueued: 0, loaded: 50 })
+  })
+
+  it('400 workspaces, L = 300 ms, c = 4: late callers get workspace_loading, retry, and all are live within 2 × N × L / c; no load runs twice', async () => {
+    const clock = new ManualClock()
+    const loadMs = 300
+    const world = timedWorld(clock, loadMs)
+    const host = new WorkspaceHost({
+      ...world.options,
+      loadConcurrency: 4,
+      loadWaitMs: 15_000,
+      idleDropMs: 60_000,
+    })
+    const n = 400
+    const liveAt = new Map<WorkspaceId, number>()
+    let loadingRefusals = 0
+    /** A client app: dials, and on `workspace_loading` redials after its Retry-After (2 s). */
+    const dial = async (id: WorkspaceId): Promise<void> => {
+      for (;;) {
+        try {
+          await host.acquire(id, 'client-socket')
+          liveAt.set(id, clock.now())
+          return
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'workspace_loading' })
+          loadingRefusals += 1
+          await new Promise<void>((resolve) => clock.setTimeout(resolve, 2_000))
+        }
+      }
+    }
+    const dials = ids(n).map(dial)
+    const bound = (2 * n * loadMs) / 4
+    while (liveAt.size < n && clock.now() <= bound) await clock.advance(250)
+    await Promise.all(dials)
+    expect(liveAt.size).toBe(n)
+    expect(Math.max(...liveAt.values())).toBeLessThanOrEqual(bound)
+    expect(loadingRefusals).toBeGreaterThan(0)
+    expect(world.maxRunning()).toBe(4)
+    expect([...world.composedTimes.values()].every((times) => times === 1)).toBe(true)
+    expect(world.composedTimes.size).toBe(n)
+    expect(host.counts().refusals.workspace_loading).toBe(loadingRefusals)
+  })
+
+  it('a queued load whose every caller gave up runs in its turn and stays loaded for the idle time', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 10_000)
+    const host = new WorkspaceHost({
+      ...world.options,
+      loadConcurrency: 1,
+      loadWaitMs: 15_000,
+      idleDropMs: 60_000,
+    })
+    const first = host.acquire(A, 'request')
+    const second = host.acquire(B, 'request')
+    const refusal = second.catch((error: unknown) => error)
+    await clock.advance(15_000)
+    await expect(refusal).resolves.toMatchObject({ code: 'workspace_loading' })
+    expect((await first).workspace.id).toBe(A)
+    // B's load runs in its turn (10 s to 20 s) although nobody waits for it any more.
+    await clock.advance(5_000)
+    expect(host.loaded(B)).toBeDefined()
+    await clock.advance(59_000)
+    expect(host.loaded(B)).toBeDefined()
+    // The retry finds it, with no second load.
+    const retry = await host.acquire(B, 'request')
+    expect(world.composedTimes.get(B)).toBe(1)
+    retry.release()
+    await clock.advance(60_000)
+    expect(host.loaded(B)).toBeUndefined()
+  })
+
+  it('the wait for a close in progress counts against the same loadWaitMs', async () => {
+    const clock = new ManualClock()
+    const world = fakeWorld(clock)
+    const gate = deferred()
+    world.gateCloses(gate.promise)
+    const host = new WorkspaceHost({
+      ...world.options,
+      loadConcurrency: 4,
+      loadWaitMs: 15_000,
+      closeWaitMs: 60_000,
+    })
+    const hold = await host.acquire(A, 'request')
+    const drain = host.drain(A, 'failed')
+    hold.release()
+    await settle()
+    const waiting = host.acquire(A, 'request').catch((error: unknown) => error)
+    await clock.advance(14_999)
+    await settle()
+    expect(host.counts().refusals.workspace_loading ?? 0).toBe(0)
+    await clock.advance(1)
+    await expect(waiting).resolves.toMatchObject({ code: 'workspace_loading' })
+    gate.resolve()
+    await drain
+  })
+
+  it('a host without the options has no gate and no wait limit', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 300)
+    const host = new WorkspaceHost(world.options)
+    const pending = ids(20).map((id) => host.acquire(id, 'request'))
+    await settle()
+    expect(host.counts()).toMatchObject({ loadsRunning: 20, loadsQueued: 0 })
+    await clock.advance(60_000)
+    await Promise.all(pending)
+    expect(world.maxRunning()).toBe(20)
+  })
+})
+
+describe('WorkspaceHost: the capacity (POD-8093)', () => {
+  it('refuses a new workspace past maxLoaded while every loaded one is held; the held ones keep serving', async () => {
+    const clock = new ManualClock()
+    const world = fakeWorld(clock)
+    const host = new WorkspaceHost({ ...world.options, maxLoaded: 3 })
+    const holds = await Promise.all(ids(3).map((id) => host.acquire(id, 'client-socket')))
+    await expect(host.acquire(asWorkspaceId('w9'), 'client-socket')).rejects.toMatchObject({
+      code: 'server_at_capacity',
+    })
+    expect(world.composed).not.toContain(asWorkspaceId('w9'))
+    // The loaded ones still take holds.
+    const again = await host.acquire(asWorkspaceId('w0'), 'request')
+    expect(again.workspace).toBe(holds[0]?.workspace)
+    expect(host.counts().refusals.server_at_capacity).toBe(1)
+    // One ends; its idle composition gives its place to the next new workspace.
+    again.release()
+    holds[1]?.release()
+    await settle()
+    const next = await host.acquire(asWorkspaceId('w9'), 'client-socket')
+    expect(next.workspace.id).toBe(asWorkspaceId('w9'))
+    expect(host.loaded(asWorkspaceId('w1'))).toBeUndefined()
+    expect(host.loaded(asWorkspaceId('w0'))).toBeDefined()
+  })
+
+  it('a permanent hold is never refused and does not count', async () => {
+    const clock = new ManualClock()
+    const world = fakeWorld(clock)
+    const host = new WorkspaceHost({ ...world.options, maxLoaded: 1 })
+    await host.acquire(A, 'permanent')
+    await host.acquire(B, 'permanent')
+    expect(host.permanent(A)).toBe(true)
+    const held = await host.acquire(asWorkspaceId('w1'), 'client-socket')
+    expect(held.workspace.id).toBe(asWorkspaceId('w1'))
+    await expect(host.acquire(asWorkspaceId('w2'), 'client-socket')).rejects.toMatchObject({
+      code: 'server_at_capacity',
+    })
+    expect(host.permanent(asWorkspaceId('w1'))).toBe(false)
+  })
+
+  it('a queued load counts against the capacity', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 1_000)
+    const host = new WorkspaceHost({ ...world.options, loadConcurrency: 1, maxLoaded: 2 })
+    const first = host.acquire(asWorkspaceId('w0'), 'request')
+    const second = host.acquire(asWorkspaceId('w1'), 'request')
+    await settle()
+    await expect(host.acquire(asWorkspaceId('w2'), 'request')).rejects.toMatchObject({
+      code: 'server_at_capacity',
+    })
+    await clock.advance(2_000)
+    await Promise.all([first, second])
+  })
+})

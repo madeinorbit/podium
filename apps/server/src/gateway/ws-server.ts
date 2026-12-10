@@ -12,7 +12,9 @@ import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/mod
 import {
   type PeerHelloRejected,
   SIGN_IN_ENDED_CLOSE,
+  WORKSPACE_CONNECTION_LIMIT_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
+  WORKSPACE_MACHINE_LIMIT_CLOSE,
   WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -97,6 +99,8 @@ export interface WsHandle {
    * longer holds closes as it would at a heartbeat.
    */
   recheckMember(workspaceId: WorkspaceId, userId: UserId): void
+  /** Sockets closed since start for a limit of their workspace (POD-8093), by close reason. */
+  limitCloses(): Readonly<Record<'workspace_connection_limit' | 'workspace_machine_limit', number>>
   close(): Promise<void>
 }
 
@@ -172,12 +176,26 @@ export interface WsTransportDeps {
     host: string | undefined
     reason: Exclude<OriginVerdict, 'allowed'>
   }) => void
+  /**
+   * THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts), hosted only: told of every
+   * client upgrade refused for its credential or membership and every daemon first frame
+   * refused for its credential or pairing code.
+   */
+  admission?: { record(request: Request, workspaceId: WorkspaceId): void }
+  /**
+   * THE LIMITS PER WORKSPACE (POD-8093): open `/client` sockets and daemon links in this process.
+   * Not applied to a workspace held permanently. Absent: none.
+   */
+  limits?: { readonly clientSockets: number; readonly daemonLinks: number }
 }
 
 /** The process's two hosts, as the socket plane reads them (POD-8102). */
 export interface SocketHosts {
   readonly data: Pick<WorkspaceHost<DataComposition>, 'acquire'>
-  readonly live: Pick<WorkspaceHost<LiveComposition>, 'acquire' | 'loaded' | 'loadedIds'>
+  readonly live: Pick<
+    WorkspaceHost<LiveComposition>,
+    'acquire' | 'loaded' | 'loadedIds' | 'permanent'
+  >
 }
 
 interface SocketData {
@@ -197,6 +215,13 @@ interface SocketData {
   outdated?: PeerHelloRejected
   /** A client whose workspace another process holds live (POD-8180): closed at once with 4504. */
   heldElsewhere?: HeldElsewhere
+  /**
+   * A client accepted only to be closed at once (POD-8093): its workspace's socket limit
+   * (4429), or its live load still running past the caller's wait (4503).
+   */
+  closeAtOpen?: { readonly code: number; readonly reason: string }
+  /** Records a refused first frame of a daemon socket for its caller (POD-8093). */
+  recordRefusal?: () => void
   /** The pending close of an outdated client's socket. */
   outdatedClose?: ReturnType<typeof setTimeout>
   /** The socket's hold on its workspace's data composition (POD-8102). */
@@ -224,6 +249,12 @@ export const OUTDATED_CLIENT_LINGER_MS = 30_000
 
 /** The refusals that say another process holds the workspace, by their answer (POD-8180). */
 const heldElsewhereOf = new WeakMap<Response, HeldElsewhere>()
+/** The host's refusal code of a refusal answer (POD-8093). */
+const refusalCodeOf = new WeakMap<Response, string>()
+/** How long a caller refused `workspace_loading` waits before it retries, in seconds. */
+const WORKSPACE_LOADING_RETRY_AFTER = 2
+/** A client socket whose live load outlived its wait: accepted and closed, so it redials. */
+const WORKSPACE_LOADING_CLOSE = { code: WORKSPACE_MOVED_CLOSE.code, reason: 'workspace_loading' }
 
 /**
  * A host's refusal, as the upgrade answers it. Another process holding the workspace is
@@ -249,10 +280,18 @@ function hostRefusalResponse(error: unknown): Response {
     ),
     {
       status,
-      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      headers: {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        // The load goes on; the retry finds it loaded (POD-8093).
+        ...(code === 'workspace_loading'
+          ? { 'retry-after': String(WORKSPACE_LOADING_RETRY_AFTER) }
+          : {}),
+      },
     },
   )
   if (held !== undefined) heldElsewhereOf.set(response, held)
+  refusalCodeOf.set(response, code)
   return response
 }
 
@@ -316,6 +355,20 @@ export function attachWebSockets(
   const allDaemons = socketsOfAll(hosts.live, (sockets) => sockets.daemons, admitting)
   const liveCompositions = (): LiveComposition[] =>
     hosts.live.loadedIds().flatMap((id) => hosts.live.loaded(id) ?? [])
+  const limitCloses = { workspace_connection_limit: 0, workspace_machine_limit: 0 }
+  /**
+   * Whether the workspace has its limit of client sockets (or daemon links) open in this process
+   * now (POD-8093). A workspace held permanently has no limit.
+   */
+  const atLimit = (id: WorkspaceId, kind: 'clients' | 'daemons'): boolean => {
+    const limits = deps.limits
+    if (limits === undefined || hosts.live.permanent(id)) return false
+    const sockets = hosts.live.loaded(id)?.sockets
+    if (sockets === undefined) return false
+    return kind === 'clients'
+      ? sockets.clients.size >= limits.clientSockets
+      : sockets.daemons.size >= limits.daemonLinks
+  }
 
   /** End a socket's holds, once: after its close handler ran. */
   const releaseHolds = (data: SocketData, linger = true): void => {
@@ -352,8 +405,20 @@ export function attachWebSockets(
     )
     if (data.closed) return
     if (!verdict?.admitted) {
-      if (verdict) socket.send(JSON.stringify(verdict.reply))
+      if (verdict) {
+        // A credential or a pairing code refused: counted for its caller (POD-8093).
+        if (verdict.reply.type === 'peerHelloRejected' && verdict.reply.reason === 'auth-failed')
+          data.recordRefusal?.()
+        socket.send(JSON.stringify(verdict.reply))
+      }
       socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
+      return
+    }
+    // THE WORKSPACE'S DAEMON LINKS ARE FULL (POD-8093): closed after its first frame, with no
+    // live hold. Checked again once held: links admitted meanwhile count.
+    if (atLimit(data.workspaceId, 'daemons')) {
+      limitCloses.workspace_machine_limit += 1
+      socket.end(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
       return
     }
     const liveHold = await holdIn(hosts.live, data.workspaceId, 'daemon-socket')
@@ -365,6 +430,12 @@ export function attachWebSockets(
     }
     if (data.closed) {
       liveHold.release({ linger: false })
+      return
+    }
+    if (atLimit(data.workspaceId, 'daemons')) {
+      liveHold.release({ linger: false })
+      limitCloses.workspace_machine_limit += 1
+      socket.end(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
       return
     }
     data.liveHold = liveHold
@@ -418,6 +489,20 @@ export function attachWebSockets(
   }
 
   function openSocket(native: NativeServerWebSocket<SocketData>): void {
+    if (native.data.closeAtOpen) {
+      // Never registered: its only frame is the close (POD-8093).
+      if (native.data.closeAtOpen.code === WORKSPACE_CONNECTION_LIMIT_CLOSE.code)
+        limitCloses.workspace_connection_limit += 1
+      native.close(native.data.closeAtOpen.code, native.data.closeAtOpen.reason)
+      return
+    }
+    // THE WORKSPACE'S CLIENT SOCKETS ARE FULL (POD-8093), counted at the moment this one
+    // would join them: accepted, and closed at once with 4429. Its holds end with no idle time.
+    if (native.data.kind === 'client' && atLimit(native.data.workspaceId, 'clients')) {
+      limitCloses.workspace_connection_limit += 1
+      native.close(WORKSPACE_CONNECTION_LIMIT_CLOSE.code, WORKSPACE_CONNECTION_LIMIT_CLOSE.reason)
+      return
+    }
     if (native.data.heldElsewhere) {
       // Never registered: no composition here holds it. Its only frame is the close.
       const close = heldElsewhereClose(native.data.heldElsewhere)
@@ -488,6 +573,7 @@ export function attachWebSockets(
     const id = wireClientSocket(socket, native.data.url, live.registry, {
       userId: native.data.userId,
       userRole: native.data.userRole,
+      sendBudget: sockets.sendBudget,
     })
     connId = id
     if (id === undefined) sockets.forget(socket, native.data.credentialId)
@@ -697,7 +783,15 @@ export function attachWebSockets(
           serves: () => true,
           readiness: () => auth.readinessForClient?.(),
           ...(auth.principalForClient
-            ? { principalForClient: (request) => auth.principalForClient?.(request) }
+            ? {
+                principalForClient: async (request, workspaceId) => {
+                  const principal = await auth.principalForClient?.(request)
+                  // Refused for its credential or its membership: counted (POD-8093).
+                  if (principal !== undefined && 'refused' in principal)
+                    deps.admission?.record(request, workspaceId)
+                  return principal
+                },
+              }
             : {}),
           ...(auth.authorizeClient ? { authorizeClient: auth.authorizeClient } : {}),
           ...(auth.userForClient ? { userForClient: auth.userForClient } : {}),
@@ -708,19 +802,37 @@ export function attachWebSockets(
           return answer.refused
         }
         const admitted = answer.admitted
+        // THE WORKSPACE'S CLIENT SOCKETS ARE FULL (POD-8093): no live hold; accepted and closed
+        // with 4429 (a client app reads only the close code of an accepted socket).
+        if (atLimit(admitted.workspaceId, 'clients')) {
+          auth.releaseBinding?.(request, { linger: false })
+          return upgradeOr400(server, request, {
+            kind: 'client',
+            url: request.url,
+            workspaceId: admitted.workspaceId,
+            closeAtOpen: WORKSPACE_CONNECTION_LIMIT_CLOSE,
+          })
+        }
         const holds = await holdLiveFor(request, admitted.workspaceId)
         if (holds instanceof Response) {
           // ANOTHER PROCESS HOLDS IT (POD-8180): a client app cannot read a refused upgrade,
           // only the close code of an accepted socket, so the socket opens and closes with 4504.
+          // ITS LOAD OUTLIVED THE WAIT (POD-8093): the same, with 4503, so the app redials.
           // A request that is no socket upgrade reads the 503 and its body.
           const held = heldElsewhereOf.get(holds)
-          if (held === undefined || request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+          const loading = refusalCodeOf.get(holds) === 'workspace_loading'
+          if (
+            (held === undefined && !loading) ||
+            request.headers.get('upgrade')?.toLowerCase() !== 'websocket'
+          )
             return holds
           return upgradeOr400(server, request, {
             kind: 'client',
             url: request.url,
             workspaceId: admitted.workspaceId,
-            heldElsewhere: held,
+            ...(held === undefined
+              ? { closeAtOpen: WORKSPACE_LOADING_CLOSE }
+              : { heldElsewhere: held }),
           })
         }
         return upgradeOr400(server, request, {
@@ -783,12 +895,16 @@ export function attachWebSockets(
           workspaceId,
           dataHold,
           ...(link !== undefined ? { link } : {}),
+          ...(deps.admission
+            ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
+            : {}),
         })
       })
     },
     recheckMember(workspaceId, userId) {
       hosts.live.loaded(workspaceId)?.sockets.recheckMember(userId)
     },
+    limitCloses: () => ({ ...limitCloses }),
     revokeClientCredential(credentialId) {
       // ONE PROCESS FUNCTION (design point 6): the sign-in's sockets close in every workspace.
       // The client reads the code to say "signed out on this device".

@@ -30,6 +30,7 @@ import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
+import { RecentMap } from '../recent-map'
 import type { MachineLinksRepository } from '../store/machine-links'
 import { HostRefusal } from '../workspace-host'
 
@@ -41,41 +42,6 @@ export const HOLDS_CALL_TIMEOUT_MS = 2_000
 export const NOT_ANSWERING_TAKEOVER_MS = 30_000
 /** How many (workspace, holder) pairs the process remembers a first timeout for. */
 export const NOT_ANSWERING_ENTRIES = 1_000
-
-/**
- * A map that keeps at most `limit` entries, dropping the one used least recently. A read or a
- * write counts as a use.
- */
-export class RecentMap<K, V> {
-  private readonly entries = new Map<K, V>()
-  constructor(readonly limit: number) {}
-
-  get(key: K): V | undefined {
-    const value = this.entries.get(key)
-    if (value === undefined) return undefined
-    this.entries.delete(key)
-    this.entries.set(key, value)
-    return value
-  }
-
-  set(key: K, value: V): void {
-    this.entries.delete(key)
-    this.entries.set(key, value)
-    while (this.entries.size > this.limit) {
-      const oldest = this.entries.keys().next()
-      if (oldest.done) break
-      this.entries.delete(oldest.value)
-    }
-  }
-
-  delete(key: K): void {
-    this.entries.delete(key)
-  }
-
-  get size(): number {
-    return this.entries.size
-  }
-}
 
 /** What the check needs of the pipe. */
 export interface HoldsPipe {

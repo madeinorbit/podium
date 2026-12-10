@@ -7,16 +7,12 @@ import { asMachineId, asWorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
+import { RecentMap } from '../recent-map'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { HostRefusal } from '../workspace-host'
-import {
-  HolderCheck,
-  NOT_ANSWERING_ENTRIES,
-  NOT_ANSWERING_TAKEOVER_MS,
-  RecentMap,
-} from './holder-check'
+import { HolderCheck, NOT_ANSWERING_ENTRIES, NOT_ANSWERING_TAKEOVER_MS } from './holder-check'
 
 const A = asWorkspaceId('ws_a')
 const ME = 'me'
