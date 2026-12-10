@@ -47,6 +47,8 @@ async function answerUploads(
 ): Promise<ControlMessage[]> {
   const seen: ControlMessage[] = []
   const answered = new Set<string>()
+  // The fake link holder stores the same row a machine process stores on attach.
+  await o.store.machineLinks.hold(machineId, 'test-machine-process', 'test-pipe', Date.now())
   await attachCommandDaemon(o.reg, machineId, (msg) => {
     seen.push(msg)
     if (machineId === o.store.hostMachine!.id) o.daemon.push(msg)
@@ -54,9 +56,10 @@ async function answerUploads(
       answered.add(msg.id)
       const result = reply(UploadPlaceCommandBody.parse(msg.body))
       void (async () => {
+        const heads = await o.store.machineCommands.heads(machineId, Date.now())
         await o.reg.gateway.routeDaemonFrame(machineId, {
           type: 'machineCommandsReceived',
-          databaseId: TEST_DAEMON_DATABASE_ID,
+          databaseId: heads.databaseId ?? TEST_DAEMON_DATABASE_ID,
           epoch: msg.epoch,
           mark: msg.seq,
         })
@@ -688,7 +691,7 @@ describe('oracle: sessions.uploadImage', () => {
       dataBase64: 'AA==',
     })
 
-    expect([first.path, second.path]).toEqual(['/uploads/1.png', '/uploads/2.png'])
+    expect([first, second]).toEqual([{ path: '/uploads/1.png' }, { path: '/uploads/2.png' }])
     expect(uploads(o.daemon)).toHaveLength(2)
   })
 

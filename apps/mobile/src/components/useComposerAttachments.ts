@@ -170,7 +170,7 @@ export function useComposerAttachments(
         // `{ path: '' }` when nothing answered in time.
         const ref = 'attachment' in result ? result.attachment : undefined
         if (!result.path && !ref) {
-          throw new Error(('error' in result ? result.error : undefined) ?? 'upload refused')
+          throw new Error('upload refused')
         }
         changeAttachments((prev) =>
           prev.map((a) =>

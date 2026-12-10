@@ -234,7 +234,7 @@ async function ctxFor(
         input,
         'trpc',
       ))!,
-    rpc: () => modules.rpc,
+    placeShellImage: async (input) => await modules.shellImageUploads.place(principal, input),
 
     createDraftIssue: async (repoPath, agentKind, issueId, ownership) =>
       await modules.issues.attention.createDraftFor(

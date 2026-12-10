@@ -14,7 +14,7 @@ import type { EffectRow } from '../../store/effects'
 import { awaitEffectSettled } from '../effects/await'
 import { localRefreshOf } from '../local-refresh'
 import { abandonMachineCommand, commandIdOfEffect, getMachineCommand } from '../machine-commands'
-import type { DetailedSubmit } from '../sync-write/entry'
+import type { DetailedSubmit, SyncWriteEntry } from '../sync-write/entry'
 import { type ShellImageUploadInput, UPLOAD_PLACE_KIND, uploadPlaceTarget } from './upload-command'
 
 export const UPLOAD_PLACE_WAIT_MS = 35_000
@@ -68,7 +68,7 @@ export async function shellImageUploadAnswer(
 
 export function shellImageUploads(deps: {
   readonly store: SessionStore
-  readonly submit: (principal: CommandPrincipal, input: unknown) => Promise<DetailedSubmit>
+  readonly submit: (principal: CommandPrincipal, input: Parameters<SyncWriteEntry['submitDetailed']>[0]) => Promise<DetailedSubmit>
   readonly waitMs?: number
 }): {
   place(principal: CommandPrincipal, input: ShellImageUploadInput): Promise<ShellImageUploadAnswer>

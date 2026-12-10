@@ -341,6 +341,7 @@
     "apps/server/src/modules/sessions/terminal-mount.query-replies.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/terminal-pictures.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/terminal-reopen.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/sessions/upload-command.test.ts": "Shell upload command creation, staged-file cleanup, expiry, cancellation and row-based default machine selection must hold on both engines (POD-8063).",
     "apps/server/src/modules/sessions/view.projection-pass.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/viewport-request.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/workspace.ensure-worktree.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

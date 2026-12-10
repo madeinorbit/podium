@@ -14,7 +14,6 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
-import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { runJobNow } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -59,11 +58,31 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   })
   const sessionId = asSessionId('shell-row')
   if (options.session) {
-    await seedAgentSessions(store, [sessionId], owner)
-    const row = (await store.sessions.getSession(sessionId))!
+    if (options.handoff) {
+      await store.machines.upsertMachine({ id: asMachineId('other-machine'), name: 'Other machine', hostname: 'other-machine', tokenHash: 'test', ownerUserId: owner, assignment: { server: false, agentExecution: true } })
+    }
     await store.sessions.upsertSession(fixtureWriteScope(), {
-      ...row,
+      id: sessionId,
+      ownerUserId: owner,
       agentKind: 'shell',
+      cwd: '/shell',
+      title: 'Shell',
+      name: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status: 'exited',
+      exitCode: null,
+      durableLabel: 'shell-row-label',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastActiveAt: '2026-12-01T00:00:00.000Z',
+      lastOutputAt: null,
+      lastInputAt: null,
+      lastResumedAt: null,
+      machineId,
+      archived: false,
+      workState: null,
       ...(options.handoff ? { handoffTargetMachineId: asMachineId('other-machine') } : {}),
     })
   }
