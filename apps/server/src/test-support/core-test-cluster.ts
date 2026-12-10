@@ -623,8 +623,11 @@ function spawnCore(
     },
     async close() {
       requestExit('SIGTERM')
+      // The worker's stop bound (5 s, BACKGROUND_WORKER_STOP_BOUND_MS) plus the 3 s the server
+      // gives its worker child to close after it: a run that uses the whole bound still exits
+      // in order (POD-8106).
       const timeout =
-        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 5000) : undefined
+        requestedExit === 'SIGTERM' ? setTimeout(() => child.kill('SIGKILL'), 8_000) : undefined
       try {
         await checkExit()
       } finally {
