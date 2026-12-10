@@ -35,7 +35,7 @@ it('attaches the header source without untracked observable reads', () => {
         {
           kind: 'repository',
           id: 'stale',
-          value: { path: '/stale', worktrees: [] } as HeaderRows['repository'],
+          value: { kind: 'repository', path: '/stale', worktrees: [] } as HeaderRows['repository'],
         },
       ]),
     )

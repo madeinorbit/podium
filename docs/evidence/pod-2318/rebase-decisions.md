@@ -19,7 +19,7 @@ The architectural authority was
 read the old epic commit, the main-side commits and blame around the affected
 lines, and the resulting call chain. The result keeps the epic as a
 driver-neutral runtime behind the shared contract while retaining main's
-newer shipping, update, identity, lifecycle, protocol-boundary, and client
+newer update, identity, lifecycle, protocol-boundary, and client
 interaction contracts.
 
 There were no irreconcilable product-intent collisions. The rulings below are
@@ -30,11 +30,8 @@ superset; none discard a still-live behavior from either branch.
 
 | Epic commit | Area | Ruling |
 | --- | --- | --- |
-| `003b7f7` | Shipping recovery fixture | Main's POD-989/POD-831 fixture now supplies typed evidence and `recoveryPolicy`; it strictly supersedes the epic's typecheck repair. Kept main's fixture and preserved the old commit as an empty replay marker. |
 | `27d6fd3` | Architecture manifest | Composed main's neutral/browser entrypoints with the epic's new `packages/agent-runtime` package and allowed dependency edges. |
-| `00437c0` | Protocol shipping corpus | Main's current fixture machinery and shipping goldens are a strict superset of the old corpus repair. Kept the current corpus and preserved the old commit as an empty replay marker. |
-| `6af2d4d` | Terminal driver wire | Kept main's shipping repair RPCs and protocol package split, then retained the epic runtime frames; the composed RPC canary is 33. |
-| `acbf076` | Relay construction | Kept main's shipping service construction and the epic's `shippingCell` dependency. |
+| `6af2d4d` | Terminal driver wire | Kept main's protocol package split and the epic runtime frames. |
 | `a29547f` | Interactions backbone | Composed main's operations migrations with the epic pending-interaction migration and relay wiring, preserving chronological migration order. |
 | `49e1c8c` | Interactions CLI | Composed both sync families; the resulting composition count and canary are 13. |
 | `961c607` | Interaction supersession | Placed `20260814032524_interactions-superseded` after main's 03:21 migration and before its 04:20 migration. |
@@ -72,10 +69,9 @@ alone:
    links. After installing links for this worktree, the complete protocol
    corpus was regenerated and inspected; runtime, probe, feed, update, and
    driver fields are all present.
-3. **Server test ownership.** Main added five tests that were absent from
-   `test-shards.json`: feed-serving resume, shipping-train proof authority,
-   shipping queue, context users, and setup password. The generated shard
-   manifest and Turbo inputs now own all five.
+3. **Server test ownership.** Main added tests that were absent from
+   `test-shards.json`: feed-serving resume, context users, and setup password. The generated shard
+   manifest and Turbo inputs own them.
 4. **Queued-turn readiness.** Main's transcript-confirmed PTY delivery and the
    epic's driver receipt path meet at relay restart. The fixture now emits the
    post-bind harness state that proves this process is ready; the silent path
@@ -92,7 +88,7 @@ alone:
    event.
 7. **Contract drift.** Tests now account for main's `driverSelected` session
    frame, the issue `start` mutation carrier, richer web `appVersion`
-   identity, and canonical shipping aliases sharing one train rank.
+   identity.
 8. **Architecture boundary lint.** The agent-runtime manifest additions
    introduce no finding. The lane remains red on pre-existing current-main
    violations (including Pulse/activation harness branching, update-state
@@ -149,8 +145,8 @@ resolution as a newly paired commit. The latter (`90e30dc` to
 commits are appended as empty replay markers using their original complete
 messages, authorship, and `Podium-Issue` trailers:
 
-- `003b7f7` — POD-2029, shipping fixture repair superseded by main.
-- `00437c0` — POD-2033, shipping protocol corpus superseded by main.
+- `003b7f7` — POD-2029, earlier fixture repair superseded by main.
+- `00437c0` — POD-2033, earlier protocol corpus superseded by main.
 - `255f2ee` — POD-2119, probe goldens subsumed by full regeneration.
 
 This preserves the epic's complete attribution without reverting newer main

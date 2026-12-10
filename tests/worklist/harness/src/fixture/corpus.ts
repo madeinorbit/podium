@@ -763,7 +763,7 @@ const LEAF_ROLES = new Set<Role>([
  * work that no row shows: hidden closed issues, archived and deleted ones.
  * Everything else is active work: every role that earns a row (closed rows in
  * the fold included) and the open hidden work (backlog, proposed, hidden
- * review and in-progress children, shipping).
+ * review and in-progress children).
  */
 const HISTORY_ROLES = new Set<Role>([
   'humanDone',

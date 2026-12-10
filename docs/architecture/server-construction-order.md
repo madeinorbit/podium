@@ -144,18 +144,7 @@ Verified constructor declarations: 165. Forward dependencies: 0. Deferred servic
 | 129 | `issueAttach` | `issues` | 4245 |
 | 130 | `automationService` | `issues`, `machines`, `messagesSvc`, `parkingFacts`, `refreshAfterCommit`, `sessionsSvc` | 4256 |
 | 131 | `approvals` | `automationService`, `issues`, `machines`, `messagesSvc`, `sessionsSvc`, `settings`, `workflowCallerForCapability`, `workflows` | 4301 |
-| 132 | `shippingCell` | — | 4486 |
-| 133 | `shippingPort` | `shippingCell` | 4487 |
-| 134 | `issueCommands` | `concertmaster`, `issueArbitration`, `issueAttach`, `issueSessionLifecycle`, `issues`, `machines`, `messageGate`, `messagesSvc`, `mutations`, `rpc`, `sessionsSvc`, `shippingPort`, `workflowModules` | 4492 |
-| 135 | `shippingWorkerIncarnation` | — | 4627 |
-| 136 | `shippingLocks` | — | 4628 |
-| 137 | `shippingLockKey` | `shippingWorkerIncarnation` | 4629 |
-| 138 | `shippingLockCaller` | `shippingWorkerIncarnation` | 4631 |
-| 139 | `shippingPolicy` | — | 4648 |
-| 140 | `shippingEvidence` | — | 4655 |
-| 141 | `shipwright` | `headless`, `machines`, `rpc`, `settings`, `shippingEvidence`, `shippingPolicy` | 4656 |
-| 142 | `mayShipTask` | — | 4722 |
-| 143 | `shipping` | `issueAccess`, `issueSessionLifecycle`, `issues`, `locks`, `machines`, `mayShipTask`, `principalForCapability`, `rpc`, `sessionsSvc`, `shippingLockCaller`, `shippingLockKey`, `shippingLocks`, `shippingPolicy`, `shipwright` | 4728 |
+| 134 | `issueCommands` | `concertmaster`, `issueArbitration`, `issueAttach`, `issueSessionLifecycle`, `issues`, `machines`, `messageGate`, `messagesSvc`, `mutations`, `rpc`, `sessionsSvc`, `workflowModules` | 4492 |
 | 144 | `layout` | — | 5081 |
 | 145 | `createEffectInUnit` | — | 5107 |
 | 146 | `syncWrite` | `mutations` | 5137 |
@@ -208,7 +197,6 @@ Field assignment order (42); an eager read of any of these above its own line fa
 | 23 | `this.offEligibilityRefresh` | 3818 |
 | 24 | `this.issues` | 4598 |
 | 25 | `this.issueCommands` | 4626 |
-| 26 | `this.shipping` | 5073 |
 | 27 | `this.effectsRunner` | 5092 |
 | 28 | `this.modules` | 5512 |
 | 29 | `this.repoDiscovery` | 5709 |
@@ -428,7 +416,6 @@ Field assignment order (62); an eager read of any of these above its own line fa
 | 56 | `this.housekeeping` | 1682 |
 | 57 | `this.automations` | 1686 |
 | 58 | `this.effects` | 1687 |
-| 59 | `this.shipping` | 1690 |
 | 60 | `this.updateRecovery` | 1691 |
 | 61 | `this.operations` | 1692 |
 

@@ -205,6 +205,7 @@
     "apps/server/src/modules/issues/auto-archive.statement-count.test.ts": "POD-8051: delayed last-active reports must preserve unread and auto-archive decisions on both engines.",
     "apps/server/src/modules/issues/blank-text.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/issues/folder-owner-parity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/issues/git-effects.test.ts": "Plain issue merge and retained epic receipt behavior must hold on both engines after the retired executor is removed.",
     "apps/server/src/modules/issues/git-ref-watch.test.ts": "Watch-list persistence, tip handling and connected-machine recheck statement counts must hold on both engines (POD-7849).",
     "apps/server/src/modules/issues/git-state-service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/issues/issue-reader.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

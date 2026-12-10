@@ -700,7 +700,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     description: 'Features still being built. They can change or disappear between versions.',
     keywords: 'experimental feature flags preview development',
     rows: [
-      ...FEATURES.filter((flag) => flag.visibility !== 'hidden').map((flag) =>
+      ...FEATURES.map((flag) =>
         row(
           'labs',
           flag.id === 'command-palette' ? `Search everything (${modChord('K')})` : flag.name,

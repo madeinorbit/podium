@@ -146,8 +146,7 @@ Also proven there:
   three are on small tables, which Postgres scans, so they are proven with sequential scans
   barred.
 - The SQLite-only plan tests that were skipped on Postgres hold there too: the message readers
-  read the recipient index, not a status index (POD-5941), and the shipping dependents read the
-  active orders' partial index.
+  read the recipient index, not a status index (POD-5941).
 - A planted unindexed lookup and a planted sort fail the audit.
 
 Found, and fixed here:

@@ -122,8 +122,7 @@ bun --conditions=@podium/source scripts/server-data-bench/tenant-migration.ts
 The same deterministic h1a1/seed-4443 corpus ran A B A B A B, three rounds per
 arm, with four complete loop minutes in every round. All six have matched
 throughput, zero dropped frames, zero daemon reconnects and zero socket errors.
-Each round has one issues.update HTTP 409 because the workload asks to change a
-system-owned shipping stage; the other 10,812–10,813 RPC writes succeed. This
+Each round has one issues.update HTTP 409; the other 10,812–10,813 RPC writes succeed. This
 same conflict occurs on both revisions.
 
 Full query-attribution totals are differenced over each exact window and scaled

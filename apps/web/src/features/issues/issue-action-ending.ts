@@ -21,7 +21,6 @@ import { useWorklistPool } from '@/app/store-worklist-pool'
 const WHAT: Readonly<Record<IssueWorkAction, string>> = {
   stop: "Couldn't stop the task",
   cleanup: "Couldn't clean up the task",
-  ship: "Couldn't ship the task",
   assistant: "Couldn't refresh the assistant",
 }
 
