@@ -523,15 +523,12 @@ const UNSTARTED = new Set(['proposed', 'backlog'])
  * Deliberately wider than `in_progress`, and deliberately not the complement of
  * {@link UNSTARTED}: `review` and the closed stages are begun too, and they have
  * their own segments because "waiting for you" and "over" are not "underway".
- * What is left is the three stages that mean someone is on it —
+ * What is left is the two stages that mean someone is on it —
  *
  *   `planning`    an agent is designing; the CLI tells every agent to sit here
  *                 while it investigates and to move to `in_progress` when it
  *                 starts changing code, so this is as picked-up as a stage gets
  *   `in_progress` the obvious one
- *   `shipping`    system-owned custody (`isSystemOwnedIssueStage`), which
- *                 `deckIssueState` and `operationalState` both already read as
- *                 working — the meter was the only surface that did not
  *
  * — and none of them may land in the `wait` remainder, whose word is `to go`.
  */
@@ -1608,7 +1605,7 @@ export function buildFlightDeckRows(
         // This meter's `run` is "started and not done", which is why it takes
         // `review` as well — so it takes every {@link UNDERWAY} stage too, and for
         // the same reason the gauge does (POD-1181): a folded branch hiding a
-        // child in `planning` or `shipping` counted it in `tasks` and in neither
+        // child in `planning` counted it in `tasks` and in neither
         // tier, which paints picked-up work into the trough.
         run: hidden.filter(
           (child) => !issueClosed(child) && (UNDERWAY.has(child.stage) || child.stage === 'review'),

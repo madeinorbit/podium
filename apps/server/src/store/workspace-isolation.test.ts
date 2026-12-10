@@ -274,8 +274,28 @@ const sessionsGroup: Group = {
 const issuesGroup: Group = {
   name: 'issues',
   ws: issues.WS,
-  seed: async (store, tag) => await issues.seed(store, tag),
+  seed: async (store, tag) => {
+    await issues.seed(store, tag)
+    await store.issueIntegration.recordRootIntegrationReceipt({
+      rootIssueId: issues.iss(1),
+      approvedHeadSha: 'approved-head',
+      descendants: [{ issueId: issues.iss(2), approvedHeadSha: `${tag}-descendant` }],
+    })
+  },
   exercises: {
+    issueIntegration: {
+      read: async ({ store }) => ({
+        receipt: await store.issueIntegration.rootIntegrationReceipt(issues.iss(1), 'approved-head'),
+        missing: await store.issueIntegration.rootIntegrationReceipt(issues.iss(1), 'missing-head'),
+      }),
+      write: async ({ store, tag }) => {
+        await store.issueIntegration.recordRootIntegrationReceipt({
+          rootIssueId: issues.iss(1),
+          approvedHeadSha: 'new-head',
+          descendants: [{ issueId: issues.iss(2), approvedHeadSha: `${tag}-next-descendant` }],
+        })
+      },
+    },
     issues: {
       read: async ({ store: { issues: s } }) => ({
         rows: await s.listIssueRows(),
