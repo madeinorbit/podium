@@ -134,6 +134,23 @@ describe('Vault', () => {
     }
   })
 
+  it('withSecret opens a secret sealed under a data key another process created after this one opened (POD-8106)', async () => {
+    const { vault, credential, store: s, keyPath } = await setup()
+    // This process opened its vault before the first seal anywhere: it is empty.
+    const peer = await Vault.open({
+      keyPath,
+      provider: () => fileKeyProvider(keyPath),
+      store: s.credentials,
+    })
+    expect(peer.state()).toBe('empty')
+    expect(
+      await sealCredentialSecret({ credentials: s.credentials, vault }, credential, CANARY, 0),
+    ).toBe(1)
+    expect(
+      await withSecret({ credentials: s.credentials, vault: peer }, credential.id, async (x) => x),
+    ).toBe(CANARY)
+  })
+
   it('refuses to seal after reset committed while its key reload is still pending', async () => {
     const { vault, credential, store: s } = await setup()
     const bound = { credentialId: credential.id, type: credential.type, version: 1 }

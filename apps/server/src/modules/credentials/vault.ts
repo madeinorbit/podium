@@ -357,7 +357,11 @@ export async function withSecret<T>(
       'This credential has no stored secret.',
     )
   }
-  if (!latest.openable) {
+  // Another process may have created the data key after this one opened the vault (the first
+  // seal of a fresh vault): read it once more before refusing, a no-op when the key is open
+  // (POD-8106: the background worker opens sign-ins the api process sealed).
+  await deps.vault.refreshForKey(latest.sealed.keyId)
+  if (!deps.vault.canOpen(latest.sealed.keyId)) {
     const problem = deps.vault.status().problem
     throw new SecretUnavailableError(
       credentialId,
