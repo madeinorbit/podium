@@ -7647,6 +7647,21 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     return { base, svc, issue, other, owner, upload, pending, files }
   }
 
+  it('answers moving during a claim or release instead of reading a partial artifact', async () => {
+    const { base, svc, issue, upload } = await claimHarness()
+    try {
+      const rows = svc.reports.store.deps.store.pendingUploads
+      const artifactId = asArtifactId('moving1')
+      await rows.beginClaim(upload.id, issue.id, artifactId)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toBe('moving')
+      await rows.finishClaim(upload.id, issue.id, artifactId)
+      await rows.beginRelease(upload.id, issue.id, artifactId)
+      expect(await svc.crud.chatUploadBytes(issue.id, upload.id)).toBe('moving')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it('moves the upload into the issue as a chat-upload artifact, once', async () => {
     const { base, svc, issue, owner, upload, pending } = await claimHarness()
     try {

@@ -26,6 +26,7 @@ function scenario(race: boolean): EffectOnceScenario {
         registry.modules.issues.reports.store.serverWriter,
         {
           id: ISSUE,
+          repoPath: '/upload-move',
           title: 'Upload move',
           startNow: false,
           draft: true,

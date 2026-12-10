@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { type BlobStore, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
-import { asArtifactId, asIssueId, asUserId } from '@podium/model'
+import { asArtifactId, asIssueId, asMachineId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composedLedgerOf, recordWritingStores } from '../../ledger-composition'
@@ -9,7 +9,9 @@ import type { SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
 import { TransactionFault } from '../../test-support/effect-once'
 import { issueRowFixture } from '../../test-support/issue-row'
+import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedRows } from '../../test-support/seed-rows'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { IssueArtifactStore } from '../issues/artifact-store'
 import { PendingUploadStore } from '../issues/pending-uploads'
@@ -34,23 +36,34 @@ afterEach(async () => {
 async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) {
   const store = given ?? (await openTestStore(':memory:'))
   if (!given) stores.push(store)
-  await store.issues.upsertIssue(
-    fixtureWriteScope(),
-    issueRowFixture({
-      id: ISSUE,
-      repoId: null,
-      repoPath: '',
-      machineId: null,
-      parentId: null,
+  const machineId = asMachineId('upload-machine')
+  await seedRows(store, async () => {
+    await store.machines.upsertMachine({
+      id: machineId,
+      name: 'Upload tests',
+      hostname: 'upload-tests',
+      tokenHash: 'test-hash',
       ownerUserId: OWNER,
-      createdByActor: OWNER,
-      createdByOnBehalfOf: OWNER,
-      seq: 1,
-      worktreePath: null,
-      stage: 'backlog',
-      panel: null,
-    }),
-  )
+    })
+    await store.repos.addRepo('/upload-move', machineId)
+    await store.issues.upsertIssue(
+      fixtureWriteScope(),
+      issueRowFixture({
+        id: ISSUE,
+        repoId: null,
+        repoPath: '/upload-move',
+        machineId,
+        parentId: null,
+        ownerUserId: OWNER,
+        createdByActor: OWNER,
+        createdByOnBehalfOf: OWNER,
+        seq: 1,
+        worktreePath: null,
+        stage: 'backlog',
+        panel: null,
+      }),
+    )
+  })
   await recordWritingStores(store.database, {
     now: Date.now,
     effectExecutors: { get: () => undefined },
@@ -154,6 +167,7 @@ async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) 
     files,
     inner,
     kind,
+    kinds,
     abort,
     fault,
     run,
@@ -222,6 +236,35 @@ describe('durable chat upload moves', () => {
         expect(Boolean(row?.claimed)).toBe(direction === 'claiming')
       })
     }
+  }
+
+  for (const step of ['copy', 'delete'] as const) {
+    it(`a replaced database hold after ${step} cannot finish; a new holder resumes`, async () => {
+      const f = await fixture()
+      await f.begin()
+      let taken = false
+      f.hook(async (op) => {
+        expect(await f.places()).toBeGreaterThan(0)
+        if (taken || op !== step) return
+        taken = true
+        const row = await f.store.database.jobs.get(f.store.workspaceId, f.kind.kind, f.row.id)
+        if (!row?.holder) throw new Error('test worker holds no row')
+        expect(await f.store.database.jobs.release({ ...row, holder: row.holder })).toBe(true)
+      })
+      const target = { workspace: f.store.workspaceId, kind: f.kind.kind, key: f.row.id }
+      expect(
+        (await runJobNow(f.store.database, f.kinds, { ...target, holder: 'stale-holder' }))
+          ?.outcome,
+      ).toBe('lost')
+      expect((await f.store.pendingUploads.get(f.row.id))?.move).toBe('claiming')
+      f.hook(undefined)
+      expect(
+        (await runJobNow(f.store.database, f.kinds, { ...target, holder: 'new-holder' }))?.outcome,
+      ).toBe('done')
+      expect(await f.places()).toBe(1)
+      expect((await f.store.pendingUploads.get(f.row.id))?.move).toBeUndefined()
+      expect((await f.store.issues.panel.read(ISSUE)).artifacts).toHaveLength(1)
+    })
   }
 
   it('rolls back the panel and row together on TransactionFault after the storage delete', async () => {

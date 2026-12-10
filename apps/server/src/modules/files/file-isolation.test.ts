@@ -286,6 +286,7 @@ describe('two workspaces over one bucket, with the same ids', () => {
       from: t.a.pending.fileKey({ id: t.a.uploadId, entry: 'pic.png' }),
       entry: 'pic.png',
     })
+    await t.a.artifacts.adoptDelete(t.a.pending.fileKey({ id: t.a.uploadId, entry: 'pic.png' }))
     expect(await readText(t.a)).toBe('rewritten')
     await t.a.artifacts.remove(ISSUE, ARTIFACT)
     await t.a.artifacts.removeIssue(ISSUE)

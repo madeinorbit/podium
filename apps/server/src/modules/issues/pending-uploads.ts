@@ -19,10 +19,9 @@ import { artifactContentType } from './artifact-store'
  * delivered.
  *
  * The bytes are one object at `pending-uploads/<id>/file/<entry>`; the record is
- * a row of `pending_uploads`. A claim records the issue and artifact in the row
- * before the copy, by a conditional update, so a claim retried after a crash
- * copies to the same artifact key, two processes claiming one upload agree on
- * one artifact, and a different issue is refused. An upload nobody claimed, and
+ * a row of `pending_uploads`. The move state and a files.upload-move job commit
+ * together before any bytes move. Only the worker copies and deletes; a restart
+ * continues the direction the row names, using the same issue and artifact. An upload nobody claimed, and
  * a claimed one's row and leftover source, go after a day.
  *
  * Blob writes are fenced by the local adapter during a server transfer (design

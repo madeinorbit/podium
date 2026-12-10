@@ -223,6 +223,19 @@ lock cannot guard it. A job's hold can (POD-8106; the ChatGPT token renewal,
   your case what a repeat after a crash costs (for the renewal: one more call with a refresh
   token OpenAI may already have replaced).
 
+Chat uploads (`modules/files/upload-move-job.ts`, POD-8109) use the pending upload row's
+nullable `move` (`claiming` / `releasing`) and one held `files.upload-move` job per upload.
+The worker copies outside the transaction, checks the row through a hold-guarded checkpoint,
+then deletes the source. Its final checkpoint saves the panel entry and clears `move`
+together. Requests begin every file in one write and wait once, outside any enclosing write,
+for at most 20 seconds. They subscribe to the existing workspace job wake-up; move commits
+publish that signal too, because a release's final row write creates no client record.
+There is no polling loop. A healthy send adds the worker wake-up and completion signal
+latency; a send or launch with files needs a background worker. Delivery reads return
+`moving` to the existing retry path. A claiming file is kept during draft compensation;
+if the draft was purged, the worker returns the bytes to pending. The worker header names
+the accepted hung-delete window after a database partition.
+
 ## Background jobs
 
 Background work is a row in the install table `jobs` (POD-7291; POD-6954 design 4.7), keyed by
