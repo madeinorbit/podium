@@ -2,7 +2,12 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CLIENT_WIRE_VERSION, decodePairingEnvelope, SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  decodePairingEnvelope,
+  SIGN_IN_ENDED_CLOSE,
+} from '@podium/protocol'
 import WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
@@ -106,7 +111,7 @@ async function client(cluster: Cluster, workspace: string, cookie: string) {
       type: 'hello',
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: [],
+      caps: [CAP_SYNC_HTTP_V1],
       wireVersion: CLIENT_WIRE_VERSION,
     }),
   )
@@ -150,10 +155,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         ).toContainEqual(expect.objectContaining({ id: person.memberId }))
         const denied = await request(cluster, other, '/auth/members/list', cookie)
         expect(denied.status).toBe(403)
-        expect(denied.body).toMatchObject({
-          error: 'not_workspace_member',
-          message: expect.stringContaining('not a member'),
-        })
+        expect(denied.body).toEqual({ error: 'not_workspace_member' })
         expect((await request(cluster, other, '/auth/status', cookie)).body).toMatchObject({
           authed: false,
           denied: 'not_workspace_member',

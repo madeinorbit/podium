@@ -665,7 +665,7 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(await inspectA.json()).toMatchObject({ kind: 'invitation' })
     })
 
-    it("never pairs a phone into B for A's member: B's gate refuses them, B's completion revokes the sign-in", async () => {
+    it("refuses A's phone code at B's claim and completion without consuming A's attempt", async () => {
       const start = await post('/auth/mobile-pair/start', 'ws_a', {}, { cookie: aliceCookie })
       expect(start.status).toBe(200)
       const started = (await start.json()) as { pairingId: string; envelope: string }
@@ -686,15 +686,18 @@ describe('hosted edge, two workspaces in one database', () => {
         expect(refused.status, path).toBe(403)
         expect(await refused.json(), path).toMatchObject({ error: 'not_workspace_member' })
       }
-      // The code is the account's, so a phone can claim it through B.
-      const claim = await post('/auth/mobile-pair/claim', 'ws_b', {
+      const input = {
         pairCode: envelope.pairCode,
         claimHash: CLAIM_HASH,
         deviceId: 'device-1',
         deviceName: 'Phone',
         platform: 'ios',
         delivery: 'browser',
-      })
+      }
+      const wrongClaim = await post('/auth/mobile-pair/claim', 'ws_b', input)
+      expect(wrongClaim.status).toBe(400)
+      expect(await wrongClaim.json()).toEqual({ error: 'pairing unavailable' })
+      const claim = await post('/auth/mobile-pair/claim', 'ws_a', input)
       expect(claim.status).toBe(200)
       const { claimId } = (await claim.json()) as { claimId: string }
       const approved = await post(
@@ -708,9 +711,8 @@ describe('hosted edge, two workspaces in one database', () => {
         claimId,
         claimSecret: SECRET.toString('base64url'),
       })
-      // B's completion finds no member of B for the account: it revokes the
-      // sign-in it just made and answers as for any unusable code.
       expect(complete.status).toBe(400)
+      expect(await complete.json()).toEqual({ error: 'pairing unavailable' })
       const alice = await A.users.earliestAdmin()
       const accountId = alice ? (await A.users.get(asUserId(alice.id)))?.accountId : undefined
       if (!accountId) throw new Error('Alice has no account')
@@ -718,6 +720,14 @@ describe('hosted edge, two workspaces in one database', () => {
         (signIn) => signIn.kind === 'phone',
       )
       expect(phones).toEqual([])
+      expect(
+        (
+          await post('/auth/mobile-pair/complete', 'ws_a', {
+            claimId,
+            claimSecret: SECRET.toString('base64url'),
+          })
+        ).status,
+      ).toBe(200)
     })
 
     it("refuses A's session tool token at B's /mcp", async () => {
