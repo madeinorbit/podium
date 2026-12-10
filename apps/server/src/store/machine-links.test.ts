@@ -52,6 +52,19 @@ describe('machine_links', () => {
     expect((await store.machineLinks.of(DESKTOP))?.holder).toBe('b')
   })
 
+  it("names every other holder of the workspace once, with its pipe's address (POD-8180)", async () => {
+    expect(await store.machineLinks.otherHolders('me')).toEqual([])
+    await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
+    await store.machineLinks.hold(DESKTOP, 'a', 'unix:/run/a.sock', 2)
+    await store.machineLinks.hold(asMachineId('phone-dock'), 'me', 'unix:/run/me.sock', 3)
+    expect(await store.machineLinks.otherHolders('me')).toEqual([
+      { holder: 'a', address: 'unix:/run/a.sock' },
+    ])
+    expect(await store.machineLinks.otherHolders('a')).toEqual([
+      { holder: 'me', address: 'unix:/run/me.sock' },
+    ])
+  })
+
   it('is outside the synced data: a write or a delete adds no change-log row', async () => {
     await store.attachChangeLog()
     const raw = storeSql(store)

@@ -29,6 +29,7 @@ import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 import type { LedgerWriter } from '@podium/sync'
 import { and, asc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { machines } from '../migrations/schema'
+import { dialectOf } from './executor/dialect-prepared'
 import type {
   StoreTables,
   TransactionRunner,
@@ -448,6 +449,25 @@ const setAvailabilityOf = prepared((db, t) =>
       .returning(),
   ).prepare(),
 )
+
+/**
+ * The same write, only where the stored availability carries `epoch` (POD-8180): the detach of
+ * one registry changes nothing once another registry, here or in another process, recorded its
+ * own attach.
+ */
+const setAvailabilityInEpochOf = prepared((db, t) => {
+  const storedEpoch =
+    dialectOf(db) === 'pg'
+      ? sql`(${t.machines.availabilityJson} ->> 'epoch')`
+      : sql`json_extract(${t.machines.availabilityJson}, '$.epoch')`
+  return captureWrite(
+    db
+      .update(t.machines)
+      .set({ availabilityJson: sql.placeholder('availabilityJson') })
+      .where(and(liveMachineById(t), sql`${storedEpoch} = ${sql.placeholder('epoch')}`))
+      .returning(),
+  ).prepare()
+})
 
 /** A live machine's harness versions document, as stored. */
 const harnessVersionsOf = prepared((db, t) =>
@@ -1141,17 +1161,29 @@ export class MachinesRepository {
     return true
   }
 
+  /**
+   * Write the machine's availability. `onlyInEpoch`: only where the stored availability carries
+   * that epoch (a detach: it must not undo another registry's attach, POD-8180).
+   */
   async setAvailability(
     id: string,
     availability: z.infer<typeof MachineAvailability>,
+    options?: { readonly onlyInEpoch?: string },
   ): Promise<void> {
     const value = MachineAvailability.parse(availability)
+    const epoch = options?.onlyInEpoch
     await this.committed.write(
       async () =>
-        await setAvailabilityOf(this.db).all({
-          id: id as MachineId,
-          availabilityJson: JSON.stringify(value),
-        }),
+        epoch === undefined
+          ? await setAvailabilityOf(this.db).all({
+              id: id as MachineId,
+              availabilityJson: JSON.stringify(value),
+            })
+          : await setAvailabilityInEpochOf(this.db).all({
+              id: id as MachineId,
+              availabilityJson: JSON.stringify(value),
+              epoch,
+            }),
       'upsert',
     )
   }

@@ -72,16 +72,29 @@ export type HostRefusalCode =
   | 'workspace_not_served'
   | 'workspace_unavailable'
   | 'workspace_held_live'
+  | 'workspace_held_elsewhere'
+
+/**
+ * Another live process holds the workspace (POD-8180, design 3.2 check 2): `holder` is its id;
+ * `reason` is `holder_not_answering` when its pipe only timed out.
+ */
+export interface HeldElsewhere {
+  readonly holder: string
+  readonly reason: 'workspace_held_elsewhere' | 'holder_not_answering'
+}
 
 /** The host said no. `code` is what an edge answers with. */
 export class HostRefusal extends Error {
   override readonly name = 'HostRefusal'
+  /** Set with the code `workspace_held_elsewhere`. */
+  readonly heldElsewhere: HeldElsewhere | undefined
   constructor(
     readonly code: HostRefusalCode,
     readonly workspaceId: WorkspaceId,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; heldElsewhere?: HeldElsewhere },
   ) {
     super(`${code}: workspace ${workspaceId}`, options)
+    this.heldElsewhere = options?.heldElsewhere
   }
 }
 
@@ -215,6 +228,14 @@ export class WorkspaceHost<C extends Hosted> {
     return entry?.state === 'serving' ? entry.composition : undefined
   }
 
+  /**
+   * Whether this host has the workspace in memory in any state: loading, serving or draining
+   * (POD-8180: a process asked whether it holds a workspace says yes until its close ended).
+   */
+  present(id: WorkspaceId): boolean {
+    return this.entries.has(id)
+  }
+
   /** The ids serving now. */
   loadedIds(): readonly WorkspaceId[] {
     return [...this.entries.values()]
@@ -307,6 +328,8 @@ export class WorkspaceHost<C extends Hosted> {
       try {
         return await this.options.compose(id)
       } catch (error) {
+        // Another process holds it: not a failure of this one, so no backoff (POD-8180).
+        if (error instanceof HostRefusal && error.code === 'workspace_held_elsewhere') throw error
         throw new HostRefusal('workspace_unavailable', id, { cause: error })
       }
     })()

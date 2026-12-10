@@ -9,7 +9,7 @@
  */
 
 import type { MachineId } from '@podium/model'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, ne, sql } from 'drizzle-orm'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
 
@@ -25,8 +25,7 @@ export interface MachineLinkRow {
 
 const P = (name: string) => sql.placeholder(name)
 const links = (t: StoreTables) => t.machineLinks
-const machineIs = (t: StoreTables) =>
-  eq(links(t).machineId, param(links(t).machineId, 'machineId'))
+const machineIs = (t: StoreTables) => eq(links(t).machineId, param(links(t).machineId, 'machineId'))
 const holderIs = (t: StoreTables) => eq(links(t).holder, param(links(t).holder, 'holder'))
 
 const linkOf = prepared((db, t) =>
@@ -39,6 +38,14 @@ const linkOf = prepared((db, t) =>
     })
     .from(links(t))
     .where(inWorkspace(links(t), machineIs(t)))
+    .prepare(),
+)
+
+const otherHolders = prepared((db, t) =>
+  db
+    .select({ holder: links(t).holder, address: links(t).address })
+    .from(links(t))
+    .where(inWorkspace(links(t), ne(links(t).holder, param(links(t).holder, 'holder'))))
     .prepare(),
 )
 
@@ -87,6 +94,18 @@ export class MachineLinksRepository {
   /** The machine's link holder, or `undefined`: one read by the primary key. */
   async of(machineId: MachineId): Promise<MachineLinkRow | undefined> {
     return (await linkOf(this.db).get({ machineId })) ?? undefined
+  }
+
+  /**
+   * The processes other than `holder` that rows of this workspace name, once each with the
+   * address of their pipe (POD-8180): one read on the primary key's workspace prefix.
+   */
+  async otherHolders(holder: string): Promise<{ holder: string; address: string }[]> {
+    const found = new Map<string, string>()
+    for (const row of await otherHolders(this.db).all({ holder })) {
+      if (!found.has(row.holder)) found.set(row.holder, row.address)
+    }
+    return [...found].map(([other, address]) => ({ holder: other, address }))
   }
 
   /** `holder` holds the machine's link now: insert, or replace whoever held it. */

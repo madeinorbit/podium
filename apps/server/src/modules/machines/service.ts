@@ -573,14 +573,23 @@ export class MachinesService {
     }
   }
 
-  /** Serialize snapshots so a delayed detach cannot overwrite a later attach. */
-  private recordAvailability(machineId: MachineId): Promise<void> {
+  /**
+   * Serialize snapshots so a delayed detach cannot overwrite a later attach. A detach's write
+   * applies only where the stored record carries this registry's epoch (POD-8180): once the
+   * machine attached to another registry, in this process or another, a late detach of this
+   * one changes nothing.
+   */
+  private recordAvailability(machineId: MachineId, detach = false): Promise<void> {
     if (this.presenceReadOnly) return Promise.resolve()
     const observed = this.observedAvailability(machineId)
     const credentialCurrent = this.credentialFence()
     const write = this.availabilityWrites.then(() =>
       credentialCurrent(machineId)
-        ? this.deps.store.machines.setAvailability(machineId, observed)
+        ? this.deps.store.machines.setAvailability(
+            machineId,
+            observed,
+            detach ? { onlyInEpoch: this.availabilityEpoch } : undefined,
+          )
         : undefined,
     )
     this.availabilityWrites = write.catch((error: unknown) => {
@@ -978,7 +987,7 @@ export class MachinesService {
   ): Promise<boolean> {
     if (!this.supervisorHolds(machineId, send)) return false
     this.supervisors.delete(machineId)
-    await this.recordAvailability(machineId)
+    await this.recordAvailability(machineId, true)
     if (this.presenceReadOnly) {
       return true
     }
@@ -1175,7 +1184,7 @@ export class MachinesService {
     if (ended !== undefined) this.linkEnded(machineId, ended)
     this.heldRequests.delete(machineId)
     this.daemonReadiness.delete(machineId)
-    void this.recordAvailability(machineId).catch(() => {})
+    void this.recordAvailability(machineId, true).catch(() => {})
     this.daemonCaps.delete(machineId)
     if (!this.supervisors.has(machineId)) this.beginPresenceGrace(machineId)
     return true

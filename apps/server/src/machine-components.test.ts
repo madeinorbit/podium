@@ -195,6 +195,40 @@ describe('desired assignment and observed availability', () => {
     }
   })
 
+  it('a late detach of another registry changes nothing once this one attached (POD-8180)', async () => {
+    const { store, service: old } = await fixture(combinations[2]!)
+    const current = new MachinesService({
+      store,
+      hostMachine: { id: store.hostMachine!.id },
+      instanceId: 'test',
+    })
+    try {
+      const oldLink = vi.fn()
+      await old.attach(id, oldLink)
+      const oldEpoch = (await store.machines.getMachine(id))?.availability?.epoch
+      await current.attach(id, () => {})
+      const attached = (await store.machines.getMachine(id))?.availability
+      expect(attached?.daemon).toBe(true)
+      expect(attached?.epoch).not.toBe(oldEpoch)
+      // The old registry's socket closes late: its detach write finds another epoch.
+      expect(old.detach(id, oldLink)).toBe(true)
+      // Its availability writes go one after another: wait for the last.
+      await (old as unknown as { availabilityWrites: Promise<void> }).availabilityWrites
+      expect((await store.machines.getMachine(id))?.availability).toEqual(attached)
+      // The same write replayed with the old epoch changes nothing either.
+      await store.machines.setAvailability(
+        id,
+        { epoch: oldEpoch as string, server: false, daemon: false, supervisor: false },
+        { onlyInEpoch: oldEpoch as string },
+      )
+      expect((await store.machines.getMachine(id))?.availability).toEqual(attached)
+    } finally {
+      old.dispose()
+      current.dispose()
+      await store.close()
+    }
+  })
+
   it('ignores a superseded socket close, then records the current detach', async () => {
     const { store, service } = await fixture(combinations[2]!)
     try {

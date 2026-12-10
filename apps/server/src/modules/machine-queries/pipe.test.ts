@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  type HoldsAnswer,
+  type HoldsCall,
   INTERNAL_ENCRYPTED_ENV,
   INTERNAL_LISTEN_ENV,
   INTERNAL_SECRET_ENV,
@@ -44,6 +46,11 @@ function stateDir(): string {
   return dir
 }
 
+/** A listener's `holds` answer: it holds nothing live. */
+const notHeld =
+  (holder: string) =>
+  (_call: HoldsCall): HoldsAnswer => ({ holder, loaded: false })
+
 function closing<T extends LinkHolderPipe>(pipe: T): T {
   cleanups.push(async () => await pipe.close())
   return pipe
@@ -57,7 +64,7 @@ describe('the local adapter', () => {
     await holder.listen(async (call) => {
       received.push(call)
       return { ok: true, answer: { text: 'there' } }
-    })
+    }, notHeld('a'))
     expect(holder.address).toMatch(/^unix:.*pipe\.sock$/)
     const path = (holder.address as string).slice('unix:'.length)
     expect(statSync(path).mode & 0o777).toBe(0o600)
@@ -74,8 +81,8 @@ describe('the local adapter', () => {
     const dir = stateDir()
     const first = closing(localLinkHolderPipe({ stateDir: dir, holder: 'first-holder' }))
     const second = closing(localLinkHolderPipe({ stateDir: dir, holder: 'second-holder' }))
-    await first.listen(async () => ({ held: false }))
-    await second.listen(async () => ({ held: false }))
+    await first.listen(async () => ({ held: false }), notHeld('first-holder'))
+    await second.listen(async () => ({ held: false }), notHeld('second-holder'))
     expect(second.address).not.toBe(first.address)
   })
 
@@ -103,6 +110,7 @@ describe('the local adapter', () => {
             { once: true },
           )
         }),
+      notHeld('a'),
     )
     const close = new AbortController()
     const calling = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
@@ -117,7 +125,7 @@ describe('the local adapter', () => {
   it('a listener that is gone: PipeBroken, at once', async () => {
     const dir = stateDir()
     const holder = localLinkHolderPipe({ stateDir: dir, holder: 'a' })
-    await holder.listen(async () => ({ held: false }))
+    await holder.listen(async () => ({ held: false }), notHeld('a'))
     const address = holder.address as string
     await holder.close()
     const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
@@ -140,6 +148,7 @@ describe('the local adapter', () => {
         new Promise(() => {
           started()
         }),
+      notHeld('a'),
     )
     const calling = localLinkHolderPipe({ stateDir: dir, holder: 'b' }).call(
       holder.address as string,
@@ -155,7 +164,7 @@ describe('the local adapter', () => {
     const holder = closing(
       localLinkHolderPipe({ stateDir: stateDir(), holder: 'a', platform: 'win32' }),
     )
-    await holder.listen(async () => ({ ok: true, answer: 1 }))
+    await holder.listen(async () => ({ ok: true, answer: 1 }), notHeld('a'))
     expect(holder.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     const bare = await fetch(`${holder.address}${MACHINE_QUERY_PIPE_PATH}`, {
       method: 'POST',
@@ -174,6 +183,88 @@ describe('the local adapter', () => {
   })
 })
 
+describe('the holds question (POD-8180)', () => {
+  it('the listener answers with its own id from its holds handler', async () => {
+    const dir = stateDir()
+    const holder = closing(localLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const asked: HoldsCall[] = []
+    await holder.listen(
+      async () => ({ held: false }),
+      (call) => {
+        asked.push(call)
+        return { holder: 'process-a', loaded: call.workspaceId === 'ws-live' }
+      },
+    )
+    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const ask = (workspaceId: string) =>
+      caller.holds(
+        holder.address as string,
+        { workspaceId, holder: 'process-a' },
+        { signal: new AbortController().signal },
+      )
+    expect(await ask('ws-live')).toEqual({ holder: 'process-a', loaded: true })
+    expect(await ask('ws-other')).toEqual({ holder: 'process-a', loaded: false })
+    expect(asked.map((call) => call.workspaceId)).toEqual(['ws-live', 'ws-other'])
+  })
+
+  it('a socket nobody listens on is gone: PipeBroken with gone, at once', async () => {
+    const dir = stateDir()
+    const holder = localLinkHolderPipe({ stateDir: dir, holder: 'a' })
+    await holder.listen(async () => ({ held: false }), notHeld('a'))
+    const address = holder.address as string
+    await holder.close()
+    const caller = localLinkHolderPipe({ stateDir: dir, holder: 'b' })
+    const error = await caller
+      .holds(address, { workspaceId: 'ws', holder: 'a' }, { signal: new AbortController().signal })
+      .catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(PipeBroken)
+    expect((error as PipeBroken).gone).toBe(true)
+  })
+
+  it('a port nobody listens on is gone; a wrong secret is broken but not gone', async () => {
+    const probe = createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const port = (probe.address() as AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    const caller = networkLinkHolderPipe({ secret: SECRET, encrypted: false })
+    const refused = await caller
+      .holds(
+        `http://127.0.0.1:${port}`,
+        { workspaceId: 'ws', holder: 'a' },
+        { signal: new AbortController().signal },
+      )
+      .catch((caught: unknown) => caught)
+    expect(refused).toBeInstanceOf(PipeBroken)
+    expect((refused as PipeBroken).gone).toBe(true)
+
+    const pipe = closing(
+      networkLinkHolderPipe({
+        listen: { hostname: '127.0.0.1', port },
+        advertise: `http://127.0.0.1:${port}`,
+        secret: SECRET,
+        encrypted: false,
+      }),
+    )
+    await pipe.listen(async () => ({ held: false }), notHeld('network'))
+    const wrong = await networkLinkHolderPipe({ secret: 'w'.repeat(40), encrypted: false })
+      .holds(
+        pipe.address as string,
+        { workspaceId: 'ws', holder: 'network' },
+        { signal: new AbortController().signal },
+      )
+      .catch((caught: unknown) => caught)
+    expect(wrong).toBeInstanceOf(PipeBroken)
+    expect((wrong as PipeBroken).gone).toBe(false)
+    await expect(
+      caller.holds(
+        pipe.address as string,
+        { workspaceId: 'ws', holder: 'network' },
+        { signal: new AbortController().signal },
+      ),
+    ).resolves.toEqual({ holder: 'network', loaded: false })
+  })
+})
+
 describe('the network adapter', () => {
   async function listening(encrypted = false) {
     const probe = createServer()
@@ -188,7 +279,7 @@ describe('the network adapter', () => {
         encrypted,
       }),
     )
-    await pipe.listen(async () => ({ ok: true, answer: 'yes' }))
+    await pipe.listen(async () => ({ ok: true, answer: 'yes' }), notHeld('network'))
     return pipe
   }
 

@@ -12,6 +12,15 @@
  * asker whose link holder dies gets a broken call at once. Nothing is written or kept: the
  * request and the answer pass through the memory of the two processes and this pipe.
  *
+ * A SECOND OPERATION, `holds` (`POST /holds`; POD-8180, design POD-8084 section 3.2 check 2):
+ *
+ *     { workspaceId, holder }   in
+ *     { holder, loaded }        out
+ *
+ * asked by a process about to load a workspace live, of every other process a `machine_links`
+ * row of that workspace names. `holder` in the answer is the id of the process that answered,
+ * `loaded` whether the workspace is in its live host now (also while it loads or drains).
+ *
  * TWO ADAPTERS, one interface ({@link LinkHolderPipe}):
  * - LOCAL ({@link localLinkHolderPipe}): a Unix socket in the server's state folder (folder
  *   0700, socket 0600), the shape of the Sync child's pipe (`gateway/sync-pipe.ts`); the file's
@@ -46,8 +55,10 @@ import { z } from 'zod'
 
 const log = createLogger('server:machine-query-pipe')
 
-/** The one path of the pipe. */
+/** The path of a machine query. */
 export const MACHINE_QUERY_PIPE_PATH = '/machine-query'
+/** The path of the `holds` question (POD-8180). */
+export const HOLDS_PIPE_PATH = '/holds'
 /** The header a network call carries the deployment's secret in. */
 export const PIPE_SECRET_HEADER = 'x-podium-internal-secret'
 /** The largest body either way: the largest answer and room for its frame. */
@@ -88,12 +99,50 @@ export type RelayResult = z.infer<typeof RelayResult>
 /** The link holder's side of a call: run the query here; `signal` aborts when the call closes. */
 export type RelayHandler = (call: RelayCall, signal: AbortSignal) => Promise<RelayResult>
 
+/** The `holds` question: does the process named `holder` hold `workspaceId` live? */
+export const HoldsCall = z
+  .object({ workspaceId: z.string().min(1).max(256), holder: z.string().min(1).max(256) })
+  .strict()
+export type HoldsCall = z.infer<typeof HoldsCall>
+
+/** The answer: the id of the process that answered, and whether it has the workspace live. */
+export const HoldsAnswer = z
+  .object({ holder: z.string().min(1).max(256), loaded: z.boolean() })
+  .strict()
+export type HoldsAnswer = z.infer<typeof HoldsAnswer>
+
+/** The listener's side of `holds`: answered from memory, at once. */
+export type HoldsHandler = (call: HoldsCall) => HoldsAnswer
+
+/**
+ * The error codes of a pipe whose other end is not there: nothing listens on the port or the
+ * socket file (a killed process closes its port at once), the socket file is gone, or the
+ * connection was reset.
+ */
+const GONE_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ConnectionRefused',
+  'ENOENT',
+  'ECONNRESET',
+  'ConnectionClosed',
+  'EPIPE',
+])
+
 /** The pipe could not be opened, or broke before the answer came. */
 export class PipeBroken extends Error {
-  constructor(message: string) {
+  /** The connection was refused or reset: nothing listens at the address (POD-8180). */
+  readonly gone: boolean
+  constructor(message: string, options?: { code?: string | undefined }) {
     super(message)
     this.name = 'PipeBroken'
+    this.gone = options?.code !== undefined && GONE_CODES.has(options.code)
   }
+}
+
+/** The system error code of a failed fetch (`ECONNREFUSED`, `ENOENT`, …), when it has one. */
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return typeof error.code === 'string' ? error.code : undefined
 }
 
 export interface LinkHolderPipe {
@@ -101,13 +150,15 @@ export interface LinkHolderPipe {
   readonly kind: 'local' | 'network'
   /** How other processes reach this one, once it listens; `undefined` before or without. */
   readonly address: string | undefined
-  /** Start listening; `handler` answers every call. Once per pipe. */
-  listen(handler: RelayHandler): Promise<void>
+  /** Start listening; `handler` answers every machine query, `holds` every `holds`. Once per pipe. */
+  listen(handler: RelayHandler, holds: HoldsHandler): Promise<void>
   /**
    * Pass one query to the process at `address`. Throws {@link PipeBroken} when the pipe cannot
    * be opened or breaks, and the signal's reason when `signal` aborts (the call is closed).
    */
   call(address: string, call: RelayCall, options: { signal: AbortSignal }): Promise<RelayResult>
+  /** Ask the process at `address` whether it holds a workspace live. Throws as {@link call}. */
+  holds(address: string, call: HoldsCall, options: { signal: AbortSignal }): Promise<HoldsAnswer>
   /** May a secret cross the pipe to `address`? */
   privateTo(address: string): boolean
   /** Stop listening and remove the socket file. Calls in flight are closed. */
@@ -121,26 +172,39 @@ export function pipeSecretMatches(request: Request, secret: string): boolean {
   return sent.length === expected.length && timingSafeEqual(sent, expected)
 }
 
+/** What a listener answers with. */
+interface PipeHandlers {
+  readonly query: RelayHandler
+  readonly holds: HoldsHandler
+}
+
 /** The listener's answer to one request. */
 async function answer(
   request: Request,
-  handler: RelayHandler,
+  handlers: PipeHandlers,
   secret: string | undefined,
 ): Promise<Response> {
   const url = new URL(request.url)
-  if (url.pathname !== MACHINE_QUERY_PIPE_PATH) return new Response('not found', { status: 404 })
+  if (url.pathname !== MACHINE_QUERY_PIPE_PATH && url.pathname !== HOLDS_PIPE_PATH)
+    return new Response('not found', { status: 404 })
   if (secret !== undefined && !pipeSecretMatches(request, secret)) {
     return new Response('unauthorized', { status: 401 })
   }
   if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
-  let parsed: ReturnType<typeof RelayCall.safeParse>
+  let body: unknown
   try {
-    parsed = RelayCall.safeParse(await request.json())
+    body = await request.json()
   } catch {
     return new Response('bad request', { status: 400 })
   }
+  if (url.pathname === HOLDS_PIPE_PATH) {
+    const parsed = HoldsCall.safeParse(body)
+    if (!parsed.success) return new Response('bad request', { status: 400 })
+    return Response.json(handlers.holds(parsed.data))
+  }
+  const parsed = RelayCall.safeParse(body)
   if (!parsed.success) return new Response('bad request', { status: 400 })
-  const result = await handler(parsed.data, request.signal)
+  const result = await handlers.query(parsed.data, request.signal)
   return Response.json(result)
 }
 
@@ -150,16 +214,38 @@ function isLoopback(hostname: string): boolean {
   return bare === 'localhost' || bare === '::1' || /^127\./.test(bare)
 }
 
-/**
- * The asker's side of every adapter: one request to `address` (`unix:<path>` or an http(s)
- * origin), the secret on a network one.
- */
-async function callAddress(
+/** The asker's side of a machine query. */
+function callAddress(
   address: string,
   body: RelayCall,
   signal: AbortSignal,
   secret: string | undefined,
 ): Promise<RelayResult> {
+  return postTo(address, MACHINE_QUERY_PIPE_PATH, body, signal, secret, RelayResult)
+}
+
+/** The asker's side of `holds`. */
+function holdsAt(
+  address: string,
+  body: HoldsCall,
+  signal: AbortSignal,
+  secret: string | undefined,
+): Promise<HoldsAnswer> {
+  return postTo(address, HOLDS_PIPE_PATH, body, signal, secret, HoldsAnswer)
+}
+
+/**
+ * The asker's side of every adapter: one request to `address` (`unix:<path>` or an http(s)
+ * origin), the secret on a network one.
+ */
+async function postTo<T>(
+  address: string,
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  secret: string | undefined,
+  shape: z.ZodType<T>,
+): Promise<T> {
   let url: string
   const init: RequestInit & { unix?: string } = {
     method: 'POST',
@@ -168,10 +254,10 @@ async function callAddress(
     signal,
   }
   if (address.startsWith('unix:')) {
-    url = `http://localhost${MACHINE_QUERY_PIPE_PATH}`
+    url = `http://localhost${path}`
     init.unix = address.slice('unix:'.length)
   } else if (address.startsWith('http://') || address.startsWith('https://')) {
-    url = `${address.replace(/\/+$/, '')}${MACHINE_QUERY_PIPE_PATH}`
+    url = `${address.replace(/\/+$/, '')}${path}`
     if (secret !== undefined) {
       init.headers = { ...(init.headers as Record<string, string>), [PIPE_SECRET_HEADER]: secret }
     }
@@ -183,22 +269,26 @@ async function callAddress(
     response = await fetch(url, init)
   } catch (error) {
     if (signal.aborted) throw signal.reason
-    throw new PipeBroken(error instanceof Error ? error.message : String(error))
+    throw new PipeBroken(error instanceof Error ? error.message : String(error), {
+      code: errorCodeOf(error),
+    })
   }
   let text: string
   try {
     text = await response.text()
   } catch (error) {
     if (signal.aborted) throw signal.reason
-    throw new PipeBroken(error instanceof Error ? error.message : String(error))
+    throw new PipeBroken(error instanceof Error ? error.message : String(error), {
+      code: errorCodeOf(error),
+    })
   }
   if (!response.ok) throw new PipeBroken(`the link holder answered ${response.status}`)
   if (Buffer.byteLength(text) > PIPE_MAX_BODY_BYTES) {
     throw new PipeBroken('the link holder answered more than a machine query may')
   }
-  let parsed: ReturnType<typeof RelayResult.safeParse>
+  let parsed: ReturnType<typeof shape.safeParse>
   try {
-    parsed = RelayResult.safeParse(JSON.parse(text))
+    parsed = shape.safeParse(JSON.parse(text))
   } catch {
     throw new PipeBroken('the link holder answered something that is not a result')
   }
@@ -295,11 +385,14 @@ export function localLinkHolderPipe(options: {
     get address() {
       return address
     },
-    async listen(handler) {
+    async listen(query, holds) {
       if (server) throw new Error('the machine query pipe already listens')
       if (unix) {
         const path = await claimSocketPath(localPipeFolder(options.stateDir), options.holder)
-        server = serve({ unix: path, fetch: (request) => answer(request, handler, undefined) })
+        server = serve({
+          unix: path,
+          fetch: (request) => answer(request, { query, holds }, undefined),
+        })
         chmodSync(path, 0o600)
         socketPath = path
         address = `unix:${path}`
@@ -307,13 +400,14 @@ export function localLinkHolderPipe(options: {
         server = serve({
           hostname: '127.0.0.1',
           port: 0,
-          fetch: (request) => answer(request, handler, secret),
+          fetch: (request) => answer(request, { query, holds }, secret),
         })
         address = `http://127.0.0.1:${server.port}`
       }
       log.info('machine query pipe listening', { address })
     },
     call: (target, body, { signal }) => callAddress(target, body, signal, secret),
+    holds: (target, body, { signal }) => holdsAt(target, body, signal, secret),
     privateTo: (target) => {
       if (target.startsWith('unix:') || target.startsWith('https://')) return true
       try {
@@ -360,7 +454,7 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
     get address() {
       return address
     },
-    async listen(handler) {
+    async listen(query, holds) {
       if (server) throw new Error('the machine query pipe already listens')
       if (settings.listen === undefined || settings.advertise === undefined) {
         throw new Error(
@@ -370,7 +464,7 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
       server = serve({
         hostname: settings.listen.hostname,
         port: settings.listen.port,
-        fetch: (request) => answer(request, handler, settings.secret),
+        fetch: (request) => answer(request, { query, holds }, settings.secret),
       })
       address = settings.advertise
       log.info('machine query pipe listening', {
@@ -379,6 +473,7 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
       })
     },
     call: (target, body, { signal }) => callAddress(target, body, signal, settings.secret),
+    holds: (target, body, { signal }) => holdsAt(target, body, signal, settings.secret),
     privateTo: (target) => {
       if (settings.encrypted || target.startsWith('https://')) return true
       try {
