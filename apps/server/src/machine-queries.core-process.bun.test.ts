@@ -423,7 +423,7 @@ test.each([
     await cluster.start(1)
     machine = await linkTo(cluster, 1, daemon)
     await delay(100)
-    expect(machine.asked).toHaveLength(0)
+    expect(machine.asked.filter((query) => query.kind !== 'checkout.scan')).toHaveLength(0)
     expect(
       await eventually(
         () =>

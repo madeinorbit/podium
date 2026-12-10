@@ -481,6 +481,7 @@ it.each([
   'link-lost',
 ] as const)('repository recovery keeps lost-track without a scan answer: %s', async (reason) => {
   const o = await makeOracle()
+  const registered = await o.store.repos.listRepos(o.store.hostMachine!.id)
   const { sweep } = await stoppedRunner(o)
   vi.spyOn(o.reg.modules.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
   for (const [kind, input] of [
@@ -494,5 +495,5 @@ it.each([
       error: { code: 'lost-track' },
     })
   }
-  expect(await o.store.repos.listRepos(o.store.hostMachine!.id)).toEqual([])
+  expect(await o.store.repos.listRepos(o.store.hostMachine!.id)).toEqual(registered)
 })

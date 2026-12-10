@@ -2,8 +2,6 @@ import { asMachineId, asUserId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K, type MachineQueryMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { memoryBreakdownRoots } from '../hosts/registry'
-import { MachineQueryRefused } from '../machine-queries/refusal'
 import { MachineQueryService } from '../machine-queries/service'
 import { scanCheckouts } from './query'
 

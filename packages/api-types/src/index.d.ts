@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as Protocol from '@podium/protocol';
 import { ConvergenceState, ModelChoiceWire, MobileWebIdentity } from '@podium/protocol';
@@ -1126,10 +1126,6 @@ type MachineApplyOutcome = {
     platform: string;
 };
 
-interface ScanReposResult {
-    repositories: GitRepositoryWire[];
-    diagnostics: GitDiscoveryDiagnosticWire[];
-}
 /** A transcript window slice as served to the chat view. */
 interface TranscriptSlice {
     /** The cursor source changed; replace the held window instead of appending. */
@@ -3262,6 +3258,29 @@ type Output_discovery_lastMachineScan = (null) | ({
     repos: DiscoveredRepo[];
     startedAt: number;
 });
+type Output_discovery_scanFolder = {
+    diagnostics: {
+        message: string;
+        path: string;
+        severity: "error" | "warning";
+    }[];
+    repositories: {
+        branch?: string | undefined;
+        headSha?: string | undefined;
+        kind: "bare" | "repository" | "worktree";
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        originUrl?: string | undefined;
+        path: string;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        worktrees: {
+            branch?: string | undefined;
+            headSha?: string | undefined;
+            locked?: boolean | undefined;
+            path: string;
+            prunable?: boolean | undefined;
+        }[];
+    }[];
+};
 type Output_discovery_scanMachine = {
     deep: boolean;
     diagnostics: _podium_model.GitDiscoveryDiagnosticWire[];
@@ -7842,7 +7861,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 maxDepth?: number | undefined;
                 path: string;
             };
-            output: ScanReposResult;
+            output: Output_discovery_scanFolder;
             meta: unknown;
         }>;
         "scanMachine": TRPC.TRPCMutationProcedure<{
