@@ -69,12 +69,7 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import {
-  asIssueId,
-  asMachineId,
-  asSessionId,
-  firstAdminMemberId,
-} from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { is, type SQL, sql } from 'drizzle-orm'
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
@@ -561,9 +556,7 @@ function headerTableRows(): string[] {
  */
 // POD-3961 (3b63a01258) later added authoritative delegation. Unreadable
 // authority must refuse the row rather than silently treating it as unscoped.
-const RETAINED_JSON_COLUMNS = [
-  'sessions.delegation',
-].sort()
+const RETAINED_JSON_COLUMNS = ['sessions.delegation'].sort()
 
 describe('the corrupt-blob oracle', () => {
   it('classifies every column the conversion decisions were made from', () => {

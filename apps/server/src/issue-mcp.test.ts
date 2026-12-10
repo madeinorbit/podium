@@ -66,9 +66,7 @@ describe('IssueToolProvider', () => {
 
   it('throws a clear error when no client is set', async () => {
     const p = new IssueToolProvider()
-    await expect(p.callMcpTool('issue_ready', {})).rejects.toThrow(
-      /authenticated command client/i,
-    )
+    await expect(p.callMcpTool('issue_ready', {})).rejects.toThrow(/authenticated command client/i)
   })
 })
 
@@ -83,11 +81,7 @@ describe('CompositeMcpProvider', () => {
   }
   it('merges specs and routes calls to the owning provider', async () => {
     const c = new CompositeMcpProvider([a, b])
-    expect(
-      (await c.mcpToolSpecs())
-        .map((s) => s.name)
-        .sort(),
-    ).toEqual(['a_one', 'b_two'])
+    expect((await c.mcpToolSpecs()).map((s) => s.name).sort()).toEqual(['a_one', 'b_two'])
     expect(await c.callMcpTool('b_two', {})).toBe('from-b')
   })
   it('throws on an unknown tool name', async () => {

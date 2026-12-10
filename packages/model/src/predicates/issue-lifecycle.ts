@@ -18,6 +18,5 @@ export function isFinished(issue: IssueLifecycleFacts): boolean {
 
 /** Issues excluded from the worklist regardless of seats or selection. */
 export function isExcluded(issue: IssueLifecycleFacts): boolean {
-  return issue.archived === true || issue.deletedAt != null ||
-    issue.stage === 'proposed'
+  return issue.archived === true || issue.deletedAt != null || issue.stage === 'proposed'
 }

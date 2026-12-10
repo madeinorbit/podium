@@ -1341,8 +1341,7 @@ class MissionIssueReader {
     return session === LOADING ? LOADING : session ? { session } : { blocker: 'no-agent-session' }
   }
 }
-const underway = (stage: string) =>
-  stage === 'planning' || stage === 'in_progress'
+const underway = (stage: string) => stage === 'planning' || stage === 'in_progress'
 const leftMission = (issue: IssueNavigationModel) =>
   !['proposed', 'backlog'].includes(issue.stage) &&
   Boolean(issue.deps.find((dep) => dep.type === 'discovered-from'))

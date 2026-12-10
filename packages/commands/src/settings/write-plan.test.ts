@@ -44,10 +44,7 @@ const ONLINE = { online: true }
 const OFFLINE = { online: false }
 
 describe('role harness deletion survives JSON', () => {
-  it.each([
-    'coding',
-    'background',
-  ])('encodes an absent %s harness as an explicit clear', (role) => {
+  it.each(['coding', 'background'])('encodes an absent %s harness as an explicit clear', (role) => {
     const previous = { roles: { [role]: { harness: 'claude-code' } } }
     // Both an explicit editor clear and an omitted default leaf mean absence.
     for (const backend of [{ harness: undefined }, {}]) {

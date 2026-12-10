@@ -1,7 +1,8 @@
+import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
 import { LOADING } from '../loading'
-import { missionTaskBucket, type MissionTaskBucket } from '@podium/client-core/values'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
-import { isFinished, isExcluded } from '../shared/predicates'
+import { isExcluded, isFinished } from '../shared/predicates'
+
 /**
  * The worklist's visible collection and its order, over the pool's graph.
  *
@@ -86,9 +87,15 @@ import { isFinished, isExcluded } from '../shared/predicates'
  * snapshot and the tests do.
  */
 
-import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
-import { type SeatInteractions, type SeatSessionFacts, sessionErrorFact, sessionWorkingFact } from '@podium/model/browser'
 import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
+import {
+  type SeatInteractions,
+  type SeatSessionFacts,
+  sessionErrorFact,
+  sessionWorkingFact,
+} from '@podium/model/browser'
+import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
+import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
 import { debugName } from '../debug-name'
 import { type RelationLinks, refs } from '../shared/links'
 import { compareRank, type RowRank } from '../shared/row-view'
@@ -122,7 +129,6 @@ import {
 } from './rollup'
 import { NO_SEATS, type SeatSummary } from './seat-verdicts'
 import { SortedLanes } from './sorted-lanes'
-import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 
 /** `SIDEBAR_FINISHED_UNREAD_WINDOW_MS` (`visibility.ts:22`). */
 export const FINISHED_UNREAD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -229,38 +235,84 @@ export interface Standing {
   readonly formalParent: string | null
 }
 
-export function standingOf(issue: SliceIssue, facts?: Pick<Standing,
-  'excluded' | 'finished' | 'awaitingMerge' | 'parentId' | 'finishedMs' | 'updatedMs' | 'formalParent' |
-  'replicaActivityMs' | 'headlessStaffed' | 'pinned'>, sessionFact?: IssueSessionFactReader,
-  pinnedOf?: (id: string) => boolean): Standing {
+export function standingOf(
+  issue: SliceIssue,
+  facts?: Pick<
+    Standing,
+    | 'excluded'
+    | 'finished'
+    | 'awaitingMerge'
+    | 'parentId'
+    | 'finishedMs'
+    | 'updatedMs'
+    | 'formalParent'
+    | 'replicaActivityMs'
+    | 'headlessStaffed'
+    | 'pinned'
+  >,
+  sessionFact?: IssueSessionFactReader,
+  pinnedOf?: (id: string) => boolean,
+): Standing {
   // These are plain rule answers. A scalar caller reads only its question;
   // the WorklistIssue/IssueModel @lazy getter owns caching and observation.
   // Eagerly filling this object would observe every supplied shared fact,
   // allocating unrelated field computeds during startup filing.
   return {
-    get excluded() { return facts ? facts.excluded : isExcluded(issue) },
-    get finished() { return facts ? facts.finished : isFinished(issue) },
-    get activeHuman() {
-      return issue.audience === 'human' &&
-        (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
+    get excluded() {
+      return facts ? facts.excluded : isExcluded(issue)
     },
-    get awaitingMerge() { return facts ? facts.awaitingMerge : !this.excluded && awaitingMergeOf(issue) },
+    get finished() {
+      return facts ? facts.finished : isFinished(issue)
+    },
+    get activeHuman() {
+      return (
+        issue.audience === 'human' &&
+        (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
+      )
+    },
+    get awaitingMerge() {
+      return facts ? facts.awaitingMerge : !this.excluded && awaitingMergeOf(issue)
+    },
     // The sessionless keep, before the clock (rows.ts:86-96). An awaiting
     // merge is kept by flatOf before it reaches this question.
     get sessionless() {
-      return this.activeHuman ? 'keep' : !this.finished ? 'drop'
-        : isClosedTopLevel(issue) ? 'fold'
-        : !issue.parentId || issue.audience === 'agent' ? 'drop' : 'decay'
+      return this.activeHuman
+        ? 'keep'
+        : !this.finished
+          ? 'drop'
+          : isClosedTopLevel(issue)
+            ? 'fold'
+            : !issue.parentId || issue.audience === 'agent'
+              ? 'drop'
+              : 'decay'
     },
-    get rescuable() { return issue.audience === 'human' && !this.finished },
-    get parentId() { return facts ? facts.parentId : issue.parentId || null },
-    get finishedMs() { return facts ? facts.finishedMs : parseMs(issue.closedAt ?? issue.updatedAt) ?? 0 },
-    get updatedMs() { return facts ? facts.updatedMs : parseMs(issue.updatedAt) },
-    get replicaActivityMs() { return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt')) },
-    get headlessStaffed() { return facts ? facts.headlessStaffed : sessionFact?.(issue.id, 'headlessStaffed') === true },
-    get deleted() { return issue.deletedAt != null },
-    get pinned() { return facts ? facts.pinned : pinnedOf?.(issue.id) === true },
-    get formalParent() { return facts ? facts.formalParent : refs.issue.parent(issue) },
+    get rescuable() {
+      return issue.audience === 'human' && !this.finished
+    },
+    get parentId() {
+      return facts ? facts.parentId : issue.parentId || null
+    },
+    get finishedMs() {
+      return facts ? facts.finishedMs : (parseMs(issue.closedAt ?? issue.updatedAt) ?? 0)
+    },
+    get updatedMs() {
+      return facts ? facts.updatedMs : parseMs(issue.updatedAt)
+    },
+    get replicaActivityMs() {
+      return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
+    },
+    get headlessStaffed() {
+      return facts ? facts.headlessStaffed : sessionFact?.(issue.id, 'headlessStaffed') === true
+    },
+    get deleted() {
+      return issue.deletedAt != null
+    },
+    get pinned() {
+      return facts ? facts.pinned : pinnedOf?.(issue.id) === true
+    },
+    get formalParent() {
+      return facts ? facts.formalParent : refs.issue.parent(issue)
+    },
   }
 }
 
@@ -447,7 +499,10 @@ export function withLiveBusy<T extends SliceSession>(
 
 /** A seat's verdict from the resident row. */
 export function verdictPartOf(
-  input: Pick<VisibleInputs, 'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'>,
+  input: Pick<
+    VisibleInputs,
+    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'
+  >,
   id: string,
 ): Loaded<SeatVerdict> {
   const stored = input.loadedSession(id)
@@ -464,7 +519,15 @@ export function verdictPartOf(
 
 /** A session's parts computed directly (the rebuild). */
 export function directSessionVisibility(
-  input: Pick<VisibleInputs, 'sessionRow' | 'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'>,
+  input: Pick<
+    VisibleInputs,
+    | 'sessionRow'
+    | 'loadedSession'
+    | 'openInteractions'
+    | 'issueRow'
+    | 'sessionReconnecting'
+    | 'sessionBusy'
+  >,
   id: string,
 ): SessionVisibility {
   const row = input.sessionRow(id)
@@ -528,26 +591,37 @@ export interface IssueVisibility extends RollupParts, Members {
 /** The roll-up parts' inputs over the visibility inputs: held issues for rows, sessions for seats. */
 export function rollupInputsOf(input: VisibleInputs): RollupInputs {
   return {
-    missionBucket: input.missionBucket ?? ((id) => {
-      const issue = input.loadedIssue(id)
-      if (issue === LOADING) throw LOADING
-      if (!issue) return null
-      const ids = [...input.links.issue.missionSessions.ids(id)]
-      let working = false
-      for (const sessionId of ids) {
-        const session = input.loadedSession(sessionId)
-        if (session === LOADING) throw LOADING
-        working ||= Boolean(
-          session &&
-            !session.archived &&
-            sessionWorkingFact(withLiveBusy(input, sessionId, session) as SeatSessionFacts, input.sessionReconnecting?.(sessionId) === true),
+    missionBucket:
+      input.missionBucket ??
+      ((id) => {
+        const issue = input.loadedIssue(id)
+        if (issue === LOADING) throw LOADING
+        if (!issue) return null
+        const ids = [...input.links.issue.missionSessions.ids(id)]
+        let working = false
+        for (const sessionId of ids) {
+          const session = input.loadedSession(sessionId)
+          if (session === LOADING) throw LOADING
+          working ||= Boolean(
+            session &&
+              !session.archived &&
+              sessionWorkingFact(
+                withLiveBusy(input, sessionId, session) as SeatSessionFacts,
+                input.sessionReconnecting?.(sessionId) === true,
+              ),
+          )
+        }
+        return missionTaskBucket(
+          issue,
+          input.links.issue.bornSessions.size(id) > 0 || ids.length > 0,
+          working,
         )
-      }
-      return missionTaskBucket(issue, input.links.issue.bornSessions.size(id) > 0 || ids.length > 0, working)
-    }),
+      }),
     reached: input.reached,
     loadedIssue: (id) => input.loadedIssue(id),
-    tipActivityAt: input.issueSessionFact ? (id) => input.issueSessionFact!(id, 'tipActivityAt') : undefined,
+    tipActivityAt: input.issueSessionFact
+      ? (id) => input.issueSessionFact!(id, 'tipActivityAt')
+      : undefined,
     spinOffCount: (id) => input.links.issue.spinOffs.size(id),
     nested: (id) => input.nested(id),
     formalChildren: function* (id) {
@@ -629,7 +703,12 @@ export function openOwnPartOf(
 ): boolean {
   for (const sessionId of seatIds) {
     const retention = input.session(sessionId).retention
-    if (retention !== null && retention.issueId === id && !retention.archived && !retention.exited) {
+    if (
+      retention !== null &&
+      retention.issueId === id &&
+      !retention.archived &&
+      !retention.exited
+    ) {
       return true
     }
   }
@@ -723,7 +802,7 @@ export function laneRetainedSeatIdsPartOf(
   laneMemberIds: readonly string[],
 ): readonly string[] {
   const seatList = input.seatList(id)
-  const laneOnly = laneMemberIds.filter(sessionId => !sortedHas(seatList, sessionId))
+  const laneOnly = laneMemberIds.filter((sessionId) => !sortedHas(seatList, sessionId))
   return retainedSeatIdsPartOf(input, id, standing, laneOnly)
 }
 
@@ -880,7 +959,7 @@ function rememberRescueCycle(input: VisibleInputs, walk: RescueWalk, id: string)
 function currentRescueCycle(input: VisibleInputs, walk: RescueWalk, self: object): boolean {
   const cycle = walk.cycles.get(self)
   if (cycle === undefined) return false
-  const parts = cycle.ids.map(id => input.issue(id))
+  const parts = cycle.ids.map((id) => input.issue(id))
   if (parts.every((part, index) => part?.parentRef === cycle.ids[(index + 1) % cycle.ids.length])) {
     for (const part of parts) if (part !== undefined) walk.cycles.set(part, cycle)
     return true
@@ -1146,7 +1225,7 @@ export function nestedPartOf(
   self: Pick<IssueVisibility, 'present' | 'nestBelow'>,
 ): readonly string[] {
   if (!self.present) return NONE
-  const nested = self.nestBelow.filter(childId => input.issue(childId)?.nestParent === id)
+  const nested = self.nestBelow.filter((childId) => input.issue(childId)?.nestParent === id)
   return nested.length === 0 ? NONE : nested
 }
 
@@ -1244,7 +1323,9 @@ export function directVisibility(
       return presence().present
     },
     get nestCandidate() {
-      return once('nestCandidate', () => nestCandidatePartOf(input, id, parts.present ? parts.standing : undefined, parts.present))
+      return once('nestCandidate', () =>
+        nestCandidatePartOf(input, id, parts.present ? parts.standing : undefined, parts.present),
+      )
     },
     get nestParent() {
       return nesting().nestParent
@@ -1348,7 +1429,10 @@ const NOT_EXCLUDED = { archived: { not: true }, deletedAt: { empty: true } } as 
 /** Not `proposed`: the stage the rule excludes. */
 const SHOWN_STAGE = { not: { in: ['proposed'] } } as const
 /** Finished (`isFinished`): done, or closed with a reason. */
-const FINISHED = [{ stage: 'done' }, { stage: SHOWN_STAGE, closedReason: { not: { empty: true } } }] as const
+const FINISHED = [
+  { stage: 'done' },
+  { stage: SHOWN_STAGE, closedReason: { not: { empty: true } } },
+] as const
 
 /**
  * THE SIDEBAR'S FILING CANDIDATES (POD-7148), DECLARED AS DATA: the issues
@@ -1395,9 +1479,15 @@ export const SIDEBAR_CANDIDATES = {
       closedReason: { empty: true },
     },
     ...FINISHED.map((finished) => ({ ...NOT_EXCLUDED, ...finished, audience: 'human' }) as const),
-    ...FINISHED.map((finished) => ({ ...NOT_EXCLUDED, ...finished, branch: { not: { empty: true } } }) as const),
+    ...FINISHED.map(
+      (finished) => ({ ...NOT_EXCLUDED, ...finished, branch: { not: { empty: true } } }) as const,
+    ),
   ],
-  keeper: { archived: { not: true }, agentKind: { not: 'shell' }, issueId: { not: { empty: true } } },
+  keeper: {
+    archived: { not: true },
+    agentKind: { not: 'shell' },
+    issueId: { not: { empty: true } },
+  },
 } as const satisfies { readonly issue: Where; readonly keeper: Where }
 
 /** Neither rule tests a time or an argument. */
@@ -1405,7 +1495,11 @@ const NO_CLOCK = { now: 0, args: {} } as const
 
 /** Whether an issue's own row makes it a filing candidate (`SIDEBAR_CANDIDATES.issue`). */
 export function isSidebarCandidate(row: SliceIssue): boolean {
-  return matchesWhere(SIDEBAR_CANDIDATES.issue, row as unknown as Readonly<Record<string, unknown>>, NO_CLOCK)
+  return matchesWhere(
+    SIDEBAR_CANDIDATES.issue,
+    row as unknown as Readonly<Record<string, unknown>>,
+    NO_CLOCK,
+  )
 }
 
 /**
@@ -1415,10 +1509,17 @@ export function isSidebarCandidate(row: SliceIssue): boolean {
  * an answer judged earlier is a superset of the rule's later one, never a subset; an idle
  * finished turn, which the rule times from its issue, is kept without the issue.
  */
-export function sidebarKeeperOf(session: SliceSession | undefined, now?: number): string | undefined {
+export function sidebarKeeperOf(
+  session: SliceSession | undefined,
+  now?: number,
+): string | undefined {
   if (
     session === undefined ||
-    !matchesWhere(SIDEBAR_CANDIDATES.keeper, session as unknown as Readonly<Record<string, unknown>>, NO_CLOCK)
+    !matchesWhere(
+      SIDEBAR_CANDIDATES.keeper,
+      session as unknown as Readonly<Record<string, unknown>>,
+      NO_CLOCK,
+    )
   )
     return undefined
   if (now !== undefined) {
@@ -1444,7 +1545,9 @@ const VISIBLE = 'visible'
 function filingOf(issue: HeldIssue): Filing | undefined {
   if (!issue.placed) return undefined
   const { placement, rank } = issue
-  return placement === undefined || rank === undefined ? undefined : { placement, rank, root: issue.nestParent === null }
+  return placement === undefined || rank === undefined
+    ? undefined
+    : { placement, rank, root: issue.nestParent === null }
 }
 
 /**
@@ -1465,7 +1568,9 @@ function filingOf(issue: HeldIssue): Filing | undefined {
  */
 export class VisibleCollection {
   /** The visible ids in rank order, one row moved per filing. */
-  private readonly visible = new SortedLanes<string, RowRank>(compareRank, 'pool.visible', () => this.need())
+  private readonly visible = new SortedLanes<string, RowRank>(compareRank, 'pool.visible', () =>
+    this.need(),
+  )
   /**
    * Every issue in memory that may file a row, with its filing reaction's
    * stop while the list is live, else null (maintenance only, never read by a
@@ -1491,9 +1596,7 @@ export class VisibleCollection {
     },
   )
 
-  constructor(private readonly host: VisibleHost) {
-
-  }
+  constructor(private readonly host: VisibleHost) {}
 
   /** TRACKED: report a read of the filed lanes (every lane read calls this). */
   need(): void {

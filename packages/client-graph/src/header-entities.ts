@@ -207,7 +207,8 @@ export function createHeaderEntities(
     repositoryGroupIds: () => repositories.groupIds(),
     repositoryGroupRoots: (id: string) => repositories.groupRoots(id),
     repositoryGroupId: (id: string) => repositories.groupId(id),
-    repositoryScope: (cwd: string, machineId?: string) => repositories.repositoryScope(cwd, machineId),
+    repositoryScope: (cwd: string, machineId?: string) =>
+      repositories.repositoryScope(cwd, machineId),
     offlineMachineIds: function* (now: number): Generator<string> {
       let value = offlineOrder.firstBounded(-now, 'atMost')
       while (value) {

@@ -167,11 +167,7 @@ export function taskOwnAsks(task: TaskWordFacts): boolean {
 }
 
 /** Stages that mean somebody already took the work up. */
-const STARTED_STAGES: ReadonlySet<unknown> = new Set([
-  'planning',
-  'in_progress',
-  'review',
-])
+const STARTED_STAGES: ReadonlySet<unknown> = new Set(['planning', 'in_progress', 'review'])
 
 /**
  * One task's word (D6).

@@ -133,12 +133,7 @@ export function dockSnapshot(views: ReturnType<typeof shellViews>) {
     scope = dock.scope,
     gitIssue = dock.gitIssue,
     mailIssueId = dock.mailIssueId
-  if (
-    active === LOADING ||
-    scope === LOADING ||
-    gitIssue === LOADING ||
-    mailIssueId === LOADING
-  )
+  if (active === LOADING || scope === LOADING || gitIssue === LOADING || mailIssueId === LOADING)
     return LOADING
   return { active, scope, gitIssue, mailIssueId }
 }

@@ -67,7 +67,12 @@ const hex = (n: number) => (n % 256).toString(16).padStart(2, '0').repeat(32)
 
 /** What the generic rule cannot guess (as `migrations/workspace-keys.test.ts`). */
 const OVERRIDES: Record<string, (n: number) => string | number | null> = {
-  ...Object.fromEntries(Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [key, () => value])),
+  ...Object.fromEntries(
+    Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [
+      key,
+      () => value,
+    ]),
+  ),
   [removedDeliveryStorage.historical.edgeKey]: (n) => `v${n + 1_000_000_000}`,
   'machines.credential_kind': () => 'bearer-hash',
   'machines.public_key': () => null,

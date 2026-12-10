@@ -74,9 +74,7 @@ describe('optional role harness persistence', () => {
   })
 
   it('still rejects a non-null invalid harness', () => {
-    expect(() =>
-      normalizeSettings({ roles: { coding: { harness: 'invalid-harness' } } }),
-    ).toThrow()
+    expect(() => normalizeSettings({ roles: { coding: { harness: 'invalid-harness' } } })).toThrow()
   })
 })
 

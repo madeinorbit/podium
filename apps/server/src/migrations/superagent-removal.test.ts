@@ -256,7 +256,9 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
       ).toEqual([])
     for (const [table, before] of preserved) expect(rows(db, table)).toEqual(before)
     expect(
-      db.prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id").all(),
+      db
+        .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id")
+        .all(),
     ).toEqual(ordinary)
     expect(db.prepare('SELECT id, workspace_id FROM sessions WHERE id = ?').all(RETIRED)).toEqual([
       { id: RETIRED, workspace_id: 'other' },

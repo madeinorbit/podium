@@ -52,8 +52,7 @@ export function isIssueStage(value: unknown): value is IssueStage {
 }
 
 /** Proposed work does not participate in ready queues. */
-export const isReadyIssueStage = (stage: IssueStage): boolean =>
-  stage !== 'proposed'
+export const isReadyIssueStage = (stage: IssueStage): boolean => stage !== 'proposed'
 
 /** Stages rendered as ordinary task-board lanes. */
 export const ISSUE_BOARD_STAGES = [
@@ -187,8 +186,16 @@ export type IssueComment = z.infer<typeof IssueComment>
  *  Distinct from the agent's internal todo list: agents intentionally update
  *  this so the HUMAN can see what's left, review artifacts, decide deferrals. */
 /** Command/report DTOs retain item identity. Synced kinds require it. */
-export const IssuePanelItemIdentity = z.object({ id: IssuePanelItemIdField, issueId: IssueIdField, position: z.number().int().nonnegative() })
-export const IssuePanelTodo = z.object({ text: z.string(), done: z.boolean(), ...IssuePanelItemIdentity.partial().shape })
+export const IssuePanelItemIdentity = z.object({
+  id: IssuePanelItemIdField,
+  issueId: IssueIdField,
+  position: z.number().int().nonnegative(),
+})
+export const IssuePanelTodo = z.object({
+  text: z.string(),
+  done: z.boolean(),
+  ...IssuePanelItemIdentity.partial().shape,
+})
 export type IssuePanelTodo = z.infer<typeof IssuePanelTodo>
 export const IssuePanelArtifact = z.object({
   ...IssuePanelItemIdentity.partial().shape,
@@ -230,7 +237,11 @@ export const IssuePanelArtifact = z.object({
   untrackedPaths: z.array(z.string()).optional(),
 })
 export type IssuePanelArtifact = z.infer<typeof IssuePanelArtifact>
-export const IssuePanelDeferred = z.object({ text: z.string(), addedAt: z.string(), ...IssuePanelItemIdentity.partial().shape })
+export const IssuePanelDeferred = z.object({
+  text: z.string(),
+  addedAt: z.string(),
+  ...IssuePanelItemIdentity.partial().shape,
+})
 export type IssuePanelDeferred = z.infer<typeof IssuePanelDeferred>
 export const IssuePanel = z.object({
   todos: z.array(IssuePanelTodo).default([]),

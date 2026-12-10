@@ -88,14 +88,63 @@ const ALLOWED: Readonly<Record<string, { kinds: readonly string[]; movedBy: stri
 }
 
 const ISSUE_ROWS = [
-  { id: 'i0', repoId: 'r0', repoPath: '/a', priority: 0, stage: 'proposed', seq: 1, title: 'one', worktreePath: '/a/w' },
-  { id: 'i1', repoId: 'r1', repoPath: '/b', priority: 2, stage: 'done', closedReason: 'done', archived: true, seq: 2, title: 'two' },
-  { id: 'i2', repoPath: '/c', priority: 3, stage: 'backlog', deletedAt: '2026-01-01T00:00:00Z', blocked: true, seq: 3, title: 'three' },
+  {
+    id: 'i0',
+    repoId: 'r0',
+    repoPath: '/a',
+    priority: 0,
+    stage: 'proposed',
+    seq: 1,
+    title: 'one',
+    worktreePath: '/a/w',
+  },
+  {
+    id: 'i1',
+    repoId: 'r1',
+    repoPath: '/b',
+    priority: 2,
+    stage: 'done',
+    closedReason: 'done',
+    archived: true,
+    seq: 2,
+    title: 'two',
+  },
+  {
+    id: 'i2',
+    repoPath: '/c',
+    priority: 3,
+    stage: 'backlog',
+    deletedAt: '2026-01-01T00:00:00Z',
+    blocked: true,
+    seq: 3,
+    title: 'three',
+  },
 ]
 const SESSION_ROWS = [
-  { sessionId: 's0', status: 'live', archived: false, agentKind: 'claude', issueId: 'i0', lastActiveAt: '2026-11-01T00:00:00Z' },
-  { sessionId: 's1', status: 'hibernated', archived: true, agentKind: 'shell', headless: true, lastActiveAt: '2026-10-01T00:00:00Z' },
-  { sessionId: 's2', status: 'exited', archived: false, agentKind: 'codex', issueId: 'i1', lastActiveAt: '2026-09-01T00:00:00Z' },
+  {
+    sessionId: 's0',
+    status: 'live',
+    archived: false,
+    agentKind: 'claude',
+    issueId: 'i0',
+    lastActiveAt: '2026-11-01T00:00:00Z',
+  },
+  {
+    sessionId: 's1',
+    status: 'hibernated',
+    archived: true,
+    agentKind: 'shell',
+    headless: true,
+    lastActiveAt: '2026-10-01T00:00:00Z',
+  },
+  {
+    sessionId: 's2',
+    status: 'exited',
+    archived: false,
+    agentKind: 'codex',
+    issueId: 'i1',
+    lastActiveAt: '2026-09-01T00:00:00Z',
+  },
 ]
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -103,9 +152,13 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
     if (name === 'node_modules' || name.startsWith('.') || name === 'dist') continue
     const path = join(dir, name)
     if (statSync(path).isDirectory()) {
-      if (['test', 'tests', '__tests__', '__fixtures__', 'harness', 'test-support'].includes(name)) continue
+      if (['test', 'tests', '__tests__', '__fixtures__', 'harness', 'test-support'].includes(name))
+        continue
       sourceFiles(path, out)
-    } else if (/\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.tsx?$|\.fixture\.ts$|\.d\.ts$/.test(name))
+    } else if (
+      /\.(ts|tsx)$/.test(name) &&
+      !/\.(test|spec)\.tsx?$|\.fixture\.ts$|\.d\.ts$/.test(name)
+    )
       out.push(path)
   }
   return out
@@ -117,15 +170,28 @@ describe('no reader enumerates all records of a kind (POD-7088)', () => {
     index.apply({
       type: 'replace',
       rows: [
-        ...ISSUE_ROWS.map((value) => ({ kind: 'issue' as const, id: value.id, value: value as never })),
-        ...SESSION_ROWS.map((value) => ({ kind: 'session' as const, id: value.sessionId, value: value as never })),
+        ...ISSUE_ROWS.map((value) => ({
+          kind: 'issue' as const,
+          id: value.id,
+          value: value as never,
+        })),
+        ...SESSION_ROWS.map((value) => ({
+          kind: 'session' as const,
+          id: value.sessionId,
+          value: value as never,
+        })),
       ],
     })
     const all = (Object.values(QUESTIONS) as ReaderQuestion[])
       .filter((question) => {
         const ids = index.ids(question).sort()
-        const entity = (question.kind.endsWith('Sessions') || question.kind.startsWith('header') ||
-          question.kind === 'sessionReference' ? SESSION_ROWS.map((row) => row.sessionId) : ISSUE_ROWS.map((row) => row.id)).sort()
+        const entity = (
+          question.kind.endsWith('Sessions') ||
+          question.kind.startsWith('header') ||
+          question.kind === 'sessionReference'
+            ? SESSION_ROWS.map((row) => row.sessionId)
+            : ISSUE_ROWS.map((row) => row.id)
+        ).sort()
         return ids.length === entity.length && ids.every((id, at) => id === entity[at])
       })
       .map((question) => question.kind)

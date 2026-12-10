@@ -1,4 +1,4 @@
-# POD-4974: session and ship-order records without server extras
+# POD-4974: session records without server extras
 
 Spec, 2026-10-01. Status: plan for the operator's approval; no code yet.
 Epic: POD-4286 (frontend state-store performance), under POD-4949 (one issue record on the wire).
@@ -9,18 +9,14 @@ in §3.2 come from a search of that tree and exclude tests.
 
 ## 1. Summary
 
-The session record (`SessionMeta`, feed kind `session`) and the ship-order record
-(`ShipOrderProjection`, feed kind `shipOrder`) carry values the server computes from
-**other** rows: other tables, other users and other orders. ADR 4 forbids three kinds
-of these:
+The session record (`SessionMeta`, feed kind `session`) carries values the server
+computes from other rows and other users. ADR 4 forbids these:
 
 - **per-user values on a shared record** (amendment 1, D10): `readAt`, `unread` and
   `snoozedUntil`;
 - **joins with other entities** (D7.1 and D7.3): `displayRef` (repo prefix plus issue
   number), `machineName` and `condition` (machine table), and `handoffTarget` (a machine
   name copied in);
-- **values computed across many rows on every change** (D7.2 and D7.4): `queueRank`,
-  `train` and `waitEstimate` on ship orders.
 
 These cause real defects today, all checked in the code:
 
@@ -30,11 +26,6 @@ These cause real defects today, all checked in the code:
    changes do it, and so do update-channel changes, which no session shows (§3.1).
 3. **Renaming a repo prefix leaves every session's `displayRef` stale** until something
    unrelated touches the session (§3.1).
-4. **Every shipping change recomputes every ship order ever stored** and scans every
-   ship attempt (§3.3). It then re-sends every queued order in the lane whose rank or
-   estimate moved.
-5. **The rank shown is not the order the scheduler runs.** The published rank ignores
-   native-stack edges that the scheduler uses (§3.3).
 
 This plan moves each value to where ADR 4 puts it, in steps that each ship on their own
 and keep released clients working, exactly as POD-4949 does for issues.
@@ -157,50 +148,6 @@ their old extras. Persisted outbox entries carry a fingerprint of the session ro
   its repo and number. Today it names neither: drafts have only a `cwd` path, and the
   birth issue may be invisible to a viewer who sees the session through a later issue.
 
-### 3.3 Ship orders
-
-**How rows are built.** `ShippingService.projectionSpecs` (`apps/server/src/modules/shipping/service.ts:3751-3797`)
-runs on every shipping commit, about 20 call sites. Each run:
-
-- reads **all** orders, holds and receipts;
-- scans **all** attempts for `turnSamples` (`service.ts:3799-3807`);
-- runs `shippingSchedule` over every queued lane (`apps/server/src/modules/shipping/queue.ts:266-330`).
-
-`shippingCommitMany` does all of that once per affected issue
-(`apps/server/src/modules/issues/service/crud.ts:255-312`, through
-`apps/server/src/modules/shipping/service.ts:741-746`). The ledger then drops rows
-that did not change. What reaches the wire is:
-
-- the changed order;
-- every queued order in its lane whose rank or train moved;
-- after any successful ship, every ranked order in the lane, because its estimate is
-  rank times the lane's percentiles.
-
-**Readers:**
-
-- `queueRank` is read only by the web shipping panel
-  (`packages/client-core/src/viewmodels/shipping-panel.ts:38-41`). The panel is behind
-  the `shipping` feature flag, which is off by default.
-- `train` and `waitEstimate` have **no reader** in any client. `waitEstimate` never had
-  one: only its introducing commit `eddf2d5ad` mentions it under `apps/` or the client
-  packages.
-- All three are optional on the wire (`packages/model/src/shipping-projection.ts:81-102`).
-
-**The client cannot compute rank.** The row lacks the inputs:
-
-- the dependency edges;
-- the SHAs, policy and validation digest that decide train compatibility (`queue.ts:67-80`).
-
-**Defects found:**
-
-- **The published rank ignores native-stack edges.** The scheduler's tick orders over
-  `ordersWithNativeStackEdges` (`service.ts:854`), but the projection uses plain
-  `listOrders`.
-- **The panel splits lanes differently.** It groups by the raw `destination`
-  (`shipping-panel.ts:70-76`), while the server's lane is the canonical destination
-  (`queue.ts:54-58`).
-- **`train.id` is not a stable identity.** It is a hash of the current members.
-
 ## 4. Goals and non-goals
 
 **Goals**
@@ -208,9 +155,7 @@ that did not change. What reaches the wire is:
 1. A session row carries only the session's own facts. Per-user state lives in a per-user
    kind; names and labels are joined on the client from repo and machine rows.
 2. A machine or repo change re-sends one row, never every session.
-3. A shipping change recomputes only the lanes it touches. Rank lives in a lane entity
-   (D7.4), not on every order row.
-4. Every step ships on its own and keeps released clients working, as in POD-4949 §7.
+3. Every step ships on its own and keeps released clients working, as in POD-4949 §7.
 
 **Non-goals**
 
@@ -233,17 +178,9 @@ that did not change. What reaches the wire is:
 | `queuedMessageCount` | **stays**: the session's own queue depth, recomputed only for that session (D7.2 holds). |
 | `offer` | **stays**: the session's own record (one per session, agent-authored), recomputed only for that session. |
 
-### 5.2 Ship orders
-
-| Value | Home after the migration |
-|---|---|
-| `train`, `waitEstimate` | **gone**. Nothing reads them. The scheduler keeps computing trains internally for its tick. |
-| `queueRank` | a new server-maintained `shipLane` entity (D7.4): `{id, repoId, destination (canonical), trains: [{orderIds}], blockedOrderIds}`. It is updated only for the lanes a commit touches, inside that commit, from the same input the scheduler uses, so it includes native-stack edges. The client reads an order's rank as its train's position in the lane. |
-
 ## 6. Steps
 
 Each step is one sub-issue under POD-4949 with its own brief; the substeps are the scope.
-The sessions track (S1–S6) and the ship-order track (O1–O4) are independent of each other.
 
 ### Sessions
 
@@ -327,45 +264,6 @@ with POD-4973's minimum-version bump, never before it.
 The cost of a machine rename is measured before and after, at the operator's session
 count.
 
-### Ship orders
-
-**O1: stop computing and sending `train` and `waitEstimate`.**
-
-- Nothing reads them, and both are optional. Old clients see no difference.
-- The full attempt scan leaves the commit path (`service.ts:3799-3807` and the boot copy
-  at `relay.ts:527-541`).
-- The `shipOrder` registry row (`packages/model/src/representations/registry.ts:718-737`)
-  is corrected.
-
-Done when a test proves a commit reads no attempts and the scheduler still claims the
-same trains.
-
-**O2: the `shipLane` entity, additive.**
-
-- It is computed per touched lane, inside the commit, from the scheduler's own input (the
-  native-stack edges), through a lane-scoped store read.
-- Order rows keep `queueRank`, but it now comes from the same per-lane computation. The
-  full order scan, and the once-per-issue repeat in `shippingCommitMany`, both go.
-
-Done when:
-
-- commit cost is flat in the number of orders outside the lane (measured at 10, 100 and
-  1,000 orders);
-- the published rank equals the scheduler's order in a test with native-stack edges.
-
-**O3: the web panel reads lane rows.**
-
-- It groups by the canonical lane and takes rank from the lane row.
-- It falls back to `queueRank` while the lane row is absent.
-
-Done when the panel test fails if the panel groups by raw destination.
-
-**O4: order rows stop carrying `queueRank`.**
-
-- An old client with the flag on would show "Waiting" without a number. It never breaks.
-- Because the panel is flag-gated, the operator may ship this before POD-4973's bump. The
-  default is to ship it with that bump.
-
 ### Order
 
 1. Sessions:
@@ -374,7 +272,6 @@ Done when the panel test fails if the panel groups by raw destination.
    3. S3 after S2.
    4. S5 after S2 and S3.
    5. S6 last, together with POD-4973.
-2. Ship orders: O1 now, then O2, then O3, then O4.
 
 ## 7. Compatibility rules
 
@@ -390,7 +287,7 @@ These are POD-4949 §7, applied here.
   new kind means "not loaded yet", and the S2 fallback covers it until S6. By S6, every
   supported build has stored per-user rows for weeks.
 - **Privacy.** Each per-user row is visible only to its own user, tested with two
-  principals in S1. Machine and lane visibility are decisions 1 and 2 in §11.
+  principals in S1. Machine visibility is decision 1 in §11.
 
 ## 8. Testing and evidence
 
@@ -404,22 +301,16 @@ The rules are POD-4949 §8.
   - joining the prefix by path instead of id;
   - dropping the S2 fallback;
   - reverting one overlay kind's retargeting;
-  - computing lanes without native-stack edges;
-  - grouping by raw destination.
 - **Equivalence** (S2, S5): view models are identical with and without the legacy
   fields.
 - **Numbers:**
   - S6 reports machine-rename publish cost and session row bytes before and after;
-  - O2 reports commit cost against total orders.
 - Tests, typecheck and lint run on flatblock, focused lanes only.
 
 ## 9. Rollout and rollback
 
-- S1 to S5 and O1 to O3 are additive or client-internal. Each is reverted by reverting
-  its commits.
-  - O1 removes only unread fields, so a revert restores them.
+- S1 to S5 are additive or client-internal. Each is reverted by reverting its commits.
 - **S6** is one-way, gated with POD-4973's bump and the operator's go-ahead.
-- **O4** can be reverted. Old clients only lose the number.
 
 ## 10. Risks
 
@@ -430,8 +321,7 @@ The rules are POD-4949 §8.
 3. **A ref cannot be resolved** if the repo row is not loaded. Repo rows are few and
    visible to every member, and the fallback covers the gap until S6.
 4. **Old outbox entries** after S3. S3b tests them.
-5. **The lane row reveals other users' order ids** (decision 2).
-6. **Mobile adoption is slow**, which delays S6, as for POD-4973. S1 to S5 still fix
+5. **Mobile adoption is slow**, which delays S6, as for POD-4973. S1 to S5 still fix
    defects 1 to 3 for current clients.
 
 ## 11. Decisions for the operator
@@ -442,10 +332,7 @@ One at a time; each has a default that the plan assumes.
    rows. The session model already says anyone who sees a session may learn its machine
    name (`session.ts:48-52`). The alternative is "may see the machine, or may see a
    session on it", which costs a visibility recompute whenever a session grant changes.
-2. **Who may read a `shipLane` row?** Default: anyone who may read at least one order in
-   the lane. It carries only order ids and their grouping, which is about what
-   `queueRank` reveals today (how many are ahead).
-3. **Do `queuedMessageCount` and `offer` stay on the session?** Default: yes (§5.1).
+2. **Do `queuedMessageCount` and `offer` stay on the session?** Default: yes (§5.1).
    Moving them out would add two kinds and fix no defect.
 
 ## 12. Found along the way, not in these steps
@@ -459,5 +346,5 @@ Each becomes a sub-issue under POD-4949 if the operator wants it fixed.
 
 ## 13. Models
 
-- **Opus 5.5 high:** S3 (optimism), S6 (one-way removal) and O2 (the lane entity).
-- **gpt-6.1 sol max:** S1, S2, S4, S5, O1, O3 and O4.
+- **Opus 5.5 high:** S3 (optimism) and S6 (one-way removal).
+- **gpt-6.1 sol max:** S1, S2, S4 and S5.

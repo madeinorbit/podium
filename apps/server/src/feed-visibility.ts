@@ -949,11 +949,11 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       }
     }
     const effectRows = await store.effects.liveOnTargets([
-        ...issueIds.map((id) => ({ kind: 'issue', id })),
-        ...[...sessionsByIssue.values()]
-          .flat()
-          .map((session) => ({ kind: 'session', id: session.id })),
-      ])
+      ...issueIds.map((id) => ({ kind: 'issue', id })),
+      ...[...sessionsByIssue.values()]
+        .flat()
+        .map((session) => ({ kind: 'session', id: session.id })),
+    ])
     const placed = effectRows.flatMap((row) => {
       const place = placeOfTarget.get(`${row.targetKind}\u0000${row.targetId}`)
       return place === undefined ? [] : [{ id: row.id, ...place }]
@@ -1100,22 +1100,21 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           }),
         ),
       ]
-      const [audiences, custody, checkoutPaths, checkoutReach, checkoutLost] =
-        await Promise.all([
-          issueIds.length === 0
-            ? new Map<string, readonly string[]>()
-            : deps.audiencesFor('issue', issueIds),
-          custodyEdges(machineIds),
-          accessMachines.length === 0
-            ? new Map<string, { path: string; root: boolean }[]>()
-            : store.checkouts.pathsOfMachines(accessMachines as MachineId[]),
-          accessMachines.length === 0
-            ? new Map<string, ReadonlyMap<string, { reach: CheckoutReach }>>()
-            : store.checkouts.reachOfMachines(accessMachines as MachineId[]),
-          accessMachines.length === 0
-            ? new Map<string, ReadonlyMap<string, readonly { path: string; root: boolean }[]>>()
-            : store.checkouts.lostOfMachines(accessMachines as MachineId[]),
-        ])
+      const [audiences, custody, checkoutPaths, checkoutReach, checkoutLost] = await Promise.all([
+        issueIds.length === 0
+          ? new Map<string, readonly string[]>()
+          : deps.audiencesFor('issue', issueIds),
+        custodyEdges(machineIds),
+        accessMachines.length === 0
+          ? new Map<string, { path: string; root: boolean }[]>()
+          : store.checkouts.pathsOfMachines(accessMachines as MachineId[]),
+        accessMachines.length === 0
+          ? new Map<string, ReadonlyMap<string, { reach: CheckoutReach }>>()
+          : store.checkouts.reachOfMachines(accessMachines as MachineId[]),
+        accessMachines.length === 0
+          ? new Map<string, ReadonlyMap<string, readonly { path: string; root: boolean }[]>>()
+          : store.checkouts.lostOfMachines(accessMachines as MachineId[]),
+      ])
       // Only an issue with an audience can produce an edge; read for those only.
       const anchored = issueIds.filter((id) => (audiences.get(id) ?? []).length > 0)
       const rows = await issueEdgeRows(anchored)

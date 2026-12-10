@@ -5,13 +5,7 @@
  * grouped read per resource kind for a batch, never one per subject.
  */
 
-import {
-  asIssueId,
-  asMachineId,
-  asUserId,
-  firstAdminMemberId,
-  issueDepId,
-} from '@podium/model'
+import { asIssueId, asMachineId, asUserId, firstAdminMemberId, issueDepId } from '@podium/model'
 import type { EntityRef } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'

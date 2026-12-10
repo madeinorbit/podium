@@ -7,7 +7,7 @@ import {
   firstAdminMemberId,
   integrationReceiptMatchesOrder,
 } from '@podium/model'
-import { type SqlDatabase } from '@podium/runtime/sqlite'
+import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
@@ -288,7 +288,6 @@ describe('store issues', () => {
 })
 
 describe('shipping durable store', () => {
-
   it('persists typed root integration receipts as immutable pre-admission proof', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'podium-root-integration-')), 'shipping.db')
     const childA = {

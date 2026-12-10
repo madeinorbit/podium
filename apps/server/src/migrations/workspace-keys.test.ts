@@ -70,7 +70,12 @@ const hex = (n: number) => n.toString(16).padStart(2, '0').repeat(32)
  * Retired table details live with their removal migration fixture.
  */
 const OVERRIDES: Record<string, (n: number) => string | number | null> = {
-  ...Object.fromEntries(Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [key, () => value])),
+  ...Object.fromEntries(
+    Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [
+      key,
+      () => value,
+    ]),
+  ),
   [removedDeliveryStorage.historical.edgeKey]: (n) => `v${3 - n}`,
   'machines.credential_kind': () => 'bearer-hash',
   'machines.public_key': () => null,

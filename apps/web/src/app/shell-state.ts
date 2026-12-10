@@ -5,13 +5,7 @@ export {
   RIGHT_PANEL_KEY,
 } from '@podium/client-core/ui-state'
 
-export type RightPanelTab =
-  | 'issue'
-  | 'concertmaster'
-  | 'git'
-  | 'files'
-  | 'shell'
-  | 'mail'
+export type RightPanelTab = 'issue' | 'concertmaster' | 'git' | 'files' | 'shell' | 'mail'
 
 export interface RightPanelFeatures {
   git: boolean

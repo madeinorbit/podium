@@ -26,9 +26,7 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       kind: 'repository' as const,
     }))
     let batch: (batch: ReplicaAddressedBatch) => void = () => {}
-    const replicaRows = vi.fn((kind: string) =>
-        kind === 'checkouts' ? checkouts : [],
-      ),
+    const replicaRows = vi.fn((kind: string) => (kind === 'checkouts' ? checkouts : [])),
       replicaRow = vi.fn(() => undefined)
     const runtime = {
       readLocal: (key: string) =>
@@ -109,7 +107,10 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       replicaRow.mockClear()
       replicaRows.mockClear()
       const closed = await measure('header source detached', () => {
-        batch({ type: 'update', rows: [{ kind: 'checkouts', id: checkoutRowId(asMachineId('m0'), '/repo/1') }] })
+        batch({
+          type: 'update',
+          rows: [{ kind: 'checkouts', id: checkoutRowId(asMachineId('m0'), '/repo/1') }],
+        })
       })
       expect(replicaRow).not.toHaveBeenCalled()
       expect(replicaRows).not.toHaveBeenCalled()

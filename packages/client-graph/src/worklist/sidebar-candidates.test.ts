@@ -149,7 +149,10 @@ describe('the declared candidates, by row', () => {
     expect(sidebarKeeperOf(ended(lastMonth), now)).toBeUndefined()
     // The ended phase dates the finish when no stop time is recorded.
     expect(
-      sidebarKeeperOf(value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }), now),
+      sidebarKeeperOf(
+        value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }),
+        now,
+      ),
     ).toBeUndefined()
     // Read since: the grace runs from the read.
     expect(sidebarKeeperOf(ended(lastMonth, { readAt: anHourAgo }), now)).toBe('t')

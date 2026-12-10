@@ -47,7 +47,10 @@ export function filterBoardScope<T extends IssueNavigationModel>(
 /** Live board population: nothing archived, nothing tombstoned, no draft
  *  vessels, no internal decomposition at top level. The one predicate a
  *  task board (desktop or phone) starts from. */
-export function boardIssues<T extends IssueNavigationModel>(issues: readonly T[], showAgentTasks = false): T[] {
+export function boardIssues<T extends IssueNavigationModel>(
+  issues: readonly T[],
+  showAgentTasks = false,
+): T[] {
   return filterBoardScope(
     issues.filter((i) => !i.archived && !i.deletedAt),
     showAgentTasks,

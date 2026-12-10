@@ -1,4 +1,10 @@
-import { machinePathAncestors, machinePathKey, machinePathSeparator, machinePathsEqual, normalizeOriginUrl } from '@podium/model/browser'
+import {
+  machinePathAncestors,
+  machinePathKey,
+  machinePathSeparator,
+  machinePathsEqual,
+  normalizeOriginUrl,
+} from '@podium/model/browser'
 import { compareStructural, computed, observable } from 'mobx'
 import type { HeaderRows } from './header-schema'
 import { createKeyedAnswer, type KeyedAnswer } from './query-result'
@@ -33,10 +39,19 @@ export function createHeaderRepositoryRelations() {
   const paths = observable.map<string, KeyedAnswer<RankedId>>(undefined, { deep: false })
   const groups = observable.map<string, KeyedAnswer<RankedId>>(undefined, { deep: false })
   const roots = observable.map<string, readonly RankedId[]>(undefined, { deep: false })
-  const rootIds = computed(() => [...roots.values()].flat()
-    .sort((a, b) => a.rank - b.rank).map(value => value.id), { equals: compareStructural })
-  const groupKey = computed(() => JSON.stringify([...roots.entries()]
-    .sort((a, b) => a[1][0]!.rank - b[1][0]!.rank).map(([id]) => id)))
+  const rootIds = computed(
+    () =>
+      [...roots.values()]
+        .flat()
+        .sort((a, b) => a.rank - b.rank)
+        .map((value) => value.id),
+    { equals: compareStructural },
+  )
+  const groupKey = computed(() =>
+    JSON.stringify(
+      [...roots.entries()].sort((a, b) => a[1][0]!.rank - b[1][0]!.rank).map(([id]) => id),
+    ),
+  )
   const groupIds = computed(() => JSON.parse(groupKey.get()) as string[])
   const linked = observable.map<string, number>(undefined, { deep: false })
   const scopeAnswers = new Map<string, KeyedAnswer<Scope>>()
@@ -82,7 +97,7 @@ export function createHeaderRepositoryRelations() {
       }
       // Launch choices draw root checkouts, never the standalone scan rows
       // for their linked worktrees. Maintain that membership with this group.
-      const nextRoots = ids.map(id => ({ id, rank: rank(id) }))
+      const nextRoots = ids.map((id) => ({ id, rank: rank(id) }))
       if (!compareStructural(roots.get(group), nextRoots)) roots.set(group, nextRoots)
       const repoId = ids.map((id) => facts.get(id)!.repoId).find((id) => id !== undefined) ?? null
       const order = rank(first),
@@ -140,7 +155,8 @@ export function createHeaderRepositoryRelations() {
         path: row.path,
         group:
           row.repoId ??
-          (normalizeOriginUrl(row.originUrl) || `local:${row.machineId ?? ''}:${machinePathKey(row.path)}`),
+          (normalizeOriginUrl(row.originUrl) ||
+            `local:${row.machineId ?? ''}:${machinePathKey(row.path)}`),
         links: row.worktrees.map((tree) => tree.path),
         arrival: previous?.arrival ?? arrival++,
         machineId: row.machineId || undefined,
@@ -188,13 +204,20 @@ export function createHeaderRepositoryRelations() {
     },
     rootIds: () => rootIds.get(),
     groupIds: () => groupIds.get(),
-    groupRoots: (id: string) => roots.get(id)?.map(root => root.id) ?? EMPTY,
+    groupRoots: (id: string) => roots.get(id)?.map((root) => root.id) ?? EMPTY,
     groupId: (id: string) => facts.get(id)?.group,
     flush,
     repositoryScope(
       cwd: string,
       machineId?: string,
-    ): { order: number; repoId: string | null; repoPath: string; handoff: { repositoryId: string; repoPath: string; worktreePath: string } | undefined } | undefined {
+    ):
+      | {
+          order: number
+          repoId: string | null
+          repoPath: string
+          handoff: { repositoryId: string; repoPath: string; worktreePath: string } | undefined
+        }
+      | undefined {
       let first: Scope | undefined,
         matchedLength = -1,
         handoff: Scope | undefined,
@@ -208,8 +231,12 @@ export function createHeaderRepositoryRelations() {
           // repository selection retains its first-group precedence. Both read
           // the same maintained slots, including headless senders. A known
           // sender machine needs an exact peer; repository lookup accepts wildcard facts.
-          if (candidate === exact && (!handoff || path.length > handoffPath.length ||
-            (path.length === handoffPath.length && scopeOrder(candidate, handoff) < 0))) {
+          if (
+            candidate === exact &&
+            (!handoff ||
+              path.length > handoffPath.length ||
+              (path.length === handoffPath.length && scopeOrder(candidate, handoff) < 0))
+          ) {
             handoff = candidate
             handoffPath = path
           }
@@ -230,12 +257,25 @@ export function createHeaderRepositoryRelations() {
       take(cwd)
       if (machinePathSeparator(cwd) === '\\') {
         for (const path of machinePathAncestors(cwd)) take(path)
-      } else for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1)) {
-        take(cwd.slice(0, at))
-        take(cwd.slice(0, at + 1))
-      }
-      return first && { order: first.order, repoId: first.repoId, repoPath: first.repoPath,
-        handoff: handoff ? { repositoryId: handoff.repositoryId, repoPath: handoff.repoPath, worktreePath: handoff.worktreePath } : undefined }
+      } else
+        for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1)) {
+          take(cwd.slice(0, at))
+          take(cwd.slice(0, at + 1))
+        }
+      return (
+        first && {
+          order: first.order,
+          repoId: first.repoId,
+          repoPath: first.repoPath,
+          handoff: handoff
+            ? {
+                repositoryId: handoff.repositoryId,
+                repoPath: handoff.repoPath,
+                worktreePath: handoff.worktreePath,
+              }
+            : undefined,
+        }
+      )
     },
     clear() {
       facts.clear()

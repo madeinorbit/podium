@@ -221,7 +221,6 @@ export const RightDock = observer(function RightDock({
             ) : (
               <div className="p-3 text-xs text-muted-foreground/70">No active worktree.</div>
             ))}
-
         </Suspense>
       </div>
     </DockHeaderSlotProvider>

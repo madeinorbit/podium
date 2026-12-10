@@ -48,8 +48,7 @@ export interface PgOverride {
 }
 
 /** Check constraints, keyed `table.check_name`. */
-export const PG_CHECK_OVERRIDES: Readonly<Record<string, PgOverride>> = {
-}
+export const PG_CHECK_OVERRIDES: Readonly<Record<string, PgOverride>> = {}
 
 const BOOLEAN_CONDITION =
   'The column is an integer 0/1 on SQLite and a boolean on Postgres, where `= 1` does not ' +

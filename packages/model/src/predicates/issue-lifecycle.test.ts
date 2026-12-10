@@ -28,8 +28,10 @@ describe('issue lifecycle facts', () => {
 
   it.each([
     [{ stage: 'proposed' }, true],
-    [{ stage: 'done' }, false], [{ archived: true }, true],
-    [{ deletedAt: '' }, true], [{ deletedAt: null, archived: false }, false],
+    [{ stage: 'done' }, false],
+    [{ archived: true }, true],
+    [{ deletedAt: '' }, true],
+    [{ deletedAt: null, archived: false }, false],
     [{}, false],
   ])('worklist exclusion for %j is %s', (row, excluded) => {
     expect(isExcluded(row)).toBe(excluded)

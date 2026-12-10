@@ -244,10 +244,7 @@ describe('optional instance resets through the web save and HTTP transport', () 
   // A role's chosen credential (credential management §9) is a personal choice
   // like its harness: absent from the defaults, so a reset clears it.
   const credentials = Object.fromEntries(
-    ['coding', 'background'].map((role) => [
-      `roles.${role}.credentialId`,
-      'cred_settings-reset',
-    ]),
+    ['coding', 'background'].map((role) => [`roles.${role}.credentialId`, 'cred_settings-reset']),
   )
   const roleChoices = { ...harnesses, ...credentials }
   const nullableHibernation = {

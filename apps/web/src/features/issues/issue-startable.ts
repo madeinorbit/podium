@@ -1,5 +1,5 @@
-import { isFinished } from '@podium/model/browser'
 import type { IssueViewModel } from '@podium/client-core/replica'
+import { isFinished } from '@podium/model/browser'
 /**
  * Startability gate for the "Run now" quick actions (POD-110): the ref
  * miniview, the dock's task panel, and the row context menu all offer a one-click
@@ -11,7 +11,7 @@ import type { IssueViewModel } from '@podium/client-core/replica'
  * miniview's `RefIssueLike` rows fit alongside full `IssueViewModel` rows.
  */
 
-import type { } from '@podium/model/browser'
+import type {} from '@podium/model/browser'
 
 /**
  * Composed from `IssueViewModel` rather than restated (POD-367) — the field NAMES and
@@ -31,10 +31,5 @@ export type StartableIssueLike = StartabilityFields<
 >
 
 export function isIssueStartable(issue: StartableIssueLike): boolean {
-  return (
-    !issue.worktreePath &&
-    !isFinished(issue) &&
-    !issue.archived &&
-    !issue.deletedAt
-  )
+  return !issue.worktreePath && !isFinished(issue) && !issue.archived && !issue.deletedAt
 }

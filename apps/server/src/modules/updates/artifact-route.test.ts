@@ -153,10 +153,12 @@ describe('development artifact route', () => {
     }
     expect((await wireDevBundlePublisher(base)).enabled).toBe(true)
     expect(
-      (await wireDevBundlePublisher({
-        ...base,
-        artifactOrigin: undefined,
-      })).enabled,
+      (
+        await wireDevBundlePublisher({
+          ...base,
+          artifactOrigin: undefined,
+        })
+      ).enabled,
     ).toBe(true)
     expect((await wireDevBundlePublisher({ ...base, sourceRoot: undefined })).enabled).toBe(false)
   })
@@ -371,10 +373,12 @@ describe('development artifact route', () => {
 
     it('names NO feed rather than a loopback one once a remote machine is registered', async () => {
       expect(
-        (await wiringFor({
-          artifactOrigin: undefined,
-          hasRemoteUpdateConsumers: async () => true,
-        })).channelFeed(),
+        (
+          await wiringFor({
+            artifactOrigin: undefined,
+            hasRemoteUpdateConsumers: async () => true,
+          })
+        ).channelFeed(),
       ).toBeUndefined()
     })
 

@@ -25,7 +25,6 @@ Not by hand. Two derived sets, then every site in them classified:
 |---|---|---|---|---|---|
 | 1 | `IssueRegistry.rows` — `issues/service/core.ts` `persistWith` / `persistManyWith` | mutate-in-place, then restore-by-assignment on throw | Every mutation path took the MAP'S OWN object, assigned onto it, and persisted it: readers see fields no committed row backs, and on a throw the loser's `Object.assign(row, backup)` writes the WINNER's row back to a stale value — silently, both callers told they succeeded | **(b)** drafts + a durable revision precondition | `core.ts` `draft`/`draftOrThrow`/`draftOf`/`registerNewDraft`; `store/issues.ts` `upsertIssue(row, { expectedRevision })` |
 | 2 | `SessionRepository` — `sessions/repository.ts` `persist`, `sessions/session-meta-ops.ts` `mutateSessionMeta` | live object mutated inside the write callback; capture-and-restore on throw | The committed baseline was re-captured from the LIVE session AFTER the commit, so anything that changed during the write became "committed"; and a rollback rewound the live terminal half with it | **(b)** on the durable snapshot, with an explicit live/durable line. **The mutation half is NOT converted — POD-3330** | `repository.ts` `commitDurableBaseline`, `committedDurableState`; `terminal.ts` `restoreState` |
-| 3 | `ShippingService.leases` — `shipping/service.ts` `claimAttempt`, `claimDurableTrain`, `heartbeat` | in-memory projection written after `ledger.commit` returns, read by `tick()`, `reconcile()` and `runEffect` | A cancellation, hold, settlement or train abandon landing in the gap DELETES the lease, and the claim's install then puts back a lease for an attempt that has just been revoked; and `heartbeat` moved `expiresAt` on the shared object under a claim deciding against it | **(c)** the projection behind its own version | `shipping/lease-projection.ts` |
 | 4 | `MessagesService` mirrors — `messages/service.ts` `markDelivered` | mirror moved before its durable write | `requeueCounts.delete` stood BEFORE `messages.markDelivered`: a delivery that fails to commit hands the row a retry cap it did not earn, and a requeue landing in the gap has its count dropped by a delivery that never happened | rule 12 — the mirror moves with the commit | `messages/service.ts` |
 
 ### 1. Issues — what the model actually is
@@ -130,33 +129,6 @@ activity that really happened, and `dirty: false` in particular would tell
 `flushActivity` there is nothing to write, losing the counter advance until the
 next frame. The rollback now restores the grid and leaves the live half alone.
 
-### 3. Shipping — why (c) and not a mirror install
-
-The lease projection is the one registry here with no row to hang off: a claim's
-attempt id exists only once its write has returned, so the projection cannot be
-re-read from the store while a claim is deciding. So a claim pins
-`leases.version` before its commit and `installIfUnchanged` refuses the install
-when the projection moved.
-
-Refusing is safe and self-healing rather than lossy: `runOrder` and `runEffect`
-both reconstitute a missing lease from the durable attempt, so the worst case is
-one pass re-deriving what it needs, while installing over a revoke is
-unrecoverable without a restart. A refused install writes a
-`shipping.lease_install_refused` audit row rather than passing silently.
-
-**The version is per order, and that is a correctness requirement rather than a
-refinement.** The first version of this change used one projection-wide counter.
-Renewals arrive continuously from the daemon and every one of them moves such a
-counter, so a claim of any duration would be refused by heartbeats that have
-nothing to do with it — and a train claim installing several orders would refuse
-its own second install because its first had moved the counter. Both are pinned
-by tests.
-
-The version is a plain counter and not a mutex: nothing here awaits, and a lock
-that can only be taken and released inside one synchronous turn would prove
-nothing. What the model needs is that a decision taken before a write can be
-refused after it, and a pinned counter is exactly that.
-
 ### 4. Messages — the honest size of this one
 
 Three of the four mirrors around `markDelivered` were already on the right side
@@ -206,7 +178,6 @@ Three interleaving suites, one per registry that has a model object:
 |---|---|---|
 | `modules/issues/service/issue-registry-model.test.ts` | issues | The ledger's `transact` seam: re-entering the registry from inside an open write span. `before` puts the second caller between the draft and the row write; `after` puts a reader between the row write and the install |
 | `modules/sessions/repository.state-model.test.ts` | sessions | The ledger port's `commit`, same two positions |
-| `modules/shipping/lease-projection.test.ts` | shipping | A real barrier — the projection is a plain object, so its "write" can genuinely be an awaited fake that parks |
 
 **Why two of the three are re-entrancy rather than barriers.** The generic model
 tests in `store/executor/state-models.test.ts` park an async persistence fake,

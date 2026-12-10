@@ -247,7 +247,6 @@ export function shellFixture(count = 40) {
       'machine',
       state.machines.map((value) => value.id),
     )
-
   }
   syncHeader()
   // Online and presence are a LiveStore condition (ADR 12 D1, POD-5798), not

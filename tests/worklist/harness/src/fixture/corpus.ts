@@ -3,6 +3,7 @@ import type { IssueBodyValues, IssueViewModel } from '@podium/client-core/replic
 /** A corpus issue: the render row with its bodies painted on (POD-6767). The
  *  synced record carries none; the fixtures keep them for the oracle inputs. */
 export type FixtureIssue = IssueViewModel & IssueBodyValues
+
 import type { SessionView } from '@podium/client-core/session-values'
 import {
   SYNTHETIC_CLAUDE_KIND,
@@ -11,6 +12,7 @@ import {
   SYNTHETIC_OPENCODE_KIND,
 } from './fixture-kinds.fixtures'
 import { fixtureGitStates, fixtureMarkers, fixtureProjection } from './normalized-issues'
+
 /**
  * POD-4443 / POD-4635 — deterministic live-shaped corpus at 1x, 2x and 4x.
  *
@@ -45,8 +47,6 @@ import { fixtureGitStates, fixtureMarkers, fixtureProjection } from './normalize
  * active work leaves every history row as it was (`cells.test.ts`).
  */
 
-
-import { deriveIssueRollups, indexSessionsByIssue } from '../../../diagnostics/reference/issue-views'
 import type { PinState } from '@podium/client-core/values'
 import type {
   SliceIssue,
@@ -61,6 +61,10 @@ import type {
   RepoProjection,
 } from '@podium/model'
 import { spreadSortKeys } from '@podium/model'
+import {
+  deriveIssueRollups,
+  indexSessionsByIssue,
+} from '../../../diagnostics/reference/issue-views'
 
 /** The corpus clock. Sits inside the defer band thresholds (spec §3 R-ORDER):
  *  `deferUntil` values are minted ±45 d around it, so bands 0/1/2 are all live.
@@ -976,8 +980,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
   // companion carries the authoritative path so read-time joins resolve it,
   // but no prefix, so display still falls back. Paths attach below with the
   // prefixed rows (primaryRoot covers both).
-  for (const j of ['a', 'b'] as const)
-    repoProjections.push({ id: repoId(j) } as RepoProjection)
+  for (const j of ['a', 'b'] as const) repoProjections.push({ id: repoId(j) } as RepoProjection)
   const rootPaths: string[] = []
   const primaryRoot = new Map<string, string>()
   const rootsOf = new Map<string, string[]>()

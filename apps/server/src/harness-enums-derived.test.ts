@@ -46,5 +46,4 @@ describe('POD-4539 derived harness enums — wire identity', () => {
     expect([...CLOUD_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
     expect([...HANDOFF_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
   })
-
 })

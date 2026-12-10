@@ -30,7 +30,9 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord(live('working'))).toBe('working')
     expect(sessionWord(live('compacting'))).toBe('working')
     expect(sessionWord({ status: 'starting' })).toBe('working')
-    expect(sessionWord({ status: 'live', reconnecting: true, agentState: { phase: 'idle' } })).toBe('working')
+    expect(sessionWord({ status: 'live', reconnecting: true, agentState: { phase: 'idle' } })).toBe(
+      'working',
+    )
   })
 
   it('a parked or exited process is never Working, however stale its phase', () => {

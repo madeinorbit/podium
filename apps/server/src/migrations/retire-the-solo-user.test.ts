@@ -194,7 +194,10 @@ function seedRow(db: SqlDatabase, table: string, column: string): boolean {
       values.push(RETIRED)
       continue
     }
-    if (table === removedDeliveryStorage.historical.custodyTable && ['repo_path', 'machine_id'].includes(c.name)) {
+    if (
+      table === removedDeliveryStorage.historical.custodyTable &&
+      ['repo_path', 'machine_id'].includes(c.name)
+    ) {
       names.push(c.name)
       values.push(`seed-${c.name}-${seedCounter}`)
       continue
