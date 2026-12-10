@@ -1,4 +1,4 @@
-import type { HeadlessOverlay, TurnPreview } from '@podium/client-core/conversation'
+import type { TurnPreview } from '@podium/client-core/conversation'
 import type { SessionView } from '@podium/client-core/session-values'
 import { dayMarksByPosition } from '@podium/client-core/transcript-time'
 import type {
@@ -560,7 +560,6 @@ export interface TranscriptFeedProps {
   onDiscardPending?: (id: string) => Promise<void>
   /** "Send again": the text back in the composer, as a NEW message. */
   onSendAgain?: (id: string) => Promise<void>
-  overlay?: HeadlessOverlay | null
   /** The in-progress half of the open turn (POD-2293) — assistant text still
    *  being written and tool calls still running, for driver-backed sessions.
    *  Null for every session that produces no fragments, which is what keeps a
@@ -633,7 +632,6 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     onRetryPending,
     onDiscardPending,
     onSendAgain,
-    overlay = null,
     turnPreview = null,
     activity = null,
     offlineMachineName,
@@ -906,36 +904,8 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                       items: fullPreview.items.filter((item) => item.kind === 'text'),
                     }
                   : fullPreview
-              const overlay = props.chat?.view.headless ? props.chat.view.overlay : props.overlay
-              const previewHasText =
-                turnPreview?.items.some((item) => item.kind === 'text') === true
-              const lastRow =
-                props.chat?.view?.presentation.tailRow(rows[rows.length - 1]?.row) ??
-                rows[rows.length - 1]?.row
               return (
                 <>
-                  {/* Headless streaming overlay: the in-progress assistant text (or the
-          driver's status label) below the last transcript row. Replaced by
-          the real item when it lands via the transcript tail; cleared on
-          turn-end. Native sessions never emit these frames. */}
-
-                  {/* The text carries a caret while it is still being written (POD-423):
-          the overlay exists only mid-turn, so its presence IS the signal, and
-          it goes away when the finished item takes over. */}
-                  {overlay?.text !== undefined && !previewHasText && (
-                    <div
-                      className={cn(
-                        'transcript-row transcript-process-row',
-                        !lastRow || !isProcessRow(lastRow) ? 'transcript-process-start' : undefined,
-                      )}
-                      data-headless-overlay
-                    >
-                      <div className="transcript-rail transcript-rail--none" aria-hidden="true" />
-                      <div className="transcript-body">
-                        <StreamingMarkdown text={overlay.text} />
-                      </div>
-                    </div>
-                  )}
                   {/* THE IN-PROGRESS TURN (POD-2293), in the position its durable items will
           occupy. Each row disappears when the item carrying its identity lands
           on the transcript plane — the server retires it there, so a row still

@@ -95,7 +95,6 @@ function opts(
     initialDraft: '',
     getUserFocus: (() => ({})) as unknown as Store['getUserFocus'],
     getIssueSeq: () => null,
-    headless: false,
     compact: false,
     composer: { sendable: true, canResume: false },
     blocks: [],

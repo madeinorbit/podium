@@ -1,5 +1,5 @@
 import './test-support/no-message-attachments'
-import type { HeadlessOverlay } from '@podium/client-core/conversation'
+import type { TurnPreview } from '@podium/client-core/conversation'
 import type { RenderableRow } from '@podium/client-core/values'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { act } from 'react'
@@ -35,7 +35,7 @@ function rowsFor(items: TranscriptItem[]): RenderableRow[] {
 
 function render(
   items: TranscriptItem[],
-  overlay: HeadlessOverlay | null = null,
+  turnPreview: TurnPreview | null = null,
   opts: {
     phase?: 'loading' | 'empty' | 'ready'
     moreAbove?: boolean
@@ -83,7 +83,7 @@ function render(
         isOperatorPromptRow={() => false}
         pending={[]}
         onRetractQueued={async () => {}}
-        overlay={overlay}
+        turnPreview={turnPreview}
         turnPreview={null}
         activity={null}
         attribution={{} as never}
@@ -164,7 +164,10 @@ describe('TranscriptFeed — the streaming caret', () => {
   const streaming = (): Element | null => host.querySelector('[data-testid="streaming-text"]')
 
   it('marks in-progress text so it can carry a caret', () => {
-    render([say('a', 'one')], { text: 'half a thou' })
+    render([say('a', 'one')], {
+      turnEpoch: 1,
+      items: [{ kind: 'text', itemId: 'live', text: 'half a thou' }],
+    })
     expect(streaming()?.textContent).toContain('half a thou')
     expect(
       host.querySelector(
@@ -173,17 +176,12 @@ describe('TranscriptFeed — the streaming caret', () => {
     ).not.toBeNull()
   })
 
-  it('leaves settled transcript text unmarked — only the overlay is in progress', () => {
+  it('leaves settled transcript text unmarked', () => {
     render([say('a', 'one')])
     expect(streaming()).toBeNull()
     expect(host.querySelector('.chat-md--streaming')).toBeNull()
   })
 
-  it('carries no caret when the driver is only reporting status', () => {
-    render([say('a', 'one')], { status: 'running Bash…' })
-    expect(streaming()).toBeNull()
-    expect(host.querySelector('[data-testid="feed-tail"]')?.textContent).toContain('running Bash')
-  })
 })
 
 describe('TranscriptFeed — boundary states', () => {

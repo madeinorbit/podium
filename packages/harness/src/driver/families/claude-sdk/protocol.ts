@@ -37,7 +37,8 @@
 // interop is verified by a live run, recorded in VERIFY.
 
 import { randomUUID } from 'node:crypto'
-import type { HeadlessTurnEvent, SessionPosture } from '@podium/protocol'
+import type { SessionPosture } from '@podium/protocol'
+import type { HeadlessTurnEvent } from '../headless/types.js'
 import { isClaudeInitializationRead } from '../../../adapters/claude-code/context-native.js'
 import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
 import {

@@ -150,7 +150,6 @@ async function seedSession(
     lastResumedAt: null,
     spawnedBy: null,
     machineId: asMachineId('m1'),
-    headless: false,
     issueId: issueId === null ? null : asIssueId(issueId),
   })
   return id

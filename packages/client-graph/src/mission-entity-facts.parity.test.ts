@@ -33,7 +33,7 @@ function tracked<T>(read: () => T): T {
 }
 
 const patches = [
-  {}, { archived: true }, { headless: true }, { agentKind: 'shell' }, { status: 'exited' },
+  {}, { archived: true }, { agentKind: 'shell' }, { status: 'exited' },
   { status: 'starting' }, { agentState: { phase: 'working' } },
   { agentState: { phase: 'needs_user' } }, { agentState: { phase: 'errored' } },
   { offer: { createdAt: stamp } }, { archived: true, offer: { createdAt: stamp } },
@@ -42,7 +42,7 @@ const patches = [
 const old = {
   archived: (row: SessionView) => Boolean(row.archived),
   open: sessionPresentOnTask,
-  onRoster: (row: SessionView) => !row.archived && !row.headless && row.agentKind !== 'shell',
+  onRoster: (row: SessionView) => !row.archived && row.agentKind !== 'shell',
   atWork: sessionAtWork,
   executing: isSessionWorking,
   // The shared word (POD-6110); the legacy `asking` comparison lives in client-core's mission.test.
@@ -76,7 +76,7 @@ it.each(patches)('issue live and lead match the old mission crew for %j', patch 
 
 it('member summary preserves raw membership, ID phase order and activity', () => {
   const { pool, view } = open(issueRow(), [sessionRow({ sessionId: 'z', agentState: { phase: 'working' } }),
-    sessionRow({ sessionId: 'a', headless: true, agentState: { phase: 'needs_user' } }),
+    sessionRow({ sessionId: 'a', agentState: { phase: 'needs_user' } }),
     sessionRow({ sessionId: 'shell', agentKind: 'shell' })])
   const model = pool.issueObject('root')
   const previous = tracked(() => view.issueMembers('root'))
@@ -106,7 +106,7 @@ it.each(['phase', 'moved', 'lastActivity', 'transcript', 'historyKind', 'rosterE
   const { pool } = open(issueRow(), [row]), model = pool.sessionObject('crew')
   const expected = { phase: row.agentState?.phase ?? 'unknown', moved: Boolean(row.handoffTarget),
     lastActivity: row.lastActiveAt, lastInput: row.lastInputAt, transcript: row.transcriptAvailable,
-    historyKind: row.agentKind, rosterEligible: !row.headless && row.agentKind !== 'shell' }[name]
+    historyKind: row.agentKind, rosterEligible: row.agentKind !== 'shell' }[name]
   expect(tracked(() => model[name])).toBe(expected)
   Object.defineProperty(model, name, { configurable: true, get: () => 'wrong' })
   expect(() => expect(model[name]).toBe(expected)).toThrow()

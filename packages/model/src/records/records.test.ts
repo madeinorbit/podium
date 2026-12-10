@@ -197,7 +197,7 @@ describe('the shared corpus, answered in JavaScript', () => {
   })
 
   it('reads an absent value as unset, and a time at the cutoff as not newer', () => {
-    expect(answer('session', { headless: { not: true } }, {})).toContain('s10')
+    expect(answer('session', { concertmaster: { not: true } }, {})).toContain('s10')
     expect(answer('issueProjection', { updatedAt: { newerThan: { days: 7 } } })).not.toContain('i7')
   })
 })

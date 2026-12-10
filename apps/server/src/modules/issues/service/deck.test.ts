@@ -145,7 +145,6 @@ it('shows marker-derived seats and shared session words, excluding non-roster se
     offer: { message: 'Review ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' },
   })
   seat('archived', task.id, { archived: true, agentState: agentState('errored') })
-  seat('headless', task.id, { headless: true })
   seat('shell', task.id, { agentKind: 'shell' })
   const parked = {
     status: 'hibernated' as const,

@@ -3,7 +3,7 @@ import { phoneChatActivity } from '@podium/client-core/values'
 import { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
 import { asSessionId } from '@podium/model'
-import { autorun, runInAction } from 'mobx'
+import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { MobileChatViewModel } from './chat-view-model'
 import { MobileConversation } from './mobile-conversation'
@@ -35,7 +35,6 @@ it('keeps each phone reader independent while sharing its session draft and stre
     sessionId: sid,
     drafts,
     readSession: () => here(pool.model('session', sid)),
-    headless: true,
     transcript: {
       source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
     },
@@ -68,27 +67,14 @@ it('keeps each phone reader independent while sharing its session draft and stre
     first.setDraft('shared draft')
     expect(second.draft).toBe('shared draft')
     expect(here(pool.model('session', sid))?.messageDraft).toBe('shared draft')
-    runInAction(() => {
-      service.turnRunning = true
-      service.headless = { text: 'first token' }
-    })
     const chrome = vi.fn(() => [
       first.session?.title,
       first.session?.status,
-      first.turnRunning,
-      first.overlayLabel,
       first.activity,
       first.composer,
     ])
-    const message = vi.fn(() => first.liveItem?.text)
-    stops.push(autorun(chrome), autorun(message))
+    stops.push(autorun(chrome))
     chrome.mockClear()
-    message.mockClear()
-    runInAction(() => {
-      service.headless = { text: 'first token and second token' }
-    })
-    expect(message).toHaveBeenCalledTimes(1)
-    expect(chrome).not.toHaveBeenCalled()
     pool.apply({
       type: 'update',
       rows: [
@@ -140,7 +126,6 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
     sessionId: sid,
     drafts,
     readSession: () => here(pool.model('session', sid)),
-    headless: true,
     transcript: {
       source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
     },

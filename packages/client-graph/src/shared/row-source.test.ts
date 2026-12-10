@@ -419,19 +419,16 @@ it('disposal cancels queued recovery and a fresh principal has fresh diagnostics
 // of the running maxima so removal, archive and rehome errors are observable.
 function rebuiltFacts(rows: Iterable<Record<string, unknown>>, owner: string): IssueSessionFacts {
   let replicaActivityAt: string | undefined, tipActivityAt: string | undefined
-  let headlessStaffed = false, headlessOccupied = false
   for (const row of rows) {
     if (row.issueId !== owner) continue
     const replica = row.agentKind === 'shell' ? undefined : row.lastActiveAt as string | undefined
     const tip = row.archived === true ? undefined : row.lastActiveAt as string | undefined
     if (replica && (!replicaActivityAt || replica > replicaActivityAt)) replicaActivityAt = replica
     if (tip && (!tipActivityAt || tip > tipActivityAt)) tipActivityAt = tip
-    headlessStaffed ||= row.headless === true && row.archived !== true && row.status !== 'exited'
-    headlessOccupied ||= row.headless === true && row.archived !== true
   }
-  return { replicaActivityAt, tipActivityAt, headlessStaffed, headlessOccupied }
+  return { replicaActivityAt, tipActivityAt }
 }
-const fields = ['replicaActivityAt', 'tipActivityAt', 'headlessStaffed', 'headlessOccupied'] as const
+const fields = ['replicaActivityAt', 'tipActivityAt'] as const
 
 it('matches the old owner-history rebuild on every activity and membership transition', () => {
   const f = fixture(), index = new IssueSessionFactsIndex()
@@ -453,13 +450,13 @@ it('matches the old owner-history rebuild on every activity and membership trans
   const seat = { issueId: 'one', agentKind: 'codex', lastActiveAt: '2026-10-01', status: 'live' }
   try {
     change('a', seat)
-    change('b', { ...seat, headless: true, lastActiveAt: '2026-10-02' })
+    change('b', { ...seat, lastActiveAt: '2026-10-02' })
     change('archived', { ...seat, archived: true, lastActiveAt: '2026-10-05' })
     change('shell', { ...seat, agentKind: 'shell', lastActiveAt: '2026-10-06' })
     change('a', { ...seat, lastActiveAt: '2026-10-07' })
     change('a', { ...seat, lastActiveAt: '2026-09-01' })
-    change('b', { ...seat, headless: true, archived: true, lastActiveAt: '2026-10-02' })
-    change('b', { ...seat, headless: true, status: 'exited', issueId: 'two', lastActiveAt: '2026-10-02' })
+    change('b', { ...seat, archived: true, lastActiveAt: '2026-10-02' })
+    change('b', { ...seat, status: 'exited', issueId: 'two', lastActiveAt: '2026-10-02' })
     change('shell', { ...seat, agentKind: 'codex', lastActiveAt: '2026-10-06' })
     change('shell')
     change('archived')

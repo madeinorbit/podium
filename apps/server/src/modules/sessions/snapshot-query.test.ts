@@ -1,12 +1,11 @@
-import { asMachineId, asSessionId, asThreadId, type MachineId } from '@podium/model'
+import { asMachineId, asSessionId, type MachineId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K, type QueryAnswer } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryService } from '../machine-queries'
-import { type HeadlessRuntimeRelay, HeadlessService } from './headless'
 import { sessionSnapshot } from './snapshot-query'
 
-const sessionId = asSessionId('headless-snapshot-session')
+const sessionId = asSessionId('snapshot-session')
 const machineId = asMachineId('snapshot-machine')
 const at = '2026-01-02T03:04:05.000Z'
 const snapshot: QueryAnswer<typeof K.sessionSnapshot> = {
@@ -15,16 +14,16 @@ const snapshot: QueryAnswer<typeof K.sessionSnapshot> = {
     snapshot: {
       binding: {
         sessionId,
-        driver: 'claude-headless',
+        driver: 'codex-app-server',
         family: 'server',
-        harness: 'claude-code',
+        harness: 'codex',
         workdir: '/project',
-        resume: { kind: 'headless-session', value: 'native-resume' },
-        process: { key: 'headless-process' },
+        resume: { kind: 'codex', value: 'native-resume' },
+        process: { key: 'snapshot-process' },
         bindingVersion: 1,
       },
       state: {},
-      cursor: { segmentId: 'headless-process', components: {} },
+      cursor: { segmentId: 'snapshot-process', components: {} },
       observerGeneration: 1,
       turnEpoch: 1,
       interactions: [],
@@ -59,86 +58,11 @@ function queries(online: boolean) {
   return { service, send }
 }
 
-async function completedHeadlessTurn(service: MachineQueryService) {
-  const unexpected = (): never => {
-    throw new Error('The completed turn must not use a lifecycle mutation port')
-  }
-  let listener: Parameters<HeadlessRuntimeRelay['onEvent']>[0] | undefined
-  const relay: HeadlessRuntimeRelay = {
-    onEvent: (callback) => {
-      listener = callback
-      return () => {
-        listener = undefined
-      }
-    },
-    send: async () => {
-      const envelope = {
-        t: 'turn',
-        at,
-        provenance: 'live',
-        observerGeneration: 1,
-        turnEpoch: 1,
-        cursor: { segmentId: 'headless-process', components: {} },
-      } as const
-      await listener?.(sessionId, {
-        ...envelope,
-        ev: { ev: 'started', turnEpoch: 1, origin: 'system' },
-      })
-      await listener?.(sessionId, {
-        ...envelope,
-        ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' },
-      })
-      return {
-        outcome: 'accepted',
-        turnEpoch: 1,
-        deliveredAs: 'when-ready',
-        provenBy: 'protocol-ack',
-        at,
-      }
-    },
-    interrupt: async () => ({ ok: true }),
-  }
-  const headless = new HeadlessService({
-    durableLabelFor: unexpected,
-    registerSession: unexpected,
-    resolveMachine: unexpected,
-    toMachine: unexpected,
-    nextRequestId: unexpected,
-    defaultGeometry: unexpected,
-    persist: unexpected,
-    write: unexpected,
-    broadcastSessions: unexpected,
-    clients: unexpected,
-    credentialAccess: unexpected,
-    fenceObservation: unexpected,
-    reattachMachineAccess: unexpected,
-    getSession: () => undefined,
-    defaultMachine: async () => machineId,
-    relay: () => relay,
-    store: () => ({
-      history: async () => ({ items: [{ role: 'assistant', text: 'completed output' }] }),
-      snapshot: (id, machine) => sessionSnapshot(service, id, machine),
-    }),
-  })
-  return await headless.headlessTurn({
-    sessionId,
-    threadId: asThreadId('snapshot-thread'),
-    turnId: 'snapshot-turn',
-    agent: 'claude-code',
-    cwd: '/project',
-    prompt: 'continue',
-  })
-}
-
 describe('session.snapshot callers', () => {
-  it('recovers the headless resume reference from the driver after a completed turn', async () => {
+  it('reads the snapshot through the machine query', async () => {
     const { service, send } = queries(true)
     try {
-      expect(await completedHeadlessTurn(service)).toMatchObject({
-        ok: true,
-        output: 'completed output',
-        harnessSessionId: 'native-resume',
-      })
+      expect(await sessionSnapshot(service, sessionId, machineId)).toEqual(snapshot)
       expect(send).toHaveBeenCalledWith(
         machineId,
         expect.objectContaining({
@@ -154,7 +78,7 @@ describe('session.snapshot callers', () => {
     }
   })
 
-  it('refuses offline at once and finishes the headless turn without a snapshot', async () => {
+  it('refuses offline at once and returns the unavailable snapshot', async () => {
     const { service, send } = queries(false)
     try {
       const start = performance.now()
@@ -162,10 +86,6 @@ describe('session.snapshot callers', () => {
         reason: 'machine-offline',
       })
       expect(performance.now() - start).toBeLessThan(200)
-      expect(await completedHeadlessTurn(service)).toMatchObject({
-        ok: true,
-        output: 'completed output',
-      })
       expect(await sessionSnapshot(service, sessionId, machineId)).toEqual({
         sessionId,
         result: { reason: 'not_running' },

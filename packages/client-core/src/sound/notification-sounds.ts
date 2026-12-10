@@ -52,7 +52,7 @@ export const CUE_SOUNDS: Record<NotificationCue, SoundName> = {
  *  when this value *changes to* a non-null one — so a question refined while
  *  already blocked, or a re-broadcast of the same state, stays silent. */
 export function audibleCondition(s: NotificationSession): NotificationCue | null {
-  if (s.agentKind === 'shell' || s.headless === true || s.archived) return null
+  if (s.agentKind === 'shell' || s.archived) return null
   const state = s.agentState
   if (!state) return null
   if (state.phase === 'errored') return 'error'
@@ -79,7 +79,7 @@ export function audibleCondition(s: NotificationSession): NotificationCue | null
 
 export type NotificationSession = Pick<
   SessionMeta,
-  'agentState' | 'agentKind' | 'headless' | 'archived'
+  'agentState' | 'agentKind' | 'archived'
 >
 
 /** Borrowed before/after rows for one addressed phase change, never a session list. */

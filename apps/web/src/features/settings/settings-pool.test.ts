@@ -205,7 +205,6 @@ describe('declared settings readers', () => {
       a,
       b,
       session('shell', 'shell'),
-      { ...session('headless', 'codex'), headless: true },
     ])
     const requested = createPoolProjection(f.pool, (pool) => checkSettings(pool, f.owner as never))
     disposals.push(requested.subscribe(() => {}))

@@ -165,7 +165,6 @@ const SESSION_META_FULL = {
   refSeq: 300,
   handoffTargetMachineId: 'machine-2',
   refDraft: 3,
-  headless: false,
   // A DELEGATED session (POD-1516): an AGENT acted, for a HUMAN. Deliberately
   // not a user-acting-for-themselves pair, where both halves hold the same value
   // and a collapse of the two would still encode identically — this fixture is

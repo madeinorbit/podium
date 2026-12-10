@@ -9,7 +9,6 @@ import { lazy } from '@podium/mobx-helpers'
 import { isAgentComputing } from '@podium/model'
 import { actionBound, compareStructural, observable } from 'mobx'
 import { MobileTranscriptSearch } from './conversation-presentation'
-import { liveTranscriptItem } from './live-transcript-item'
 import type { MobileConversation } from './mobile-conversation'
 
 /** One phone reader. The warm service owns the stream, never the reader's choices. */
@@ -128,8 +127,6 @@ export class MobileChatViewModel {
   @lazy({ equals: compareStructural }) get composer() {
     return composerState({
       session: this.session,
-      headless: false,
-      turnRunning: false,
       compact: false,
       phoneWakeRequestedAt: this.service.sends.wakeRequestedAt,
     })
@@ -140,22 +137,10 @@ export class MobileChatViewModel {
   @lazy get justSent() {
     return this.service.sends.justSent
   }
-  @lazy get turnRunning() {
-    return this.service.turnRunning
-  }
   @lazy get turnError() {
     return this.service.turnError
   }
 
-  @lazy get overlayLabel() {
-    return this.service.headless?.label
-  }
-  @lazy get hasStreamingText(): boolean {
-    return this.turnRunning && !!this.service.headless?.text
-  }
-  @lazy get liveItem() {
-    return liveTranscriptItem(this.service.headless?.text ?? '', this.turnRunning)
-  }
   submit(input: ConversationSendInput) {
     return this.service.sends.submit(input)
   }
@@ -182,9 +167,6 @@ export class MobileChatViewModel {
   }
   interrupt(draft = this.draft, options?: { restore?: boolean }) {
     return this.service.sends.interrupt(draft, options)
-  }
-  finishTurn(): void {
-    this.service.finishTurn()
   }
   clear(): void {
     this.service.clear()

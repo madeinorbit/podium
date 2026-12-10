@@ -420,7 +420,7 @@ describe('readers behind declared cold questions', () => {
     const rows = [
       ...history,
       session('menu-agent'),
-      session('menu-headless', { headless: true }),
+      session('menu-peer'),
       session('menu-shell', { agentKind: 'shell' }),
       session('menu-a-twin', { resume: { kind: 'codex-thread', value: 'menu-thread' } }),
       session('menu-z-twin', {
@@ -447,7 +447,7 @@ describe('readers behind declared cold questions', () => {
       expect(roster()).toEqual([
         'menu-a-twin',
         'menu-agent',
-        'menu-headless',
+        'menu-peer',
         'menu-shell',
         'menu-z-twin',
       ])
@@ -456,7 +456,7 @@ describe('readers behind declared cold questions', () => {
       expect(f.index.readerIds({ ...question, includeShells: false }).sort()).toEqual([
         'menu-a-twin',
         'menu-agent',
-        'menu-headless',
+        'menu-peer',
         'menu-z-twin',
       ])
       expect(
@@ -466,7 +466,7 @@ describe('readers behind declared cold questions', () => {
           ...history.map((row) => row.id),
           'menu-a-twin',
           'menu-agent',
-          'menu-headless',
+          'menu-peer',
           'menu-z-twin',
         ].sort(),
       )
@@ -476,7 +476,7 @@ describe('readers behind declared cold questions', () => {
       )
       publish([
         session('menu-agent', { archived: true }),
-        session('menu-headless', { issueId: 'elsewhere' }),
+        session('menu-peer', { issueId: 'elsewhere' }),
       ])
       expect(roster()).toEqual(['menu-a-twin', 'menu-shell', 'menu-z-twin'])
       expect(f.pool.graph.size('issue', 'proposal', 'pageSessions')).toBe(history.length + 3)

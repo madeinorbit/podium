@@ -147,7 +147,6 @@ describe('the sessions repository reads only its own workspace', () => {
       expect(ids(await s.sessionsWithIdPrefix('only-'), tag)).toEqual([only(tag)])
       expect(ids(await s.sessionsWithIdPrefix('s'), tag)).toEqual(shared)
       expect(ids(await s.sessionsWithStatuses(['live', 'hibernated']), tag)).toEqual(live)
-      expect(ids(await s.headlessSessions(), tag)).toEqual([sid(3)])
       expect(await s.issueIdsWithSeq(1)).toEqual([iss(1)])
       expect(await s.issueIdsWithSeq(9)).toEqual([heldBy(tag)])
       expect(ids(await s.sessionsReferencingIssues([iss(1), heldBy(tag)]), tag)).toEqual([sid(2)])

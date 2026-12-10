@@ -17,8 +17,7 @@ it.each(
   let fixtures = 0
   for (const worktreePath of [undefined, '', '/checkout'])
     for (const status of [undefined, ...statuses])
-      for (const archived of [false, true])
-        for (const headless of [false, true]) {
+      for (const archived of [false, true]) {
           const issue = {
             id: 'task',
             seq: 1,
@@ -48,7 +47,6 @@ it.each(
                         title: 'Agent',
                         status,
                         archived,
-                        headless,
                         lastActiveAt: stamp,
                       } as never,
                     },
@@ -57,7 +55,7 @@ it.each(
             ],
           })
           const active = status && status !== 'exited' && !archived ? 1 : 0
-          const label = JSON.stringify({ stage, worktreePath, status, archived, headless })
+          const label = JSON.stringify({ stage, worktreePath, status, archived })
           const model = pool.issueObject('task')
           try {
             runInAction(() => {
@@ -71,7 +69,7 @@ it.each(
             pool.dispose()
           }
         }
-  expect(fixtures).toBe(3 * (statuses.length + 1) * 2 * 2)
+  expect(fixtures).toBe(3 * (statuses.length + 1) * 2)
 })
 
 it('follows attachment and process state while ignoring archived, moved and shell sessions', () => {

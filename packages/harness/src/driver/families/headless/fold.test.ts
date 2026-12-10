@@ -5,7 +5,7 @@
  * hosted turn uses (so a split JSONL record still waits for its newline), and
  * the final fold is pinned below them.
  */
-import type { HeadlessTurnEvent } from '@podium/protocol'
+import type { HeadlessTurnEvent } from './types.js'
 import { describe, expect, it } from 'vitest'
 import type { HarnessHeadless } from '../../../manifest.js'
 import { createHeadlessProgressReader, foldHeadlessOutcome } from './fold.js'

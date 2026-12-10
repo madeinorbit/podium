@@ -147,7 +147,7 @@ export function compareRecency(a: SessionView, b: SessionView, now: number = Dat
  * shells under their worktree.
  */
 export function withoutShells(sessions: readonly SessionView[]): SessionView[] {
-  return sessions.filter((s) => s.agentKind !== 'shell' && s.headless !== true)
+  return sessions.filter((s) => s.agentKind !== 'shell')
 }
 
 export function groupSessions(sessions: SessionView[]): HomeGroups {

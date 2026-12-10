@@ -89,7 +89,6 @@ export interface SessionFacts {
   machineId: MachineId
   status: SessionMeta['status']
   archived: boolean
-  headless: boolean
   title: string
   /** Curated name; empty string = nobody named it (NOT absent — the empty
    *  string is what `name ?? title` has to fall through on, and `??` does not,
@@ -130,7 +129,6 @@ export type SessionSeatFacts = Pick<
   | 'agentKind'
   | 'issueId'
   | 'resume'
-  | 'headless'
   | 'archived'
   | 'status'
   | 'refIssueId'
@@ -174,7 +172,6 @@ function factsOf(
     machineId: session.machineId,
     status: session.status,
     archived: session.archived === true,
-    headless: session.headless === true,
     title: session.title,
     name: session.name,
     ...(session.spawnedBy ? { spawnedBy: session.spawnedBy } : {}),

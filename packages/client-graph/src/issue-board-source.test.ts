@@ -209,7 +209,6 @@ it('orders a virtual fleet by declared member IDs after resume collapse', () => 
     agentKind: 'codex',
     status,
     resume,
-    headless: false,
     archived: false,
     agentState: { phase: status === 'live' ? 'working' : 'ended' },
     lastActiveAt: '2026-01-01T00:00:00Z',

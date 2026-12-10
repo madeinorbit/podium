@@ -223,8 +223,6 @@ export interface Standing {
   readonly finishedMs: number
   readonly updatedMs: number | null
   readonly replicaActivityMs?: number | null
-  /** Headless own presence supplements R2 without joining its roster. */
-  readonly headlessStaffed?: boolean
   readonly deleted: boolean
   readonly pinned: boolean
   /**
@@ -247,7 +245,6 @@ export function standingOf(
     | 'updatedMs'
     | 'formalParent'
     | 'replicaActivityMs'
-    | 'headlessStaffed'
     | 'pinned'
   >,
   sessionFact?: IssueSessionFactReader,
@@ -300,12 +297,6 @@ export function standingOf(
     },
     get replicaActivityMs() {
       return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
-    },
-    get headlessStaffed() {
-      return facts ? facts.headlessStaffed : sessionFact?.(issue.id, 'headlessStaffed') === true
-    },
-    get deleted() {
-      return issue.deletedAt != null
     },
     get pinned() {
       return facts ? facts.pinned : pinnedOf?.(issue.id) === true
@@ -712,9 +703,7 @@ export function openOwnPartOf(
       return true
     }
   }
-  // Headless seats are absent from R2 and never collapse with resume twins.
-  // Reuse the own-row facts already read by members; no second read or load.
-  return standing?.headlessStaffed === true
+  return false
 }
 
 /** The retained seats not exited, in member order (`sessionVisibleInLiveRoster`). */
@@ -843,7 +832,7 @@ export function memberVerdictsOf(
     retainedSeatIds = standing === undefined ? [] : mergeIds(summary.retained, laneRetained)
     rosterIds =
       standing === undefined ? [] : mergeIds(summary.roster, rosterIdsPartOf(input, laneRetained))
-    openOwn = summary.present > 0 || standing?.headlessStaffed === true
+    openOwn = summary.present > 0
     exceptionSeatIds = exceptionSeatIdsPartOf(input, seats.seatIds, summary.crashed)
   }
   return {

@@ -22,7 +22,6 @@ describe('task tap targets shared by Work, Tasks and search', () => {
       createdAt: stamp,
       lastActiveAt: stamp,
       archived: false,
-      headless: false,
       ...fields,
     }) as SessionView
   function fixture(sessions: SessionView[], issues: Record<string, unknown>[] = [{ id: 'task' }]) {
@@ -84,7 +83,6 @@ describe('task tap targets shared by Work, Tasks and search', () => {
   it('uses the shared roster to exclude archived, headless and shell seats', () => {
     const source = fixture([
       session('archived', { archived: true }),
-      session('headless', { headless: true }),
       session('shell', { agentKind: 'shell' }),
     ])
     expect(workTaskHref(source, 'task')).toBe('/issue/task')

@@ -44,7 +44,6 @@ export function metaAsFacts(
     machineId: meta.machineId ?? asMachineId('local'),
     status: meta.status,
     archived: meta.archived === true,
-    headless: meta.headless === true,
     title: meta.title,
     name: meta.name ?? '',
     ...(meta.spawnedBy ? { spawnedBy: meta.spawnedBy } : {}),

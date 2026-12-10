@@ -219,7 +219,6 @@ export interface SessionRow {
    *  had a `'__local__'` default to manufacture — that default is gone. */
   machineId: MachineId
 
-  headless?: boolean
   /** Explicit issue attachment (issue-as-workspace). null/absent = unattached
    *  (legacy / shells) — cwd-derived worktree grouping applies. */
   issueId?: IssueId | null
@@ -270,7 +269,6 @@ export interface SessionSeatRow {
   issueId: IssueId | null
   resumeKind: string | null
   resumeValue: string | null
-  headless: boolean
   archived: boolean
   status: SessionStatusPersisted
   refIssueId: IssueId | null

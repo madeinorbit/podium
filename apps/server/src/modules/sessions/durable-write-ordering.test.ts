@@ -33,9 +33,8 @@ function deferred() {
   return { promise, resolve }
 }
 
-function fixture(headless = false) {
+function fixture() {
   const session = new Session({
-    headless,
     ownerUserId: firstAdminMemberId(),
     delegation: {
       actor: asAgentIdentityId('durable-order'),

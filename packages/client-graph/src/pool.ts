@@ -678,11 +678,7 @@ export class MobxPool {
         return (
           field === 'replicaActivityAt'
             ? issue.lastActivityAt
-            : field === 'tipActivityAt'
-              ? issue.tipActivityAt
-              : field === 'headlessStaffed'
-                ? issue.headlessStaffed
-                : issue.headlessOccupied
+            : issue.tipActivityAt
         ) as IssueSessionFacts[typeof field]
       },
       // Visibility uses resident rows only. A disk-only peek can still answer
@@ -1173,7 +1169,6 @@ export class MobxPool {
             previous.agentState?.idle?.kind === current.agentState?.idle?.kind &&
             previous.agentState?.need?.kind === current.agentState?.need?.kind &&
             previous.agentKind === current.agentKind &&
-            previous.headless === current.headless &&
             previous.archived === current.archived
           )
             continue

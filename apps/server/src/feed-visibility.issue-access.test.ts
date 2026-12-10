@@ -73,7 +73,6 @@ const session = (id: string, ownerUserId: UserId): SessionRow =>
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,

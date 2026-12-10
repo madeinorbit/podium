@@ -705,33 +705,6 @@ describe('review round 4', () => {
     Object.defineProperty(pool, 'sessionsWithOpenInteractions', { value: () => ids })
   }
 
-  it('R4-1: a headless helper is no seat, so its open interaction does not ask on the sidebar either', () => {
-    const helper = {
-      headless: true,
-      status: 'exited',
-      stopReason: 'self',
-      exitCode: 0,
-      stoppedAt: stamp,
-      ...idleDone,
-    }
-    const pool = fixture({
-      ...quiet,
-      extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
-    })
-    interactions(pool, ['helper'])
-    try {
-      let exceptions: readonly string[] = []
-      const stop = autorun(() => {
-        exceptions = pool.worklistRow('epic')!.exceptionSeatIds
-      })
-      stop()
-      expect(exceptions).toEqual([])
-      expectRow(pool, 'epic', { asking: false, waitingCount: 0 })
-    } finally {
-      pool.dispose()
-    }
-  })
-
   it('R4-2: every row shares one candidate scan', () => {
     const pool = fixture(quiet)
     const read = pool.row.bind(pool)

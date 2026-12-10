@@ -83,7 +83,6 @@ export interface AccessStopTarget {
   readonly sessionId: SessionId
   readonly machineId: MachineId
   readonly durableLabel: string
-  readonly headless?: boolean
 }
 
 export const sameStopFor = (a: AccessStopFor, b: AccessStopFor): boolean =>
@@ -160,25 +159,6 @@ export async function orderAccessStop(
   opts: { readonly now?: number } = {},
 ): Promise<OrderedAccessStop> {
   const now = opts.now ?? Date.now()
-  if (target.headless) {
-    // A headless turn is cut; the next one is judged at its start.
-    if (stop.mode === 'at-turn-end') return { saved: false, reason: 'already' }
-    try {
-      await createInterruptCommand(store, {
-        sessionId: target.sessionId,
-        machineId: target.machineId,
-        now,
-      })
-      return { saved: true, replaced: false }
-    } catch (err) {
-      if (!(err instanceof MachineCommandRefusedError)) throw err
-      log.warn('the stop of a headless session was not saved', {
-        sessionId: target.sessionId,
-        refusal: err.refusal,
-      })
-      return { saved: false, reason: 'refused' }
-    }
-  }
   return await store.transact(async () => {
     const waiting: string[] = []
     for (const { stop: open } of await openParksOf(store, target)) {

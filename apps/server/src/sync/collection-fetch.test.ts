@@ -243,7 +243,6 @@ function sessionRow(
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,

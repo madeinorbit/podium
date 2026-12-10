@@ -15,7 +15,6 @@ import {
 } from '@podium/model'
 import {
   DEFAULT_SESSION_POSTURE,
-  type HeadlessTurnEvent,
   type ObservationProvenance,
   PermissionAnswer,
   type SessionPosture,
@@ -25,6 +24,7 @@ import type {
   RuntimeHistoryPage,
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
+import type { HeadlessTurnEvent } from './types.js'
 import { isRuntimeFineEvent } from '@podium/protocol/daemon'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'

@@ -149,9 +149,3 @@ export function nativeSessionCanInterrupt(status: string | undefined): boolean {
   return status === 'live' || status === 'starting'
 }
 
-export function headlessConversationCanInterrupt(
-  hasThread: boolean,
-  turnRunning: boolean,
-): boolean {
-  return hasThread && turnRunning
-}

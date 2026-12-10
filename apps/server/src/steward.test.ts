@@ -1667,7 +1667,6 @@ describe('StewardService stored subscriptions (Phase B)', () => {
       archived: false,
       workState: null,
       machineId: store.hostMachine!.id,
-      headless: false,
       issueId: epic.id,
       stoppedAt: null,
     } as never)

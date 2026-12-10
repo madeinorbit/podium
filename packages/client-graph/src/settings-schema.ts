@@ -47,7 +47,6 @@ export const SETTINGS_SCHEMA = {
       'cwd',
       'lastActiveAt',
       'agentKind',
-      'headless',
       'resume',
       'status',
       'setupOrder',
@@ -63,7 +62,7 @@ export const SETUP_SESSION_SUMMARY_FIELDS = SETTINGS_SCHEMA.setupSession.fields.
 )
 export type SetupSession = Pick<
   SessionView,
-  'sessionId' | 'cwd' | 'lastActiveAt' | 'agentKind' | 'headless' | 'resume' | 'status'
+  'sessionId' | 'cwd' | 'lastActiveAt' | 'agentKind' | 'resume' | 'status'
 > & { setupOrder: number }
 export function isSettingsEntity(entity: string): entity is SettingsEntity {
   return (

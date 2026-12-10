@@ -15,13 +15,10 @@ export class WebConversation extends Conversation {
     const conversation = this
     this.fixtureView = {
       presentation,
-      headless: false,
       ctxSeq: null,
       session: undefined,
       activity: null,
       get preview() { return conversation.preview },
-      get overlay() { return conversation.headless },
-      get overlayStatus() { return conversation.headless?.status },
       get pending() {
         return conversation.sends.bubbles
       },

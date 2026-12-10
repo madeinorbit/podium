@@ -37,7 +37,6 @@ import {
 
 export interface ConversationMountOptions {
   active?: boolean
-  initialTurnRunning?: boolean
   initialPendingText?: string
   onInitialPendingSettled?: () => void
   deferInitialTranscript?: boolean
@@ -108,7 +107,7 @@ export class WebConversation extends ConversationService {
     return !!reader && !!held && reader.records(this.sessionId).pending === 0
   }
   @lazy override get canInterrupt(): boolean {
-    return this.session?.headless === true ? false : nativeSessionCanInterrupt(this.session?.status)
+    return nativeSessionCanInterrupt(this.session?.status)
   }
   @lazy override get latestOperatorPrompt(): string | null {
     const prompt = this.lastSubmittedPrompt ?? this.transcript.latestOperatorPrompt
@@ -137,12 +136,9 @@ export function createWebConversation(
   const readRecords = () =>
     loaded(omitGone(pool.row('chatContextReader', 'reader')))?.records(sessionId).records ?? []
   const readHeld = () => loaded(omitGone(pool.row('chatHeld', sessionId)))?.sends ?? []
-  const headless = readSession()?.headless === true
   const attachmentHistoryReads = new Set<string>()
   let conversation: WebConversation
-  const held: ConversationPendingTurn[] = headless
-    ? []
-    : readHeld().map((send, index) => ({
+  const held: ConversationPendingTurn[] = readHeld().map((send, index) => ({
         id: `outbox-${index}-${send.mutationId}`,
         deliveryId: send.mutationId,
         text: send.text,
@@ -165,7 +161,7 @@ export function createWebConversation(
           at: Date.now(),
           state: 'sent' as const,
           kind: 'message' as const,
-          reconcile: headless ? ('next-user-item' as const) : ('initial-prompt' as const),
+          reconcile: 'initial-prompt' as const,
         },
         ...held,
       ]
@@ -178,8 +174,6 @@ export function createWebConversation(
         set: (id, text) => pool.sessionObject(id).setMessageDraft(text),
       },
       ...(typeof hub.on === 'function' ? { hub } : {}),
-      headless,
-      initialTurnRunning: mount.initialTurnRunning,
       readSession,
       ...(typeof hub.connectionHealth === 'function' && typeof hub.on === 'function'
         ? { connection: hubConnection(hub) }
@@ -237,9 +231,7 @@ export function createWebConversation(
       },
       onTranscriptChange: (change) => conversation?.changed(change),
       sends: {
-        ...(headless
-          ? { reconcile: 'next-user-item' as const }
-          : {
+        ...{
               records: {
                 getSnapshot: () => conversation?.records ?? readRecords(),
                 subscribe: (listener) =>
@@ -265,9 +257,9 @@ export function createWebConversation(
               discard: (id) => chatSends.discardChat(asMutationId(id)),
               dismissNotice: (id) =>
                 trpc.messages.dismissNotice.mutate({ id }).then(() => undefined),
-            }),
+            },
         initialPending,
-        initialJustSent: mount.initialPendingText !== undefined && !headless,
+        initialJustSent: mount.initialPendingText !== undefined,
         createDeliveryId: () => `msg_${randomUUID()}`,
         optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
         optimisticDismissOffer: false,
@@ -287,8 +279,6 @@ export function createWebConversation(
           if (!conversation.ready) throw new Error('Conversation context is loading.')
           const composer = composerState({
             session: conversation.session,
-            headless,
-            turnRunning: conversation.turnRunning,
             compact: mount.compact ?? false,
           })
           const route = chatSendRoute({

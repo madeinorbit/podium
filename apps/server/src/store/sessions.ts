@@ -261,7 +261,6 @@ function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: st
       issueId: c.issueId,
       resumeKind: c.resumeKind,
       resumeValue: c.resumeValue,
-      headless: c.headless,
       archived: c.archived,
       status: c.status,
       refIssueId: c.refIssueId,
@@ -345,18 +344,6 @@ const liveSessionsInFoldedCwdRange = dialectPrepared<
 const liveSessionsOfStatuses = preparedFamily((db, t, size: number) =>
   sessionsMatching(db, t, and(inListOf(t.sessions.status, size), isNull(t.sessions.deletedAt))),
 )
-
-/**
- * Live headless sessions (POD-6160): resident while their row exists. The flag is a
- * literal, as `idx_sessions_headless`'s partial WHERE spells it on each engine (an
- * integer on SQLite, a boolean on Postgres), so the planner can prove the index.
- */
-const liveHeadlessSessions = dialectPrepared<Record<string, never>, SessionSelect>()({
-  sqlite: (db, t) =>
-    sessionsMatching(db, t, and(sql`${t.sessions.headless} = 1`, isNull(t.sessions.deletedAt))),
-  pg: (db, t) =>
-    sessionsMatching(db, t, and(sql`${t.sessions.headless} = true`, isNull(t.sessions.deletedAt))),
-})
 
 /** Live sessions whose id lies in the key range [lo, hi): a short-id prefix (POD-6160). */
 const liveSessionsInIdRange = prepared((db, t) =>
@@ -900,7 +887,6 @@ export function sessionColumnValues(row: SessionRow) {
     busy: row.busy === true,
     lastResumedAt: row.lastResumedAt ?? null,
     spawnedBy: row.spawnedBy ?? null,
-    headless: row.headless ?? false,
     issueId: row.issueId ?? null,
     stoppedAt: row.stoppedAt ?? null,
     /**
@@ -2008,7 +1994,6 @@ export class SessionsRepository {
           issueId: r.issueId ?? null,
           resumeKind: r.resumeKind ?? null,
           resumeValue: r.resumeValue ?? null,
-          headless: r.headless === true,
           archived: r.archived === true,
           status: r.status as SessionStatusPersisted,
           refIssueId: r.refIssueId ?? null,
@@ -2068,12 +2053,6 @@ export class SessionsRepository {
     return (await liveSessionsOfStatuses(this.db, size).all(inListValues(unique, size))).map(
       mapSession,
     )
-  }
-
-  /** Live headless sessions, whatever their status (POD-6160: a boot restores
-   *  them beside the running ones). */
-  async headlessSessions(): Promise<SessionRow[]> {
-    return (await liveHeadlessSessions(this.db).all()).map(mapSession)
   }
 
   /** The issue ids with this sequence number, in any repository (POD-6160). */
@@ -3195,7 +3174,6 @@ function mapSession(r: SessionSelect): SessionRow {
           },
         }
       : {}),
-    headless: r.headless,
     issueId: r.issueId ?? null,
     refIssueId: r.refIssueId ?? null,
     refLetter: r.refLetter ?? null,

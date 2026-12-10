@@ -174,7 +174,7 @@ it('keeps the loading port addressed before the pool import resolves', () => {
 
 it('anchors archived/headless/shell sessions with invalid timestamps and releases addressed path observers', () => {
   const f = fixture([
-    session('anchor', '/unlisted/sub', { headless: true, agentKind: 'shell', lastActiveAt: '' }),
+    session('anchor', '/unlisted/sub', { agentKind: 'shell', lastActiveAt: '' }),
   ])
   let value = false,
     runs = 0
@@ -189,7 +189,6 @@ it('anchors archived/headless/shell sessions with invalid timestamps and release
       type: 'update',
       rows: [
         session('anchor', '/unlisted/sub', {
-          headless: true,
           agentKind: 'shell',
           lastActiveAt: old,
         }),
@@ -198,7 +197,7 @@ it('anchors archived/headless/shell sessions with invalid timestamps and release
     expect(runs).toBe(1)
     f.publish({
       type: 'update',
-      rows: [session('anchor', '/other', { headless: true, agentKind: 'shell' })],
+      rows: [session('anchor', '/other', { agentKind: 'shell' })],
     })
     expect(value).toBe(false)
     expect(runs).toBe(2)

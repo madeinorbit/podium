@@ -646,7 +646,6 @@ describe('subscriptions store (Phase B)', () => {
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: asIssueId(issueId),
         stoppedAt: null,
       } as never)

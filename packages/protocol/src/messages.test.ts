@@ -1139,7 +1139,7 @@ describe('agent relay messages', () => {
   })
 })
 
-describe('headless harness frames', () => {
+describe('approval operations', () => {
   // POD-2199: the brokered channel op is the AGENT's only way to pin a machine's
   // update channel, and it admitted only the two published channels — so a source
   // machine could not be pinned to `dev`, the one channel its own `dev+<sha>`
@@ -1172,26 +1172,7 @@ describe('headless harness frames', () => {
     expect(description).toContain('Continue during the quota window.')
   })
 
-  it('round-trips headlessActivity (turn boundaries) through the ServerMessage codec', () => {
-    const start: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'turn-start' },
-    }
-    expect(parseServerMessage(encode(start))).toEqual(start)
-    const end: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'turn-end', error: 'boom' },
-    }
-    expect(parseServerMessage(encode(end))).toEqual(end)
-    const text: ServerMessage = {
-      type: 'headlessActivity',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'partial-text', text: 'hi' },
-    }
-    expect(parseServerMessage(encode(text))).toEqual(text)
-  })
+
 })
 
 describe('parseServerMessageLenient (wire v2 feed frames)', () => {

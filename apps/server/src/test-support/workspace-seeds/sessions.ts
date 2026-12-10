@@ -112,7 +112,6 @@ export function session(tag: Tag, n: number, patch: Partial<SessionRow> = {}): S
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'parent',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,
@@ -160,7 +159,7 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   await seedSessionRows(store, scope, [
     session(tag, 1),
     session(tag, 2, { refIssueId: iss(1), refLetter: 'A', issueId: iss(1) }),
-    session(tag, 3, { headless: true, refDraft: 7, spawnedBy: sid(1), status: 'hibernated' }),
+    session(tag, 3, { refDraft: 7, spawnedBy: sid(1), status: 'hibernated' }),
     session(tag, 4, { issueId: iss(2) }),
     session(tag, 8, { id: only(tag), resumeValue: `resume-only-${tag}` }),
   ])

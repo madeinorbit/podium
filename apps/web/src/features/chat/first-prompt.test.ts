@@ -15,7 +15,7 @@ afterEach(() => {
   for (const dispose of cleanups.splice(0)) dispose()
 })
 
-function fixture({ headless = false, initialRecords = [] as MessageRecordWire[] } = {}) {
+function fixture({ initialRecords = [] as MessageRecordWire[] } = {}) {
   const id = asSessionId('new-session')
   const pool = new MobxPool({ coarseNow: 0, selectedIssueId: null })
   pool.apply({
@@ -28,7 +28,6 @@ function fixture({ headless = false, initialRecords = [] as MessageRecordWire[] 
           sessionId: id,
           agentKind: 'claude-code',
           status: 'starting',
-          headless,
           cwd: '/repo',
           archived: false,
           lastActiveAt: '2026-10-29T20:13:00Z',
@@ -199,11 +198,8 @@ it('retires the optimistic prompt when its cancelled record leaves the feed', as
   expect(f.conversation.sends.pending).toEqual([])
 })
 
-it.each([
-  false,
-  true,
-])('settles a recordless argv or headless first prompt on its user echo, headless=%s', async (headless) => {
-  const f = fixture({ headless })
+it('settles a recordless argv first prompt on its user echo', async () => {
+  const f = fixture()
   await f.conversation.start()
   f.conversation.transcript.merge([
     { id: 'argv-entry', cursor: 'argv-entry', role: 'user', text: 'Recorded prompt' },

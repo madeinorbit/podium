@@ -56,7 +56,7 @@ export function poolDockIssueTarget(
   const root = poolMissionRoot(pool, selectedId)
   if (root === LOADING) return LOADING
   if (!root || root.archived || root.deletedAt) return null
-  if (root.isDraftVessel && !root.worktreePath && !pool.issueObject(root.id).headlessOccupied) {
+  if (root.isDraftVessel && !root.worktreePath) {
     // The holding read: the draft's sessions are on the device, or LOADING
     // (POD-7579). A raw id read saw only the sessions already in memory.
     const sessions = pool.issueObject(root.id).sessions.members

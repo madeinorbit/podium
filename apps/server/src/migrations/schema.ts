@@ -311,7 +311,6 @@ export const sessions = sqliteTable(
     busy: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     lastResumedAt: text('last_resumed_at'),
     spawnedBy: text('spawned_by'),
-    headless: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     issueId: text('issue_id').$type<IssueId>(),
     stoppedAt: text('stopped_at'),
     stopReason: text('stop_reason'),
@@ -497,11 +496,6 @@ export const sessions = sqliteTable(
     // that are not archived.
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
-    // Headless sessions (POD-6160): resident for as long as their row exists,
-    // so a boot restores them beside the running ones. A few rows; partial.
-    index('idx_sessions_headless')
-      .on(table.workspaceId, table.headless)
-      .where(sql`${table.headless} = 1`),
     // The sessions that wait for the user (POD-7104): what the first download's
     // "asking" reads. Partial, so it holds the work that asks, never history.
     index('idx_sessions_asking')

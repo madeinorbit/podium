@@ -118,7 +118,6 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,

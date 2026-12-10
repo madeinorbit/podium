@@ -134,7 +134,6 @@ const SESSION_ROWS = [
     status: 'hibernated',
     archived: true,
     agentKind: 'shell',
-    headless: true,
     lastActiveAt: '2026-10-01T00:00:00Z',
   },
   {

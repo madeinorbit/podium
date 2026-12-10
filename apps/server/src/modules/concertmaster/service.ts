@@ -66,7 +66,6 @@ const log = createLogger('server:concertmaster')
 export interface ConcertmasterSessionFacts {
   readonly concertmaster: boolean
   readonly agentKind: string
-  readonly headless: boolean
   readonly deleted: boolean
 }
 
@@ -530,7 +529,7 @@ export class ConcertmasterService {
     if (session === undefined || session.deleted) {
       throw new ConcertmasterRefusal('target-not-found', 'unknown session')
     }
-    if (on && (session.agentKind === 'shell' || session.headless)) {
+    if (on && session.agentKind === 'shell') {
       invalid('Only an agent session with a chat can be a Concertmaster.')
     }
     if (session.concertmaster === on) return { concertmaster: on, changed: false }

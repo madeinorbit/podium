@@ -1212,7 +1212,7 @@ export const SESSION_COMMAND_HANDLERS = {
     // the agent's machine gets the file when the message is delivered. The ref
     // has no path, and `path: ''` keeps an old client from sending one.
     const agentDriven = row ? await ctx.deps.isAgentDriven(input.sessionId) : false
-    if ((agentDriven && !row?.headless) || (!row && input.pending)) {
+    if (agentDriven || (!row && input.pending)) {
       const ownerUserId = attributionOf(ctx.principal).onBehalfOf
       if (!ownerUserId) {
         return {

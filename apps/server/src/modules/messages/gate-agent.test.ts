@@ -576,7 +576,6 @@ describe('agent spawn (gate)', () => {
             ? {
                 concertmaster: state.marked,
                 agentKind: 'claude-code',
-                headless: false,
                 deleted: false,
               }
             : undefined,

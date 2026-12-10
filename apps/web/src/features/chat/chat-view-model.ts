@@ -107,19 +107,13 @@ export class ChatViewModel {
       : null
   }
   @lazy({ equals: compareShallow }) get previewMembers() {
-    return buildTurnPreviewMembers(this.conversation.sessionId, this.preview, this.overlay)
+    return buildTurnPreviewMembers(this.preview)
   }
   @lazy private get previewByKey() {
     return new Map(this.previewMembers.map((member) => [member.key, member]))
   }
   previewMember(key: string) {
     return this.previewByKey.get(key)
-  }
-  @lazy get overlay() {
-    return this.headless ? this.conversation.headless : null
-  }
-  @lazy get overlayStatus() {
-    return this.overlay?.status
   }
   @lazy get loadingOlder(): boolean {
     return this.conversation.transcript.loadingOlder
@@ -152,9 +146,6 @@ export class ChatViewModel {
   @lazy get cwd(): string {
     return this.session?.cwd ?? '/'
   }
-  @lazy get headless(): boolean {
-    return this.session?.headless === true
-  }
 
   @lazy get curated(): boolean {
     return isConcertmasterSession(this.conversation.pool, this.session)
@@ -178,7 +169,7 @@ export class ChatViewModel {
     return this.presentation.renderStart > 0 || (log.hasMoreOlder && log.head !== undefined)
   }
   @lazy get rowsToRender() {
-    return this.presentation.renderRows(this.stickyEnabled, this.headless)
+    return this.presentation.renderRows(this.stickyEnabled, false)
   }
   @lazy get livePendingAskIndex(): number {
     return this.session?.status === 'live' || this.session?.status === 'starting'
@@ -200,8 +191,6 @@ export class ChatViewModel {
   @lazy({ equals: compareStructural }) get composer() {
     const state = composerState({
       session: this.session,
-      headless: this.headless,
-      turnRunning: this.conversation.turnRunning,
       compact: this.compact,
     })
     return this.conversation.ready && !this.session?.configureChange?.inFlight
@@ -211,16 +200,12 @@ export class ChatViewModel {
   @lazy({ equals: compareStructural }) get activity() {
     return chatActivityState({
       session: this.session,
-      headless: this.headless,
-      turnRunning: this.conversation.turnRunning,
       justSent: this.conversation.sends.justSent,
     })
   }
   @lazy get turnActive(): boolean {
-    return this.headless
-      ? this.conversation.turnRunning
-      : (this.session !== undefined && isAgentComputing(this.session)) ||
-          this.conversation.sends.justSent
+    return (this.session !== undefined && isAgentComputing(this.session)) ||
+      this.conversation.sends.justSent
   }
   @lazy get turnError(): string | null {
     return this.conversation.turnError
@@ -239,7 +224,7 @@ export class ChatViewModel {
     )
   }
   @lazy get offer() {
-    return this.headless ? null : this.conversation.sends.offer
+    return this.conversation.sends.offer
   }
   @lazy get question() {
     const reader = omitGone(this.conversation.pool.row('chatContextReader', 'reader'))

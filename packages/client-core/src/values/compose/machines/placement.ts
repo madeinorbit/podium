@@ -15,7 +15,7 @@ import type { SessionView } from '../../../session-values'
  * Depends on nothing in `viewmodels/` except the shared view types.
  * Platform-neutral: no DOM, no storage.
  */
-import { DEFAULT_HARNESS_AGENT, isHeadlessSession, type AgentKind, type MachineId } from '@podium/model'
+import { DEFAULT_HARNESS_AGENT, type AgentKind, type MachineId } from '@podium/model'
 import type { RepoView, WorktreeView } from '../../types'
 
 // ---------------------------------------------------------------------------
@@ -120,7 +120,7 @@ export function resolveDefaultAgent(
   if (setting && setting !== 'auto') return setting as AgentKind
   let best: SessionView | undefined
   for (const s of sessions) {
-    if (s.agentKind === 'shell' || isHeadlessSession(s)) continue
+    if (s.agentKind === 'shell') continue
     if (!best || s.lastActiveAt > best.lastActiveAt) best = s
   }
   return best && best.agentKind !== 'shell' ? best.agentKind : DEFAULT_HARNESS_AGENT

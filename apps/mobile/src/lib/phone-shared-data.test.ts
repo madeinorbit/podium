@@ -44,7 +44,6 @@ function fixture(extra = 0) {
     session('idle', { status: 'hibernated', agentState: { phase: 'working', since: stamp } }),
     session('offer', { offer: { message: 'Decide', actions: [] } }),
     session('shell', { agentKind: 'shell' }),
-    session('headless', { headless: true }),
     session('archived', { archived: true }),
     ...Array.from({ length: extra }, (_, at) => session(`hidden-${at}`, { archived: true })),
   ]

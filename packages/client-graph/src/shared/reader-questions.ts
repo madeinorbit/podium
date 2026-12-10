@@ -450,7 +450,7 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
       changes.clear()
       changedId = id
       if (row && previous && filed.has(`session:${id}`) &&
-        row.archived === previous.archived && row.headless === previous.headless &&
+        row.archived === previous.archived &&
         row.agentKind === previous.agentKind && row.status === previous.status &&
         row.issueId === previous.issueId && row.refRepoId === previous.refRepoId &&
         row.refSeq === previous.refSeq && row.refLetter === previous.refLetter &&

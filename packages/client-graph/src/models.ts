@@ -748,7 +748,7 @@ export class IssueModel extends EntityModel {
     return action?.inFlight === true ? action.kind : undefined
   }
 
-  // Activity and headless presence: raw ownership maxima/counters from the
+  // Activity: raw ownership maxima from the
   // feed's session facts; they never replace the stored issue record.
   @lazy get lastActivityAt(): string | undefined {
     return this.host.issueSessionFact(this.id, 'replicaActivityAt')
@@ -756,13 +756,6 @@ export class IssueModel extends EntityModel {
   @lazy get tipActivityAt(): string | undefined {
     return this.host.issueSessionFact(this.id, 'tipActivityAt')
   }
-  @lazy get headlessStaffed(): boolean {
-    return this.host.issueSessionFact(this.id, 'headlessStaffed')
-  }
-  @lazy get headlessOccupied(): boolean {
-    return this.host.issueSessionFact(this.id, 'headlessOccupied')
-  }
-
   // Links: exit evidence is an addressed source read, never a neighbour map.
   @lazy get exitKind(): ReferentExit | undefined {
     return this.host.issueExitKind(this.id)
@@ -1016,7 +1009,7 @@ export class IssueModel extends EntityModel {
       const session = this.host.sessionObject(id)
       let at: string
       try {
-        if (session.headless || session.status === 'exited') continue
+        if (session.status === 'exited') continue
         if (id === coordinator) return id
         at = session.lastActiveAt ?? ''
       } catch (error) {
@@ -1859,7 +1852,7 @@ export class SessionModel extends EntityModel {
 
   @lazy
   get rosterEligible(): boolean {
-    return this.exists && !this.headless && this.agentKind !== 'shell'
+    return this.exists && this.agentKind !== 'shell'
   }
 
   @lazy get workingFact(): boolean {
@@ -2019,7 +2012,7 @@ export class SessionModel extends EntityModel {
   /** Formal task progress counts confirmed non-shell, non-headless agents. */
   @lazy
   get confirmedWorking(): boolean {
-    return !this.headless && this.agentKind !== 'shell' && this.computingFresh
+    return this.agentKind !== 'shell' && this.computingFresh
   }
 
   // History: one scalar per question, shared by navigation and every mission.

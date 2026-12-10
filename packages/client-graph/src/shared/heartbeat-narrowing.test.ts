@@ -45,7 +45,6 @@ it.each([1, 4])('matches rebuilt resume winners and order through group transiti
   change('history-0', row('exited', 'other'))
   change('active', row('live', 'other'))
   change('second-active', row('live', 'other'))
-  change('active', row('live', 'other', { headless: true }))
   change('second-active')
   change('history-0')
   index.clear()

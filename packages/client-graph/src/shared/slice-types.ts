@@ -105,7 +105,6 @@ export interface SliceSession extends Partial<Pick<SessionValues, 'displayRef' |
   createdAt?: string
   name?: string | null
   draftUpdatedAt?: string
-  headless?: boolean
   status?: string | null
   /** Runtime activity, independent of the per-user SessionValues companion. */
   busy?: boolean

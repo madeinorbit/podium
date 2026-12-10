@@ -61,7 +61,6 @@ async function fixture(size: number): Promise<Fixture> {
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: i % 5 === 0 ? ISSUE : null,
         stoppedAt: null,
         spawnedBy: i > 0 && i % 2 === 0 ? `session:${PARENT}` : null,

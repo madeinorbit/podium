@@ -582,7 +582,7 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     id: ROW.sessionPlacement,
     section: 'sessions',
     title:
-      'Session placement (`cwd`, `machineId`, `issueId`, `agentKind`, origin, headless, workflow pass-through ids)',
+      'Session placement (`cwd`, `machineId`, `issueId`, `agentKind`, origin, workflow pass-through ids)',
     sites: ['packages/model/src/entities/session.ts'],
     home: 'server',
     idMinting: 'n/a',

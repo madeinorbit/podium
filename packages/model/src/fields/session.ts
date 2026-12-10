@@ -250,9 +250,6 @@ export const SessionIdentity = z.object({
   agentKind: AgentKind,
   createdAt: z.string(),
   origin: SessionOrigin,
-  /** A HEADLESS harness session: driven turn-by-turn by the daemon, no PTY.
-   *  Absent = a normal PTY session. */
-  headless: z.boolean().optional(),
 })
 export type SessionIdentity = z.infer<typeof SessionIdentity>
 

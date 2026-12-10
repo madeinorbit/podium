@@ -151,7 +151,6 @@ export class WorklistIssue implements HeldIssue, RowView {
       get finishedMs() { return issue.finishedMs }, get updatedMs() { return issue.updatedMs },
       get formalParent() { return issue.formalParent },
       get replicaActivityMs() { return parseMs(issue.lastActivityAt) },
-      get headlessStaffed() { return issue.headlessStaffed },
       get pinned() { return issue.pinned },
     })
   }
@@ -213,7 +212,7 @@ export class WorklistIssue implements HeldIssue, RowView {
     const summary = this.explicitSeats
     return summary === undefined
       ? openOwnPartOf(this.host.visibleInputs, this.id, this.seatIds, this.standing)
-      : summary.present > 0 || this.standing?.headlessStaffed === true
+      : summary.present > 0
   }
 
   @lazy
@@ -605,7 +604,6 @@ export class WorklistIssue implements HeldIssue, RowView {
       get finishedMs() { return model.issue.finishedMs },
       get updatedMs() { return (model.issue.updatedMs) },
       get replicaActivityMs() { return model.lastSessionActivity },
-      get headlessStaffed() { return (model.issue.headlessStaffed) },
       get deleted() { return (model.issue.deletedAt != null) },
       get pinned() { return model.issue.pinned },
       get formalParent() { return (model.issue.formalParent) },

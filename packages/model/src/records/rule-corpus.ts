@@ -141,7 +141,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       archived: false,
       issueId: 'i1',
       agentKind: 'claude',
-      headless: false,
       lastActiveAt: ago(0.04),
     },
     {
@@ -198,7 +197,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       archived: false,
       issueId: 'i3',
       agentKind: 'claude',
-      headless: true,
       lastActiveAt: ago(7),
       agentState: { phase: 'idle', since: ago(7), nativeSubagentCount: 0, idle: { kind: 'done' } },
     },
@@ -218,7 +216,6 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       agentKind: 'claude',
       lastActiveAt: ago(100),
     },
-    // `headless` absent: not headless.
     {
       sessionId: 's10',
       status: 'live',

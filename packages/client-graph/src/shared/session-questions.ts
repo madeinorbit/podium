@@ -34,7 +34,6 @@ export interface SessionQuestionFacts {
   closeWorking: boolean
   referenceKey?: string
   agentKind: string
-  headless: boolean
   setupOrder: number
 }
 interface Bucket<T> { id: string; answer: KeyedAnswer<T> }
@@ -118,7 +117,7 @@ function same(a: SessionQuestionFacts | undefined, b: SessionQuestionFacts | und
     a.activity === b.activity && a.createdAt === b.createdAt && a.machineId === b.machineId &&
     a.cwd === b.cwd && a.snooze === b.snooze && a.archived === b.archived && a.order === b.order &&
     a.issueId === b.issueId && a.closeOffers === b.closeOffers && a.closeWorking === b.closeWorking && a.referenceKey === b.referenceKey &&
-    a.agentKind === b.agentKind && a.headless === b.headless && a.setupOrder === b.setupOrder)
+    a.agentKind === b.agentKind && a.setupOrder === b.setupOrder)
 }
 
 /** Persistent declared scalar questions. Source and pool share immutable
@@ -168,7 +167,7 @@ export function createSessionQuestions(
   }
   function fileSetupAgent(id: string, value: SessionQuestionFacts | undefined, visible: boolean) {
     updates.setupAgent++
-    const next = visible && value && value.agentKind !== 'shell' && !value.headless
+    const next = visible && value && value.agentKind !== 'shell'
       ? { id, at: value.activity, setupOrder: value.setupOrder, agentKind: value.agentKind } : undefined
     const before = setupAgents.get(id)
     if (before && next && compareSetupAgent(before, next) === 0 && before.agentKind === next.agentKind) return
@@ -224,14 +223,14 @@ export function createSessionQuestions(
     const membership = presence || visibilityChanged
     const visible = value !== undefined && !collapsed(id)
     if (membership || before.cwd !== value.cwd || before.order !== value.order ||
-        before.archived !== value.archived || before.headless !== value.headless) {
+        before.archived !== value.archived) {
       const previousPaths = before ? machinePathAncestors(before.cwd).map(path => `workspace:within:${machinePathKey(path)}`) : []
       const nextPaths = value ? machinePathAncestors(value.cwd).map(path => `workspace:within:${machinePathKey(path)}`) : []
       const nextKeys = new Set(nextPaths)
       for (const key of previousPaths) if (!nextKeys.has(key))
         bucket(workspaceMembers, key, id, undefined, compareReference)
       for (const key of nextPaths)
-        bucket(workspaceMembers, key, id, visible && value && !value.archived && !value.headless
+        bucket(workspaceMembers, key, id, visible && value && !value.archived
           ? { id, order: value.order } : undefined, compareReference)
     }
     if (membership || before.issueId !== value.issueId ||
@@ -239,7 +238,7 @@ export function createSessionQuestions(
       fileClose(id, value)
     if (membership) fileSetupCount(id, visible)
     if (membership || before.activity !== value.activity || before.agentKind !== value.agentKind ||
-      before.headless !== value.headless || before.setupOrder !== value.setupOrder)
+      before.setupOrder !== value.setupOrder)
       fileSetupAgent(id, value, visible)
     if (membership || before.referenceKey !== value.referenceKey || before.order !== value.order) {
       updates.reference++
@@ -380,7 +379,7 @@ export function createSessionQuestions(
       const group = attentionGroup(row as unknown as SessionView)
       const activity = String(row.lastActiveAt ?? ''), draft = String(row.draftUpdatedAt ?? '')
       setFacts(id, {
-        id, rank: row.archived || row.headless || row.agentKind === 'shell' ? null : group === 'needsYou' ? 0 : group === 'idle' ? 1 : 2,
+        id, rank: row.archived || row.agentKind === 'shell' ? null : group === 'needsYou' ? 0 : group === 'idle' ? 1 : 2,
         at: draft > activity ? draft : activity, activity, createdAt: String(row.createdAt ?? ''),
         machineId: typeof row.machineId === 'string' ? row.machineId : undefined,
         cwd: String(row.cwd ?? ''), archived: !!row.archived,
@@ -390,7 +389,7 @@ export function createSessionQuestions(
         closeOffers: !row.archived && row.agentKind !== 'shell' && !!row.offer,
         closeWorking: !row.archived && row.agentKind !== 'shell' && isSessionWorking(row as unknown as SessionView),
         referenceKey: sessionReferenceKey(row),
-        agentKind: String(row.agentKind ?? ''), headless: !!row.headless,
+        agentKind: String(row.agentKind ?? ''),
         setupOrder: setupOrder(id),
       })
     },

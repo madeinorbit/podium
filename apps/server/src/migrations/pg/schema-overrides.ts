@@ -56,7 +56,6 @@ const BOOLEAN_CONDITION =
 
 /** Partial-index conditions, keyed `table.index_name`. */
 export const PG_INDEX_WHERE_OVERRIDES: Readonly<Record<string, PgOverride>> = {
-  'sessions.idx_sessions_headless': { sql: '"headless" = true', reason: BOOLEAN_CONDITION },
   'sessions.idx_sessions_asking': { sql: '"asks_user" = true', reason: BOOLEAN_CONDITION },
   'grants.grants_machine_custodian': {
     sql: `"resource_kind" = 'machine' AND "custody" = true`,

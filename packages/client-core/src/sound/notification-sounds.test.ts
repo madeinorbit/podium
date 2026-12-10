@@ -151,12 +151,9 @@ describe('audibleCondition', () => {
     ).toBeNull()
   })
 
-  it('stays silent for shells, headless sessions, archived rows, and interruptions', () => {
+  it('stays silent for shells, archived rows, and interruptions', () => {
     expect(
       audibleCondition(meta({ sessionId: asSessionId('s'), agentKind: 'shell', agentState: idleDone() })),
-    ).toBeNull()
-    expect(
-      audibleCondition(meta({ sessionId: asSessionId('s'), headless: true, agentState: idleDone() })),
     ).toBeNull()
     expect(
       audibleCondition(meta({ sessionId: asSessionId('s'), archived: true, agentState: idleDone() })),

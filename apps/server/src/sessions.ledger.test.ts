@@ -205,7 +205,6 @@ describe('session writes on the write-seam Ledger (#256)', () => {
             lastResumedAt: null,
             spawnedBy: null,
             machineId: asMachineId('m1'),
-            headless: false,
             issueId: null,
           })
           throw new Error('write failed after the row write')

@@ -4,7 +4,6 @@ import './desktop-sign-ins'
 import './git-queries'
 // The harness reads, as machine queries (POD-8026); the actions are machine commands (POD-8074).
 import '../installs/control'
-import { createLogger } from '@podium/logger'
 import type { DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { heldSessionHandlers } from '../held-sessions/control'
@@ -28,26 +27,6 @@ import { topicHandlers } from './topics'
 import { transcriptHandlers } from './transcripts'
 import { workspaceHandlers } from './workspace'
 
-const log = createLogger('daemon:control')
-
-/** The runtime relay still releases a committed turn's host through this frame. */
-const headlessHandlers: Pick<ControlHandlers, 'headlessTurnAck'> = {
-  headlessTurnAck: (ctx, msg) => {
-    const runtime = ctx.agentRuntime
-    if (!runtime) return
-    void runtime
-      .acknowledgeHeadlessTurn({
-        sessionId: msg.sessionId,
-        turnId: msg.turnId,
-        accountId: msg.accountId,
-        requestDigest: msg.requestDigest,
-      })
-      .catch((err: unknown) =>
-        log.warn('headless turn acknowledgement refused', { err, turnId: msg.turnId }),
-      )
-  },
-}
-
 /**
  * THE control-frame registry (#195): one handler per frame type, grouped into
  * family modules, each receiving the explicit DaemonContext instead of closing
@@ -63,7 +42,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...transcriptHandlers,
   ...fileHandlers,
   ...execHandlers,
-  ...headlessHandlers,
   ...handoffHandlers,
   ...workspaceHandlers,
   ...homeHandlers,

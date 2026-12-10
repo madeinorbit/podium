@@ -29,7 +29,6 @@
 import {
   DRAFT_ISSUE_TITLE,
   type IssueProjection,
-  isHeadlessSession,
   issueStatusOf,
   issueStatusOutcome,
   machinePathBasename,
@@ -193,7 +192,7 @@ export function issueNavList(
         memberIds === undefined
           ? sessionsForIssueWorktree(sessions, issue.worktreePath)
           : sessions.filter(
-              (session) => memberIds.includes(session.sessionId) && !isHeadlessSession(session),
+              (session) => memberIds.includes(session.sessionId),
             ),
         now,
       )

@@ -560,7 +560,6 @@ describe('POD-6155 — feed passes read grants in one grouped query', () => {
                     lastInputAt: null,
                     lastResumedAt: null,
                     machineId: store.hostMachine!.id,
-                    headless: false,
                     issueId: null,
                     archived: false,
                     workState: null,

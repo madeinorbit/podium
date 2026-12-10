@@ -48,6 +48,6 @@ export const ISSUE_PAGE_SUMMARIES = {
     'blocked', 'blockedByNotes', 'needsHuman', 'isDraftVessel', 'audience', 'updatedAt', 'deferUntil', 'supersededBy', 'duplicateOf',
     // The fallback list's shared close dialog names these concerns too.
     'asked', 'gitState', 'parentBranch'],
-  session: ['sessionId', 'refIssueId', 'issueId', 'agentKind', 'headless', 'archived', 'status',
+  session: ['sessionId', 'refIssueId', 'issueId', 'agentKind', 'archived', 'status',
     'lastActiveAt', 'name', 'title', 'resume', 'agentState', 'offer', 'concertmasterAskedAt', 'handoffTarget', 'stoppedAt'],
 } as const

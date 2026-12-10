@@ -222,7 +222,7 @@ export function createPoolWorkActions(
       // excludes dock shells. Cwd-only seats can draw a row but do not become
       // workspace pane candidates for an issue.
       for (const session of sessions.get(member) ?? []) {
-        if (!session.archived && session.headless !== true && session.agentKind !== 'shell')
+        if (!session.archived && session.agentKind !== 'shell')
           members.set(session.sessionId, session)
       }
     }

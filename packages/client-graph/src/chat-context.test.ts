@@ -22,7 +22,7 @@ function fixture(size = 2, resident = false) {
     sessionId: ['first-session', 'second-session'][index] ?? `session-${index}`,
     issueId: issues[resident ? 0 : index % issues.length]!.id, cwd: '/synthetic',
     title: ['first-session', 'second-session'][index] ?? `session-${index}`,
-    agentKind: 'codex', status: resident ? 'live' : 'exited', archived: !resident, headless: false,
+    agentKind: 'codex', status: resident ? 'live' : 'exited', archived: !resident,
     lastActiveAt: '2020-01-01T00:00:00Z', stoppedAt: '2020-01-01T00:00:00Z',
     resume: { kind: 'codex', value: `native-${index}` },
   }))
@@ -132,7 +132,7 @@ it('updates reference fields, ordering, resume ranking and membership without st
     publish(1, { status: 'live', archived: false })
     expect(seen.sessions.map(row => row.sessionId)).toEqual(['first-session', 'second-session'])
     expect(seen.sessions[1]).toMatchObject({ status: 'live', archived: false })
-    publish(1, { status: 'exited', headless: true })
+    publish(1, { status: 'exited' })
     expect(seen.sessions.map(row => row.sessionId)).toEqual(['first-session', 'second-session'])
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'first-session', value: undefined }] })
     expect(seen.sessions.map(row => row.sessionId)).toEqual(['second-session'])
@@ -185,7 +185,7 @@ it('matches the previous reference answers through field, rank, order and member
     publish(0, { resume: { kind: 'codex', value: 'shared' } })
     publish(1, { resume: { kind: 'codex', value: 'shared' }, lastActiveAt: '2021-01-01T00:00:00Z' })
     publish(0, { lastActiveAt: '2022-01-01T00:00:00Z' })
-    publish(1, { status: 'live', archived: false, headless: true, agentKind: 'shell' })
+    publish(1, { status: 'live', archived: false, agentKind: 'shell' })
     runInAction(() => order.set(['first-session', 'second-session']))
     parity()
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'first-session', value: undefined }] })

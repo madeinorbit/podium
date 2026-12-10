@@ -61,12 +61,11 @@ export class SessionBindingReceipts {
     if (confidence !== 'exact' && session.resume &&
         this.projectedConfidence.get(session) !== 'heuristic') return
     const conflicts =
-      harnessRequiresExclusiveInteractiveResume(session.agentKind) && !session.headless
+      harnessRequiresExclusiveInteractiveResume(session.agentKind)
         ? [...this.deps.sessions()].filter(
             (other) =>
               other.sessionId !== session.sessionId &&
               ['starting', 'live'].includes(other.status) &&
-              !other.headless &&
               harnessRequiresExclusiveInteractiveResume(other.agentKind) &&
               other.resume?.kind === message.resume.kind &&
               other.resume.value === message.resume.value,

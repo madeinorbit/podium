@@ -63,7 +63,7 @@ const historyAsks = (device: EmptyDevice, issueId: string): number =>
         (instance.args as { issueId?: string } | undefined)?.issueId === issueId,
     ).length
 
-/** A sub-issue of `old`, closed long ago, with a headless live session and a parked agent. */
+/** A sub-issue of `old`, closed long ago, with a live session and a parked agent. */
 const putKid = (server: CollectionServer) => {
   server.put(
     ISSUE,
@@ -74,7 +74,6 @@ const putKid = (server: CollectionServer) => {
     issueId: 'kid',
     status: 'live',
     lastActiveAt: RECENT,
-    headless: true,
   })
   putSession(server, 'kid-parked', { issueId: 'kid', status: 'hibernated', lastActiveAt: OLD })
 }
@@ -155,10 +154,9 @@ describe('the issue page of a closed issue opened from search', () => {
     page.close()
   })
 
-  it('the live seat is a parked agent the policy does not hold', async () => {
-    // The live session is headless, so it is no seat: the parked agent is.
+  it('the live seat follows the current agent behind the tree', async () => {
     const device = await openOldIssue((server) => {
-      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT, headless: true })
+      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT })
       putSession(server, 'parked', { status: 'hibernated', lastActiveAt: OLD })
       putKid(server)
     })
@@ -168,7 +166,7 @@ describe('the issue page of a closed issue opened from search', () => {
     ])
     await device.untilIdle()
     expect(page.answers).toContain('LOADING')
-    expect(page.answers.at(-1)).toEqual(['parked', 'kid-parked'])
+    expect(page.answers.at(-1)).toEqual(['now', 'kid-now'])
     // The tree brings the visible seats. The page asks its own issue's
     // history in the record's window, once (POD-7602); a sub-issue's
     // history is never asked for.
@@ -182,7 +180,7 @@ describe('the issue page of a closed issue opened from search', () => {
 
   it('a sub-task row reads the open seats behind the tree, not the whole history', async () => {
     const device = await openOldIssue((server) => {
-      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT, headless: true })
+      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT })
       putSession(server, 'parked', { status: 'hibernated', lastActiveAt: OLD })
       putKid(server)
     })

@@ -165,7 +165,7 @@ it.each([
   const pool = fixture('demand'), root = pool.worklistRow('root')!
   const issue = root.issue, sharedNames: readonly string[] = shared
   const guards = ['excluded', 'awaitingMerge', 'parentRef', 'finishedMs', 'updatedMs',
-    'lastActivityAt', 'headlessStaffed', 'finished', 'pinned']
+    'lastActivityAt', 'finished', 'pinned']
     .filter(name => !sharedNames.includes(name))
     .map(name => vi.spyOn(issue, name as 'finished', 'get').mockImplementation(() => {
       throw new Error(`${field} demanded unrelated ${name}`)
@@ -195,20 +195,6 @@ it.each([
   }
   await Promise.resolve()
   expect([lazyKeptCount(root), lazyKeptCount(issue)]).toEqual([0, 0])
-})
-
-it('roster IDs do not change when headless own presence changes', () => {
-  const pool = fixture(), root = pool.worklistRow('root')!
-  let runs = 0, ids: readonly string[] = []
-  const stop = autorun(() => { runs++; ids = root.rosterIds })
-  const before = ids
-  try {
-    runInAction(() => pool.apply({ type: 'update', rows: [
-      { kind: 'session', id: 'headless', value: sessionRow({ sessionId: 'headless', headless: true }) as never },
-    ] }))
-    expect(ids).toBe(before)
-    expect(runs).toBe(1)
-  } finally { stop(); pool.dispose() }
 })
 
 it('session ownership reads do not demand the independent worktree link', () => {

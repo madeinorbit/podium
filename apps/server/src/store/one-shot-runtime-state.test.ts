@@ -58,14 +58,12 @@ async function fixture() {
   const clientId = attachTestClient(registry.clientGateway, (frame) => {
     clients.push(frame)
   })
-  const { sessionId } = await registry.modules.sessions.headless.createHeadlessSession(
-    registry.modules.sessions.serverWriter,
-    {
+  const { sessionId } = await registry.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/fixture',
       ownerUserId: firstAdminMemberId(),
-    },
-  )
+      requestedDriverId: 'headless',
+  })
   const machineId = registry.sessionStore.hostMachine!.id
   await registry.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
@@ -308,14 +306,6 @@ describe('one-shot runtime state publication', () => {
     turn.fail(new Error(message))
     await f.forward()
     await f.agree({ phase: 'errored', error: { class: errorClass, retryable, detail: message } })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'turn-end',
-      error: message,
-    })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'partial-text',
-      text: 'late progress',
-    })
     await f.agree({ phase: 'errored' })
     await f.send('retry')
     await f.agree({ phase: 'working' })
@@ -338,9 +328,6 @@ describe('one-shot runtime state publication', () => {
         summary: 'Bash',
         ask: { toolName: 'Bash', detail: '{"command":"true"}' },
       },
-    })
-    f.registry.modules.sessions.headless.broadcastHeadlessActivity(f.handle.binding.sessionId, {
-      kind: 'turn-start',
     })
     await f.agree({ phase: 'needs_user' })
     // A failed answer leaves the live wait intact.

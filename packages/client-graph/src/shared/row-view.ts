@@ -392,13 +392,12 @@ export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>)
  * lives here once (round-three trap: one arm-local copy each).
  */
 export function isDraftNameSession(
-  session: Pick<SliceSession, 'archived' | 'agentKind' | 'headless'> | undefined,
+  session: Pick<SliceSession, 'archived' | 'agentKind'> | undefined,
 ): boolean {
   return (
     session !== undefined &&
     session.archived !== true &&
-    session.agentKind !== 'shell' &&
-    session.headless !== true
+    session.agentKind !== 'shell'
   )
 }
 

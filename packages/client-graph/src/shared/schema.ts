@@ -1114,12 +1114,6 @@ const DECLARED = defineSchema({
         source: meta(),
         note: 'Manifest capability used by the task menu handoff relation.',
       },
-      headless: {
-        type: 'boolean',
-        optional: true,
-        source: meta(),
-        note: 'Structural membership filter on both session relations.',
-      },
       concertmaster: {
         type: 'boolean',
         optional: true,
@@ -1323,11 +1317,6 @@ const DECLARED = defineSchema({
         lazy: true,
         slice: 'R2',
         why: 'Explicit membership.',
-        where: {
-          fields: ['headless'],
-          test: (row) => row['headless'] !== true,
-          why: 'A headless session is never a member (slice §2 R2).',
-        },
       }),
       worktree: prefix({
         to: 'worktree',
@@ -1339,18 +1328,13 @@ const DECLARED = defineSchema({
         slice: 'R3',
         why: 'Containment ownership: a session whose cwd sits under a checkout belongs to it and never renders orphaned (session-ownership.ts:161-164). The root set is the scanned lanes PLUS every issue\u2019s own worktreePath (session-ownership.ts:128-141), so an unscanned checkout still seats its sessions.',
         alsoRoots: [{ entity: 'issue', field: 'worktreePath' }],
-        where: {
-          fields: ['headless'],
-          test: (row) => row['headless'] !== true,
-          why: 'A headless session is never a member (slice §2 R3).',
-        },
       }),
     },
     collapse: {
-      fields: ['resume', 'headless', 'status', 'lastActiveAt'],
+      fields: ['resume', 'status', 'lastActiveAt'],
       groupKey: (row) => {
         const resume = row['resume'] as { kind?: unknown; value?: unknown } | undefined | null
-        if (row['headless'] === true || resume == null) return null
+        if (resume == null) return null
         return typeof resume.kind === 'string' && typeof resume.value === 'string'
           ? `${resume.kind}\u0000${resume.value}`
           : null
@@ -1361,7 +1345,7 @@ const DECLARED = defineSchema({
       order: 'first-member',
       source:
         'dedupeSessionsByResume (model/src/identity/session-identity.ts), preserved by the pool resumeGroup collapse rule.',
-      why: "Resume twins: session rows pointing at the SAME agent conversation collapse to the most useful one (live > starting > hibernated > exited, then the most recently active), EXCEPT that a group holding an active row is kept in full. A headless row never takes part: it shares its terminal twin's ref by design. On an exact tie of rank and recency the legacy keeps the row earlier in the runtime's list, an order a pool does not have; the lower session id is kept instead.",
+      why: "Resume twins: session rows pointing at the SAME agent conversation collapse to the most useful one (live > starting > hibernated > exited, then the most recently active), EXCEPT that a group holding an active row is kept in full. On an exact tie of rank and recency the legacy keeps the row earlier in the runtime's list, an order a pool does not have; the lower session id is kept instead.",
     },
     loadable:
       'Only the held collections are on the device; any other session loads by id. Sessions have no stub.',

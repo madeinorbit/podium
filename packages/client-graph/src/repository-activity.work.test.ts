@@ -140,7 +140,7 @@ describe('warmed repository activity work', () => {
     try {
       for (const patch of [
         { title: 'Renamed' }, { status: 'idle' }, { archived: true },
-        { draftUpdatedAt: '2030-01-01T00:00:00Z' }, { headless: true },
+        { draftUpdatedAt: '2030-01-01T00:00:00Z' },
         { agentKind: 'claude-code' }, { machineId: 'another-machine' },
       ]) update(patch)
       expect(values.map(answer => answer.length)).toEqual([1, 1, 1, 1])

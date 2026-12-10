@@ -158,7 +158,6 @@ async function world(history: number): Promise<World> {
           archived: s.archived,
           workState: null,
           machineId: store.hostMachine!.id,
-          headless: s.headless,
           issueId: s.issueId !== null && ids.has(s.issueId) ? asIssueId(s.issueId) : null,
           stoppedAt: s.stoppedAt,
         } as never)

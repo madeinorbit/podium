@@ -148,14 +148,12 @@ export const SIDEBAR_WHERE = {
 /** The sessions a flight deck shows on an issue: its roster (`SessionModel.onRoster`). */
 export const DECK_SESSION_WHERE = {
   archived: false,
-  headless: { not: true },
   agentKind: { not: 'shell' },
 } as const
 
 /** The sessions a flight deck's archive lists on an issue: archived roster seats (`SessionModel.rosterEligible`). */
 export const DECK_ARCHIVE_SESSION_WHERE = {
   archived: true,
-  headless: { not: true },
   agentKind: { not: 'shell' },
 } as const
 

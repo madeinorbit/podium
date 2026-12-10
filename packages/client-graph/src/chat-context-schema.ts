@@ -83,7 +83,6 @@ const CHAT_CONTEXT_SCHEMA = {
       'lastActiveAt',
       'agentKind',
       'resume',
-      'headless',
     ],
   },
   repository: { source: 'header:repository', fields: ['path'], order: 'runtime repository order' },

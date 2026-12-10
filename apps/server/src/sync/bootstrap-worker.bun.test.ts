@@ -642,7 +642,6 @@ it('a device holding a session record from before the row-only agent state gets 
       archived: false,
       workState: null,
       machineId: f.store.hostMachine!.id,
-      headless: false,
       issueId: null,
       stoppedAt: null,
       spawnedBy: null,

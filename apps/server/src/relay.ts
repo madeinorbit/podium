@@ -289,7 +289,6 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
-import type { HeadlessService } from './modules/sessions/headless'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
@@ -695,7 +694,6 @@ export interface RegistryModules {
   sessionLaunches?: { errorOf(effectId: string): unknown }
   /** Software update as an effect record, and the ports it runs with (POD-6358). */
   updateEffects?: UpdateEffects
-  headless: HeadlessService
   notify: NotifyService
   /** Each person's notice inbox (POD-6881, credential management spec §13). */
   notices: NoticeService
@@ -2544,7 +2542,6 @@ export class SessionRegistry {
       this.bus,
     )
     topicLate.hosts = hosts
-    const headless = sessionsSvc.headless
     this.bus.on('session.openUrl', (request) => sessionsSvc.onOpenUrl(request))
     // Session-bound lock auto-release: a finished/exited session
     const notify = new NotifyService(
@@ -3013,7 +3010,6 @@ export class SessionRegistry {
     >('credential restart workflow')
     // THE FLAG ON A SESSION THAT IS BEING STOPPED (POD-7591, POD-7594; `stop-flags.ts`).
     const raiseStopFlag = async (sessionId: SessionId, prompt: string): Promise<void> => {
-      if ((await sessionsSvc.readSessionFactsById(sessionId))?.headless) return
       const spec = {
         kind: 'recovery' as const,
         payload: {
@@ -3062,22 +3058,7 @@ export class SessionRegistry {
       now: () => this.now(),
       ...(options.credentialProviderFetch ? { fetch: options.credentialProviderFetch } : {}),
       sessions: {
-        // By the session's credential, and the headless sessions that name it as
-        // their account (POD-7594, F5): those are resident while their row
-        // exists, so the running facts hold every one, with no read.
-        liveSessionIds: async (credentialId) => {
-          const ids = new Set(await this.store.sessions.liveSessionIdsOnCredential(credentialId))
-          for (const facts of sessionsSvc.runningSessionFacts()) {
-            if (
-              facts.headless &&
-              !facts.credentialId &&
-              credentialNamedBy(facts) === credentialId
-            ) {
-              ids.add(facts.sessionId)
-            }
-          }
-          return [...ids].sort()
-        },
+        liveSessionIds: (credentialId) => this.store.sessions.liveSessionIdsOnCredential(credentialId),
         // From the session's facts, not the projected view: the status and phase
         // are all this needs. (The view once answered nothing with no active
         // admin, so with the only admin disabled none was stopped: POD-7594's
@@ -3613,7 +3594,6 @@ export class SessionRegistry {
           : {
               concertmaster: row.concertmaster === true,
               agentKind: row.agentKind,
-              headless: row.headless === true,
               deleted: Boolean(row.deletedAt),
             }
       },
@@ -5043,7 +5023,6 @@ export class SessionRegistry {
       }),
       dockShells,
 
-      headless,
       reactions,
       notify,
       notices,

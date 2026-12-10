@@ -62,7 +62,6 @@ async function session(
   opts: {
     status?: SessionRow['status']
     credentialId?: CredentialId
-    headless?: boolean
   } = {},
 ): Promise<SessionId> {
   const sessionId = asSessionId(id)
@@ -93,7 +92,6 @@ async function session(
     lastResumedAt: null,
     spawnedBy: null,
     ...(opts.credentialId ? { credentialId: opts.credentialId } : {}),
-    ...(opts.headless ? { headless: true } : {}),
   })
   return sessionId
 }
@@ -155,21 +153,6 @@ describe('a member who left', () => {
     expect((await store.machineCommands.get(waiting!.commandId))?.state).toBe('cancelled')
     await stops.memberLeft(BOB, 'disabled')
     expect(await open(live)).toEqual([expect.objectContaining({ mode: 'now' })])
-  })
-
-  it('a headless session gets its turn cut when removed, and nothing when disabled', async () => {
-    const headless = await session('ses_bob_headless', BOB, { headless: true })
-    await stops.memberLeft(BOB, 'disabled')
-    expect(
-      await store.machineCommands.openOfKind(store.hostMachine!.id, 'session.interrupt'),
-    ).toEqual([])
-    await stops.memberLeft(BOB, 'removed')
-    const interrupts = await store.machineCommands.openOfKind(
-      store.hostMachine!.id,
-      'session.interrupt',
-    )
-    expect(interrupts.map((command) => command.partition)).toEqual([`session:${headless}`])
-    expect(await open(headless)).toEqual([])
   })
 
   it("judges another member's session on a key its owner did not make; a revoked key stops it now", async () => {

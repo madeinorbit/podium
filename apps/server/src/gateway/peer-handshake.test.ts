@@ -1062,7 +1062,6 @@ describe('legacy binding ownership handoff', () => {
         lastResumedAt: null,
         spawnedBy: null,
         machineId: asMachineId(machineId),
-        headless: false,
         issueId: null,
       })
     }

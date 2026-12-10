@@ -308,9 +308,7 @@ export function useSessionConversation(props: {
                       at: Date.now(),
                       state: 'sent' as const,
                       kind: 'message' as const,
-                      reconcile: props.session.headless
-                        ? ('next-user-item' as const)
-                        : ('initial-prompt' as const),
+                      reconcile: 'initial-prompt' as const,
                     },
                   ]
                 : []),
@@ -343,8 +341,6 @@ export function useSessionConversation(props: {
                 const session = pool ? here(pool.model('session', sessionId)) : undefined
                 const composer = composerState({
                   session: session ?? props.session,
-                  headless: false,
-                  turnRunning: false,
                   compact: false,
                 })
                 const held = ports.outbox.held().some((send) => send.mutationId === turn.deliveryId)

@@ -226,7 +226,6 @@ export class DurableStops implements DurableStopPort {
               sessionId: row.id,
               machineId: row.machineId,
               durableLabel: row.durableLabel,
-              ...(row.headless ? { headless: true } : {}),
             },
             { for: why, mode, by: now + this.ceilingMs },
             { now },

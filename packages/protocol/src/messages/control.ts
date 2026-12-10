@@ -12,7 +12,6 @@ import {
   HandoffImportChunkMessage,
   HandoffImportRequestMessage,
 } from './handoff'
-import { HeadlessTurnAckMessage } from './headless'
 import { HomeEnsureRequestMessage } from './homes'
 import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
@@ -101,7 +100,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   WorkspaceExportRequestMessage,
   WorkspaceImportRequestMessage,
   WorkspaceCleanRequestMessage,
-  HeadlessTurnAckMessage,
   UsageRequestMessage,
   UpdateGrantMessage,
   SpawnMessage,

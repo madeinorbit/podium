@@ -59,7 +59,6 @@ export interface SessionIdentity {
   readonly workflowRunId: string | undefined
   readonly workflowStepId: string | undefined
   readonly agentProfileId: string | undefined
-  readonly headless: boolean
 }
 
 /**
@@ -90,7 +89,6 @@ export function identityFromInit(init: StoredSessionInit): SessionIdentity {
     workflowRunId: init.workflowRunId,
     workflowStepId: init.workflowStepId,
     agentProfileId: init.agentProfileId,
-    headless: init.headless ?? false,
   }
 }
 
@@ -289,7 +287,6 @@ export function storedSessionInit(
     // from ownerUserId or spawnedBy, which would invent one.
     ...(r.delegation ? { delegation: r.delegation } : {}),
     ...(r.createdBy ? { createdBy: r.createdBy } : {}),
-    ...(r.headless ? { headless: true } : {}),
     ...(r.issueId ? { issueId: r.issueId } : {}),
     ...(r.refIssueId ? { refIssueId: r.refIssueId } : {}),
     ...(r.refLetter ? { refLetter: r.refLetter } : {}),
@@ -444,7 +441,6 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     // absence means, because the spawn path always stamps one.
     ...(s.delegation ? { delegation: s.delegation } : {}),
     ...(s.createdBy ? { createdBy: s.createdBy } : {}),
-    ...(s.headless ? { headless: true } : {}),
     ...(d.concertmaster ? { concertmaster: true } : {}),
     ...(d.issueId ? { issueId: d.issueId } : {}),
     ...(d.refIssueId ? { refIssueId: d.refIssueId } : {}),

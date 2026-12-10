@@ -805,7 +805,6 @@ export class ReaderQueries {
       beforeVisible !== afterVisible ||
       previous?.activity !== next?.activity ||
       previous?.agentKind !== next?.agentKind ||
-      previous?.headless !== next?.headless ||
       previous?.setupOrder !== next?.setupOrder
     )
       this.routeQuery('setup:agent', id)
@@ -894,7 +893,6 @@ export class ReaderQueries {
       beforeVisible !== afterVisible ||
       before?.cwd !== after?.cwd ||
       before?.archived !== after?.archived ||
-      before?.headless !== after?.headless ||
       before?.order !== after?.order
     if (!allActivityChanged && !agentActivityChanged && !workspaceChanged) return
     const keys = new Set<string>()

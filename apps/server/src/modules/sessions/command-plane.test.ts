@@ -576,45 +576,7 @@ describe('held chat uploads (POD-2148)', () => {
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
   })
 
-  it('a headless session stages at upload, so its path can ride the text', async () => {
-    const staged = {
-      id: 'staged-1',
-      path: '/home/u/.podium/uploads/s-1/staged-1.png',
-      filename: 'shot.png',
-      mediaType: 'image/png',
-      kind: 'image' as const,
-    }
-    const holdUpload = vi.fn()
-    const ctx = new SessionCommandCtx(
-      {
-        sessions: () =>
-          ({ sessionById: async () => ({ sessionId: 's-1', headless: true }) }) as never,
-        access: {
-          sessionById: async () => ({ sessionId: 's-1', headless: true }),
-          ownerOf: async () => firstAdminMemberId(),
-          issues: { has: () => false, ancestorIds: () => [], issueForCwd: async () => null },
-        },
-        stageAttachment: async () => staged,
-        holdUpload,
-        claimUploads: async () => {},
-        isAgentDriven: async () => true,
-        placeShellImage: async () => {
-          throw new Error('shell upload not expected')
-        },
-      } as unknown as SessionCommandDeps,
-      human(firstAdminMemberId()),
-    )
 
-    expect(
-      await SESSION_COMMAND_HANDLERS.uploadImage(ctx, {
-        sessionId: asSessionId('s-1'),
-        filename: 'shot.png',
-        mimeType: 'image/png',
-        dataBase64: png,
-      }),
-    ).toEqual({ path: staged.path, attachment: staged })
-    expect(holdUpload).not.toHaveBeenCalled()
-  })
 })
 
 describe('draft launch compensation', () => {

@@ -13,7 +13,7 @@ const row = (n: number): Row => ({
   sessionId: `startup-${n}`, agentKind: n % 11 === 0 ? 'shell' : 'codex', status: 'live',
   cwd: `/repo/${n % 3}/child`, machineId: `m${n % 2}`, issueId: `i${n % 3}`,
   refRepoId: 'repo', refSeq: n % 3, refLetter: 'A',
-  lastActiveAt: stamp, createdAt: stamp, archived: n % 13 === 0, headless: n % 17 === 0,
+  lastActiveAt: stamp, createdAt: stamp, archived: n % 13 === 0,
   snoozedUntil: n % 7 === 0 ? '2026-10-04T12:00:00Z' : '',
   agentState: { phase: n % 3 === 0 ? 'needs_user' : 'working' },
   offer: n % 5 === 0 ? { message: 'Ready' } : undefined,

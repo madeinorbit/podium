@@ -1451,11 +1451,7 @@ export class SessionRepository {
     // for as long as its row exists (its thread is driven turn by turn, and a
     // failed establish, which marks it exited, is retried on machine attach).
     const running = await this.store.sessions.sessionsWithStatuses(['starting', 'live'])
-    const runningIds = new Set(running.map((r) => r.id))
-    const storedRows = [
-      ...running,
-      ...(await this.store.sessions.headlessSessions()).filter((r) => !runningIds.has(r.id)),
-    ].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
+    const storedRows = running.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
     const ids = storedRows.map((r) => r.id)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
 

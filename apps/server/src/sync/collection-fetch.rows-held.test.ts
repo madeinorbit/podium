@@ -122,7 +122,6 @@ function sessionRow(id: string, issueId: string, machineId: SessionRow['machineI
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: issueId as IssueId,
     refIssueId: null,
     refLetter: null,

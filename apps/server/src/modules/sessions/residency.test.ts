@@ -71,7 +71,7 @@ describe('session residency (POD-6160 D2f)', () => {
     const rows = await store.sessions.loadSessions()
     // Running sessions, and headless ones (resident while their row exists).
     const running = rows
-      .filter((row) => isRunningStatus(row.status) || row.headless)
+      .filter((row) => isRunningStatus(row.status))
       .map((row) => row.id)
     const ended = rows.filter((row) => !running.includes(row.id)).map((row) => row.id)
     const draftReads = [
@@ -92,7 +92,6 @@ describe('session residency (POD-6160 D2f)', () => {
           retained.slice(0, 8).map((s) => ({
             id: s.sessionId,
             status: s.status,
-            headless: s.headless,
             reason: sessions.residency.residentBecause(s.sessionId),
           })),
         ),
@@ -164,50 +163,6 @@ describe('session residency (POD-6160 D2f)', () => {
     expect(await sessions.residency.acquire(asSessionId('nope'), 'test')).toBeUndefined()
     expect(sessions.residency.leased(id)).toBe(false)
     expect(sessions.sessions.has(id)).toBe(false)
-  })
-
-  it('keeps a headless session resident while its row exists, even one whose establish failed', async () => {
-    const store = await openTestStore(':memory:')
-    const owner = await firstAdminMemberId(store)
-    const sessionId = asSessionId('headless-establish-failed')
-    // What a failed establish leaves: a headless row marked exited, never bound.
-    await seedSessionRow(store, fixtureWriteScope(), {
-      id: sessionId,
-      ownerUserId: owner,
-      agentKind: 'claude-code',
-      cwd: '/r',
-      title: 'thread',
-      name: null,
-      originKind: 'spawn',
-      conversationId: null,
-      resumeKind: null,
-      resumeValue: null,
-      status: 'exited',
-      exitCode: -1,
-      durableLabel: `podium-${sessionId}`,
-      createdAt: '2026-10-16T00:00:00.000Z',
-      lastActiveAt: '2026-10-16T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
-      lastResumedAt: null,
-      archived: false,
-      workState: null,
-      machineId: store.hostMachine!.id,
-      headless: true,
-      issueId: null,
-      stoppedAt: '2026-10-16T00:00:00.000Z',
-    } as never)
-    // Restored at boot with the running ones, and never evicted.
-    const reg = await boot(store)
-    expect(reg.modules.sessions.sessions.get(sessionId)?.status).toBe('exited')
-    reg.modules.sessions.residency.sweep()
-    expect(reg.modules.sessions.residency.residentBecause(sessionId)).toBe('running')
-    // A machine attach re-sends its establish frame, as before the map shrank.
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await vi.waitFor(() =>
-      expect(daemon.some((m) => m.type === 'spawn' && m.sessionId === sessionId)).toBe(true),
-    )
   })
 
   it('the resident session equals its row after a rolled-back span and after a commit', async () => {

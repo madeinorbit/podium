@@ -41,7 +41,7 @@ type Status = 'live' | 'starting' | 'exited' | 'hibernated'
 function session(
   name: string,
   status: Status,
-  extra: { archived?: boolean; headless?: boolean; machineId?: typeof machine } = {},
+  extra: { archived?: boolean; machineId?: typeof machine } = {},
 ): Session {
   const s = new Session({
     sessionId: asSessionId(`held-${name}`),
@@ -58,7 +58,6 @@ function session(
     status,
     credentialId: CREDENTIAL,
     ...(extra.archived ? { archived: true } : {}),
-    ...(extra.headless ? { headless: true } : {}),
     toDaemon() {},
   })
   // A PTY-bound row: a census revive of it is the passive bind.
@@ -132,8 +131,6 @@ function fixture(sessions: Session[]) {
       generations.push([...entries])
     },
     machineAccess: async () => 'allowed',
-    rebindHeadless() {},
-    reestablishHeadless() {},
     markVolatileSessionDirty() {},
     write: async (s, mutate) => {
       const draft = { status: s.status, exitCode: undefined } as never as { status: Status }
@@ -192,7 +189,6 @@ describe('the held list, cases a to g of one pass', () => {
     const cArchived = session('c-archived', 'hibernated', { archived: true })
     const d = session('d', 'live')
     const e = session('e', 'live')
-    const eHeadless = session('e-headless', 'live', { headless: true })
     const eArchived = session('e-archived', 'live', { archived: true })
     const g = session('g', 'hibernated')
     const gArchived = session('g-archived', 'exited', { archived: true })
@@ -205,7 +201,6 @@ describe('the held list, cases a to g of one pass', () => {
       cArchived,
       d,
       e,
-      eHeadless,
       eArchived,
       g,
       gArchived,
@@ -250,7 +245,7 @@ describe('the held list, cases a to g of one pass', () => {
     expect(f.isOpen()).toBe(false)
 
     // The same list again, on a new request: no row changes, nothing more is ended.
-    const rows = [a, aStarting, b, c, cArchived, d, e, eHeadless, eArchived, g, gArchived, foreign]
+    const rows = [a, aStarting, b, c, cArchived, d, e, eArchived, g, gArchived, foreign]
     const statuses = rows.map((s) => s.status)
     f.reopen()
     const before = { binds: f.binds.length }

@@ -448,7 +448,6 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     title: 'Cold proposal author',
     status: 'exited',
     archived: true,
-    headless: false,
     createdAt: '2026-01-01T00:00:00Z',
     lastActiveAt: '2026-01-01T00:00:00Z',
     stoppedAt: '2026-01-01T00:00:00Z',

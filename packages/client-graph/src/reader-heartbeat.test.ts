@@ -11,7 +11,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
     load: () => undefined, schedule: () => () => {},
   })
   const row = { sessionId: 'active', cwd: '/repo/nested', issueId: 'one', agentKind: 'codex',
-    status: 'live', archived: false, headless: false, machineId: 'machine',
+    status: 'live', archived: false, machineId: 'machine',
     refRepoId: 'repo', refSeq: 1, refLetter: 'a', createdAt: '2026-10-01', lastActiveAt: '2026-10-01' }
   const apply = (value: object) => {
     const event: RowSourceEvent = { type: 'update', rows: [{ kind: 'session', id: 'active', value } as RowRecord] }
@@ -36,7 +36,7 @@ it('matches complete question rebuilds across individual field edits, visibility
   const order = (id: string) => id === 'active' ? 'a' : 'b'
   const questions = createSessionQuestions(id => collapsed.has(id), order)
   const row = { sessionId: 'active', cwd: '/repo/nested', issueId: 'one', agentKind: 'codex',
-    status: 'live', archived: false, headless: false, machineId: 'machine',
+    status: 'live', archived: false, machineId: 'machine',
     refRepoId: 'repo', refSeq: 1, refLetter: 'a', createdAt: '2026-10-01', lastActiveAt: '2026-10-01' }
   const other = { ...row, sessionId: 'other', lastActiveAt: '2026-10-02' }
   const read = (index: ReturnType<typeof createSessionQuestions>) => ({
@@ -58,7 +58,7 @@ it('matches complete question rebuilds across individual field edits, visibility
   check(row)
   for (const patch of [
     { lastActiveAt: '2026-10-09' }, { draftUpdatedAt: '2026-10-10' }, { title: 'Renamed' },
-    { archived: true }, { headless: true }, { agentKind: 'shell', busy: true }, { agentKind: 'claude-code' },
+    { archived: true }, { agentKind: 'shell', busy: true }, { agentKind: 'claude-code' },
     { status: 'exited' }, { agentState: { phase: 'needs_user' } }, { offer: { message: 'Decide' } },
     { cwd: '/elsewhere' }, { issueId: 'two' }, { machineId: 'other-machine' }, { machineId: undefined },
     { createdAt: '2026-10-03' }, { snoozedUntil: '2026-11-01' },
@@ -94,7 +94,7 @@ it('matches full facet filing through resident field edits and reused addresses'
   check(row)
   expect(index.ids({ kind: 'sessionReference', ref: 'POD-1-A' })).toEqual(['active'])
   for (const patch of [
-    { lastActiveAt: '2026-10-09' }, { title: 'Renamed' }, { archived: true }, { headless: true },
+    { lastActiveAt: '2026-10-09' }, { title: 'Renamed' }, { archived: true },
     { agentKind: 'shell' }, { status: 'exited' }, { issueId: 'two' }, { issueId: undefined },
     { refSeq: 2, refLetter: 'B' }, { refRepoId: undefined },
   ]) { check({ ...row, ...patch }); check(row) }

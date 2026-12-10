@@ -145,7 +145,6 @@ async function world(
         archived: false,
         workState: null,
         machineId: kind.machineId,
-        headless: false,
         issueId: kind.issueId,
         stoppedAt: null,
         spawnedBy: null,

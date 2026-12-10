@@ -71,7 +71,6 @@ describe('web pool navigation', () => {
     const session = {
       sessionId: 'seat',
       cwd: '/unscanned/old',
-      headless: true,
       status: 'live',
       lastActiveAt: stamp,
     }
@@ -134,7 +133,7 @@ describe('web pool navigation', () => {
       issue('other', { worktreePath: '/wt/other' }),
     ]
     const sessions = [
-      { sessionId: 'owner', issueId: 'child', cwd: '/wt/child', archived: true, headless: true },
+      { sessionId: 'owner', issueId: 'child', cwd: '/wt/child', archived: true },
       { sessionId: 'started', issueId: 'started', cwd: '/wt/started' },
       { sessionId: 'spin', issueId: 'spin', cwd: '/wt/spin' },
       { sessionId: 'grafted', issueId: 'grafted', cwd: '/wt/grafted' },
@@ -478,7 +477,6 @@ describe('web pool navigation', () => {
         sessionId: 'headless-seat',
         issueId: 'leaf',
         lastActiveAt: later,
-        headless: true,
         cwd: '/repo',
       },
       { sessionId: 'cwd-only', lastActiveAt: outside, cwd: '/repo' },

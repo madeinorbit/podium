@@ -21,7 +21,6 @@ import {
   decodeBinaryEnvelope,
   encode,
   encodeBinaryEnvelope,
-  type HeadlessActivityEvent,
   isTopicKind,
   MIN_CLIENT_WIRE_VERSION,
   type PendingInteractionWire,
@@ -374,7 +373,6 @@ export interface HubEvents {
    *  history (see subscribeTranscript, which also manages the server-side
    *  subscription these frames depend on). */
   transcriptDelta: [sessionId: SessionId, items: TranscriptItem[], meta: { reset: boolean }]
-  headlessActivity: [sessionId: SessionId, event: HeadlessActivityEvent]
   /** The in-progress half of a turn (POD-2293): a SNAPSHOT of everything the
    *  agent is producing right now, superseded row by row as the durable items
    *  land on `transcriptDelta`. Frames are subscriber-scoped — the server sends
@@ -528,11 +526,6 @@ export class SocketHub {
       /** The entry's seam registration — released when the last observer leaves. */
       off: () => void
     }
-  >()
-  // Per-session headless-activity registrations, keyed by callback.
-  private readonly headlessSubs = new Map<
-    string,
-    Map<(e: HeadlessActivityEvent) => void, () => void>
   >()
   /** THE subscription seam: one handler Set per event kind (see HubEvents). */
   private readonly eventObservers = new Map<HubEventKind, Set<AnyHubEventHandler>>()
@@ -1286,40 +1279,6 @@ export class SocketHub {
   }
 
   /**
-   * Observe live turn activity for a HEADLESS session (partial assistant text,
-   * status, turn boundaries). Frames are server-broadcast to all clients, so this
-   * is a local fan-out only — mirrors subscribeTranscript's shape without the
-   * server subscription. Returns an unsubscribe.
-   * @deprecated Use `on('headlessActivity', cb)` and filter by sessionId.
-   */
-  subscribeHeadless(sessionId: SessionId, cb: (e: HeadlessActivityEvent) => void): () => void {
-    // Dedup by the CALLER's callback per session (the old per-session Set
-    // semantics): re-registering the same cb must not double-deliver, and the
-    // one registration has one unsubscribe. A fresh wrapper closure per call
-    // would defeat the seam Set's identity dedup.
-    let subs = this.headlessSubs.get(sessionId)
-    if (!subs) {
-      subs = new Map()
-      this.headlessSubs.set(sessionId, subs)
-    }
-    const existing = subs.get(cb)
-    if (existing) return existing
-    const off = this.on('headlessActivity', (sid, event) => {
-      if (sid === sessionId) cb(event)
-    })
-    const unsubscribe = () => {
-      const current = this.headlessSubs.get(sessionId)
-      if (current?.get(cb) === unsubscribe) {
-        current.delete(cb)
-        if (current.size === 0) this.headlessSubs.delete(sessionId)
-        off()
-      }
-    }
-    subs.set(cb, unsubscribe)
-    return unsubscribe
-  }
-
-  /**
    * Attention events (agent needs the human) — the app turns these into notifications.
    * @deprecated Use `on('attention', cb)`.
    */
@@ -1606,7 +1565,6 @@ export class SocketHub {
     this.subscriptionRegistry.clearForPrincipalChange()
     for (const entry of this.transcripts.values()) entry.off()
     this.transcripts.clear()
-    this.headlessSubs.clear()
     this.connections.clear()
     this.terminalAttachDenials.clear()
     this.clientIdValue = ''
@@ -1817,9 +1775,6 @@ export class SocketHub {
     },
     sessionOpenUrlResult: (msg) => {
       this.emit('openUrlResult', msg)
-    },
-    headlessActivity: (msg) => {
-      this.emit('headlessActivity', msg.sessionId, msg.event)
     },
     turnPreview: (msg) => {
       // A pure forward: no cursor to track and nothing to accumulate, because

@@ -182,7 +182,6 @@ describe('computeEpicProgress (#198)', () => {
         },
       }),
       session('shell', 'c', { agentKind: 'shell' }),
-      session('headless', 'c', { headless: true }),
     ]
 
     // Generic issue surfaces exclude terminal shells and embedded headless

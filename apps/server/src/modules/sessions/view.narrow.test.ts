@@ -500,7 +500,6 @@ describe('SessionFactsReader [POD-3857]', () => {
       agentKind: 'claude-code',
       status: 'starting',
       archived: false,
-      headless: false,
     })
   })
 

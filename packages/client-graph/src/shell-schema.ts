@@ -84,7 +84,6 @@ export const SHELL_SUMMARIES = {
     'resume',
     'status',
     'agentKind',
-    'headless',
   ],
 } as const
 export type ShellIssue = Pick<

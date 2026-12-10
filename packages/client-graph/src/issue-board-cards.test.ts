@@ -105,7 +105,6 @@ const SEATS = [
   seat('shell', { agentKind: 'shell' }),
   seat('archived', { archived: true, status: 'exited', lastActiveAt: at(now - 1000) }),
   seat('old-archive', { archived: true, status: 'exited', lastActiveAt: '2026-02-01T00:00:00Z' }),
-  seat('headless', { headless: true, agentKind: 'claude-code' }),
   seat('exited', { status: 'exited', agentState: { phase: 'idle', since: at(now) } }),
   seat('asking', { agentKind: 'claude-code', agentState: { phase: 'waiting', since: at(now), offer: { kind: 'question' } } }),
   seat('twin-a', { status: 'hibernated', resume: { kind: 'claude', value: 'conversation' }, lastActiveAt: at(now - 5000) }),

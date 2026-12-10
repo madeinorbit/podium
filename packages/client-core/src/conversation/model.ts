@@ -8,12 +8,11 @@ import {
   type TranscriptItem,
 } from '@podium/model'
 import {
-  type HeadlessActivityEvent,
   type PendingInteractionWire,
   type TurnPreviewItem,
   type TurnPreviewMessage,
 } from '@podium/protocol'
-import { action, observable, observableRef, reaction, runInAction } from 'mobx'
+import { action, observable, observableRef, reaction } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
 import { type TranscriptConnection, transcriptActivitySignal } from '../transcript/contracts'
 import { isCodexAsyncQuestion, isPendingAskQuestion } from '../values/ask-question'
@@ -33,12 +32,6 @@ export const TURN_PREVIEW_STALE_MS = 20_000
 export interface TurnPreview {
   readonly turnEpoch: number
   readonly items: readonly TurnPreviewItem[]
-}
-
-export interface HeadlessOverlay {
-  readonly text?: string
-  readonly status?: string
-  readonly label?: string
 }
 
 /** The addressed pool row. Reading this function in a reaction tracks its fields. */
@@ -67,14 +60,11 @@ export interface ConversationOptions {
   >
   readSession?: () => ConversationSession | undefined
   streamSessionId?: () => SessionId | undefined
-  readTurnRunning?: () => boolean | undefined
-  /** Hosts can supply headless/thread context while native context comes from the row. */
+  /** Hosts can supply context while native context comes from the row. */
   readContext?: () => ConversationContext
   connection?: TranscriptConnection
   hub?: Pick<SocketHub, 'on'>
   scheduler?: ConversationFrameSchedulerOptions
-  headless?: boolean
-  initialTurnRunning?: boolean
   /**
    * The thread's last failed turn, read off its synced record (POD-6675):
    * status the server sets when a turn fails and clears when the next one
@@ -93,8 +83,6 @@ export class ConversationService {
   readonly graph: TranscriptGraph
   readonly sends: Sends
   @observableRef accessor preview: TurnPreview | null = null
-  @observableRef accessor headless: HeadlessOverlay | null = null
-  @observable accessor turnRunning: boolean
   @observable accessor turnError: string | null = null
   /** The failure this view already dismissed by sending or clearing: its time. */
   private readonly frames: ConversationFrameScheduler
@@ -108,7 +96,6 @@ export class ConversationService {
 
   constructor(private readonly options: ConversationOptions) {
     this.sessionId = options.sessionId
-    this.turnRunning = options.initialTurnRunning === true
     this.frames = new ConversationFrameScheduler(options.scheduler)
 
     this.transcript = new TranscriptLog({
@@ -152,7 +139,7 @@ export class ConversationService {
   @lazy get pendingQuestion(): TranscriptItem | null {
     const id = this.graph.pendingQuestionId
     const block = id === undefined ? undefined : this.graph.block(id)
-    return !block || (this.options.headless && isCodexAsyncQuestion(block.item)) ? null : block.item
+    return block?.item ?? null
   }
 
   /** Both clients answer async interviews through the ordinary send lifecycle. */
@@ -164,7 +151,6 @@ export class ConversationService {
     const block = this.graph.block(reply.itemId)
     if (
       !block ||
-      this.options.headless ||
       !isCodexAsyncQuestion(block.item) ||
       !isPendingAskQuestion(block) ||
       this.graph.pendingQuestionId !== reply.itemId ||
@@ -212,9 +198,7 @@ export class ConversationService {
   @lazy get canInterrupt(): boolean {
     return this.options.readContext
       ? this.options.readContext().canInterrupt
-      : this.options.headless
-        ? this.turnRunning
-        : nativeSessionCanInterrupt(this.status)
+      : nativeSessionCanInterrupt(this.status)
   }
   @lazy get latestOperatorPrompt(): string | null | undefined {
     return this.options.readContext
@@ -242,16 +226,6 @@ export class ConversationService {
             this.frames.enqueue(() => this.applyPreview(frame))
         }),
       )
-      if (this.options.headless)
-        this.stops.push(
-          hub.on('headlessActivity', (sessionId, event) => {
-            if (
-              sessionId ===
-              (this.options.streamSessionId ? this.options.streamSessionId() : this.sessionId)
-            )
-              this.frames.enqueue(() => this.applyHeadless(event))
-          }),
-        )
     }
     if (this.options.connection)
       this.stops.push(
@@ -268,9 +242,7 @@ export class ConversationService {
           const session = this.options.readSession?.()
           return {
             signal: transcriptActivitySignal(session ?? {}),
-            live: this.options.headless
-              ? this.turnRunning
-              : nativeSessionCanInterrupt(session?.status),
+            live: nativeSessionCanInterrupt(session?.status),
           }
         },
         (activity) => this.transcript.observeActivity(activity),
@@ -281,45 +253,14 @@ export class ConversationService {
       ),
     )
     this.sends.start()
-    if (this.options.readTurnRunning) {
-      let sawRunning = false
-      this.stops.push(
-        reaction(
-          this.options.readTurnRunning,
-          (running) => {
-            if (running) {
-              sawRunning = true
-              runInAction(() => {
-                this.turnRunning = true
-                this.clearTurnFailure()
-                this.sends.finishTurn(null)
-              })
-            } else if (running === false && sawRunning) {
-              sawRunning = false
-              this.finishTurn()
-            }
-          },
-          { fireImmediately: true },
-        ),
-      )
-    }
     this.startPromise = this.transcript.start()
     return this.startPromise
   }
 
   @action clear(): void {
     this.clearTurnFailure()
-    this.finishTurn()
     this.transcript.merge([], { reset: true })
     this.sends.clear()
-  }
-
-  @action finishTurn(error: string | null = null): void {
-    if (this.disposed) return
-    this.turnRunning = false
-    this.headless = null
-    this.turnError = error
-    this.sends.finishTurn(error)
   }
 
   @action setTurnError(message: string | null): void {
@@ -352,11 +293,6 @@ export class ConversationService {
     // Cache hydration occurs before Sends is constructed. start() sets its baseline.
     this.sends?.reconcile(change)
     this.options.onTranscriptChange?.(change)
-    if (change.added.length > 0 && this.headless?.text !== undefined) {
-      this.headless = this.headless.status
-        ? freezePlain({ status: this.headless.status, label: this.headless.label })
-        : null
-    }
   }
 
   @action private applyPreview(frame: TurnPreviewMessage): void {
@@ -381,36 +317,6 @@ export class ConversationService {
     this.preview = frame.items.length
       ? freezePlain({ turnEpoch: frame.turnEpoch, items: frame.items })
       : null
-  }
-
-  @action private applyHeadless(event: HeadlessActivityEvent): void {
-    if (this.disposed) return
-    this.clearTurnFailure()
-    switch (event.kind) {
-      case 'turn-start':
-        this.turnRunning = true
-        this.headless = freezePlain({ status: 'starting…', label: 'starting' })
-        break
-      case 'turn-end':
-        this.finishTurn(event.error ?? null)
-        break
-      case 'partial-text':
-        this.turnRunning = true
-        this.headless = freezePlain({ text: event.text })
-        break
-      case 'status':
-        this.turnRunning = true
-        this.headless = freezePlain({
-          ...(this.headless?.text !== undefined ? { text: this.headless.text } : {}),
-          label: event.label ?? event.status,
-          status:
-            event.status === 'tool'
-              ? `running ${event.label ?? 'a tool'}…`
-              : event.status === 'starting'
-                ? 'starting…'
-                : 'working…',
-        })
-    }
   }
 
   @action private clearPreview(): void {

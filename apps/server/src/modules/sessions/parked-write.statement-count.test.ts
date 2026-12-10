@@ -87,7 +87,6 @@ async function fixture(size: number): Promise<Fixture> {
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        headless: false,
         issueId: null,
         stoppedAt: '2026-09-02T00:00:00.000Z',
         spawnedBy: null,

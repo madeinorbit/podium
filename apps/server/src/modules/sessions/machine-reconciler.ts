@@ -61,7 +61,7 @@ export type HeldBind = Extract<DaemonMessage, { type: 'bind' }>
 /** What the reconciler reads of a session row before it restores one. */
 export type RowOnMachine = Pick<
   Session,
-  'sessionId' | 'machineId' | 'status' | 'archived' | 'headless' | 'durableLabel' | 'lastActiveAt'
+  'sessionId' | 'machineId' | 'status' | 'archived' | 'durableLabel' | 'lastActiveAt'
 >
 
 /**
@@ -180,12 +180,6 @@ export interface MachineReconcilerPorts {
   ): Promise<unknown>
   /** May this machine's sessions be recovered on it now: read once per pass (POD-7684). */
   machineAccess?(machineId: MachineId): Promise<'allowed' | 'denied'>
-  /** Headless sessions have no PTY; re-establish their daemon-side tails. */
-  rebindHeadless(session: Session): void
-  /** A never-bound headless session has no tail to rebind — re-send its
-   *  establish frame so the freshly attached daemon holds it before any
-   *  turn is sent. */
-  reestablishHeadless(session: Session): void
   markVolatileSessionDirty(sessionId: Session['sessionId'], fields: SessionVolatileField[]): void
   /** Durable write for a row this module repaired [POD-1953]. */
   /** Mutate the durable half as a DRAFT and persist it [POD-3330]. */
@@ -247,27 +241,11 @@ export class SessionMachineReconciler {
     // them stores their park command, handed over on this connect. The list
     // pass never makes an archived row live either.
     for (const s of this.ports.sessions()) {
-      if (s.machineId === machineId && !s.headless && s.archived) {
+      if (s.machineId === machineId && s.archived) {
         await this.ports.parkArchivedSession(s.sessionId)
       }
     }
 
-    // Headless sessions have no PTY to reattach. Bound ones (the harness
-    // reported its resume id) re-establish their daemon-side transcript
-    // tails; NEVER-BOUND ones have no tail to rebind, so re-send their
-    // establish frame instead — a daemon restart between establish and first
-    // turn wiped the handle, and without this the first turn would retry
-    // `not_running` against a daemon that can never answer (POD-4827).
-    // Both arms are fire-and-forget — re-issued on every daemon connect, so
-    // a missed bind self-heals on the next attach.
-    for (const s of this.ports.sessions()) {
-      if (s.machineId !== machineId || !s.headless) continue
-      if (s.resume?.value) {
-        this.ports.rebindHeadless(s)
-        continue
-      }
-      this.ports.reestablishHeadless(s)
-    }
   }
 
   /**
@@ -356,7 +334,7 @@ export class SessionMachineReconciler {
       steps.push(() => this.applyHeldEntry(machineId, entry, access, parks))
     }
     for (const row of rows) {
-      if (listed.has(row.sessionId) || row.headless || row.archived) continue
+      if (listed.has(row.sessionId) || row.archived) continue
       if (row.status !== 'live' && row.status !== 'starting') continue
       steps.push(() => this.applyUnheld(machineId, row.sessionId, otherLabels, sentAfter))
     }
@@ -451,7 +429,7 @@ export class SessionMachineReconciler {
     sentAfter: ReadonlySet<Session['sessionId']>,
   ): Promise<void> {
     await this.withSession(sessionId, 'sessionsHeld', async (s) => {
-      if (!s || s.machineId !== machineId || s.archived || s.headless) return
+      if (!s || s.machineId !== machineId || s.archived) return
       if (s.status !== 'live' && s.status !== 'starting') return
       // A start or a reattach sent after the request: the list could not have held it.
       if (sentAfter.has(s.sessionId)) return
@@ -506,7 +484,6 @@ export class SessionMachineReconciler {
       machineId,
       (s) =>
         s.machineId === machineId &&
-        !s.headless &&
         !s.archived &&
         s.status === 'hibernated' &&
         live.has(s.durableLabel),
@@ -534,7 +511,6 @@ export class SessionMachineReconciler {
       machineId,
       (s) =>
         s.machineId === machineId &&
-        !s.headless &&
         s.archived &&
         (s.status === 'hibernated' || s.status === 'exited') &&
         live.has(s.durableLabel),

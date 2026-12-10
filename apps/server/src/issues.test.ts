@@ -8585,7 +8585,6 @@ describe('IssueService agent mail (#103)', () => {
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
-          headless: false,
           issueId: a.id,
         }),
     )
@@ -8630,7 +8629,6 @@ describe('IssueService agent mail (#103)', () => {
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
-          headless: false,
           issueId: a.id,
         }),
     )
@@ -8932,7 +8930,6 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       lastResumedAt: null,
       spawnedBy: null,
       machineId: h.store.hostMachine!.id,
-      headless: false,
     })
 
     const reclaimable = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE)

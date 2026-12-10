@@ -589,7 +589,6 @@ function byCreation(a: SessionSubject, b: SessionSubject): number {
 interface SelectionFields {
   sessionId: SessionId
   status: Session['status']
-  headless: boolean
   resume: { kind: string; value: string } | undefined
   issueId?: IssueId | undefined
   cwd: string
@@ -604,7 +603,6 @@ function rowFields(row: SessionRow): SelectionFields {
   return {
     sessionId: row.id,
     status: row.status,
-    headless: row.headless === true,
     resume:
       row.resumeKind && row.resumeValue
         ? { kind: row.resumeKind, value: row.resumeValue }
@@ -660,7 +658,6 @@ function seatFactsOf(f: SessionSeatFacts): SessionSeatFacts {
     agentKind: f.agentKind,
     ...(f.issueId ? { issueId: f.issueId } : {}),
     ...(f.resume ? { resume: f.resume } : {}),
-    headless: f.headless,
     archived: f.archived,
     status: f.status,
     refIssueId: f.refIssueId,
@@ -680,7 +677,6 @@ function seatRowFacts(row: SessionSeatRow): SessionSeatFacts {
     ...(row.resumeKind && row.resumeValue
       ? { resume: { kind: row.resumeKind, value: row.resumeValue } }
       : {}),
-    headless: row.headless,
     archived: row.archived,
     status: row.status,
     refIssueId: row.refIssueId,

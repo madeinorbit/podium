@@ -101,10 +101,6 @@ const PLANTED: readonly Planted[] = [
     row: { agentState: state('needs_user'), deletedAt: ago(1), deletionSource: 'standalone' },
   },
   {
-    id: 's-headless',
-    row: { headless: true, issueId: 'iss_a' as IssueId, status: 'exited', lastActiveAt: ago(40) },
-  },
-  {
     id: 's-shell',
     row: { agentKind: 'shell', issueId: 'iss_b' as IssueId, refIssueId: 'iss_a' as IssueId },
   },
@@ -201,7 +197,6 @@ function sessionRow(
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,

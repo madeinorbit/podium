@@ -1643,39 +1643,6 @@ describe('after the daemon reconnects (Task 5)', () => {
       expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
     })
 
-    // POD-7594, review F5: a headless session keeps its credential in its account.
-    it('unshare cuts the turn of a headless session that runs on the key as its account', async () => {
-      const { store, alice, reg, host, as } = await twoMembers()
-      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
-      await withPlainCommand('credentials.share', async () => {
-        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
-          credentialId: id,
-          grantee: { userId: BOB },
-          verb: 'use',
-          acknowledgeDisclosure: true,
-        })
-      })
-      const { sessionId } = await reg.modules.sessions.headless.createHeadlessSession(
-        reg.modules.sessions.serverWriter,
-        { ownerUserId: BOB, agentKind: 'claude-code', cwd: '/p', accountId: asAccountId(id) },
-      )
-      expect((await store.sessions.getSession(sessionId))?.credentialId).toBeUndefined()
-      await withPlainCommand('credentials.unshare', async () => {
-        await CREDENTIAL_COMMANDS_TRPC.unshare.handler(as(alice), {
-          credentialId: id,
-          grantee: { userId: BOB },
-          verb: 'use',
-        })
-      })
-      // The turn in flight is cut by a saved interrupt (POD-7880); the row lives on with its
-      // thread, and its next turn is judged and refused.
-      const interrupts = await store.machineCommands.openOfKind(host, 'session.interrupt')
-      expect(interrupts.map((command) => command.partition)).toEqual([`session:${sessionId}`])
-      expect(await stopsOf(store, sessionId)).toHaveLength(0)
-      expect(await refuses(store, sessionId)).toHaveLength(1)
-      expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
-    })
-
     // The final review's nit: the owner's own task, still queued when a stop
     // that was not theirs parks the session for good, fails with a notice.
     it("the owner's queued task fails with a notice to them when the stop parks the session for good", async () => {

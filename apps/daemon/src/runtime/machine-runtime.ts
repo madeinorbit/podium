@@ -26,7 +26,6 @@ import {
   EngineBindUnrecoverable,
   HEADLESS_DRIVER_ID,
   type HeadlessRuntime,
-  type HostedTurnIdentity,
   type MachineAgentRuntime,
   type RuntimeDriver,
   type ServerFamilyRuntime,
@@ -136,13 +135,6 @@ export interface DaemonMachineRuntime extends MachineAgentRuntime {
   /** Drop any watch held for a session whose handle is gone or replaced. */
   forgetWatch(sessionId: SessionId): void
   journalledServerProcess(sessionId: SessionId): JournalledServerProcess | undefined
-  /**
-   * The server durably committed a headless turn's result: release the host
-   * that kept it (POD-4614). Rejects on an identity mismatch and releases
-   * nothing. Rides the legacy `headlessTurnAck` frame until the relay grows
-   * an ack verb.
-   */
-  acknowledgeHeadlessTurn(identity: HostedTurnIdentity): Promise<void>
   dispose(): void
 }
 
@@ -447,7 +439,6 @@ export function createDaemonMachineRuntime(input: {
       }
       return undefined
     },
-    acknowledgeHeadlessTurn: (identity) => input.headless.acknowledge(identity),
     journalledServerProcess(sessionId) {
       const matches = journalled(sessionId)
       if (matches.length > 1)

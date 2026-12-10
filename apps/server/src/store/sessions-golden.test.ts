@@ -240,13 +240,11 @@ describe('boolean columns round-trip at their NON-DEFAULT value', () => {
    * satisfy a truthiness check while still being the wrong thing to hand a
    * consumer that compares against `true`.
    */
-  it('persists and reads archived and headless as true, not as 1', async () => {
-    await put({ id: 'flagged', archived: true, headless: true })
+  it('persists and reads archived as true, not as 1', async () => {
+    await put({ id: 'flagged', archived: true })
     const back = await sessions.getSession(asSessionId('flagged'))
     expect(back?.archived).toBe(true)
-    expect(back?.headless).toBe(true)
     expect(typeof back?.archived).toBe('boolean')
-    expect(typeof back?.headless).toBe('boolean')
   })
 
   it('keeps the default FALSE distinguishable, and an upsert can clear a set flag', async () => {
@@ -254,13 +252,12 @@ describe('boolean columns round-trip at their NON-DEFAULT value', () => {
     // pass against an implementation that hard-coded it.
     await put({ id: 'plain' })
     expect((await sessions.getSession(asSessionId('plain')))?.archived).toBe(false)
-    expect((await sessions.getSession(asSessionId('plain')))?.headless).toBe(false)
 
     // `archived` is in the ON CONFLICT set, so a second upsert must be able to
     // move it back down — a write path that only ever ORs the flag on would pass
     // every test above.
-    await put({ id: 'flagged', archived: true, headless: true })
-    await put({ id: 'flagged', archived: false, headless: true })
+    await put({ id: 'flagged', archived: true })
+    await put({ id: 'flagged', archived: false })
     expect((await sessions.getSession(asSessionId('flagged')))?.archived).toBe(false)
   })
 

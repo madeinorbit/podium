@@ -18,7 +18,6 @@ import {
   FeedResumeMessage,
   FeedResyncRequiredMessage,
 } from './feed'
-import { HeadlessActivityMessage } from './headless'
 import { AttentionEventMessage, HostMetricsChangedMessage } from './host'
 import { SetLogLevelMessage } from './logs'
 import { ServerRelocationMessage } from './server-transfer'
@@ -50,7 +49,6 @@ export const SessionDraftChangedMessage = z.object({
 export type SessionDraftChangedMessage = z.infer<typeof SessionDraftChangedMessage>
 
 export const ServerMessage = z.discriminatedUnion('type', [
-  HeadlessActivityMessage,
   WelcomeMessage,
   AttachedMessage,
   TerminalOutcomeMessage,

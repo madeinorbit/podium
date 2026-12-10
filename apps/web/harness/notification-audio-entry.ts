@@ -145,7 +145,7 @@ Reflect.set(window, '__audioStates', () =>
   contexts.map((context) => ({ state: context.state, time: context.currentTime })),
 )
 Reflect.set(window, '__emitNotification', () => {
-  const base = { agentKind: 'codex' as const, headless: false, archived: false }
+  const base = { agentKind: 'codex' as const, archived: false }
   const state = { since: '2026-11-23T00:00:00.000Z', nativeSubagentCount: 0 }
   runInAction(() =>
     phases.set([

@@ -799,12 +799,6 @@ export const SessionMetaEntity = z.object({
   /** Reference inputs independent of birth-issue visibility. Prefix joins by id. */
   refRepoId: RepoIdField.optional(),
   refSeq: z.number().int().optional(),
-  /** True for a headless harness session: a persistent
-   *  harness session driven turn-by-turn by the daemon with NO PTY. It renders
-   *  via the normal transcript pipeline but has no terminal to attach to; the
-   *  web hides it from the ordinary session lists (Phase C). Additive: absent =
-   *  a normal PTY session. */
-  headless: z.boolean().optional(),
   /** This session is a CONCERTMASTER (POD-7211): its person talks to it through
    *  a curated chat, which shows what the agent sends with `podium concertmaster
    *  say`, the person's own messages and the agent's asks, and never the

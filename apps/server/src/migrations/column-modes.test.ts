@@ -67,7 +67,6 @@ const BOOLEAN_COLUMNS = [
   // A session marked as the Concertmaster's own (POD-6951, a1277c5057).
   'sessions.concertmaster',
   'sessions.desired_force',
-  'sessions.headless',
   // The server's lock against the prompt-title fallback (POD-7671).
   'sessions.title_locked',
   'subscriptions.deliver_notify',

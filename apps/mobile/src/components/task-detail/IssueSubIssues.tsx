@@ -90,7 +90,6 @@ export const IssueSubIssues = observer(function IssueSubIssues({
 }: {
   issue: IssueViewModel
   /** Inside a fold whose header already names it. */
-  headless?: boolean
   subIssues?: IssueViewModel[]
   busy: boolean
   commands: IssueCommands

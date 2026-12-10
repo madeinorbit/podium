@@ -49,7 +49,6 @@ describe('session upsert rebase seam', () => {
       lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: 'user',
-      headless: true,
       issueId: null,
       refIssueId: null,
       refLetter: null,

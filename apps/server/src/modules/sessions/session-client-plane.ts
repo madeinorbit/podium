@@ -34,7 +34,6 @@ export interface SessionClientPlanePorts {
   browserOpen: any
   clientControl: import('./client-control').SessionClientControl
   clients: any
-  headless: any
   machineReconciler: SessionMachineReconciler
   machines: Pick<MachinesService, 'ownershipRows' | 'grantsForMachine' | 'toMachine'>
   repository: any
@@ -110,7 +109,7 @@ export class SessionClientPlane {
       durableLabel: session.durableLabel,
       agentKind: session.agentKind,
       cwd: session.cwd,
-      ...(session.headless || driverRequest === 'headless'
+      ...(driverRequest === 'headless'
         ? {
             model: session.requestedModel ?? session.model,
             effort: session.requestedEffort ?? session.effort,
@@ -156,51 +155,6 @@ export class SessionClientPlane {
         ? { createdAtMs: Date.parse(session.createdAt) }
         : {}),
     } as ControlMessage
-  }
-
-  /**
-   * Re-establish a headless session's daemon-side transcript tail.
-   *
-   * DELIBERATELY NOT AWAITED, exactly as before the move. It is re-issued on
-   * every daemon connect, so a missed bind self-heals on the next attach; making
-   * it awaited here would serialise the rebind loop behind daemon round-trips.
-   */
-  rebindHeadless(session: Session): void {
-    if (!session.resume?.value) return
-    void this.ports.headless
-      .headlessBind({
-        sessionId: session.sessionId,
-        agentKind: session.agentKind,
-        cwd: session.cwd,
-        resumeValue: session.resume.value,
-      })
-      .then((r: { ok: boolean; error?: string }) => {
-        if (!r.ok) {
-          log.warn('headless bind failed', {
-            sessionId: session.sessionId,
-            reason: r.error ?? 'unknown',
-          })
-        }
-      })
-  }
-
-  /**
-   * Re-send a NEVER-BOUND headless session's establish frame (POD-4827
-   * review 2) — the attach-time half the turn path must not do itself.
-   *
-   * DELIBERATELY NOT AWAITED, like `rebindHeadless` above: re-issued on
-   * every daemon connect, so a missed establish self-heals on the next
-   * attach. Bound sessions never reach here; the reconciler routes them to
-   * the rebind arm instead.
-   */
-  reestablishHeadless(session: Session): void {
-    if (!session.headless || session.resume?.value) return
-    void this.ports.headless.reestablishHeadless(session.sessionId).catch((error: unknown) => {
-      log.warn('headless re-establish failed', {
-        sessionId: session.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      })
-    })
   }
 
   /** Route a control message to the daemon that owns `machineId` (modules/machines);

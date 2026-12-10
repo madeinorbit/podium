@@ -808,16 +808,16 @@ describe('execution buckets', () => {
     expect(rebuilt.missionBucket?.('history')).toBe('waiting')
   })
 
-  it('includes shell and headless sessions in the raw execution fact', async () => {
+  it('includes shell and ordinary agent sessions in the raw execution fact', async () => {
     const { full } = await open({
       issues: [
         issue('root', 1, null),
         issue('shell-task', 2, 'root', { stage: 'backlog' }),
-        issue('headless-task', 3, 'root', { stage: 'backlog' }),
+        issue('agent-task', 3, 'root', { stage: 'backlog' }),
       ],
       sessions: [
         session('shell', 'shell-task', 'working', { agentKind: 'shell' }),
-        session('headless', 'headless-task', 'working', { headless: true }),
+        session('agent', 'agent-task', 'working'),
       ],
     })
     expect(tracked(() => full.buckets)).toEqual({

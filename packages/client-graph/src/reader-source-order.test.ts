@@ -11,7 +11,7 @@ const stamp = '2026-10-01T00:00:00Z'
 const session = (id: string, group?: string, patch: object = {}): RowRecord => ({
   kind: 'session', id, value: {
     sessionId: id, cwd: '/repo/nested', issueId: 'one', agentKind: 'codex', status: 'hibernated',
-    archived: false, headless: false, machineId: 'machine', createdAt: stamp, lastActiveAt: stamp,
+    archived: false, machineId: 'machine', createdAt: stamp, lastActiveAt: stamp,
     refRepoId: 'repo', refSeq: 1, refLetter: 'A',
     ...(group ? { resume: { kind: 'codex', value: group } } : {}), ...patch,
   },

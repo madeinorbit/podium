@@ -74,7 +74,7 @@ export function deriveTrayItems(
     // offer channel the chat composer bar and native PTY bar render, surfaced
     // here so the tray is action-complete. This replaced the old hardcoded
     // review cards: review-ready work announces itself through an offer.
-    // Same session filter as everywhere else: shells can't offer, headless
+    // Shells cannot offer agent actions.
 
     // Whether ANY eligible session carries an offer — dismissed ones count:
     // an optimistically-hidden offer means the user just acted on it, and the
@@ -85,7 +85,6 @@ export function deriveTrayItems(
       if (
         !session ||
         session.archived ||
-        session.headless === true ||
         session.agentKind === 'shell'
       )
         continue
@@ -123,7 +122,6 @@ export function workingSessionCount(
       if (
         !session ||
         session.archived ||
-        session.headless === true ||
         session.agentKind === 'shell'
       )
         continue

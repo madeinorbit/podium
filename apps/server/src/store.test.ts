@@ -209,7 +209,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     // Same for provenance (issue #60): loadSessions always returns it (null = legacy).
     spawnedBy: null,
     // And the headless flag: always present, default false.
-    headless: false,
     // And the explicit issue attachment (issue-as-workspace): always present, null = unattached.
     issueId: null,
     // Human-facing nice-name fields (#474): always projected, null = not yet named.

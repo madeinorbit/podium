@@ -31,7 +31,6 @@ export async function judgeSessionAccess(
     | 'credentialId'
     | 'accountId'
     | 'machineId'
-    | 'headless'
     | 'selectedDriverId'
     | 'requestedDriverId'
   >,
@@ -48,10 +47,8 @@ export async function judgeSessionAccess(
   })
   if (!stored.ok || stored.credentialId === null) return { ok: true }
   const selected = row.selectedDriverId ?? undefined
-  const driverId = row.headless
-    ? undefined
-    : (row.requestedDriverId ??
-      (selected && driverFamilyForId(selected) === 'server' ? selected : undefined))
+  const driverId = row.requestedDriverId ??
+    (selected && driverFamilyForId(selected) === 'server' ? selected : undefined)
   const access = await resolveSessionAccess(store, {
     harness,
     ...(driverId ? { driverId } : {}),

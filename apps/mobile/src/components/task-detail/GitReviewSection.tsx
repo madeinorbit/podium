@@ -31,7 +31,6 @@ export const GitReviewSection = observer(function GitReviewSection({
   root: string
   machineId?: MachineId
   /** Inside a fold whose header already names it: drop the heading, keep refresh. */
-  headless?: boolean
 }) {
   const size = useDetailSize()
   const hub = useSocketHub()

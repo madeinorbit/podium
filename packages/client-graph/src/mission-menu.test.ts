@@ -200,9 +200,8 @@ it('does not demand handoff catalogs or the attached issue when the feature is h
   }
 })
 
-it('keeps source lanes and targets exact without reading hidden repositories or worktrees, including headless and cwd drift', async () => {
+it('keeps source lanes and targets exact without reading hidden repositories or worktrees, including cwd drift', async () => {
   const work: Array<{ rows: number; elements: number }> = []
-  for (const headless of [false, true])
     for (const scale of [1, 4]) {
       const { pool, view, input } = fixture(scale)
       const repoId = asRepoId('menu-repo')
@@ -233,7 +232,6 @@ it('keeps source lanes and targets exact without reading hidden repositories or 
         ...input.get('session:picked'),
         cwd: '/menu',
         machineId: asMachineId('source'),
-        headless,
       } as SessionView
       const chosen = { ...input.get('issue:chosen'), worktreePath: '/menu' } as IssueNavigationModel
       input.set('session:picked', picked)
@@ -391,7 +389,6 @@ it('distinguishes same-path peers and picks the longest containing source while 
     ...input.get('session:picked'),
     cwd: `${path}/src`,
     machineId: sourceId,
-    headless: true,
   } as SessionView
   input.set('session:picked', picked)
   pool.apply({

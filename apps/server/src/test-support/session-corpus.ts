@@ -20,7 +20,6 @@ export interface CorpusSession {
   createdAt: string
   lastActiveAt: string
   issueId: string | null
-  headless: boolean
   resumeKind: string | null
   resumeValue: string | null
   stoppedAt: string | null
@@ -172,7 +171,6 @@ export async function seedCorpusSessions(store: SessionStore) {
         archived: s.archived,
         workState: index % 9 === 0 ? 'done' : null,
         machineId: store.hostMachine!.id,
-        headless: s.headless,
         issueId: s.issueId === null ? null : asIssueId(s.issueId),
         stoppedAt: s.stoppedAt,
         ...(s.stoppedAt ? { stopReason: 'self' as const } : {}),

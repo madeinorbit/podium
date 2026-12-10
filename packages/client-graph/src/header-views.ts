@@ -279,7 +279,7 @@ function createHeaderViews(pool: MobxPool) {
         }
         if (resident === 'absent') continue
         const member = pool.sessionObject(sid)
-        if (member.archived || member.headless || member.agentKind === 'shell') continue
+        if (member.archived || member.agentKind === 'shell') continue
         sessions.set(sid, member)
         staffed ||= member.open
         asking ||= member.attention

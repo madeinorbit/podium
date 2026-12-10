@@ -1,4 +1,4 @@
-import type { HeadlessOverlay, TurnPreview } from '@podium/client-core/conversation'
+import type { TurnPreview } from '@podium/client-core/conversation'
 import type { ChatBlock, ChatRow, ToolTitleClause } from '@podium/client-core/values'
 import {
   harnessSummaryLine,
@@ -28,9 +28,7 @@ export interface TurnMember {
 }
 
 export function buildTurnPreviewMembers(
-  sessionId: string,
   preview: TurnPreview | null | undefined,
-  overlay: HeadlessOverlay | null | undefined,
 ): TurnMember[] {
   const entries =
     preview?.items.filter((item) => item.kind === 'text' || !isInteractiveTool(item.item)) ?? []
@@ -46,16 +44,7 @@ export function buildTurnPreviewMembers(
             : entry.item,
       },
     }))
-  return overlay?.text === undefined
-    ? []
-    : [
-        {
-          id: `overlay:${sessionId}`,
-          key: `overlay:${sessionId}`,
-          index: -1,
-          block: { item: { id: `overlay:${sessionId}`, role: 'assistant', text: overlay.text } },
-        },
-      ]
+  return []
 }
 
 /** A view companion, keyed by the first structural row. Live text and result

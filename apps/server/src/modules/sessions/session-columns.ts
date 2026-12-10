@@ -49,7 +49,6 @@ export const SESSION_COLUMN_OWNER = {
   durableLabel: 'creation',
   createdAt: 'creation',
   spawnedBy: 'creation',
-  headless: 'creation',
   workflowRunId: 'creation',
   workflowStepId: 'creation',
   agentProfileId: 'creation',

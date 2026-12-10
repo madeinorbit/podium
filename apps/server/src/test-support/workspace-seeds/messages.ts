@@ -112,7 +112,6 @@ export function session(tag: Tag, n: number): SessionRow {
     lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
-    headless: false,
     issueId: null,
     refIssueId: null,
     refLetter: null,

@@ -296,7 +296,6 @@ function seed(
       session('worker-b', 'root', {
         agentState: { phase: 'waiting', since: STAMP, idle: { kind: 'needs-input' } },
       }),
-      session('headless', 'root', { headless: true }),
       session('shell', 'root', { agentKind: 'shell' }),
       session('twin-a', 'root', {
         status: 'hibernated',

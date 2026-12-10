@@ -323,10 +323,7 @@ export class SessionResidency {
   ): 'running' | 'leased' | 'loading' | 'viewed' | 'work' | 'unsettled' | undefined {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return undefined
-    // A headless session is driven turn by turn for as long as its row exists,
-    // and a failed establish (status exited) is retried on machine attach: it
-    // never leaves memory by eviction.
-    if (isRunningStatus(session.status) || session.headless) return 'running'
+    if (isRunningStatus(session.status)) return 'running'
     if (this.leased(sessionId)) return 'leased'
     if (this.loading.has(sessionId)) return 'loading'
     if (this.ports.viewed(sessionId)) return 'viewed'

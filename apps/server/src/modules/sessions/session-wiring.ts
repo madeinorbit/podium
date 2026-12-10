@@ -32,7 +32,6 @@ import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
-import { HeadlessService } from '../sessions/headless'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
@@ -247,7 +246,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       // names it: a removal, an unshare or a member leaving finds the session by
       // it, and its input hold is keyed by it (POD-7594, F5). A headless row
       // keeps its account; it is found by that.
-      if (!session.credentialId && !session.headless) {
+      if (!session.credentialId) {
         const credentialId = stored.credentialId
         await bag.repository.write(
           bag.deps.writers.daemon,
@@ -292,8 +291,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     endUnheld: (sessionId, reason) => bag.daemonLifecycle.applyRecoveryFailed(sessionId, reason),
     raiseGenerations: (entries) => store.observationCheckpoints.raiseGenerations(entries),
     machineAccess: (machineId) => sessionClientPlane.recoveryMachineAccess(machineId),
-    rebindHeadless: (session) => bag.rebindHeadless(session),
-    reestablishHeadless: (session) => bag.reestablishHeadless(session),
     markVolatileSessionDirty: (sessionId, fields) =>
       bag.repository.markVolatileSessionDirty(sessionId, fields),
     write: (session, mutate) => bag.repository.write(bag.deps.writers.daemon, session, mutate),
@@ -544,63 +541,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     ...(bag.deps.recordSpawnPrompt ? { recordSpawnPrompt: bag.deps.recordSpawnPrompt } : {}),
     ...(bag.deps.recordOwnerPrompt ? { recordOwnerPrompt: bag.deps.recordOwnerPrompt } : {}),
     emitSessionCreated: (payload) => bag.bus.emit('session.created', payload),
-  })
-  bag.headless = new HeadlessService({
-    readSession: (sessionId) => bag.residency.ensure(sessionId, 'headless'),
-    durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
-    getSession: (sessionId) => bag.sessions.get(sessionId),
-    registerSession: (session) => bag.registerSession(session),
-    resolveMachine: (requested, cwd, agentKind) =>
-      bag.machines.resolveMachineForAgent(requested, cwd, agentKind),
-    // Headless selection ports remain tracked separately in POD-3605.
-    defaultMachine: () => bag.machines.defaultMachine(),
-    toMachine: (machineId, message) => machines.toMachine(machineId, message),
-    nextRequestId: (prefix) => bag.rpc.nextRequestId(prefix),
-    defaultGeometry: () => ({ ...DEFAULT_GEOMETRY }),
-    // The headless row commits through the writer of whoever asked (POD-6606).
-    persist: (writer, session) => bag.persist(writer, session),
-    write: (writer, session, mutate) => bag.repository.write(writer, session, mutate),
-    broadcastSessions: () => bag.broadcastSessions(),
-    clients: () => bag.clients.values(),
-    // Fenced per frame like the headed paths, so every headless spawn and
-    // reattach carries its own observation generation (POD-4806 review).
-    fenceObservation: (session) => bag.observerIdentity.fence(session),
-    // The same allowed/denied answer the headed reattach probe computes.
-    reattachMachineAccess: async (machineId) =>
-      machineUseDecision(
-        systemPrincipal(store.workspaceId, 'session-rebind'),
-        machineId,
-        await ownershipSnapshotFromMachines(machines),
-      ) === 'granted'
-        ? 'allowed'
-        : 'denied',
-    // The resolver, as a headed launch uses it, for a headless turn's owner
-    // on its machine (POD-6733): the session's account id read as a credential.
-    credentialAccess: async ({ agentKind, accountId, ownerUserId, machineId, sessionId }) => {
-      const stored = await bag.launchConfig.storedCredential({
-        harness: agentKind,
-        accountId,
-        ownerUserId,
-        machineId,
-        sessionId,
-      })
-      if (!stored.ok) return stored
-      return await bag.launchConfig.access({
-        harness: agentKind,
-        credentialId: stored.credentialId,
-        owner: ownerUserId,
-        machineId,
-        sessionId,
-      })
-    },
-    // Late-bound: the gateway is constructed further down; reads inside the
-    // closure stay legal per the file header.
-    relay: () => bag.runtimeGateway,
-    store: () => ({
-      history: (input) => bag.rpc.readTranscript(input, { kind: 'system', id: 'headless-turn' }),
-      snapshot: (sessionId, machineId) =>
-        sessionSnapshot(deps.machineQueries, sessionId, machineId),
-    }),
   })
   // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
   // the running session's and the parked one's with its wake (POD-7919), upserts the retry job.
@@ -1482,7 +1422,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     browserOpen: bag.browserOpen,
     clientControl: bag.clientControl,
     clients: bag.clients,
-    headless: bag.headless,
     machineReconciler,
     machines,
     repository: bag.repository,

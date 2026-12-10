@@ -23,7 +23,6 @@ export interface UseChatLayoutOptions {
   sessionId: SessionId
   active: boolean
   compact: boolean
-  initialTurnRunning: boolean
   initialPendingText: string | undefined
   onInitialPendingSettled?: () => void
   deferInitialTranscript: boolean
@@ -204,7 +203,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const answerAsk = useCallback(
     async (answer: import('./AskUserQuestionCard').AskUserQuestionAnswer) => {
       if ('reply' in answer) {
-        if (view.headless || !view.composer.sendable || !view.composer.deliverable)
+        if (!view.composer.sendable || !view.composer.deliverable)
           throw new Error('The question changed; wait for the current question.')
         scroll.pinToBottom()
         await conversation.replyToAsyncQuestion(answer.reply)

@@ -76,7 +76,6 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
     attentionEvent: noop,
     transcriptDelta: noop,
     turnPreview: noop,
-    headlessActivity: noop,
     sessionOpenUrl: noop,
     sessionOpenUrlResult: noop,
     presenceRoomState: noop,
@@ -242,30 +241,6 @@ describe('SocketHub subscription seam (on/emit)', () => {
 })
 
 describe('Codex review round (#261)', () => {
-  it('subscribeHeadless dedups the same callback and one unsubscribe fully detaches it', () => {
-    const { sock, hub } = setup()
-    hub.connect()
-    sock.open()
-    const seen: unknown[] = []
-    const cb = (e: unknown) => seen.push(e)
-    const un1 = hub.subscribeHeadless(asSessionId('s1'), cb as never)
-    const un2 = hub.subscribeHeadless(asSessionId('s1'), cb as never)
-    expect(un2).toBe(un1) // same registration → same unsubscribe
-    sock.recv({
-      type: 'headlessActivity',
-      sessionId: 's1',
-      event: { kind: 'turn-start' },
-    } as unknown as ServerMessage)
-    expect(seen).toHaveLength(1) // delivered once despite double registration
-    un1()
-    sock.recv({
-      type: 'headlessActivity',
-      sessionId: 's1',
-      event: { kind: 'turn-start' },
-    } as unknown as ServerMessage)
-    expect(seen).toHaveLength(1) // fully detached
-  })
-
   it('a handler registered during an emit starts with the NEXT event, one unsubscribed mid-emit is skipped', () => {
     const { sock, hub } = setup()
     hub.connect()

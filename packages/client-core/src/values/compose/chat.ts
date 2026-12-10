@@ -487,14 +487,12 @@ export function composerState(input: {
         readonly archived?: boolean
       })
     | undefined
-  headless: boolean
-  turnRunning: boolean
   compact: boolean
   /** PHONE ONLY (POD-2471): present, the phone's waking rule
    *  ({@link phoneSessionWaking}) decides; web omits it and keeps {@link sessionWaking}. */
   phoneWakeRequestedAt?: number | null
 }): ComposerState {
-  const { session, headless, turnRunning, compact } = input
+  const { session, compact } = input
   // Archive is retirement, not another parked state. In particular, an
   // archived session may still carry the resume ref that made its final park
   // lossless; that capability must not turn a send into an implicit unarchive.
@@ -523,16 +521,8 @@ export function composerState(input: {
     'phoneWakeRequestedAt' in input
       ? phoneSessionWaking(session, false, input.phoneWakeRequestedAt)
       : sessionWaking(session)
-  // Headless: PTY status is meaningless — a send goes whenever no turn is
-  // running (a turn is one queued unit; the server rejects overlap anyway).
-  const deliverable = headless ? !archived && !turnRunning : sendable || canResume
-  const placeholder = headless
-    ? archived
-      ? 'Session is archived.'
-      : turnRunning
-        ? 'Agent is working. Stop it to interject…'
-        : 'Message the agent…'
-    : archived
+  const deliverable = sendable || canResume
+  const placeholder = archived
       ? 'Session is archived.'
       : terminalError
         ? asSentences(formatAgentError(terminalError), agentErrorRecoveryInstruction(terminalError))
@@ -548,7 +538,7 @@ export function composerState(input: {
     sendable,
     canResume,
     placeholder,
-    ...(archived || (!headless && terminalError) ? { refusalReason: placeholder } : {}),
+    ...(archived || terminalError ? { refusalReason: placeholder } : {}),
   }
 }
 
@@ -581,35 +571,22 @@ export function chatSendRoute(input: {
 
 export function visibleOffer(input: {
   session: Pick<SessionView, 'offer'> | undefined
-  headless: boolean
   dismissedOfferAt: string | null
 }): SessionView['offer'] | null {
-  const { session, headless, dismissedOfferAt } = input
-  if (headless || !session?.offer) return null
+  const { session, dismissedOfferAt } = input
+  if (!session?.offer) return null
   return session.offer.createdAt === dismissedOfferAt ? null : session.offer
 }
 
-/**
- * The working indicator.
- *
- * Headless follows TURN BOUNDARIES rather than PTY-derived agent state, because
- * there is no PTY: the streamed overlay row carries the detail and this is only
- * the one-line badge above the composer.
- */
+/** The working indicator shared by the clients. */
 export function chatActivityState(input: {
   session: Parameters<typeof chatActivity>[0]
-  headless: boolean
-  turnRunning: boolean
   justSent: boolean
   /** PHONE ONLY (POD-2471): see {@link composerState}. */
   phoneWakeRequestedAt?: number | null
 }): ChatActivity | null {
-  const { session, headless, turnRunning, justSent } = input
-  if (!headless)
-    return 'phoneWakeRequestedAt' in input
-      ? phoneChatActivity(session, justSent, undefined, input.phoneWakeRequestedAt)
-      : chatActivity(session, justSent)
-  if (turnRunning) return { label: 'Working…', tone: 'working' }
-  if (justSent) return { label: 'Sending', tone: 'idle', transient: 'just-sent' }
-  return null
+  const { session, justSent } = input
+  return 'phoneWakeRequestedAt' in input
+    ? phoneChatActivity(session, justSent, undefined, input.phoneWakeRequestedAt)
+    : chatActivity(session, justSent)
 }

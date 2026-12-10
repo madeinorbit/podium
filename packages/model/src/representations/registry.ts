@@ -258,8 +258,7 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     composition: {
       state: 'declared-legitimate-restatement',
       reason:
-        'a version-tolerant predicate input: it also extends HeadlessFields, so the one member ' +
-        'that is shared vocabulary is already composed and the rest is deliberate tolerance.',
+        'a version-tolerant predicate input whose structural members deliberately accept older rows.',
       enforcedBy:
         'identity/session-identity.test.ts, which feeds it rows carrying only the structural ' +
         'members and asserts the dedupe still collapses them.',

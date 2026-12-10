@@ -51,7 +51,6 @@ function fixture(size: number) {
       ].map((value) => ({ kind: 'issue' as const, id: value.id, value })),
       ...[
         session,
-        { ...session, sessionId: 'headless', refLetter: 'B', headless: true },
         { ...session, sessionId: 'dead', refLetter: 'C', status: 'exited' },
         { ...session, sessionId: 'archived', refLetter: 'D', archived: true },
         { ...session, sessionId: 'shell', refLetter: 'E', agentKind: 'shell' },

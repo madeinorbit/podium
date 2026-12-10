@@ -249,7 +249,6 @@ type ChatViewProps = {
   sessionId: SessionId
   active?: boolean
   compact?: boolean
-  initialTurnRunning?: boolean
   initialPendingText?: string
   onInitialPendingSettled?: () => void
   deferInitialTranscript?: boolean
@@ -277,7 +276,6 @@ const ConversationChatView = observer(function ConversationChatView({
   sessionId,
   active = true,
   compact = false,
-  initialTurnRunning = false,
   initialPendingText,
   onInitialPendingSettled,
   deferInitialTranscript = false,
@@ -292,9 +290,7 @@ const ConversationChatView = observer(function ConversationChatView({
   active?: boolean
 
   compact?: boolean
-  /** Query-backed headless state for clients that mounted after turn-start. */
-  initialTurnRunning?: boolean
-  /** The first prompt shown optimistically while the freshly-created headless
+  /** The first prompt shown optimistically while the freshly-created session's
    * transcript catches up to the thread/session swap. */
   initialPendingText?: string
   /** Called once a message record or transcript entry replaces the first prompt. */
@@ -315,7 +311,6 @@ const ConversationChatView = observer(function ConversationChatView({
     sessionId,
     active,
     compact,
-    initialTurnRunning,
     deferInitialTranscript,
     ...(initialPendingText !== undefined
       ? { initialPendingText }

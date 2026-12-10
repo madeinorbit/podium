@@ -76,7 +76,6 @@ export const SERVER_PLANE_CLASS = {
   agentExit: 'stream.live',
   // ADR 7 D5: keystroke volume; durable recovery via the entity path.
   sessionDraftChanged: 'stream.live',
-  headlessActivity: 'stream.live',
   /**
    * The in-progress half of a turn (POD-2293). `stream.live` by the same
    * argument as `transcriptDelta` and more strongly: this frame is a SNAPSHOT of
@@ -185,7 +184,6 @@ export const CONTROL_PLANE_CLASS = {
   workspaceCleanRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
-  headlessTurnAck: 'control.command',
   usageRequest: 'control.command',
   spawn: 'control.command',
   // A live session's access after a reconnect (credential management §8).

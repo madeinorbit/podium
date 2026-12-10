@@ -109,7 +109,6 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     archived: false,
     workState: null,
     machineId: TEST_MACHINE_ID,
-    headless: false,
     issueId: null,
     stoppedAt: null,
     ...patch,
@@ -174,12 +173,6 @@ async function fixture(
       issueId: id('unrelated-1'),
       resumeKind: 'codex',
       resumeValue: 'c-shared',
-    }),
-    session(owner, 'headless', {
-      issueId: id('t1'),
-      headless: true,
-      resumeKind: 'codex',
-      resumeValue: 'c-worker',
     }),
     session(owner, 'gone', { issueId: id('t1'), status: 'live' }),
   ]

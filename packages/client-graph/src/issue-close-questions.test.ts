@@ -77,7 +77,6 @@ it('maintains canonical web session concerns without counting archives, shells o
   const f = fixture([
     issue('target'),
     session('working'),
-    session('headless', { headless: true }),
     session('offer', { offer: { message: 'Choose', actions: [], createdAt: old } }),
     session('archive', { archived: true }),
     session('shell', { agentKind: 'shell', busy: true }),
@@ -132,7 +131,7 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })
     expect(seen).toEqual({ offers: 0, working: 0 })
-    f.fresh([issue('target'), session('fresh', { headless: true })])
+    f.fresh([issue('target'), session('fresh')])
     expect(seen).toEqual({ offers: 0, working: 1 })
   } finally {
     stop()

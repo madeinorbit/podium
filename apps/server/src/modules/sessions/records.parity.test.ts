@@ -286,7 +286,7 @@ describe('durable session records: the database answers as the session does', ()
     // Only the running ones (and the headless ones, resident while their row
     // exists) are in memory.
     expect(map.size).toBe(
-      ids.filter((id) => isRunningStatus(records.get(id)!.status) || records.get(id)!.headless)
+      ids.filter((id) => isRunningStatus(records.get(id)!.status))
         .length,
     )
     console.log(
@@ -519,7 +519,6 @@ describe('durable session records: the database answers as the session does', ()
           archived: s.archived,
           workState: null,
           machineId: store.hostMachine!.id,
-          headless: s.headless,
           issueId: s.issueId === null ? null : asIssueId(s.issueId),
           stoppedAt: s.stoppedAt,
           ...(parent ? { spawnedBy: `session:${parent}` } : {}),

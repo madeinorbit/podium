@@ -66,7 +66,6 @@ import { credentialIdForRef } from '../credentials/credential-ref'
 import type { WriteFunnel } from '../funnel'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
-import type { HeadlessService } from '../sessions/headless'
 import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
@@ -250,7 +249,6 @@ export class SessionLifecycle {
   private readonly rpc!: DaemonRpcService
   private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
     this.machines.toPtyInput(machineId, input)
-  readonly headless!: HeadlessService
   /** Durable viewer/shared-surface state, isolated behind explicit ports. */
   readonly state!: SessionStateService
   /** Backend auto-continue loop — re-arms retryable errored agents. */
@@ -463,12 +461,6 @@ export class SessionLifecycle {
   }
   onMachineDetached(...args: any[]): void {
     ;(this.sessionClientPlane as any).onMachineDetached(...args)
-  }
-  private rebindHeadless(...args: any[]): void {
-    ;(this.sessionClientPlane as any).rebindHeadless(...args)
-  }
-  private reestablishHeadless(...args: any[]): void {
-    ;(this.sessionClientPlane as any).reestablishHeadless(...args)
   }
   private pushPriorities(): void {
     this.state.pushPriorities()

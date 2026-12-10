@@ -129,8 +129,6 @@ export interface SessionInit {
    *  exist without one; every live spawn supplies it. */
   delegation?: import('@podium/model').SessionDelegation
   createdBy?: Attribution
-  /** True for a headless harness session (no PTY). */
-  headless?: boolean
   /** The driver the daemon decided on, restored from the row (POD-2290). */
   selectedDriverId?: string
   /** Concrete driver requested at birth; durable lifecycle configuration. */
@@ -316,8 +314,6 @@ export class Session {
   readonly workflowRunId: string | undefined
   readonly workflowStepId: string | undefined
   readonly agentProfileId: string | undefined
-  /** True for a headless harness session (no PTY) — immutable for the row's life. */
-  readonly headless: boolean
   /** Explicit issue attachment (issue-as-workspace) — mutable: the agent can
    *  re-home itself (attach) and the user can move a session between issues. */
   readonly issueId: IssueId | undefined
@@ -783,7 +779,6 @@ export class Session {
     this.workflowRunId = identity.workflowRunId
     this.workflowStepId = identity.workflowStepId
     this.agentProfileId = identity.agentProfileId
-    this.headless = identity.headless
     this.terminal = new SessionTerminal({
       sessionId: init.sessionId,
       agentKind: init.agentKind,
@@ -1353,7 +1348,6 @@ export class Session {
       ...(this.delegation ? { delegation: this.delegation } : {}),
       ...(this.createdBy ? { createdBy: this.createdBy } : {}),
       machineId: d.machineId,
-      headless: this.headless,
       issueId: d.issueId ?? null,
       refIssueId: d.refIssueId,
       refLetter: d.refLetter,
@@ -1384,7 +1378,7 @@ export class Session {
     return this.lifecycleDriverRequest()
   }
 
-  /** Preserve pre-requested-driver headless rows without turning terminal or unknown selections into policy. */
+  /** Recover a concrete server selection without treating terminal or unknown selections as policy. */
   lifecycleDriverRequest(): string | undefined {
     if (this.requestedDriverId) return this.requestedDriverId
     const selectedFamily = driverFamilyForId(this.selectedDriverId ?? '')
