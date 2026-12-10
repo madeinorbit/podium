@@ -280,13 +280,14 @@ export const MACHINE_REPORT_KINDS = {
     body: SessionTitleReport,
     maxBytes: SESSION_TITLE_REPORT_MAX_BYTES,
   }),
-  /** The tip of one ref the machine watches (POD-7677), keyed by repository and ref. */
+  /** One registered repository's root and worktrees, keyed by its registered path. */
   repositoryCheckouts: machineReportKind({
     kind: 'repositoryCheckouts',
     form: 'value',
     body: RepositoryCheckoutsReport,
     maxBytes: REPOSITORY_CHECKOUTS_REPORT_MAX_BYTES,
   }),
+  /** The tip of one ref the machine watches (POD-7677), keyed by repository and ref. */
   gitRefTip: machineReportKind({
     kind: 'gitRefTip',
     form: 'value',
