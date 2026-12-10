@@ -27,9 +27,6 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
   const calls: string[] = []
   /** The session's open `session.run` command, by session (POD-7680). */
   const open: Record<string, string | undefined> = {}
-  /** The session's newest ended run, by session. */
-  const ended: Record<string, { id: string; revision: number | undefined } | undefined> = {}
-  const settled: string[] = []
   const cancelled: string[] = []
   /** The `selfStop` each stop was asked with, in order (POD-6422). */
   const selfStops: boolean[] = []
@@ -61,10 +58,6 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
       const command = open[id]
       return command ? { id: command } : undefined
     },
-    endedRun: async (id) => ended[id],
-    settleRun: async (command) => {
-      settled.push(command)
-    },
     cancelRun: async (command) => {
       cancelled.push(command)
     },
@@ -86,8 +79,6 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
     selfStops,
     acks,
     open,
-    ended,
-    settled,
     cancelled,
     answerWith: (fn: (verb: string) => Promise<LifecycleOutcome>) => {
       answer = fn
@@ -263,20 +254,10 @@ describe('SessionLifecycleController', () => {
       expect(f.acks).toEqual([])
     })
 
-    it('a run for this revision that ended unsettled is settled, not asked again', async () => {
-      const f = fixture({ [S]: row('hibernated', 'running', 2, 1) })
-      f.ended[S] = { id: 'run-a', revision: 2 }
-      expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'acknowledged', revision: 2 })
-      expect(f.settled).toEqual(['run-a'])
-      expect(f.calls).toEqual([])
-    })
-
-    it('an ended run of an older revision does not answer a newer one', async () => {
+    it('a pending revision with no open run asks for a run (an ended run left nothing to settle)', async () => {
       const f = fixture({ [S]: row('hibernated', 'running', 3, 2) })
-      f.ended[S] = { id: 'run-a', revision: 2 }
       f.answerWith(requested)
       await f.controller.reconcile(S)
-      expect(f.settled).toEqual([])
       expect(f.calls).toEqual(['run:s1:3'])
     })
 

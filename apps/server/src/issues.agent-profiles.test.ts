@@ -92,9 +92,6 @@ async function withProfiles(agentProfiles: AgentProfileService, store: SessionSt
 const spawnedWith = (spawnSession: ReturnType<typeof vi.fn>) =>
   (spawnSession.mock.calls.at(-1) as [Record<string, unknown>] | undefined)?.[0]
 
-const worktreeAdds = (repoOp: ReturnType<typeof vi.fn>) =>
-  repoOp.mock.calls.filter(([op]) => op === 'worktreeAdd').length
-
 /** A session record for an issue, as the fleet would show one after a spawn. */
 const sessionOn = (issueId: string, cwd: string): SessionMeta =>
   ({
@@ -443,12 +440,12 @@ describe('agent profile inheritance on start', () => {
 })
 
 /**
- * POD-6119: Start must report what happened. A spawn that throws is a failure the
- * caller sees, a retry finishes the start rather than claiming it, and a proposal
- * whose start failed stays among the proposals.
+ * POD-6119, POD-8068: Start must report what happened. The issue's columns, its planned
+ * worktree and the session are written in one transaction, so a spawn that throws leaves
+ * the issue exactly as it was, and a retry is a first start again.
  */
 describe('start failures and retries', () => {
-  it('a proposal whose spawn fails goes back to proposed; the retry spawns from the same worktree', async () => {
+  it('a proposal whose session write fails stays a proposal with nothing written; the retry starts it', async () => {
     const { svc, spawnSession, repoOp } = await harness()
     const proposal = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -460,28 +457,29 @@ describe('start failures and retries', () => {
     await expect(svc.gitWorkflow.start(proposal.id)).rejects.toThrow(/not logged in/)
     const failed = await svc.reports.get(proposal.id)
     expect(failed).toMatchObject({ stage: 'proposed' })
-    expect(failed?.worktreePath).toBeTruthy()
+    expect(failed?.worktreePath ?? null).toBeNull()
+    expect(failed?.branch ?? null).toBeNull()
     // Design §4.3: the assignee is the task's human owner, which a start, and so
     // a failed start, never touches (POD-6287).
     expect(failed?.assignee).toBe(firstAdminMemberId())
 
     const retried = await svc.gitWorkflow.start(proposal.id)
     expect(spawnSession).toHaveBeenCalledTimes(2)
-    expect(worktreeAdds(repoOp)).toBe(1)
-    expect(retried).toMatchObject({ stage: 'in_progress', worktreePath: failed?.worktreePath })
+    expect(repoOp).not.toHaveBeenCalled()
+    expect(retried).toMatchObject({ stage: 'in_progress', worktreePending: true })
     expect(retried).toHaveProperty('agentId', 's1')
   })
 
-  it('a non-proposal keeps its started stage after a failed spawn, and a retry still spawns', async () => {
+  it('a non-proposal keeps its stage after a failed session write, and a retry still spawns', async () => {
     const { svc, spawnSession } = await harness()
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Backlog',
       startNow: false,
     })
-    spawnSession.mockRejectedValueOnce(new Error('machine offline'))
-    await expect(svc.gitWorkflow.start(issue.id)).rejects.toThrow(/offline/)
-    expect(await svc.reports.get(issue.id)).toMatchObject({ stage: 'in_progress' })
+    spawnSession.mockRejectedValueOnce(new Error('unknown machine'))
+    await expect(svc.gitWorkflow.start(issue.id)).rejects.toThrow(/unknown machine/)
+    expect(await svc.reports.get(issue.id)).toMatchObject({ stage: 'backlog' })
     const retried = await svc.gitWorkflow.start(issue.id)
     expect(spawnSession).toHaveBeenCalledTimes(2)
     expect(retried).toHaveProperty('agentId', 's1')
@@ -501,30 +499,23 @@ describe('start failures and retries', () => {
     expect(again).not.toHaveProperty('agentId')
   })
 
-  it('two starts of the same issue at once launch one session', async () => {
-    const { svc, spawnSession, repoOp } = await harness()
+  it('two starts of the same issue at once launch one session: the row decides (B9)', async () => {
+    const { svc, spawnSession, sessions } = await harness()
     const proposal = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Double click',
       startNow: false,
       stage: 'proposed',
     })
-    let release: () => void = () => {}
-    spawnSession.mockImplementationOnce(
-      async () =>
-        await new Promise((resolve) => {
-          release = () => resolve({ sessionId: asSessionId('s1'), machine: 'm' })
-        }),
-    )
-    const first = svc.gitWorkflow.start(proposal.id)
-    const second = svc.gitWorkflow.start(proposal.id)
-    await vi.waitFor(() => expect(spawnSession).toHaveBeenCalledTimes(1))
-    // A joiner asking for something else is refused rather than silently ignored.
-    await expect(svc.gitWorkflow.start(proposal.id, 'codex')).rejects.toThrow(/already starting/)
-    release()
-    const [a, b] = await Promise.all([first, second])
+    spawnSession.mockImplementation(async (o: { cwd: string }) => {
+      sessions.push(sessionOn(proposal.id, o.cwd))
+      return { sessionId: asSessionId('s1'), machine: 'm' }
+    })
+    const [a, b] = await Promise.all([
+      svc.gitWorkflow.start(proposal.id),
+      svc.gitWorkflow.start(proposal.id),
+    ])
     expect(spawnSession).toHaveBeenCalledTimes(1)
-    expect(worktreeAdds(repoOp)).toBe(1)
-    expect(b).toEqual(a)
+    expect(b.worktreePath).toBe(a.worktreePath)
   })
 })

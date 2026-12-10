@@ -36,6 +36,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { repoOpCommand } from '../../daemon/src/repo-op'
 import { systemPrincipal, userCommandPrincipal } from './command-principal'
 import { sessionsForIssue } from './issue-util'
+import { ledgerFor } from './ledger-composition'
 import { MODEL_CATALOG_VERSION } from './model-catalog'
 import { complete } from './modules/inference/complete'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
@@ -43,6 +44,7 @@ import { type IssueDeps, IssueService } from './modules/issues/service'
 import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
+import { worktreePartition } from './modules/issues/worktree-partition'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -110,6 +112,40 @@ async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string 
     clearSessionOffer,
     onWorktreesChanged,
   }
+}
+
+/**
+ * The run's first step made the planned worktree (POD-8068): the run's end clears the pending
+ * mark. A test about what happens once the folder exists says so with this.
+ */
+async function folderMade(store: SessionStore, id: string): Promise<void> {
+  const row = await store.issues.getIssue(id)
+  if (!row?.worktreePendingSince) return
+  await seedRows(
+    store,
+    async () =>
+      await store.issues.upsertIssue(fixtureWriteScope(), { ...row, worktreePendingSince: null }),
+  )
+}
+
+/**
+ * What a `worktree.ensure` needs to be created: the host's `machines` row, and the store's ledger
+ * (its status record is written with the command).
+ */
+async function hostMachineRow(store: SessionStore): Promise<void> {
+  ledgerFor(store, { effectExecutors: { get: () => undefined }, now: Date.now })
+  await seedRows(
+    store,
+    async () =>
+      await store.machines.upsertMachine({
+        id: store.hostMachine!.id,
+        name: 'host',
+        hostname: 'host',
+        tokenHash: 'test',
+        ownerUserId: firstAdminMemberId(),
+        assignment: { server: false, agentExecution: true },
+      }),
+  )
 }
 
 /** A stored member as `IssueArtifactStore.readStream` answers it; null when absent. */
@@ -1440,7 +1476,7 @@ describe('IssueService archive cascade to sessions (#133)', () => {
  * checkout it left behind was ~82 of the ~100 stale worktrees on the origin host.
  *
  * The invariant under every case here: the branch survives. Freeing is reversible
- * (`ensureWorktree` rebuilds from the branch on resume / start / add-session),
+ * (the run's first step rebuilds it from the branch on resume / start / add-session),
  * refusing is safe — so the only unacceptable outcome, discarding uncommitted
  * work, is the one no automatic path can produce.
  */
@@ -1616,9 +1652,9 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
 })
 
 /**
- * After free (stop / archive): worktreePath is null, branch survives.
- * Resume already rebuilt via ensureWorktree; NEW-agent paths must too —
- * otherwise the only way back in is an old session (POD-580).
+ * After free (stop / archive): worktreePath is null, branch survives. A NEW agent plans the
+ * branch's worktree again, and its run's first step attaches the existing branch: the plan
+ * carries no `create`, so no `-b` is ever tried (POD-580, POD-8068).
  */
 describe('new agent after worktree free (POD-580)', () => {
   /** Branch kept, checkout gone — the post-free row shape. */
@@ -1636,36 +1672,24 @@ describe('new agent after worktree free (POD-580)', () => {
     return w
   }
 
-  it('addSession rebuilds via worktreeAddExisting then spawns into it', async () => {
-    const { svc, deps, store } = await harness()
+  it('addSession plans the existing branch and spawns into it', async () => {
+    const { svc, deps } = await harness()
     const w = await freedWithBranch(svc)
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: true, output: 'Preparing worktree' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
     await svc.gitWorkflow.addSession(w.id)
-
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/r',
-      { path: '/r/.worktrees/issue-x', branch: 'issue/x' },
-      store.hostMachine!.id,
-    )
+    expect(deps.repoOp).not.toHaveBeenCalled()
     expect((await svc.reports.get(w.id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: '/r/.worktrees/issue-x',
         issueId: w.id,
+        workFolder: {
+          issueId: w.id,
+          repoPath: '/r',
+          path: '/r/.worktrees/issue-x',
+          branch: 'issue/x',
+        },
       }),
     )
-    // Never tried to create the branch again (-b would fail: branch exists).
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAdd',
-      ),
-    ).toBe(true)
   })
 
   it('addSession still refuses when neither worktree nor branch is recorded', async () => {
@@ -1678,57 +1702,38 @@ describe('new agent after worktree free (POD-580)', () => {
     await expect(svc.gitWorkflow.addSession(w.id)).rejects.toThrow(/issue not started/)
   })
 
-  it('start attaches the preserved branch (worktreeAddExisting) and spawns a new agent', async () => {
-    const { svc, deps, store } = await harness()
+  it('start plans the preserved branch and spawns a new agent', async () => {
+    const { svc, deps } = await harness()
     const w = await freedWithBranch(svc, 'Restart me')
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: true, output: 'Preparing worktree' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
     const started = await svc.gitWorkflow.start(w.id)
-
     expect(started.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(started.branch).toBe('issue/x')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/r',
-      { path: '/r/.worktrees/issue-x', branch: 'issue/x' },
-      store.hostMachine!.id,
-    )
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAdd',
-      ),
-    ).toBe(true)
+    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: '/r/.worktrees/issue-x',
         issueId: w.id,
+        workFolder: expect.not.objectContaining({ create: expect.anything() }),
       }),
     )
   })
 
-  it('start still creates a fresh branch with worktreeAdd when none is recorded', async () => {
-    const { svc, deps, store } = await harness()
+  it('start plans a fresh branch, made from the parent, when none is recorded', async () => {
+    const { svc, deps } = await harness()
     const w = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Brand new',
       startNow: false,
     })
     await svc.gitWorkflow.start(w.id)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      expect.objectContaining({ branch: 'issue/1-brand-new' }),
-      store.hostMachine!.id,
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({
+          branch: 'issue/1-brand-new',
+          create: expect.any(Object),
+        }),
+      }),
     )
-    expect(
-      (deps.repoOp as ReturnType<typeof vi.fn>).mock.calls.every(
-        (c: unknown[]) => c[0] !== 'worktreeAddExisting',
-      ),
-    ).toBe(true)
   })
 })
 
@@ -1880,12 +1885,7 @@ describe('IssueService.start', () => {
     expect(started.worktreePath).toBe('/r/.worktrees/issue-1-fix-login')
     expect(started.machineId).toBe(store.hostMachine!.id)
     expect(deps.resolveMachine).toHaveBeenCalledWith(undefined, '/r')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      { path: '/r/.worktrees/issue-1-fix-login', branch: 'issue/1-fix-login', startPoint: 'main' },
-      store.hostMachine!.id,
-    )
+    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith({
       cwd: '/r/.worktrees/issue-1-fix-login',
       issueId: created.id,
@@ -1896,6 +1896,14 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${created.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: {
+        issueId: created.id,
+        repoPath: '/r',
+        path: '/r/.worktrees/issue-1-fix-login',
+        branch: 'issue/1-fix-login',
+        create: { startPoint: 'refs/heads/main' },
+      },
+      issueWorktree: expect.objectContaining({ issueId: created.id, issueStart: true }),
     })
   })
 
@@ -1915,31 +1923,41 @@ describe('IssueService.start', () => {
 
     expect(deps.resolveMachine).toHaveBeenCalledWith(undefined, '/remote/repo')
     expect(started.machineId).toBe(selected)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/remote/repo',
-      expect.objectContaining({ branch: 'issue/1-repo-affine' }),
-      selected,
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: selected,
+        workFolder: expect.objectContaining({
+          repoPath: '/remote/repo',
+          branch: 'issue/1-repo-affine',
+        }),
+      }),
     )
-    expect(deps.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ machineId: selected }))
   })
 
   it('validates an unpinned start against the catalog of the machine it starts on', async () => {
     const { svc, deps, store } = await harness()
     const machineId = asMachineId('catalog-remote')
     deps.resolveMachine = vi.fn(async () => machineId)
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'server-model', label: 'Server model' }] },
-    })
-    await store.settings.setModelCatalog({
-      machineId,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'server-model', label: 'Server model' }] },
+        }),
+    )
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote catalog',
@@ -1957,12 +1975,16 @@ describe('IssueService.start', () => {
 
   it('with no machine online, a stale catalog never blocks placement (POD-3911)', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'old-model', label: 'Old model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'old-model', label: 'Old model' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'No daemon',
@@ -1999,12 +2021,16 @@ describe('IssueService.start', () => {
     )
     const machineId = asMachineId('added-session-remote')
     deps.resolveMachine = vi.fn(async () => machineId)
-    await store.settings.setModelCatalog({
-      machineId,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1,
-      byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1,
+          byAgent: { 'claude-code': [{ value: 'remote-model', label: 'Remote model' }] },
+        }),
+    )
     const catalog = vi.spyOn(store.settings, 'getModelCatalog')
     await svc.gitWorkflow.addSession(created.id)
     expect(catalog).toHaveBeenCalledExactlyOnceWith(machineId)
@@ -2013,43 +2039,26 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('fires onWorktreesChanged with the issue repoPath after a successful worktree add (POD-665)', async () => {
-    const { svc, onWorktreesChanged, store } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Fix login',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(onWorktreesChanged).toHaveBeenCalledWith('/r', store.hostMachine!.id)
-  })
-
-  it('does NOT fire onWorktreesChanged when worktreeAdd fails (POD-665)', async () => {
-    const { svc, deps, onWorktreesChanged } = await harness()
-    deps.repoOp = vi.fn(async () => ({ ok: false, output: 'boom' }))
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Fix login',
-      startNow: false,
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/worktree add failed/)
-    expect(onWorktreesChanged).not.toHaveBeenCalled()
-  })
-
   /* POD-3911, POD-3218. A STORED model is inherited, not chosen for this start:
    * one the catalog does not know falls back to Auto and the start goes ahead,
    * and the profile is cleared so the issue shows what it actually runs. Only an
    * explicit `--model` is refused (see "refuses a nonsense model" below). */
   it('starts on Auto when the stored model is one the catalog does not know', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: {
-        'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] }],
-      },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: {
+            'claude-code': [
+              { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
+            ],
+          },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Typo model',
@@ -2076,12 +2085,16 @@ describe('IssueService.start', () => {
       normalizeSettings({
         roles: { coding: { accountId: 'native:claude-code', model: 'Codex', effort: 'auto' } },
       })
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'First task',
@@ -2095,17 +2108,21 @@ describe('IssueService.start', () => {
 
   it('keeps an inherited effort the chosen model takes, drops one it does not', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: {
-        'claude-code': [
-          { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
-          { value: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: [] },
-        ],
-      },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: {
+            'claude-code': [
+              { value: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'high'] },
+              { value: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: [] },
+            ],
+          },
+        }),
+    )
     const keeps = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Keeps',
@@ -2130,12 +2147,16 @@ describe('IssueService.start', () => {
 
   it('force lets an unlisted issue model start', async () => {
     const { svc, deps, store } = await harness()
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { 'claude-code': [{ value: 'claude-opus-4-8', label: 'Opus 4.8' }] },
+        }),
+    )
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Forced model',
@@ -2148,104 +2169,58 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('routes worktree creation and the spawn to the issue machine when pinned', async () => {
+  /**
+   * POD-8068: a start is rows only. The issue's planned worktree is written with the pending
+   * mark, and it rides the session's run as its first step; the server asks no git and waits
+   * for no machine.
+   */
+  it('a pinned start plans the worktree on the pin and asks no git', async () => {
     const { svc, deps } = await harness()
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
+      parentBranch: 'main',
     })
-    expect(created.machineId).toBe('mach-b')
     const started = await svc.gitWorkflow.start(created.id)
-    expect(started.machineId).toBe('mach-b')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/r',
-      expect.objectContaining({ branch: 'issue/1-remote' }),
-      'mach-b',
-    )
-    expect(deps.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'mach-b' }))
-    await svc.gitWorkflow.addSession(created.id)
-    expect(deps.spawnSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ machineId: 'mach-b' }),
-    )
+    const path = '/r/.worktrees/issue-1-remote'
+    expect(started).toMatchObject({
+      machineId: 'mach-b',
+      branch: 'issue/1-remote',
+      worktreePath: path,
+      worktreePending: true,
+      stage: 'in_progress',
+    })
+    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.resolveMachine).not.toHaveBeenCalled()
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: 'mach-b',
+        cwd: path,
+        workFolder: {
+          issueId: created.id,
+          repoPath: '/r',
+          path,
+          branch: 'issue/1-remote',
+          create: { startPoint: 'refs/heads/main' },
+        },
+        issueWorktree: expect.objectContaining({
+          issueId: created.id,
+          issueStart: true,
+          before: expect.objectContaining({ worktreePath: null, branch: null, stage: 'backlog' }),
+          wrote: expect.objectContaining({
+            worktreePath: path,
+            branch: 'issue/1-remote',
+            machineId: 'mach-b',
+            stage: 'in_progress',
+          }),
+        }),
+      }),
+    )
   })
 
-  /**
-   * A machine-pinned start has to REACH the target before it builds anything (POD-1424).
-   *
-   * Two faults, one order. The repository must be resolved by IDENTITY — two machines
-   * have two layouts, so comparing the source path literally made a present repo read as
-   * absent and refused the pin on every correctly-configured second machine. And the
-   * start point must EXIST there, because our branches are on no shared remote, so a
-   * clone has nowhere to fetch them from.
-   */
-  it('materialises the repo and the start point on the target BEFORE the worktree add', async () => {
-    // Two checkouts of the SAME repository, one per machine — the shape
-    // ensureTargetRepo produces. Identity is origin-derived, so the differing paths
-    // resolve to one repoId and the guard lets the move through. The source is the
-    // harness's own '/r', reported WITH the origin: `addRepo` never overwrites a
-    // reported row, so a second, origin-bearing '/r' elsewhere cannot give the
-    // issue that identity.
-    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
-    const order: string[] = []
-    await seedRows(
-      store,
-      async () =>
-        await store.repos.addRepo(
-          '/home/till/src/podium',
-          asMachineId('mach-b'),
-          'https://example.test/podium.git',
-        ),
-    )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async ({ repoPath, machineId, startPoint }) => {
-      order.push(`prepare:${repoPath}:${machineId}:${startPoint}`)
-      // The target's path is NOT the source's — that is the whole point of resolving
-      // by identity rather than comparing paths.
-      return { repoPath: '/home/till/src/podium' }
-    })
-    deps.repoOp = vi.fn(async (op: string) => {
-      order.push(`repoOp:${op}`)
-      return { ok: true, output: '' }
-    }) as typeof deps.repoOp
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
-    })
-    await svc.gitWorkflow.start(created.id)
-
-    // ORDER is the assertion: a worktree add that ran first would fail on exactly the
-    // start point this exists to provide.
-    expect(order[0]).toBe('prepare:/r:mach-b:main')
-    expect(order[1]).toBe('repoOp:worktreeAdd')
-    // …and the add must use the path the TARGET has, not the source's.
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/home/till/src/podium',
-      expect.objectContaining({ startPoint: 'main' }),
-      'mach-b',
-    )
-    // The offline pre-flight still runs, now against the RESOLVED path — which is the
-    // only path it could ever have been right about.
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-  })
-
-  it('moves repoPath ONTO the target with the worktree, so the pair stays consistent', async () => {
-    // POD-1461. Leaving repoPath on the source produced a row whose repoPath said one
-    // machine and whose worktreePath + machineId said another, and every later path
-    // derived from that pair went to the wrong host — observed as a stop that ran
-    // `git -C <source> worktree remove <target>/...` and died with Permission denied,
-    // orphaning the checkout on the target.
-    // Two checkouts of the SAME repository, one per machine — the shape
-    // ensureTargetRepo produces. Identity is origin-derived, so the differing paths
-    // resolve to one repoId and the guard lets the move through. The source is the
-    // harness's '/r', reported with the origin (see the test above).
+  it("a pinned start onto another layout plans in the pin's checkout, by identity", async () => {
     const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
     await seedRows(
       store,
@@ -2256,133 +2231,148 @@ describe('IssueService.start', () => {
           'https://example.test/podium.git',
         ),
     )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async () => ({ repoPath: '/home/till/src/podium' }))
+    deps.findRepoOnMachine = vi.fn(async () => '/home/till/src/podium')
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
     })
     const started = await svc.gitWorkflow.start(created.id)
-    // The three fields that must agree, because the file-browser root, the sidebar
-    // worktree and the cwd of the next spawn all derive from them together.
+    // repoPath travels with the worktree (POD-1461).
     expect((await svc.reports.commandResult(started)).repoPath).toBe('/home/till/src/podium')
-    expect(started.worktreePath?.startsWith('/home/till/src/podium/')).toBe(true)
-    expect(started.machineId).toBe('mach-b')
-  })
-
-  it('starts from the commit id when the branch had to be SHIPPED to the target', async () => {
-    // A bundled branch arrives as OBJECTS, not as a ref: on vmi the commit resolved and
-    // FETCH_HEAD held it while `rev-parse issue/1424-…` still said "Needed a single
-    // revision". A branch name is machine-local; a commit id is not. So the worktree add
-    // must start from whatever the TARGET can resolve, which prepareMachineStart returns.
-    // The source is the harness's '/r', reported with the origin (see above).
-    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
-    await seedRows(
-      store,
-      async () =>
-        await store.repos.addRepo(
-          '/home/till/src/podium',
-          asMachineId('mach-b'),
-          'https://example.test/podium.git',
-        ),
-    )
-    deps.requireMachineForRepo = vi.fn()
-    const sha = 'e348cfe3b3bc5a1af2712b1614ea25c1b320fe03'
-    deps.prepareMachineStart = vi.fn(async () => ({
-      repoPath: '/home/till/src/podium',
-      startPoint: sha,
-    }))
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-      parentBranch: 'issue/1424-local-only',
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/home/till/src/podium',
-      expect.objectContaining({ startPoint: sha }),
-      'mach-b',
+    expect(started.worktreePath).toBe('/home/till/src/podium/.worktrees/issue-1-remote')
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({ repoPath: '/home/till/src/podium' }),
+      }),
     )
   })
 
-  it('refuses a target that is a DIFFERENT repository, before building anything', async () => {
-    // The identity guard rehome applies: a target whose repoId differs would silently
-    // renumber the issue into another repo. It must refuse on this path too.
+  it('refuses a target that is a DIFFERENT repository, and writes nothing', async () => {
     const { svc, deps, store } = await harness()
-    // The target machine reports its (different) repository, as its daemon's scan would.
     await seedRows(
       store,
       async () => await store.repos.addRepo('/somewhere/entirely-else', asMachineId('mach-b')),
     )
-    deps.requireMachineForRepo = vi.fn()
-    deps.prepareMachineStart = vi.fn(async () => ({ repoPath: '/somewhere/entirely-else' }))
+    deps.findRepoOnMachine = vi.fn(async () => '/somewhere/entirely-else')
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Remote',
       startNow: false,
       machineId: asMachineId('mach-b'),
-      parentBranch: 'main',
     })
     await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/not the same repository/)
-    // Nothing may be built before the refusal.
-    expect(deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it('leaves an unpinned start completely untouched — no cross-machine work at all', async () => {
-    const { svc, deps } = await harness()
-    deps.prepareMachineStart = vi.fn()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    return svc.gitWorkflow.start(created.id).then(() => {
-      expect(deps.prepareMachineStart).not.toHaveBeenCalled()
-    })
-  })
-
-  it('pre-flights the machine pin: a failing requireMachineForRepo aborts before any work', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(() => {
-      throw new Error(
-        "machine 'laptop' is offline — bring its daemon online or clear the issue's machine pin",
-      )
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/machine 'laptop' is offline/)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/r')
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).not.toHaveBeenCalled()
-    // addSession on a started issue is guarded too
-    deps.requireMachineForRepo = vi.fn()
-    await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(() => {
-      throw new Error("machine 'laptop' has no repo registered at /r")
-    })
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/no repo registered/)
+    expect(await svc.reports.get(created.id)).toMatchObject({ stage: 'backlog' })
+    expect((await svc.reports.get(created.id))?.worktreePath ?? null).toBeNull()
   })
 
-  /**
-   * POD-1571. `issue start` was converted to identity resolution (POD-1424); add-session
-   * and worktree-recreate were not, so they kept comparing the issue's SOURCE path
-   * against the target's registered paths. Live, on an issue pinned to a machine that
-   * keeps the repository at another path and was ALREADY running a session for it:
-   *   machine 'vmi3407763' has no repo registered at /home/mgw/src/other/podium
-   */
-  it('add-session guards against the path the repo has ON THE PIN, not the issue path', async () => {
+  it('a failed session write leaves the issue as it was: one transaction', async () => {
     const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
+    deps.spawnSession = vi.fn(async () => {
+      throw new Error('refused')
+    })
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Atomic',
+      startNow: false,
+    })
+    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow('refused')
+    const after = await svc.reports.get(created.id)
+    expect(after?.stage).toBe('backlog')
+    expect(after?.branch ?? null).toBeNull()
+    expect(after?.worktreePath ?? null).toBeNull()
+    expect(after?.worktreePending).toBeUndefined()
+  })
+
+  it('the second of two starts answers the started no-op (B9)', async () => {
+    const sessions: SessionMeta[] = []
+    const { svc, deps } = await harness(sessions)
+    deps.spawnSession = vi.fn(async (o: { cwd: string; issueId?: IssueId }) => {
+      sessions.push({ ...sess(o.cwd), issueId: o.issueId } as SessionMeta)
+      return { sessionId: asSessionId(o.cwd), machine: 'machine-under-test' }
+    }) as typeof deps.spawnSession
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Twice',
+      startNow: false,
+    })
+    const [first, second] = await Promise.all([
+      svc.gitWorkflow.start(created.id),
+      svc.gitWorkflow.start(created.id),
+    ])
+    expect(deps.spawnSession).toHaveBeenCalledTimes(1)
+    expect(second.worktreePath).toBe(first.worktreePath)
+  })
+
+  it('starting an issue that has sessions makes one worktree.ensure and spawns nothing (B8)', async () => {
+    const sessions: SessionMeta[] = [
+      { ...sess('/r'), status: 'hibernated' } as unknown as SessionMeta,
+    ]
+    const { svc, deps, store } = await harness(sessions)
+    await hostMachineRow(store)
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Has sessions',
+      startNow: false,
+    })
+    ;(sessions[0] as { issueId?: IssueId }).issueId = created.id
+    await svc.gitWorkflow.start(created.id)
+    expect(deps.spawnSession).not.toHaveBeenCalled()
+    const path = '/r/.worktrees/issue-1-has-sessions'
+    const ensure = await store.machineCommands.openOfKindInPartition(
+      worktreePartition(path),
+      'worktree.ensure',
+    )
+    expect(ensure).toBeDefined()
+    expect(await svc.reports.get(created.id)).toMatchObject({
+      worktreePath: path,
+      worktreePending: true,
+    })
+  })
+
+  it("add-session after a free plans the branch's worktree again on the session machine", async () => {
+    const { svc, deps } = await harness()
+    const created = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Freed',
+      startNow: false,
+    })
+    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
+      branch: 'issue/1-freed',
+      stage: 'in_progress',
+    })
+    await svc.gitWorkflow.addSession(created.id)
+    const path = '/r/.worktrees/issue-1-freed'
+    expect(deps.repoOp).not.toHaveBeenCalled()
+    expect(deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cwd: path,
+        workFolder: { issueId: created.id, repoPath: '/r', path, branch: 'issue/1-freed' },
+        issueWorktree: expect.objectContaining({
+          before: expect.objectContaining({ worktreePath: null }),
+          wrote: expect.objectContaining({ worktreePath: path }),
+        }),
+      }),
+    )
+    expect(await svc.reports.get(created.id)).toMatchObject({
+      worktreePath: path,
+      worktreePending: true,
+    })
+  })
+
+  it('add-session on a pin plans in the checkout the pin has (POD-1571)', async () => {
+    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/podium.git' })
+    await seedRows(
+      store,
+      async () =>
+        await store.repos.addRepo(
+          '/home/till/src/podium',
+          asMachineId('mach-b'),
+          'https://example.test/podium.git',
+        ),
+    )
     deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
       repoPath === '/r' && machineId === 'mach-b' ? '/home/till/src/podium' : null,
     )
@@ -2392,158 +2382,32 @@ describe('IssueService.start', () => {
       startNow: false,
       machineId: asMachineId('mach-b'),
     })
-    await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockClear()
+    // Freed: the branch survived, the worktree did not.
+    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
+      branch: 'issue/1-remote',
+      stage: 'in_progress',
+    })
     await svc.gitWorkflow.addSession(created.id)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-    expect(deps.spawnSession).toHaveBeenCalled()
+    expect(deps.spawnSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        machineId: 'mach-b',
+        cwd: '/home/till/src/podium/.worktrees/issue-1-remote',
+        workFolder: expect.objectContaining({ repoPath: '/home/till/src/podium' }),
+      }),
+    )
   })
 
-  it('add-session still REFUSES a machine that genuinely lacks the repository', async () => {
-    // The guard has to keep saying no: a resolver that made every repo exist would be
-    // worse than the bug. Absence resolves to the issue's own path, which is the path
-    // the actionable message names.
+  it('an unpinned issue never consults the cross-machine resolver', async () => {
     const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
     deps.findRepoOnMachine = vi.fn(async () => null)
     const created = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
-      title: 'Remote',
+      title: 'Local',
       startNow: false,
-      machineId: asMachineId('mach-b'),
     })
     await svc.gitWorkflow.start(created.id)
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(
-      (_m: string, p: string) => {
-        throw new Error(`machine 'laptop' has no repo registered at ${p}`)
-      },
-    )
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(
-      /no repo registered at \/r/,
-    )
-    // …and an offline machine is still an offline machine.
-    ;(deps.requireMachineForRepo as ReturnType<typeof vi.fn>).mockImplementation(() => {
-      throw new Error("machine 'laptop' is offline")
-    })
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/is offline/)
-  })
-
-  it('worktree recreate resolves the repo on the pin and runs git THERE', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async () => '/home/till/src/podium')
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.gitWorkflow.start(created.id)
-    // The recorded worktree is gone — the recreate path.
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'status'
-        ? { ok: false, output: 'cannot change to /w: no such file or directory' }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-    await svc.gitWorkflow.ensureWorktree(created.id)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith('mach-b', '/home/till/src/podium')
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/home/till/src/podium',
-      expect.anything(),
-      'mach-b',
-    )
-  })
-
-  it('resume rehomes a stale source-machine worktree onto the session machine', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
-      repoPath === '/home/alice/src/podium' && machineId === 'mach-b'
-        ? '/home/bob/src/podium'
-        : null,
-    )
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/home/alice/src/podium',
-      title: 'Moved session',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-moved-session',
-      worktreePath: '/home/alice/src/podium/.worktrees/issue-1-moved-session',
-    })
-    deps.repoOp = vi.fn(async () => ({ ok: true, output: '' })) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(deps.repoOp).not.toHaveBeenCalledWith(
-      'status',
-      '/home/alice/src/podium/.worktrees/issue-1-moved-session',
-      undefined,
-      'mach-b',
-    )
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      '/home/bob/src/podium',
-      {
-        path: '/home/bob/src/podium/.worktrees/issue-1-moved-session',
-        branch: 'issue/1-moved-session',
-      },
-      'mach-b',
-    )
-    expect(result.worktreePath).toBe('/home/bob/src/podium/.worktrees/issue-1-moved-session')
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      machineId: 'mach-b',
-      repoPath: '/home/bob/src/podium',
-      worktreePath: '/home/bob/src/podium/.worktrees/issue-1-moved-session',
-    })
-  })
-
-  it('reconstructs a missing target branch from the exact branch on the issue home', async () => {
-    const { svc, deps } = await harness()
-    deps.findRepoOnMachine = vi.fn(async () => '/target/repo')
-    const tip = 'a'.repeat(40)
-    deps.recoverIssueBranch = vi.fn(async () => tip)
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/source/repo',
-      title: 'Moved session',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    const branch = 'issue/1-moved-session'
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: `fatal: invalid reference: ${branch}\n` }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(deps.recoverIssueBranch).toHaveBeenCalledWith({
-      sourceRepoPath: '/source/repo',
-      sourceMachineId: 'mach-a',
-      targetRepoPath: '/target/repo',
-      targetMachineId: 'mach-b',
-      branch,
-    })
-    const path = '/target/repo/.worktrees/issue-1-moved-session'
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'worktreeAdd',
-      '/target/repo',
-      { path, branch, startPoint: tip },
-      'mach-b',
-    )
-    expect(result).toMatchObject({
-      ok: true,
-      worktreePath: path,
-    })
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      worktreePath: path,
-      machineId: 'mach-b',
-      repoPath: '/target/repo',
-    })
+    await svc.gitWorkflow.addSession(created.id)
+    expect(deps.findRepoOnMachine).not.toHaveBeenCalled()
   })
 
   /**
@@ -2580,159 +2444,6 @@ describe('IssueService.start', () => {
         },
       },
     })
-  })
-
-  it('writes a fallback branch the daemon reports, once, with the resume comment', async () => {
-    const { svc } = await harness()
-    const writer = svc.reports.store.serverWriter
-    const created = await svc.crud.create(writer, {
-      repoPath: '/r',
-      title: 'Fallback resume',
-      parentBranch: 'dev',
-      startNow: false,
-      machineId: asMachineId('mach-a'),
-    })
-    const branch = 'issue/1-fallback-resume'
-    await svc.crud.update(writer, created.id, { branch })
-    const outcome = {
-      machineId: asMachineId('mach-a'),
-      repoPath: '/r',
-      path: '/r/.worktrees/resume-issue-1-fallback-resume',
-      branch: `resume/${branch}`,
-      requestedBranch: branch,
-    }
-    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
-    // A settle run again (the controller's, after a lost one) changes nothing.
-    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
-
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      branch: `resume/${branch}`,
-      worktreePath: outcome.path,
-      parentBranch: 'dev',
-    })
-    const notes = (await svc.reports.comments(created.id)).filter(
-      (comment) => comment.author === 'system:resume',
-    )
-    expect(notes.map((note) => note.body)).toEqual([
-      `Branch '${branch}' was unavailable. The session will resume on 'resume/${branch}'.`,
-    ])
-  })
-
-  /**
-   * POD-1898. Resuming onto the machine the issue is ALREADY homed on, where that
-   * machine keeps the repo at its own path: the recorded worktree was compared by
-   * string, judged foreign, and recreated onto the directory that was right there
-   * ("fatal: ... already exists"). Sameness is identity, so the present worktree wins.
-   */
-  it('resume reuses the present worktree when the pin keeps the repo at another path', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn()
-    deps.findRepoOnMachine = vi.fn(async (repoPath: string, machineId: string) =>
-      repoPath === '/home/mgw/src/podium' && machineId === 'mach-b'
-        ? '/home/mgw/src/other/podium'
-        : null,
-    )
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/home/mgw/src/podium',
-      title: 'Homed here',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-homed-here',
-      worktreePath: '/home/mgw/src/other/podium/.worktrees/issue-1-homed-here',
-    })
-    deps.repoOp = vi.fn(async () => ({
-      ok: true,
-      output: '## issue/1-homed-here',
-    })) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
-
-    expect(result).toMatchObject({
-      ok: true,
-      output: 'worktree already present',
-      worktreePath: '/home/mgw/src/other/podium/.worktrees/issue-1-homed-here',
-    })
-    expect(deps.repoOp).not.toHaveBeenCalledWith(
-      'worktreeAddExisting',
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-    )
-  })
-
-  it('recreate adopts a directory git refuses as already existing when it is our branch', async () => {
-    const { svc, deps, store } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Present',
-      startNow: false,
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch: 'issue/1-present' })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: "fatal: '/r/.worktrees/issue-1-present' already exists" }
-        : { ok: true, output: '## issue/1-present...origin/issue/1-present' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id)
-
-    expect(result).toMatchObject({ ok: true, worktreePath: '/r/.worktrees/issue-1-present' })
-    expect(result.output).toMatch(/already present/)
-    expect(await svc.reports.get(created.id)).toMatchObject({
-      worktreePath: '/r/.worktrees/issue-1-present',
-      machineId: store.hostMachine!.id,
-    })
-  })
-
-  it('recreate still fails when the existing path holds some OTHER branch', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Occupied',
-      startNow: false,
-    })
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, {
-      branch: 'issue/1-occupied',
-    })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: "fatal: '/r/.worktrees/issue-1-occupied' already exists" }
-        : { ok: true, output: '## some-other-branch' },
-    ) as typeof deps.repoOp
-
-    const result = await svc.gitWorkflow.ensureWorktree(created.id)
-
-    expect(result).toMatchObject({ ok: false, worktreePath: null })
-    expect(result.output).toMatch(/worktree recreate failed/)
-  })
-
-  it('an unpinned issue never consults the cross-machine resolver', async () => {
-    const { svc, deps } = await harness()
-    deps.findRepoOnMachine = vi.fn(async () => null)
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    await svc.gitWorkflow.addSession(created.id)
-    expect(deps.findRepoOnMachine).not.toHaveBeenCalled()
-  })
-
-  it('unpinned issues skip the machine pre-flight', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(() => {
-      throw new Error('should not be called')
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Local',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(created.id)
-    expect(deps.requireMachineForRepo).not.toHaveBeenCalled()
   })
 
   it('starting a closed issue reopens it explicitly: closed markers clear + issue.reopened (#24)', async () => {
@@ -2804,20 +2515,6 @@ describe('IssueService.start', () => {
     )
   })
 
-  it('start fails clearly when the worktree op fails', async () => {
-    const { svc, deps } = await harness()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: false,
-      output: 'fatal: branch exists',
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/fatal: branch exists/)
-  })
-
   // Design §4.3: the assignee is the task's accountable human; an agent's
   // claim never touches it. Start still moves the task to in_progress.
   it('start moves the issue to in_progress and leaves the human assignee in place', async () => {
@@ -2862,6 +2559,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
   })
 
@@ -2888,12 +2587,16 @@ describe('IssueService.start', () => {
 
     // DECISION: issue profiles now hold picks, so Settings equality no longer
     // identifies legacy inheritance. The machine's catalog rejects the old slug.
-    await store.settings.setModelCatalog({
-      machineId: store.hostMachine!.id,
-      version: MODEL_CATALOG_VERSION,
-      fetchedAt: 1_000_000,
-      byAgent: { codex: [{ value: 'gpt-5.6', label: 'GPT-5.6', efforts: [] }] },
-    })
+    await seedRows(
+      store,
+      async () =>
+        await store.settings.setModelCatalog({
+          machineId: store.hostMachine!.id,
+          version: MODEL_CATALOG_VERSION,
+          fetchedAt: 1_000_000,
+          byAgent: { codex: [{ value: 'gpt-5.6', label: 'GPT-5.6', efforts: [] }] },
+        }),
+    )
     await svc.gitWorkflow.start(issue.id)
     expect(deps.spawnSession).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -2926,6 +2629,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
   })
 
@@ -3058,16 +2763,20 @@ describe('IssueService.start', () => {
 
     it('refuses a nonsense effort with the valid set, before mutating any start state', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: {
-          'claude-code': [
-            { value: 'claude-opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high'] },
-          ],
-        },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: {
+              'claude-code': [
+                { value: 'claude-opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high'] },
+              ],
+            },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3085,12 +2794,16 @@ describe('IssueService.start', () => {
 
     it('refuses a nonsense model and leaves the stored profile untouched', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3133,12 +2846,16 @@ describe('IssueService.start', () => {
 
     it('--force-unknown-model still lets an explicit unlisted model through', async () => {
       const { svc, deps, store } = await harness()
-      await store.settings.setModelCatalog({
-        machineId: store.hostMachine!.id,
-        version: MODEL_CATALOG_VERSION,
-        fetchedAt: 1_000_000,
-        byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
-      })
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setModelCatalog({
+            machineId: store.hostMachine!.id,
+            version: MODEL_CATALOG_VERSION,
+            fetchedAt: 1_000_000,
+            byAgent: { 'claude-code': [{ value: 'claude-opus-5', label: 'Opus 5' }] },
+          }),
+      )
       const a = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title: 'A',
@@ -3182,6 +2899,8 @@ describe('IssueService.start', () => {
       ownerUserId: firstAdminMemberId(),
       spawnedBy: `issue:${a.id}`,
       machineId: store.hostMachine!.id,
+      workFolder: expect.anything(),
+      issueWorktree: expect.anything(),
     })
     await svc.gitWorkflow.addShell(a.id)
     expect(deps.spawnSession).toHaveBeenLastCalledWith(
@@ -3213,13 +2932,14 @@ describe('IssueService.start', () => {
 
 describe('IssueService.action', () => {
   async function started() {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',
       startNow: false,
     })
     await svc.gitWorkflow.start(c.id)
+    await folderMade(store, c.id)
     return { svc, deps, id: c.id }
   }
 
@@ -3543,13 +3263,14 @@ describe('IssueService.parseCurrentBranch', () => {
   // parseCurrentBranch is private; exercise it through the merge guard, which only
   // proceeds to mergeFfOnly when the parsed branch === parentBranch ('main').
   async function startedSvc() {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',
       startNow: false,
     })
     await svc.gitWorkflow.start(c.id)
+    await folderMade(store, c.id)
     return { svc, deps, id: c.id }
   }
   async function mergedBranch(
@@ -8636,13 +8357,14 @@ describe('IssueService agent mail (#103)', () => {
 
 describe('IssueService surfaces daemon argv-hardening rejections (issue #81)', () => {
   it('action(pr) with a crafted leading-dash branch returns the readable unsafe-ref error', async () => {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',
       startNow: false,
     })
     await svc.gitWorkflow.start(c.id)
+    await folderMade(store, c.id)
     // A tampered stored branch column. The mock mirrors the daemon: it builds
     // argv via the real repoOpCommand and returns builder errors as ok:false.
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { branch: '-D' })
@@ -9192,8 +8914,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
  * POD-3500 — ports declared `void` over async implementations.
  *
  * A slot typed `(args) => void` ACCEPTS an `(args) => Promise<void>`, so the
- * compiler is silent by construction: `requireMachineForRepo`, its homing twin
- * and the hierarchy port's `setParentForUpdate` were all declared `void` while
+ * compiler is silent by construction: the start's machine pre-flight (deleted with
+ * POD-8068), its homing twin and the hierarchy port's `setParentForUpdate` were all declared `void` while
  * the wired implementation was already async, and no call site awaited. TS2801
  * and `lint:promise-truthiness` see nothing either, because nothing reads the
  * promise as a value.
@@ -9206,67 +8928,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
  * tell a guard which is waited for from one which is not.
  */
 describe('POD-3500 — async guards behind void ports', () => {
-  /** The refusal the relay's `machines.requireMachineForRepo` actually raises. */
-  const OFFLINE =
-    "machine 'laptop' is offline — bring its daemon online or clear the issue's machine pin"
   /** The refusal `machines.requireRepoHostStructure` actually raises. */
   const NO_DAEMON = "machine 'phone' runs no Podium daemon and can never hold a worktree"
-
-  it('start: a REJECTING requireMachineForRepo refuses the start', async () => {
-    const { svc, deps } = await harness()
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error(OFFLINE)
-    })
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await expect(svc.gitWorkflow.start(created.id)).rejects.toThrow(/machine 'laptop' is offline/)
-    // The guard's whole purpose: nothing downstream of it may have run.
-    expect(deps.repoOp).not.toHaveBeenCalled()
-    expect(deps.spawnSession).not.toHaveBeenCalled()
-  })
-
-  it('ensureWorktree: a REJECTING requireMachineForRepo refuses the recreate', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    // A branch and no recorded path is the recreate case: the status probe is
-    // skipped and the pre-flight is the next thing the method does.
-    await svc.crud.update(svc.reports.store.serverWriter, created.id, { branch: 'issue/1-remote' })
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error(OFFLINE)
-    })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockClear()
-    await expect(svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))).rejects.toThrow(
-      /machine 'laptop' is offline/,
-    )
-    expect(deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it('addSession: a REJECTING requireMachineForRepo refuses the add', async () => {
-    const { svc, deps } = await harness()
-    const created = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Remote',
-      startNow: false,
-      machineId: asMachineId('mach-b'),
-    })
-    await svc.gitWorkflow.start(created.id)
-    deps.requireMachineForRepo = vi.fn(async () => {
-      throw new Error("machine 'laptop' has no repo registered at /r")
-    })
-    ;(deps.spawnSession as ReturnType<typeof vi.fn>).mockClear()
-    await expect(svc.gitWorkflow.addSession(created.id)).rejects.toThrow(/no repo registered/)
-    // The guard sits immediately above the spawn; un-awaited it does not gate it.
-    expect(deps.spawnSession).not.toHaveBeenCalled()
-  })
 
   it('addSession: a REJECTING spawnSession reaches the caller', async () => {
     const { svc, deps } = await harness()
@@ -9390,7 +9053,8 @@ describe('POD-3504 — promise-only issue ports', () => {
   })
 
   it('listSessionsForIssue: start reuses resolved members without spawning', async () => {
-    const { svc, deps } = await harness()
+    const { svc, deps, store } = await harness()
+    await hostMachineRow(store)
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Existing',
@@ -9473,23 +9137,33 @@ describe('POD-3504 — promise-only issue ports', () => {
   it.each([
     null,
     '/remote/repo',
-  ])('findRepoOnMachine: resolved %s selects the guard path', async (found) => {
-    const { svc, deps } = await harness()
+  ])('findRepoOnMachine: resolved %s selects the planned repository', async (found) => {
+    const { svc, deps, store } = await harness([], { originUrl: 'https://example.test/r.git' })
     const machine = asMachineId('remote-machine')
+    await seedRows(
+      store,
+      async () => await store.repos.addRepo('/remote/repo', machine, 'https://example.test/r.git'),
+    )
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Repository',
       startNow: false,
       machineId: machine,
     })
-    await svc.gitWorkflow.start(issue.id)
     deps.findRepoOnMachine = vi.fn(async () => found)
-    deps.requireMachineForRepo = vi.fn(async () => {})
+    await svc.crud.update(svc.reports.store.serverWriter, issue.id, {
+      branch: 'issue/1-repository',
+      stage: 'in_progress',
+    })
 
     await svc.gitWorkflow.addSession(issue.id)
 
     expect(deps.findRepoOnMachine).toHaveBeenCalledWith('/r', machine)
-    expect(deps.requireMachineForRepo).toHaveBeenCalledWith(machine, found ?? '/r')
+    expect(deps.spawnSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({ repoPath: found ?? '/r' }),
+      }),
+    )
   })
 })
 
@@ -9588,8 +9262,30 @@ describe('landing verdict over real git (POD-2151)', () => {
       title: 'Landing',
       startNow: false,
     })
-    await svc.gitWorkflow.start(created.id)
     const id = created.id
+    /** The daemon's first step of the run (POD-8068): make the planned worktree, then the
+     *  run's end clears the pending mark. */
+    const makeFolder = async () => {
+      const row = (await h.store.issues.getIssue(id))!
+      if (!row.worktreePendingSince || !row.worktreePath || !row.branch) return
+      if (!existsSync(row.worktreePath)) {
+        const has = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}`], {
+          cwd: root,
+        })
+        if (has.status === 0) run(root, 'worktree', 'add', '-q', row.worktreePath, row.branch)
+        else run(root, 'worktree', 'add', '-q', '-b', row.branch, row.worktreePath, 'main')
+      }
+      await seedRows(
+        h.store,
+        async () =>
+          await h.store.issues.upsertIssue(fixtureWriteScope(), {
+            ...row,
+            worktreePendingSince: null,
+          }),
+      )
+    }
+    await svc.gitWorkflow.start(id)
+    await makeFolder()
     const worktree = async (): Promise<string> => {
       const path = (await svc.reports.store.row(id))?.worktreePath
       if (!path) throw new Error('no worktree')
@@ -9605,8 +9301,9 @@ describe('landing verdict over real git (POD-2151)', () => {
     const reopen = async (path: 'update' | 'start') => {
       if (path === 'update') {
         await svc.crud.update(svc.reports.store.serverWriter, id, { stage: 'in_progress' })
-        await svc.gitWorkflow.ensureWorktree(id)
+        await svc.gitWorkflow.addSession(id)
       } else await svc.gitWorkflow.start(id)
+      await makeFolder()
       expect((await svc.reports.store.row(id))?.landedAt).toBeTruthy()
     }
     const settle = async () => {

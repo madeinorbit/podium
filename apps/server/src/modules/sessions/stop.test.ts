@@ -87,8 +87,7 @@ async function makeRegistry(
   registries.push(reg)
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (m) => daemon.push(m), opts)
-  // Every issue in this file lives at `/r`, and recreating a freed worktree
-  // goes through `requireMachineForRepo` — an issue's machine must actually
+  // Every issue in this file lives at `/r`, and an issue's machine must actually
   // host the repo. The fixture states that once rather than each test carrying
   // its own registration.
   await reg.sessionStore.repos.addRepo(

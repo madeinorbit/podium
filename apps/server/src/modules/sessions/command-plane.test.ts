@@ -189,7 +189,10 @@ async function ctxFor(
         issueId,
         input,
       ),
-    isAgentDriven: async (sessionId) => modules.sessions.receiptSender.onContract(sessionId),
+    isAgentDriven: async (sessionId) => {
+      const row = await modules.sessions.sessionById(sessionId)
+      return row !== undefined && row.agentKind !== 'shell'
+    },
     // The chat path's send dispatches the `mail.send` CONTRACT (POD-729), so the
     // fixture binds the port the same way the composition root does — from the
     // principal's own capability, through the real gate. Substituting the
@@ -785,11 +788,8 @@ describe('draft launch compensation', () => {
         conversationId: 'thread-ownerless',
       },
       {
-        ensureWorktree: async (...args) => await o.reg.issues.gitWorkflow.ensureWorktree(...args),
         resumeWorktreePlan: async (...args) =>
           await o.reg.issues.gitWorkflow.resumeWorktreePlan(...args),
-        settleResumeWorktree: async (...args) =>
-          await o.reg.issues.gitWorkflow.settleResumeWorktree(...args),
         freeWorktreeKeepBranch: async (...args) =>
           await o.reg.issues.gitWorkflow.freeWorktreeKeepBranch(...args),
         rehome: async (issueId, where) =>

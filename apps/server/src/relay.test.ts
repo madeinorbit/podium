@@ -422,14 +422,15 @@ describe('SessionRegistry', () => {
 
       expect(hostStarted.machineId).toBe(store.hostMachine!.id)
       expect(remoteStarted.machineId).toBe('remote-first')
+      // The worktree is planned in rows and made by the run on each machine (POD-8068):
+      // the server sends neither machine a git request for it.
+      expect(hostStarted.worktreePath?.startsWith('/host/project/')).toBe(true)
+      expect(remoteStarted.worktreePath?.startsWith('/remote/project/')).toBe(true)
       expect(
-        host.filter((message) => message.type === 'repoOpRequest' && message.op === 'worktreeAdd'),
-      ).toHaveLength(1)
-      expect(
-        remote.filter(
+        [...host, ...remote].filter(
           (message) => message.type === 'repoOpRequest' && message.op === 'worktreeAdd',
         ),
-      ).toHaveLength(1)
+      ).toHaveLength(0)
     } finally {
       await reg.dispose()
     }
@@ -6929,6 +6930,9 @@ describe('output-relay priority + frame batch', () => {
       .sessionId
     const s2 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' }))
       .sessionId
+    // Resident from the hand-over of their runs (POD-8068).
+    await runStarted(reg, s1)
+    await runStarted(reg, s2)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
     daemon.length = 0
@@ -7090,6 +7094,9 @@ describe('output-relay priority + frame batch', () => {
     const unwatchedSession = (
       await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' })
     ).sessionId
+    // Resident from the hand-over of their runs (POD-8068).
+    await runStarted(reg, watchedSession)
+    await runStarted(reg, unwatchedSession)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(watchedSession))
     const id = attachTestClient(reg.clientGateway, sink().send)
     await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId: watchedSession })

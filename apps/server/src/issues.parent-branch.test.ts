@@ -1,6 +1,7 @@
 import { asMachineId, asSessionId, type IssueReport } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { describe, expect, it, vi } from 'vitest'
+import { workFolderFailureSentence } from './modules/issues/issue-worktree-end'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { checkedOutBranch, defaultParentBranchFor } from './modules/issues/service/parent-branch'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
@@ -43,11 +44,6 @@ async function harness(opts: {
         : { ok: false, output: 'fatal: Needed a single revision' }
     }
     if (op === 'statusProbe') return { ok: true, output: `## ${opts.head ?? 'HEAD (no branch)'}\n` }
-    if (op === 'worktreeAdd') {
-      return git.refs.has(args?.startPoint ?? '')
-        ? { ok: true, output: '' }
-        : { ok: false, output: `fatal: invalid reference: ${args?.startPoint}` }
-    }
     return { ok: true, output: '' }
   }
   const deps: IssueDeps = {
@@ -275,8 +271,8 @@ describe('detecting the base on the right machine (POD-2065)', () => {
   })
 })
 
-describe('starting an issue whose parent branch is missing (POD-2065)', () => {
-  it("refuses with both fixes instead of git's error, and leaves the parent alone", async () => {
+describe('starting an issue whose parent branch is missing (POD-2065, POD-8068)', () => {
+  it('plans the worktree from the stored parent without asking git, and leaves it alone', async () => {
     const h = await harness({ defaultParentBranch: 'tf.dev', refs: ['main'] })
     const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -284,52 +280,26 @@ describe('starting an issue whose parent branch is missing (POD-2065)', () => {
       startNow: false,
     })
     expect(w.parentBranch).toBe('tf.dev')
-
-    const start = h.svc.gitWorkflow.start(w.id)
-    await expect(start).rejects.toThrow(/parent branch 'tf\.dev' does not exist in \/r\./)
-    const message = await h.svc.gitWorkflow.start(w.id).catch((e: Error) => e.message)
-    expect(message).toContain("is the instance's default parent branch")
-    expect(message).toContain(
-      "set this repository's base branch (sidebar project menu → Base branch, or Settings → Projects)",
+    h.ops.length = 0
+    await h.svc.gitWorkflow.start(w.id)
+    // The run's first step finds the parent missing and fails with the sentence below.
+    expect(h.ops).toEqual([])
+    expect(h.deps.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workFolder: expect.objectContaining({ create: { startPoint: 'refs/heads/tf.dev' } }),
+      }),
     )
-    expect(message).toMatch(/podium issue update --id \S+ --parent-branch main\./)
-    // git refused the add, so nothing was built and no session was spawned.
-    expect(h.deps.spawnSession).not.toHaveBeenCalled()
-    const after = await h.svc.reports.get(w.id)
-    expect(after?.parentBranch).toBe('tf.dev')
-    expect(after?.worktreePath).toBeNull()
+    expect((await h.svc.reports.get(w.id))?.parentBranch).toBe('tf.dev')
   })
 
-  it("says when the missing branch is the repository's own base branch", async () => {
-    const h = await harness({
-      defaultParentBranch: '',
-      repoDefault: 'tf.dev',
-      refs: ['main', 'tf.dev'],
-    })
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Existing',
-      startNow: false,
-    })
-    // The branch disappears after the issue was created — the TFT-33 shape.
-    h.git.refs.delete('tf.dev')
-    const message = await h.svc.gitWorkflow.start(w.id).catch((e: Error) => e.message)
-    expect(message).toContain("'tf.dev' is this repository's base branch, which it no longer has.")
-    expect(message).not.toContain('instance')
-  })
-
-  it('starts once the parent is pointed at a branch that exists', async () => {
-    const h = await harness({ defaultParentBranch: 'tf.dev', refs: ['main', 'tf.dev'] })
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Recover',
-      startNow: false,
-    })
-    h.git.refs.delete('tf.dev')
-    await expect(h.svc.gitWorkflow.start(w.id)).rejects.toThrow(/does not exist/)
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, { parentBranch: 'main' })
-    const started = await h.svc.gitWorkflow.start(w.id)
-    expect(started.worktreePath).not.toBeNull()
+  it("the run's failure names the missing parent, the machine and the fix", () => {
+    const sentence = workFolderFailureSentence(
+      'missing-parent-branch',
+      { startPoints: ['refs/heads/tf.dev'] },
+      'laptop',
+    )
+    expect(sentence).toContain('The parent branch tf.dev is not on laptop')
+    expect(sentence).toContain('podium issue update --parent-branch <branch>')
   })
 })
 

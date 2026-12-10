@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  asIssueId,
   asMachineId,
   firstAdminMemberId,
   parseMachineAccessRowId,
@@ -18,6 +19,7 @@ import {
 } from '@podium/model'
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { userCommandPrincipal } from './command-principal'
@@ -29,6 +31,7 @@ import type { MemberOfRequest } from './identity/member-of-request'
 import { InstallationChildren, startInstallation } from './installation'
 import { recordWritingStores } from './ledger-composition'
 import { composeLive, type LiveComposition } from './live/live-composition'
+import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
 import {
   cancelMachineCommand,
   commandEndedContext,
@@ -49,7 +52,9 @@ import {
   SocketPlanePort,
 } from './server-process-context'
 import { StoreDatabase } from './store'
+import { issueRowFixture } from './test-support/issue-row'
 import { endCommandAsMachine } from './test-support/machine-command-end'
+import { seedRows } from './test-support/seed-rows'
 import { composeData, type DataComposition } from './workspace-composition'
 
 const HOST: NonNullable<HostMachine> = { id: asMachineId('m-workspace-composition') }
@@ -468,5 +473,130 @@ describe('composeData and composeLive on SQLite', () => {
       })
     })
     expect(await api.store.effects.get('eff_folder-machine')).toMatchObject({ status: 'succeeded' })
+  })
+
+  it('a worktree.ensure from the api role ends in another process by the one table (POD-8068)', async () => {
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    // Every role defines the kinds and their end handlers at module load.
+    expect(machineCommandKinds.get('worktree.ensure')).toBeDefined()
+    expect(machineCommandKinds.get('session.run')).toBeDefined()
+    const member = firstAdminMemberId()
+    await api.store.machines.upsertMachine({
+      id: HOST.id,
+      name: 'Worktree machine',
+      hostname: 'worktree-machine',
+      tokenHash: 'test',
+      ownerUserId: member,
+      assignment: { server: false, agentExecution: true },
+    })
+    const store = api.store
+    /** An issue a start planned: the path written, pending, the branch already there. */
+    const planned = async (name: string, seq: number, path: string) => {
+      const id = asIssueId(name)
+      const pendingSince = new Date(Date.now() + seq).toISOString()
+      const before = {
+        worktreePath: null,
+        pendingSince: null,
+        branch: `issue/${seq}`,
+        machineId: HOST.id,
+        repoPath: '/r',
+        stage: 'in_progress',
+      }
+      const wrote = { ...before, worktreePath: path, pendingSince }
+      await seedRows(
+        store,
+        async () =>
+          await store.issues.upsertIssue(fixtureWriteScope(), {
+            ...issueRowFixture({
+              id,
+              repoPath: '/r',
+              seq,
+              ownerUserId: member,
+              createdByActor: member,
+              createdByOnBehalfOf: member,
+              branch: `issue/${seq}`,
+              worktreePath: path,
+              machineId: HOST.id,
+              stage: 'in_progress',
+              parentId: null,
+              humanQuestionAskedBy: null,
+            }),
+            repoId: undefined,
+            worktreePendingSince: pendingSince,
+          } as never),
+      )
+      const command = await createWorktreeEnsure(store, {
+        machineId: HOST.id,
+        plan: { issueId: id, repoPath: '/r', path, branch: `issue/${seq}` },
+        issueWorktree: { issueId: id, before, wrote },
+        sessions: [],
+      })
+      return command.id
+    }
+    const made = await planned('iss_ensure_worker', 1, '/r/.worktrees/one')
+    const failed = await planned('iss_ensure_machine', 2, '/r/.worktrees/two')
+    await api.store.effectsSettled()
+
+    // THE BACKGROUND WORKER: a second writer of the file, its store composed by the job runner,
+    // ends the first command as its machine's report would.
+    const workerDatabase = await StoreDatabase.open(join(stateDir, 'podium.db'), HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      migrateAtBoot: false,
+      secondWriter: true,
+    })
+    try {
+      const workerStores = recordWritingStores(workerDatabase, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      })
+      const workerStore = await workerStores.store(SELF_HOSTED_WORKSPACE_ID)
+      await endCommandAsMachine(workerStore, made, {
+        state: 'succeeded',
+        result: { path: '/r/.worktrees/one' },
+      })
+      await workerStore.effectsSettled()
+      await workerStores.flush()
+    } finally {
+      await workerDatabase.close()
+    }
+    const one = (await store.issues.getIssue('iss_ensure_worker'))!
+    expect(one.worktreePath).toBe('/r/.worktrees/one')
+    expect(one.worktreePendingSince ?? null).toBeNull()
+
+    // THE MACHINE ROLE: the live composition applies the second command's report.
+    process_.memberOfRequest.install(api.memberOfRequest)
+    await startInstallation(process_, api)
+    machine = await composeLive(process_, api, {
+      releaseData: () => {},
+      effect: async () => () => {},
+      recovery: async () => () => {},
+    })
+    const row = (await store.machineCommands.get(failed))!
+    const { epoch } = await store.machineCommands.heads(HOST.id, Date.now())
+    await store.transact(async () => {
+      await store.machineCommands.handOver({
+        id: row.id,
+        afterSeq: row.seq - 1,
+        epoch,
+        bodyJson: row.bodyJson,
+        now: Date.now(),
+      })
+      await machine!.registry.machineCommands.reportResult(HOST.id, {
+        epoch,
+        id: row.id,
+        state: 'failed',
+        reason: 'missing-branch',
+        result: { reason: 'missing-branch', detail: { branch: 'issue/2' } },
+      })
+    })
+    const two = (await store.issues.getIssue('iss_ensure_machine'))!
+    expect(two.worktreePath ?? null).toBeNull()
+    expect(two.branch).toBe('issue/2')
+    expect(two.worktreePendingSince ?? null).toBeNull()
+    expect(
+      (await store.issues.listIssueComments('iss_ensure_machine' as never)).map((c) => c.body),
+    ).toEqual([
+      'The worktree was not made: issue/2 is not on Worktree machine. The sessions stay in their folders.',
+    ])
   })
 })

@@ -19,9 +19,11 @@ import {
   type ControlMessage,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { seedRows } from '../../test-support/seed-rows'
 import {
   completeRun,
   endFirstStart,
@@ -215,6 +217,11 @@ describe('a first start is one session.run command (POD-7758)', () => {
       fail: { step: 'start', reason: 'spawn claude ENOENT' },
     })
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
+    // The listing follows the row by the session follower (POD-8068): it is not waited for.
+    await waitFor(
+      async () => (await listedStatus(o, id)) === 'exited',
+      'the listing to follow the row',
+    )
     const listed = (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
       (session) => session.sessionId === id,
     )
@@ -261,7 +268,12 @@ describe('a first start is one session.run command (POD-7758)', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
-    await o.reg.modules.sessions.startFailed(id, 'gave up before the machine came')
+    // The session ended before its machine came (POD-8068: no resident copy until the hand-over).
+    await seedRows(
+      o.store,
+      async () =>
+        await o.store.sessions.updateColumns(fixtureWriteScope(), id, { status: 'exited' }, {}),
+    )
     expect(await statusOf(o, id)).toBe('exited')
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await waitFor(
@@ -578,6 +590,12 @@ async function wish(o: Oracle, id: SessionId, desired: 'running' | 'hibernated',
   return await o.reg.modules.sessionLifecycleController.reconcile(id)
 }
 
+/** The status the session listing shows: the resident copy where there is one. */
+const listedStatus = async (o: Oracle, id: SessionId) =>
+  (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+    (session) => session.sessionId === id,
+  )?.status
+
 const lifecycleOf = async (o: Oracle, id: SessionId) =>
   (await o.reg.modules.sessions.desiredStateOf(id))!.lifecycle
 
@@ -662,45 +680,6 @@ describe('a link that drops', () => {
     }, 'the result to be observed')
     expect((await getMachineCommand(o.store, command.id))?.state).toBe('succeeded')
     expect(await statusOf(o, id)).toBe('live')
-    expect((await lifecycleOf(o, id)).failure).toBeNull()
-  })
-})
-
-describe('a lost settle', () => {
-  it('a process that dies between the command’s end and the session write is settled by the next pass', async () => {
-    const o = await makeOracle({ runSessionRuns: false })
-    const id = await parkedSession(o)
-    await wish(o, id, 'running', 'lost-settle')
-    const command = await nextRunCommand(o.daemon, id)
-    // The end handler's write fails once, as if its process died after the command ended.
-    const run = o.reg.modules.sessions.sessionRun
-    const settle = run.settle.bind(run)
-    let failed = 0
-    run.settle = async (ended) => {
-      if (failed++ === 0) throw new Error('the process died before the session write')
-      await settle(ended)
-    }
-    await completeRun(o.reg, o.machineId, o.daemon, command, { bind: false })
-    await waitFor(
-      async () => (await getMachineCommand(o.store, command.id))?.state === 'succeeded',
-      'the command to end',
-    )
-    await pause(20)
-    expect(failed).toBe(1)
-    const before = await lifecycleOf(o, id)
-    expect(before.observedRevision).toBeLessThan(before.revision)
-
-    // The machine connects again: the controller's pass settles the session from the command.
-    o.reg.gateway.detachDaemon(o.machineId)
-    await o.reg.gateway.attachDaemon(o.machineId, (m) => o.daemon.push(m), [
-      CAP_SESSION_ACCESS,
-      CAP_MACHINE_COMMANDS_V1,
-    ])
-    await waitFor(async () => {
-      const after = await lifecycleOf(o, id)
-      return after.observedRevision === after.revision
-    }, 'the pass to settle the run')
-    expect(failed).toBe(2)
     expect((await lifecycleOf(o, id)).failure).toBeNull()
   })
 })
@@ -935,6 +914,8 @@ describe('a restart is one session.run command (POD-7759)', () => {
     }
     await report('failed', 'in-turn', { step: 'stop', oldStopped: false })
     await waitFor(async () => (await statusOf(o, id)) === 'live', 'the row to be live again')
+    // The resident copy the next restart reads follows the row (POD-8068).
+    await waitFor(async () => (await listedStatus(o, id)) === 'live', 'the copy to be live again')
     await report('failed', 'the old process did not confirm its end', {
       step: 'stop',
       oldStopped: true,
