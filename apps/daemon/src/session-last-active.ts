@@ -14,6 +14,9 @@
  * (`SESSION_LAST_ACTIVE_MIN_GAP_MS`, 5 minutes) bounds what reaches the server: the first activity
  * after a quiet time goes at once, continuous activity one value per gap, the last value always.
  *
+ * Each time it would set its value it tells the activity keeper the same time, the session's fine
+ * activity time (`session-activity.ts`, POD-8054).
+ *
  * When a session ends, is parked or retired, its value is removed: a report of it that already
  * waits is released from its smallest gap and sent in the next batch (POD-8051).
  * `host-runtime.ts` drops this and the `sessionActivity` value through one helper.
@@ -34,6 +37,11 @@ export interface SessionLastActiveDeps {
   >
   /** Release the final value from the sender's smallest gap before forgetting it. */
   readonly releaseGap: (valueKey: string) => void
+  /**
+   * The activity keeper's fine activity time (POD-8054): told each time this would set its own
+   * value, with the time it sets.
+   */
+  readonly activity?: (sessionId: SessionId, atMs: number) => void
 }
 
 export interface SessionLastActive {
@@ -61,6 +69,11 @@ export function createSessionLastActive(deps: SessionLastActiveDeps): SessionLas
   const set = (sessionId: SessionId, time: string): void => {
     const at = lastActiveSecond(time)
     if (at === undefined) return
+    try {
+      deps.activity?.(sessionId, Date.parse(at))
+    } catch (err) {
+      log.warn('could not tell the activity keeper', { err, sessionId })
+    }
     try {
       deps.report?.set({ sessionId, at })
     } catch (err) {

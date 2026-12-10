@@ -34,6 +34,9 @@ export interface SavedSessionActivity {
   readonly lastInputAt: string | null
   readonly lastHumanInputAt: string | null
   readonly lastOutputAt: string | null
+  readonly activityAt: string | null
+  readonly submittedAt: string | null
+  readonly personSubmittedAt: string | null
 }
 
 /** A saved row with what the reader needs to judge it. */
@@ -91,6 +94,9 @@ const save = prepared((db, t) =>
       lastInputAt: P('lastInputAt'),
       lastHumanInputAt: P('lastHumanInputAt'),
       lastOutputAt: P('lastOutputAt'),
+      activityAt: P('activityAt'),
+      submittedAt: P('submittedAt'),
+      personSubmittedAt: P('personSubmittedAt'),
       observedAt: P('observedAt'),
       machineId: P('machineId'),
       savedAt: databaseNow(db),
@@ -103,6 +109,9 @@ const save = prepared((db, t) =>
         lastInputAt: sql`excluded.last_input_at`,
         lastHumanInputAt: sql`excluded.last_human_input_at`,
         lastOutputAt: sql`excluded.last_output_at`,
+        activityAt: sql`excluded.activity_at`,
+        submittedAt: sql`excluded.submitted_at`,
+        personSubmittedAt: sql`excluded.person_submitted_at`,
         observedAt: sql`excluded.observed_at`,
         machineId: sql`excluded.machine_id`,
         savedAt: sql`excluded.saved_at`,
@@ -128,6 +137,9 @@ const byIds = preparedFamily((db, t, size: number) =>
       lastInputAt: activity(t).lastInputAt,
       lastHumanInputAt: activity(t).lastHumanInputAt,
       lastOutputAt: activity(t).lastOutputAt,
+      activityAt: activity(t).activityAt,
+      submittedAt: activity(t).submittedAt,
+      personSubmittedAt: activity(t).personSubmittedAt,
       observedAt: activity(t).observedAt,
       machineId: activity(t).machineId,
       savedAt: activity(t).savedAt,
@@ -255,6 +267,9 @@ interface ByIdsRow {
   readonly lastInputAt: string | null
   readonly lastHumanInputAt: string | null
   readonly lastOutputAt: string | null
+  readonly activityAt: string | null
+  readonly submittedAt: string | null
+  readonly personSubmittedAt: string | null
   readonly observedAt: string
   readonly machineId: MachineId
   readonly savedAt: number | string
@@ -272,6 +287,9 @@ const rowOf = (r: ByIdsRow): SavedSessionActivityRow => ({
     lastInputAt: r.lastInputAt,
     lastHumanInputAt: r.lastHumanInputAt,
     lastOutputAt: r.lastOutputAt,
+    activityAt: r.activityAt,
+    submittedAt: r.submittedAt,
+    personSubmittedAt: r.personSubmittedAt,
   },
   ...metadataOf(r),
 })
@@ -316,6 +334,9 @@ export class SavedReadingsRepository {
       lastInputAt: value.lastInputAt,
       lastHumanInputAt: value.lastHumanInputAt,
       lastOutputAt: value.lastOutputAt,
+      activityAt: value.activityAt,
+      submittedAt: value.submittedAt,
+      personSubmittedAt: value.personSubmittedAt,
       observedAt,
       machineId,
     })

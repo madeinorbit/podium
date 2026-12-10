@@ -109,13 +109,23 @@ export const SessionActivityLive = z.object({
   lastInputAt: z.string().nullable(),
   /** The last terminal output (ISO 8601); null when none. */
   lastOutputAt: z.string().nullable(),
+  /**
+   * The fine activity time (ISO 8601; POD-8054): the session's last runtime event, the last
+   * observation of its agent working, or a shell's last output while busy. Sent at most once a
+   * minute while only it moves. Null when none.
+   */
+  activityAt: z.string().nullable(),
 })
 export type SessionActivityLive = z.infer<typeof SessionActivityLive>
 
-/** What the server saves of `session.activity`: the wire value and the last input a person is
- *  responsible for (origin `human` or `controller`), which only the server reads (the offer rules). */
+/** What the server saves of `session.activity`: the wire value, the last input a person is
+ *  responsible for (origin `human` or `controller`), and the last submitted input of any origin
+ *  and of a person (POD-8054), which only the server reads (the offer rules, the record's
+ *  last-active time). */
 export const SessionActivitySaved = SessionActivityLive.extend({
   lastHumanInputAt: z.string().nullable(),
+  submittedAt: z.string().nullable(),
+  personSubmittedAt: z.string().nullable(),
 })
 export type SessionActivitySaved = z.infer<typeof SessionActivitySaved>
 

@@ -93,8 +93,9 @@ export const reports = sqliteTable(
     enqueuedAt: integer('enqueued_at').notNull(),
     /**
      * A machine report's mark (POD-8012): `removed` (the body names a key that no longer exists)
-     * or `restated` (every current value of the kind was reported again; the body is empty).
-     * `NULL` for every other report.
+     * or `restated` (every current value of the kind was reported again; the body is empty), or
+     * `at-once` (POD-8054: a value whose change goes past its kind's smallest gap; the sender
+     * sends it as a plain value). `NULL` for every other report.
      */
     mark: text('mark'),
   },

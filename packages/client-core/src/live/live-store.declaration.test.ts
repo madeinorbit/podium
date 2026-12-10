@@ -43,7 +43,13 @@ const values = {
     percent: 42,
     measuredAt: '2026-12-10T12:00:00.000Z',
   },
-  'session.activity': { busy: true, active: true, lastInputAt: 'now', lastOutputAt: null },
+  'session.activity': {
+    busy: true,
+    active: true,
+    lastInputAt: 'now',
+    lastOutputAt: null,
+    activityAt: null,
+  },
   'session.terminalState': {
     controller: null,
     geometry: { cols: 132, rows: 43 },

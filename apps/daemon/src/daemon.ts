@@ -41,6 +41,7 @@ import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
+import { createSessionActivityKeeper } from './session-activity'
 import { createSessionContextUse } from './session-context-use'
 import { createSessionLastActive } from './session-last-active'
 import { createDaemonSettings } from './settings'
@@ -259,9 +260,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
   // the daemon and where every observation of a working agent is stored (POD-8052); the server
   // stamps no time of its own on an event.
+  // THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679), seeded from the values it last
+  // set before any frame passes; the last-active time tells it the fine activity time (POD-8054).
+  const sessionActivity = createSessionActivityKeeper({
+    report: machineReportsOf(reportStore).kinds.sessionActivity,
+  })
   const lastActive = createSessionLastActive({
     report: machineReportsOf(reportStore).kinds.sessionLastActive,
     releaseGap: (valueKey) => machineReports.releaseGap(valueKey),
+    activity: (sessionId, atMs) => sessionActivity.activity(sessionId, atMs),
   })
   agentState.onChange((sessionId, state, replayed) =>
     lastActive.observed(sessionId, state, replayed),
@@ -314,7 +321,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       descriptors: machineReportsOf(reportStore).kinds.machineHarnessDescriptors,
     },
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
-    sessionActivityReport: machineReportsOf(reportStore).kinds.sessionActivity,
+    sessionActivity,
     machineHarnessVersionReport: machineReportsOf(reportStore).kinds.machineHarnessVersion,
     machineDiagnosticReport: machineReportsOf(reportStore).kinds.machineDiagnostic,
     machineModelsReport: machineReportsOf(reportStore).kinds.machineModels,

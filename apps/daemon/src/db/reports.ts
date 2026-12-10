@@ -45,8 +45,11 @@ export interface StoredReport {
   readonly mark?: ReportMark
 }
 
-/** A machine report's mark: a removed key, or every current value of the kind stated again. */
-export type ReportMark = 'removed' | 'restated'
+/**
+ * A machine report's mark: a removed key, every current value of the kind stated again, or a
+ * value that goes at once, past its kind's smallest gap (POD-8054; never on the wire).
+ */
+export type ReportMark = 'removed' | 'restated' | 'at-once'
 
 /**
  * A waiting report with its number (POD-7725): a machine report's `seq` is its number on this
@@ -181,7 +184,9 @@ const toNumbered = (row: NumberedRow): NumberedReport => ({
   ...toReport(row),
   seq: row.seq,
   enqueuedAt: row.enqueued_at,
-  ...(row.mark === 'removed' || row.mark === 'restated' ? { mark: row.mark } : {}),
+  ...(row.mark === 'removed' || row.mark === 'restated' || row.mark === 'at-once'
+    ? { mark: row.mark }
+    : {}),
 })
 
 const NUMBERED_COLUMNS = 'seq, delivery_id, type, body, value_key, enqueued_at, mark'

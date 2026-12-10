@@ -259,7 +259,7 @@ import {
   activityAfterSend,
   activityBeforeSend,
   createSessionActivityKeeper,
-  type SessionActivityKeeperDeps,
+  type SessionActivityKeeper,
 } from './session-activity'
 import { SessionBinding } from './session-binding'
 import { createSessionFacts, type SessionFactsDeps } from './session-facts'
@@ -484,8 +484,12 @@ export async function createDaemonHostRuntime(args: {
   refreshCheckouts?: () => Promise<boolean>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
-  /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
-  sessionActivityReport?: SessionActivityKeeperDeps['report']
+  /**
+   * The keeper of each session's terminal activity (POD-7679), built by the daemon beside the
+   * last-active time that tells it the fine activity time (POD-8054). Absent (tests): one without
+   * a report kind, so activity is not reported. The runtime closes it.
+   */
+  sessionActivity?: SessionActivityKeeper
   /** The `sessionAuth` value kind (POD-8003). Absent (tests): sign-in is not reported. */
   sessionAuthReport?: DaemonContext['sessionAuthReport']
   machineHarnessVersionReport?: DaemonContext['machineHarnessVersionReport']
@@ -546,11 +550,11 @@ export async function createDaemonHostRuntime(args: {
   /** The daemon's hibernation decider (POD-7681), built with the held sessions. */
   let hibernation: Hibernation | undefined
   /**
-   * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679): the last input, the last input a
-   * person is responsible for, the last output, active and busy; reported when a flag changes.
-   * Seeded from the values it last set, before any frame passes.
+   * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679, POD-8054): the input, output,
+   * activity and submit times, active and busy; a flag or a submit set at once, moved times once a
+   * minute. Built and seeded by the daemon before any frame passes.
    */
-  const activity = createSessionActivityKeeper({ report: args.sessionActivityReport })
+  const activity = args.sessionActivity ?? createSessionActivityKeeper()
   /** Each session's model, mode and colour, kept as report values (POD-8002). */
   const facts = createSessionFacts(args.sessionFactReports ?? {})
   /**

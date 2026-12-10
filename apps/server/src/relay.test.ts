@@ -2204,6 +2204,9 @@ describe('SessionRegistry', () => {
       lastInputAt: typedAt,
       lastHumanInputAt: typedAt,
       lastOutputAt: null,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
       observedAt: typedAt,
     })
     expect(
@@ -4161,6 +4164,9 @@ describe('hibernation', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: outputAt,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
       observedAt: outputAt,
     })
     // New registry on the SAME store — simulates a restart. No daemon has linked to it yet,

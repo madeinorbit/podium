@@ -60,6 +60,12 @@ import type { ReportStore } from './reports'
 /** The key of a value kind with one value per machine. */
 const MACHINE_VALUE_KEY = 'machine'
 
+/** The `sessionActivity` kind's throttles, as the saved reading `session.activity` declares them. */
+export const sessionActivityThrottles = {
+  minGapMs: recordOf('session').liveReadings['session.activity'].source.minGapMs,
+  atOnce: recordOf('session').liveReadings['session.activity'].source.atOnce,
+} as const
+
 /** The declared kinds, each the function its store calls. */
 export type FoundConversationPages = () => AsyncIterable<
   readonly MachineReportBody<'foundConversation'>[]
@@ -239,8 +245,13 @@ function declareDaemonReportKinds(
     // The tip of each watched ref (POD-7677): an unchanged tip stores nothing.
     gitRefTip: store.value(kinds.gitRefTip, { key: gitRefTipKey }),
     repositoryCheckouts: store.value(kinds.repositoryCheckouts, { key: (body) => body.path }),
-    // The activity facts of a session (POD-7679): equal bodies store nothing.
-    sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
+    // The activity facts of a session (POD-7679): equal bodies store nothing. Its two throttles
+    // come from the declaration (POD-8054): a flag or a submit goes at once, a time that only
+    // moved at most once per smallest gap.
+    sessionActivity: store.value(kinds.sessionActivity, {
+      key: (body) => body.sessionId,
+      ...sessionActivityThrottles,
+    }),
     sessionContextUse: store.value(kinds.sessionContextUse, {
       key: (body) => body.sessionId,
       minGapMs: recordOf('session').liveReadings['session.contextUse'].source.minGapMs,

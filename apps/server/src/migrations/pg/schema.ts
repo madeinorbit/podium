@@ -2892,6 +2892,12 @@ export const sessionActivity = pgTable(
       isoTimestamp('last_human_input_at').$type<SqliteRow<'sessionActivity'>['lastHumanInputAt']>(),
     lastOutputAt:
       isoTimestamp('last_output_at').$type<SqliteRow<'sessionActivity'>['lastOutputAt']>(),
+    activityAt: isoTimestamp('activity_at').$type<SqliteRow<'sessionActivity'>['activityAt']>(),
+    submittedAt: isoTimestamp('submitted_at').$type<SqliteRow<'sessionActivity'>['submittedAt']>(),
+    personSubmittedAt:
+      isoTimestamp('person_submitted_at').$type<
+        SqliteRow<'sessionActivity'>['personSubmittedAt']
+      >(),
     observedAt: isoTimestamp('observed_at')
       .notNull()
       .$type<SqliteRow<'sessionActivity'>['observedAt']>(),

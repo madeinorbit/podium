@@ -44,6 +44,9 @@ const value = (busy: boolean, second = 1): SavedSessionActivity => ({
   lastInputAt: at(second),
   lastHumanInputAt: null,
   lastOutputAt: null,
+  activityAt: null,
+  submittedAt: null,
+  personSubmittedAt: null,
 })
 
 async function sessionRow(store: SessionStore, id: string, machineId: MachineId = M1) {

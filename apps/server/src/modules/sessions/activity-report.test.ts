@@ -25,19 +25,22 @@ afterEach(async () => {
   for (const reg of registries.splice(0)) await reg.dispose()
 })
 
-async function shell(toDaemon: (message: ControlMessage) => void = () => {}) {
+async function shell(
+  toDaemon: (message: ControlMessage) => void = () => {},
+  agentKind: 'shell' | 'claude-code' = 'shell',
+) {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, toDaemon)
-  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
+  const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/a' })
   const machineId = reg.sessionStore.hostMachine!.id
   await reg.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
     sessionId,
-    cmd: 'bash',
+    cmd: agentKind === 'shell' ? 'bash' : 'claude',
     cwd: '/a',
-    agentKind: 'shell',
+    agentKind,
     geometry: { cols: 80, rows: 24 },
   })
   /** The daemon's stamp: strictly increasing per value, as its value store keeps it. */
@@ -53,7 +56,15 @@ async function shell(toDaemon: (message: ControlMessage) => void = () => {}) {
   return { reg, store, sessionId, machineId, report, session, row, reading }
 }
 
-const quiet = { active: false, busy: false, lastInputAt: null, lastHumanInputAt: null }
+const quiet = {
+  active: false,
+  busy: false,
+  lastInputAt: null,
+  lastHumanInputAt: null,
+  activityAt: null,
+  submittedAt: null,
+  personSubmittedAt: null,
+}
 
 describe('the sessionActivity report on the server', () => {
   it('(4) saves the value before it confirms: a crash before the confirm keeps it, and the resend is a repeat', async () => {
@@ -140,6 +151,9 @@ describe('the sessionActivity report on the server', () => {
         lastInputAt: at(1),
         lastHumanInputAt: at(1),
         lastOutputAt: at(2),
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
       },
       at(2),
     )
@@ -151,6 +165,9 @@ describe('the sessionActivity report on the server', () => {
         lastInputAt: at(1),
         lastHumanInputAt: at(1),
         lastOutputAt: at(2),
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
       },
       observedAt: at(2),
     })
@@ -178,6 +195,9 @@ describe('the sessionActivity report on the server', () => {
       lastInputAt: at(1),
       lastHumanInputAt: at(1),
       lastOutputAt: at(2),
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
     })
     await s.report({ ...quiet, active: true, lastOutputAt: null })
     expect((await s.reading())?.value).toMatchObject({
@@ -185,6 +205,9 @@ describe('the sessionActivity report on the server', () => {
       lastInputAt: at(1),
       lastHumanInputAt: at(1),
       lastOutputAt: at(2),
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
     })
   })
 
@@ -215,6 +238,9 @@ describe('the sessionActivity report on the server', () => {
       lastInputAt: at(1),
       lastHumanInputAt: at(1),
       lastOutputAt: null,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
     })
     expect(await s.store.savedReadings.sessionActivities([s.sessionId as SessionId])).toEqual(
       new Map(),
@@ -294,6 +320,9 @@ describe('the sessionActivity report on the server', () => {
         lastInputAt: input,
         lastHumanInputAt: null,
         lastOutputAt: null,
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
         observedAt,
       })
     // Input from before the offer leaves it shown.
@@ -353,11 +382,146 @@ describe('the sessionActivity report on the server', () => {
       lastInputAt: later(1_000),
       lastHumanInputAt: person ? later(1_000) : null,
       lastOutputAt: null,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
       observedAt: later(1_000),
     })
     expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeUndefined()
     await vi.waitFor(async () =>
       expect(await store.sessions.offerCreatedAt(sessionId)).toBe(person ? undefined : createdAt),
+    )
+  })
+})
+
+describe('submitted input in the sessionActivity report (POD-8054)', () => {
+  /** The session's change-log entries since `from`. */
+  const sessionChanges = async (s: Awaited<ReturnType<typeof shell>>, from: number) =>
+    (await s.store.sync.changesSince(from, 10_000)).filter(
+      (change) => change.entity === 'session' && change.entityId === s.sessionId,
+    )
+  const head = async (s: Awaited<ReturnType<typeof shell>>) =>
+    (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
+
+  it('(6) a person submit and a delivered message each move lastActiveAt once; keystrokes and a repeat move nothing', async () => {
+    const s = await shell(undefined, 'claude-code')
+    // Working already: active, its times moving.
+    await s.report({ ...quiet, active: true, lastOutputAt: at(1), activityAt: at(1) }, at(1))
+    const from = await head(s)
+    // A person submits (a typed Enter, or a message the person sent).
+    const typed = {
+      ...quiet,
+      active: true,
+      lastInputAt: at(10),
+      lastHumanInputAt: at(10),
+      submittedAt: at(10),
+      personSubmittedAt: at(10),
+      lastOutputAt: at(9),
+      activityAt: at(9),
+    }
+    await s.report(typed, at(10))
+    expect(s.session().lastActiveAt).toBe(at(10))
+    expect(await sessionChanges(s, from)).toHaveLength(1)
+    // Ten keystrokes without CR or LF: the input time moves, no submit, no record change.
+    for (let i = 11; i <= 20; i++) {
+      await s.report({ ...typed, lastInputAt: at(i), lastHumanInputAt: at(i) }, at(i))
+    }
+    expect(s.session().lastActiveAt).toBe(at(10))
+    expect(await sessionChanges(s, from)).toHaveLength(1)
+    // A delivered message starts a turn: a submit of no person.
+    const delivered = { ...typed, lastInputAt: at(30), submittedAt: at(30) }
+    await s.report(delivered, at(30))
+    expect(s.session().lastActiveAt).toBe(at(30))
+    expect((await s.row()).lastActiveAt).toBe(at(30))
+    expect(await sessionChanges(s, from)).toHaveLength(2)
+    // The same report again (a batch resent): nothing.
+    await s.report(delivered, at(30))
+    expect(await sessionChanges(s, from)).toHaveLength(2)
+    expect(await s.reading()).toMatchObject({
+      value: { submittedAt: at(30), personSubmittedAt: at(10), activityAt: at(9) },
+    })
+  })
+
+  it("a shell's command line is its busy edge and its submit in one write", async () => {
+    const s = await shell()
+    await s.report({ ...quiet, active: true, lastOutputAt: at(1) }, at(1))
+    const from = await head(s)
+    await s.report(
+      {
+        ...quiet,
+        active: true,
+        busy: true,
+        lastInputAt: at(5),
+        lastHumanInputAt: at(5),
+        submittedAt: at(5),
+        personSubmittedAt: at(5),
+        lastOutputAt: at(1),
+      },
+      at(5),
+    )
+    expect(s.session().lastActiveAt).toBe(at(5))
+    expect(await sessionChanges(s, from)).toHaveLength(1)
+  })
+
+  it('(5, 11) a person submits into an active session: the next report hides the offer, the working turn keeps it hidden', async () => {
+    const s = await shell(undefined, 'claude-code')
+    const sessions = s.reg.modules.sessions
+    await sessions.setOffer(sessions.serverWriter, {
+      sessionId: s.sessionId,
+      message: 'Ready to merge',
+      actions: [],
+    })
+    const createdAt = s.session().offer!.createdAt
+    const past = (ms: number) => new Date(Date.parse(createdAt) + ms).toISOString()
+    // The submit alone, no typed time newer than the offer: the submit hides and counts.
+    await s.report(
+      {
+        ...quiet,
+        active: true,
+        lastOutputAt: null,
+        submittedAt: past(1_000),
+        personSubmittedAt: past(1_000),
+      },
+      past(1_000),
+    )
+    expect(s.session().offer).toBeUndefined()
+    expect((await s.store.sessions.listOffers())[s.sessionId]).toBeUndefined()
+    // The turn the message opened works since after the offer: the offer stays gone.
+    await reportToServer(s.reg, s.machineId, 'sessionAgentState', {
+      sessionId: s.sessionId,
+      state: { phase: 'working', since: past(2_000), nativeSubagentCount: 0 },
+    })
+    expect(s.session().offer).toBeUndefined()
+    expect((await s.store.sessions.listOffers())[s.sessionId]).toBeUndefined()
+  })
+
+  it('(5) R2 takes a person submit: the activity after a working state retires the offer row', async () => {
+    const s = await shell(undefined, 'claude-code')
+    const sessions = s.reg.modules.sessions
+    await sessions.setOffer(sessions.serverWriter, {
+      sessionId: s.sessionId,
+      message: 'Ready to merge',
+      actions: [],
+    })
+    const createdAt = s.session().offer!.createdAt
+    const past = (ms: number) => new Date(Date.parse(createdAt) + ms).toISOString()
+    await reportToServer(s.reg, s.machineId, 'sessionAgentState', {
+      sessionId: s.sessionId,
+      state: { phase: 'working', since: past(2_000), nativeSubagentCount: 0 },
+    })
+    // No typed time of a person newer than the offer: only the person's submit.
+    await s.report(
+      {
+        ...quiet,
+        active: true,
+        lastOutputAt: null,
+        submittedAt: past(1_000),
+        personSubmittedAt: past(1_000),
+      },
+      past(1_000),
+    )
+    await vi.waitFor(async () =>
+      expect(await s.store.sessions.offerCreatedAt(s.sessionId as SessionId)).toBeUndefined(),
     )
   })
 })

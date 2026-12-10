@@ -45,6 +45,9 @@ async function personTyped(reg: SessionRegistry, sessionId: string, atIso: strin
     lastInputAt: atIso,
     lastHumanInputAt: atIso,
     lastOutputAt: null,
+    activityAt: null,
+    submittedAt: null,
+    personSubmittedAt: null,
     observedAt: atIso,
   })
 }

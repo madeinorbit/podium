@@ -22,6 +22,9 @@ export async function reportPersonTyped(
     lastInputAt: at,
     lastHumanInputAt: at,
     lastOutputAt: null,
+    activityAt: null,
+    submittedAt: null,
+    personSubmittedAt: null,
     // The daemon's value store stamps a strictly increasing time (POD-8050); a test report is
     // as new as the input it reports.
     observedAt: at,

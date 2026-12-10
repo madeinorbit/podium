@@ -310,6 +310,9 @@ describe('oracle: activity flush and cumulative compute', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: '2999-01-01T00:00:01.000Z',
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
       observedAt: '2999-01-01T00:00:01.000Z',
     }
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)

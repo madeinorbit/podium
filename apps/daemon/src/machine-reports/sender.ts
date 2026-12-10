@@ -18,7 +18,9 @@
  * - A VALUE KIND WITH A SMALLEST GAP: a value whose key went out less than the gap ago waits. If
  *   a later report goes first, the waiting value gets a new number at the end, so every batch
  *   covers its numbers without a hole the server would read as saved. One timer wakes the sender
- *   when the first such value is due.
+ *   when the first such value is due. A value stored marked `at-once` (POD-8054: a field the
+ *   kind names in `atOnce` changed) passes the gap and goes in the next batch; it still counts
+ *   as sent for the gap of what follows.
  * - A body over its kind's largest size is not sent: it is deleted and counted `too-large`.
  * - MARKS (POD-8012): a report marked `removed` goes with `removed: true` beside its body; a
  *   `restated` mark goes with `restated: true` and no body. A mark is held back while a value of
@@ -273,7 +275,8 @@ export class MachineReportSender {
         this.dropLocally(row, 'invalid')
         continue
       }
-      if (kind.minGapMs > 0 && row.valueKey !== undefined) {
+      // A value marked `at-once` (POD-8054: a field of the kind's `atOnce` changed) passes the gap.
+      if (kind.minGapMs > 0 && row.valueKey !== undefined && row.mark !== 'at-once') {
         const last = this.lastSent.get(row.valueKey)
         if (last !== undefined && now - last < kind.minGapMs) {
           deferred.push({ seq: row.seq, kind: row.type, dueAt: last + kind.minGapMs })

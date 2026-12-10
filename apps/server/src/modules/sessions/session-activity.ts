@@ -3,8 +3,10 @@
  * ADR 15 D2, D4, D6).
  *
  * The daemon keeps each session's terminal activity (the last input, the last input a person is
- * responsible for, the last output, active, busy) and reports it as the `sessionActivity` value
- * when the session turns active or quiet, busy or not busy. The server counts no input or output
+ * responsible for, the last output, the fine activity time, the last submitted input of any origin
+ * and of a person, active, busy) and reports it as the `sessionActivity` value: at once when the
+ * session turns active or quiet, busy or not busy, or an input is submitted; once a minute while
+ * only its times move (POD-8054). The server counts no input or output
  * and runs no timer about a shell: it saves the last report as the saved reading
  * `session.activity` (`modules/live-readings/`), and every reader reads it from there.
  *
@@ -29,8 +31,22 @@ export const activityMs = (time: string | null | undefined): number => {
   return Number.isFinite(ms) ? ms : 0
 }
 
+/**
+ * The last input of a person, typed or submitted (POD-8054): the later of `lastHumanInputAt` and
+ * `personSubmittedAt`, as epoch milliseconds; 0 for none. The offer rules R1 and R2 read it.
+ */
+export const personInputMs = (
+  activity:
+    | {
+        readonly lastHumanInputAt: string | null
+        readonly personSubmittedAt: string | null
+      }
+    | undefined,
+): number =>
+  Math.max(activityMs(activity?.lastHumanInputAt), activityMs(activity?.personSubmittedAt))
+
 /** The later of two times; null only when both are. */
-const later = (a: string | null, b: string | null): string | null => {
+export const later = (a: string | null, b: string | null): string | null => {
   if (a === null) return b
   if (b === null) return a
   return activityMs(b) > activityMs(a) ? b : a
@@ -49,6 +65,9 @@ export function activityAfter(
     lastInputAt: later(saved?.lastInputAt ?? null, report.lastInputAt),
     lastHumanInputAt: later(saved?.lastHumanInputAt ?? null, report.lastHumanInputAt),
     lastOutputAt: later(saved?.lastOutputAt ?? null, report.lastOutputAt),
+    activityAt: later(saved?.activityAt ?? null, report.activityAt),
+    submittedAt: later(saved?.submittedAt ?? null, report.submittedAt),
+    personSubmittedAt: later(saved?.personSubmittedAt ?? null, report.personSubmittedAt),
     active: report.active,
     busy: report.busy,
   }

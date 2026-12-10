@@ -40,6 +40,7 @@ const busyActivity = (busy: boolean) => ({
   active: true,
   lastInputAt: '2026-11-10T00:00:05.000Z',
   lastOutputAt: null,
+  activityAt: null,
 })
 
 function fixture() {
@@ -74,6 +75,7 @@ describe("a session's live readings", () => {
         active: true,
         lastInputAt: '2026-11-10T00:00:05.000Z',
         lastOutputAt: null,
+        activityAt: null,
       })
       live.sessionTerminalState('sh', { controller: null, geometry: { cols: 132, rows: 43 } })
       expect(seen.at(-1)).toEqual([true, '2026-11-10T00:00:05.000Z', 41, { cols: 132, rows: 43 }])

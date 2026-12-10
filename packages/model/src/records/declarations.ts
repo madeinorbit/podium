@@ -197,7 +197,13 @@ const session = defineRecord({
     'session.activity': {
       schema: SessionActivityLive,
       saved: { table: 'session_activity', schema: SessionActivitySaved },
-      source: { report: 'sessionActivity' },
+      // A flip of a flag or a submit goes at once; a time that only moved, once a minute
+      // (POD-8054). The daemon's kind options are built from this.
+      source: {
+        report: 'sessionActivity',
+        minGapMs: 60_000,
+        atOnce: ['busy', 'active', 'submittedAt', 'personSubmittedAt'],
+      },
     },
     'session.contextUse': {
       schema: SessionContextUseLive,

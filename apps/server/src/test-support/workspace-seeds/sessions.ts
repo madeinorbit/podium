@@ -205,7 +205,16 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     )
     await store.savedReadings.saveSessionActivity(
       sid(n),
-      { busy: n === 1, active: true, lastInputAt: at, lastHumanInputAt: at, lastOutputAt: null },
+      {
+        busy: n === 1,
+        active: true,
+        lastInputAt: at,
+        lastHumanInputAt: at,
+        lastOutputAt: null,
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
+      },
       at,
       MACHINE,
     )

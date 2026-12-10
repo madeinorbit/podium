@@ -44,6 +44,9 @@ test.each([
       lastInputAt: at(second),
       lastHumanInputAt: null,
       lastOutputAt: null,
+      activityAt: null,
+      submittedAt: null,
+      personSubmittedAt: null,
     })
 
     await cluster.savedReadings(0, { op: 'session', sessionId: SESSION, machineId: MACHINE })

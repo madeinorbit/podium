@@ -339,6 +339,7 @@ describe('AgentPanel active wiring', () => {
         active: true,
         lastInputAt: '2026-06-03T00:01:00.000Z',
         lastOutputAt: null,
+        activityAt: null,
       }),
     )
 

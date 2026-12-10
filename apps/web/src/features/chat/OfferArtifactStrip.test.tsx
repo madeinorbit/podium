@@ -187,6 +187,7 @@ describe('OfferArtifactStrip [POD-120, POD-2111]', () => {
           active: true,
           lastInputAt: '2026-07-21T09:00:00.000Z',
           lastOutputAt: null,
+          activityAt: null,
         }),
       )
       expect([...thumbs()].map((tile) => tile.textContent)).toEqual(['new.png'])
@@ -197,6 +198,7 @@ describe('OfferArtifactStrip [POD-120, POD-2111]', () => {
           active: true,
           lastInputAt: '2026-07-21T10:00:00.000Z',
           lastOutputAt: null,
+          activityAt: null,
         }),
       )
       expect(thumbs()).toHaveLength(0)

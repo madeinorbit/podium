@@ -432,6 +432,9 @@ describe('ownership over the whole registry (6)', () => {
           lastInputAt: null,
           lastHumanInputAt: null,
           lastOutputAt: null,
+          activityAt: null,
+          submittedAt: null,
+          personSubmittedAt: null,
           observedAt: '2999-01-01T00:00:00.000Z',
         }
       case 'sessionContextUse':

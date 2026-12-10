@@ -26,6 +26,9 @@ const activity = (busy: boolean): SavedSessionActivity => ({
   lastInputAt: at(1),
   lastHumanInputAt: at(1),
   lastOutputAt: at(2),
+  activityAt: null,
+  submittedAt: null,
+  personSubmittedAt: null,
 })
 
 /**
@@ -246,6 +249,10 @@ describe('delivering saved readings', () => {
     expect(snapshots[0]).toMatchObject({ state: 'live', observedAt: at(3) })
     // The topic carries the declared live schema: the saved-only field stays on the server.
     expect((snapshots[0] as TopicReading).payload).not.toHaveProperty('lastHumanInputAt')
+    // POD-8054: the fine activity time goes on the wire; the two submit times do not.
+    expect((snapshots[0] as TopicReading).payload).toHaveProperty('activityAt')
+    expect((snapshots[0] as TopicReading).payload).not.toHaveProperty('submittedAt')
+    expect((snapshots[0] as TopicReading).payload).not.toHaveProperty('personSubmittedAt')
   })
 
   it('sends a changed value to a held key, and nothing for a key nobody holds', async () => {

@@ -304,6 +304,9 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             lastInputAt: at(30),
             lastHumanInputAt: at(30),
             lastOutputAt: at(31),
+            activityAt: null,
+            submittedAt: null,
+            personSubmittedAt: null,
             observedAt: at(31),
           }),
         async (f) => {

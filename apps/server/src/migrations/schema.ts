@@ -1304,6 +1304,10 @@ export const sessionActivity = sqliteTable(
     lastInputAt: text('last_input_at'),
     lastHumanInputAt: text('last_human_input_at'),
     lastOutputAt: text('last_output_at'),
+    // POD-8054: the fine activity time, and the last submitted input of any origin and of a person.
+    activityAt: text('activity_at'),
+    submittedAt: text('submitted_at'),
+    personSubmittedAt: text('person_submitted_at'),
     observedAt: text('observed_at').notNull(),
     machineId: text('machine_id').$type<MachineId>().notNull(),
     savedAt: integer('saved_at').notNull(),

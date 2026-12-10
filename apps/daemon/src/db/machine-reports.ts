@@ -30,6 +30,9 @@
  *   its reports stay as they were.
  *   At most one waits per kind, and it stays behind every value report of the kind that was
  *   before it: a report that replaces one before the mark moves the mark to the end.
+ * - AT ONCE (POD-8054). A generic kind that names fields in `atOnce` stores a value whose named
+ *   field changed marked `at-once`; the sender sends it past the kind's smallest gap. The mark
+ *   lives only in the daemon: the sender sends the value as any other.
  * - A PAGED SOURCE. A kind whose values live in another store (`source.pages()`) is reported
  *   again after the handshake, off the transaction of the answer and without one synchronous read
  *   of the whole set: one page at a time, each stored in one transaction, then the mark. The
@@ -68,6 +71,14 @@ export interface ReportValueOptions<Body> {
   readonly key: (body: Body) => string
   /** The smallest gap between two sends of one key; the last value always goes. */
   readonly minGapMs?: number
+  /**
+   * Generic table only (POD-8054): the fields whose change goes at once. When a field named here
+   * differs from the stored value (or nothing is stored), the report is stored MARKED `at-once`,
+   * and the sender sends it in the next batch whatever the smallest gap. A value that replaces a
+   * marked one that still waits keeps the mark, so a change is never held back by a later value
+   * that only moved a time.
+   */
+  readonly atOnce?: readonly string[]
   /** Equal values store nothing. Default: equal JSON text. Used with the generic table. */
   readonly equals?: (a: Body, b: Body) => boolean
   /**
@@ -122,6 +133,9 @@ export interface ReportValue<Body, Removal = never> {
    * `undefined`; a kind with a table of its own decides about change itself and always stores.
    * Joins the caller's transaction. Returns the report's number.
    *
+   * `options.atOnce` marks this value `at-once` whatever changed (a session's last value before it
+   * goes, POD-8054); see {@link ReportValueOptions.atOnce} for the mark a kind's fields give.
+   *
    * A kind that is the SOURCE OF A SAVED READING (`SAVED_READING_SOURCE_REPORTS`, POD-8050) gets
    * `observedAt` stamped here, on a changed value only: the later of now and one millisecond after
    * the `observedAt` of the value last stored for the key, read from `report_values`. So it rises
@@ -129,7 +143,7 @@ export interface ReportValue<Body, Removal = never> {
    * value of one machine only when it is newer, saves every change. The comparison with the stored
    * value leaves `observedAt` out.
    */
-  set(body: ReportValueInput<Body>): number | undefined
+  set(body: ReportValueInput<Body>, options?: { readonly atOnce?: boolean }): number | undefined
   /**
    * Generic table only: remove every key not in `keys`, as {@link remove} does; a kind with
    * removal names each removed key with `removalOf`. Returns how many values were removed.
@@ -163,6 +177,8 @@ export interface DeclaredReportKind {
   readonly spec: MachineReportKindSpec
   readonly form: 'event' | 'value'
   readonly minGapMs: number
+  /** Value kinds: the fields whose change marks a value `at-once` (POD-8054). */
+  readonly atOnce?: readonly string[]
   readonly onSaved?: (body: unknown) => void
   /** Value kinds read in one piece: every current value, as bodies. */
   readonly current?: () => Iterable<unknown>
@@ -453,6 +469,19 @@ export function openMachineReportStore(
         ? (a: unknown, b: unknown) => compare(withoutObservedAt(a), withoutObservedAt(b))
         : compare
       const merge = options.merge as ((stored: unknown, next: unknown) => unknown) | undefined
+      const atOnce = options.atOnce
+      if (atOnce !== undefined && !generic)
+        throw new Error(
+          `the report kind '${spec.kind}' marks values at once: it keeps its values in the generic table, which knows the stored value`,
+        )
+      /** A field named in `atOnce` differs between the stored value and the one to set. */
+      const marks = (stored: unknown, body: unknown): boolean => {
+        if (atOnce === undefined) return false
+        if (stored === undefined) return true
+        const a = stored as Record<string, unknown>
+        const b = body as Record<string, unknown>
+        return atOnce.some((field) => !sameJson(a[field] ?? null, b[field] ?? null))
+      }
       const pages = source?.pages
         ? () => (source.pages as () => AsyncIterable<unknown[]>)()
         : undefined
@@ -468,6 +497,7 @@ export function openMachineReportStore(
         spec,
         form: 'value',
         minGapMs: options.minGapMs ?? 0,
+        ...(atOnce !== undefined ? { atOnce } : {}),
         ...(current ? { current } : {}),
         ...(pages ? { pages } : {}),
         ...(options.source?.reported
@@ -528,26 +558,31 @@ export function openMachineReportStore(
             return forgotten
           })
         },
-        set: (given) =>
+        set: (given, setOptions) =>
           reports.transaction(() => {
             let body: unknown = given
+            let urgent = setOptions?.atOnce === true
             if (generic) {
               const key = options.key(given as never)
               const row = selectValue.get(spec.kind, key) as { body: string } | undefined
               const stored = row ? (JSON.parse(row.body) as unknown) : undefined
               if (row && merge) body = merge(stored, given)
               if (row && equals(stored, body)) return undefined
+              if (marks(stored, body)) urgent = true
               if (stamped) body = { ...(body as object), observedAt: nextObservedAt(stored, now()) }
               upsertValue.run(spec.kind, key, JSON.stringify(body), now())
             }
             const reportKey = valueKey(body)
-            const replaced = reports.waitingUnder(reportKey)?.seq
+            const waiting = reports.waitingUnder(reportKey)
+            // A marked value that still waits passes its mark on: its change has not gone yet.
+            if (waiting?.mark === 'at-once') urgent = true
             const seq = reports.insertNumbered({
               type: spec.kind,
               valueKey: reportKey,
               body: JSON.stringify(body),
+              ...(urgent ? { mark: 'at-once' as const } : {}),
             })
-            afterStore(reportKey, replaced)
+            afterStore(reportKey, waiting?.seq)
             return seq
           }),
       }

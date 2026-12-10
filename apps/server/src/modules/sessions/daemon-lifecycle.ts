@@ -20,7 +20,7 @@ import type { SessionDaemonProjection } from './daemon-projection'
 import type { SessionInbox } from './inbox'
 import type { SessionRecordReads } from './records'
 import type { Session, SessionDurableState } from './session'
-import { activityAfter, activityMs } from './session-activity'
+import { activityAfter, activityMs, later, personInputMs } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
@@ -700,13 +700,13 @@ export class SessionDaemonLifecycle {
       prev?.phase !== 'working' &&
       next.phase === 'working' &&
       Date.parse(next.since) > Date.parse(offer.createdAt)
-    // R1: the saved activity's last human input, read in the report's transaction (POD-8050).
+    // R1: the saved activity's last input of a person, typed or submitted, read in the report's
+    // transaction (POD-8050, POD-8054).
     const retireOffer =
       turnsWorking &&
       offer !== undefined &&
-      activityMs(
-        (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))?.value
-          .lastHumanInputAt,
+      personInputMs(
+        (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))?.value,
       ) > Date.parse(offer.createdAt)
     // The status is judged again on the draft, inside this session's write turn: a stop that took
     // the turn first has parked the session, and a state reported for its old process must not
@@ -791,11 +791,12 @@ export class SessionDaemonLifecycle {
   }
 
   /**
-   * THE DAEMON'S ACTIVITY REPORT (POD-7679, POD-8050; ADR 15 D2, D4, D6), a machine report value
-   * set when the session turns active or quiet, busy or not busy, the source of the saved reading
-   * `session.activity`. The server counts no input or output and runs no timer about a shell: it
-   * saves the last report and nothing else. The long form of `defineSavedReadingKind`, for the
-   * merge, the busy edge and the offer:
+   * THE DAEMON'S ACTIVITY REPORT (POD-7679, POD-8050, POD-8054; ADR 15 D2, D4, D6), a machine
+   * report value set at once when the session turns active or quiet, busy or not busy, or an input
+   * is submitted, and at most once a minute while only its times move; the source of the saved
+   * reading `session.activity`. The server counts no input or output and runs no timer about a
+   * shell: it saves the last report and nothing else. The long form of `defineSavedReadingKind`,
+   * for the merge, the busy edge, the submit and the offer:
    *
    * - A report for a session that is not `starting` or `live`, or not this machine's, is dropped.
    * - The value saved: the flags as reported, each time the later of the saved and the reported
@@ -803,12 +804,17 @@ export class SessionDaemonLifecycle {
    *   not newer saves nothing (`saveReading`); nothing else below happens then.
    * - When `busy` changed, the last-active time moves forward to the latest of the report's times,
    *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
-   * - R2: the offer is retired when it is older than the report's last human input and the stored
-   *   agent state is `working` since after the offer was made: the rule of the agent state report,
-   *   run again here because an activity value that waited on the machine can be numbered after
-   *   the agent state it belongs to.
-   * - The offer is hidden (`offers.input_seen_at`) when the last input moved past it: the one part
-   *   of the activity a record depends on (sync membership of the asking collection).
+   * - THE RECORD WRITER FOR INPUT (POD-8054): when the report's `submittedAt` is newer than the
+   *   saved one (a person's message, a delivered message, a queued message that starts, a command
+   *   line), the last-active time moves forward to it: one record change per submitted input. A
+   *   shell's command line is also its busy edge; both ride in the one write.
+   * - R2: the offer is retired when it is older than the report's last input of a person (typed or
+   *   submitted) and the stored agent state is `working` since after the offer was made: the rule
+   *   of the agent state report, run again here because an activity value that waited on the
+   *   machine can be numbered after the agent state it belongs to.
+   * - The offer is hidden (`offers.input_seen_at`) when the later of the last input and the last
+   *   submit moved past it: the one part of the activity a record depends on (sync membership of
+   *   the asking collection).
    *
    * After the commit: the value goes to the watchers of `session.activity`, and the sessions
    * broadcast when `busy` changed.
@@ -842,22 +848,31 @@ export class SessionDaemonLifecycle {
     const state = session.agentState
     const retireOffer =
       offer !== undefined &&
-      activityMs(report.lastHumanInputAt) > offerAt &&
+      personInputMs(report) > offerAt &&
       state?.phase === 'working' &&
       Date.parse(state.since) > offerAt
     // The input moved past the offer: hide it, one captured change of the session record.
-    const seenAt = next.lastInputAt
+    const seenAt = later(next.lastInputAt, next.submittedAt)
     const hide =
       seenAt !== null &&
-      seenAt !== (saved?.lastInputAt ?? null) &&
+      seenAt !== later(saved?.lastInputAt ?? null, saved?.submittedAt ?? null) &&
       offer !== undefined &&
       activityMs(seenAt) > offerAt
-    const latest = Math.max(
-      activityMs(report.lastInputAt),
-      activityMs(report.lastHumanInputAt),
-      activityMs(report.lastOutputAt),
-    )
-    const moveLastActive = busyChanged && latest > Date.parse(session.lastActiveAt)
+    // The busy edge moves the last-active time to the latest of the report's times; a newer
+    // submit moves it to the submit. One target, one write.
+    const edgeAt = busyChanged
+      ? Math.max(
+          activityMs(report.lastInputAt),
+          activityMs(report.lastHumanInputAt),
+          activityMs(report.lastOutputAt),
+        )
+      : 0
+    const submitAt =
+      activityMs(next.submittedAt) > activityMs(saved?.submittedAt)
+        ? activityMs(next.submittedAt)
+        : 0
+    const latest = Math.max(edgeAt, submitAt)
+    const moveLastActive = latest > Date.parse(session.lastActiveAt)
     // One session write for both: the offer row is a synced row, written in the write's
     // change-log commit; the offer leaves this process's copy in the same breath.
     if (hide || moveLastActive) {

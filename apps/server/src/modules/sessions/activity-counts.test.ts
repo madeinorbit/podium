@@ -73,6 +73,9 @@ it('(17) ten commands of one shell: change-log entries, session row writes, save
         lastInputAt: iso(input),
         lastHumanInputAt: iso(input),
         lastOutputAt: lastOutput,
+        activityAt: null,
+        submittedAt: null,
+        personSubmittedAt: null,
         observedAt: iso(observedAt),
       })
     await report({ active: true, busy: true }, input)
