@@ -455,7 +455,11 @@ export function parkedOnFinishedIssue(
   return issueFinished === true && (status === 'hibernated' || status === 'exited')
 }
 
-/** A session's `lastActiveAt`, epoch ms: the unread rollup's and the row's activity stamp. */
+/**
+ * A row's `lastActiveAt`, epoch ms. The record's time: what the unread roll-up and retention
+ * compare. A stored row carries no reading, so it is also a row's activity time where only rows
+ * are held (the rebuild); the live pool reads the order stamp from the session model.
+ */
 export function activityMsOf(session: SliceSession | undefined): number | null {
   return parseMs(session?.lastActiveAt)
 }
@@ -465,7 +469,17 @@ export function activityMsOf(session: SliceSession | undefined): number | null {
 /** One session's cached parts. */
 export interface SessionVisibility {
   readonly retention: Retention | null
-  readonly activityMs: number | null
+  /**
+   * The RECORD's time (`lastActiveAt`), epoch ms: the unread roll-up compares it with the read
+   * cursor, the same on every client app and offline (POD-8048). Never an order.
+   */
+  readonly recordActivityMs: number | null
+  /**
+   * The ACTIVITY time, epoch ms: the newer of the record's time and the activity reading. The
+   * roll-up's latest seat (`seatActivity`), so the row's order and its recency anchor. Never
+   * unread.
+   */
+  readonly activityTimeMs: number | null
   /** The seat's roll-up verdict, from the RESIDENT row; `LOADING` while it is on its way. */
   readonly verdict: Loaded<SeatVerdict>
 }
@@ -527,7 +541,9 @@ export function directSessionVisibility(
   const row = input.sessionRow(id)
   return {
     retention: retentionOf(row),
-    activityMs: activityMsOf(row),
+    // A row holds no reading: its activity time is its record's time.
+    recordActivityMs: activityMsOf(row),
+    activityTimeMs: activityMsOf(row),
     verdict: verdictPartOf(input, id),
   }
 }
@@ -626,7 +642,7 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
     },
     rollupNode: (id) => input.issue(id),
     seat: (id) => input.session(id).verdict,
-    seatActivity: (id) => input.session(id).activityMs,
+    seatActivity: (id) => input.session(id).activityTimeMs,
     spinOffIds: (id) => input.issue(id)?.spinOffIds ?? [],
   }
 }
@@ -882,7 +898,7 @@ export function unreadPartOf(
   for (const sessionId of seatIds) {
     const session = input.session(sessionId)
     if (session.retention === null || session.retention.shell) continue
-    const at = session.activityMs
+    const at = session.recordActivityMs
     if (at !== null && at > readMs) return true
   }
   return false

@@ -11,7 +11,10 @@ import { type Retention, retentionOf, type SessionVisibility, withLiveBusy } fro
 export class WorklistSession implements SessionVisibility {
   constructor(readonly session: SessionModel) {}
   get id() { return this.session.id }
-  get activityMs() { return this.session.activityMs }
+  /** The record's time: unread and retention (POD-8048). */
+  get recordActivityMs() { return this.session.activityMs }
+  /** The activity time, record or reading: the row's order and recency anchor (POD-8048). */
+  get activityTimeMs() { return this.session.activityTimeMs }
   private get host() { return hostOf(this.session) }
   @lazy
   private get hasRetention(): boolean {
@@ -241,8 +244,10 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictSidebarOrderRecency(): SidebarSessionOrder['recency'] {
+    // The activity time (POD-8048): a working seat's reading moves it; a draft's time stays.
     const row = this.verdictRow
-    return row.draftUpdatedAt && row.draftUpdatedAt > row.lastActiveAt ? row.draftUpdatedAt : row.lastActiveAt
+    const activeAt = this.session.activityAt
+    return row.draftUpdatedAt && row.draftUpdatedAt > activeAt ? row.draftUpdatedAt : activeAt
   }
 
   @lazy

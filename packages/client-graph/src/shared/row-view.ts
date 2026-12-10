@@ -185,7 +185,8 @@ export interface RowView extends Readonly<SliceRow> {
   readonly originTick: RowOriginTick | null
 
   /**
-   * Recency anchor, epoch ms: max `lastActiveAt` of own sessions, else own
+   * Recency anchor, epoch ms: max activity time (record or reading, POD-8048)
+   * of own sessions, else own
    * `updatedAt`, else 0 (spec R-BAND, `rows.ts:108-117`). The stamp is a pure
    * function of (`activityAt`, coarseNow) in buckets just now / Nm / Nh / Nd
    * (`relativeTime`, `focus.ts:194-204`). Display only: never sorts.

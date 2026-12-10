@@ -83,7 +83,9 @@ export interface SidebarSessionOrder {
  * Replacing the session replaces its verdict; issue-only changes reuse it.
  * Facts are lazy so a singleton roster or a short-circuited comparison reads
  * only the fields it uses. Clock thresholds are read by the sorting caller
- * on every run. */
+ * on every run. A stored row holds no reading, so `recency` here is its
+ * record's time: the rebuild's. The live pool's seats read the session
+ * model's activity time instead (`WorklistSession`, POD-8048). */
 export function sidebarSessionOrder(session: SliceSession): SidebarSessionOrder {
   let id: string | undefined
   let working: boolean | undefined
