@@ -132,7 +132,7 @@ export class MobileClientVersions {
       const value = JSON.parse(readFileSync(path, 'utf8')) as
         | MobileVersionFile
         | (MobileVersionHistory & { schema: 1 })
-      // Adopt the old self-hosted file once; the checkpoint below always writes schema 2.
+      // LEGACY(remove-after: 2027-03): adopt the pre-workspace self-hosted version cache once; removal drops its old observations. Checkpoints always write schema 2.
       const previous =
         value.schema === 1 && validHistory(value)
           ? [{ ...value, workspaceId: SELF_HOSTED_WORKSPACE_ID }]

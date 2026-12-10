@@ -236,6 +236,13 @@ async function handoffFixture(
           answer: { ok, output: ok ? SHA : 'missing' },
         })
       }
+      if (msg.type === 'machineQuery' && msg.kind === MACHINE_QUERY_KINDS.machineRefresh.kind)
+        reg.gateway.routeDaemonFrame('m1', {
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: { changed: false },
+        })
       if (msg.type === 'handoffExportRequest') {
         opts.onExport?.()
         reg.gateway.routeDaemonFrame(
@@ -346,6 +353,13 @@ async function handoffFixture(
           answer: { ok, output: ok ? SHA : 'missing' },
         })
       }
+      if (msg.type === 'machineQuery' && msg.kind === MACHINE_QUERY_KINDS.machineRefresh.kind)
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: { changed: false },
+        })
       if (msg.type === 'handoffImportChunk')
         reg.gateway.routeDaemonFrame('m2', {
           type: 'handoffImportChunkResult',
@@ -604,13 +618,18 @@ describe('oracle: handoff success across two machines', () => {
     // ONE stream across both machines. Exact equality, so a reordering, an extra
     // round-trip or a dropped step all fail — including the one this test exists
     // for: killing the source before the target has proven it shares a base.
-    expect(f.timeline.map((e) => `${e.machine}:${e.type}`)).toEqual([
+    expect(
+      f.timeline.map(
+        ({ machine, msg }) =>
+          `${machine}:${msg.type}${msg.type === 'machineQuery' ? `:${msg.kind}` : ''}`,
+      ),
+    ).toEqual([
       // source rev-parses the candidate refs (parentBranch/main/origin-main/branch)
-      'm1:machineQuery',
-      'm1:machineQuery',
-      'm1:machineQuery',
+      'm1:machineQuery:git.read',
+      'm1:machineQuery:git.read',
+      'm1:machineQuery:git.read',
       // target proves which of them it already has — the bundle-base handshake
-      'm2:machineQuery',
+      'm2:machineQuery:git.read',
       // ONLY NOW is the live process stopped
       'm1:runtimeLifecycleRequest',
       'm1:handoffExportRequest',
@@ -619,6 +638,9 @@ describe('oracle: handoff success across two machines', () => {
       'm2:handoffImportRequest',
       'm1:handoffBindingFinalizeRequest',
       'm2:handoffBindingFinalizeRequest',
+      // The import invalidates the target and source checkouts before the resume.
+      'm2:machineQuery:machine.refresh',
+      'm1:machineQuery:machine.refresh',
       // The resume on the target is one `session.run` command its daemon runs (POD-7680).
       'm2:machineCommand',
       'm2:sessionStartMaterial',
