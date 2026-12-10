@@ -2326,10 +2326,8 @@ export const issueGitStates = sqliteTable(
 )
 
 /**
- * Pre-admission proof minted by a successful delivery-root integration rebuild.
- * Ship orders copy the matching typed receipt into their own frozen row; this
- * append-only history is the durable producer-to-admission seam before an order
- * exists.
+ * Descendant proof minted by a successful epic integration rebuild.
+ * Each exact root/head receipt is immutable history.
  */
 
 export const rootIntegrationReceipts = sqliteTable(

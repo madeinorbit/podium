@@ -201,8 +201,8 @@ export interface FeedVisibility {
  * not: every member reads every task (POD-6288, `mayReadIssue` below), so an
  * issue's grant audience is inert history and the edge only re-delivers the
  * issue's companions. Recorded, every write to a once-shared issue would turn
- * its grantees' next refused reconnect into a rescope. The ship order, machine
- * and machine-access edges do move what their audience may read.
+ * its grantees' next refused reconnect into a rescope. Machine and
+ * machine-access edges do move what their audience may read.
  */
 export function edgeMovesAccess(entity: string): boolean {
   return entity !== 'issueProjection'
@@ -601,8 +601,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
    * Read every row one pass of `decide` will reach, in as few queries as the
    * store has batched readers for.
    *
-   * ORDER IS LOAD-BEARING. Ship orders resolve to issue ids and conversations
-   * resolve to session ids, so both must land before the grant read: a grant
+   * ORDER IS LOAD-BEARING. Conversations resolve to session ids,
+   * so they must land before the grant read: a grant
    * list fetched for the ids known at the top of this function would miss
    * exactly the resources the indirection introduced. The synchronous decision
    * pass cannot recover with a live read, so an omitted resource would be denied
@@ -701,7 +701,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       }
     }
     // Effects resolve to their targets before the issue, session and grant reads,
-    // for the reason ship orders do (one read for the whole batch).
+    // in one read for the whole batch.
     const effectAudiences: ReadonlyMap<string, EffectAudience> =
       effectIds.size === 0 ? new Map() : await store.effects.audiencesOf([...effectIds])
     // The machines of machine command records about a machine: their managers read them.
@@ -896,10 +896,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
    *   sessions        one indexed read of the issues' live sessions;
    *   dependencies    the issues' edges from the edge table, in its
    *                   (from, to, type) order;
-   *   ship orders     the issues' orders from `idx_ship_orders_issue` (orders
-   *                   are never deleted and never change issue), then their
-   *                   rows by id. A cancelled order has no record; the lane
-   *                   of a queued one comes from its row.
    *   effects         the live records on the issues and on their sessions,
    *                   one read of `idx_effects_target` after the sessions are
    *                   known (POD-6401): an effect is read by whoever reads its
@@ -1065,8 +1061,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
 
   const anchors: VisibilityAnchorPort = {
     visibilityEdges: async (refs) => {
-      // An issue write is the audience-change edge for its normalized companions;
-      // a ship order leaving its queue can take a lane away. Nothing else anchors.
+      // An issue write is the audience-change edge for its normalized companions.
       const issueIds = [
         ...new Set(
           refs.filter((ref) => ref.entity === 'issueProjection').map((ref) => ref.entityId),
