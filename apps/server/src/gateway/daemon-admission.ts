@@ -12,7 +12,14 @@
  *
  * A refused caller costs one store open: no registry, no write, no idle time.
  */
-import type { PeerHelloRejected } from '@podium/protocol'
+import {
+  type DaemonHandshake,
+  type DaemonHandshakeReply,
+  helloFromLegacyDaemonFrame,
+  isLegacyDaemonFrame,
+  legacyReplyFor,
+  type PeerHelloRejected,
+} from '@podium/protocol'
 import type { SessionStore } from '../store'
 
 /** What the check reads: rows only. */
@@ -23,7 +30,11 @@ export type DaemonAdmissionStore = {
 
 export type DaemonAdmission =
   | { readonly admitted: true }
-  | { readonly admitted: false; readonly reply: PeerHelloRejected }
+  | {
+      readonly admitted: false
+      /** The refusal in the peer's own dialect: a legacy `pair`/`hello` peer gets its reply. */
+      readonly reply: PeerHelloRejected | DaemonHandshakeReply
+    }
 
 const refused = (reason: PeerHelloRejected['reason'], message?: string): DaemonAdmission => ({
   admitted: false,
@@ -58,6 +69,20 @@ export async function admitDaemonFrame(
   } catch {
     return refused('malformed-hello', 'the first frame is not a handshake')
   }
+  // A pre-envelope `pair`/`hello` is read as the handshake reads it: translated into the
+  // envelope (packages/protocol legacy-daemon-frames.ts), its refusal translated back.
+  if (!isLegacyDaemonFrame(frame)) return await admitEnvelope(store, frame, now)
+  const legacy = frame as DaemonHandshake
+  const verdict = await admitEnvelope(store, helloFromLegacyDaemonFrame(legacy), now)
+  if (verdict.admitted || verdict.reply.type !== 'peerHelloRejected') return verdict
+  return { admitted: false, reply: legacyReplyFor(legacy, verdict.reply) }
+}
+
+async function admitEnvelope(
+  store: DaemonAdmissionStore,
+  frame: unknown,
+  now: number,
+): Promise<DaemonAdmission> {
   const credential = (frame as { credential?: unknown } | null)?.credential as
     | { kind?: unknown; code?: unknown; machineHint?: unknown; token?: unknown }
     | undefined
