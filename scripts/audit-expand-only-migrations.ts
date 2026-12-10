@@ -588,6 +588,15 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210224952_remove-epic-integration/migration.sql',
+  {
+    reason:
+      "Operator decision 2026-12-10 (POD-8264): removes epic integration and its immutable root receipts, with the retired command's effects, events and queued writes. The per-issue merge action and landed SHA remain; the upgrade test preserves issues, comments and merge records in two workspaces.",
+    admits: [{ kind: 'drop-table', table: 'root_integration_receipts' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [

@@ -1375,14 +1375,6 @@ CREATE TABLE "repos" (
 	CONSTRAINT "repos_pk" PRIMARY KEY("workspace_id","machine_id","path")
 );
 --> statement-breakpoint
-CREATE TABLE "root_integration_receipts" (
-	"root_issue_id" text COLLATE "C",
-	"approved_head_sha" text COLLATE "C",
-	"descendants" json DEFAULT '[]' NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "root_integration_receipts_pk" PRIMARY KEY("workspace_id","root_issue_id","approved_head_sha")
-);
---> statement-breakpoint
 CREATE TABLE "runtime_event_checkpoints" (
 	"session_id" text COLLATE "C",
 	"observer_generation" bigint NOT NULL,
@@ -2146,7 +2138,6 @@ ALTER TABLE "issue_text_revisions" ADD CONSTRAINT "fk_issue_text_revisions_issue
 ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_parent_id_issues_id_fk" FOREIGN KEY ("workspace_id","parent_id") REFERENCES "issues"("workspace_id","id") ON DELETE SET NULL ("parent_id");--> statement-breakpoint
 ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_superseded_by_issues_id_fk" FOREIGN KEY ("workspace_id","superseded_by") REFERENCES "issues"("workspace_id","id") ON DELETE SET NULL ("superseded_by");--> statement-breakpoint
 ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_duplicate_of_issues_id_fk" FOREIGN KEY ("workspace_id","duplicate_of") REFERENCES "issues"("workspace_id","id") ON DELETE SET NULL ("duplicate_of");--> statement-breakpoint
-ALTER TABLE "root_integration_receipts" ADD CONSTRAINT "fk_root_integration_receipts_root_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","root_issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "session_observation_rebinds" ADD CONSTRAINT "session_observation_rebinds_session_id_fk" FOREIGN KEY ("workspace_id","session_id") REFERENCES "session_observation_checkpoints"("workspace_id","session_id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "sync_capture" ADD CONSTRAINT "fk_sync_capture_undrained_sync_capture_guard_id_fk" FOREIGN KEY ("undrained") REFERENCES "sync_capture_guard"("id") DEFERRABLE INITIALLY DEFERRED;--> statement-breakpoint
 ALTER TABLE "workflow_bindings" ADD CONSTRAINT "fk_workflow_bindings_revision_id_workflow_revisions_id_fk" FOREIGN KEY ("workspace_id","revision_id") REFERENCES "workflow_revisions"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint

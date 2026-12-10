@@ -93,7 +93,8 @@
     "apps/server/src/store/retention-prune-plans.test.ts": "Pins the SQLite plans of the retention deletes (EXPLAIN QUERY PLAN, POD-7035); their Postgres plans are query-plan-audit.pg.test.ts's planner choices (POD-7118).",
     "apps/server/src/store/retention.test.ts": "Reads the tables the SQLite migration chain creates (sqlite_master) and the FTS shadow tables only SQLite has; the Postgres twin declares the same tables, table for table (migrations/pg/schema-parity.test.ts) (POD-7118).",
     "apps/server/src/sync/first-download.history.test.ts": "Measures the first download's SQLite plans and statement counts at history x1 and x10 on a file store, under SQLite's ANALYZE (POD-7085); the Postgres plans of the same shapes are query-plan-audit.pg.test.ts's (POD-7118).",
-    "apps/server/src/migrations/delivery-removal.test.ts": "Tests the SQLite retirement migration against populated historical data. Postgres has its generated baseline and chain parity checks."
+    "apps/server/src/migrations/delivery-removal.test.ts": "Tests the SQLite retirement migration against populated historical data. Postgres has its generated baseline and chain parity checks.",
+    "apps/server/src/migrations/epic-integration-removal.test.ts": "Tests the SQLite retirement migration against populated historical data. Postgres has its generated baseline and chain parity checks."
   },
   "pending": [],
   "beyondStoreShard": {
@@ -207,7 +208,7 @@
     "apps/server/src/modules/issues/auto-archive.statement-count.test.ts": "POD-8051: delayed last-active reports must preserve unread and auto-archive decisions on both engines.",
     "apps/server/src/modules/issues/blank-text.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/issues/folder-owner-parity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/issues/git-effects.test.ts": "Plain issue merge and retained epic receipt behavior must hold on both engines after the retired executor is removed.",
+    "apps/server/src/modules/issues/git-effects.test.ts": "Plain issue merge behavior must hold on both engines.",
     "apps/server/src/modules/issues/git-ref-watch.test.ts": "Watch-list persistence, tip handling and connected-machine recheck statement counts must hold on both engines (POD-7849).",
     "apps/server/src/modules/issues/git-state-service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/issues/issue-reader.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

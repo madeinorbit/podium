@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "a489af95-f8ff-4875-8c86-8a89ebd4bdea",
+  "id": "fb4a09e7-a92f-40d4-835d-31a72fd69b28",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -573,12 +573,6 @@
     {
       "isRlsEnabled": false,
       "name": "repos",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
-      "isRlsEnabled": false,
-      "name": "root_integration_receipts",
       "entityType": "tables",
       "schema": "public"
     },
@@ -13450,58 +13444,6 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "root_issue_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "root_integration_receipts"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "approved_head_sha",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "root_integration_receipts"
-    },
-    {
-      "type": "json",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "'[]'",
-      "generated": null,
-      "identity": null,
-      "name": "descendants",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "root_integration_receipts"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "root_integration_receipts"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
       "name": "session_id",
       "entityType": "columns",
       "schema": "public",
@@ -25366,25 +25308,6 @@
       "nameExplicit": true,
       "columns": [
         "workspace_id",
-        "root_issue_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "issues",
-      "columnsTo": [
-        "workspace_id",
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "RESTRICT",
-      "name": "fk_root_integration_receipts_root_issue_id_issues_id_fk",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "root_integration_receipts"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        "workspace_id",
         "session_id"
       ],
       "schemaTo": "public",
@@ -26463,18 +26386,6 @@
       "entityType": "pks",
       "schema": "public",
       "table": "repos"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "root_issue_id",
-        "approved_head_sha"
-      ],
-      "nameExplicit": true,
-      "name": "root_integration_receipts_pk",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "root_integration_receipts"
     },
     {
       "columns": [
