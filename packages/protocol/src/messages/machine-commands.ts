@@ -32,6 +32,12 @@ import { z } from 'zod'
 import { ApprovalChannelTarget } from './approvals'
 import { DesktopBrowserSummary, DesktopPerson } from './desktop'
 import { HomeHarness } from './homes'
+import {
+  IssueWorkFolderPlan,
+  IssueWorktreeWrite,
+  WORK_FOLDER_FAILURE_REASONS,
+  WorkFolderFailureDetail,
+} from './session-run'
 
 /** The daemon understands machine commands: handshake capability and build-report capability. */
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
@@ -53,7 +59,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `login.remove` and `home.remove` remove a login file and a harness home Podium placed, and
  * `desktop.clear-sign-ins` clears a person's browser sign-ins on the machine (POD-8075);
  * `session.configure` changes a running session's model or effort, and `session.compact`
- * compacts its context now (POD-8065).
+ * compacts its context now (POD-8065);
+ * `worktree.ensure` makes or adopts an issue's worktree for the sessions it has (POD-8068).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -86,6 +93,7 @@ export const MACHINE_COMMAND_KINDS = [
   'desktop.clear-sign-ins',
   'session.configure',
   'session.compact',
+  'worktree.ensure',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -195,6 +203,41 @@ export const WorktreeFreeCommandBody = z.object({
   sessionIds: z.array(z.string().min(1).max(512)).max(WORKTREE_FREE_SESSIONS_MAX),
 })
 export type WorktreeFreeCommandBody = z.infer<typeof WorktreeFreeCommandBody>
+
+/**
+ * THE BODY OF A `worktree.ensure` COMMAND (POD-8068): make or adopt the worktree `plan` names, by
+ * the daemon's one work-folder function (POD-8176), for an issue started while it has sessions
+ * already. Nobody runs; the end handler moves those sessions' folders onto the path once it
+ * succeeded. `issueWorktree` is what the start wrote to the issue, for that end. The partition is
+ * the worktree path, `worktree.free`'s: a free and an ensure of one folder never run side by side.
+ * No latest start: it waits for its machine.
+ */
+export const WorktreeEnsureCommandBody = z.object({
+  plan: IssueWorkFolderPlan,
+  issueWorktree: IssueWorktreeWrite,
+  /**
+   * The issue's open sessions on the machine and their folders when the start was stored: each
+   * moves onto the worktree when the command succeeded, only while it is still in that folder.
+   */
+  sessions: z
+    .array(z.object({ id: z.string().min(1).max(512), cwd: z.string().min(1).max(4096) }))
+    .max(WORKTREE_FREE_SESSIONS_MAX),
+})
+export type WorktreeEnsureCommandBody = z.infer<typeof WorktreeEnsureCommandBody>
+
+/**
+ * How a `worktree.ensure` ended. Succeeded: the worktree's `path` and `branch`, and whether it was
+ * added (`created`) or adopted. Failed: `reason` from `WORK_FOLDER_FAILURE_REASONS` (also the
+ * command's reason) and its `detail`.
+ */
+export const WorktreeEnsureCommandResult = z.object({
+  path: z.string().max(4096).optional(),
+  branch: z.string().max(4096).optional(),
+  created: z.boolean().optional(),
+  reason: z.enum(WORK_FOLDER_FAILURE_REASONS).optional(),
+  detail: WorkFolderFailureDetail.optional(),
+})
+export type WorktreeEnsureCommandResult = z.infer<typeof WorktreeEnsureCommandResult>
 
 /**
  * How a `worktree.free` command ended, as the daemon judged it on the machine:

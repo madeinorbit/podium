@@ -384,6 +384,8 @@ export interface IssueRow {
   brief?: string | null
   stage: string
   worktreePath: string | null
+  /** When a start planned `worktreePath` and its folder is not made yet (POD-8068); else null. */
+  worktreePendingSince?: string | null
   branch: string | null
   parentBranch: string
   defaultAgent: string

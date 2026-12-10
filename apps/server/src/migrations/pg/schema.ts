@@ -1381,6 +1381,8 @@ export const issues = pgTable(
     brief: textC('brief').$type<SqliteRow<'issues'>['brief']>(),
     stage: textC('stage').notNull().$type<SqliteRow<'issues'>['stage']>(),
     worktreePath: textC('worktree_path').$type<SqliteRow<'issues'>['worktreePath']>(),
+    worktreePendingSince:
+      isoTimestamp('worktree_pending_since').$type<SqliteRow<'issues'>['worktreePendingSince']>(),
     branch: textC('branch').$type<SqliteRow<'issues'>['branch']>(),
     parentBranch: textC('parent_branch')
       .notNull()

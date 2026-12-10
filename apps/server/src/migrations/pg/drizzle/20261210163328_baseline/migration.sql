@@ -698,6 +698,7 @@ CREATE TABLE "issues" (
 	"brief" text COLLATE "C",
 	"stage" text COLLATE "C" NOT NULL,
 	"worktree_path" text COLLATE "C",
+	"worktree_pending_since" timestamp(3) with time zone,
 	"branch" text COLLATE "C",
 	"parent_branch" text COLLATE "C" DEFAULT 'main' NOT NULL,
 	"default_agent" text COLLATE "C" NOT NULL,

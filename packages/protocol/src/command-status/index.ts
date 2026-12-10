@@ -55,4 +55,5 @@ export {
   commandStatusText,
 } from './text'
 export { uploadPlaceStatus } from './upload-place'
+export { WORK_FOLDER_FAILURE_TEXT, worktreeEnsureStatus } from './worktree-ensure'
 export { worktreeFreeStatus } from './worktree-free'

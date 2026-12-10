@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "dd57f34f-a95c-4d7c-8ba2-eb46fd678bcc",
+  "id": "7f48ee71-081e-4ce0-8b7d-e0590b77da9e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -7153,6 +7153,19 @@
       "generated": null,
       "identity": null,
       "name": "worktree_path",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "issues"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "worktree_pending_since",
       "entityType": "columns",
       "schema": "public",
       "table": "issues"

@@ -245,6 +245,7 @@ import {
   opencodeVersionProbe,
 } from './runtime/version-probe'
 import { ensureWorkFolder } from './runtime/work-folder'
+import { worktreeEnsureCommand } from './runtime/worktree-ensure-command'
 import { worktreeFreeCommand } from './runtime/worktree-free-command'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
@@ -2387,6 +2388,12 @@ export async function createDaemonHostRuntime(args: {
       runOpen: (sessionId) =>
         args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
     }),
+  )
+  // An issue started while it has sessions gets its worktree by one machine command (POD-8068):
+  // the work-folder function, nothing else.
+  args.machineCommandKinds?.register(
+    'worktree.ensure',
+    worktreeEnsureCommand({ checkoutsChanged: args.refreshCheckouts }),
   )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
 

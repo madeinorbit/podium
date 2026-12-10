@@ -2132,6 +2132,12 @@ export const issues = sqliteTable(
     brief: text(),
     stage: text().notNull(),
     worktreePath: text('worktree_path'),
+    /**
+     * The worktree at `worktree_path` is PLANNED, not made yet (POD-8068): a start wrote the path
+     * and the run (or `worktree.ensure`) that makes the folder has not ended. Set with the path,
+     * cleared by that command's end handler. Null: the path, if any, names a folder that was made.
+     */
+    worktreePendingSince: text('worktree_pending_since'),
     branch: text(),
     parentBranch: text('parent_branch').default('main').notNull(),
     defaultAgent: text('default_agent').notNull(),

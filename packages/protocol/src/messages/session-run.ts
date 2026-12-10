@@ -79,6 +79,55 @@ const PathText = z.string().min(1).max(4096)
 export const FIRST_START_PROMPT_MAX_BYTES = 16 * 1024
 
 /**
+ * AN ISSUE'S WORK FOLDER AS A START PLANS IT (POD-8068): made or adopted by the daemon's one
+ * work-folder function (POD-8176) as the first step of the run that starts the session, or by a
+ * `worktree.ensure` for an issue that has sessions already. `create` lets the daemon make the
+ * branch from `startPoint` (`HEAD` when absent): a fresh start. Without it the branch must exist
+ * (an issue whose worktree was freed): a missing one is `missing-branch`, naming `commit`.
+ */
+export const IssueWorkFolderPlan = z.object({
+  issueId: IssueIdField,
+  /** The repository's path on the machine. */
+  repoPath: PathText,
+  path: PathText,
+  branch: Text,
+  create: z.object({ startPoint: Text.optional() }).optional(),
+  /** The commit the branch was last known at, named in a `missing-branch` failure. */
+  commit: z.string().min(1).max(128).optional(),
+})
+export type IssueWorkFolderPlan = z.infer<typeof IssueWorkFolderPlan>
+
+/** The issue columns a start writes and the end of its work folder may put back (POD-8068). */
+export const IssueWorktreeColumns = z.object({
+  worktreePath: z.string().max(4096).nullable(),
+  /** `worktree_pending_since`: set while the folder at `worktreePath` is planned, not made. */
+  pendingSince: z.string().max(64).nullable(),
+  branch: z.string().max(1024).nullable(),
+  machineId: z.string().max(256).nullable(),
+  repoPath: z.string().max(4096),
+  stage: z.string().max(64),
+})
+export type IssueWorktreeColumns = z.infer<typeof IssueWorktreeColumns>
+
+/**
+ * WHAT A START DID TO ITS ISSUE (POD-8068): the columns as they were (`before`) and as this start
+ * wrote them (`wrote`). The end handler of the command that makes the folder writes the issue
+ * from these: each column only while it still holds its `wrote` value. Equal for a run that
+ * wrote nothing at its start (a resume).
+ */
+export const IssueWorktreeWrite = z.object({
+  issueId: IssueIdField,
+  before: IssueWorktreeColumns,
+  wrote: IssueWorktreeColumns,
+  /**
+   * The issue's own start wrote these (stage, branch, machine): a failure before the folder was
+   * made may put them back. Absent: an added session, a resume or an ensure, which keep them.
+   */
+  issueStart: z.literal(true).optional(),
+})
+export type IssueWorktreeWrite = z.infer<typeof IssueWorktreeWrite>
+
+/**
  * What a first start starts (POD-7758), fixed when the row and its command are written. The
  * secret and the instructions are not here: they come by the start material, from the row.
  */
@@ -108,6 +157,8 @@ export const SessionRunFirstStart = z.object({
   initialPrompt: z.string().min(1).optional(),
   /** The workflow revision whose instructions the session starts with (not on the row). */
   workflowRevisionId: z.string().min(1).max(256).optional(),
+  /** An issue session's work folder (POD-8068): made or adopted before the process starts. */
+  workFolder: IssueWorkFolderPlan.optional(),
 })
 export type SessionRunFirstStart = z.infer<typeof SessionRunFirstStart>
 
@@ -146,6 +197,8 @@ export const SessionRunWish = z.object({
   replace: z.literal(true).optional(),
   /** A restart for a credential switch (POD-7759): the conversation's move. */
   move: SessionRunMove.optional(),
+  /** What the start wrote to its issue, for the end of its work folder (POD-8068). */
+  issueWorktree: IssueWorktreeWrite.optional(),
 })
 export type SessionRunWish = z.infer<typeof SessionRunWish>
 
@@ -206,6 +259,8 @@ export const SessionRunSetup = z.object({
   spawn: SessionRunSpawn,
   credential: SessionRunCredential,
   workFolder: SessionRunWorkFolderPlan.optional(),
+  /** A resume's issue columns at the hand-over, for the end of its work folder (POD-8068). */
+  issueWorktree: IssueWorktreeWrite.optional(),
   conversation: SessionRunConversationPlan.optional(),
   /**
    * The status the row had before the hand-over made it `starting`. Absent for a first start:

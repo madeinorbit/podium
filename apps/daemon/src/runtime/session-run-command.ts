@@ -10,7 +10,9 @@
  *      plan's start points when the branch is gone, made or adopted by the one work-folder
  *      function under the repository's lock (`./work-folder.ts`, POD-8176). A folder that is a
  *      worktree on another branch is `path-in-use` and is never adopted; a failure names its
- *      `reason` in the result;
+ *      `reason` in the result. A first start's plan (`wish.firstStart.workFolder`, POD-8068) is
+ *      the issue's planned worktree, which the server wrote with the start without touching git;
+ *      its branch is made from the plan's start point when the plan says `create`;
  *   b. the conversation, placed where a resume in the credential's home finds it (a failure is
  *      reported and the start goes on, as before: the harness then says what it cannot find);
  *   c. the start material, fetched by one server call: the secret and the instructions, which
@@ -65,6 +67,7 @@ import type {
 } from '../machine-commands/kinds'
 import type { SpawnControl } from '../session-observers'
 import { ensureWorkFolder, type WorkFolderOutcome, type WorkFolderPlan } from './work-folder'
+import { workFolderPlanOf } from './worktree-ensure-command'
 
 const log = createLogger('daemon:session-run')
 
@@ -333,6 +336,21 @@ export async function runSessionRun(
     }
     result.workFolder = made.folder
     cwd = made.folder.path
+  } else if (body.wish.firstStart?.workFolder) {
+    // A FIRST START IN AN ISSUE'S PLANNED WORKTREE (POD-8068): the server wrote the plan with the
+    // start and never touched git; the folder is made or adopted here, the first step of the run.
+    if (aborted()) return cancelled('work-folder')
+    const ensure = deps.ensureWorkFolder ?? ((p: WorkFolderPlan) => ensureWorkFolder(p))
+    const made = await ensure(workFolderPlanOf(body.wish.firstStart.workFolder))
+    if (!made.ok) {
+      return failedAt('work-folder', made.message, {
+        ...result,
+        reason: made.reason,
+        detail: made.detail,
+      })
+    }
+    result.workFolder = { path: made.workFolder, branch: made.branch, created: made.created }
+    cwd = made.workFolder
   }
   // b. THE CONVERSATION
   if (setup.conversation) {
