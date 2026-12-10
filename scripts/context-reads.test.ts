@@ -230,9 +230,10 @@ describe('generic context request round trip with the reference driver', () => {
     const sent = f.requests[0]
     if (!sent) throw new Error('Expected the generic context request')
     await f.mux.routeDaemonFrame(machineId, {
-      type: 'credentialRemoveResult',
+      type: 'homeEnsureResult',
       requestId: sent.requestId,
-      outcome: 'absent',
+      ok: false,
+      error: 'not this family',
     })
     pending.resolve(f.detail)
     expect(await request).toEqual({ intent: 'breakdown', result: f.detail })

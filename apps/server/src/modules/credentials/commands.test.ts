@@ -75,7 +75,7 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
   })
   registries.push(registry)
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   const store = registry.sessionStore
   for (const id of [OWNER, MANAGER, USER, STRANGER, CAROL]) {
     await memberFacts(store).create(
@@ -190,6 +190,13 @@ function invoke(
       })
     case 'disallowMachine':
       return caller.credentials.disallowMachine({ credentialId, machineId: MACHINE })
+    case 'placementRemoval':
+      return caller.credentials.placementRemoval({
+        credentialId,
+        machineId: MACHINE,
+        placement: 'home',
+        action: 'dismiss',
+      })
     case 'chatgptSignInStart':
       return caller.credentials.chatgptSignInStart({ label: 'Mine' })
     case 'chatgptSignInComplete':

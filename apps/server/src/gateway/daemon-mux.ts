@@ -181,10 +181,7 @@ const DISPATCH: Dispatcher = {
   oauthLoopbackCallback: toRpc,
   homeEnsureResult: toRpc,
   desktopResult: toRpc,
-  desktopHomeResult: toRpc,
   conversationPrepareResult: toRpc,
-  homeRemoveResult: toRpc,
-  credentialRemoveResult: toRpc,
 
   serverTransferResult: toRpc,
   serverEndpointResult: toRpc,

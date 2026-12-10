@@ -2,8 +2,8 @@
  * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
  * way 2; epic plan Task 9, acceptance 1, 2, 3 and 5).
  *
- * The machine is a fake: `homeEnsure`, `homeRemove` and the sign-in terminal
- * are recorded, and the machine's report of a home's login is an inventory
+ * The machine is a fake: `homeEnsure`, the home removals asked for (a
+ * `home.remove` machine command, POD-8075) and the sign-in terminal are recorded, and the machine's report of a home's login is an inventory
  * the test hands in. Identities are obviously fake.
  */
 
@@ -15,7 +15,6 @@ import {
   type Inventory,
   type MachineId,
 } from '@podium/model'
-import { CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_GROK } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -36,9 +35,7 @@ afterEach(() => {
   for (const s of services.splice(0)) s.dispose()
 })
 
-async function setup(
-  opts: { online?: boolean; homes?: boolean; grokHomes?: boolean; created?: boolean } = {},
-) {
+async function setup(opts: { online?: boolean; created?: boolean } = {}) {
   const store: SessionStore = await openTestStore(':memory:')
   for (const id of [OWNER, OTHER]) {
     await memberFacts(store).create(
@@ -68,21 +65,16 @@ async function setup(
   let session = 0
   const service = new HomeSignInService({
     store,
-    daemon: {
-      isOnline: () => opts.online ?? true,
-      supports: (_m, cap) =>
-        (cap === CAP_HARNESS_HOMES && (opts.homes ?? true)) ||
-        (cap === CAP_HARNESS_HOMES_GROK && (opts.grokHomes ?? true)),
-    },
+    daemon: { isOnline: () => opts.online ?? true },
     rpc: {
       homeEnsure: async (credentialId, harness, machineId) => {
         calls.push(`ensure ${credentialId}:${harness} on ${machineId}`)
         return { ok: true, homeId: `${credentialId}:${harness}`, created: opts.created ?? true }
       },
-      homeRemove: async (homeId, machineId) => {
-        calls.push(`remove ${homeId} on ${machineId}`)
-        return { ok: true }
-      },
+    },
+    removeHome: async ({ homeId, machineId }) => {
+      calls.push(`remove ${homeId} on ${machineId}`)
+      return true
     },
     terminals: {
       open: async (i) => {
@@ -160,7 +152,7 @@ describe('signInStart (acceptance 1)', () => {
     expect(calls.at(-1)).toBe(`open codex sign-in in ${codex.credentialId}:codex on ${MINE}`)
   })
 
-  it('a Grok login gets a Grok home, asked only of a daemon that offers Grok homes', async () => {
+  it('a Grok login gets a Grok home', async () => {
     const { service, calls } = await setup()
     const grok = await service.start({
       ownerUserId: OWNER,
@@ -169,16 +161,6 @@ describe('signInStart (acceptance 1)', () => {
     })
     const home = `${grok.credentialId}:grok`
     expect(calls).toEqual([`ensure ${home} on ${MINE}`, `open grok sign-in in ${home} on ${MINE}`])
-
-    const older = await setup({ grokHomes: false })
-    const refusal = await refusalOf(
-      older.service.start({ ownerUserId: OWNER, type: 'xai.grok-login', machineId: MINE }),
-    )
-    expect(refusal.refusal).toBe('daemon-too-old')
-    expect(older.calls).toEqual([])
-    // Claude Code and Codex homes need nothing new.
-    await older.service.start({ ownerUserId: OWNER, type: 'openai.chatgpt-login', machineId: MINE })
-    expect(older.calls[0]).toMatch(/^ensure .*:codex on /)
   })
 
   it('refuses a machine the credential was not sent to with machine-not-allowed, and makes nothing', async () => {
@@ -218,7 +200,7 @@ describe('signInStart (acceptance 1)', () => {
     expect(calls[0]).toBe(`ensure ${existing.id}:claude-code on ${THEIRS}`)
   })
 
-  it('refuses a type that is not signed in on a machine, an offline machine and an old daemon', async () => {
+  it('refuses a type that is not signed in on a machine, and an offline machine', async () => {
     expect(
       (
         await refusalOf(
@@ -237,15 +219,6 @@ describe('signInStart (acceptance 1)', () => {
         )
       ).refusal,
     ).toBe('machine-offline')
-    expect(
-      (
-        await refusalOf(
-          (
-            await setup({ homes: false })
-          ).service.start({ ownerUserId: OWNER, type: 'anthropic.claude-login', machineId: MINE }),
-        )
-      ).refusal,
-    ).toBe('daemon-too-old')
   })
 
   it("answers another person's credential as one that does not exist", async () => {
@@ -494,13 +467,13 @@ describe('cancelled or abandoned (acceptance 5)', () => {
     const calls: string[] = []
     const service = new HomeSignInService({
       store,
-      daemon: { isOnline: () => true, supports: () => true },
+      daemon: { isOnline: () => true },
       rpc: {
         homeEnsure: async (c, h) => ({ ok: true, homeId: `${c}:${h}`, created: true }),
-        homeRemove: async (homeId) => {
-          calls.push(`remove ${homeId}`)
-          return { ok: true }
-        },
+      },
+      removeHome: async ({ homeId }) => {
+        calls.push(`remove ${homeId}`)
+        return true
       },
       terminals: {
         open: async () => asSessionId('abandoned-terminal'),

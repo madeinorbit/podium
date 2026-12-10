@@ -560,7 +560,7 @@ describe('writes in one workspace leave the other unchanged', () => {
     await a.credentials.rename(theirs, 'taken over')
     await a.credentials.setPlacementState(
       { credentialId: theirs, machineId: m, kind: 'home' },
-      'removal-pending',
+      'removed',
     )
     await a.credentials.disallowMachine(theirs, m)
     await a.credentials.remove(theirs)

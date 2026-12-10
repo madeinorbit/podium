@@ -129,10 +129,7 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   runtimeContextReadRequest: 'refuse',
   runtimeContextReadCancel: 'refuse',
   homeEnsureRequest: 'refuse',
-  homeRemoveRequest: 'refuse',
-  credentialRemoveRequest: 'refuse',
   conversationPrepareRequest: 'refuse',
   transcriptContextRequest: 'refuse',
   desktopRequest: 'refuse',
-  desktopHomeRequest: 'refuse',
 }

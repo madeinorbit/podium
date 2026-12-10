@@ -113,10 +113,7 @@ export const DAEMON_FRAME_PORTS = {
   oauthLoopbackCallback: ['rpc'],
   homeEnsureResult: ['rpc'],
   desktopResult: ['rpc'],
-  desktopHomeResult: ['rpc'],
   conversationPrepareResult: ['rpc'],
-  homeRemoveResult: ['rpc'],
-  credentialRemoveResult: ['rpc'],
   serverTransferResult: ['rpc'],
   serverEndpointResult: ['rpc'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their
@@ -215,7 +212,6 @@ export const MACHINE_SCOPE_CARRIER = {
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
   desktopResult: 'request-correlated',
-  desktopHomeResult: 'request-correlated',
   repoOpResult: 'request-correlated',
   transcriptMirrorResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',

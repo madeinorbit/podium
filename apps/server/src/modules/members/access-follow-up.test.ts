@@ -3,12 +3,13 @@
  *
  * The real job kind on a background worker's lane, with no modules and no machine link: what it
  * leaves behind is saved stops (`session.park` commands with a `stop` part), removed credentials
- * and pending placements. `durable-stops.test.ts` holds the stops' rules; the hand-over to a
+ * and pending placements, each with its removal's machine command (POD-8075). `durable-stops.test.ts` holds the stops' rules; the hand-over to a
  * machine that reconnects to another process is `member-access-follow-up.core-process.bun.test.ts`.
  */
 import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { assignHostMachine } from '../../test-support/host-daemon'
@@ -30,6 +31,8 @@ import { memberAccessFollowUp } from './access-follow-up-job'
 const MEMBER = asUserId('member-follow-up')
 const SESSION = asSessionId('session-member-follow-up')
 const CREDENTIAL = asCredentialId('credential-member-follow-up')
+/** The home Podium made for the credential on the host machine. */
+const HOME = 'cred_member-follow-up:claude-code'
 
 let store: SessionStore
 const stores: SessionStore[] = []
@@ -65,6 +68,18 @@ const target = () => ({
   key: MEMBER,
 })
 const job = () => store.database.jobs.get(store.workspaceId, MEMBER_ACCESS_FOLLOW_UP.kind, MEMBER)
+
+/**
+ * Compose the store as the background worker composes a job's store: a ledger, so a removal's
+ * machine command writes its record (POD-8075). Only where a placement is removed: the
+ * statement counts below measure the job on the bare store.
+ */
+async function composeAsWorker(): Promise<void> {
+  await recordWritingStores(store.database, {
+    now: Date.now,
+    effectExecutors: { get: () => undefined },
+  }).store(store.workspaceId)
+}
 
 /** A running session row of `owner` on the store's host machine. */
 async function runningSession(
@@ -209,10 +224,13 @@ describe('member access follow-up transaction', () => {
 describe('current state and recovery', () => {
   it('runs on a worker with no modules: a removal stops now and removes the credentials', async () => {
     const f = await fixture()
+    await composeAsWorker()
+    const machineId = asMachineId(store.hostMachine!.id)
     await store.credentials.recordPlacement({
       credentialId: CREDENTIAL,
-      machineId: asMachineId(store.hostMachine!.id),
+      machineId,
       kind: 'home',
+      homeId: HOME,
     })
     await memberFacts(store).removeMember(MEMBER, MEMBER)
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
@@ -222,8 +240,19 @@ describe('current state and recovery', () => {
     ])
     expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
     expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
-    // No link here: the placement waits for the machine's link holder, which is nudged.
+    // No link here: the placement's removal is a command that waits for its machine (POD-8075).
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+    const removals = await store.machineCommands.openOfKind(machineId, 'home.remove')
+    expect(removals).toEqual([
+      expect.objectContaining({
+        id: `effect:home-remove:${CREDENTIAL}:1:${machineId}`,
+        partition: `home:${machineId}:${HOME}`,
+      }),
+    ])
+    expect(await store.machineCommands.get(removals[0]?.id as string)).toMatchObject({
+      onBehalfOf: MEMBER,
+      sentAt: null,
+    })
   })
 
   it('finishes once with no machine connected: no retry while the machine is offline', async () => {
@@ -236,8 +265,14 @@ describe('current state and recovery', () => {
 
   it('keeps failed credential cleanup owed while still stopping the removed member sessions', async () => {
     const f = await fixture()
-    const machineId = asMachineId('machine-interrupted-cleanup')
-    await store.credentials.recordPlacement({ credentialId: CREDENTIAL, machineId, kind: 'home' })
+    await composeAsWorker()
+    const machineId = asMachineId(store.hostMachine!.id)
+    await store.credentials.recordPlacement({
+      credentialId: CREDENTIAL,
+      machineId,
+      kind: 'home',
+      homeId: HOME,
+    })
     vi.spyOn(store.credentials, 'listPlacements').mockRejectedValueOnce(
       new Error('interrupted after revocation'),
     )
@@ -252,6 +287,7 @@ describe('current state and recovery', () => {
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
     expect(await job()).toBeUndefined()
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+    expect(await store.machineCommands.openOfKind(machineId, 'home.remove')).toHaveLength(1)
     expect(await store.settingsAudit.list()).toEqual(audit)
     expect(await f.stops()).toHaveLength(1)
   })

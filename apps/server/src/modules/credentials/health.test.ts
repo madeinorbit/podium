@@ -43,7 +43,7 @@ import {
   httpStatusOf,
   type SessionStanding,
 } from './health'
-import { Placements } from './placements'
+import type { Placements } from './placements'
 import { withSecret } from './vault'
 
 const OWNER = asUserId('user:health-owner')
@@ -670,7 +670,7 @@ describe('interrupted credential removal', () => {
         if (point === 'placement completion' && interrupted && removed.length === 2)
           unfinished = placement.machineId
         await f.store.credentials.setPlacementState(placement, 'removed')
-        return 'removed' as const
+        return 'pending' as const
       },
     }
     f.health.placements = placements
@@ -748,78 +748,8 @@ describe('interrupted credential removal', () => {
   })
 })
 
-describe('acceptance 7: a placement on an offline machine', () => {
-  it('stays removal-pending, visibly, and becomes removed when the machine reconnects', async () => {
-    const f = await setup()
-    const { credentialId } = await f.add(GOOD)
-    const machineId = asMachineId('machine:health-laptop')
-    const placement = { credentialId, machineId, kind: 'propagated-file' as const }
-    await f.store.credentials.recordPlacement(placement)
-    let online = false
-    const removed: string[] = []
-    const placements = new Placements({
-      store: f.store,
-      transport: {
-        isOnline: () => online,
-        removers: {
-          'propagated-file': async (machine, credential) => {
-            removed.push(`${machine}:${credential.id}`)
-            return true
-          },
-        },
-      },
-    })
-    f.health.placements = placements
-    await f.handlers.remove.handler(f.state(), { credentialId })
-    expect((await f.store.credentials.listPlacements(credentialId))[0]?.state).toBe(
-      'removal-pending',
-    )
-    // Visibly: the owner's list still shows it, removed, with the pending machine.
-    const { listCredentials } = await import('./queries')
-    expect(await listCredentials(f.store, OWNER)).toEqual([
-      expect.objectContaining({
-        id: credentialId,
-        status: 'revoked',
-        homes: [{ machineId, homeId: 'default', state: 'removal-pending' }],
-      }),
-    ])
-    expect(removed).toEqual([])
-    online = true
-    await placements.retryPendingOn(machineId)
-    expect(removed).toEqual([`${machineId}:${credentialId}`])
-    const after = (await f.store.credentials.listPlacements(credentialId))[0]
-    expect(after?.state).toBe('removed')
-    expect(after?.removedAt).not.toBeNull()
-    expect(await listCredentials(f.store, OWNER)).toEqual([])
-  })
-
-  it('a machine that does not confirm keeps it pending', async () => {
-    const f = await setup()
-    const credentialId = asCredentialId('cred_00000000-0000-4000-8000-000000006900')
-    await f.store.credentials.insert({
-      id: credentialId,
-      ownerUserId: OWNER,
-      label: 'x',
-      type: 'anthropic.claude-login',
-    })
-    const machineId = asMachineId('machine:health-flaky')
-    const placement = { credentialId, machineId, kind: 'propagated-file' as const }
-    await f.store.credentials.recordPlacement(placement)
-    const placements = new Placements({
-      store: f.store,
-      transport: {
-        isOnline: () => true,
-        removers: {
-          'propagated-file': async () => {
-            throw new Error('daemon said no')
-          },
-        },
-      },
-    })
-    expect(await placements.removePlacement(placement)).toBe('pending')
-    expect(await f.store.credentials.listPendingPlacementsOn(machineId)).toHaveLength(1)
-  })
-})
+// Acceptance 7 (a placement on an offline machine) is a machine command now: its removal waits
+// for the machine and its end writes the row (POD-8075, `removal-commands.test.ts`).
 
 // POD-7591: a running session whose right to its credential is withdrawn stops,
 // and takes no input meanwhile. POD-7880: the stop is a saved command; its wait for

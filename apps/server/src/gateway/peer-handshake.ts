@@ -33,10 +33,6 @@ import {
   CAP_DESKTOP_HOME_V1,
   CAP_DESKTOP_STREAM_V1,
   CAP_DESKTOP_V1,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_GROK,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_HARNESS_HOMES_PI,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_OAUTH_LOOPBACK,
@@ -150,20 +146,10 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_SESSION_ACCESS,
       // Credential management §11: a machine can relay the browser's ChatGPT return.
       CAP_OAUTH_LOOPBACK,
-      // Credential management §10: this server asks for homes and for a
-      // propagated login's removal only from a daemon that accepted this.
-      CAP_HARNESS_HOMES,
-      // Managed installs §4.7: this server asks a daemon for a Grok home only
-      // when it accepted this.
-      CAP_HARNESS_HOMES_GROK,
-      // And a Pi home only when it accepted this.
-      CAP_HARNESS_HOMES_PI,
-      // And an OpenCode home only when it accepted this.
-      CAP_HARNESS_HOMES_OPENCODE,
       // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
       CAP_DESKTOP_V1,
       CAP_DESKTOP_STREAM_V1,
-      // POD-7732: `person` on `desktopRequest`, and `desktopHomeRequest`.
+      // POD-7732: `person` on `desktopRequest`.
       CAP_DESKTOP_HOME_V1,
       // Credential management §9: this server asks for a conversation to be
       // placed before a switched session resumes, only from a daemon that accepted this.

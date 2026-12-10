@@ -2,9 +2,8 @@ import { asUserId } from '@podium/model'
 import { asSystemWrite } from '../../plain-command-scope'
 import { DurableStops } from '../credentials/durable-stops'
 import { CredentialHealth } from '../credentials/health'
-import { PLACEMENT_REMOVAL_NUDGE } from '../credentials/placements'
+import { Placements } from '../credentials/placements'
 import { type JobKind, type JobKinds, jobKinds } from '../jobs/kinds'
-import { nudgeMachine } from '../machine-nudges'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
 
 /**
@@ -15,9 +14,10 @@ import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
  * process holds its link. Nothing here needs a machine link or a module of the serving process,
  * so an offline machine owes no retry: its stops wait for it.
  *
- * A removal also removes the member's credentials everywhere: their notices resolve, and their
- * placements are left `removal-pending` with a nudge to their machine: the process that holds
- * its link removes them at once (`Placements.retryPendingOn`), or when the machine connects.
+ * A removal also removes the member's credentials everywhere: their notices resolve, and each of
+ * their placements becomes `removal-pending` with its removal's machine command, created here in
+ * the placement's own transaction (POD-8075): the command waits for its machine, however long it
+ * is offline, and nothing asks again on a connect.
  */
 export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefined> {
   return registry.define({
@@ -40,8 +40,7 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
           await new CredentialHealth({
             store,
             durableStops: stops,
-            nudgePlacementRemoval: async (machineId) =>
-              await nudgeMachine(store, machineId, PLACEMENT_REMOVAL_NUDGE),
+            placements: new Placements({ store }),
             // The removed credentials' open notices resolve; nothing new is raised here.
             notices: {
               emit: async () => {},

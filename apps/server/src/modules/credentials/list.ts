@@ -40,7 +40,8 @@ type LivePlacement = {
   machineId: MachineId
   kind: PlacementKind
   homeId?: string
-  state: 'present' | 'removal-pending'
+  state: 'present' | 'removal-pending' | 'removal-failed'
+  removalReason?: string
 }
 
 type HomeView = CredentialView['homes'][number]
@@ -63,7 +64,8 @@ function reportedState(
  * Where a credential's login is (§4: read from the machines' inventories, not
  * copied into the row): each home Podium placed for it, with the state its
  * machine reports, and each machine whose own directory reports the same
- * account. A placement being removed shows as `removal-pending`.
+ * account. A placement being removed shows as `removal-pending`; one whose
+ * removal failed, as `removal-failed` with its reason (POD-8075).
  */
 function homesOf(
   record: CredentialRecord,
@@ -90,9 +92,14 @@ function homesOf(
       machineId: p.machineId,
       homeId,
       state:
-        p.state === 'removal-pending' || !harness
-          ? 'removal-pending'
+        p.state !== 'present' || !harness
+          ? p.state === 'removal-failed'
+            ? 'removal-failed'
+            : 'removal-pending'
           : reportedState(byId.get(p.machineId), harness, homeId),
+      ...(p.state === 'removal-failed' && p.removalReason
+        ? { removalReason: p.removalReason.slice(0, 128) }
+        : {}),
     })
   }
   const fingerprint = record.identity.fingerprint
@@ -152,10 +159,11 @@ export async function listCredentials(
       kind: row.kind,
       state: row.state,
       ...(row.homeId ? { homeId: row.homeId } : {}),
+      ...(row.removalReason ? { removalReason: row.removalReason } : {}),
     })
     placementsOf.set(row.credential.id, list)
     if (
-      row.state === 'removal-pending' &&
+      row.state !== 'present' &&
       row.credential.status === 'revoked' &&
       !own.some((r) => r.id === row.credential.id)
     ) {

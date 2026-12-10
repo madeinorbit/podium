@@ -298,8 +298,6 @@ describe('machine scope and the writer class', () => {
         'oauthLoopbackResult',
         'oauthLoopbackCallback',
         'homeEnsureResult',
-        'homeRemoveResult',
-        'credentialRemoveResult',
         'conversationPrepareResult',
         'runtimeContextReadResult',
       ]),
@@ -310,7 +308,12 @@ describe('machine scope and the writer class', () => {
     // (POD-7526); 65 with `desktopHomeResult` (POD-7732). 64 once folder browsing became the
     // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
     // own port, not the correlator.
-    expect(rpcFrames).toEqual(expect.arrayContaining(['desktopResult', 'desktopHomeResult']))
+    expect(rpcFrames).toEqual(expect.arrayContaining(['desktopResult']))
+    // The removals and the sign-ins clear became machine commands, the sign-ins summary a machine
+    // query (POD-8075): their three replies are gone.
+    for (const gone of ['homeRemoveResult', 'credentialRemoveResult', 'desktopHomeResult']) {
+      expect(rpcFrames).not.toContain(gone)
+    }
     // The ten harness action replies left when those actions became machine commands (POD-8074).
     expect(rpcFrames.filter((type) => type.startsWith('harness'))).toEqual([])
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
@@ -320,7 +323,8 @@ describe('machine scope and the writer class', () => {
     // Folder commands remove the directory-operation reply (POD-8061). 29 once "Uninstall
     // Podium" became the machine command `machine.uninstall` (POD-8116): its reply is gone.
     // The shell image reply is a command report too (POD-8063).
-    expect(rpcFrames.length).toBe(28)
+    // 25 once the home, login and sign-in replies went (POD-8075).
+    expect(rpcFrames.length).toBe(25)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
