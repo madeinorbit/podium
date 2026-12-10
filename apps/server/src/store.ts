@@ -81,7 +81,6 @@ import { GrantsRepository } from './store/grants'
 import { HousekeepingRepository } from './store/housekeeping'
 import { IdentityUpgradeRepository } from './store/identity-upgrade'
 import { InteractionsRepository } from './store/interactions'
-import { IssueIntegrationRepository } from './store/issue-integration'
 import { IssuesRepository } from './store/issues'
 import { JobsRepository } from './store/jobs'
 import {
@@ -1381,7 +1380,6 @@ export class SessionStore {
   /** Durable causal observer generations and accepted checkpoints. */
   readonly observationCheckpoints: ObservationCheckpointsRepository
   readonly issues: IssuesRepository
-  readonly issueIntegration: IssueIntegrationRepository
   readonly conversations: ConversationsRepository
   /** The workspace's change log, feed and kind generations: bound to this workspace. */
   readonly sync: SyncRepository
@@ -1553,7 +1551,6 @@ export class SessionStore {
       this.queries,
       async (repoPath, machineId) => await this.repos.resolveIssueRepoId(repoPath, machineId),
     )
-    this.issueIntegration = new IssueIntegrationRepository(this.queries)
     this.repos = new ReposRepository(
       this.queries,
       async (repoId, repoPath) => await this.issues.assignRepoIdToIssuesUnder(repoId, repoPath),

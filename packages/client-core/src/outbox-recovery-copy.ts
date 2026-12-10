@@ -277,7 +277,6 @@ const EFFECT_LABELS: Readonly<Record<string, string>> = {
   'issue.merge': 'Merge the task',
   'issue.rebase': 'Rebase the task',
   'issue.pr': 'Create a pull request',
-  'issue.integrate': 'Integrate the task',
   'issue.artifactAdd': 'Add an artifact',
   'issue.artifactPublish': 'Publish an artifact',
   'issue.artifactRemove': 'Remove an artifact',

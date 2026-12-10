@@ -168,7 +168,7 @@ export const WRITE_DELIVERY: DeliveryPolicy = {
 /**
  * THE COMMANDS THAT ACT ON MACHINES OR GIT ARE NEVER QUEUED BY THE OLD NAME
  * (POD-6603). Start, add a session or a shell, stop, cleanup, the git actions,
- * integrate, the assistant and the Tray's answer each run as an effect record
+ * the assistant and the Tray's answer each run as an effect record
  * (`effects.create`, POD-6394/6414/6415): THAT record is what survives being
  * offline (it shows pending on every device until a daemon takes it). The
  * command under its own name is an online adapter that creates the record and

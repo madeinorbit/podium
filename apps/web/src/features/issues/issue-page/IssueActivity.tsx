@@ -50,7 +50,6 @@ import {
   CircleDot,
   Flag,
   FlagOff,
-  GitMerge,
   Link2,
   type LucideIcon,
   Mail,
@@ -144,7 +143,6 @@ const EVENT_ICONS: Record<IssueEventIcon, LucideIcon> = {
   flagged: Flag,
   cleared: FlagOff,
   ready: Unlock,
-  integration: GitMerge,
   generic: Circle,
 }
 

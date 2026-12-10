@@ -55,9 +55,7 @@ async function runRepoOp(
       mkdirSync(dirname(msg.args.path), { recursive: true, mode: 0o700 })
     }
     const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
-    if (
-      ['worktreeAdd', 'worktreeAddExisting', 'worktreeAddReset', 'worktreeRemove'].includes(msg.op)
-    ) {
+    if (['worktreeAdd', 'worktreeAddExisting', 'worktreeRemove'].includes(msg.op)) {
       await ctx.refreshCheckouts?.()
     }
     ctx.send({

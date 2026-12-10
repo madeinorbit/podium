@@ -42,9 +42,10 @@ describe('the issue contract table', () => {
     // 88 less `subscriptionRemove` and `subscriptionSetEnabled`, which became
     // the subscription record's generic edits (POD-6676).
     // POD-6767 added `bodies`: 87. POD-6921 removed it again (the bodies are
-    // synced records): 86.
-    expect(ISSUE_CONTRACT_LIST).toHaveLength(86)
-    expect(ISSUE_COMMAND_NAMES).toHaveLength(86)
+    // synced records): 86. POD-8250 removed the four delivery commands: 82.
+    // POD-8264 removed `integrate`: 81.
+    expect(ISSUE_CONTRACT_LIST).toHaveLength(81)
+    expect(ISSUE_COMMAND_NAMES).toHaveLength(81)
     expect([...ISSUE_COMMAND_NAMES]).toEqual([...ISSUE_COMMAND_NAMES].sort())
     // The name list IS the table's keys: a restated list is a second place a command
     // name can live (moved from the deleted issue audit's
@@ -195,7 +196,6 @@ describe('transport exposure', () => {
       'stop',
       'cleanup',
       'action',
-      'integrate',
       'refreshAssistant',
       'answerQuestion',
     ] as const satisfies readonly IssueContractName[]
@@ -305,7 +305,8 @@ describe('redaction', () => {
       cmd += 1
       expect(contract.conflictRule?.trim().length ?? 0, key).toBeGreaterThan(0)
     }
-    expect(cmd).toBe(22)
+    // 22 before POD-8250 removed three delivery commands and POD-8264 `integrate`.
+    expect(cmd).toBe(18)
   })
 
   it('every command declares a class, mutations a real one and reads `n/a`', () => {
@@ -328,9 +329,11 @@ describe('redaction', () => {
 
     const mutations = ISSUE_COMMAND_NAMES.filter((k) => classOf(k) !== 'n/a')
     const nonMutating = ISSUE_COMMAND_NAMES.filter((k) => classOf(k) === 'n/a')
-    expect(mutations.length).toBe(53)
+    // 53 before POD-8250 removed three delivery mutations and POD-8264 `integrate`.
+    expect(mutations.length).toBe(49)
     // 34 less `bodies`, which POD-6921 removed: the bodies are synced records.
-    expect(nonMutating.length).toBe(33)
+    // POD-8250 removed the delivery receipt read: 32.
+    expect(nonMutating.length).toBe(32)
     // The named case, kept from the original: write-grade authority, no row.
     expect(classOf('linearSearch')).toBe('n/a')
   })

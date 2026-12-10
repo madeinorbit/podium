@@ -1,34 +1,15 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import {
-  asIssueId,
-  asMachineId,
-  asRepoId,
-  firstAdminMemberId,
-  integrationReceiptMatches,
-} from '@podium/model'
+import { asIssueId, asMachineId, asRepoId, firstAdminMemberId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from './store'
-import type { RootIntegrationReceiptStore } from './store/issue-integration'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
 import { storeSql } from './test-support/store-sql'
 
 const T0 = '2026-08-12T09:00:00.000Z'
 const T1 = '2026-08-12T09:01:00.000Z'
-
-/**
- * SQLite's receipt triggers, probed with raw statements: `probe` runs on SQLite only.
- * Postgres has no triggers; its guarded writes carry the rules (`store/immutability-census.test.ts`)
- * and `store/immutability-census.test.ts` proves no definition can break them (POD-6986).
- */
-function onSqliteTriggers(probe: () => void): void {
-  if (testStoreEngine() === 'sqlite') probe()
-}
 
 const base = () => ({
   id: asIssueId('iss_1'),
@@ -288,112 +269,7 @@ describe('store issues', () => {
   })
 })
 
-describe('issue integration receipt store', () => {
-  it('persists typed root integration receipts as immutable pre-admission proof', async () => {
-    const file = join(
-      mkdtempSync(join(tmpdir(), 'podium-root-integration-')),
-      'issue-integration.db',
-    )
-    const childA = {
-      issueId: asIssueId('iss_child_a'),
-      approvedHeadSha: 'sha-a',
-    }
-    const childB = {
-      issueId: asIssueId('iss_child_b'),
-      approvedHeadSha: 'sha-b',
-    }
-    const receipt = {
-      rootIssueId: asIssueId('iss_1'),
-      approvedHeadSha: 'integrated-root-head',
-      descendants: [childB, childA],
-    }
-    const canonical = { ...receipt, descendants: [childA, childB] }
-    const s = await openTestStore(file)
-    await s.issues.upsertIssue(fixtureWriteScope(), base())
-
-    expect(await s.issueIntegration.recordRootIntegrationReceipt(receipt)).toEqual(canonical)
-    expect(await s.issueIntegration.recordRootIntegrationReceipt(canonical)).toEqual(canonical)
-    expect(
-      await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, receipt.approvedHeadSha),
-    ).toEqual(canonical)
-    expect(
-      await s.issueIntegration.rootIntegrationReceipt(receipt.rootIssueId, 'other-head'),
-    ).toBeNull()
-    await expect(
-      s.issueIntegration.recordRootIntegrationReceipt({
-        ...receipt,
-        descendants: [childA],
-      }),
-    ).rejects.toThrow(/different descendants/)
-    onSqliteTriggers(() =>
-      expect(() =>
-        rawDb(s)
-          .prepare('UPDATE root_integration_receipts SET descendants = ? WHERE root_issue_id = ?')
-          .run('[]', receipt.rootIssueId),
-      ).toThrow(/root integration receipt is immutable/),
-    )
-    onSqliteTriggers(() =>
-      expect(() =>
-        rawDb(s)
-          .prepare('DELETE FROM root_integration_receipts WHERE root_issue_id = ?')
-          .run(receipt.rootIssueId),
-      ).toThrow(/root integration receipt is immutable/),
-    )
-
-    await s.close()
-    const restarted = await openTestStore(file)
-    expect(
-      await restarted.issueIntegration.rootIntegrationReceipt(
-        receipt.rootIssueId,
-        receipt.approvedHeadSha,
-      ),
-    ).toEqual(canonical)
-    await restarted.close()
-  })
-
-  it('exposes exact current proof through the typed admission retrieval port', async () => {
-    const s = await openTestStore(':memory:')
-    const rootIssueId = asIssueId('iss_1')
-    const childA = {
-      issueId: asIssueId('iss_child_a'),
-      approvedHeadSha: 'sha-a',
-    }
-    const childB = {
-      issueId: asIssueId('iss_child_b'),
-      approvedHeadSha: 'sha-b',
-    }
-    await s.issues.upsertIssue(fixtureWriteScope(), base())
-    await s.issueIntegration.recordRootIntegrationReceipt({
-      rootIssueId,
-      approvedHeadSha: 'integrated-root-head',
-      descendants: [childA, childB],
-    })
-
-    const admissionProofs: RootIntegrationReceiptStore = s.issueIntegration
-    const current = await admissionProofs.rootIntegrationReceipt(
-      rootIssueId,
-      'integrated-root-head',
-    )
-    expect(current).not.toBeNull()
-    if (!current) throw new Error('expected typed integration proof')
-    expect(
-      integrationReceiptMatches(current, {
-        issueId: rootIssueId,
-        approvedHeadSha: 'integrated-root-head',
-        descendantManifest: [childB, childA],
-      }),
-    ).toBe(true)
-    expect(
-      integrationReceiptMatches(current, {
-        issueId: rootIssueId,
-        approvedHeadSha: 'integrated-root-head',
-        descendantManifest: [childA],
-      }),
-    ).toBe(false)
-  })
-})
-
-/** White-box seam: the store's own SQLite connection, for the trigger probes and the corrupt row. */
+/** White-box seam: the store's own SQLite connection, for the corrupt row. */
 function rawDb(s: SessionStore): SqlDatabase {
   return (s as unknown as { db: SqlDatabase }).db
 }

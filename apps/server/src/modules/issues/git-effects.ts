@@ -1,12 +1,12 @@
 /**
  * AN ISSUE'S GIT ACTIONS AS EFFECT RECORDS (ADR 12 D5 E2, POD-6394).
  *
- * Merge, rebase, PR and integrate are one-shot effects on an issue. Each runs as
+ * Merge, rebase and PR are one-shot effects on an issue. Each runs as
  * an effect record of its own kind, so every device sees it pending, running at
  * a stage ("rebasing", "merging", "closing"), and how it ended, and a server
  * that stops mid-run settles it on the next boot instead of forgetting it.
  *
- *  - EXECUTORS: the work is `GitWorkflow.action` / `integrate`, unchanged, with
+ *  - EXECUTORS: the work is `GitWorkflow.action`, unchanged, with
  *    its stages reported. A git failure is `failed` with the git output as the
  *    result; a refusal (not started, unknown issue) is `failed` with code
  *    `refused`. Runs are keyed by the record: a merge that finds its issue
@@ -14,15 +14,16 @@
  *  - RECOVERY: a merge checks the world. Landed (stamped, or the branch is in its
  *    parent) → it finishes the landing (stamp, close) and succeeds. Not in its
  *    parent → `failed`, nothing landed. The machine cannot say → `unknown`. A PR
- *    with a recorded URL succeeded; otherwise, and for rebase and integrate,
+ *    with a recorded URL succeeded; otherwise, and for rebase,
  *    `unknown`: the git state is the operator's to look at.
- *  - THE OLD COMMANDS (`issues.action`, `issues.integrate`, every transport) are
- *    adapters: they create the record through `sync.submit` as their caller, wait
- *    for it to settle, and answer `{ ok, output, issue }` as they always did, so
+ *  - THE OLD COMMAND (`issues.action`, every transport) is an
+ *    adapter: it creates the record through `sync.submit` as its caller, waits
+ *    for it to settle, and answers `{ ok, output, issue }` as they always did, so
  *    the CLI, MCP, the agent relay and the phone see no change.
  */
 
 import { randomUUID } from 'node:crypto'
+import type { IssueProjection } from '@podium/model'
 import { asMutationId, mintDeviceId } from '@podium/model'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
@@ -31,18 +32,16 @@ import type { EffectRow } from '../../store/effects'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import type { IssueCaller } from './command-ctx'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
-import type { IssueProjection } from '@podium/model'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueRefusal } from './service/refusal'
 import { issueTarget } from './sync-write'
 
-export type IssueGitAction = 'merge' | 'rebase' | 'pr' | 'integrate'
+export type IssueGitAction = 'merge' | 'rebase' | 'pr'
 
 export const ISSUE_GIT_EFFECT_KIND: Readonly<Record<IssueGitAction, string>> = {
   merge: 'issue.merge',
   rebase: 'issue.rebase',
   pr: 'issue.pr',
-  integrate: 'issue.integrate',
 }
 
 /** How long a record may wait to start (ADR 12's merge example: ten minutes). */
@@ -50,15 +49,13 @@ export const ISSUE_GIT_DEADLINE_MS = 10 * 60 * 1000
 
 /**
  * How long an old command waits for its record to settle. Longer than the work
- * can take (a merge is at most four 35 s git round trips and a close; an
- * integrate replays every child), so a caller that waited before still gets its
+ * can take (a merge is at most four 35 s git round trips and a close), so a caller that waited before still gets its
  * answer; past it the record keeps running and its status shows on the issue.
  */
 export const ISSUE_GIT_WAIT_MS: Readonly<Record<IssueGitAction, number>> = {
   merge: 10 * 60 * 1000,
   rebase: 5 * 60 * 1000,
   pr: 5 * 60 * 1000,
-  integrate: 30 * 60 * 1000,
 }
 
 /** The record's input: the issue is its target, so there is nothing else. */
@@ -76,9 +73,9 @@ export interface IssueGitEffectDeps {
   modules(): RegistryModules
 }
 
-function defOf(name: 'action' | 'integrate'): AnyIssueCommandDef {
-  const def = (issueRegistry.defs as Record<string, AnyIssueCommandDef>)[name]
-  if (def === undefined) throw new Error(`git effects: no issue command named ${name}`)
+function actionDef(): AnyIssueCommandDef {
+  const def = (issueRegistry.defs as Record<string, AnyIssueCommandDef>).action
+  if (def === undefined) throw new Error('git effects: no issue command named action')
   return def
 }
 
@@ -128,18 +125,16 @@ export function registerIssueGitEffects(deps: IssueGitEffectDeps): void {
   const workflow = () => deps.modules().issues.gitWorkflow
 
   /** The issue command's own scope check, on the record's issue. */
-  const target =
-    (name: 'action' | 'integrate') =>
-    async (t: { kind: string; id: string }, principal: CommandPrincipal) => {
-      const caller = callerOf(principal)
-      if (caller === undefined || t.kind !== 'issue') return undefined
-      return await issueTarget(deps.modules(), defOf(name), { id: t.id }, caller)
-    }
+  const target = async (t: { kind: string; id: string }, principal: CommandPrincipal) => {
+    const caller = callerOf(principal)
+    if (caller === undefined || t.kind !== 'issue') return undefined
+    return await issueTarget(deps.modules(), actionDef(), { id: t.id }, caller)
+  }
 
   const gitAction = (action: 'merge' | 'rebase' | 'pr'): EffectExecutor<Record<string, never>> => ({
     kind: ISSUE_GIT_EFFECT_KIND[action],
     input: NoInput as z.ZodType<Record<string, never>>,
-    target: target('action'),
+    target,
     deadlineMs: ISSUE_GIT_DEADLINE_MS,
     run: async (ctx) =>
       await refusalsAsFailed(async () => {
@@ -191,22 +186,6 @@ export function registerIssueGitEffects(deps: IssueGitEffectDeps): void {
   effects.executors.register(gitAction('merge'))
   effects.executors.register(gitAction('rebase'))
   effects.executors.register(gitAction('pr'))
-  effects.executors.register<Record<string, never>>({
-    kind: ISSUE_GIT_EFFECT_KIND.integrate,
-    input: NoInput as z.ZodType<Record<string, never>>,
-    target: target('integrate'),
-    deadlineMs: ISSUE_GIT_DEADLINE_MS,
-    run: async (ctx) =>
-      await refusalsAsFailed(async () => {
-        await ctx.stage('integrating')
-        const r = await workflow().integrate(ctx.record.target.id, {
-          actor: ctx.record.actor ?? `system:effect:${ctx.record.id}`,
-          onBehalfOf: ctx.record.createdBy,
-        })
-        return outcomeOf(r)
-      }),
-    recover: async () => UNKNOWN_GIT_STATE,
-  })
 }
 
 function landedOf(issue: IssueProjection | null | undefined): { landedSha?: string } {

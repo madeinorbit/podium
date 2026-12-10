@@ -67,7 +67,6 @@ const EXPECTED_PROC_ACTION: Record<string, 'read' | 'write' | 'manage'> = {
   action: 'write',
   cleanup: 'write',
   stop: 'write',
-  integrate: 'write',
   applySuggestion: 'write',
   dismissSuggestion: 'write',
   refreshAssistant: 'write',
@@ -118,7 +117,6 @@ const OLD_SCOPED_TARGET_FIELD: Record<string, 'id' | 'fromId' | 'oldId' | 'none'
   action: 'id',
   cleanup: 'id',
   stop: 'id',
-  integrate: 'id',
   applySuggestion: 'id',
   dismissSuggestion: 'id',
   refreshAssistant: 'id',
@@ -233,9 +231,10 @@ describe('issue command registry completeness', () => {
     // POD-6676 moved `subscriptionRemove` and `subscriptionSetEnabled`
     // (unscoped) onto the subscription record's generic edits: 46 - 2 = 44.
     // POD-6767 added `bodies` (an unscoped read of many ids): 45. POD-6921
-    // removed it again (the bodies are synced records): 44.
-    expect(scoped.length).toBe(42)
-    expect(unscoped.length).toBe(44)
+    // removed it again (the bodies are synced records): 44. POD-8250 removed
+    // the delivery commands and POD-8264 `integrate` (scoped): 38 and 43.
+    expect(scoped.length).toBe(38)
+    expect(unscoped.length).toBe(43)
     // The predicate the assertion above applies, run on PLANTED pairs so it is
     // observed saying NO before its silence is read as agreement.
     const agrees = (hasExtractor: boolean, resource: string) =>
@@ -269,8 +268,9 @@ describe('handler↔contract schema identity', () => {
     }
     // 80 at d8525c7398, + `deck` (6ed95fbe5a), POD-6289's four commands and
     // POD-6290's three; POD-6676 moved two subscription writes to the record;
-    // POD-6767 added `bodies`; POD-6921 removed it again.
-    expect(checked).toBe(86)
+    // POD-6767 added `bodies`; POD-6921 removed it again. POD-8250 removed the
+    // four delivery commands and POD-8264 `integrate`.
+    expect(checked).toBe(81)
   })
 
   it('`toBe` here is load-bearing: an equal-but-separate schema would pass toEqual', () => {

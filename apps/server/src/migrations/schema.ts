@@ -2399,33 +2399,6 @@ export const issueGitStates = sqliteTable(
   ],
 )
 
-/**
- * Descendant proof minted by a successful epic integration rebuild.
- * Each exact root/head receipt is immutable history.
- */
-
-export const rootIntegrationReceipts = sqliteTable(
-  'root_integration_receipts',
-  {
-    rootIssueId: text('root_issue_id').$type<IssueId>().notNull(),
-    approvedHeadSha: text('approved_head_sha').notNull(),
-    descendants: text('descendants').default('[]').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    workspaceRef({
-      name: 'fk_root_integration_receipts_root_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.rootIssueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-      onDelete: 'restrict',
-    }),
-    primaryKey({
-      columns: [table.workspaceId, table.rootIssueId, table.approvedHeadSha],
-      name: 'root_integration_receipts_pk',
-    }),
-  ],
-)
-
 // LEGACY(remove-after: 2027-02): the approval rows of a binary before POD-6674, kept so a rollback is a binary swap; POD-6674 copied them into `effects`. Dropping it removes that rollback.
 export const approvalRequests = sqliteTable(
   'approval_requests',

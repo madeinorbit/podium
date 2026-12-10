@@ -57,10 +57,10 @@
  * stays the plain statement. The write census (`capture-pg.test.ts`) refuses any other
  * Postgres INSERT, UPDATE or DELETE on a source table.
  *
- * THE EPIC RECEIPT GUARD RIDES ON THE SAME CALL (POD-6986). The
- * epic receipt's immutability rule, declared in `store/append-only.ts`, is applied
- * by {@link captureWrite} to every write it is handed ({@link guardedView}): an UPDATE or
- * DELETE of the append-only table is refused when it is built.
+ * THE APPEND-ONLY GUARD RIDES ON THE SAME CALL (POD-6986). The immutability rules
+ * declared in `store/append-only.ts` are applied by {@link captureWrite} to every write
+ * it is handed ({@link guardedView}): an UPDATE or DELETE of an append-only table is
+ * refused when it is built.
  * Because every write on a source table must be a capture form,
  * a write that bypassed the guard would already fail the write census.
  *
@@ -883,7 +883,7 @@ export function captureWrite<B>(
   return builder
 }
 
-/** Refuse changes to the immutable epic receipt before building a Postgres write. */
+/** Refuse changes to an append-only table before building a Postgres write. */
 function guardedView(builder: PgWriteBuilder, op: WriteOp): PgWriteBuilder {
   writeGuard({
     table: getTableName(builder.config.table),

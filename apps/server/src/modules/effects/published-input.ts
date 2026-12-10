@@ -202,7 +202,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'issue.assistant',
   'issue.begin',
   'issue.cleanup',
-  'issue.integrate',
   'issue.merge',
   'issue.pr',
   'issue.rebase',

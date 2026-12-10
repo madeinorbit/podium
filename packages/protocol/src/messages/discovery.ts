@@ -61,16 +61,6 @@ export const RepoOp = z.enum([
   // point. Lets the git-state probe tell "merged" (branch moved, then landed)
   // apart from "fresh branch still at its start point" [POD-156].
   'branchReflog',
-  // integrate (issue #70) — rebuild an epic's integration branch from its closed
-  // children. worktreeAddReset/checkoutReset use -B (reset-to-startPoint is the
-  // POINT: every run rebuilds); rebaseAbort cleanly unwinds a conflicted rebase;
-  // branchDeleteForce (-D) is restricted by the daemon to the `integrate-tmp/`
-  // temp-ref namespace — child branches are never force-deleted.
-  'worktreeAddReset',
-  'checkoutReset',
-  'checkout',
-  'rebaseAbort',
-  'branchDeleteForce',
 ])
 export type RepoOp = z.infer<typeof RepoOp>
 
@@ -101,16 +91,11 @@ export const RepoChangeOp = z.enum([
   'clone',
   'worktreeAdd',
   'worktreeAddExisting',
-  'worktreeAddReset',
   'rebase',
-  'rebaseAbort',
   'mergeFfOnly',
   'prCreate',
   'worktreeRemove',
   'branchDelete',
-  'branchDeleteForce',
-  'checkout',
-  'checkoutReset',
 ])
 export type RepoChangeOp = z.infer<typeof RepoChangeOp>
 export const RepoOpRequestMessage = z.object({

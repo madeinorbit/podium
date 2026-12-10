@@ -231,51 +231,7 @@ describe('repoOpCommand', () => {
       argv: ['merge-base', '--is-ancestor', '--', 'issue/1-x', 'main'],
     })
   })
-  it('integrate ops: worktreeAddReset / checkoutReset / checkout / rebaseAbort (issue #70)', () => {
-    expect(
-      repoOpCommand('worktreeAddReset', {
-        path: '/r/.worktrees/integrate-9-e',
-        branch: 'integrate/9-e',
-        startPoint: 'main',
-      }),
-    ).toEqual({
-      bin: 'git',
-      argv: ['worktree', 'add', '-B', 'integrate/9-e', '--', '/r/.worktrees/integrate-9-e', 'main'],
-    })
-    expect(repoOpCommand('checkoutReset', { branch: 'integrate/9-e', startPoint: 'main' })).toEqual(
-      { bin: 'git', argv: ['checkout', '-B', 'integrate/9-e', 'main'] },
-    )
-    expect(repoOpCommand('checkout', { branch: 'integrate/9-e' })).toEqual({
-      bin: 'git',
-      argv: ['checkout', 'integrate/9-e'],
-    })
-    expect(repoOpCommand('rebaseAbort')).toEqual({ bin: 'git', argv: ['rebase', '--abort'] })
-  })
-  it('branchDeleteForce only inside the integrate-tmp/ namespace', () => {
-    expect(repoOpCommand('branchDeleteForce', { branch: 'integrate-tmp/3' })).toEqual({
-      bin: 'git',
-      argv: ['branch', '-D', '--', 'integrate-tmp/3'],
-    })
-    expect(repoOpCommand('branchDeleteForce', { branch: 'issue/3-x' })).toEqual({
-      error: 'branchDeleteForce is restricted to integrate-tmp/* refs',
-    })
-    expect(repoOpCommand('branchDeleteForce', { branch: 'main' })).toEqual({
-      error: 'branchDeleteForce is restricted to integrate-tmp/* refs',
-    })
-    // namespace guard composes with dash hardening: '-D…' fails startsWith first
-    expect(repoOpCommand('branchDeleteForce', { branch: '-D' })).toEqual({
-      error: 'branchDeleteForce is restricted to integrate-tmp/* refs',
-    })
-  })
   it('reports missing args', () => {
-    expect(repoOpCommand('worktreeAddReset', { path: '/r/wt', branch: 'integrate/1-x' })).toEqual({
-      error: 'missing args',
-    })
-    expect(repoOpCommand('checkoutReset', { branch: 'integrate/1-x' })).toEqual({
-      error: 'missing args',
-    })
-    expect(repoOpCommand('checkout', {})).toEqual({ error: 'missing args' })
-    expect(repoOpCommand('branchDeleteForce', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('worktreeAdd', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('rebase', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('worktreeRemove', {})).toEqual({ error: 'missing args' })
@@ -296,16 +252,6 @@ describe('repoOpCommand', () => {
       )
     })
     it('validation-guarded ops reject dash values before spawn (no -- support)', () => {
-      // checkout: `--` means pathspec; checkout -B: `--` breaks the start-point slot
-      expect(repoOpCommand('checkout', { branch: '-D' })).toEqual({
-        error: "unsafe branch: must not start with '-' (got '-D')",
-      })
-      expect(repoOpCommand('checkoutReset', { branch: '--force', startPoint: 'main' })).toEqual({
-        error: "unsafe branch: must not start with '-' (got '--force')",
-      })
-      expect(repoOpCommand('checkoutReset', { branch: 'integrate/9-e', startPoint: '-D' })).toEqual(
-        { error: "unsafe startPoint: must not start with '-' (got '-D')" },
-      )
       // gh pr create: flag-value slots, `--` gives no protection
       expect(repoOpCommand('prCreate', { branch: '-D', parentBranch: 'main' })).toEqual({
         error: "unsafe branch: must not start with '-' (got '-D')",
@@ -313,13 +259,10 @@ describe('repoOpCommand', () => {
       expect(repoOpCommand('prCreate', { branch: 'issue/1-x', parentBranch: '--force' })).toEqual({
         error: "unsafe parentBranch: must not start with '-' (got '--force')",
       })
-      // worktree add -b/-B: the branch is an option argument `--` cannot protect
+      // worktree add -b: the branch is an option argument `--` cannot protect
       expect(repoOpCommand('worktreeAdd', { path: '/r/wt', branch: '-D' })).toEqual({
         error: "unsafe branch: must not start with '-' (got '-D')",
       })
-      expect(
-        repoOpCommand('worktreeAddReset', { path: '/r/wt', branch: '--force', startPoint: 'main' }),
-      ).toEqual({ error: "unsafe branch: must not start with '-' (got '--force')" })
     })
     it('--separated ops keep dash values in ref/path slots (spawn-side literal)', () => {
       expect(repoOpCommand('rebase', { parentBranch: '-D' })).toEqual({

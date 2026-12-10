@@ -317,7 +317,6 @@ export const TABLE_MANIFEST = {
     'derived',
     'repositories on workspace machines; repo_id is a hash of the origin URL',
   ),
-  root_integration_receipts: workspace('natural', 'integration receipts of workspace issues'),
   runtime_event_checkpoints: workspace('natural', 'per session'),
   runtime_event_projection_cursors: workspace(
     'natural',

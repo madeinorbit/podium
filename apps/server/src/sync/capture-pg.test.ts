@@ -1048,7 +1048,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       const sqlite = await onSqlite(store, write)
       const pg = await onPostgres(executor, write, differences)
       if ('refused' in sqlite && 'refused' in pg) {
-        // A receipt guard's refusal is the same rule on both, so the same message; a
+        // An append-only guard's refusal is the same rule on both, so the same message; a
         // constraint's wording is each engine's own.
         if (GUARD_TEXTS.has(sqlite.refused) || GUARD_TEXTS.has(pg.refused)) {
           if (sqlite.refused !== pg.refused) {

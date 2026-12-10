@@ -159,7 +159,6 @@ export * from './identity/worktree'
 // @podium/protocol's ids.ts and planes/principal.ts, both of which named this
 // package as their destination. THE single definition site for a brand.
 export * from './ids'
-export * from './issue-integration'
 export * from './machine-path'
 // The block the server types in front of a message, and how a reader finds it (POD-7777).
 export * from './message-context'

@@ -2873,36 +2873,6 @@ export const repos = pgTable(
   ],
 )
 
-export const rootIntegrationReceipts = pgTable(
-  'root_integration_receipts',
-  {
-    rootIssueId: textC('root_issue_id')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['rootIssueId']>(),
-    approvedHeadSha: textC('approved_head_sha')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['approvedHeadSha']>(),
-    descendants: jsonText('descendants')
-      .notNull()
-      .default(sql`'[]'`)
-      .$type<SqliteRow<'rootIntegrationReceipts'>['descendants']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'rootIntegrationReceipts'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'root_integration_receipts_pk',
-      columns: [table.workspaceId, table.rootIssueId, table.approvedHeadSha],
-    }),
-    foreignKey({
-      name: 'fk_root_integration_receipts_root_issue_id_issues_id_fk',
-      columns: [table.workspaceId, table.rootIssueId],
-      foreignColumns: [issues.workspaceId, issues.id],
-    }).onDelete('restrict'),
-  ],
-)
-
 export const runtimeEventCheckpoints = pgTable(
   'runtime_event_checkpoints',
   {

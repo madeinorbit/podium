@@ -16,9 +16,8 @@ import { TEST_MACHINE_ID } from '../../test-support/machine-id'
  * (`create → comment → label → close`), which is the one that proves the mutation
  * arm is wired and not merely present.
  *
- * NOT executed: `start`, `add-session`, `add-shell`, `action`, `cleanup`, `stop`,
- * `integrate`. Those
- * spawn agent sessions, run git, or touch worktrees — driving them
+ * NOT executed: `start`, `add-session`, `add-shell`, `action`, `cleanup`, `stop`.
+ * Those spawn agent sessions, run git, or touch worktrees — driving them
  * from a unit lane would spawn real processes on this machine. For those the check is
  * reachability against the real dispatcher object plus the source-half audit, and
  * saying so here is the point: a suite that quietly skipped them would be claiming
@@ -289,15 +288,7 @@ describe('the podium issue CLI table renders over the real surface', () => {
       ).toBe(true)
     }
     // Their procs are live on the real client even though this lane does not fire them.
-    for (const proc of [
-      'start',
-      'addSession',
-      'addShell',
-      'action',
-      'cleanup',
-      'stop',
-      'integrate',
-    ]) {
+    for (const proc of ['start', 'addSession', 'addShell', 'action', 'cleanup', 'stop']) {
       expect(issues[proc], proc).toBeDefined()
     }
   })

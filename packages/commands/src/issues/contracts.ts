@@ -480,8 +480,6 @@ export const stopInput = z.object({
   force: z.boolean().optional(),
 })
 
-export const integrateInput = byIssueId
-
 export const addSessionInput = z.object({
   id: IssueIdField,
   agentKind: z.string().optional(),
@@ -1429,22 +1427,6 @@ export const issueStopContract = {
   conflictRule: 'live-path stop; guarded by session/worktree state, not a revision',
 } as const satisfies MutatingCommandContract
 
-export const issueIntegrateContract = {
-  name: 'issues.integrate',
-  version: 1,
-  visibility: ISSUE_VISIBILITY,
-  input: integrateInput,
-  policy: WRITE_POLICY,
-  exposure: SERVED_EVERYWHERE,
-  delivery: MACHINE_WORK_DELIVERY,
-  redaction: ISSUE_REDACTION,
-  ownership: CREATES_NOTHING,
-  attribution: ISSUE_ATTRIBUTION,
-  errorConsistency: TARGETED_ERRORS,
-  conflict: 'cmd',
-  conflictRule: 'local git integrate; guarded by worktree/branch state, not a revision',
-} as const satisfies MutatingCommandContract
-
 export const issueAddSessionContract = {
   name: 'issues.addSession',
   version: 1,
@@ -2156,7 +2138,6 @@ export const ISSUE_CONTRACTS = {
   get: issueGetContract,
   resolveRefs: issueResolveRefsContract,
   graph: issueGraphContract,
-  integrate: issueIntegrateContract,
   labelList: issueLabelListContract,
   linearSearch: issueLinearSearchContract,
   list: issueListContract,

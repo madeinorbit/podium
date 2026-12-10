@@ -103,7 +103,7 @@ export interface IssueCommandDeps {
    */
   effectRunWriter?: IssueWriter
   /**
-   * Merge, rebase, PR and integrate as effect records (POD-6394): the command
+   * Merge, rebase and PR as effect records (POD-6394): the command
    * creates the record and answers once it settles. Absent only in a dispatcher
    * a test builds by hand, which then runs the git work inline as before.
    */

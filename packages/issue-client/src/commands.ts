@@ -1185,21 +1185,14 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   },
   {
     name: 'action',
-    summary:
-      'Run a git action on an issue: action <id> <kind: rebase|pr|merge|integrate>. integrate (epics only) rebuilds the integration branch from closed children — local-only, never merges to the parent branch.',
-    args: z.strictObject({ id: idArg, kind: z.enum(['rebase', 'pr', 'merge', 'integrate']) }),
+    summary: 'Run a git action on an issue: action <id> <kind: rebase|pr|merge>.',
+    args: z.strictObject({ id: idArg, kind: z.enum(['rebase', 'pr', 'merge']) }),
     positionals: ['id', 'kind'],
     async run(c, a) {
-      // integrate is its own local-only proc (like cleanup): it must never be
-      // hub-forwarded, while the other kinds go through the forwarding action proc.
-      const r = (
-        a.kind === 'integrate'
-          ? await c.issues.integrate.mutate({ id: a.id as string })
-          : await c.issues.action.mutate({
-              id: a.id as string,
-              kind: a.kind as 'rebase' | 'pr' | 'merge',
-            })
-      ) as { ok: boolean; output: string }
+      const r = (await c.issues.action.mutate({
+        id: a.id as string,
+        kind: a.kind as 'rebase' | 'pr' | 'merge',
+      })) as { ok: boolean; output: string }
       return { text: `${a.kind}: ${r.ok ? 'OK' : 'FAILED'}\n${r.output}`.trim(), data: r }
     },
   },

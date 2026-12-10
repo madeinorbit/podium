@@ -1,5 +1,5 @@
-/** Every Postgres query definition preserves the retained epic receipt's immutability.
- * SQLite triggers and the Postgres build guard must protect the same table and text.
+/** Every Postgres query definition preserves the append-only tables' immutability.
+ * SQLite triggers and the Postgres build guard must protect the same tables and texts.
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
@@ -7,11 +7,10 @@ import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { pgSyncTables } from '@podium/sync/adapters/pg/schema'
-import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as pgSchema from '../migrations/pg/schema'
 import type { SessionStore } from '../store'
-import { captureWrite, renderedWrites } from '../sync/capture-pg'
+import { renderedWrites } from '../sync/capture-pg'
 import {
   FAMILY_SHAPES,
   isFragment,
@@ -24,20 +23,12 @@ import {
 } from '../test-support/definition-census'
 import { openTestStore } from '../test-support/open-test-store'
 import { queryDefinitionSites } from '../test-support/prepared-census'
-import {
-  APPEND_ONLY,
-  GUARD_TEXT,
-  GUARDED_TABLES,
-  ImmutableReceiptError,
-  immutabilityViolations,
-} from './append-only'
-import type { bindingFor } from './executor/binding'
+import { GUARD_TEXT, GUARDED_TABLES, immutabilityViolations } from './append-only'
 import type { QueryClient } from './executor/driver'
 import { buildPgStoreDrizzle } from './executor/pg-drizzle'
 import type { StoreDrizzle } from './executor/sync-drizzle'
 
 const PG_TABLES = Object.freeze({ ...pgSchema, ...pgSyncTables })
-type Tables = ReturnType<typeof bindingFor>
 
 /** A Postgres drizzle instance over the twins whose client refuses to run anything. */
 function pgRecordingDrizzle(): StoreDrizzle {
@@ -140,23 +131,6 @@ function censusSources(tree: SourceTree): string[] {
   return [...shared, ...elsewhere]
 }
 
-/** A planted definition building `build` on the census's Postgres instance. */
-const planted = (
-  name: string,
-  build: (db: StoreDrizzle, t: Tables) => unknown,
-): Pick<KeyedDefinition, 'key' | 'definition'> => ({
-  key: `apps/server/src/planted.ts:${name}`,
-  definition: {
-    kind: 'prepared',
-    scope: 'workspace',
-    site: new Error(),
-    build: ((db: StoreDrizzle) => build(db, PG_TABLES as unknown as Tables)) as never,
-  },
-})
-
-const violationsOf = (definition: Pick<KeyedDefinition, 'key' | 'definition'>): string[] =>
-  census([definition]).violations.get(definition.key) ?? []
-
 describe('the immutability census (design 2.5)', () => {
   let store: SessionStore
   let keyed: KeyedDefinition[]
@@ -194,13 +168,6 @@ describe('the immutability census (design 2.5)', () => {
     expect(lines).toEqual([])
   })
 
-  it('reads the issue integration receipt insert', () => {
-    const { guarded } = census(keyed)
-    expect(
-      guarded.get('apps/server/src/store/issue-integration.ts:insertIntegrationReceipt'),
-    ).toEqual(['i root_integration_receipts'])
-  })
-
   it('declares exactly the tables and texts the SQLite triggers guard', () => {
     const raised = (text: string) =>
       [...text.matchAll(/RAISE\(ABORT, '([^']+)'\)/g)].map((m) => m[1])
@@ -210,95 +177,5 @@ describe('the immutability census (design 2.5)', () => {
     expect([...new Set(triggers.flatMap((trigger) => raised(trigger.sql)))].sort()).toEqual(
       [...new Set(Object.values(GUARD_TEXT))].sort(),
     )
-  })
-
-  it('fails on a planted receipt update, delete or updating upsert', () => {
-    const update = planted('editReceipt', (db, t) =>
-      db
-        .update(t.rootIntegrationReceipts)
-        .set({ descendants: sql.placeholder('descendants') as never })
-        .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))
-        .prepare(),
-    )
-    const remove = planted('dropReceipt', (db, t) =>
-      db
-        .delete(t.rootIntegrationReceipts)
-        .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never))
-        .prepare(),
-    )
-    const upsert = planted('reReceipt', (db, t) =>
-      db
-        .insert(t.rootIntegrationReceipts)
-        .values({ rootIssueId: sql.placeholder('id') } as never)
-        .onConflictDoUpdate({
-          target: [
-            t.rootIntegrationReceipts.workspaceId,
-            t.rootIntegrationReceipts.rootIssueId,
-            t.rootIntegrationReceipts.approvedHeadSha,
-          ],
-          set: { descendants: sql.placeholder('descendants') as never },
-        })
-        .prepare(),
-    )
-    expect(violationsOf(update)).toEqual([
-      `update root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`,
-    ])
-    expect(violationsOf(remove)).toEqual([
-      `delete from root_integration_receipts: ${APPEND_ONLY.get('root_integration_receipts')?.delete}`,
-    ])
-    expect(violationsOf(upsert)).toEqual([
-      `upsert into root_integration_receipts: ${GUARD_TEXT.root_integration_receipts_immutable}`,
-    ])
-  })
-})
-
-describe('the receipt guard captureWrite applies on Postgres', () => {
-  const db = pgRecordingDrizzle()
-  const t = PG_TABLES as unknown as Tables
-  it('refuses an UPDATE, DELETE or updating upsert when it is built', () => {
-    const builds = [
-      () =>
-        captureWrite(
-          db
-            .update(t.rootIntegrationReceipts)
-            .set({ descendants: '[]' })
-            .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)),
-        ),
-      () =>
-        captureWrite(
-          db
-            .delete(t.rootIntegrationReceipts)
-            .where(eq(t.rootIntegrationReceipts.rootIssueId, sql.placeholder('id') as never)),
-        ),
-      () =>
-        captureWrite(
-          db
-            .insert(t.rootIntegrationReceipts)
-            .values({ rootIssueId: sql.placeholder('id') } as never)
-            .onConflictDoUpdate({
-              target: [
-                t.rootIntegrationReceipts.workspaceId,
-                t.rootIntegrationReceipts.rootIssueId,
-                t.rootIntegrationReceipts.approvedHeadSha,
-              ],
-              set: { descendants: '[]' },
-            }),
-        ),
-    ]
-    for (const build of builds) {
-      let refused: unknown
-      try {
-        build().getSQL()
-      } catch (error) {
-        refused = error
-      }
-      expect(refused).toBeInstanceOf(ImmutableReceiptError)
-      expect(refused).toMatchObject({
-        name: 'SQLiteError',
-        message: GUARD_TEXT.root_integration_receipts_immutable,
-        code: 'SQLITE_CONSTRAINT_TRIGGER',
-        errno: 1811,
-      })
-    }
   })
 })

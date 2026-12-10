@@ -41,7 +41,6 @@ export type IssueEventIcon =
   | 'flagged'
   | 'cleared'
   | 'ready'
-  | 'integration'
   | 'generic'
 
 /** A rendered activity line for a state-transition event. */
@@ -183,14 +182,6 @@ export function formatIssueEvent(event: IssueEvent): IssueEventLine | null {
       return { icon: 'cleared', text: 'human flag cleared' }
     case 'issue.ready':
       return { icon: 'ready', text: 'unblocked' }
-    case 'issue.integration':
-      return {
-        icon: 'integration',
-        text:
-          typeof p.blockedAt === 'number'
-            ? `integration blocked at #${p.blockedAt}`
-            : 'integration ran',
-      }
     case 'issue.pinned':
       return { icon: 'generic', text: p.pinned === false ? 'unpinned' : 'pinned' }
     case 'issue.archived':

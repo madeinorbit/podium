@@ -378,10 +378,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'added_at',
     text: 'machine_id path origin_url repo_name repo_id workspace_id',
   },
-  root_integration_receipts: {
-    json: 'descendants',
-    text: 'root_issue_id approved_head_sha workspace_id',
-  },
   runtime_event_checkpoints: {
     timestamp: 'updated_at',
     json: 'cursor_json turn_state_json',

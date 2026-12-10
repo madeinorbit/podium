@@ -182,7 +182,7 @@ type RowMark = 'needs' | 'working' | 'resting' | 'done'
 /** The board's three shapes, read from the event's own kind. */
 function eventMark(line: IssueEventLine): RowMark {
   if (line.minor) return 'resting'
-  if (line.icon === 'closed' || line.icon === 'integration') return 'done'
+  if (line.icon === 'closed') return 'done'
   if (line.icon === 'flagged') return 'needs'
   if (line.icon === 'moved' || line.icon === 'started' || line.icon === 'ready') return 'working'
   return 'resting'

@@ -269,48 +269,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
       if (!branch) return { error: 'missing args' }
       return { bin: 'git', argv: ['log', '-g', '--format=%H', `refs/heads/${branch}`, '--'] }
     }
-    case 'worktreeAddReset': {
-      // -B (vs worktreeAdd's -b): resets the branch to startPoint if it already
-      // exists — integrate (issue #70) REBUILDS its integration branch every run.
-      // Same `--` layout as worktreeAdd; the -B value is validated.
-      const { path, branch, startPoint } = args
-      if (!path || !branch || !startPoint) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['worktree', 'add', '-B', branch, '--', path, startPoint] }
-    }
-    case 'checkoutReset': {
-      // git checkout -B <branch> <startPoint>: create-or-reset and switch to it.
-      // checkout's `--` starts a PATHSPEC (and breaks the start-point slot), so
-      // both values are validated instead.
-      const { branch, startPoint } = args
-      if (!branch || !startPoint) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch') ?? assertSafeRef(startPoint, 'startPoint')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['checkout', '-B', branch, startPoint] }
-    }
-    case 'checkout': {
-      // `git checkout -- <x>` means pathspec, not branch — validate instead.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return { bin: 'git', argv: ['checkout', branch] }
-    }
-    case 'rebaseAbort':
-      return { bin: 'git', argv: ['rebase', '--abort'] }
-    case 'branchDeleteForce': {
-      // -D, but ONLY inside the integrate temp-ref namespace: integrate rebases a
-      // throwaway copy of each child branch and must be able to drop it even when
-      // unmerged (conflict abort). Real branches keep the non-forcing branchDelete.
-      // The startsWith guard already excludes leading dashes; `--` is belt+braces.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      if (!branch.startsWith('integrate-tmp/')) {
-        return { error: 'branchDeleteForce is restricted to integrate-tmp/* refs' }
-      }
-      return { bin: 'git', argv: ['branch', '-D', '--', branch] }
-    }
     case 'prCreate': {
       // gh flag-value slots (--base/--head): `--` gives no protection here, so
       // both refs are validated.

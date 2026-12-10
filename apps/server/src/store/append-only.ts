@@ -1,25 +1,16 @@
-/** The retained epic receipt is append-only on both database engines.
- * SQLite enforces this with its triggers; captureWrite applies the same refusal
- * when a Postgres UPDATE, DELETE or updating upsert is built.
+/** Append-only tables, guarded the same way on both database engines.
+ * SQLite enforces a rule with its triggers; captureWrite applies the same refusal
+ * when a Postgres UPDATE, DELETE or updating upsert is built. No table is guarded
+ * today: the root integration receipts were the last (POD-8264).
  */
-export const GUARD_TEXT = {
-  root_integration_receipts_immutable: 'root integration receipt is immutable',
-} as const
+export const GUARD_TEXT: Readonly<Record<string, string>> = {}
 
 export interface AppendOnly {
   readonly update?: string
   readonly delete?: string
 }
 
-export const APPEND_ONLY: ReadonlyMap<string, AppendOnly> = new Map([
-  [
-    'root_integration_receipts',
-    {
-      update: GUARD_TEXT.root_integration_receipts_immutable,
-      delete: GUARD_TEXT.root_integration_receipts_immutable,
-    },
-  ],
-])
+export const APPEND_ONLY: ReadonlyMap<string, AppendOnly> = new Map()
 export const GUARDED_TABLES: ReadonlySet<string> = new Set(APPEND_ONLY.keys())
 export const GUARD_TEXTS: ReadonlySet<string> = new Set(Object.values(GUARD_TEXT))
 
@@ -29,7 +20,7 @@ export interface WriteShape {
   readonly upsert?: boolean
 }
 
-/** Refuse any write that could alter a stored receipt. */
+/** Refuse any write that could alter a guarded row. */
 export function writeGuard(shape: WriteShape): void {
   const rule = APPEND_ONLY.get(shape.table)
   const refusal =
@@ -41,7 +32,7 @@ export function writeGuard(shape: WriteShape): void {
   if (refusal !== undefined) throw new ImmutableReceiptError(refusal)
 }
 
-/** Receipt changes in rendered SQL, including definitions outside captureWrite. */
+/** Guarded changes in rendered SQL, including definitions outside captureWrite. */
 export function immutabilityViolations(writes: readonly WriteShape[]): string[] {
   const out: string[] = []
   for (const write of writes) {
@@ -57,7 +48,7 @@ export function immutabilityViolations(writes: readonly WriteShape[]): string[] 
   return out
 }
 
-/** Same error fields as SQLite's RAISE(ABORT) receipt trigger. */
+/** Same error fields as SQLite's RAISE(ABORT) guard trigger. */
 export class ImmutableReceiptError extends Error {
   override readonly name = 'SQLiteError'
   readonly code = 'SQLITE_CONSTRAINT_TRIGGER'

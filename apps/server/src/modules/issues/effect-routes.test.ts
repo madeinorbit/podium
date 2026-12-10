@@ -3,8 +3,8 @@
  * (POD-6603, ADR 12 D2/D9).
  *
  * Start, add a session or a shell, stop, clean up, refresh the assistant,
- * answer the Tray's question, the git actions and integrate: each command's
- * write is an effect record, created through `effects.create` on `sync.submit`.
+ * answer the Tray's question and the git actions: each command's write is
+ * an effect record, created through `effects.create` on `sync.submit`.
  * For each: the record arrives through `sync.submit` with its provenance and a
  * receipt at the head; a replay answers the recorded result and runs nothing;
  * tasks remain shared with members independently of issue grant edges. The
@@ -77,7 +77,6 @@ const CASES: Readonly<Record<string, CommandCase>> = {
   refreshAssistant: { kind: 'issue.assistant', input: () => ({}) },
   answerQuestion: { kind: 'session.answer', input: () => ({ via: 'issue', text: 'yes' }) },
   action: { kind: 'issue.merge', input: () => ({}) },
-  integrate: { kind: 'issue.integrate', input: () => ({}) },
 }
 
 const recordEnvelope = (

@@ -106,9 +106,9 @@ export class IssueCommentsMailModule {
    * A comment from a TRANSPORT caller (POD-4751): the displayed author is
    * derived from the principal, never taken from the request. `addComment`
    * above stays the server-side path for in-process writers (steward,
-   * integrate, workflow audit notes) that name themselves — and the steward
-   * and integrate dedupe on those names, so a client that could choose its
-   * author could also suppress their notes.
+   * workflow audit notes) that name themselves — and the steward dedupes on
+   * those names, so a client that could choose its author could also
+   * suppress its notes.
    */
   async addCallerComment(
     writer: IssueWriter,

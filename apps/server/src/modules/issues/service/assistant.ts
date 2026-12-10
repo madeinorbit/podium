@@ -12,8 +12,8 @@ const log = createLogger('server:issues')
  * THE ISSUE ACTIVITY DIGEST — the second job the git-workflow capability was doing.
  *
  * `IssueGitWorkflowModule` owns the git side of an issue: branch/worktree lifecycle,
- * PR/merge actions, epic integration, and the per-session git projection its debounce
- * coalesces. This module owns something else entirely — asking an LLM what has been
+ * PR/merge actions, and the per-session git projection its debounce coalesces.
+ * This module owns something else entirely — asking an LLM what has been
  * happening on an issue and writing its prose onto the row (`activityNotes`,
  * `blockedBy`, `dependencyNote`, and the stage SUGGESTION the user can apply or
  * dismiss).

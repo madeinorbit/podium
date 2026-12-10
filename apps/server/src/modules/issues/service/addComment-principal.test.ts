@@ -125,9 +125,6 @@ async function _gitWorkflowRefusesAnUnnamedCaller(svc: IssueService, id: string)
   // @ts-expect-error POD-1344: cleanup without a principal must not compile.
   void (await svc.gitWorkflow.cleanup(id))
 
-  // @ts-expect-error POD-1344: integrate without a principal must not compile.
-  void (await svc.gitWorkflow.integrate(id))
-
   // @ts-expect-error POD-1344: freeWorktreeKeepBranch without a principal must not compile.
   void (await svc.gitWorkflow.freeWorktreeKeepBranch(id))
 

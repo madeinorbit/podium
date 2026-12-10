@@ -282,9 +282,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   approval_requests: unbounded(
     'One row per approval asked for: the approval history people read back.',
   ),
-  root_integration_receipts: unbounded(
-    'One receipt per integration of a task branch: the landing history.',
-  ),
 
   // ---- unified messages -------------------------------------------------------------
   messages: unbounded(

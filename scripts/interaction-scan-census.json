@@ -17337,12 +17337,12 @@
       "file": "packages/client-core/src/values/issue-activity.ts",
       "holder": "IssueActivityHistory/appendEvents",
       "rule": "loop:for-of",
-      "tokens": "85a06ddf4bae9a517f1046d8f2c0eb5638d3bbe222d4a80b84cf03a38799f5ae",
+      "tokens": "40c374bbb1101b3a24f02ae894ecefb31e297ba29d89f149134060ecc0341ad2",
       "gate": [],
       "origin": [
         "f812520ce4a887e1a11173f742d445794e8ea590c5d1ad7400c98f44ca3e3a0c"
       ],
-      "fingerprint": "17270b20f6acd91697b3088491969ecfde83a4b96453c46b2d32f1800644852f",
+      "fingerprint": "ce1f711a9a9afc59ff4bd8b8527335862e44211d93ba3cc25f7f39aad3278ca3",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5618",
@@ -17355,12 +17355,12 @@
       "file": "packages/client-core/src/values/issue-activity.ts",
       "holder": "buildActivityFeed",
       "rule": "loop:for-of",
-      "tokens": "c7380d95184cb311e8cbfbb337599a78c2ceda902a875020976822700207696d",
+      "tokens": "c82b70389e1b08ad4370fa430d2b034340e9668cc87ee1091bbd8cf6ba75db01",
       "gate": [],
       "origin": [
         "ef9069ac27326a7d041164b1a38337c5d39a7c4d88ec300905e20345e1a4509b"
       ],
-      "fingerprint": "827ad91ee76d10797fac239191687982fa62e039c5c01fd4cc6a946420bc2903",
+      "fingerprint": "1a2e1e6bcde59d4adf2302c285fbefd7556d63138c8b4ef425349eac6aba4818",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",

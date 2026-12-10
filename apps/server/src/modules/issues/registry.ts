@@ -1340,16 +1340,6 @@ const defs = {
       return r
     },
   }),
-  // Write, not manage: builds/resets a dedicated integration worktree+branch only —
-  // never touches child branches, the root checkout, or the parent branch. Spawns
-  // nothing, so no confirm gate beyond the write role gate. Like cleanup, it rebuilds
-  // a LOCAL integration worktree/branch via THIS machine's daemon.
-  integrate: def('integrate', {
-    kind: 'mutation',
-    target: targetId,
-    // An effect record (POD-6394), like `action`.
-    handler: async (ctx, input) => await gitEffectsOf(ctx).run(ctx.caller, 'integrate', input.id),
-  }),
   addSession: def('addSession', {
     kind: 'mutation',
     target: targetId,

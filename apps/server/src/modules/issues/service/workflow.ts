@@ -31,11 +31,7 @@ import {
   WorktreeFreeCommandResult,
 } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
-import {
-  type CommandAttribution,
-  type CommandPrincipal,
-  systemPrincipal,
-} from '../../../command-principal'
+import { type CommandPrincipal, systemPrincipal } from '../../../command-principal'
 import { sessionsForIssue } from '../../../issue-util'
 import { type LinearIssue, searchIssues } from '../../../linear'
 import { resolveLaunchSelection } from '../../../model-validation'
@@ -52,10 +48,8 @@ import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
 import { registerWorktreeFreeApplier } from '../worktree-free-command'
 import { IssueAssistantDigestModule } from './assistant'
-import type { IssueAttentionModule } from './attention'
 import type { IssueStore } from './core'
 import type { IssueCrudModule } from './crud'
-import { IssueEpicIntegrationModule } from './integration'
 import type { IssueCommentsMailModule } from './mail'
 import { IssueRefusal } from './refusal'
 import type { CreateIssueInput, IssueWriter } from './types'
@@ -120,12 +114,11 @@ function sessionOwnerFor(row: IssueRow, opts?: { onBehalfOf?: UserId }): { owner
 /**
  * Git-workflow capability: ONE issue's git life — worktree start/cleanup, PR/merge
  * actions, extra sessions, Linear search, and the per-session git projection whose
- * debounce this module owns. Epic integration (#70) and the LLM activity digest are
- * reached through their own modules ({@link IssueEpicIntegrationModule},
- * {@link IssueAssistantDigestModule}); the delegates below are what keeps their
- * callers on one object.
+ * debounce this module owns. The LLM activity digest is reached through its own
+ * module ({@link IssueAssistantDigestModule}); the delegates below are what keeps
+ * its callers on one object.
  *
- * `freeWorktreeKeepBranch`, `cleanup` and `integrate` take an explicit
+ * `freeWorktreeKeepBranch` and `cleanup` take an explicit
  * {@link CommandPrincipal} (POD-1344). The authenticated transport had the
  * caller all along; this plane used to drop it and stamp `system:<job>` on the
  * six addComment sites below (POD-1315's honest interim). Callers that truly
@@ -138,8 +131,6 @@ export class IssueGitWorkflowModule {
   private readonly assistant: IssueAssistantDigestModule
   /** Closed-worktree reclamation and background-job revalidation (POD-564). */
   private readonly worktreeGc: IssueWorktreeGcModule
-  /** Epic integration, reached only through its own module (POD-417). */
-  private readonly integration: IssueEpicIntegrationModule
 
   constructor(
     readonly store: IssueStore,
@@ -148,21 +139,11 @@ export class IssueGitWorkflowModule {
       'update' | 'create' | 'close' | 'defer' | 'agentProfileIdFor' | 'switchesHarness'
     >,
     private readonly commentsMail: () => Pick<IssueCommentsMailModule, 'addComment'>,
-    attention: () => Pick<IssueAttentionModule, 'setNeedsHuman'>,
   ) {
     // The activity digest is a SECOND job that shared this owner only because both
     // are triggered by session activity (POD-1606). Assigned here rather than at the
     // declaration so it is an injected collaborator, not owned state.
     this.assistant = new IssueAssistantDigestModule(store)
-    // Epic integration was a THIRD (POD-417): a batch over an epic's children's
-    // branches, holding its own in-flight guard and touching none of the git
-    // projection state below. Same treatment — a collaborator, not owned state.
-    this.integration = new IssueEpicIntegrationModule(
-      store,
-      commentsMail,
-      attention,
-      store.d.store.issueIntegration,
-    )
     // Capability methods are also handed to lifecycle ports as callbacks. Keep
     // the module as the receiver so its per-instance timers and git-attribution
     // maps can never fall through to undefined or leak into module-global state.
@@ -188,7 +169,6 @@ export class IssueGitWorkflowModule {
     this.releaseReclaimableWorktrees = this.releaseReclaimableWorktrees.bind(this)
     this.resumeWorktreePlan = this.resumeWorktreePlan.bind(this)
     this.cleanup = this.cleanup.bind(this)
-    this.integrate = this.integrate.bind(this)
     this.addSession = this.addSession.bind(this)
     this.addShell = this.addShell.bind(this)
     this.linearSearch = this.linearSearch.bind(this)
@@ -1710,17 +1690,6 @@ export class IssueGitWorkflowModule {
     )
     await this.store.emitEvent('issue.cleaned', rowId, { seq, worktreePath, branch })
     return { ok: true, output: `removed ${worktreePath}; deleted branch ${branch}`, issue }
-  }
-
-  /** Rebuild an epic's integration branch — see {@link IssueEpicIntegrationModule}
-   *  for why an epic-wide replay is not this module's job. Delegated so the
-   *  registry, the capability interface and every caller keep the same method on
-   *  the same object. */
-  async integrate(
-    id: string,
-    principal: CommandPrincipal | CommandAttribution,
-  ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
-    return await this.integration.integrate(id, principal)
   }
 
   /** Explain a `git branch -d` refusal. We deliberately keep -d (never -D): for a

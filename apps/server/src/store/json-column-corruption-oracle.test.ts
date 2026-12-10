@@ -44,7 +44,6 @@
  * | issues.blocked_by                                     | quarantine   | quarantine  | KEEP QUARANTINE — text + `parseStringArray`, or a quarantining customType. A throw here crash-loops boot. |
  * | issues.human_question_options                         | quarantine   | quarantine  | KEEP QUARANTINE — same load; quarantines to `null` (no chips), not `[]`. |
  * | podium_events.payload                                 | quarantine   | passthrough | KEEP QUARANTINE — the event log must stay readable past one bad row. Shape is unvalidated today and stays that way. |
- * | root_integration_receipts.descendants                 | quarantine   | quarantine  | KEEP QUARANTINE at the parse step; `RootIntegrationReceipt.parse` above it is the real guard. |
  * | settings_audit_events.detail_json                     | quarantine   | passthrough | KEEP QUARANTINE — deliberately `undefined`, NOT `{}`: unreadable is a different fact from empty in an audit trail. |
  * | settings_audit_events.redacted_paths                  | quarantine   | passthrough | KEEP QUARANTINE — and note the passthrough: a non-array is cast to `string[]` with no check today. |
  * | workflow_events.payload_json                          | unread       | unread      | NO READER — `listRunEvents` projects the attribution pair and deliberately not the payload. A conversion must NOT add one: a reader here is a redaction decision, not a mapping change. |
@@ -294,12 +293,6 @@ async function seed(): Promise<Fixture> {
     createdAt: AT,
   })
 
-  await store.issueIntegration.recordRootIntegrationReceipt({
-    rootIssueId: asIssueId('iss_1'),
-    approvedHeadSha: 'approved-head',
-    descendants: [{ issueId: asIssueId('iss_2'), approvedHeadSha: 'covering-head' }],
-  })
-
   // --- workflows ------------------------------------------------------------
   const actor = { kind: 'operator' as const, id: null }
   await store.workflows.insertWorkflow({
@@ -407,19 +400,6 @@ const JSON_COLUMNS: readonly OracleEntry[] = [
     wrongShapeValue: '[1,2]',
     onInvalidJson: { kind: 'quarantine', value: {} },
     onWrongShape: { kind: 'passthrough', value: [1, 2] },
-  },
-  {
-    table: 'root_integration_receipts',
-    column: 'descendants',
-    reader: 'issueIntegration.rootIntegrationReceipt().descendants',
-    where: 'root_issue_id = ?',
-    params: () => ['iss_1'],
-    read: async (f) =>
-      (await f.store.issueIntegration.rootIntegrationReceipt(asIssueId('iss_1'), 'approved-head'))
-        ?.descendants,
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'quarantine', value: [] },
-    onWrongShape: { kind: 'quarantine', value: [] },
   },
   {
     table: 'settings_audit_events',
@@ -564,7 +544,7 @@ describe('the corrupt-blob oracle', () => {
     // consumed, and it must not shrink silently after the fact.
     const classified = [...new Set(JSON_COLUMNS.map(key))].sort()
     // Retired feature tables are removed from the oracle with their data.
-    expect(classified.length).toBe(10)
+    expect(classified.length).toBe(9)
     // Every classified column still exists in schema.ts.
     expect(classified.filter((name) => !declaredColumns().includes(name))).toEqual([])
   })

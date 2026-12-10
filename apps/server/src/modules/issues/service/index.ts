@@ -123,7 +123,6 @@ export type IssueGitWorkflowCapability = Pick<
   | 'releaseReclaimableWorktrees'
   | 'resumeWorktreePlan'
   | 'cleanup'
-  | 'integrate'
   | 'addSession'
   | 'addShell'
   | 'workMachine'
@@ -252,7 +251,6 @@ class IssueServiceRoot implements IssueTrackerCapabilities {
       store,
       () => crud,
       () => commentsMail,
-      () => attention,
     )
 
     this.reports = reports

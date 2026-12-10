@@ -120,13 +120,12 @@ export const isIssueWorkCommand = (name: string): name is IssueWorkCommand =>
 
 /**
  * Every issue command whose write is an effect record: the work above and the
- * git actions (`git-effects.ts`: `action`, `integrate`). Its tRPC route is an
+ * git actions (`git-effects.ts`: `action`). Its tRPC route is an
  * adapter onto `effects.create` (POD-6603), as `files.write`'s is.
  */
 export const ISSUE_EFFECT_RECORD_COMMANDS: readonly string[] = [
   ...Object.keys(ISSUE_WORK_EFFECT_KIND),
   'action',
-  'integrate',
 ]
 
 export const runsAsEffectRecord = (name: string): boolean =>
