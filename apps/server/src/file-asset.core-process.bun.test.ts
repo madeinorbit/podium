@@ -118,7 +118,9 @@ test.each([
     env: await pipeEnv(engine, roles),
   })
   try {
-    const { code } = await cluster.client(0).machines.pairingCode.mutate({ podiumManaged: false })
+    // Minting a pairing code and adding a repository are the live registry's (POD-8102: they
+    // answer 503 on an api process until POD-8105); the asset reads below are process 0's.
+    const { code } = await cluster.client(1).machines.pairingCode.mutate({ podiumManaged: false })
     const daemon = await cluster.pairDaemon(1, code)
     const machineId = daemon.machineId
     // The pairing link closes; then the real link opens on process 1, the machine role.
@@ -139,7 +141,7 @@ test.each([
       async () => (await cluster.machineQueries(0, { op: 'link', machineId })) !== null,
       'the link row is written',
     )
-    await cluster.client(0).repos.add.mutate({ machineId, path: '/core-test' })
+    await cluster.client(1).repos.add.mutate({ machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
       row: { sessionId: 'asset-session', machineId, status: 'hibernated' },
