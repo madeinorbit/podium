@@ -37,6 +37,7 @@ async function until(check: () => boolean | Promise<boolean>, timeoutMs = 5_000)
 async function split(engine: 'sqlite' | 'pg') {
   const env = {
     [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
+    PODIUM_DEVELOPMENT: '1',
     PODIUM_PUBLIC_URL: 'https://podium.example',
   }
   const cluster = await startCoreTestCluster(engine, {
@@ -282,10 +283,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
     const sockets: WebSocket[] = []
     const bound = engine === 'pg' ? 2_000 : POLL_MS + 1_000
     try {
-      const shared = await member(cluster, A, 'shared', undefined, 'mem_same_in_both')
-      const sharedB = await member(cluster, B, 'shared', shared.accountId, shared.memberId)
-      expect(sharedB.memberId).toBe(shared.memberId)
-      const pairing = await request(cluster, A, '/auth/mobile-pair/start', shared.cookie, {})
+      const sameA = await member(cluster, A, 'same-id-a', undefined, 'mem_same_in_both')
+      const sameB = await member(cluster, B, 'same-id-b', undefined, sameA.memberId)
+      expect(sameB.memberId).toBe(sameA.memberId)
+      // Same id, independent accounts: local-account removal in this fixture must not
+      // erase B's row. The account-wide pairing and sign-out case uses another account.
+      const twice = await member(cluster, A, 'twice')
+      await member(cluster, B, 'twice', twice.accountId)
+      const pairing = await request(cluster, A, '/auth/mobile-pair/start', twice.cookie, {})
       expect(pairing.status).toBe(200)
       const envelope = decodePairingEnvelope(pairing.body.envelope)
       if (envelope.v !== 2 || envelope.mode !== 'pair') throw new Error('wrong pairing envelope')
@@ -296,38 +301,32 @@ for (const engine of ['sqlite', 'pg'] as const) {
         deviceName: 'Test phone',
         platform: 'ios',
       }
-      const refused = await request(
-        cluster,
-        B,
-        '/auth/mobile-pair/claim',
-        shared.cookie,
-        crossClaim,
-      )
+      const refused = await request(cluster, B, '/auth/mobile-pair/claim', twice.cookie, crossClaim)
       expect(refused.status).toBe(400)
       expect(refused.body).toEqual({ error: 'pairing unavailable' })
       expect(
         (
-          await request(cluster, B, '/auth/mobile-pair/status', shared.cookie, {
+          await request(cluster, B, '/auth/mobile-pair/status', twice.cookie, {
             pairingId: pairing.body.pairingId,
           })
         ).body,
       ).toEqual({ state: 'expired' })
       expect(
         (
-          await request(cluster, B, '/auth/mobile-pair/approve', shared.cookie, {
+          await request(cluster, B, '/auth/mobile-pair/approve', twice.cookie, {
             pairingId: pairing.body.pairingId,
           })
         ).body,
       ).toEqual({ error: 'pairing unavailable' })
       expect(
-        (await request(cluster, A, '/auth/mobile-pair/claim', shared.cookie, crossClaim)).status,
+        (await request(cluster, A, '/auth/mobile-pair/claim', twice.cookie, crossClaim)).status,
       ).toBe(200)
       const admin = await member(cluster, A, 'another-admin')
-      const inA = await client(cluster, A, shared.cookie)
-      const inB = await client(cluster, B, shared.cookie)
+      const inA = await client(cluster, A, sameA.cookie)
+      const inB = await client(cluster, B, sameB.cookie)
       sockets.push(inA.socket, inB.socket)
       const role = await request(cluster, A, '/auth/members/role', admin.cookie, {
-        id: shared.memberId,
+        id: sameA.memberId,
         current: PASSWORD,
         role: 'member',
       })
@@ -339,13 +338,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
               memberId: string
               role: string
             }[]
-          ).some((row) => row.memberId === shared.memberId && row.role === 'member'),
+          ).some((row) => row.memberId === sameA.memberId && row.role === 'member'),
         bound,
       )
       await inA.ping()
       expect(inA.ended()).toBeUndefined()
       expect(await cluster.workspace(M, { op: 'clientRoles', workspaceId: B })).toContainEqual({
-        memberId: shared.memberId,
+        memberId: sameA.memberId,
         role: 'admin',
       })
 
@@ -353,7 +352,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(
         (
           await request(cluster, A, '/auth/members/remove', admin.cookie, {
-            id: shared.memberId,
+            id: sameA.memberId,
             current: PASSWORD,
           })
         ).status,
@@ -364,15 +363,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await inB.ping()
       expect(inB.ended()).toBeUndefined()
       expect(
-        (await request(cluster, B, '/auth/members/list', shared.cookie)).body.members,
-      ).toContainEqual(expect.objectContaining({ id: shared.memberId, status: 'active' }))
-      expect((await request(cluster, B, '/auth/status', shared.cookie)).body).toMatchObject({
+        (await request(cluster, B, '/auth/members/list', sameB.cookie)).body.members,
+      ).toContainEqual(expect.objectContaining({ id: sameA.memberId, status: 'active' }))
+      expect((await request(cluster, B, '/auth/status', sameB.cookie)).body).toMatchObject({
         authed: true,
-        memberId: shared.memberId,
+        memberId: sameA.memberId,
       })
 
-      const twice = await member(cluster, A, 'twice')
-      await member(cluster, B, 'twice', twice.accountId)
       const twiceA = await client(cluster, A, twice.cookie)
       const twiceB = await client(cluster, B, twice.cookie)
       sockets.push(twiceA.socket, twiceB.socket)
