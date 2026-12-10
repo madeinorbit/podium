@@ -26,6 +26,7 @@ export {
   effectIdOfCommand,
   isRefusal,
   type RecordEnd,
+  type RecordEndAmend,
   type RequestedCommand,
   recordEndOf,
   registerCommandStatusWriter,

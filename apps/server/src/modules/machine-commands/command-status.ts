@@ -35,7 +35,7 @@ import type { MachineCommandRow } from '../../store/machine-commands'
 import { withWriteProvenance } from '../../write-provenance'
 import type { SyncWriteTarget } from '../sync-write/registry'
 import type { StagedFile } from './command-files'
-import type { MachineCommandView, ServerCommandKind } from './kinds'
+import type { CommandEndedContext, MachineCommandView, ServerCommandKind } from './kinds'
 
 const EFFECT_COMMAND_PREFIX = 'effect:'
 
@@ -107,6 +107,12 @@ export interface CommandStatusRequest<Body, Input = unknown> {
   ): Promise<RequestedCommand<Body> | SyncSubmitRefusal>
 }
 
+/**
+ * What a kind's {@link ServerCommandStatus.ended} says the record ends with, in place of the
+ * command's own end: its state, reason and result as a record reads them.
+ */
+export type RecordEndAmend = Pick<MachineCommandView, 'state' | 'reason' | 'result'>
+
 /** The status of a kind, on its server kind. */
 export interface ServerCommandStatus<Body> {
   /** The shared declaration (`@podium/protocol/command-status`). */
@@ -121,6 +127,19 @@ export interface ServerCommandStatus<Body> {
   /** Only for a kind a person may ask for directly. */
   // biome-ignore lint/suspicious/noExplicitAny: each kind's own client input.
   readonly request?: CommandStatusRequest<Body, any>
+  /**
+   * THE KIND'S OWN END THAT DECIDES WHAT ITS RECORD SAYS (POD-8082): a clone is not done for a
+   * person until the server registered it, and a refused registration ends the record failed.
+   * Called in the transaction that ended the command, in whichever process ended it, BEFORE the
+   * record ends and before the kind's `onCommandEnded` handlers; what it answers is the end the
+   * record is written with (`recordEndOf`), and `undefined` keeps the command's own. The command
+   * row keeps what its machine reported. Database only, as an end handler: everything it can
+   * expect is an answer, never a throw (POD-8058 rule 3b).
+   */
+  readonly ended?: (
+    command: MachineCommandView,
+    ctx: CommandEndedContext,
+  ) => Promise<RecordEndAmend | undefined>
 }
 
 /** Is `request` a refusal rather than a built command? */

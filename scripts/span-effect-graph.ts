@@ -2026,6 +2026,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the record write `systemWrite` hands to the store's system writer (`effects.command-status`): it writes the effect row through the scope of that writer's commit, inside the command's own transaction, so a rollback takes it back; the feed publishes it after the outer commit.",
   },
+  'apps/server/src/modules/machine-commands/command-status.ts#ServerCommandStatus.ended': {
+    kind: 'opaque',
+    why: "a kind's database-only completion before its record settles, called in the ending transaction with its store and ledger. It writes rows that roll back with that transaction and returns an amended record outcome; it never sends to a machine, emits on a bus or runs storage I/O. The feature's body is analysed where it is declared, as CommandEndedHandler is.",
+  },
   'apps/server/src/modules/machine-commands/command-status.ts#ServerCommandStatus.about': {
     kind: 'contained',
     why: "a kind's declared mapping from a command body to its record's target (the issue of a worktree free). It computes and returns; it reads no store and publishes nothing.",

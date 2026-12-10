@@ -200,8 +200,10 @@ export async function announceEnded(
     const handlers = kinds.endedHandlers(row.kind)
     if (kind?.status === undefined && handlers.length === 0) continue
     const view = viewOf(row)
-    // A kind with a status: its record ends first, then the kind's own handlers (POD-8015).
-    await commandEnded(store, kind, view)
+    // A kind with a status: its record ends first, then the kind's own handlers (POD-8015). A
+    // kind whose own end decides what the record says runs that end first (POD-8082).
+    const amended = await kind?.status?.ended?.(view, ctx)
+    await commandEnded(store, kind, amended === undefined ? view : { ...view, ...amended })
     for (const handler of handlers) await handler(view, ctx)
   }
   // After every handler of the batch read them: the command's files go, and a body holding a
