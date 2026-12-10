@@ -1,7 +1,7 @@
 /**
  * THE CHATGPT RENEWAL'S STEPS INSIDE A CORE PROCESS (POD-8106), for `effect-once-scenarios.ts`.
  * The effect is a renewal call to OpenAI's token endpoint, counted from the fake's saved requests
- * (`served-openai.ts`, reached at the origin `core-test-openai-api.ts` reads). The trigger asks
+ * (`servedOpenAi` of `chatgpt-renewal.core-process.bun.test.ts`, reached at the origin `core-test-openai-api.ts` reads). The trigger asks
  * the process's composed keeper for a Codex session's token, as a session start does; a process
  * with the `api` role schedules the renewal job and waits on rows, and the job runs in a worker.
  *

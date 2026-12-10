@@ -3,7 +3,7 @@
  *
  * The call to OpenAI's token endpoint is the background job `credentials.chatgpt-renew`; a
  * caller schedules it and waits on rows. OpenAI is the fake of `fake-openai.ts`, served over HTTP
- * to every Core (`served-openai.ts`), which counts the renewal requests it receives. The caller
+ * to every Core (`servedOpenAi` below), which counts the renewal requests it receives. The caller
  * is the `credentials.chatgpt-renew` scenario's trigger (`chatgpt-renew-scenarios.ts`): the
  * composed keeper of a process with the `api` role asking for a session token.
  *
@@ -17,11 +17,78 @@
  *   mid-call and restarted.
  */
 import { expect, test } from 'bun:test'
+import { fakeOpenAi } from './modules/credentials/chatgpt-plan/fake-openai'
 import { NO_WORKER_MESSAGE } from './modules/credentials/chatgpt-plan/keeper'
-import type { RenewState, RenewTriggerAnswer } from './test-support/chatgpt-renew-scenarios'
+import { OPENAI_AUTH_ISSUER } from './modules/credentials/chatgpt-plan/openai'
+import {
+  type RenewState,
+  type RenewTriggerAnswer,
+  SERVED_REFRESH_COUNT_PATH,
+} from './test-support/chatgpt-renew-scenarios'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
-import { refreshForms, servedOpenAi, stalledAnswer } from './test-support/served-openai'
+
+/** The renewal requests among the forms the fake received. */
+const refreshForms = (openai: ReturnType<typeof fakeOpenAi>) =>
+  openai.state.tokenForms.filter((form) => form.get('grant_type') === 'refresh_token')
+
+/**
+ * The fake OpenAI, served over HTTP to every Core; it also answers how many renewal requests it
+ * received ({@link SERVED_REFRESH_COUNT_PATH}), which a scenario's count reads inside a Core.
+ */
+function servedOpenAi() {
+  const openai = fakeOpenAi()
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    idleTimeout: 0,
+    fetch: async (request) => {
+      const url = new URL(request.url)
+      if (url.pathname === SERVED_REFRESH_COUNT_PATH) {
+        return new Response(String(refreshForms(openai).length))
+      }
+      return await openai.fetch(`${OPENAI_AUTH_ISSUER}${url.pathname}`, {
+        method: request.method,
+        body: request.method === 'GET' ? undefined : await request.text(),
+      })
+    },
+  })
+  return {
+    openai,
+    origin: `http://127.0.0.1:${server.port}`,
+    /** The environment every Core needs to reach it. */
+    env: {
+      PODIUM_DEVELOPMENT: '1',
+      PODIUM_CORE_TEST_OPENAI_API: `http://127.0.0.1:${server.port}`,
+    },
+    close: () => server.stop(true),
+  }
+}
+
+/**
+ * An answer whose status and first bytes arrive, and whose rest waits for `release`: OpenAI has
+ * answered (it replaced the refresh token), and the worker has not read the whole answer yet.
+ */
+function stalledAnswer(release: Promise<void>): Response {
+  const body = JSON.stringify({
+    access_token: 'FAKE-access-token-stalled',
+    refresh_token: 'FAKE-refresh-token-stalled',
+    token_type: 'Bearer',
+    expires_in: 3600,
+  })
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream({
+      async start(controller) {
+        controller.enqueue(encoder.encode(body.slice(0, 10)))
+        await release
+        controller.enqueue(encoder.encode(body.slice(10)))
+        controller.close()
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
