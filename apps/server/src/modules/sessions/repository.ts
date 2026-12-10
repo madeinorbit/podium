@@ -27,7 +27,6 @@ import type { SessionRow, SessionStore } from '../../store'
 import {
   type SessionColumnCondition,
   type SessionColumnPatch,
-  type SessionColumnsWrite,
   type SessionColumnValues,
   sessionColumnValues,
 } from '../../store/sessions'
@@ -151,8 +150,6 @@ export interface SessionRepositoryPorts {
   onStatusChanged?(sessionId: SessionId): void
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
-  /** Each statement a session write made, with what it answered (tests and diagnostics). */
-  rowWrites?(write: SessionRowWrite): void
   /** Run `fn` with a session resident, restored from its row when parked. */
   withSession?<T>(
     sessionId: SessionId,
@@ -171,13 +168,6 @@ export interface FollowedSession {
   readonly gone: boolean
   /** The followed columns whose row value differed from the committed baseline. */
   readonly moved: readonly SessionsColumn[]
-}
-
-/** What one statement of a session write did (`SessionRepositoryPorts.rowWrites`). */
-export interface SessionRowWrite {
-  readonly sessionId: SessionId
-  readonly kind: 'inserted' | SessionColumnsWrite['kind']
-  readonly columns: readonly SessionsColumn[]
 }
 
 /**
@@ -935,7 +925,6 @@ export class SessionRepository {
     if (!baseline) {
       const row = session.toRow(persisted)
       await this.store.sessions.insertSession(scope, row)
-      this.ports.rowWrites?.({ sessionId: id, kind: 'inserted', columns: [] })
       return { state: persisted, terminal: terminalColumnsOf(sessionColumnValues(row)) }
     }
     const next = columnValuesOf(session, persisted)
@@ -975,7 +964,6 @@ export class SessionRepository {
         patch,
         BOTH_CONDITION[group](prev),
       )
-      this.ports.rowWrites?.({ sessionId: id, kind: result.kind, columns })
       if (result.kind === 'absent') absent = true
       else if (result.kind === 'condition-failed') {
         const stored = await this.store.sessions.getSession(id)
@@ -992,11 +980,6 @@ export class SessionRepository {
       return { state }
     }
     const result = await this.store.sessions.updateColumns(scope, id, plain)
-    this.ports.rowWrites?.({
-      sessionId: id,
-      kind: result.kind,
-      columns: Object.keys(plain) as SessionsColumn[],
-    })
     if (result.kind === 'absent') {
       log.debug('a session write found no live row', { sessionId: id })
       return { state }
