@@ -90,6 +90,12 @@ it('retires delivery storage and pending work while preserving ordinary issue la
       for (const [table, rows] of Object.entries(fixture.tables)) {
         for (const row of rows) insert(db, table, { workspace_id: workspace, ...row })
       }
+      insert(db, 'root_integration_receipts', {
+        workspace_id: workspace,
+        root_issue_id: 'child',
+        approved_head_sha: 'kept-head',
+        descendants: JSON.stringify([{ issueId: 'plain', approvedHeadSha: 'keep-commit' }]),
+      })
       insert(db, 'workspace_meta', {
         workspace_id: workspace,
         key: 'settings',
@@ -270,6 +276,14 @@ it('retires delivery storage and pending work while preserving ordinary issue la
           string,
           unknown
         >[]
+      expect(read('root_integration_receipts')).toEqual([
+        {
+          workspace_id: workspace,
+          root_issue_id: 'child',
+          approved_head_sha: 'kept-head',
+          descendants: JSON.stringify([{ issueId: 'plain', approvedHeadSha: 'keep-commit' }]),
+        },
+      ])
       expect(read('issues').filter((row) => String(row.id).startsWith('legacy-'))).toMatchObject([
         { stage: 'review', needs_human: 1, revision: 5 },
         { stage: 'review', needs_human: 1, revision: 5 },
