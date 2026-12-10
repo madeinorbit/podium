@@ -179,7 +179,8 @@ export class CommandFileWriter {
           answer.generation !== state.generation ||
           answer.parts === undefined ||
           answer.parts > partCount ||
-          answer.parts <= part
+          answer.parts < 0 ||
+          answer.parts === part
         ) {
           throw new CommandFileWriteError('bad-answer')
         }
@@ -223,12 +224,16 @@ export class CommandFileWriter {
 
   private base(commandId: string, name: string): string {
     if (!MACHINE_COMMAND_FILE_NAME.test(name)) throw new CommandFileWriteError('bad-name')
-    const encoded = encodeURIComponent(commandId)
+    const component = (value: string): string =>
+      encodeURIComponent(value)
+        .replaceAll('.', '%2e')
+        .replace(/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i, '_$1')
+    const encoded = component(commandId)
     return join(
       this.deps.stateDir,
       'command-files',
       encoded.length > 200 ? sha(Buffer.from(commandId)) : encoded,
-      name,
+      component(name),
     )
   }
 
