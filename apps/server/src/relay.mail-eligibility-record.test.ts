@@ -85,10 +85,13 @@ describe('mail eligibility triggers on the normalized issue record (POD-4971)', 
   it('delivers held issue mail when only the normalized record is published', async () => {
     const { reg, daemon, sessionId, sent, seen, issue } = await heldIssueMail()
     await vi.waitFor(() =>
-      expect(seen).toContainEqual({
-        kind: 'issueProjection',
-        ids: expect.arrayContaining([issue.id]),
-      }),
+      // The publication also names the change refs it carries.
+      expect(seen).toContainEqual(
+        expect.objectContaining({
+          kind: 'issueProjection',
+          ids: expect.arrayContaining([issue.id]),
+        }),
+      ),
     )
     await vi.waitFor(async () => {
       await runRegistryDeliveryJobs(reg)

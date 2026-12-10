@@ -27,7 +27,8 @@ import {
 } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sql } from 'drizzle-orm'
+import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -36,6 +37,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { corpusSessions, seedCorpusSessions } from '../../test-support/session-corpus'
 import { residentRecords } from '../../test-support/session-records'
 import { seedSessionRow } from '../../test-support/session-row-seed'
+import { storeSql } from '../../test-support/store-sql'
 import {
   durableView,
   isResident,
@@ -407,61 +409,62 @@ describe('durable session records: the database answers as the session does', ()
   // session and a stored one alike, so the wired session is the table value while
   // the person types, and after a reboot.
   it('wires the draft time from the table, while typing and after a reboot', async () => {
-    const T0 = Date.parse('2026-11-11T09:00:00.000Z')
-    vi.useFakeTimers({ now: T0 })
-    try {
-      const file = join(mkdtempSync(join(tmpdir(), 'podium-draft-time-')), 'state.sqlite')
-      const store = await openTestStore(file)
-      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-      await attachHostDaemon(reg)
-      const sessions = reg.modules.sessions
-      const { sessionId: id } = await sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/w',
-      })
-      await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'bind',
-        sessionId: id,
-        cmd: 'claude-code',
-        cwd: '/w',
-        agentKind: 'claude-code',
-        geometry: { cols: 100, rows: 30 },
-      } as never)
-      expect(sessions.sessions.has(id)).toBe(true)
-      const times = async (s: SessionRegistry['modules']['sessions'], st: SessionStore) => ({
-        wired: (await s.sessionById(id))?.draftUpdatedAt,
-        table: (await st.sessions.draftTimesOf([id])).get(id),
-      })
-      const at = (ms: number) => {
-        const iso = new Date(ms).toISOString()
-        return { wired: iso, table: iso }
-      }
-      // 50 edits over 4 minutes, each past the 750 ms write window.
-      for (let i = 0; i < 50; i += 1) {
-        await sessions.state.setDraft({ sessionId: id, text: `typing ${i}` })
-        await vi.advanceTimersByTimeAsync(4_800)
-      }
-      expect(await times(sessions, store)).toEqual(at(T0))
-      // Past five minutes the next edit moves it.
-      vi.setSystemTime(T0 + 300_000)
-      await sessions.state.setDraft({ sessionId: id, text: 'typing on' })
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(await times(sessions, store)).toEqual(at(T0 + 300_000))
-
-      await reg.dispose()
-      await store.close()
-      const store2 = await openTestStore(file)
-      const reg2 = await boot(store2)
-      expect(await times(reg2.modules.sessions, store2)).toEqual(at(T0 + 300_000))
-      // Sending or clearing the draft takes the time away.
-      await reg2.modules.sessions.state.setDraft({ sessionId: id, text: '' })
-      expect(await times(reg2.modules.sessions, store2)).toEqual({
-        wired: undefined,
-        table: undefined,
-      })
-    } finally {
-      vi.useRealTimers()
+    // The draft clock is the database's (88b54249e0): an edit's time is read in its statement, so
+    // the time is aged in the row here instead of on a fake process clock.
+    const file = join(mkdtempSync(join(tmpdir(), 'podium-draft-time-')), 'state.sqlite')
+    const store = await openTestStore(file)
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg)
+    const sessions = reg.modules.sessions
+    const { sessionId: id } = await sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+    })
+    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'bind',
+      sessionId: id,
+      cmd: 'claude-code',
+      cwd: '/w',
+      agentKind: 'claude-code',
+      geometry: { cols: 100, rows: 30 },
+    } as never)
+    expect(sessions.sessions.has(id)).toBe(true)
+    const times = async (s: SessionRegistry['modules']['sessions'], st: SessionStore) => ({
+      wired: (await s.sessionById(id))?.draftUpdatedAt,
+      table: (await st.sessions.draftTimesOf([id])).get(id),
+    })
+    const at = (iso: string | undefined) => ({ wired: iso, table: iso })
+    await sessions.state.setDraft({ sessionId: id, text: 'typing 0' })
+    const first = (await times(sessions, store)).table
+    expect(first).toBeDefined()
+    // More edits within five minutes keep the listed time.
+    for (let i = 1; i < 50; i += 1) {
+      await sessions.state.setDraft({ sessionId: id, text: `typing ${i}` })
     }
+    expect(await times(sessions, store)).toEqual(at(first))
+    // Past five minutes the next edit moves it.
+    const aged = new Date(Date.parse(first!) - 300_001).toISOString()
+    // In a change-log commit: the listed time is a record field, so its capture is drained.
+    await sessions.serverWriter.commit({
+      write: async () =>
+        await storeSql(store).run(
+          sql`UPDATE session_drafts SET listed_at = ${aged} WHERE session_id = ${id}`,
+        ),
+    })
+    await sessions.state.setDraft({ sessionId: id, text: 'typing on' })
+    const moved = (await times(sessions, store)).table
+    expect(moved).toBeDefined()
+    expect(Date.parse(moved!)).toBeGreaterThanOrEqual(Date.parse(first!))
+    expect(await times(sessions, store)).toEqual(at(moved))
+
+    await reg.dispose()
+    await store.close()
+    const store2 = await openTestStore(file)
+    const reg2 = await boot(store2)
+    expect(await times(reg2.modules.sessions, store2)).toEqual(at(moved))
+    // Sending or clearing the draft takes the time away.
+    await reg2.modules.sessions.state.setDraft({ sessionId: id, text: '' })
+    expect(await times(reg2.modules.sessions, store2)).toEqual(at(undefined))
   })
 
   it('selects the sessions its predicate selects from every row, over the benchmark corpus', async () => {

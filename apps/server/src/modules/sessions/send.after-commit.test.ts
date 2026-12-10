@@ -13,8 +13,8 @@
  *
  *  - a rollback stores nothing and sends nothing to the daemon;
  *  - a commit sends exactly one hand-on, after the commit;
- *  - a delivery lost between the commit and the hand-on is recovered by the
- *    boot reconcile of stored rows.
+ *  - a delivery lost between the commit and the hand-on is recovered by its
+ *    target's saved delivery job (POD-7917).
  */
 
 import { randomUUID } from 'node:crypto'
@@ -27,8 +27,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { runRegistryDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
-import { deliverCommandsSent } from '../../test-support/session-deliver'
+import { deliverCommandsSent, deliveredTurns } from '../../test-support/session-deliver'
 import { sessionCommandCtx } from './command-ctx'
 import { dispatchSessionCommand } from './command-plane'
 import { disposeOracles, makeOracle } from './oracle-support'
@@ -195,7 +196,7 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     await vi.waitFor(() => expect(handOns(o.daemon, sessionId)).toHaveLength(1))
   })
 
-  it('an attempt lost after the commit is retried by the delivery scheduler', async () => {
+  it("an attempt lost after the commit is retried by its target's delivery job", async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
     const lost = watchDeliveryAttempts(o).mockImplementationOnce(
@@ -206,9 +207,13 @@ describe('chat send delivers after the commit (POD-6349)', () => {
     await o.store.transact(async () => {
       await planeSend(o, 'sendText', { sessionId, text: 'retried', mutationId })
     })
+    await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1))
+    await settle()
+    expect(handOns(o.daemon, sessionId)).toHaveLength(0)
 
-    // The send's own session write queued a delivery pass for the session,
-    // and that pass finds the row still stored.
+    // The row's insert scheduled its target's delivery job (POD-7917), a saved due time: its
+    // run finds the row still stored.
+    await runRegistryDeliveryJobs(o.reg, 'all')
     await vi.waitFor(() => expect(handOns(o.daemon, sessionId)).toHaveLength(1), { timeout: 5000 })
     expect(lost.mock.calls.length).toBeGreaterThanOrEqual(2)
     await settle()
@@ -226,16 +231,14 @@ describe('chat send delivers after the commit (POD-6349)', () => {
       cwd: '/w',
     })
     await regA.gateway.routeDaemonFrame(storeA.hostMachine!.id, bind(sessionId))
-    // The crash: every piece of in-process work after the commit is lost —
-    // the after-commit attempt and the delivery passes alike.
+    // The crash: every piece of in-process work after the commit is lost — the after-commit
+    // attempt; the target's delivery job is a saved row (POD-7917) and outlives the process.
     const messagesA = regA.modules.messages as unknown as {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
-      queueDeliveryTarget: (...args: unknown[]) => void
     }
     vi.spyOn(messagesA, 'attemptDelivery').mockImplementation(
       async () => await new Promise(() => {}),
     )
-    vi.spyOn(messagesA, 'queueDeliveryTarget').mockImplementation(() => {})
     const mutationId = newMessageId()
     await storeA.transact(async () => {
       await dispatchSessionCommand(
@@ -265,14 +268,17 @@ describe('chat send delivers after the commit (POD-6349)', () => {
       const daemonB: ControlMessage[] = []
       await attachHostDaemon(regB, (m) => daemonB.push(m))
       await regB.gateway.routeDaemonFrame(storeB.hostMachine!.id, bind(sessionId))
+      // The background worker runs the saved delivery job.
+      await runRegistryDeliveryJobs(regB, 'all')
 
+      // The text is a command file the daemon reads, not a field of the frame (POD-8062).
       await vi.waitFor(
-        () =>
+        async () =>
           expect(
-            handOns(daemonB, sessionId).filter(
-              (m) => (m as { text?: string }).text === 'survives a crash',
+            (await deliveredTurns(regB, storeB.hostMachine!.id, daemonB, sessionId)).map(
+              (turn) => turn.text,
             ),
-          ).toHaveLength(1),
+          ).toEqual(['survives a crash']),
         { timeout: 5000 },
       )
     } finally {

@@ -27,6 +27,7 @@ import {
 } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { deliveredTurns } from '../../test-support/session-deliver'
 import { firstStartRunId, runEnded, runStarted, started } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
@@ -205,8 +206,8 @@ describe('SessionStart: creation-owned first prompt', () => {
     await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({ sessionId })
     expect(spawns(daemon).at(-1)).not.toHaveProperty('initialPrompt')
-    // Delivered as a message once the agent is bound.
-    const before = daemon.length
+    // Delivered as a message: a new session takes input from admission, so its `session.deliver`
+    // follows the run command in the session's partition, whether before or after the bind.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -215,8 +216,13 @@ describe('SessionStart: creation-owned first prompt', () => {
       agentKind: 'opencode',
       geometry: { cols: 80, rows: 24 },
     })
-    await vi.waitFor(() =>
-      expect(JSON.stringify(daemon.slice(before))).toContain(long.slice(0, 2_000)),
+    // A `session.deliver` command whose text is a command file the daemon reads (POD-8062).
+    await vi.waitFor(async () =>
+      expect(
+        (await deliveredTurns(reg, reg.sessionStore.hostMachine!.id, daemon, sessionId)).map(
+          (turn) => turn.text,
+        ),
+      ).toEqual([long]),
     )
   })
 

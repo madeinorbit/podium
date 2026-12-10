@@ -116,50 +116,40 @@ function sink() {
   return { send: (m: ServerMessage) => sent.push(m), sent }
 }
 
-it('serves after hydration while recovery passes run, then drains them before disposal', async () => {
+it('runs no recovery pass at its load; a pass the start asks for runs once and joins', async () => {
   let release!: () => void
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
-  const passes = [
-    vi.spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection').mockReturnValue(held),
-  ]
-  // 4746fde13f moved credential expiry to a worker job; only the
-  // runtime-board recovery remains owned by this registry.
+  const replay = vi
+    .spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection')
+    .mockReturnValue(held)
+  // Since POD-8102 the recovery pass runs on evidence (a self-hosted start, an unclean end, a
+  // record left running), asked for by the server, which holds the workspace for its run: the
+  // registry's load runs none.
   const store = await openTestStore(':memory:')
-  let registry: SessionRegistry | undefined
-  let failure: unknown
-  const creating = SessionRegistry.create(store, undefined, { instanceId: 'startup-ownership' })
-    .then((value) => {
-      registry = value
-    })
-    .catch((error: unknown) => {
-      failure = error
-    })
-  let disposal: Promise<void> | undefined
+  const registry = await SessionRegistry.create(store, undefined, {
+    instanceId: 'startup-ownership',
+  })
   try {
-    await vi.waitFor(
-      () => {
-        expect(failure).toBeUndefined()
-        expect(registry).toBeDefined()
-      },
-      { timeout: 5000 },
-    )
-    for (const pass of passes) expect(pass).toHaveBeenCalledTimes(1)
-    let disposed = false
-    disposal = registry!.dispose().then(() => {
-      disposed = true
+    expect(replay).not.toHaveBeenCalled()
+    let ended = false
+    const pass = registry.runRecovery().then(() => {
+      ended = true
     })
+    // A pass asked for during one joins it.
+    const joined = registry.runRecovery()
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(1), { timeout: 5000 })
     await Promise.resolve()
-    expect(disposed).toBe(false)
+    expect(ended).toBe(false)
     release()
-    await disposal
-    expect(disposed).toBe(true)
+    await Promise.all([pass, joined])
+    expect(ended).toBe(true)
+    expect(replay).toHaveBeenCalledTimes(1)
   } finally {
     release()
-    await creating
-    await (disposal ?? registry?.dispose())
-    for (const pass of passes) pass.mockRestore()
+    await registry.dispose()
+    replay.mockRestore()
     await store.close()
   }
 })
@@ -5997,47 +5987,41 @@ describe('reconnect identity (hello reclaim)', () => {
       expect(c.filter((m) => m.type === 'sessionDraftChanged')).toEqual([])
     })
 
-    it('persists a draft (debounced) across a server restart and replays it', async () => {
-      vi.useFakeTimers()
-      try {
-        const dir = trackTmp('podium-draft-')
-        const dbPath = join(dir, 'podium.db')
-        const store = await openTestStore(dbPath)
-        const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-        const sessionId = await seedSession(reg)
-        const idA = attachTestClient(reg.clientGateway, () => {})
-        await reg.clientGateway.routeClientFrame(idA, {
-          type: 'setSessionDraft',
-          sessionId: asSessionId(sessionId),
-          text: 'real work',
-        })
-        // Not written yet — keystrokes coalesce; the row appears once the debounce fires.
-        expect((await store.sessions.loadDrafts())[sessionId]).toBeUndefined()
-        await vi.advanceTimersByTimeAsync(1000)
-        expect((await store.sessions.loadDrafts())[sessionId]).toBe('real work')
-        await reg.dispose()
-        await store.close()
+    it('persists a draft across a server restart and replays it', async () => {
+      const dir = trackTmp('podium-draft-')
+      const dbPath = join(dir, 'podium.db')
+      const store = await openTestStore(dbPath)
+      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      const sessionId = await seedSession(reg)
+      const idA = attachTestClient(reg.clientGateway, () => {})
+      await reg.clientGateway.routeClientFrame(idA, {
+        type: 'setSessionDraft',
+        sessionId: asSessionId(sessionId),
+        text: 'real work',
+      })
+      // Each edit is saved at once, guarded by the row's revision (no debounce timer since
+      // 88b54249e0).
+      expect((await store.sessions.loadDrafts())[sessionId]).toBe('real work')
+      await reg.dispose()
+      await store.close()
 
-        // "Restart": a fresh registry on the same DB replays the persisted draft
-        // to the first client to connect (issue #34: survives a full reload).
-        const store2 = await openTestStore(dbPath)
-        const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
-        const c: ServerMessage[] = []
-        attachTestClient(reg2.clientGateway, (m) => c.push(m))
-        await expect
-          .poll(() => c)
-          .toContainEqual(
-            expect.objectContaining({
-              type: 'sessionDraftChanged',
-              sessionId,
-              text: 'real work',
-            }),
-          )
-        await reg2.dispose()
-        await store2.close()
-      } finally {
-        vi.useRealTimers()
-      }
+      // "Restart": a fresh registry on the same DB replays the persisted draft
+      // to the first client to connect (issue #34: survives a full reload).
+      const store2 = await openTestStore(dbPath)
+      const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
+      const c: ServerMessage[] = []
+      attachTestClient(reg2.clientGateway, (m) => c.push(m))
+      await expect
+        .poll(() => c)
+        .toContainEqual(
+          expect.objectContaining({
+            type: 'sessionDraftChanged',
+            sessionId,
+            text: 'real work',
+          }),
+        )
+      await reg2.dispose()
+      await store2.close()
     })
 
     it('clears the persisted draft immediately when the composer empties (send)', async () => {

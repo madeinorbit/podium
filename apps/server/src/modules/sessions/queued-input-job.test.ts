@@ -214,6 +214,8 @@ describe('sessions.queued-input', () => {
   it('queueing a row adds one statement, the job upsert, and a burst is one job row', async () => {
     await seed('machine-a', 'live-a', 'live', 0)
     const row = (id: string) => ({ id, sessionId: asSessionId('live-a'), text: id, queuedAt: 1 })
+    // The session's first row also schedules its expiry deadline: measure two later rows.
+    await store.transact(() => store.sync.enqueueMessage(row('first')))
     const bare = await countStatements(store, () =>
       store.transact(() => store.sync.enqueueMessage(row('bare'))),
     )
