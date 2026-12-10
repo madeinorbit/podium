@@ -1993,6 +1993,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // The operator's view of THIS process (POD-8104): every role's, when it is registered.
     if (operatorToken !== undefined && path.startsWith('/operator/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
+    // The desktop stream's HTTP handlers are live traffic (POD-8091): the machine role's, served
+    // from the request's live composition, and registered only where there is a live host.
+    if (liveHost && path.startsWith('/desktop-stream/')) return true
     return runs.api
   }
   const listen = async (
