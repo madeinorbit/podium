@@ -1,0 +1,183 @@
+/**
+ * THE OPERATOR ROUTES (POD-8104, acceptance 5): the token, the figures, the drain's order, and
+ * when they exist at all. The hosted process's own answers are `server.operator-routes.bun.test.ts`.
+ */
+import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import type { PerfSnapshot } from '@podium/protocol'
+import { Hono } from 'hono'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PERF_QUERIES } from './modules/perf/queries'
+import { PerfRegistry } from './modules/perf/registry'
+import {
+  hasOperatorToken,
+  OPERATOR_TOKEN_ENV,
+  type OperatorHosts,
+  operatorTokenFor,
+  registerOperatorRoutes,
+} from './operator-routes'
+import {
+  countWorkspaceStatement,
+  recordWorkspaceEntry,
+  resetWorkspaceActivity,
+} from './workspace-activity'
+import type { HostedWorkspaceFigures } from './workspace-host'
+
+const A = asWorkspaceId('ws_operator_a')
+const B = asWorkspaceId('ws_operator_b')
+const TOKEN = 'operator-test-token'
+
+beforeEach(() => resetWorkspaceActivity())
+afterEach(() => resetWorkspaceActivity())
+
+function hosts(events: string[]): OperatorHosts {
+  const data: HostedWorkspaceFigures[] = [
+    { id: A, state: 'serving', holds: { live: 1, request: 2 }, loadMs: 12, loadedAt: 1 },
+    { id: B, state: 'serving', holds: { request: 1 }, loadMs: 7, loadedAt: 1 },
+  ]
+  const live: HostedWorkspaceFigures[] = [
+    {
+      id: A,
+      state: 'serving',
+      holds: { 'client-socket': 2, 'daemon-socket': 1 },
+      loadMs: 40,
+      loadedAt: 2,
+    },
+  ]
+  return {
+    data: {
+      figures: () => data,
+      drain: async (id, reason) => void events.push(`data ${id} ${reason}`),
+    },
+    live: {
+      figures: () => live,
+      drain: async (id, reason) => void events.push(`live ${id} ${reason}`),
+      liveFigures: (id: WorkspaceId) =>
+        id === A ? { clientSockets: 2, daemonLinks: 1, sessionsInMemory: 3 } : undefined,
+    },
+  }
+}
+
+function app(events: string[] = []): Hono {
+  const hono = new Hono()
+  registerOperatorRoutes(hono, { token: TOKEN, holderId: 'holder-1', hosts: hosts(events) })
+  return hono
+}
+
+describe('the operator routes', () => {
+  it('answer 401 without the token and with a wrong one', async () => {
+    const routes = app()
+    const refused: Record<string, string>[] = [
+      {},
+      { authorization: 'Bearer not-the-token' },
+      { authorization: TOKEN },
+      { authorization: `Basic ${TOKEN}` },
+    ]
+    for (const headers of refused) {
+      const listed = await routes.request('/operator/workspaces', { headers })
+      expect(listed.status).toBe(401)
+      const drained = await routes.request(`/operator/workspaces/${A}/drain`, {
+        method: 'POST',
+        headers,
+      })
+      expect(drained.status).toBe(401)
+    }
+  })
+
+  it('list the figures of each workspace with the token', async () => {
+    recordWorkspaceEntry(A, 'request', 30)
+    recordWorkspaceEntry(A, 'frame', 4)
+    recordWorkspaceEntry(A, 'job', 100)
+    countWorkspaceStatement(A)
+    countWorkspaceStatement(A)
+    recordWorkspaceEntry(B, 'request', 5)
+    const response = await app().request('/operator/workspaces', {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = (await response.json()) as {
+      process: { holderId: string; loopDelayMs: unknown }
+      workspaces: Record<string, unknown>[]
+    }
+    expect(body.process).toEqual({ holderId: 'holder-1', loopDelayMs: null })
+    expect(body.workspaces).toEqual([
+      {
+        workspaceId: A,
+        data: { state: 'serving', holds: { live: 1, request: 2 }, loadMs: 12 },
+        live: {
+          state: 'serving',
+          holds: { 'client-socket': 2, 'daemon-socket': 1 },
+          loadMs: 40,
+          clientSockets: 2,
+          daemonLinks: 1,
+          sessionsInMemory: 3,
+        },
+        entries: {
+          request: { count: 1, wallMs: 30 },
+          frame: { count: 1, wallMs: 4 },
+          job: { count: 1, wallMs: 100 },
+        },
+        statementsLastMinute: 2,
+      },
+      {
+        workspaceId: B,
+        data: { state: 'serving', holds: { request: 1 }, loadMs: 7 },
+        live: null,
+        entries: {
+          request: { count: 1, wallMs: 5 },
+          frame: { count: 0, wallMs: 0 },
+          job: { count: 0, wallMs: 0 },
+        },
+        statementsLastMinute: 0,
+      },
+    ])
+  })
+
+  it('drain a workspace from the live host first, then the data host, reason moved', async () => {
+    const events: string[] = []
+    const response = await app(events).request(`/operator/workspaces/${A}/drain`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ workspaceId: A, drained: { live: true, data: true } })
+    expect(events).toEqual([`live ${A} moved`, `data ${A} moved`])
+  })
+
+  it('are registered only on a hosted process with a token', () => {
+    expect(operatorTokenFor('hosted', { [OPERATOR_TOKEN_ENV]: TOKEN })).toBe(TOKEN)
+    expect(operatorTokenFor('hosted', { [OPERATOR_TOKEN_ENV]: '  ' })).toBeUndefined()
+    expect(operatorTokenFor('hosted', {})).toBeUndefined()
+    expect(operatorTokenFor('self-hosted', { [OPERATOR_TOKEN_ENV]: TOKEN })).toBeUndefined()
+  })
+
+  it('compare the token whatever its length', () => {
+    const request = (authorization: string) =>
+      new Request('http://x/operator/workspaces', { headers: { authorization } })
+    expect(hasOperatorToken(request(`Bearer ${TOKEN}`), TOKEN)).toBe(true)
+    expect(hasOperatorToken(request(`bearer ${TOKEN}`), TOKEN)).toBe(true)
+    expect(hasOperatorToken(request(`Bearer ${TOKEN}x`), TOKEN)).toBe(false)
+    expect(hasOperatorToken(request('Bearer '), TOKEN)).toBe(false)
+  })
+})
+
+describe("a member's perf snapshot", () => {
+  it('carries none of these figures and no other workspace', () => {
+    recordWorkspaceEntry(A, 'request', 30)
+    recordWorkspaceEntry(B, 'job', 30)
+    countWorkspaceStatement(B)
+    const snapshot: PerfSnapshot = PERF_QUERIES.snapshot.run(
+      {
+        perf: new PerfRegistry(),
+        workspaceId: A,
+        loopAccounting: undefined,
+        loopMinutes: () => [],
+      } as never,
+      undefined,
+    )
+    const text = JSON.stringify(snapshot)
+    expect(text).not.toContain(B)
+    for (const key of ['statementsLastMinute', 'wallMs', 'requestWallMs', 'sessionsInMemory'])
+      expect(text).not.toContain(key)
+  })
+})

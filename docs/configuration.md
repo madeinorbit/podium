@@ -640,6 +640,28 @@ Like `PODIUM_LOOP_PROFILE`, this is not a layered key, and unlike it there is no
 instance reads the same file. The handle `startServer` returns reports `roles`
 and, through `started()`, the name of each listener and loop as it starts.
 
+## `PODIUM_OPERATOR_TOKEN` — what one hosted process holds, per workspace
+
+On a hosted process with `PODIUM_OPERATOR_TOKEN` set, every role serves two routes for the
+deployment's operator, behind `Authorization: Bearer <token>` (compared in constant time; any
+other credential, a member's sign-in included, gets `401`):
+
+- `GET /operator/workspaces`: per workspace this process holds or worked for, its client
+  sockets, daemon links, holds by reason, sessions held in memory, load duration, statements in
+  the last minute, and per entry point (requests, socket frames, job runs) how many settled and
+  their summed wall time; the process's event-loop delay beside them when its loop accounting
+  runs (`PODIUM_LOOP_PROFILE` at `accounting` or above). No CPU and no memory figure.
+- `POST /operator/workspaces/<id>/drain`: drains the workspace from this process (reason
+  `moved`: its sockets close with 4503); its next connection loads it again.
+
+They answer for the process that receives them, so reach each process on its own address
+inside the private network, never through the front router, which picks a process by workspace.
+A self-hosted server, or a hosted one without the token, does not register them. The same
+figures go to the log as one line per active workspace and interval (`workspace activity`,
+namespace `server:workspace-activity`, 60 seconds): written by the workspace's first request,
+frame or job run after its interval ran out, and when it leaves the process, so no timer runs and
+an idle workspace writes nothing. They are not in the perf feed and not on `/version`.
+
 ## Forced settings in the UI
 
 `setup.provenance` reports, for every layered key, which layer answered and — when

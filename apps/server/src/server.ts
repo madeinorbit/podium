@@ -143,6 +143,7 @@ import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerPlacement } from './modules/updates/service'
+import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
@@ -184,6 +185,7 @@ import {
   storeMigratesAtBoot,
   storeWakeUpOptions,
 } from './store'
+import { probeStatements } from './store/executor/statement-probe'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -198,6 +200,12 @@ import {
 } from './web-bundle-stamp'
 import { desktopWebDir, phoneWebDir } from './web-dirs'
 import { registerWellKnownRoute } from './well-known-route'
+import {
+  closeWorkspaceActivity,
+  configureWorkspaceActivity,
+  countWorkspaceStatement,
+  endWorkspaceActivity,
+} from './workspace-activity'
 import { composeData, type DataComposition } from './workspace-composition'
 import {
   boundMemberOfRequest,
@@ -214,6 +222,7 @@ import {
   WorkspaceHost,
   type WorkspaceHostCounts,
 } from './workspace-host'
+import { loggedWorkspace } from './workspace-log-context'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -926,6 +935,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         ...(opts.drainWaitMs === undefined ? {} : { drainWaitMs: opts.drainWaitMs }),
       })
     : undefined
+  // WHAT THIS PROCESS DOES FOR EACH WORKSPACE (POD-8104, workspace-activity.ts): every statement
+  // run in a workspace's log context counts toward it, and a workspace that leaves the process
+  // writes its last activity line and is forgotten.
+  const detachActivityProbe = probeStatements(database, () => {
+    const workspaceId = loggedWorkspace()
+    if (workspaceId !== undefined) countWorkspaceStatement(workspaceId)
+  })
+  dataHost.onDropped((id) => endWorkspaceActivity(id))
   /** A work hold on a live workspace, or undefined when it is closing here. */
   const holdFor = async (
     id: WorkspaceId,
@@ -1157,6 +1174,37 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     log.error('unhandled request error', { err: error, path: c.req.path })
     return c.text('Internal Server Error', 500)
   })
+  // THE DEPLOYMENT OPERATOR'S VIEW OF THIS PROCESS (POD-8104, operator-routes.ts): hosted only,
+  // and only with its own token; unbound (the edge's `/operator/` row).
+  const operatorToken = operatorTokenFor(capabilities.mode, process.env)
+  if (operatorToken !== undefined) {
+    registerOperatorRoutes(app, {
+      token: operatorToken,
+      holderId,
+      hosts: {
+        data: dataHost,
+        ...(liveHost
+          ? {
+              live: {
+                figures: () => liveHost.figures(),
+                drain: (id, reason) => liveHost.drain(id, reason),
+                liveFigures: (id) => {
+                  const loaded = liveHost.loaded(id)
+                  if (!loaded) return undefined
+                  const sockets = loaded.sockets.counts()
+                  return {
+                    clientSockets: sockets.clients,
+                    daemonLinks: sockets.daemons,
+                    sessionsInMemory: loaded.registry.sessionsInMemory(),
+                  }
+                },
+              },
+            }
+          : {}),
+      },
+    })
+    started.add('operator.routes')
+  }
   // The reachability answer for Podium Connect (PDM-51). After transfer recovery guards, before auth and CORS, so setup can
   // check reachability without exposing a retired or recovering server.
   registerWellKnownRoute(app, {
@@ -1316,6 +1364,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
    */
   let loopAccounting: LoopAccountingHandle | undefined
   let dropLoopAccounting: (() => void) | undefined
+  // The event-loop delay beside the per-workspace figures (POD-8104): the loop accounting's, when
+  // this process runs it; no probe of its own.
+  configureWorkspaceActivity({ loopDelay: () => loopAccounting?.delaySnapshot() })
   // First-run setup belongs to whoever installed this server. A hosted server
   // has no such person and no `/setup/*` route at all.
   if (capabilities.setupRoutes) app.use('/setup/*', cors())
@@ -1811,6 +1862,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
     // role serves it, so a test or an operator sees what a machine or worker process holds.
     if (path === '/health' || path === '/version') return true
+    // The operator's view of THIS process (POD-8104): every role's, when it is registered.
+    if (operatorToken !== undefined && path.startsWith('/operator/')) return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
     return runs.api
   }
@@ -2516,6 +2569,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
                 async () => {
                   await liveHost?.close()
                   await dataHost.close()
+                },
+              ],
+              // Every workspace's last activity line (POD-8104), once nothing works for any.
+              [
+                'workspaceActivity.close',
+                () => {
+                  detachActivityProbe()
+                  closeWorkspaceActivity()
                 },
               ],
               // The process's log writers, once no registry writes to them (POD-8148).
