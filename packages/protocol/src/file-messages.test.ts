@@ -9,6 +9,7 @@ import {
 } from './messages/machine-command-files'
 import { FileWriteCommandBody, MACHINE_COMMAND_KINDS } from './messages/machine-commands'
 import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
+import { CONTROL_PLANE_CLASS, DAEMON_PLANE_CLASS } from './messages/message-class'
 
 describe('file RPC messages', () => {
   it('declares file.read with server-supplied sandbox fields', () => {
@@ -86,9 +87,11 @@ describe('command file frames (POD-8060)', () => {
     ).toBe(false)
   })
 
-  it('the old write frames are gone from both unions', () => {
-    expect(ControlMessage.safeParse({ type: 'fileWriteRequest', requestId: 'x' }).success).toBe(false)
-    expect(DaemonMessage.safeParse({ type: 'fileWriteResult', requestId: 'x' }).success).toBe(false)
+  it('the old write request and its result are gone: no frame of either plane writes a file', () => {
+    // Every frame type is in these tables (they are exhaustive over the unions).
+    const types = [...Object.keys(CONTROL_PLANE_CLASS), ...Object.keys(DAEMON_PLANE_CLASS)]
+    expect(types).toContain('machineCommandFileRead')
+    expect(types.filter((type) => type.startsWith('fileWrite'))).toEqual([])
   })
 })
 
