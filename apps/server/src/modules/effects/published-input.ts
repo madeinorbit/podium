@@ -91,6 +91,12 @@ export const EFFECT_PUBLISHED_INPUT = {
       branch: defined('branch'),
     },
   },
+  // A worktree's making (POD-8068) shows the folder and the branch, not the start's saved columns.
+  'worktree.ensure': {
+    fields: {
+      plan: 'plan',
+    },
+  },
   'session.launch': {
     fields: {
       agentKind: defined('agentKind'),

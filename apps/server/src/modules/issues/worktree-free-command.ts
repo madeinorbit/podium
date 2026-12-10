@@ -66,12 +66,15 @@ import type { IssueCaller } from './command-ctx'
 import { readIssue } from './issue-reader'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { issueTarget } from './sync-write'
+import { folderOfWorktreePartition, worktreePartition } from './worktree-partition'
 
 const log = createLogger('server:worktree-free')
 
 export const WORKTREE_FREE_KIND = 'worktree.free' as const
 const SESSION_PARK_KIND = 'session.park' as const
 const SESSION_RUN_KIND = 'session.run' as const
+/** `worktree-ensure-command.ts`'s kind; named here so the two files do not import each other. */
+const WORKTREE_ENSURE_KIND = 'worktree.ensure' as const
 
 /** Why no free command was stored, or that one was. */
 export type FreeIfUnused =
@@ -98,15 +101,14 @@ const NOT_NOW: Readonly<Record<NotNow, string>> = {
   'repo-root': 'The worktree is the repository’s own folder; it is never removed.',
   'in-use': 'A session is still running in the worktree. End it, then remove the worktree again.',
   parking: 'A session in the worktree is being stopped. Try again once it has stopped.',
-  starting: 'A session in the worktree is being started. Try again once it has started or ended.',
+  starting:
+    'The worktree, or a session in it, is being started. Try again once it has started or ended.',
   open: 'A removal of this worktree is already waiting.',
 }
 
-/** The partition of a worktree's free commands: one at a time per folder. */
-export const worktreePartition = (worktreePath: string): string => `worktree:${worktreePath}`
+export { worktreePartition }
 
-const folderOfFree = (partition: string): string | undefined =>
-  partition.startsWith('worktree:') ? partition.slice('worktree:'.length) : undefined
+const folderOfFree = folderOfWorktreePartition
 
 /** The issue a free command is for, from its body. */
 const issueOfFreeBody = (body: unknown): IssueId | undefined => {
@@ -147,8 +149,19 @@ async function planFree(
   if (!issue || issue.deletedAt || !isIssueClosed(issue)) return 'not-closed'
   const worktreePath = issue.worktreePath
   if (!worktreePath) return 'no-worktree'
+  // A worktree still being made (POD-8068): the start's run or its `worktree.ensure` has not
+  // ended, and the folder may not exist yet. Its end asks again when it leaves nothing running.
+  if (issue.worktreePendingSince) return 'starting'
   const machineId = issue.machineId ?? opts.machineId
   if (!machineId) return 'no-machine'
+  if (
+    await store.machineCommands.openOfKindInPartition(
+      worktreePartition(worktreePath),
+      WORKTREE_ENSURE_KIND,
+    )
+  ) {
+    return 'starting'
+  }
   if (
     (await store.repos.listRepos(machineId)).some((repo) =>
       sameWorktreePath(repo.path, worktreePath),
@@ -265,12 +278,7 @@ export function freeAfterSessionGone(
 ): void {
   afterCommit(async () => {
     try {
-      const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
-      for (const owner of owners) {
-        if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue
-        if (owner.machineId && owner.machineId !== session.machineId) continue
-        await freeWorktreeIfUnused(store, owner.id, { machineId: session.machineId })
-      }
+      await freeWorktreesAfterSessionGone(store, session)
     } catch (err) {
       log.warn('could not look at a closed issue’s worktree after a session ended', {
         cwd: session.cwd,
@@ -278,6 +286,23 @@ export function freeAfterSessionGone(
       })
     }
   }, 'worktree-free-after-session')
+}
+
+/**
+ * {@link freeAfterSessionGone} in the caller's transaction: an end handler asks here, in the
+ * transaction that ended its command (POD-8068). A refused free is an outcome
+ * ({@link freeWorktreeIfUnused} answers `refused`), so this throws only for a broken store.
+ */
+export async function freeWorktreesAfterSessionGone(
+  store: SessionStore,
+  session: { readonly machineId: MachineId; readonly cwd: string },
+): Promise<void> {
+  const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
+  for (const owner of owners) {
+    if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue
+    if (owner.machineId && owner.machineId !== session.machineId) continue
+    await freeWorktreeIfUnused(store, owner.id, { machineId: session.machineId })
+  }
 }
 
 /**

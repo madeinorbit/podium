@@ -44,6 +44,7 @@ import {
   type InboxQueuePort,
   inboxActorColumns,
   inboxActorFromColumns,
+  initialPromptQueueId,
   type QueuedInboxMessage,
   type QueuedWake,
   SessionInbox,
@@ -498,26 +499,12 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
     writer: bag.deps.writers.lifecycle,
     store,
-    view: bag.view,
-    repository: bag.repository,
-    state: bag.state,
     launchConfig: bag.launchConfig,
     durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
-    hasSession: async (sessionId) =>
-      bag.sessions.has(sessionId) ||
-      (await store.sessions.getSession(sessionId))?.deletedAt === null,
-    registerSession: (session) => {
-      bag.registerSession(session)
-    },
-    sessionMachineId: (sessionId) => bag.sessions.get(sessionId)?.machineId,
     defaultMachine: () => machines.defaultMachine(),
     machineName: (machineId) => machines.machineName(machineId),
     resolveMachineForAgent: (requested, cwd, agentKind, use) =>
       machines.resolveMachineForAgent(requested, cwd, agentKind, use),
-    onSpawnTargetLogin: (input) => bag.deps.onSpawnTargetLogin?.(input),
-    toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    toPtyInput: (machineId, input) => bag.toPtyInput(machineId, input),
-    broadcastSessions: () => bag.broadcastSessions(),
     soleOwnerForCwd: async (cwd, machineId) =>
       (await bag.deps.issueAccess.soleOwnerForCwd(cwd, machineId)) ?? undefined,
     // Every active member may put work into every task (design §2.2,
@@ -534,10 +521,25 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       : {}),
     ...(bag.deps.ownerMayUseMachine ? { ownerMayUseMachine: bag.deps.ownerMayUseMachine } : {}),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
-    queueInitialPrompt: (i) => bag.inbox.queueInitialPrompt(i),
+    // The first prompt's queued row, in the start's commit (POD-8068): the row and its retry
+    // job, nothing in memory. The machine's bind drains it.
+    queueInitialPrompt: async (i) => {
+      await enqueue({
+        id: i.sourceMessageId ?? initialPromptQueueId(i.sessionId),
+        sessionId: i.sessionId,
+        text: i.text,
+        inputOrigin: i.inputOrigin ?? 'controller',
+        queuedAt: bag.now(),
+        principal: SYSTEM_INBOX_PRINCIPAL,
+        sourceMessageId: i.sourceMessageId ?? null,
+        // The first turn, never a steer into one, whoever wrote it.
+        delivery: 'when-ready',
+        ...(i.attachments?.length ? { attachments: i.attachments } : {}),
+      })
+      return { ok: true, queued: true }
+    },
     ...(bag.deps.recordSpawnPrompt ? { recordSpawnPrompt: bag.deps.recordSpawnPrompt } : {}),
     ...(bag.deps.recordOwnerPrompt ? { recordOwnerPrompt: bag.deps.recordOwnerPrompt } : {}),
-    emitSessionCreated: (payload) => bag.bus.emit('session.created', payload),
   })
   // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
   // the running session's and the parked one's with its wake (POD-7919), upserts the retry job.

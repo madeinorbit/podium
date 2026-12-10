@@ -66,6 +66,16 @@ export interface SessionResidencyPorts {
 /** Why a session is held resident, for the logs. */
 export type ResidencyReason = string
 
+/** The reason a run's hand-over materializes its session (`SessionRun.handOver`). */
+export const HAND_OVER_REASON = 'session-run.hand-over'
+
+/**
+ * A new session's row is `starting` from its insert, in any process, and nothing holds it until
+ * the machine process hands its first run over and builds it from the row there (POD-8068).
+ */
+const firstHandOver = (row: SessionRow, reason: ResidencyReason): boolean =>
+  reason === HAND_OVER_REASON && row.status === 'starting'
+
 /** The session follower's half that a restore from a row needs (`live/session-follower.ts`). */
 export interface ResidencyFollower {
   epoch(): number
@@ -230,8 +240,8 @@ export class SessionResidency {
     const raced = this.ports.sessions.get(sessionId)
     if (raced) return raced
     if (!row || row.deletedAt) return undefined
-    if (isRunningStatus(row.status as Session['status'])) {
-      // A running session is resident from its spawn or the boot load; a row
+    if (isRunningStatus(row.status as Session['status']) && !firstHandOver(row, reason)) {
+      // A running session is resident from its first hand-over or the boot load; a row
       // that says running without one is the boot reconcile's to settle.
       log.warn('materializing a session whose row says it runs', {
         sessionId,

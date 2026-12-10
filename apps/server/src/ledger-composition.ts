@@ -36,6 +36,12 @@ import './modules/sessions/model-commands'
 // ended its command; the sign-ins summary is a machine query any api process passes on.
 import './modules/credentials/removal-commands'
 import './modules/desktop/sign-ins'
+// An issue's worktree made for the sessions it has (POD-8068): created by whichever process
+// starts the issue, ended by the machine's report, a cancel or the worker's expiry.
+import './modules/issues/worktree-ensure-command'
+// A session's run (POD-8068): created by any process that starts or wakes a session, its end
+// written wherever it ended.
+import './modules/sessions/run-command'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

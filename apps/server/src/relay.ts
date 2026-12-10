@@ -68,11 +68,9 @@ import {
   gitProbeTargetToWire,
   HIBERNATION_SESSION_SETTING_KEY,
   HIBERNATION_SETTING_KEY,
-  isMachineCommandEnded,
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
-  SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
@@ -240,7 +238,6 @@ import {
   answerCommandFileRead,
   answerCommandFileWrite,
   cancelMachineCommand,
-  getMachineCommand,
   MachineCommandService,
 } from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
@@ -305,6 +302,7 @@ import { QUEUED_INPUT_NUDGE, scheduleQueuedInputRetry } from './modules/sessions
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
+import { registerSessionRunFollowUps } from './modules/sessions/run-end'
 import type { Session } from './modules/sessions/session'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
 import { registerSessionInterruptEffect } from './modules/sessions/session-interrupt-effect'
@@ -349,11 +347,7 @@ import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
 import { NotificationArbiter } from './store/notification-facts'
 import type { SyncDeltaPorts } from './sync/route-support'
-import {
-  autoContinueSender,
-  systemIssueNotice,
-  systemIssueNoticeInTransaction,
-} from './system-notices'
+import { autoContinueSender, systemIssueNoticeInTransaction } from './system-notices'
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
@@ -913,7 +907,6 @@ export class SessionRegistry {
   /** The write contexts over {@link ledger} (ADR 12 D9): the only source of a
    *  write scope in the process. */
   private readonly writes: WriteContexts
-  /** What the machine records are written from (POD-6644). */
   private machineRecordsDeps!: () => MachineRecordsDeps & {
     reach: NonNullable<MachineRecordsDeps['reach']>
   }
@@ -2358,12 +2351,6 @@ export class SessionRegistry {
       rpc,
       machineQueries,
       readRepo,
-      onSpawnTargetLogin: async ({ machineId, agentKind, ownerUserId }) =>
-        await loginPropagation.trigger({
-          targetMachineId: machineId,
-          agentKind,
-          principalUserId: ownerUserId,
-        }),
       memory,
       issueAccess,
       installedIssueProjection,
@@ -2525,9 +2512,6 @@ export class SessionRegistry {
     }
     this.bus.on('session.statusChanged', ({ sessionId }) =>
       refreshAfterCommit('parking-facts-status', () => parkingFacts.statusChanged(sessionId)),
-    )
-    this.bus.on('session.created', ({ sessionId }) =>
-      refreshAfterCommit('parking-facts-created', () => parkingFacts.statusChanged(sessionId)),
     )
     // A kill or a retire removes the row without a status change; the exit fires once it is
     // gone, so its facts are dropped.
@@ -2842,6 +2826,8 @@ export class SessionRegistry {
           ...(o.ownerUserId ? { ownerUserId: o.ownerUserId } : {}),
           ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
           ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
+          ...(o.workFolder ? { workFolder: o.workFolder } : {}),
+          ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
         }),
       agentProfiles,
       repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
@@ -2866,45 +2852,15 @@ export class SessionRegistry {
           throw error
         }
       },
-      requireMachineForRepo: async (machineId, repoPath) =>
-        await machines.requireMachineForRepo(machineId, repoPath),
       requireIssueHomeMachine: async (machineId) =>
         await machines.requireRepoHostStructure(machineId),
-      // Machine-pinned start (POD-1386/POD-1405/POD-1424): resolve the repository on the
-      // target by IDENTITY — the repoId-keyed resolver handoff already uses, so a pin
-      // finds the repo instead of demanding the source's path — then materialise the
-      // start point there, because our integration branches are on no shared remote and
-      // a fetch cannot help the target reach them.
-      prepareMachineStart: async ({ repoPath, machineId, startPoint }) => {
-        const targetRepoPath = await sessionsSvc.workspace.resolveRepoOnMachine(repoPath, machineId)
-        if (!startPoint) return { repoPath: targetRepoPath }
-        // The start point that comes BACK may be a commit id rather than the branch name
-        // that went in: a bundled branch arrives as objects, not as a ref, so the name
-        // does not resolve on the target even though the commit does.
-        const ensured = await sessionsSvc.workspace.ensureRefOnMachine({
-          sourceRepoPath: repoPath,
-          targetMachineId: machineId,
-          targetRepoPath,
-          ref: startPoint,
-        })
-        return { repoPath: targetRepoPath, startPoint: ensured.startPoint }
-      },
-      // The lookup-only half (POD-1571): add-session and worktree recreate need the
-      // repository the target ALREADY has, and must keep the refusal when it has none.
+      // The repository the target ALREADY has (POD-1571), for a start's planned worktree.
       findRepoOnMachine: async (repoPath, machineId) =>
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
-      recoverIssueBranch: async ({ branch, ...placement }) => {
-        const ensured = await sessionsSvc.workspace.ensureRefOnMachine({
-          ...placement,
-          ref: `refs/heads/${branch}`,
-        })
-        return ensured.startPoint
-      },
       readSessionIssueId: async (sessionId) => await sessionsSvc.readSessionIssueId(sessionId),
       // The issue write that asked passes its own writer (ADR 12 D9, POD-6601).
       setSessionIssueId: (writer, sessionId, issueId) =>
         sessionsSvc.setSessionIssueId(writer, sessionId, issueId),
-      setSessionCwd: (writer, sessionId, cwd) => sessionsSvc.setSessionCwd(writer, sessionId, cwd),
       setSessionArchived: (writer, sessionId, archived) =>
         sessionsSvc.setArchived(writer, { sessionId, archived }),
       // Closing an issue retires standing session offers (POD-290) so finished
@@ -3351,16 +3307,6 @@ export class SessionRegistry {
         })
       },
       openRun: async (sessionId) => await sessionsSvc.sessionRun.openRun(sessionId),
-      endedRun: async (sessionId) => {
-        const newest = await sessionsSvc.sessionRun.newestRun(sessionId)
-        if (!newest || !isMachineCommandEnded(newest.state)) return undefined
-        const body = SessionRunCommandBody.safeParse(newest.body)
-        return { id: newest.id, revision: body.success ? body.data.wish.revision : undefined }
-      },
-      settleRun: async (id) => {
-        const command = await getMachineCommand(this.store, id)
-        if (command) await sessionsSvc.sessionRun.settle(command)
-      },
       cancelRun: async (id) => {
         await cancelMachineCommand(this.store, id)
       },
@@ -3384,19 +3330,27 @@ export class SessionRegistry {
       wakeUnavailable: async (sessionId, reason) =>
         await messagesSvc.onWakeUnavailable(sessionId, reason),
       woke: async (sessionId) => await sessionsSvc.inbox.drain(sessionId),
-      acknowledgeIfPending: async (sessionId, failure) => {
-        const snapshot = await sessionsSvc.desiredStateOf(sessionId)
-        const lifecycle = snapshot?.lifecycle
-        if (!snapshot || !lifecycle || lifecycle.desired !== 'running') return
-        if (lifecycle.revision <= lifecycle.observedRevision) return
-        await sessionsSvc.acknowledgeDesiredState(
-          writes.system('sessions.lifecycle'),
-          sessionId,
-          lifecycle.revision,
-          snapshot.status === 'live' ? undefined : failure,
-        )
+      // A failed first start's row and its event were written by the run's end (POD-8068); the
+      // in-process listeners of an exit (sign-in attempts, parking facts) are told here.
+      startEnded: async (sessionId) => {
+        this.bus.emit('session.exited', { sessionId, code: -1 })
       },
-      startFailed: async (sessionId, reason) => await sessionsSvc.startFailed(sessionId, reason),
+      // A new session's first run reached its machine (POD-8068): telemetry counts it, and a
+      // login it needs on that machine is propagated.
+      startHandedOver: ({ sessionId, agentKind, issueId, machineId, ownerUserId }) => {
+        this.bus.emit('session.startHandedOver', {
+          sessionId,
+          agentKind,
+          ...(issueId ? { issueId } : {}),
+        })
+        void Promise.resolve(
+          loginPropagation.trigger({
+            targetMachineId: machineId,
+            agentKind,
+            principalUserId: ownerUserId,
+          }),
+        ).catch((err: unknown) => log.warn('login propagation after a start failed', { err }))
+      },
       // A restart's end (POD-7759): the credential switch's follow-up, from the stored command.
       restartEnded: async (ended) =>
         await asSystemWrite(async () => await credentialRestarts.read().restartEnded(ended)),
@@ -3411,7 +3365,10 @@ export class SessionRegistry {
     })
     registerSessionRunHandlers(this.store, {
       handOver: async (command) => await sessionsSvc.sessionRun.handOver(command),
-      settle: async (command) => await sessionsSvc.sessionRun.settle(command),
+    })
+    // What follows a run's end in this process, after the commit that wrote its columns.
+    registerSessionRunFollowUps(this.store, {
+      ended: async (ended) => await sessionsSvc.sessionRun.followUp(ended),
     })
     this.bus.on('machine.connected', ({ machineId }) =>
       sessionLifecycleController.reconcileMachine(machineId).catch((err) => {

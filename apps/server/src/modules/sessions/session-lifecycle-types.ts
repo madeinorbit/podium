@@ -301,12 +301,6 @@ export interface SessionLifecycleDeps {
   readRepo: GitReader
   /** Machine queries (POD-8022): a machine's home folder for a checkout it lacks. */
   machineQueries: Pick<MachineQueryService, 'ask'>
-  /** Start-path notification; the propagation service decides whether login is needed. */
-  onSpawnTargetLogin?(input: {
-    machineId: MachineId
-    agentKind: AgentKind
-    ownerUserId: UserId
-  }): void
   memory: MemoryService
   /** Live repository-backed issue access; re-read on every apply and replay. */
   issueAccess: DurableIssueAccessIndex

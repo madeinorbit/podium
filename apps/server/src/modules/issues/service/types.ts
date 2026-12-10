@@ -253,6 +253,10 @@ export interface IssueDeps {
     agentProfileId?: string
     /** The credential the start named, already resolved (`null`: none). */
     credentialId?: import('@podium/model').CredentialId | null
+    /** The issue's planned worktree (POD-8068): the run's first step makes it. */
+    workFolder?: import('@podium/protocol/daemon').IssueWorkFolderPlan
+    /** What the issue's start wrote, for the run's end (POD-8068). */
+    issueWorktree?: import('@podium/protocol/daemon').IssueWorktreeWrite
   }): Promise<SpawnedSessionResult>
   /**
    * Read-only git questions in issue workflows, including parent-branch detection. This port
@@ -289,57 +293,24 @@ export interface IssueDeps {
    * production injects the daemon router's exact resolver.
    */
   resolveMachine(requested: string | undefined, cwd: string): Promise<MachineId | undefined>
-  /** Pre-flight for an explicit machine pin: throws (actionable message) when the
-   *  machine is offline or lacks the repo. Injected by the relay; optional so
-   *  existing test deps literals stay valid. */
-  requireMachineForRepo?(machineId: MachineId, repoPath: string): Promise<void>
   /**
    * Pre-flight for HOMING an issue on a machine (POD-2700): throws when the
    * machine can never hold a worktree because it runs no Podium daemon.
    *
-   * Separate from `requireMachineForRepo` above because the two guard different
-   * moments and must NOT be merged. That one runs at START, against a resolved
-   * repo path, and refuses an offline machine — correct there, since starting
-   * actually needs the daemon. This one runs when the PROPERTY is set, where
-   * offline is fine (the machine may be exactly the right home once it wakes)
-   * and only the durable answer is knowable. Injected by the relay; optional so
+   * It runs when the PROPERTY is set, where offline is fine (the machine may be
+   * exactly the right home once it wakes) and only the durable answer is
+   * knowable. A start no longer refuses an offline machine either (POD-8068). Injected by the relay; optional so
    * the existing test deps literals stay valid.
    */
   requireIssueHomeMachine?(machineId: MachineId): Promise<void>
   /**
-   * Prepare a machine-pinned start (POD-1424): put the right REPOSITORY on the target
-   * (resolved by repo IDENTITY, cloned on absence — POD-1386) and the right COMMITS in
-   * it (bundled directly, because a local-only base is on no shared remote — POD-1405).
-   * Returns the path the repository actually has on THAT machine, which is not the
-   * source's: two machines have two layouts.
-   *
-   * The returned `startPoint` is what the target can ACTUALLY resolve — the branch name
-   * when it was already there, a commit id when the objects had to be shipped, since a
-   * bundle lands as objects and not as a ref.
-   *
-   * Optional so existing test deps literals stay valid; absent = same-machine behaviour.
-   */
-  prepareMachineStart?(input: {
-    repoPath: string
-    machineId: MachineId
-    startPoint?: string
-  }): Promise<{ repoPath: string; startPoint?: string }>
-  /**
    * Where this repository ALREADY is on `machineId`, by identity, or null (POD-1571).
    *
-   * The paths that run AFTER a start — add-session and worktree recreate — must not
-   * clone anything, so they get the lookup-only resolver and keep requireMachineForRepo
-   * as the refusal. Optional so existing test deps literals stay valid.
+   * A start plans its worktree in this checkout (POD-8068); none clones anything. A
+   * repository missing on the machine fails the run `missing-repository`. Optional so
+   * existing test deps literals stay valid.
    */
   findRepoOnMachine?(repoPath: string, machineId: MachineId): Promise<string | null>
-  /** Recover the exact issue branch from its recorded home. Returns the verified target commit. */
-  recoverIssueBranch?(input: {
-    sourceRepoPath: string
-    sourceMachineId: MachineId
-    targetRepoPath: string
-    targetMachineId: MachineId
-    branch: string
-  }): Promise<string>
   /**
    * Agent profiles (POD-6107): `find` turns `--profile <name>` into an id, and
    * `launch` is the one resolver (profile, issue fields on top, first usable
@@ -375,8 +346,6 @@ export interface IssueDeps {
     sessionId: SessionId,
     issueId: IssueId | null,
   ): void | Promise<void>
-  /** Restamp a session cwd (hopscotch start onto a freshly minted worktree). */
-  setSessionCwd?(writer: IssueWriter, sessionId: SessionId, cwd: string): void | Promise<void>
   /** Archive/unarchive a session (persist + sessions broadcast). Injected by the
    *  relay; optional so existing test deps literals stay valid. Used to cascade an
    *  issue archive onto its member sessions (issue #133) so archiving an issue never

@@ -1261,6 +1261,21 @@ export class Session {
     this.terminal.setTranscriptAvailable(state.transcriptAvailable)
   }
 
+  /**
+   * THE ROW A START INSERTS (POD-8068), from the same mapping a resident session persists with.
+   * The object is a value here: it is never registered, never resident, and gone when this
+   * returns. Any process may call it; the machine process builds the resident session from the
+   * row when it hands the first run over.
+   */
+  static startRow(init: Omit<SessionInit, 'toDaemon' | 'sendInput'>): SessionRow {
+    return new Session({
+      ...init,
+      toDaemon: () => {
+        throw new Error('a start row has no route to a machine')
+      },
+    }).toRow()
+  }
+
   toRow(d: SessionDurableFields = this): SessionRow {
     return {
       id: this.sessionId,

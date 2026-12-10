@@ -67,7 +67,7 @@ export function wireTelemetry(deps: TelemetryWiringDeps): TelemetryWiring {
   })
 
   const unsubscribes = [
-    deps.bus.on('session.created', ({ agentKind }) => emitter.recordSession(agentKind)),
+    deps.bus.on('session.startHandedOver', ({ agentKind }) => emitter.recordSession(agentKind)),
     // 'issues' = the tracker was used this window. Any issue mutation is proof
     // enough; the payload records only that the surface was touched, never by
     // whom, on what, or with what text.

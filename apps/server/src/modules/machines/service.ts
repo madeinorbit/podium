@@ -1869,7 +1869,7 @@ export class MachinesService {
   ): Promise<MachineId> {
     if (requested) {
       const requestedMachineId = asMachineId(requested)
-      await this.requireAgent(requestedMachineId, agentKind, use)
+      await this.requireAgentPlacement(requestedMachineId, agentKind, use)
       return requestedMachineId
     }
 
@@ -1920,8 +1920,35 @@ export class MachinesService {
       (machine) => agentCapabilityRejectionForSelection(machine, agentKind) === undefined,
     )
     if (available) return available.id
-    await this.requireAgent(legacy, agentKind, use)
+    await this.requireAgentPlacement(legacy, agentKind, use)
     return legacy
+  }
+
+  /**
+   * WHETHER A START MAY BE PLACED ON THE MACHINE, FROM ROWS ONLY (POD-8068). A start is accepted
+   * for a machine that is offline, reconnecting or still probing: its run waits for the machine,
+   * and the daemon answers when it cannot host the agent (the run fails with its reason). The
+   * refusals left are the rows' own: an unknown machine, one the person may not use, one with no
+   * daemon assigned, agents turned off by policy, and a harness the saved inventory lacks.
+   */
+  async requireAgentPlacement(
+    machineId: MachineId,
+    agentKind: AgentKind,
+    use?: MachineUseResolver,
+  ): Promise<void> {
+    const machine = (await this.listMachines(use)).find((candidate) => candidate.id === machineId)
+    if (!machine)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
+    switch (agentCapabilityRejection(machine, agentKind)) {
+      case 'offline':
+      case 'reconnecting':
+      case 'inventory-unavailable':
+      case 'harness-probe-timed-out':
+      case 'agents-unavailable':
+        return
+      default:
+        await this.requireAgent(machineId, agentKind, use)
+    }
   }
 
   /** Throw a human-readable reason when a machine cannot run an agent. */

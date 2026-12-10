@@ -132,7 +132,12 @@ export async function sessionCommandCtx(
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await issues.crud.panelChatUploadsClaim(writerFor('claimUploads'), issueId, input),
-    isAgentDriven: async (sessionId) => await sessions.receiptSender.onContract(sessionId),
+    // From the row (POD-8068): a session waiting for its first hand-over is not resident yet,
+    // and its uploads are held like any other agent session's.
+    isAgentDriven: async (sessionId) => {
+      const row = await sessions.sessionById(sessionId)
+      return row !== undefined && row.agentKind !== 'shell'
+    },
     // THE CHAT PATHS' SEND, as a dispatch of the `mail.send` contract (POD-729).
     //
     // The capability is closed over HERE, at the composition root, so no handler

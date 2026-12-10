@@ -87,9 +87,7 @@ export class IssueSessionLifecycle {
   sessionWorkflow(): SessionIssueWorkflowPort {
     const workflow = this.deps.issues.gitWorkflow
     return {
-      ensureWorktree: async (...args) => await workflow.ensureWorktree(...args),
       resumeWorktreePlan: async (...args) => await workflow.resumeWorktreePlan(...args),
-      settleResumeWorktree: async (...args) => await workflow.settleResumeWorktree(...args),
       freeWorktreeKeepBranch: async (...args) => await workflow.freeWorktreeKeepBranch(...args),
       rehome: async (issueId, where) =>
         await workflow.rehome(this.deps.sessions.serverWriter, issueId, where),

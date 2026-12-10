@@ -33,10 +33,9 @@
  *
  * RUNNING IS ONE MACHINE COMMAND (POD-7680 part A). For `running` the controller asks for a
  * `session.run` command (the service's `resurrectSession`) and waits for nothing: the command's
- * end settles the revision (`session-run.ts`), and only a `live` row meets the wish. The machine
- * being offline changes nothing: the command waits for it. An open run means "on its way"; a run
- * for this revision that ended while its settle was lost is settled here from the stored
- * command. Whether the writer may still use the machine is checked when the command is handed
+ * end acknowledges the revision in the transaction that ended it (`run-end.ts`, POD-8068), and
+ * only a `live` row meets the wish. The machine being offline changes nothing: the command waits
+ * for it. An open run means "on its way". Whether the writer may still use the machine is checked when the command is handed
  * to the machine (the kind's `recheck`). A newer wish that stops or hibernates first cancels
  * the session's open run and acts once it has ended.
  *
@@ -98,12 +97,6 @@ export interface LifecycleControllerPorts {
   run(row: LifecycleSnapshot): Promise<LifecycleOutcome>
   /** The session's open `session.run` command, if any. */
   openRun(sessionId: SessionId): Promise<{ readonly id: string } | undefined>
-  /** The session's newest run when it has ended: its id and the revision it served. */
-  endedRun(
-    sessionId: SessionId,
-  ): Promise<{ readonly id: string; readonly revision: number | undefined } | undefined>
-  /** Settle an ended run again from the stored command (idempotent). */
-  settleRun(id: string): Promise<void>
   /** Ask for the cancel of an open run. */
   cancelRun(id: string): Promise<void>
   /** Record that `revision` is done (or refused, with `failure`). A no-op when the
@@ -271,9 +264,9 @@ export class SessionLifecycleController {
   }
 
   /**
-   * `running` (POD-7680): live meets it; an open run is on its way; a run for this revision
-   * that ended is settled from the stored command; otherwise a run is asked for, whether the
-   * machine is online or not.
+   * `running` (POD-7680): live meets it; an open run is on its way; otherwise a run is asked
+   * for, whether the machine is online or not. A run's end acknowledged its revision in its own
+   * transaction (POD-8068), so an ended run leaves nothing to settle here.
    */
   private async passRunning(row: LifecycleSnapshot, revision: number): Promise<ReconcileResult> {
     const { sessionId } = row
@@ -287,12 +280,6 @@ export class SessionLifecycleController {
         revision,
         why: this.ports.connected(row.machineId) ? 'running' : 'offline',
       }
-    }
-    const ended = await this.ports.endedRun(sessionId)
-    if (ended && ended.revision === revision) {
-      // Its end was not settled (the process that heard it died before the write).
-      await this.ports.settleRun(ended.id)
-      return { kind: 'acknowledged', revision }
     }
     let outcome: LifecycleOutcome
     try {

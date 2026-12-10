@@ -94,12 +94,7 @@ import {
 } from '../effects/writer'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller } from './command-ctx'
-import {
-  type AnyIssueCommandDef,
-  assertStartable,
-  guardIssueCommand,
-  issueRegistry,
-} from './registry'
+import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './registry'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueForbidden, isIssueRefusal } from './service/refusal'
 import { issueTarget } from './sync-write'
@@ -358,8 +353,8 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   const spawnRecover = async (sessionId: string): Promise<EffectOutcome> =>
     (await sessionExists(sessionId))
       ? { status: 'succeeded', result: { sessionId } }
-      : // The worktree may have been made; the session row is written before the
-        // spawn frame is sent, so no row means no session was started.
+      : // The session row, its run and the issue's planned worktree are written in one
+        // transaction (POD-8068): no row means nothing was written.
         failed('interrupted', 'The server stopped before the session started; nothing was started.')
 
   const machineKindReady = async (record: EffectRow) =>
@@ -370,7 +365,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     input: IssueBeginInput as unknown as z.ZodType<IssueBeginInput>,
     deadlineMs: ISSUE_WORK_DEADLINE_MS,
     target: targetOf('start'),
-    ready: machineKindReady,
     run: async (ctx) =>
       await spawnOnce(ctx.record, 'start', ctx.input as IssueBeginInput & { sessionId: string }),
     recover: async (ctx) => await spawnRecover(String(ctx.input.sessionId)),
@@ -381,7 +375,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     input: IssueAddSessionInput as unknown as z.ZodType<IssueAddSessionInput>,
     deadlineMs: ISSUE_WORK_DEADLINE_MS,
     target: targetOf('addSession'),
-    ready: machineKindReady,
     run: async (ctx) => {
       const { shell, agentKind, forceUnknownModel, credential, sessionId } = ctx.input
       return shell === true
@@ -653,21 +646,25 @@ export interface IssueWorkEffectPort {
   run(caller: IssueCaller, name: IssueWorkCommand, input: unknown): Promise<unknown>
 }
 
-/** The kinds that need a daemon to run: the rest write desired state, call an
- *  LLM or deliver an answer, and wait for nothing. */
-const NEEDS_DAEMON: ReadonlySet<IssueWorkKind> = new Set([
+/** The kinds whose work runs on the issue's machine: the caller must be allowed to use it. */
+const USES_MACHINE: ReadonlySet<IssueWorkKind> = new Set([
   ISSUE_WORK_EFFECT_KIND.start,
   ISSUE_WORK_EFFECT_KIND.addSession,
   ISSUE_WORK_EFFECT_KIND.cleanup,
 ])
 
+/** The kinds that need a daemon to run now: the rest write rows (a start, an added session: its
+ *  run waits for the machine, POD-8068), desired state, call an LLM or deliver an answer, and
+ *  wait for nothing. */
+const NEEDS_DAEMON: ReadonlySet<IssueWorkKind> = new Set([ISSUE_WORK_EFFECT_KIND.cleanup])
+
 /**
  * A command with no daemon to run it NOW creates no record (it would sit
  * pending while its caller waits for minutes). It answers what it answers
  * without a machine today: the caller's check as the route makes it, then the
- * command's own refusals and its no-ops (a start of an already-started issue
- * answers its projection; a cleanup of an open issue, or of one with nothing
- * recorded, its `ok: false`), read by `GitWorkflow.answerWithoutMachine`.
+ * command's own refusals and its no-ops (a cleanup of an open issue, or of one
+ * with nothing recorded, its `ok: false`), read by `GitWorkflow.answerWithoutMachine`.
+ * A start and an added session are rows only (POD-8068) and never land here.
  * Only a command with work for a machine is refused for the machine. The old
  * command did the work inline here, through the issue family's
  * composition-time writer; nothing writes here now (POD-6603).
@@ -677,27 +674,12 @@ async function answerUnready(
   caller: IssueCaller,
   name: IssueWorkCommand,
   issueId: IssueId,
-  rest: Record<string, unknown>,
 ): Promise<unknown> {
   await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), {
     id: issueId,
   })
-  const workflow = modules.issues.gitWorkflow
-  if (name === 'start') {
-    await assertStartable(
-      { reports: modules.issues.reports, hierarchy: modules.issues.hierarchy, caller },
-      issueId,
-    )
-    const opts = {
-      ...(typeof rest.defaultModel === 'string' ? { model: rest.defaultModel } : {}),
-      ...(typeof rest.defaultEffort === 'string' ? { effort: rest.defaultEffort } : {}),
-      ...(typeof rest.agentProfile === 'string' ? { agentProfile: rest.agentProfile } : {}),
-      ...(typeof rest.credential === 'string' ? { credential: rest.credential } : {}),
-    }
-    const answer = await workflow.answerWithoutMachine('start', issueId, opts)
-    if (answer !== undefined) return answer
-  } else if (name === 'addSession' || name === 'addShell' || name === 'cleanup') {
-    const answer = await workflow.answerWithoutMachine(name, issueId)
+  if (name === 'cleanup') {
+    const answer = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
     if (answer !== undefined) return answer
   }
   const machineId = (await modules.issues.reports.getMeta(issueId))?.machineId ?? null
@@ -786,11 +768,11 @@ export function issueWorkEffectPort(
       const kind = ISSUE_WORK_EFFECT_KIND[name]
       // Machine grants (including acknowledged shared USE) authorize execution;
       // administration and an outside-scope confirmation never supply USE.
+      if (USES_MACHINE.has(kind)) await requireIssueMachineUse(modules, caller, issueId)
       if (NEEDS_DAEMON.has(kind)) {
-        await requireIssueMachineUse(modules, caller, issueId)
         // Nothing can run it now: no record, its machine-free answer (answerUnready).
         if (!(await machineReady(modules, issueId))) {
-          return await answerUnready(modules, caller, name, issueId, rest)
+          return await answerUnready(modules, caller, name, issueId)
         }
       }
       // A retry of the same command (its mutationId) writes the same record,

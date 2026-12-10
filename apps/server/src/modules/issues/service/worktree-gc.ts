@@ -39,7 +39,8 @@ export class IssueWorktreeGcModule {
   ): Promise<ReleaseWorktreeResult> {
     const row = await this.store.rowOrThrow(id)
     const worktreePath = row.worktreePath
-    if (!worktreePath) return { freed: false }
+    // A planned worktree is not made yet (POD-8068): nothing to release.
+    if (!worktreePath || row.worktreePendingSince) return { freed: false }
     let machineId: MachineId
     try {
       machineId = await this.store.resolveWorktreeMachine(row.machineId, row.repoPath)
@@ -68,7 +69,8 @@ export class IssueWorktreeGcModule {
   }
 
   private isCandidate(row: IssueRow, nowMs: number, afterDays: number): boolean {
-    if (!row.worktreePath || row.deletedAt || !this.store.isClosed(row)) return false
+    if (!row.worktreePath || row.worktreePendingSince || row.deletedAt || !this.store.isClosed(row))
+      return false
     const closedMs = Date.parse(row.closedAt ?? '')
     return Number.isFinite(closedMs) && closedMs <= nowMs - afterDays * DAY_MS
   }
@@ -245,7 +247,8 @@ export class IssueWorktreeGcModule {
     // Revalidated against the row as stored now (POD-6194).
     const row = await this.store.liveRow(observed.issueId)
     if (!row) return { outcome: 'precondition' as const }
-    if (row.worktreePath !== observed.worktreePath) return { outcome: 'precondition' as const }
+    if (row.worktreePath !== observed.worktreePath || row.worktreePendingSince)
+      return { outcome: 'precondition' as const }
     if (row.stage !== observed.stage || (row.closedReason ?? null) !== observed.closedReason) {
       return { outcome: 'precondition' as const }
     }

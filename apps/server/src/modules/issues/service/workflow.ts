@@ -12,7 +12,6 @@ import {
   type IssueProjection,
   type IssueRehomeTarget,
   isAgentFieldSet,
-  isIssueStage,
   issueRefsPattern,
   joinMachinePath,
   type MachineId,
@@ -24,9 +23,13 @@ import {
   type UserId,
 } from '@podium/model'
 import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
-import { WorktreeFreeCommandBody, WorktreeFreeCommandResult } from '@podium/protocol/daemon'
+import {
+  type IssueWorkFolderPlan,
+  type IssueWorktreeWrite,
+  WorktreeFreeCommandBody,
+  WorktreeFreeCommandResult,
+} from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
-import { TRPCError } from '@trpc/server'
 import {
   type CommandAttribution,
   type CommandPrincipal,
@@ -39,10 +42,12 @@ import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
 import type { LocalRefreshChange } from '../../local-refresh'
-import type { MachineCommandView } from '../../machine-commands'
+import { MachineCommandRefusedError, type MachineCommandView } from '../../machine-commands'
 import { shellActivityInputs } from '../../sessions/session-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
+import { issueWorktreeColumnsOf } from '../issue-worktree-end'
+import { createWorktreeEnsure } from '../worktree-ensure-command'
 import { registerWorktreeFreeApplier } from '../worktree-free-command'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueAttentionModule } from './attention'
@@ -50,14 +55,13 @@ import type { IssueStore } from './core'
 import type { IssueCrudModule } from './crud'
 import { IssueEpicIntegrationModule } from './integration'
 import type { IssueCommentsMailModule } from './mail'
-import { missingParentBranchRefusal } from './parent-branch'
 import { IssueRefusal } from './refusal'
 import type { CreateIssueInput, IssueWriter } from './types'
 import { IssueWorktreeGcModule } from './worktree-gc'
 
 const log = createLogger('server:issues')
 
-function missingGitReference(output: string, ref: string): boolean {
+function _missingGitReference(output: string, ref: string): boolean {
   return output.split(/\r?\n/u).includes(`fatal: invalid reference: ${ref}`)
 }
 
@@ -180,9 +184,7 @@ export class IssueGitWorkflowModule {
     this.tryWorktreeGcObserved = this.tryWorktreeGcObserved.bind(this)
     this.listReclaimableWorktrees = this.listReclaimableWorktrees.bind(this)
     this.releaseReclaimableWorktrees = this.releaseReclaimableWorktrees.bind(this)
-    this.ensureWorktree = this.ensureWorktree.bind(this)
     this.resumeWorktreePlan = this.resumeWorktreePlan.bind(this)
-    this.settleResumeWorktree = this.settleResumeWorktree.bind(this)
     this.cleanup = this.cleanup.bind(this)
     this.integrate = this.integrate.bind(this)
     this.addSession = this.addSession.bind(this)
@@ -361,32 +363,12 @@ export class IssueGitWorkflowModule {
   }
 
   /**
-   * Starts in flight, by issue id (POD-6119). A second start of the same issue —
-   * a double click, or a retry sent before the first answered — joins the first
-   * instead of racing it to a second worktree add or a second spawn.
+   * START AN ISSUE (POD-8068): rows only, in one transaction ({@link startOnce}). Two starts of
+   * one issue, in one process or two, are decided by the row: the second re-reads the issue in
+   * its transaction and answers the started no-op.
    */
-  private readonly startsInFlight = new Map<string, Promise<IssueStartResult>>()
-
   async start(id: string, agentKind?: string, opts?: IssueStartOptions): Promise<IssueStartResult> {
-    const key = await this.store.resolveRef(id)
-    const running = this.startsInFlight.get(key)
-    if (running) {
-      // A joiner gets the first start's result, so it may not ask for anything else.
-      if (agentKind || opts?.model || opts?.effort || opts?.agentProfile || opts?.credential) {
-        throw new IssueRefusal(
-          'this issue is already starting — wait for that start to finish, then use ' +
-            '`podium issue add-session` to spawn a session with a different agent or model.',
-        )
-      }
-      return await running
-    }
-    const started = this.startOnce(key, agentKind, opts)
-    this.startsInFlight.set(key, started)
-    try {
-      return await started
-    } finally {
-      if (this.startsInFlight.get(key) === started) this.startsInFlight.delete(key)
-    }
+    return await this.startOnce(await this.store.resolveRef(id), agentKind, opts)
   }
 
   /**
@@ -419,19 +401,9 @@ export class IssueGitWorkflowModule {
    * effect record now, rather than a machine refusal. Undefined when the
    * command has work for a machine. Reads only: nothing is written.
    */
-  async answerWithoutMachine(
-    command: 'start' | 'addSession' | 'addShell' | 'cleanup',
-    id: string,
-    opts?: IssueStartOptions,
-  ): Promise<unknown> {
+  async answerWithoutMachine(command: 'cleanup', id: string): Promise<unknown> {
     const row = await this.store.rowOrThrow(await this.store.resolveRef(id))
     switch (command) {
-      case 'start':
-        return await this.startedNoOp(row, opts)
-      case 'addSession':
-      case 'addShell':
-        if (!row.worktreePath && !row.branch) throw new IssueRefusal('issue not started')
-        return undefined
       case 'cleanup': {
         const refusal = this.cleanupRefusal(row)
         if (refusal === undefined) return undefined
@@ -459,7 +431,7 @@ export class IssueGitWorkflowModule {
   ): Promise<IssueStartResult> {
     // `let`, because this draft does NOT survive the worktree phase below — see the
     // re-draft after it (POD-3373).
-    let row = await this.store.draftOrThrow(id)
+    const row = await this.store.draftOrThrow(id)
     /**
      * A WORKTREE AND NO SESSION AT ALL is a start that cut the worktree and then
      * failed to spawn (POD-6119). Reporting that as "already started" told a retry
@@ -469,7 +441,6 @@ export class IssueGitWorkflowModule {
      */
     const started = await this.startedNoOp(row, opts)
     if (started !== undefined) return started
-    const resumePath = row.worktreePath ?? null
     // A --profile named here persists like --model, and (as in update) hands the
     // profile the agent pick: stored fields not named in this call become `auto`.
     // Resolved before any mutation, so an unknown name changes nothing.
@@ -503,7 +474,8 @@ export class IssueGitWorkflowModule {
     // Where the worktree is cut: the issue's pin, else its profile's machine.
     const homeMachineId = launch.machineId ?? undefined
     const startMachineId =
-      homeMachineId ?? (await this.store.d.resolveMachine(undefined, resumePath ?? row.repoPath))
+      homeMachineId ??
+      (await this.store.d.resolveMachine(undefined, row.worktreePath ?? row.repoPath))
     // Refuse an unavailable EXPLICIT model/effort BEFORE mutating any start state
     // (worktree, branch, stage, and the issue's own profile). A
     // refused `--model` must not be left on the issue for the next start to inherit.
@@ -537,230 +509,93 @@ export class IssueGitWorkflowModule {
       ...(explicitProfileId ? { agentProfileId: explicitProfileId } : {}),
     }
 
-    // Branch preserved after free/archive (worktreePath null, branch set): attach the
-    // existing branch — do NOT `worktree add -b`, which fails because the branch is
-    // still there. Same rebuild as resume (`ensureWorktree` → worktreeAddExisting).
-    // Fresh starts (no branch) take the create path below.
-    let path: string
-    /** What the worktree phase established, applied to the draft cut AFTER it. */
-    const established: { branch?: string; machineId?: MachineId; repoPath?: string } = {}
-    if (resumePath) {
-      path = resumePath
-      established.machineId = await this.store.resolveWorktreeMachine(startMachineId, path)
-    } else if (row.branch) {
-      const ensured = await this.ensureWorktree(id, startMachineId)
-      if (!ensured.ok || !ensured.worktreePath) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: ensured.output || 'failed to recreate worktree from branch',
+    // THE PLANNED WORKTREE (POD-8068), from rows only: the server never touches git for a
+    // start. The daemon makes or adopts the folder as the first step of the run (a first
+    // start's `session.run`, or a `worktree.ensure` when the issue has sessions already), and
+    // the run's end writes the issue from what this start wrote. The machine need not be
+    // online: the run waits for it.
+    if (startMachineId === undefined) {
+      throw new IssueRefusal(`no machine for this worktree: ${row.worktreePath ?? row.repoPath}`)
+    }
+    const planned = await this.planStartWorktree(row, homeMachineId, startMachineId)
+    // THE START IN ONE TRANSACTION: the issue's columns, its planned worktree, and the session
+    // row with its run (or the `worktree.ensure`). A failure writes none of them.
+    return await this.store.d.store.transact(async (): Promise<IssueStartResult> => {
+      // RE-READ IN THE TRANSACTION (B9): of two starts of one issue, the second finds the first's
+      // planned worktree and session and answers the started no-op. No per-process single
+      // flight: the row is the arbiter.
+      const at = await this.store.draftOrThrow(id)
+      const again = await this.startedNoOp(at, opts)
+      if (again !== undefined) return again
+      const before = issueWorktreeColumnsOf(at)
+      Object.assign(at, profile)
+      at.branch = planned.branch
+      at.machineId = planned.machineId
+      at.repoPath = planned.repoPath
+      at.worktreePath = planned.path
+      at.worktreePendingSince = this.store.now()
+      // Starting a CLOSED issue is an explicit reopen (#24): clear the closed
+      // markers so the issue doesn't get a live worktree while staying
+      // derived-closed (invisible to ready/open). Emitted as issue.reopened so
+      // the closed-predicate flip is observable like every other reopen path.
+      const wasClosed = this.store.isClosed(at)
+      if (wasClosed) {
+        at.closedReason = null
+        at.closedAt = null
+        at.supersededBy = null
+        at.duplicateOf = null
+        // …including the tuck-away dismissal (POD-333), same as update()'s reopen:
+        // work picked back up must not carry a stale fold into its next close.
+        // EVERY member's fold (POD-6291): the start is about the task, so another
+        // member's tuck must not survive it either.
+        await this.store.clearIssueMarkerForAll(this.store.serverWriter, at.id, 'tuckedAt')
+      }
+      const stageBefore = before.stage
+      at.stage = 'in_progress'
+      // A start no longer stamps `agent:<kind>` into `assignee` (POD-6287): the
+      // assignee is the task's accountable human, and an agent starting work
+      // never changes who that is.
+      const wire = await this.store.persistRow(this.store.serverWriter, at)
+      const issueWorktree: IssueWorktreeWrite = {
+        issueId: at.id,
+        before,
+        wrote: issueWorktreeColumnsOf(at),
+      }
+      if (wasClosed) {
+        await this.store.emitEvent('issue.reopened', at.id, {
+          seq: at.seq,
+          ...(at.parentId ? { parentId: at.parentId } : {}),
         })
       }
-      path = ensured.worktreePath
-    } else {
-      /**
-       * A machine-pinned start has to reach the target BEFORE the worktree add (POD-1424).
-       *
-       * Two things had to be true and neither was. The repository has to be resolved by
-       * IDENTITY, because two machines have two layouts and comparing the source path
-       * literally made a present repo read as absent; and the start point has to EXIST
-       * there, because `worktree add <path> <startPoint>` fails on a start point the
-       * target cannot resolve — and our own branches are on no shared remote, so a clone
-       * cannot fetch them.
-       *
-       * ORDER IS THE PROPERTY. This runs first and the worktree add uses the path it
-       * returns: the repo path on the TARGET, which is not `row.repoPath`.
-       * requireMachineForRepo keeps its job and now runs AFTER, against the resolved path,
-       * so what it still catches — an offline machine — is exactly what it has an
-       * actionable message for.
-       *
-       * The move is committed through `rehome` rather than by assigning `row.repoPath`
-       * here, because repoPath and machineId have to travel together — the file-browser
-       * root, the sidebar's worktree and the cwd the next agent spawns into are all
-       * derived from the pair, and `rehome` is the guarded transition that already moves
-       * them as one.
-       */
-      let startRepoPath = row.repoPath
-      let startPoint = row.parentBranch
-      if (homeMachineId && this.store.d.prepareMachineStart) {
-        const prepared = await this.store.d
-          .prepareMachineStart({
-            repoPath: row.repoPath,
-            machineId: homeMachineId,
-            ...(row.parentBranch ? { startPoint: row.parentBranch } : {}),
-          })
-          .catch(async (err: unknown) => {
-            throw (await this.missingParentBranch(row)) ?? err
-          })
-        startRepoPath = prepared.repoPath
-        // A bundled branch lands as OBJECTS, not as a ref, so the branch name does not
-        // resolve on the target even though its commit does. prepareMachineStart hands
-        // back whatever the target can actually resolve — the name when it was already
-        // there, a commit id when it had to be shipped.
-        if (prepared.startPoint) startPoint = prepared.startPoint
+      if (stageBefore !== 'in_progress') {
+        await this.store.emitEvent('issue.started', at.id, {
+          seq: at.seq,
+          branch: at.branch,
+          worktreePath: at.worktreePath,
+        })
       }
-      // Refuse a foreign repository BEFORE creating anything (POD-1461). The same identity
-      // rule rehome applies: a target whose repoId differs would renumber this issue into
-      // another repo. Checked here rather than after the add, so a refusal costs nothing.
-      if (startRepoPath !== row.repoPath && !(await this.isSameRepoIdentity(row, startRepoPath))) {
-        throw new IssueRefusal(
-          `refusing to start on ${startRepoPath}: it is not the same repository as ${row.repoPath}`,
-        )
-      }
-      if (homeMachineId) await this.store.d.requireMachineForRepo?.(homeMachineId, startRepoPath)
-      const branch = this.store.slug(row.seq, row.title)
-      path = this.worktreePathFor(startRepoPath, branch)
-      // Freeze the SAME repo-affine/default choice repoOp used to make internally.
-      // Persisting and routing with one value records where the worktree was actually
-      // created without changing which daemon receives the operation.
-      const worktreeMachineId = await this.store.resolveWorktreeMachine(
-        startMachineId,
-        startRepoPath,
+      const existing = (await this.store.sessionsFor(at)).filter(
+        (session) => !session.archived && session.status !== 'exited',
       )
-      const res = await this.store.d.repoOp(
-        'worktreeAdd',
-        startRepoPath,
-        { path, branch, ...(startPoint ? { startPoint } : {}) },
-        worktreeMachineId,
-      )
-      if (!res.ok) {
-        throw (
-          // Same checkout as the source: ask it. A pinned start onto another layout
-          // already had its start point shipped, so a missing parent is not why.
-          (startRepoPath === row.repoPath
-            ? await this.missingParentBranch(row, worktreeMachineId)
-            : null) ??
-          new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: `worktree add failed: ${res.output}`,
-          })
-        )
-      }
-      // POD-665: the daemon just created this worktree out from under connected
-      // clients — nudge them to re-fetch repos rather than sit invisible until reload.
-      this.store.d.onWorktreesChanged?.(row.repoPath, worktreeMachineId)
-      established.branch = branch
-      established.machineId = worktreeMachineId
-      /**
-       * repoPath TRAVELS WITH the worktree (POD-1461).
-       *
-       * Leaving it on the source produced an inconsistent row — repoPath on one machine,
-       * worktreePath and machineId on another — and every later operation that derives a
-       * path from that pair then sent one machine's path to the other. Observed: stopping
-       * such a session ran `git -C <source>/podium worktree remove <target>/...` and died
-       * with "Permission denied", orphaning the checkout on the target.
-       *
-       * Handoff never had this bug because it commits through rehome, which moves the pair
-       * as one. This is the same move, so it obeys the same rule; the identity guard above
-       * is rehome's, applied before anything was built.
-       */
-      established.repoPath = startRepoPath
-    }
-    /**
-     * RE-DRAFT: THE WORKTREE PHASE COMMITTED, SO THE DRAFT ABOVE IS SPENT [POD-3373].
-     *
-     * A draft is a copy pinned to the revision it was cut from, and it may not span a
-     * write to its own row (`IssueRegistry`, spec §3.6 (b)). The `row.branch` path
-     * above breaks that: `ensureWorktree` takes a SECOND, independent draft of this
-     * same issue and commits repoPath/machineId/worktreePath onto it. Continuing on
-     * the first draft was wrong in both directions — it carried none of the worktree
-     * fields that write established, so persisting it reverted worktreePath to the
-     * null the free left behind, and its pin was one revision stale, so
-     * `upsertIssue`'s expectedRevision precondition refused the write outright.
-     *
-     * The refusal is the precondition doing its job: this is the silently-lost write
-     * it was added to catch, and under the shared-row model start() only appeared to
-     * work because ensureWorktree's assignments landed on the very object start()
-     * held. NOT a race — one operation writing one row through two drafts — so the
-     * answer is neither a retry nor a wider precondition. It is to build on what the
-     * sub-operation committed, which is what re-cutting the draft here does: the new
-     * draft carries ensureWorktree's fields and is pinned to the revision it wrote.
-     *
-     * Unconditional rather than only on the `row.branch` path, because the rule is
-     * about the await, not about which branch took it: `prepareMachineStart` is a
-     * daemon-supplied callback on the other path, and a draft cut before it must not
-     * be the one that outlives it either.
-     */
-    row = await this.store.draftOrThrow(id)
-    Object.assign(row, profile)
-    if (established.branch !== undefined) row.branch = established.branch
-    if (established.machineId !== undefined) row.machineId = established.machineId
-    if (established.repoPath !== undefined) row.repoPath = established.repoPath
-    row.worktreePath = path
-    // Starting a CLOSED issue is an explicit reopen (#24): clear the closed
-    // markers so the issue doesn't get a live worktree while staying
-    // derived-closed (invisible to ready/open). Emitted as issue.reopened so
-    // the closed-predicate flip is observable like every other reopen path.
-    const wasClosed = this.store.isClosed(row)
-    if (wasClosed) {
-      row.closedReason = null
-      row.closedAt = null
-      row.supersededBy = null
-      row.duplicateOf = null
-      // …including the tuck-away dismissal (POD-333), same as update()'s reopen:
-      // work picked back up must not carry a stale fold into its next close.
-      // EVERY member's fold (POD-6291): the start is about the task, so another
-      // member's tuck must not survive it either.
-      await this.store.clearIssueMarkerForAll(this.store.serverWriter, row.id, 'tuckedAt')
-    }
-    /** What a failed spawn puts back (POD-6119), read off the draft this start writes. */
-    const before = { stage: row.stage }
-    row.stage = 'in_progress'
-    // A start no longer stamps `agent:<kind>` into `assignee` (POD-6287): the
-    // assignee is the task's accountable human, and an agent starting work
-    // never changes who that is.
-    const wire = await this.store.persistRow(this.store.serverWriter, row)
-    if (wasClosed) {
-      await this.store.emitEvent('issue.reopened', row.id, {
-        seq: row.seq,
-        ...(row.parentId ? { parentId: row.parentId } : {}),
-      })
-    }
-    // A resumed start already announced itself, unless a failed spawn had put it back.
-    if (!resumePath || before.stage !== 'in_progress') {
-      await this.store.emitEvent('issue.started', row.id, {
-        seq: row.seq,
-        branch: row.branch,
-        worktreePath: row.worktreePath,
-      })
-    }
-    const existing = (await this.store.sessionsFor(row)).filter(
-      (session) => !session.archived && session.status !== 'exited',
-    )
-    if (existing.length > 0) {
-      for (const session of existing) {
-        if (session.cwd !== path) {
-          await this.store.d.setSessionCwd?.(this.store.serverWriter, session.sessionId, path)
+      if (existing.length > 0) {
+        // THE ISSUE HAS SESSIONS (B8): none is spawned; one `worktree.ensure` makes the folder,
+        // and its end moves each of these sessions into it, only while it is still where it is
+        // now. Sessions on another machine stay where they are.
+        const onMachine = existing.filter((session) => session.machineId === planned.machineId)
+        await this.createEnsure(planned, issueWorktree, onMachine, sessionOwnerFor(at, opts))
+        return {
+          ...wire,
+          machine: existing[0]?.machineId
+            ? ((await this.store.d.machineName?.(existing[0].machineId)) ?? existing[0].machineId)
+            : 'local',
         }
       }
-      const originId = (await this.store.deps.store.issues.listIssueDeps(row.id)).find(
-        (dep) => dep.type === 'discovered-from',
-      )?.toId
-      if (originId) {
-        void this.releaseWorktreeIfIdle(
-          originId,
-          systemPrincipal(this.store.deps.store.workspaceId, 'start'),
-        ).catch((err: unknown) => {
-          log.warn('could not release vacated origin worktree', {
-            err,
-            originId,
-            issueId: row.id,
-          })
-        })
-      }
-      return {
-        ...wire,
-        machine: existing[0]?.machineId
-          ? ((await this.store.d.machineName?.(existing[0].machineId)) ?? existing[0].machineId)
-          : 'local',
-      }
-    }
-    // The human summary leads; the technical brief follows verbatim.
-    const initialPrompt = [row.description.trim(), row.brief ?? ''].filter(Boolean).join('\n\n')
-    const spawned = await this.store.d
-      .spawnSession({
+      // The human summary leads; the technical brief follows verbatim.
+      const initialPrompt = [at.description.trim(), at.brief ?? ''].filter(Boolean).join('\n\n')
+      const spawned = await this.store.d.spawnSession({
         ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
-        cwd: path,
-        issueId: row.id,
+        cwd: planned.path,
+        issueId: at.id,
         agentKind: launch.agent,
         model: selection.model,
         effort: selection.effort,
@@ -768,56 +603,127 @@ export class IssueGitWorkflowModule {
         ...(initialPrompt ? { initialPrompt } : {}),
         ...(launch.agentProfileId ? { agentProfileId: launch.agentProfileId } : {}),
         ...(credentialId !== undefined ? { credentialId } : {}),
-        spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: row.id }),
-        ...sessionOwnerFor(row, opts),
-        ...(row.machineId ? { machineId: row.machineId } : {}),
+        spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: at.id }),
+        ...sessionOwnerFor(at, opts),
+        machineId: planned.machineId,
+        workFolder: planned.plan,
+        issueWorktree: { ...issueWorktree, issueStart: true },
       })
-      .catch(async (err: unknown) => {
-        if (before.stage === 'proposed') await this.returnToProposals(row.id)
-        throw err
-      })
+      return {
+        ...wire,
+        agentId: spawned.agentId ?? spawned.sessionId,
+        harness: spawned.harness ?? launch.agent,
+        model:
+          spawned.model === undefined
+            ? selection.model === 'auto'
+              ? null
+              : selection.model
+            : spawned.model,
+        effort:
+          spawned.effort === undefined
+            ? selection.effort === 'auto'
+              ? null
+              : selection.effort
+            : spawned.effort,
+        machine: spawned.machine,
+      }
+    })
+  }
+
+  /**
+   * THE WORKTREE A START PLANS (POD-8068), from rows only. A recorded worktree is adopted where
+   * it is (its branch must exist). A preserved branch with no worktree (freed or archived) gets
+   * the canonical path for that branch on the start's machine, and the branch must exist there:
+   * a missing one fails the run `missing-branch` ("<branch> is not on <machine>"; bringing it
+   * over is POD-8071's). A fresh start names its branch and makes it from the parent branch on
+   * the start's machine, in that machine's checkout of the repository (resolved by identity,
+   * POD-1571); a parent branch missing there fails the run `missing-parent-branch`, and a
+   * repository missing there `missing-repository` (cloning it is POD-8115's).
+   */
+  private async planStartWorktree(
+    row: IssueRow,
+    homeMachineId: MachineId | undefined,
+    startMachineId: MachineId,
+  ): Promise<{
+    readonly path: string
+    readonly branch: string
+    readonly machineId: MachineId
+    readonly repoPath: string
+    readonly plan: IssueWorkFolderPlan
+  }> {
+    if (row.worktreePath && row.branch) {
+      const machineId = await this.store.resolveWorktreeMachine(startMachineId, row.worktreePath)
+      const repoPath = row.repoPath
+      return {
+        path: row.worktreePath,
+        branch: row.branch,
+        machineId,
+        repoPath,
+        plan: { issueId: row.id, repoPath, path: row.worktreePath, branch: row.branch },
+      }
+    }
+    const machineId = homeMachineId ?? startMachineId
+    // Only a pinned start can land in another machine's checkout (POD-1424): an unpinned one
+    // runs where the repository was reported.
+    const repoPath = homeMachineId
+      ? await this.repoPathOnMachine(row.repoPath, homeMachineId)
+      : row.repoPath
+    // Refuse a foreign repository BEFORE writing anything (POD-1461): a target whose repoId
+    // differs would renumber this issue into another repo.
+    if (repoPath !== row.repoPath && !(await this.isSameRepoIdentity(row, repoPath))) {
+      throw new IssueRefusal(
+        `refusing to start on ${repoPath}: it is not the same repository as ${row.repoPath}`,
+      )
+    }
+    if (row.branch) {
+      const path = this.worktreePathFor(repoPath, row.branch)
+      return {
+        path,
+        branch: row.branch,
+        machineId,
+        repoPath,
+        plan: { issueId: row.id, repoPath, path, branch: row.branch },
+      }
+    }
+    const branch = this.store.slug(row.seq, row.title)
+    const path = this.worktreePathFor(repoPath, branch)
     return {
-      ...wire,
-      agentId: spawned.agentId ?? spawned.sessionId,
-      harness: spawned.harness ?? launch.agent,
-      model:
-        spawned.model === undefined
-          ? selection.model === 'auto'
-            ? null
-            : selection.model
-          : spawned.model,
-      effort:
-        spawned.effort === undefined
-          ? selection.effort === 'auto'
-            ? null
-            : selection.effort
-          : spawned.effort,
-      machine: spawned.machine,
+      path,
+      branch,
+      machineId,
+      repoPath,
+      plan: {
+        issueId: row.id,
+        repoPath,
+        path,
+        branch,
+        create: row.parentBranch ? { startPoint: `refs/heads/${row.parentBranch}` } : {},
+      },
     }
   }
 
   /**
-   * A PROPOSAL WHOSE START FAILED TO SPAWN GOES BACK TO PROPOSED (POD-6119).
-   *
-   * Start on a proposal is the operator's promote-and-start. If the spawn throws,
-   * nothing runs, yet the issue already reads `in_progress`: it would leave the
-   * proposals with its Start and Dismiss actions and sit in the tree as an idle
-   * task nobody chose to park. Putting the stage back keeps it where the decision
-   * is made; the worktree stays, and the next Start resumes from it (see the
-   * resume in {@link startOnce}). Best effort: the spawn's own error is what the
-   * caller must see, so a failure here is only logged.
+   * One `worktree.ensure` for a start of an issue that has sessions (B8), in the start's
+   * transaction. A refusal (a full backlog, an unknown machine) refuses the start with its
+   * reason: nothing of the start is written.
    */
-  private async returnToProposals(id: string): Promise<void> {
+  private async createEnsure(
+    planned: { readonly machineId: MachineId; readonly plan: IssueWorkFolderPlan },
+    issueWorktree: IssueWorktreeWrite,
+    sessions: readonly { readonly sessionId: string; readonly cwd: string }[],
+    owner: { readonly ownerUserId?: UserId },
+  ): Promise<void> {
     try {
-      const row = await this.store.draftOrThrow(id)
-      if (row.stage !== 'in_progress' || (await this.store.factsFor(row)).length > 0) return
-      row.stage = 'proposed'
-      await this.store.persistRow(this.store.serverWriter, row)
-    } catch (err) {
-      log.warn('could not return a proposal to proposed after its start failed', {
-        err,
-        issueId: id,
+      await createWorktreeEnsure(this.store.d.store, {
+        machineId: planned.machineId,
+        plan: planned.plan,
+        issueWorktree,
+        sessions: sessions.map((session) => ({ id: session.sessionId, cwd: session.cwd })),
+        ...(owner.ownerUserId ? { onBehalfOf: owner.ownerUserId } : {}),
       })
+    } catch (error) {
+      if (error instanceof MachineCommandRefusedError) throw new IssueRefusal(error.message)
+      throw error
     }
   }
 
@@ -873,6 +779,12 @@ export class IssueGitWorkflowModule {
     // ephemeral maps below are keyed by the issue id, never by a ref.
     const id = planned.id
     if (!planned.worktreePath || !planned.branch) throw new IssueRefusal('issue not started')
+    // A planned worktree is not made yet (POD-8068): its run's first step makes it.
+    if (planned.worktreePendingSince) {
+      throw new IssueRefusal(
+        `the worktree of #${planned.seq} is not made yet — try again once its session has started`,
+      )
+    }
     const worktreePath = planned.worktreePath
     const branch = planned.branch
     const { parentBranch, repoPath } = planned
@@ -1193,6 +1105,10 @@ export class IssueGitWorkflowModule {
       issue: await this.store.projection(await this.store.rowOrThrow(id)),
       worktreeFreed: false,
     })
+    // A planned worktree is being made (POD-8068): the run that makes it owns it.
+    if (at.worktreePendingSince) {
+      return await refuse('refusing free: the worktree is being made by a starting session')
+    }
     if (!at.worktreePath) {
       return {
         ok: true,
@@ -1478,7 +1394,7 @@ export class IssueGitWorkflowModule {
    *
    * A `session.run` command carries this plan; the session's daemon makes the worktree itself
    * (`apps/daemon/src/runtime/session-run-command.ts`) and the server writes the outcome when
-   * the result arrives ({@link settleResumeWorktree}). The paths are the ones the server's
+   * the result arrives (`run-end.ts`, POD-8068, from the issue's columns the hand-over read). The paths are the ones the server's
    * own repair used: the recorded worktree when the issue is homed on the requested machine and
    * its repository resolves to the same checkout there, else the canonical path for the branch;
    * the fallback is the local branch `resume/<branch>` from the parent branch, then `HEAD`.
@@ -1527,282 +1443,6 @@ export class IssueGitWorkflowModule {
         },
       },
     }
-  }
-
-  /**
-   * THE OUTCOME OF A RESUME'S WORK FOLDER, written when the `session.run` result arrives
-   * (POD-7680): the issue is homed where the worktree is, and a fallback branch is recorded
-   * with the `system:resume` comment the server's own repair wrote. Idempotent: a second call
-   * with the same outcome writes nothing. A fallback is not recorded over an issue whose branch
-   * moved on meanwhile.
-   */
-  async settleResumeWorktree(
-    id: string,
-    outcome: {
-      machineId: MachineId
-      repoPath: string
-      path: string
-      branch: string
-      /** The branch the plan asked for, when the fallback was taken. */
-      requestedBranch?: string
-    },
-  ): Promise<void> {
-    const row = await this.store.draftOrThrow(id)
-    const fallback =
-      outcome.requestedBranch !== undefined && outcome.requestedBranch !== outcome.branch
-    if (fallback && row.branch !== outcome.requestedBranch && row.branch !== outcome.branch) {
-      log.warn('the issue changed while a resume prepared its fallback branch; not recorded', {
-        issueId: row.id,
-        branch: row.branch,
-        fallback: outcome.branch,
-      })
-      return
-    }
-    const branchChanged = fallback && row.branch !== outcome.branch
-    if (
-      !branchChanged &&
-      row.repoPath === outcome.repoPath &&
-      row.machineId === outcome.machineId &&
-      row.worktreePath === outcome.path
-    ) {
-      return
-    }
-    row.repoPath = outcome.repoPath
-    row.machineId = asMachineId(outcome.machineId)
-    row.worktreePath = outcome.path
-    if (branchChanged) row.branch = outcome.branch
-    await this.store.persistRow(this.store.serverWriter, row)
-    this.store.d.onWorktreesChanged?.(row.repoPath, row.machineId ?? undefined)
-    if (!branchChanged) return
-    try {
-      await this.commentsMail().addComment(
-        this.store.serverWriter,
-        row.id,
-        'system:resume',
-        `Branch '${outcome.requestedBranch}' was unavailable. The session will resume on '${outcome.branch}'.`,
-        systemPrincipal(this.store.deps.store.workspaceId, 'resume'),
-      )
-    } catch (error) {
-      log.warn('could not record the resume branch change in an issue comment', {
-        issueId: row.id,
-        error,
-      })
-    }
-  }
-
-  /**
-   * Ensure the issue's worktree exists on disk for the preserved branch
-   * Used on resume after stop/archive freed the working copy,
-   * and by `start` / `addSession` when a NEW agent needs the same rebuild.
-   * Idempotent when the worktree is already present.
-   */
-  async ensureWorktree(
-    id: string,
-    requestedMachineId?: MachineId,
-  ): Promise<{ ok: boolean; output: string; worktreePath: string | null; issue: IssueProjection }> {
-    /**
-     * NO DRAFT SPANS THE WORKTREE BUILD [POD-3375].
-     *
-     * A draft is a copy pinned to the revision it was cut from and may not span a
-     * write to its own row (`IssueRegistry`, spec §3.6 (b)). This method is the
-     * awaited callee POD-3373 caught `start()` on, and it has the same shape
-     * internally: a status probe, a `worktree add`, and an adoption re-probe, then a
-     * write of repoPath/machineId/worktreePath. Once the store is async each probe is
-     * a point where another request commits this row, so a draft cut at the top would
-     * both revert that request's fields and be refused by `upsertIssue`'s
-     * expectedRevision precondition.
-     *
-     * The prelude is a read, so it reads. The two writes below — the adoption-evidence
-     * machine stamp and the final establishment — cut their own draft where they
-     * happen, and the `output` strings deliberately quote the branch the operation
-     * RAN against rather than re-reading it, so the sentence describes what was done.
-     */
-    const at = await this.store.rowOrThrow(id)
-    // Preserve an explicit request/pin as-is. An unpinned operation is resolved at
-    // its actual cwd immediately before the operation, then that exact id is reused
-    // for routing and persisted if the operation establishes a worktree.
-    const pinnedMachineId = requestedMachineId ?? at.machineId ?? undefined
-    const repoPath = await this.repoPathOnMachine(at.repoPath, pinnedMachineId)
-    // A worktree path is machine-local. It is reusable only when the issue is
-    // already homed on the requested machine AND its repository resolves to the
-    // same checkout there. Otherwise it is a stale source-machine path and the
-    // target must use its own canonical location.
-    //
-    // Repo sameness is IDENTITY, not string equality (POD-1571 / POD-1898): the same
-    // checkout is registered at a different path per machine, so `row.repoPath` and the
-    // machine-resolved `repoPath` legitimately differ while naming one repository.
-    // Comparing them literally nulled the recorded worktree of an issue already homed
-    // here, skipped the "already present" branch, and recreated onto the live directory
-    // — `fatal: ... already exists`.
-    const homeMatches =
-      requestedMachineId === undefined ||
-      (at.machineId === requestedMachineId &&
-        (await this.repoPathOnMachine(at.repoPath, at.machineId)) === repoPath)
-    const recordedWorktreePath = homeMatches ? at.worktreePath : null
-    if (recordedWorktreePath) {
-      const statusMachineId = await this.store.resolveWorktreeMachine(
-        pinnedMachineId,
-        recordedWorktreePath,
-      )
-      const st = await this.store.d.readRepo(
-        'status',
-        recordedWorktreePath,
-        undefined,
-        statusMachineId,
-      )
-      if (st.ok) {
-        // Confirming a recorded checkout is adoption evidence: persist the exact
-        // machine that successfully inspected the path. Drafted here, after the
-        // probe, and the null test re-read with it — another writer may have homed
-        // this issue while the status ran, and its answer is the one that counts.
-        const confirmed = await this.store.draftOrThrow(id)
-        if (confirmed.machineId === null) {
-          confirmed.machineId = statusMachineId
-          await this.store.persistRow(this.store.serverWriter, confirmed)
-        }
-        return {
-          ok: true,
-          output: 'worktree already present',
-          worktreePath: recordedWorktreePath,
-          issue: await this.store.projection(confirmed),
-        }
-      }
-      // Path recorded but missing — fall through to recreate at the same path
-      // when possible, else the canonical path for the branch.
-      if (!/cannot change to .*: no such file or directory/i.test(st.output)) {
-        return {
-          ok: false,
-          output: `cannot inspect worktree: ${st.output}`,
-          worktreePath: recordedWorktreePath,
-          issue: await this.store.projection(await this.store.rowOrThrow(id)),
-        }
-      }
-    }
-    // Re-read after the probe above: a `start()` in the gap may have minted the
-    // branch this recreate needs, and the copy taken before it would not show it.
-    const current = await this.store.rowOrThrow(id)
-    const originalBranch = current.branch
-    if (!originalBranch) {
-      return {
-        ok: false,
-        output: 'no branch recorded — cannot recreate worktree',
-        worktreePath: null,
-        issue: await this.store.projection(current),
-      }
-    }
-    // The repository is on the PINNED machine at that machine's path, which is not
-    // row.repoPath when the layouts differ (POD-1571). Resolve by identity first, then
-    // guard — and run the recreate itself against the resolved path, since `git -C
-    // <source path>` on the target names a directory that is not there.
-    const worktreeMachineId = await this.store.resolveWorktreeMachine(pinnedMachineId, repoPath)
-    const branch = originalBranch
-    const path = recordedWorktreePath ?? this.worktreePathFor(repoPath, branch)
-    // Keep the old implicit behavior: only explicit requests/pins use this pre-flight.
-    // A repo-affine/default selection used to flow straight through repoOp.
-    if (pinnedMachineId) await this.store.d.requireMachineForRepo?.(pinnedMachineId, repoPath)
-    let res = await this.store.d.repoOp(
-      'worktreeAddExisting',
-      repoPath,
-      { path, branch },
-      worktreeMachineId,
-    )
-    if (!res.ok && missingGitReference(res.output, branch)) {
-      // A session can still be on its previous machine after the issue moved.
-      // Give the exact branch the first chance, with time left for the local
-      // fallback. Only the returned commit gets a worktree, even if the
-      // transfer eventually finishes after its deadline.
-      let recovered: string | undefined
-      if (at.machineId && at.machineId !== worktreeMachineId && this.store.d.recoverIssueBranch) {
-        try {
-          const transfer = this.store.d.recoverIssueBranch({
-            sourceRepoPath: at.repoPath,
-            sourceMachineId: at.machineId,
-            targetRepoPath: repoPath,
-            targetMachineId: worktreeMachineId,
-            branch,
-          })
-          recovered = await transfer
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error)
-          res = {
-            ok: false,
-            output: `could not recover branch '${branch}' from the issue’s machine: ${reason}`,
-          }
-        }
-      }
-      if (recovered) {
-        res = await this.createResumeWorktree(repoPath, worktreeMachineId, path, branch, recovered)
-      }
-    }
-    // `already exists` is not a failure when what exists IS this issue's worktree on
-    // this issue's branch (POD-1898): adopt it rather than refusing a resume over a
-    // working copy that is right there. Anything else at that path still fails.
-    const adopted =
-      !res.ok && (await this.worktreeAlreadyThere(res.output, path, branch, worktreeMachineId))
-    if (!res.ok && !adopted) {
-      return {
-        ok: false,
-        output: `worktree recreate failed: ${res.output}`,
-        worktreePath: null,
-        issue: await this.store.projection(await this.store.rowOrThrow(id)),
-      }
-    }
-    const row = await this.store.draftOrThrow(id)
-    row.repoPath = repoPath
-    row.machineId = asMachineId(worktreeMachineId)
-    row.worktreePath = path
-    const issue = await this.store.persistRow(this.store.serverWriter, row)
-    this.store.d.onWorktreesChanged?.(row.repoPath, row.machineId ?? undefined)
-    return {
-      ok: true,
-      output: adopted
-        ? `worktree already present at ${path} on branch '${branch}'`
-        : `recreated worktree ${path} from branch '${branch}'`,
-      worktreePath: path,
-      issue,
-    }
-  }
-
-  private async createResumeWorktree(
-    repoPath: string,
-    machineId: MachineId,
-    path: string,
-    branch: string,
-    startPoint: string,
-  ): Promise<{ ok: boolean; output: string }> {
-    const res = await this.store.d.repoOp(
-      'worktreeAdd',
-      repoPath,
-      { path, branch, startPoint },
-      machineId,
-    )
-    // Resume after a partial or concurrent repair can attach the branch that
-    // was already created. Git refuses to overwrite it.
-    if (!res.ok && res.output.includes(`a branch named '${branch}' already exists`)) {
-      return await this.store.d.repoOp('worktreeAddExisting', repoPath, { path, branch }, machineId)
-    }
-    return res
-  }
-
-  /**
-   * Is the `worktree add` refusal just the worktree we wanted, already there (POD-1898)?
-   *
-   * Only for git's own "already exists" refusal, and only when a status at that path
-   * succeeds AND reports the branch we asked for — an unrelated directory, a detached
-   * head, or another branch checked out there is still a genuine failure.
-   */
-  private async worktreeAlreadyThere(
-    failure: string,
-    path: string,
-    branch: string,
-    machineId: MachineId | undefined,
-  ): Promise<boolean> {
-    if (!/already exists/i.test(failure)) return false
-    const st = await this.store.d.readRepo('status', path, undefined, machineId)
-    if (!st.ok) return false
-    // `git status --porcelain=v1 -b` opens with `## <branch>` (…`...<upstream>` when set).
-    const head = st.output.split('\n')[0]?.match(/^## ([^.\s]\S*?)(?:\.\.\..*)?$/)
-    return head?.[1] === branch
   }
 
   /**
@@ -2078,24 +1718,20 @@ export class IssueGitWorkflowModule {
   }
 
   /**
-   * Spawn another agent (or shell) on an already-started issue.
-   *
-   * When the checkout was freed but the branch survived (stop / archive —
-   * worktreePath null, branch set), rebuild via {@link ensureWorktree} first.
-   * That is the same attach path resume uses; without it this threw
-   * "issue not started" and left the only re-entry through an old session.
-   *
-   * Return type widens only on the rebuild branch (sync when the worktree is
-   * already present), keeping the common add-session path on the wire without
-   * an extra turn.
+   * ADD A SESSION TO A STARTED ISSUE (POD-8068): rows only, in one transaction. The session
+   * starts in the issue's worktree, and its run's first step makes or adopts it on the
+   * session's machine (`worktreePlan`, B10): a worktree that was freed while the branch
+   * survived (stop, archive) is planned again at the branch's path, and the issue records the
+   * planned path as pending until the run reports. Nothing waits for a machine, and nothing
+   * asks git: a branch missing on that machine fails the run (`missing-branch`).
    */
   async addSession(
     id: string,
     agentKind?: string,
     opts?: AddSessionOptions,
-  ): Promise<IssueProjection | Promise<IssueProjection>> {
+  ): Promise<IssueProjection> {
     const row = await this.store.rowOrThrow(id)
-    // The credential it named, before the worktree is rebuilt or anything spawns.
+    // The credential it named, before anything is written.
     if (opts?.credential !== undefined && agentKind !== 'shell') {
       const credentialId = await this.launchCredential(
         opts.credential,
@@ -2103,31 +1739,19 @@ export class IssueGitWorkflowModule {
       )
       opts = { ...opts, credentialId: credentialId ?? null }
     }
-    if (!row.worktreePath) {
-      if (!row.branch) throw new IssueRefusal('issue not started')
-      return this.ensureWorktree(id).then(async (ensured) => {
-        if (!ensured.ok || !ensured.worktreePath) {
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: ensured.output || 'failed to recreate worktree from branch',
-          })
-        }
-        return await this.spawnAddedSession(id, agentKind, opts)
-      })
-    }
-    return await this.spawnAddedSession(id, agentKind, opts)
+    if (!row.worktreePath && !row.branch) throw new IssueRefusal('issue not started')
+    return await this.spawnAddedSession(row, agentKind, opts)
   }
 
-  /** Shared spawn tail once a worktree path is known to exist on the issue. */
+  /** The added session's launch, read before its transaction; the rows written in one. */
   private async spawnAddedSession(
-    id: string,
+    row: IssueRow,
     agentKind?: string,
     opts?: AddSessionOptions,
   ): Promise<IssueProjection> {
-    const row = await this.store.rowOrThrow(id)
-    if (!row.worktreePath) throw new IssueRefusal('issue not started')
     // The person this session runs for, whose preferences fill every default.
     const starter = sessionOwnerFor(row, opts).ownerUserId
+    const launchCwd = row.worktreePath ?? row.repoPath
     // A shell is a shell: no profile, no candidates.
     const launch =
       agentKind === 'shell'
@@ -2139,14 +1763,15 @@ export class IssueGitWorkflowModule {
               model: row.defaultModel,
               effort: row.defaultEffort,
             },
-            row.worktreePath,
+            launchCwd,
             starter,
           )
     const kind = agentKind === 'shell' ? 'shell' : (launch?.agent ?? row.defaultAgent)
     const sessionMachineId =
       row.machineId ??
       launch?.machineId ??
-      (await this.store.d.resolveMachine(undefined, row.worktreePath))
+      (await this.store.d.resolveMachine(undefined, launchCwd))
+    if (!sessionMachineId) throw new IssueRefusal('no machine to add a session to this issue on')
     // Everything here is inherited from the issue's profile, so nothing here can
     // refuse the spawn: a value the catalog does not know falls back to `auto`
     // (POD-3911). `--force-unknown-model` keeps an unknown stored model as before.
@@ -2159,38 +1784,74 @@ export class IssueGitWorkflowModule {
         effort: row.defaultEffort,
       },
       settings: await this.store.settingsFor(row, starter),
-      catalog:
-        sessionMachineId === undefined || sessionMachineId === null
-          ? null
-          : await this.store.d.store.settings.getModelCatalog(sessionMachineId),
+      catalog: await this.store.d.store.settings.getModelCatalog(sessionMachineId),
       force: opts?.forceUnknownModel,
     })
-    // Guard against the path the repository has ON THE PIN, not the issue's own
-    // (POD-1571): comparing the source path literally made a present repo read as
-    // absent and refused every add-session to a machine with a different layout.
-    if (row.machineId) {
-      await this.store.d.requireMachineForRepo?.(
-        row.machineId,
-        await this.repoPathOnMachine(row.repoPath, row.machineId),
-      )
-    }
-    await this.store.d.spawnSession({
-      ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
-      cwd: row.worktreePath,
-      issueId: row.id,
-      agentKind: kind,
-      model: selection.model,
-      effort: selection.effort,
-      ...(selection.forced ? { forceUnknownModel: true } : {}),
-      spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: row.id }),
-      ...sessionOwnerFor(row, opts),
-      ...(sessionMachineId ? { machineId: sessionMachineId } : {}),
-      ...(launch?.agentProfileId ? { agentProfileId: launch.agentProfileId } : {}),
-      ...(opts?.credentialId !== undefined && kind !== 'shell'
-        ? { credentialId: opts.credentialId }
-        : {}),
+    return await this.store.d.store.transact(async (): Promise<IssueProjection> => {
+      const at = await this.store.draftOrThrow(row.id)
+      if (!at.worktreePath && !at.branch) throw new IssueRefusal('issue not started')
+      const pinned = Boolean(at.machineId ?? launch?.machineId)
+      const where = await this.worktreePlan(at, sessionMachineId, pinned)
+      await this.store.d.spawnSession({
+        ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+        cwd: where.cwd,
+        issueId: at.id,
+        agentKind: kind,
+        model: selection.model,
+        effort: selection.effort,
+        ...(selection.forced ? { forceUnknownModel: true } : {}),
+        spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: at.id }),
+        ...sessionOwnerFor(at, opts),
+        machineId: sessionMachineId,
+        ...(launch?.agentProfileId ? { agentProfileId: launch.agentProfileId } : {}),
+        ...(opts?.credentialId !== undefined && kind !== 'shell'
+          ? { credentialId: opts.credentialId }
+          : {}),
+        ...(where.plan ? { workFolder: where.plan } : {}),
+        ...(where.issueWorktree ? { issueWorktree: where.issueWorktree } : {}),
+      })
+      return await this.store.projection(where.row)
     })
-    return await this.store.projection(row)
+  }
+
+  /**
+   * THE WORKTREE A SESSION ADDED TO A STARTED ISSUE RUNS IN (POD-8068, B10), in the caller's
+   * transaction, from rows only. An issue with a branch: the plan of {@link planStartWorktree}
+   * on the session's machine (the recorded worktree adopted, else the branch's path there), and
+   * when that moves the issue's worktree columns they are written now with the pending mark, for
+   * the run's end. An issue with a worktree and no branch (a shared checkout): that folder, no
+   * plan.
+   */
+  private async worktreePlan(
+    at: IssueRow,
+    machineId: MachineId,
+    pinned: boolean,
+  ): Promise<{
+    readonly cwd: string
+    readonly row: IssueRow
+    readonly plan?: IssueWorkFolderPlan
+    readonly issueWorktree?: IssueWorktreeWrite
+  }> {
+    if (!at.branch) return { cwd: at.worktreePath ?? at.repoPath, row: at }
+    const planned = await this.planStartWorktree(at, pinned ? machineId : undefined, machineId)
+    const before = issueWorktreeColumnsOf(at)
+    const moves =
+      at.worktreePath !== planned.path ||
+      at.machineId !== planned.machineId ||
+      at.repoPath !== planned.repoPath
+    if (moves) {
+      at.worktreePath = planned.path
+      at.machineId = planned.machineId
+      at.repoPath = planned.repoPath
+      at.worktreePendingSince = this.store.now()
+      await this.store.persistRow(this.store.serverWriter, at)
+    }
+    return {
+      cwd: planned.path,
+      row: at,
+      plan: planned.plan,
+      issueWorktree: { issueId: at.id, before, wrote: issueWorktreeColumnsOf(at) },
+    }
   }
 
   /**
@@ -2215,7 +1876,7 @@ export class IssueGitWorkflowModule {
   async addShell(
     id: string,
     opts?: { spawnedBy?: string; onBehalfOf?: UserId; sessionId?: SessionId },
-  ): Promise<IssueProjection | Promise<IssueProjection>> {
+  ): Promise<IssueProjection> {
     return await this.addSession(id, 'shell', opts)
   }
 
@@ -2343,39 +2004,6 @@ export class IssueGitWorkflowModule {
     afterCommit(() => {
       void this.refreshGitState(row.id, sess.cwd).catch(() => {})
     }, 'issue-git-state-session-departed')
-  }
-
-  /**
-   * The refusal for a start that failed because the source repository has no
-   * `row.parentBranch` [POD-2065], or null when that is not why it failed.
-   *
-   * Asked only AFTER a start step failed, so a start that works pays nothing and a
-   * pinned start still does no git work before its machine pre-flight. Both steps it
-   * follows fail before building anything. The stored parent is left alone:
-   * retargeting an existing issue is the operator's call, and the message says how.
-   */
-  private async missingParentBranch(
-    row: IssueRow,
-    machineId?: MachineId,
-  ): Promise<IssueRefusal | null> {
-    if (!row.parentBranch) return null
-    try {
-      const at = machineId ?? row.machineId ?? undefined
-      const defaults = await this.store.baseBranchDefaults(row.repoPath, row.machineId)
-      const refusal = await missingParentBranchRefusal(
-        (op, cwd, args) => this.store.d.readRepo(op, cwd, args, at),
-        {
-          repoPath: row.repoPath,
-          parentBranch: row.parentBranch,
-          issueRef: await this.issueRef(row),
-          repoDefault: defaults.repo,
-          instanceDefault: defaults.instance,
-        },
-      )
-      return refusal ? new IssueRefusal(refusal) : null
-    } catch {
-      return null
-    }
   }
 
   /** The issue's human ref (`POD-98`, or `#98` before a prefix exists) — the

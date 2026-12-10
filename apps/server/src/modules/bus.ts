@@ -58,9 +58,9 @@ export interface EventMap {
     /** Present only for a v1 accepted causal live transition. */
     observation?: AgentObservation
   }
-  /** A session was created by an operator/programmatic caller (createSession —
-   *  the one funnel for fresh spawns; resumes and reattaches do not fire it). */
-  'session.created': { sessionId: SessionId; agentKind: AgentKind; issueId?: IssueId }
+  /** A new session's first run was handed to its machine (POD-8068), in the machine process,
+   *  after the hand-over's commit. Resumes and reattaches do not fire it. */
+  'session.startHandedOver': { sessionId: SessionId; agentKind: AgentKind; issueId?: IssueId }
   /** A session's process ended (agentExit / reattachFailed death). */
   'session.exited': { sessionId: SessionId; code: number }
   /**

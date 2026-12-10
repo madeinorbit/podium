@@ -657,7 +657,7 @@ export interface InboxSendInput {
 /** The refusal when the message a push carries ended before it was handed on. */
 export const MESSAGE_ENDED_REASON = 'message is no longer pending'
 
-const initialPromptQueueId = (sessionId: SessionId): string =>
+export const initialPromptQueueId = (sessionId: SessionId): string =>
   `${INITIAL_PROMPT_QUEUE_ID_PREFIX}${sessionId}`
 
 /** The task a session was spawned with: under its fixed queue id, or — when a
