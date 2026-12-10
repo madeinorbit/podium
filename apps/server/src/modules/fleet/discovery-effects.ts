@@ -195,6 +195,9 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
         },
         { signal: ctx.signal },
       )
+      // Its process stops: the record stays running, and the next holder's recovery answers it
+      // `interrupted` (the executor contract, `EffectRunContext.stopped`).
+      if (ctx.stopped.aborted) return { status: 'running' }
       if ('reason' in result) return await scanFailure(result, machineId)
       return { status: 'succeeded', result: boundFolderScan(result) }
     },
@@ -213,6 +216,7 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
         deep: ctx.input.deep,
         ...(ctx.input.atPath === undefined ? {} : { atPath: ctx.input.atPath }),
       })
+      if (ctx.stopped.aborted) return { status: 'running' }
       if (result.unavailable) return await scanFailure(result.unavailable, machineId)
       return { status: 'succeeded', result: boundMachineScan(result) }
     },

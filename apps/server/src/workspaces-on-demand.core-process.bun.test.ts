@@ -14,6 +14,8 @@
  * - acceptance 3: the split shape (P, M, and a worker-only W): a machine command written through
  *   P reaches A's daemon once through M's nudge hub, a pending effect of A is dispatched by M, and
  *   neither P nor W builds a registry;
+ * - acceptance 4 (pairing): a code minted while A was live, then A dropped: the pairing loads A
+ *   live, redeems the code once, and a second use of it is refused;
  * - acceptance 5: a clean reload of A runs no recovery pass and leaves no `machine_links` row;
  * - acceptance 6: A's live load fails at the end of `hydrate` 20 times; every caller is refused
  *   with `workspace_unavailable`, B loads meanwhile, and no interval, wake-up listener or store
@@ -572,7 +574,8 @@ test.each(
   const cluster = await split(engine, 500)
   try {
     const owner = await memberIn(cluster, A, 'idle-owner')
-    const stores = (await hostsOf(cluster, M)).data
+    const start = await hostsOf(cluster, M)
+    const stores = start.data
     const client = await clientIn(cluster, M, A, owner.cookie)
     expect((await versionOf(cluster, M)).process.liveHost?.loaded).toBe(1)
     client.socket.close()
@@ -592,6 +595,10 @@ test.each(
     expect(after.data.ids).toEqual([])
     expect(after.data.drops).toBeGreaterThan(stores.drops)
     expect(after.recoveryPasses).toEqual({})
+    // `StoreDatabase` holds no store of A, and nothing of A runs a timer or listens.
+    expect(after.stores).toBe(start.stores)
+    expect(after.intervals).toBe(start.intervals)
+    expect(after.wakeUpSubscribers).toEqual(start.wakeUpSubscribers)
     // A desktop stream dial of A, not live: refused without a load (its grant would be in A's
     // live composition, which is gone).
     expect(await desktopDial(cluster, M, A, 'ses_gone')).toBe(401)
@@ -971,8 +978,17 @@ test.each(
     // The reader waits before it reads the body: the request hold lasts until the body ends.
     await delay(1_000)
     const body = await response.text()
-    expect(body).toContain(owner.memberId)
+    // The whole page arrived, on a composition that stayed open for it.
+    expect(body.trimEnd().split('\n').at(-1)).toContain('"type":"syncComplete"')
     await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
+    // The member written just before is in a later page: nothing of the write was lost to the
+    // drop at once after it.
+    const at = Date.now()
+    await until(async () => {
+      const again = await fetch(`${own.httpUrl}/sync/bootstrap`, { headers: own.clientHeaders })
+      return (await again.text()).includes(owner.memberId)
+    }, "the member's row in a bootstrap")
+    console.log(`[POD-8102] the member was in a bootstrap ${Date.now() - at} ms after the first`)
   } finally {
     await cluster.close()
   }
@@ -1009,6 +1025,37 @@ test.each(
       'read',
     )
     await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('%s: a pairing code redeems once, after the live load it causes (acceptance 4)', async (engine) => {
+  const cluster = await split(engine, 500)
+  try {
+    await memberIn(cluster, A, 'pair-owner')
+    const { code } = (await cluster.workspace(M, { op: 'pairingCode', workspaceId: A })) as {
+      code: string
+    }
+    await until(
+      async () => (await hostsOf(cluster, M)).live?.ids.length === 0,
+      'A drops after minting the code',
+    )
+    expect(await cluster.workspace(P, { op: 'peekPairingCode', workspaceId: A, code })).toBe(true)
+    const liveLoads = (await hostsOf(cluster, M)).live?.loads ?? 0
+    const daemon = await cluster.pairDaemon(M, code, A)
+    const after = await hostsOf(cluster, M)
+    expect(after.live?.loads).toBe(liveLoads + 1)
+    expect(await cluster.workspace(P, { op: 'peekPairingCode', workspaceId: A, code })).toBe(false)
+    const again = await cluster.pairDaemon(M, code, A).then(
+      () => 'paired',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    console.log(`[POD-8102] a second use of the code: ${again}`)
+    expect(again).toContain('auth-failed')
+    expect(daemon.machineId).toBeTruthy()
   } finally {
     await cluster.close()
   }

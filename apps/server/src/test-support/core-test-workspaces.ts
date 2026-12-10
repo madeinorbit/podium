@@ -133,7 +133,8 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     op.op === 'getMachineCommand' ||
     op.op === 'createScanEffect' ||
     op.op === 'getEffect' ||
-    op.op === 'linkRow'
+    op.op === 'linkRow' ||
+    op.op === 'peekPairingCode'
   ) {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
@@ -150,6 +151,8 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
         ).command
       }
       if (op.op === 'getMachineCommand') return await getMachineCommand(store, op.commandId)
+      if (op.op === 'peekPairingCode')
+        return (await store.machinePairingCodes.peek(op.code, Date.now())) !== undefined
       if (op.op === 'getEffect') return (await store.effects.get(op.effectId)) ?? null
       if (op.op === 'linkRow')
         return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null

@@ -84,6 +84,8 @@ export type CoreWorkspaceOp =
    * the late read found: `read`, or the error it threw.
    */
   | { op: 'slowAfterCommit'; workspaceId: string; ms: number }
+  /** Whether the workspace's pairing code row for `code` is still there (read only). */
+  | { op: 'peekPairingCode'; workspaceId: string; code: string }
   /** What this process holds now. */
   | { op: 'hosts' }
 

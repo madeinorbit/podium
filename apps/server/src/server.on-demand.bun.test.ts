@@ -9,7 +9,8 @@
  *   idle (acceptance 9);
  * - a `/daemon` or `/machine` dial with a machine key that is not enrolled, a pairing frame with
  *   an unknown code and a `/client` dial by a non-member build no registry, load nothing live and
- *   leave no data composition behind (acceptance 4).
+ *   leave no data composition behind, write nothing (the statement probe), and take no live hold
+ *   of a workspace already live, whose idle time they therefore do not move (acceptance 4).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,6 +23,7 @@ const { startServer } = await import('./server')
 const { SessionRegistry } = await import('./relay')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
+const { probeStatements } = await import('./store/executor/statement-probe')
 
 const A = asWorkspaceId('ws_on_demand_a')
 const B = asWorkspaceId('ws_on_demand_b')
@@ -200,29 +202,44 @@ for (const engine of ['sqlite', 'pg'] as const) {
         })
       }
 
-      it('builds no registry and keeps no composition for a refused daemon or client', async () => {
+      const refusedDials = async () => [
+        await dial('/daemon', {
+          type: 'peerHello',
+          credential: {
+            kind: 'machineKey',
+            machineHint: '00000000-0000-4000-8000-00000000dead',
+          },
+        }),
+        await dial('/machine', {
+          type: 'peerHello',
+          credential: {
+            kind: 'machineKey',
+            machineHint: '00000000-0000-4000-8000-00000000beef',
+          },
+        }),
+        await dial('/daemon', {
+          type: 'peerHello',
+          credential: { kind: 'pairCode', code: 'NO-SUCH-CODE' },
+        }),
+      ]
+
+      it('builds no registry, writes nothing and keeps no composition for a refused daemon or client', async () => {
         const registries = SessionRegistry.constructed
         const liveLoads = server.hosts.live?.counts().loads
-        const refusals = [
-          await dial('/daemon', {
-            type: 'peerHello',
-            credential: {
-              kind: 'machineKey',
-              machineHint: '00000000-0000-4000-8000-00000000dead',
-            },
-          }),
-          await dial('/machine', {
-            type: 'peerHello',
-            credential: {
-              kind: 'machineKey',
-              machineHint: '00000000-0000-4000-8000-00000000beef',
-            },
-          }),
-          await dial('/daemon', {
-            type: 'peerHello',
-            credential: { kind: 'pairCode', code: 'NO-SUCH-CODE' },
-          }),
-        ]
+        const writes: string[] = []
+        const detach = probeStatements(server.database, (observation) => {
+          if (observation.intent !== 'read') writes.push(observation.key)
+        })
+        let refusals: Awaited<ReturnType<typeof refusedDials>>
+        let client: Awaited<ReturnType<typeof dial>>
+        try {
+          refusals = await refusedDials()
+          // A non-member's client socket: refused at the upgrade, on the data composition.
+          client = await dial('/client', undefined)
+        } finally {
+          detach()
+        }
+        expect(writes).toEqual([])
         for (const refusal of refusals) {
           if (refusal.body !== undefined)
             console.log(`REFUSED_UPGRADE ${refusal.code} ${refusal.body}`)
@@ -234,13 +251,33 @@ for (const engine of ['sqlite', 'pg'] as const) {
             frames: [expect.objectContaining({ type: 'peerHelloRejected', reason: 'auth-failed' })],
           })
         }
-        // A non-member's client socket: refused at the upgrade, on the data composition.
-        const client = await dial('/client', undefined)
         expect(client.code).toBeGreaterThanOrEqual(400)
         expect(SessionRegistry.constructed).toBe(registries)
         expect(server.hosts.live?.counts().loads).toBe(liveLoads)
         // Gone at once, not after the idle time: a refused caller admitted nobody.
         await until(() => server.hosts.data.loaded(A) === undefined, 'A is released', IDLE_DROP_MS)
+      })
+
+      it('takes no live hold of A when A is already live: its idle time is not moved', async () => {
+        const live = server.hosts.live
+        if (!live) throw new Error('this process has no live host')
+        const held = await live.acquire(A, 'client-socket')
+        const acquire = live.acquire.bind(live)
+        let liveAcquires = 0
+        live.acquire = async (...args) => {
+          liveAcquires += 1
+          return await acquire(...args)
+        }
+        try {
+          await refusedDials()
+          await dial('/client', undefined)
+        } finally {
+          live.acquire = acquire
+          held.release({ linger: false })
+        }
+        expect(liveAcquires).toBe(0)
+        await until(() => live.loaded(A) === undefined, 'A is dropped')
+        await until(() => server.hosts.data.loaded(A) === undefined, 'A data is dropped')
       })
     })
   })
