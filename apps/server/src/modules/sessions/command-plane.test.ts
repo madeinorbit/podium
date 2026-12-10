@@ -243,6 +243,18 @@ async function ctxFor(
 describe('held chat uploads (POD-2148)', () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')
 
+  // Observe durable custody before the existing after-commit delivery handoff, on either engine.
+  function keepMessageStored(o: Oracle) {
+    return vi
+      .spyOn(
+        o.reg.modules.messages as unknown as {
+          attemptDelivery: (...args: unknown[]) => Promise<unknown>
+        },
+        'attemptDelivery',
+      )
+      .mockResolvedValue(undefined)
+  }
+
   async function hold(o: Oracle, sessionId: string, pending?: true) {
     const held = await dispatchSessionCommand(
       await ctxFor(o, human(firstAdminMemberId())),
@@ -466,6 +478,7 @@ describe('held chat uploads (POD-2148)', () => {
       },
     )
     const ref = await hold(o, sessionId)
+    keepMessageStored(o)
     const send = {
       sessionId,
       text: 'look',
@@ -483,8 +496,11 @@ describe('held chat uploads (POD-2148)', () => {
     expect(again).toMatchObject({ ok: true })
     const artifacts = (await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []
     expect(artifacts.filter((artifact) => artifact.chatUploadId === ref.id)).toHaveLength(1)
-    const queued = await o.store.sync.listQueuedMessages(sessionId)
-    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([[ref]])
+    expect(await o.store.messages.getMessage(send.mutationId)).toMatchObject({
+      body: 'look',
+      attachments: [ref],
+      deliveryStatus: 'stored',
+    })
   })
 
   it('no worker refuses three uploaded files once after 20 s, and the same send id succeeds after it starts', async () => {
@@ -507,6 +523,7 @@ describe('held chat uploads (POD-2148)', () => {
       attachments: refs,
       mutationId: 'msg_3b809365-c55f-4d7f-9f31-c935df2cd7a1',
     }
+    keepMessageStored(o)
     const started = performance.now()
     expect(await o.call.sessions.sendText(input)).toMatchObject({
       ok: false,
@@ -515,6 +532,7 @@ describe('held chat uploads (POD-2148)', () => {
     expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
     expect(performance.now() - started).toBeLessThan(25_000)
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(await o.store.messages.getMessage(input.mutationId)).toBeNull()
     for (const ref of refs)
       expect(await o.store.pendingUploads.get(ref.id)).toMatchObject({ move: 'claiming' })
     const worker = uploadWorkers[uploadWorkers.length - 1]
@@ -526,8 +544,11 @@ describe('held chat uploads (POD-2148)', () => {
     })
     expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
     expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
-    const queued = await o.store.sync.listQueuedMessages(sessionId)
-    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([refs])
+    expect(await o.store.messages.getMessage(input.mutationId)).toMatchObject({
+      body: input.text,
+      attachments: refs,
+      deliveryStatus: 'stored',
+    })
     expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts).toHaveLength(3)
   }, 35_000)
 
