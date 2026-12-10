@@ -3,7 +3,7 @@ import { MACHINE_QUERY_KINDS as K, type QueryAnswer } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryService } from '../machine-queries'
-import { type HeadlessDeps, type HeadlessRuntimeRelay, HeadlessService } from './headless'
+import { type HeadlessRuntimeRelay, HeadlessService } from './headless'
 import { sessionSnapshot } from './snapshot-query'
 
 const sessionId = asSessionId('headless-snapshot-session')
@@ -17,7 +17,7 @@ const snapshot: QueryAnswer<typeof K.sessionSnapshot> = {
         sessionId,
         driver: 'claude-headless',
         family: 'server',
-        harness: 'claude',
+        harness: 'claude-code',
         workdir: '/project',
         resume: { kind: 'headless-session', value: 'native-resume' },
         process: { key: 'headless-process' },
@@ -60,6 +60,9 @@ function queries(online: boolean) {
 }
 
 async function completedHeadlessTurn(service: MachineQueryService) {
+  const unexpected = (): never => {
+    throw new Error('The completed turn must not use a lifecycle mutation port')
+  }
   let listener: Parameters<HeadlessRuntimeRelay['onEvent']>[0] | undefined
   const relay: HeadlessRuntimeRelay = {
     onEvent: (callback) => {
@@ -90,6 +93,19 @@ async function completedHeadlessTurn(service: MachineQueryService) {
     interrupt: async () => ({ ok: true }),
   }
   const headless = new HeadlessService({
+    durableLabelFor: unexpected,
+    registerSession: unexpected,
+    resolveMachine: unexpected,
+    toMachine: unexpected,
+    nextRequestId: unexpected,
+    defaultGeometry: unexpected,
+    persist: unexpected,
+    write: unexpected,
+    broadcastSessions: unexpected,
+    clients: unexpected,
+    credentialAccess: unexpected,
+    fenceObservation: unexpected,
+    reattachMachineAccess: unexpected,
     getSession: () => undefined,
     defaultMachine: async () => machineId,
     relay: () => relay,
@@ -97,12 +113,12 @@ async function completedHeadlessTurn(service: MachineQueryService) {
       history: async () => ({ items: [{ role: 'assistant', text: 'completed output' }] }),
       snapshot: (id, machine) => sessionSnapshot(service, id, machine),
     }),
-  } as HeadlessDeps)
+  })
   return await headless.headlessTurn({
     sessionId,
     threadId: asThreadId('snapshot-thread'),
     turnId: 'snapshot-turn',
-    agent: 'claude',
+    agent: 'claude-code',
     cwd: '/project',
     prompt: 'continue',
   })
