@@ -65,10 +65,11 @@ async function delivered(
           mail?.deliveryStatus === 'dispatched' &&
           frames.some(
             (frame) =>
-              frame.type === 'runtimeDurableSendRequest' &&
-              frame.rowId === mail.id &&
-              frame.sessionId === sessionId &&
-              frame.text.includes('granted to you'),
+              frame.type === 'machineCommand' &&
+              frame.kind === 'session.deliver' &&
+              (frame.body as { rowId?: string }).rowId === mail.id &&
+              (frame.body as { sessionId?: string }).sessionId === sessionId &&
+              textRead(frames, frame.id).includes('granted to you'),
           )
         )
       },
@@ -83,6 +84,16 @@ async function delivered(
   }
 }
 
+/** The text a delivery's command file held, as the daemon below read it. */
+function textRead(frames: readonly ControlMessage[], commandId: string): string {
+  const data = frames.find(
+    (frame) => frame.type === 'machineCommandFileData' && frame.requestId === `read-${commandId}`,
+  )
+  return data?.type === 'machineCommandFileData' && data.ok
+    ? Buffer.from(data.dataBase64 ?? '', 'base64').toString('utf8')
+    : ''
+}
+
 async function attach(
   cluster: Cluster,
   index: number,
@@ -93,15 +104,27 @@ async function attach(
     CAP_MACHINE_REPORTS_V1,
   ])
   const frames: ControlMessage[] = []
-  socket.on('message', (raw, binary) => {
-    if (!binary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
-  })
   const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
-  await reportInventoryOverSocket(
-    socket,
-    `database-${recipient.daemon.machineId}`,
-    fixtureInventory(),
-  )
+  const databaseId = `database-${recipient.daemon.machineId}`
+  socket.on('message', (raw, binary) => {
+    if (binary) return
+    const frame = JSON.parse(raw.toString()) as ControlMessage
+    frames.push(frame)
+    // A delivery (POD-8062): the daemon states it holds it and reads its text, as a real one does.
+    if (frame.type !== 'machineCommand' || frame.kind !== 'session.deliver') return
+    send({ type: 'machineCommandsReceived', databaseId, epoch: frame.epoch, mark: frame.seq })
+    send({
+      type: 'machineCommandFileRead',
+      requestId: `read-${frame.id}`,
+      commandId: frame.id,
+      name: 'text',
+      offset: 0,
+      length: 65_536,
+    } as DaemonMessage)
+  })
+  await reportInventoryOverSocket(socket, databaseId, fixtureInventory())
+  // The daemon states the commands it holds (none yet), so the server hands them over.
+  send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 } as DaemonMessage)
   await until(
     async () =>
       (await cluster.client(index).machines.list.query()).some(

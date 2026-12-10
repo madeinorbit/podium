@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { deliverBody, deliverCommandsSent, takingDeliveries } from './test-support/session-deliver'
 import { runStarted } from './test-support/session-run'
 
 const TEST_MACHINE = asMachineId('machine-under-test')
@@ -33,36 +34,14 @@ const bind = (sessionId: SessionId) =>
     geometry: G,
   }) as const
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-/** The row ids handed on to the daemon for this session, fresh or recovered. */
+/** The row ids handed on to the daemon for this session, fresh or recovered (POD-8062). */
 const handedOn = (daemon: ControlMessage[], sessionId: string): string[] => [
-  ...new Set(
-    daemon
-      .filter(
-        (m): m is DurableSendRequest =>
-          m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-      )
-      .map((m) => m.rowId),
-  ),
+  ...new Set(deliverCommandsSent(daemon, sessionId).map((command) => deliverBody(command).rowId)),
 ]
 
-const custodyGranting =
-  (reg: SessionRegistry, daemon: ControlMessage[]) =>
-  (message: ControlMessage): void => {
-    daemon.push(message)
-    if (message.type !== 'runtimeDurableSendRequest') return
-    void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeSendResult',
-      requestId: message.requestId,
-      sessionId: message.sessionId,
-      receipt: {
-        outcome: 'queued',
-        position: 1,
-        deliveredAs: 'queue',
-        at: '2026-01-01T00:00:00.000Z',
-      },
-    })
-  }
+/** A daemon whose delivery queue takes each row at once. */
+const custodyGranting = (reg: SessionRegistry, daemon: ControlMessage[]) =>
+  takingDeliveries(reg, reg.sessionStore.hostMachine!.id, (message) => daemon.push(message))
 
 async function deliverRows(
   reg: SessionRegistry,

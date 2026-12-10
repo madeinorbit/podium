@@ -333,24 +333,55 @@ for (const crash of [false, true]) {
           },
         ])
         expect(result.refused).toEqual([])
+        // The delivery (POD-8062), numbered after the run in its partition.
         const input = await link.waitFor(
-          (frame): frame is Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }> =>
-            frame.type === 'runtimeDurableSendRequest' && frame.rowId === QUEUED_WAKE_ROW,
+          (frame): frame is MachineCommandMessage =>
+            frame.type === 'machineCommand' &&
+            frame.kind === 'session.deliver' &&
+            (frame.body as { rowId?: string }).rowId === QUEUED_WAKE_ROW,
         )
-        // The fake machine types precisely what it received, once.
-        const typed = [input.text]
+        expect(input.seq).toBeGreaterThan(command.seq)
         link.send({
-          type: 'runtimeSendResult',
-          requestId: input.requestId,
-          sessionId: QUEUED_WAKE_SESSION,
-          receipt: {
-            outcome: 'accepted',
-            turnEpoch: 1,
-            deliveredAs: 'when-ready',
-            provenBy: 'protocol-ack',
-            at: new Date().toISOString(),
-          },
+          type: 'machineCommandsReceived',
+          databaseId: DATABASE_ID,
+          epoch: 0,
+          mark: input.seq,
+        })
+        const readId = `read-${input.id}`
+        link.send({
+          type: 'machineCommandFileRead',
+          requestId: readId,
+          commandId: input.id,
+          name: 'text',
+          offset: 0,
+          length: 65_536,
         } as DaemonMessage)
+        const read = await link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'machineCommandFileData' }> =>
+            frame.type === 'machineCommandFileData' && frame.requestId === readId,
+        )
+        // The fake machine types precisely what it read, once.
+        const typed = [Buffer.from(read.dataBase64 ?? '', 'base64').toString('utf8')]
+        const ended = await reports.send([
+          {
+            kind: 'machineCommandResult',
+            body: {
+              epoch: 0,
+              id: input.id,
+              state: 'succeeded',
+              result: {
+                receipt: {
+                  outcome: 'accepted',
+                  turnEpoch: 1,
+                  deliveredAs: 'when-ready',
+                  provenBy: 'protocol-ack',
+                  at: new Date().toISOString(),
+                },
+              },
+            },
+          },
+        ])
+        expect(ended.refused).toEqual([])
         expect(typed).toEqual([QUEUED_WAKE_TEXT])
         expect(link.frames.filter(isRun(QUEUED_WAKE_SESSION))).toHaveLength(1)
         await until(

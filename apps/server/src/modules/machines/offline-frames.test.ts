@@ -43,17 +43,14 @@ async function attachAndFlush(svc: MachinesService): Promise<ControlMessage[]> {
   return delivered
 }
 
-const durableSend: ControlMessage = {
-  type: 'runtimeDurableSendRequest',
+const directSend: ControlMessage = {
+  type: 'runtimeSendRequest',
   requestId: 'send-1',
   sessionId: SESSION,
-  rowId: 'row-1',
-  turnId: 'row-1',
+  turnId: 'turn-1',
   text: 'typed while the machine was away',
   origin: 'controller',
   delivery: 'steer',
-  deliveryRecovery: false,
-  initialPrompt: false,
 }
 
 describe('a frame for a machine with no link here (POD-8023)', () => {
@@ -61,13 +58,7 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
     const svc = service()
     try {
       const requests: ControlMessage[] = [
-        durableSend,
-        {
-          type: 'runtimeInterruptRequest',
-          requestId: 'cancel-1',
-          sessionId: SESSION,
-          cancelRowId: 'row-1',
-        },
+        directSend,
         { type: 'repoOpRequest', requestId: 'git-1', op: 'mergeFfOnly', cwd: '/repo' },
       ]
       for (const message of requests) {
@@ -82,8 +73,8 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
       const delivered = await attachAndFlush(svc)
       expect(delivered).toEqual([])
       // Counterfactual: with the link up, the same request goes out.
-      await svc.toMachine(MACHINE, durableSend)
-      expect(delivered).toEqual([durableSend])
+      await svc.toMachine(MACHINE, directSend)
+      expect(delivered).toEqual([directSend])
     } finally {
       svc.dispose()
     }

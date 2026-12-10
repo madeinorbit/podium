@@ -120,7 +120,7 @@ describe('a session.interrupt effect', () => {
     expect(command).toMatchObject({
       id: `effect:${id}`,
       kind: 'session.interrupt',
-      partition: `session:${sessionId}`,
+      partition: `session-stop:${sessionId}`,
       body: { sessionId, turn: T0, waitMs: SESSION_INTERRUPT_DEADLINE_MS },
     })
     await waitFor(
@@ -134,9 +134,8 @@ describe('a session.interrupt effect', () => {
       status: 'succeeded',
       result: { ended: 'stopped', requested: 'protocol' },
     })
-    // Nothing but the one command: no request frame of the old route, no repeat.
+    // Nothing but the one command, no repeat.
     expect(stopCommands(o, sessionId)).toHaveLength(1)
-    expect(o.daemon.some((m) => m.type === 'runtimeInterruptRequest')).toBe(false)
   })
 
   it('a turn the daemon says is over succeeds as already ended', async () => {

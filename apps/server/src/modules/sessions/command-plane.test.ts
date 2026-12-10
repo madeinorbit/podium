@@ -189,6 +189,8 @@ async function ctxFor(
         issueId,
         input,
       ),
+    uploadsAtRest: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsAtRest(issueId, input),
     isAgentDriven: async (sessionId) => {
       const row = await modules.sessions.sessionById(sessionId)
       return row !== undefined && row.agentKind !== 'shell'
@@ -1594,6 +1596,9 @@ describe('session id prefix (POD-4536)', () => {
           throw new Error('unused')
         },
         claimUploads: async () => {
+          throw new Error('unused')
+        },
+        uploadsAtRest: async () => {
           throw new Error('unused')
         },
         isAgentDriven: async () => false,

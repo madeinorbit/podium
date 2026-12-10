@@ -62,7 +62,6 @@ function makeGateway(
         },
       }
     },
-    runtimeInterrupt: async () => ({ result: { ok: true } }),
     runtimeAnswer: async () => ({ ok: true }),
     runtimeLifecycle: async () => ({ result: { ok: true } }),
   }
@@ -410,24 +409,6 @@ describe('send', () => {
     // The row keeps the mode the caller named (POD-5855): the daemon steers it
     // where the agent can take it.
     expect(enqueued).toEqual([expect.objectContaining({ delivery: 'steer' })])
-  })
-
-  it('forwards a stored steer row to its machine, never back into the queue (POD-5855)', async () => {
-    // The durable queue forwards its rows through this same verb. A steer row
-    // that was queued again here became a new row, forwarded back here, without
-    // end.
-    const { gateway, forwarded, enqueued } = makeGateway()
-    await gateway.send({
-      writer: messageTestWriter(),
-      sessionId: SESSION,
-      rowId: 'msg-chat',
-      turnId: 'msg-chat',
-      text: 'typed by a person',
-      origin: 'controller',
-      delivery: 'steer',
-    })
-    expect(forwarded).toEqual([expect.objectContaining({ rowId: 'msg-chat', delivery: 'steer' })])
-    expect(enqueued).toEqual([])
   })
 
   it('forwards the deliveries only a driver can perform', async () => {

@@ -46,6 +46,15 @@ import { clientSessionViews } from './test-support/session-views'
 /** Every durable session row names a machine (POD-318) — there is no column default. */
 const TEST_MACHINE = asMachineId('machine-under-test')
 
+/** Every test daemon here reads each delivery's text as it is handed over, as a real one does
+ *  (POD-8062): its frame list then holds each delivery with its text. */
+const attachHostDaemon: typeof attachHostDaemonBase = async (registry, transport, opts) =>
+  await attachHostDaemonBase(
+    registry,
+    withDeliveredText(registry, registry.sessionStore.hostMachine!.id, transport ?? (() => {})),
+    opts,
+  )
+
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
@@ -62,7 +71,10 @@ import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
-import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
+import {
+  assignHostMachine,
+  attachHostDaemon as attachHostDaemonBase,
+} from './test-support/host-daemon'
 import {
   reportAnyToServer,
   reportToServer,
@@ -72,6 +84,13 @@ import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import {
+  type DeliveredFrame,
+  deliveredFrames,
+  deliveriesSettled,
+  endDeliver,
+  withDeliveredText,
+} from './test-support/session-deliver'
 import {
   type ProcessStartFrame,
   runEnded,
@@ -3568,7 +3587,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
  *     the replacement prompt on an interrupt delivery"
  *
  * WHAT THE SERVER STILL DOES, pinned here. An agent's send is ONE durable row,
- * handed on at once as ONE `runtimeDurableSendRequest` carrying the text
+ * handed on as ONE `session.deliver` command whose text file carries the text
  * verbatim, whatever the server believes the agent's phase is (cfb9924a7). A
  * plain shell (POD-4278) has no driver, so it keeps raw PTY bytes: the paste
  * and its CR at once, with no timers behind them, and the #473 menu refusal on
@@ -3673,17 +3692,7 @@ describe('sendText (chat send path)', () => {
       const [handedOn] = durableSends(daemon, agent)
       expect(handedOn).toMatchObject({ text: 'run the tests', origin: 'controller' })
       // The daemon takes custody, as a real one does at once.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: handedOn!.requestId,
-        sessionId: agent,
-        receipt: {
-          outcome: 'queued',
-          position: 1,
-          deliveredAs: 'queue',
-          at: '2026-01-01T00:00:00.000Z',
-        },
-      })
+      await endDeliver(reg, reg.sessionStore.hostMachine!.id, handedOn!)
 
       // The shell's answer is a plain ok: the bytes are on the wire already.
       expect(
@@ -3926,7 +3935,9 @@ describe('sendText (chat send path)', () => {
         text: 'stop and read this',
         delivery: 'interrupt',
       })
-      expect(daemon.filter((m) => m.type === 'runtimeInterruptRequest')).toEqual([])
+      expect(
+        daemon.filter((m) => m.type === 'machineCommand' && m.kind === 'session.interrupt'),
+      ).toEqual([])
       expect(readInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
@@ -5011,32 +5022,15 @@ describe('hibernation', () => {
       expect(first).toMatchObject({ ok: true, disposition: 'queued' })
       expect(second).toMatchObject({ ok: true, disposition: 'queued' })
       // Both went to the daemon, in order, with no idle edge seen by the server.
-      const handedOn = () =>
-        daemon
-          .filter(
-            (entry) =>
-              (entry.type === 'runtimeSendRequest' || entry.type === 'runtimeDurableSendRequest') &&
-              entry.sessionId === sessionId,
-          )
-          .map((entry) => JSON.stringify(entry))
-      // The daemon takes custody of each row at once (queued in its delivery
-      // queue); the FIFO forwards the next row after that acknowledgement.
+      const handedOn = () => durableSends(daemon, sessionId).map((entry) => JSON.stringify(entry))
+      // The daemon's delivery queue takes each row at once; the next row's delivery is made
+      // when the one before it ended (POD-8062).
       const acked = new Set<string>()
       await vi.waitFor(async () => {
-        for (const entry of daemon) {
-          if (entry.type !== 'runtimeDurableSendRequest' || acked.has(entry.requestId)) continue
-          acked.add(entry.requestId)
-          await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-            type: 'runtimeSendResult',
-            requestId: entry.requestId,
-            sessionId,
-            receipt: {
-              outcome: 'queued',
-              position: 1,
-              deliveredAs: 'queue',
-              at: '2026-08-23T00:00:01.000Z',
-            },
-          })
+        for (const entry of durableSends(daemon, sessionId)) {
+          if (acked.has(entry.id)) continue
+          acked.add(entry.id)
+          await endDeliver(reg, reg.sessionStore.hostMachine!.id, entry)
         }
         expect(handedOn()).toHaveLength(2)
       })
@@ -6733,7 +6727,8 @@ describe('SessionRegistry — auto-continue', () => {
   // system:auto-continue (POD-4846) typed in the short frame (POD-4868), and
   // like every agent send a durable row (POD-4795).
   const continueInput = expect.objectContaining({
-    type: 'runtimeDurableSendRequest',
+    type: 'machineCommand',
+    kind: 'session.deliver',
     delivery: 'when-ready',
     text: CONTINUE_IN_SHORT_FRAME,
     origin: 'auto_continue',
@@ -7334,32 +7329,24 @@ describe('listDir routing', () => {
 /**
  * THE DURABLE SEND, AS THE DAEMON SEES IT.
  *
- * A queued row leaves the server as ONE `runtimeDurableSendRequest` keyed by
- * the queue row (`rowId` = `turnId` = the row id, 99ef2c33b "Daemon-owned
- * inbox delivery"), handed on asynchronously by the drain's contract branch
- * (`void forwardContractRows`, 358ad0ffb/81460a99b POD-4427/POD-4279). The
- * server never types an agent send and never waits on the agent (cfb9924a7
- * POD-4661): readiness is the daemon's delivery queue. Custody is the
- * `runtimeSendResult`; only the driver's `delivery` runtime event settles the
- * durable row (4bd403fed).
+ * A queued row leaves the server as ONE `session.deliver` machine command keyed
+ * by the queue row (the row id is the turn id, 99ef2c33b "Daemon-owned inbox
+ * delivery"; POD-8062), its text a command file the daemon reads (each test
+ * daemon here reads it as the command arrives: `withDeliveredText`). One
+ * delivery per session is open at a time. The server never types an agent send
+ * and never waits on the agent (cfb9924a7 POD-4661): readiness is the daemon's
+ * delivery queue. Custody is the delivery's end; only the driver's `delivery`
+ * runtime event settles the durable row (4bd403fed).
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
+type DurableSendRequest = DeliveredFrame
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
+  deliveredFrames(daemon, sessionId)
 const durableSendsWith = (daemon: ControlMessage[], needle: string): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.text.includes(needle),
-  )
+  deliveredFrames(daemon).filter((send) => send.text.includes(needle))
 /**
  * One durable row handed on: exactly one fresh write, and anything after it the
- * same row as a recovery. The queue insert changes the session record, and the
- * refresh of that record re-arms the drain (POD-7852). This fake daemon never
- * answers a forward, so that re-arm hands the row on again as a recovery, which
- * a real daemon answers by row id without typing it twice.
+ * same row as a recovery (after a fresh bind, POD-8062), which a real daemon
+ * answers by row id without typing it twice.
  */
 const handedOnOnce = (sends: DurableSendRequest[], sessionId: SessionId): void => {
   const fresh = sends.filter((request) => !request.deliveryRecovery)
@@ -7455,6 +7442,9 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
         deliveryRecovery: false,
       })
       expect(request!.turnId).toBe(request!.rowId)
+      // The daemon's delivery queue takes the row (custody, not delivery).
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!)
+      await deliveriesSettled(registry, sessionId)
 
       await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
         type: 'runtimeQueueDrainAbandoned',
@@ -7549,17 +7539,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
 
       // Custody is not delivery: the row stays queued until the driver's
       // delivery event proves the turn landed.
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
-        receipt: {
-          outcome: 'queued',
-          position: 1,
-          deliveredAs: 'queue',
-          at: '2026-01-01T00:00:00.000Z',
-        },
-      })
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!)
       expect(await registry.sessionStore.messages.getMessage(sent.message.id)).toMatchObject({
         deliveryStatus: 'dispatched',
       })
@@ -7595,10 +7575,9 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
       )
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(1))
       const [request] = durableSends(daemon, sessionId)
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!, {
+        state: 'failed',
+        reason: 'not_running',
         receipt: {
           outcome: 'refused',
           refusal: { reason: 'not_running', detail: 'the daemon dropped the handle' },
@@ -7702,13 +7681,17 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
       const [command] = await stopCommandsOf(registry, sessionId)
       expect(command).toMatchObject({
         kind: 'session.interrupt',
-        partition: `session:${sessionId}`,
+        partition: `session-stop:${sessionId}`,
       })
       // NOT AN `input` FRAME. codex's abort key is Ctrl-C; typing it at a session
       // with no bridge is what the daemon threw away, and what this side called
       // a success. Nor the old request frame: stopping a turn is the command alone.
       expect(daemon.filter((message) => message.type === 'input')).toEqual([])
-      expect(daemon.filter((message) => message.type === 'runtimeInterruptRequest')).toEqual([])
+      expect(
+        daemon.filter(
+          (message) => message.type === 'machineCommand' && message.kind === 'session.interrupt',
+        ),
+      ).toEqual([])
     } finally {
       await registry.dispose()
     }
@@ -7843,10 +7826,9 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
       )
       await vi.waitFor(() => expect(durableSends(daemon, sessionId)).toHaveLength(1))
       const [request] = durableSends(daemon, sessionId)
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeSendResult',
-        requestId: request!.requestId,
-        sessionId,
+      await endDeliver(registry, registry.sessionStore.hostMachine!.id, request!, {
+        state: 'failed',
+        reason: 'not_running',
         receipt: {
           outcome: 'refused',
           refusal: { reason: 'not_running', detail: 'the daemon dropped the handle' },

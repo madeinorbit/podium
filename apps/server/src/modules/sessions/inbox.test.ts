@@ -11,7 +11,6 @@ import {
   type SessionId,
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
-import type { DeliveryCancelResult, TurnReceipt } from '@podium/protocol/daemon'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
@@ -23,6 +22,7 @@ import { messageTestWriter } from '../../test-support/message-writer'
 import {
   type InboxEnqueueRow,
   type InboxPrincipalReference,
+  isInitialPromptRow,
   MESSAGE_ENDED_REASON,
   type QueuedInboxMessage,
   type QueuedWake,
@@ -68,11 +68,8 @@ function harness(
     /** Exact live runtime binding facts reported by the daemon bind. */
     hasBoundDriver?: boolean
     driverId?: string
-    /** Receipts the fake contract port answers with, in order; when omitted
-     *  entirely the port itself is absent (the bare-fixture shape). */
-    contractReceipts?: TurnReceipt[]
-    /** Keep every fake contract delivery pending until the test resolves it. */
-    contractPending?: boolean
+    /** No deliveries port: an agent's rows are never asked for (the bare-fixture shape). */
+    noDeliveries?: boolean
     /** What the fake runtime-interrupt port answers. Omitted entirely means the
      *  port is ABSENT — the bare-fixture shape, and the case a server-family
      *  session must refuse rather than confirm (POD-2792). */
@@ -89,10 +86,17 @@ function harness(
   const rows: Array<QueuedInboxMessage & { sessionId: SessionId; queuedAt: number }> = []
   const sent: unknown[] = []
   const contractCalls: unknown[] = []
-  const contractCancel = vi.fn(
-    async (_sessionId: SessionId, _rowId: string): Promise<DeliveryCancelResult> => ({ ok: true }),
+  // The deliveries port (POD-8062): which sessions asked for their next `session.deliver`, and a
+  // withdraw that deletes a row no machine holds and leaves a held one to a `session.retract`.
+  const ensured: SessionId[] = []
+  const withdraw = vi.fn(
+    async (_session: Session, row: QueuedInboxMessage): Promise<'cancelled' | 'waiting'> => {
+      if (row.deliveryOwner === 'daemon') return 'waiting'
+      const index = rows.findIndex((candidate) => candidate.id === row.id)
+      if (index >= 0) rows.splice(index, 1)
+      return 'cancelled'
+    },
   )
-  const contractResolvers: Array<(receipt: TurnReceipt) => void> = []
   const contractInterrupts: SessionId[] = []
   const persist = vi.fn(async () => {})
   // The draft seam [POD-3330]. A real `persistDraft` commits the draft and then
@@ -229,22 +233,9 @@ function harness(
       enqueue,
       list: listQueue,
       count: async (id: SessionId) => rows.filter((row) => row.sessionId === id).length,
-      reserveDelivery: async (id) => {
-        const row = rows.find((candidate) => candidate.id === id)
-        if (row) {
-          row.attempts = Math.max(row.attempts, 1)
-          row.deliveryOwner = 'daemon'
-        }
-      },
       delete: async (id) => {
         const index = rows.findIndex((row) => row.id === id)
         if (index >= 0) rows.splice(index, 1)
-      },
-      deleteUnreserved: async (id: string) => {
-        const index = rows.findIndex((row) => row.id === id && row.deliveryOwner !== 'daemon')
-        if (index < 0) return false
-        rows.splice(index, 1)
-        return true
       },
       // The saved marks (POD-7911): in memory here, one winner per row as in the store.
       claim: async (id: string) => {
@@ -257,14 +248,6 @@ function harness(
         failureReported.add(id)
         row.failureReportedAt = Date.now()
         return true
-      },
-      requestRetract: async (id: string, at: number) => {
-        const row = rows.find((candidate) => candidate.id === id)
-        if (row) row.retractRequestedAt ??= at
-      },
-      clearRetract: async (id: string) => {
-        const row = rows.find((candidate) => candidate.id === id)
-        if (row) delete row.retractRequestedAt
       },
     },
     daemon: {
@@ -354,27 +337,16 @@ function harness(
           },
         }
       : {}),
-    contractCancel,
-    ...(options.contractReceipts || options.contractPending
-      ? {
-          contractDeliver: (input: unknown) => {
-            contractCalls.push(input)
-            if (options.contractPending) {
-              return new Promise<TurnReceipt>((resolve) => contractResolvers.push(resolve))
-            }
-            return Promise.resolve(
-              options.contractReceipts?.shift() ??
-                ({
-                  outcome: 'accepted',
-                  turnEpoch: 1,
-                  deliveredAs: 'when-ready',
-                  provenBy: 'protocol-ack',
-                  at: new Date().toISOString(),
-                } satisfies TurnReceipt),
-            )
+    ...(options.noDeliveries
+      ? {}
+      : {
+          deliveries: {
+            ensure: async (sessionId: SessionId) => {
+              ensured.push(sessionId)
+            },
+            withdraw,
           },
-        }
-      : {}),
+        }),
   })
   return {
     inbox,
@@ -384,8 +356,8 @@ function harness(
     rows,
     sent,
     contractCalls,
-    contractCancel,
-    contractResolvers,
+    ensured,
+    withdraw,
     contractInterrupts,
     persist,
     persistDraft,
@@ -449,66 +421,6 @@ const typedTexts = (sent: unknown[]): string[] =>
 
 afterEach(() => {
   vi.useRealTimers()
-})
-
-describe('drain invalidation during queue enumeration', () => {
-  it.each([
-    'session replacement',
-    'inbox disposal',
-  ] as const)('does not resume stale drain work after %s while queue.list is pending', async (invalidation) => {
-    const h = harness({ status: 'parked', transcriptAvailable: true })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'held-row',
-      sessionId: SID,
-      text: 'still queued',
-      principal: agentPrincipal(),
-      queuedAt: 0,
-      attempts: 2,
-      inputOrigin: 'mail',
-      sourceMessageId: null,
-    })
-    let release!: (rows: typeof h.rows) => void
-    const pending = new Promise<typeof h.rows>((resolve) => {
-      release = resolve
-    })
-    const order: string[] = []
-    h.listQueue.mockImplementationOnce(() => {
-      order.push('list pending')
-      return pending
-    })
-    const drain = h.inbox.drain(SID).then(() => {
-      order.push('drain returned')
-    })
-    try {
-      expect(order).toEqual(['list pending'])
-      expect(h.getSession).toHaveReturnedWith(h.session)
-      if (invalidation === 'session replacement') {
-        h.getSession.mockReturnValue({ ...h.session } as Session)
-      } else {
-        h.inbox.dispose()
-      }
-      order.push(invalidation)
-      expect(h.rows[0]?.attempts).toBe(2)
-      order.push('list released')
-      release([...h.rows])
-      await drain
-      expect(order).toEqual(['list pending', invalidation, 'list released', 'drain returned'])
-      expect(h.rows[0]?.attempts, 'invalidated drain must not reset queued delivery attempts').toBe(
-        2,
-      )
-      expect(
-        h.listQueue,
-        'invalidated drain must stop before its next queue read',
-      ).toHaveBeenCalledTimes(1)
-      expect(h.resurrect).not.toHaveBeenCalled()
-      expect(h.sent).toEqual([])
-    } finally {
-      release([])
-      await drain
-      h.inbox.dispose()
-    }
-  })
 })
 
 describe('SessionInbox persistence completion', () => {
@@ -622,7 +534,7 @@ describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => 
 
   it('an agent send reaches the daemon at once while the session reads errored', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     erred(h)
     expect(
       await h.inbox.sendText({
@@ -633,39 +545,9 @@ describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => 
       }),
     ).toEqual({ ok: true, queued: true })
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([expect.objectContaining({ text: 'third message' })])
-  })
-
-  it('a row queued before the failure is still forwarded', async () => {
-    vi.useFakeTimers()
-    // Pending custody keeps the first forward open while the failure lands.
-    const h = harness({ contractPending: true })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'first',
-      principal: agentPrincipal(),
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'already accepted',
-      principal: agentPrincipal(),
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(1)
-    erred(h)
-    h.contractResolvers[0]!({
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: new Date().toISOString(),
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ text: 'first' }),
-      expect.objectContaining({ text: 'already accepted' }),
-    ])
+    // The row is queued and its next delivery asked for: the machine judges the agent's state.
+    expect(h.rows.map((row) => row.text)).toEqual(['third message'])
+    expect(h.ensured).toContain(SID)
   })
 
   it('a shell row drains while the session reads errored', async () => {
@@ -763,11 +645,11 @@ describe('SessionInbox authorization and identity', () => {
   // repeat — "yes", "continue", re-asking the same question — vanished as
   // `delivered` without ever reaching the daemon. The server never settles a
   // row on what the transcript seems to say; duplicate custody is the daemon's
-  // to absorb by row id. Both rows below must forward.
-  it('forwards the same text queued twice within five minutes instead of settling the repeat', async () => {
+  // to absorb by row id. Both rows below stay queued for delivery.
+  it('queues the same text twice within five minutes instead of settling the repeat', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.parse('2026-09-24T10:15:00.000Z'))
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     const text =
       'What is 3 times 3? Reply with only the number followed by the word BEE in capitals.'
     await h.inbox.queueText({
@@ -778,9 +660,7 @@ describe('SessionInbox authorization and identity', () => {
       principal: agentPrincipal(),
     })
     await vi.advanceTimersByTimeAsync(1_000)
-    expect((h.contractCalls as { turnId: string }[]).map((call) => call.turnId)).toEqual([
-      'repeat-first',
-    ])
+    expect(h.rows.map((row) => row.id)).toEqual(['repeat-first'])
     // The agent answered: the first prompt is a user turn in the transcript.
     h.transcript.push({
       id: 'u-first',
@@ -802,11 +682,9 @@ describe('SessionInbox authorization and identity', () => {
     })
     await vi.advanceTimersByTimeAsync(1_000)
 
-    expect((h.contractCalls as { turnId: string }[]).map((call) => call.turnId)).toEqual([
-      'repeat-first',
-      'repeat-second',
-    ])
+    // The repeat is its own row, asked for as every row is: nothing settled it as delivered.
     expect(h.rows.map((row) => row.id)).toEqual(['repeat-second'])
+    expect(h.ensured.length).toBeGreaterThanOrEqual(2)
     expect(h.rejected).toEqual([])
     expect(h.promptFailed).not.toHaveBeenCalled()
   })
@@ -814,11 +692,11 @@ describe('SessionInbox authorization and identity', () => {
   // POD-4687: the witness matched on a PREFIX (the first 80 normalized
   // characters), so a long templated prompt sharing its head with an earlier
   // turn was dropped even when the rest differed. Sharing a prefix is not
-  // identity: different row ids must both forward.
-  it('forwards a message sharing its first 80 characters with a recent turn', async () => {
+  // identity: different row ids must both stay queued for delivery.
+  it('queues a message sharing its first 80 characters with a recent turn', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.parse('2026-09-24T10:20:00.000Z'))
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     const head =
       'Write the numbers from 1 to 200 in order, separated by commas, with no other text. '
     const first = `${head}(run 40-41)`
@@ -850,36 +728,55 @@ describe('SessionInbox authorization and identity', () => {
     })
     await vi.advanceTimersByTimeAsync(1_000)
 
-    expect((h.contractCalls as { turnId: string }[]).map((call) => call.turnId)).toEqual([
-      'prefix-first',
-      'prefix-second',
-    ])
     expect(h.rows.map((row) => row.id)).toEqual(['prefix-second'])
     expect(h.promptFailed).not.toHaveBeenCalled()
   })
 
-  it('delivers only after the database grants drain authorization', async () => {
-    vi.useFakeTimers()
+  // POD-8062: an agent's row is authorized at its delivery's hand-over (`deliver-command.ts`
+  // `prepare` calls `admitForDelivery`), the boundary immediately before the machine.
+  it('authorizes an agent row at its hand-over, never at admission', async () => {
     let resolve!: (decision: import('./inbox').InboxAuthorizationDecision) => void
     const pending = new Promise<import('./inbox').InboxAuthorizationDecision>((done) => {
       resolve = done
     })
-    const h = harness({ contractReceipts: [], authorizeAtDrain: () => pending })
+    const authorizeAtDrain = vi.fn(() => pending)
+    const h = harness({ authorizeAtDrain })
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
       text: 'authorized later',
       principal: agentPrincipal(),
     })
-    await vi.advanceTimersByTimeAsync(1_000)
     expect(h.rows).toHaveLength(1)
-    expect(h.contractCalls).toEqual([])
-    expect(h.rejected).toEqual([])
+    expect(authorizeAtDrain).not.toHaveBeenCalled()
+    const row = h.rows[0]!
+    const admitted = h.inbox.admitForDelivery(SID, row)
+    expect(authorizeAtDrain).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: SID, principal: row.principal, queuedAt: row.queuedAt }),
+    )
     resolve({ ok: true })
-    await vi.advanceTimersByTimeAsync(1)
-    expect(h.contractCalls).toHaveLength(1)
+    expect(await admitted).toEqual({ ok: true })
     expect(h.rows).toHaveLength(1)
     expect(h.rejected).toEqual([])
+  })
+
+  it('a sender refused at the hand-over is told, and the row is deleted', async () => {
+    const h = harness({ authorizeAtDrain: async () => ({ ok: false, reason: 'revoked' }) })
+    await h.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'refused at the hand-over',
+      mutationId: asMutationId('refused-row'),
+      principal: agentPrincipal(),
+    })
+    expect(await h.inbox.admitForDelivery(SID, h.rows[0]!)).toEqual({
+      ok: false,
+      reason: 'revoked',
+    })
+    expect(h.rows).toEqual([])
+    expect(h.rejected).toEqual([
+      expect.objectContaining({ queueId: 'refused-row', reason: 'revoked' }),
+    ])
   })
 
   it('stores only a delegation reference and re-authorizes immediately before drain', async () => {
@@ -953,7 +850,7 @@ describe('SessionInbox authorization and identity', () => {
     ['a shell typed directly', 'shell', 'sendText'],
   ] as const)('a message that ended before the hand-off gets no input: %s', async (_label, agentKind, verb) => {
     const handingOn = vi.fn(async () => false)
-    const h = harness({ agentKind, handingOn, contractReceipts: [] })
+    const h = harness({ agentKind, handingOn })
 
     const r = await h.inbox[verb]({
       writer: messageTestWriter(),
@@ -980,7 +877,7 @@ describe('SessionInbox authorization and identity', () => {
     const writer = messageTestWriter()
     const prepareSend = vi.fn(async () => {})
     const handingOn = vi.fn(async () => true)
-    const h = harness({ agentKind: 'codex', prepareSend, handingOn, contractReceipts: [] })
+    const h = harness({ agentKind: 'codex', prepareSend, handingOn })
 
     const r = await h.inbox.queueText({
       writer,
@@ -1003,7 +900,6 @@ describe('SessionInbox authorization and identity', () => {
   it('the hand-off is recorded before the queue row exists', async () => {
     let rowsAtHandOff: number | undefined
     const h = harness({
-      contractReceipts: [],
       handingOn: async () => {
         rowsAtHandOff = h.rows.length
         return true
@@ -1840,8 +1736,9 @@ describe('SessionInbox authorization and identity', () => {
     ).toEqual({ ok: true, requested: 'protocol' })
 
     expect(h.rows.map((row) => row.sourceMessageId)).toEqual(['message-keep'])
-    // No daemon ever held the row, so nothing past the server can type it.
-    expect(h.contractCancel).not.toHaveBeenCalled()
+    // No daemon ever held the row: it is withdrawn here, so nothing past the server can type it.
+    expect(h.withdraw).toHaveBeenCalledTimes(1)
+    expect(h.withdraw.mock.calls[0]?.[1]).toMatchObject({ sourceMessageId: 'message-cancel' })
     expect(h.contractInterrupts).toEqual([SID])
     expect(h.sent).toEqual([])
     expect(h.interrupted).toHaveBeenCalledWith({
@@ -1851,10 +1748,10 @@ describe('SessionInbox authorization and identity', () => {
   })
 
   // Arms exemption site 3 (cancelInterruptedDelivery): a shell retracts even a
-  // daemon-custodied row locally when the driver cancel refuses — it has no
-  // driver whose custody could desync. Flip the site to always require the
-  // cancel and the row survives the stop.
-  it('a shell retracts a daemon-custodied row locally when the driver cancel refuses', async () => {
+  // daemon-custodied row locally, never through a `session.retract` — it has no
+  // driver whose custody could desync. Flip the site to always ask the machine
+  // and the row survives the stop.
+  it('a shell retracts a daemon-custodied row locally, never asking a machine', async () => {
     const h = harness({ agentKind: 'shell', phase: 'working' })
     h.rows.push({
       delivery: 'when-ready',
@@ -1868,7 +1765,6 @@ describe('SessionInbox authorization and identity', () => {
       principal: agentPrincipal(),
       sourceMessageId: 'm-shell',
     })
-    h.contractCancel.mockResolvedValueOnce({ reason: 'busy' } as never)
 
     expect(
       await h.inbox.interruptTurn({
@@ -1880,6 +1776,7 @@ describe('SessionInbox authorization and identity', () => {
       requested: 'keystroke',
     })
     expect(h.rows).toEqual([])
+    expect(h.withdraw).not.toHaveBeenCalled()
     expect(h.sent).toHaveLength(1)
     expect(h.interrupted).toHaveBeenCalledWith({
       sourceMessageId: 'm-shell',
@@ -1995,7 +1892,6 @@ describe('SessionInbox authorization and identity', () => {
         phase,
         hasBoundDriver: true,
         contractInterrupt: { ok: true },
-        contractReceipts: [],
       })
 
       expect(
@@ -2012,10 +1908,8 @@ describe('SessionInbox authorization and identity', () => {
       expect(h.contractInterrupts).toEqual([])
       expect(h.sent).toEqual([])
       expect(h.rows).toEqual([expect.objectContaining({ id: 'msg-urgent', delivery: 'interrupt' })])
-      // Forwarded under the message id, in the interrupt mode.
-      expect(h.contractCalls).toEqual([
-        expect.objectContaining({ turnId: 'msg-urgent', delivery: 'interrupt' }),
-      ])
+      // Delivered under the message id, in the interrupt mode: its delivery is asked for.
+      expect(h.ensured).toContain(SID)
     } finally {
       vi.useRealTimers()
     }
@@ -2434,7 +2328,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     ['unconfirmed', { outcome: 'failed' as const, cause: 'unconfirmed' }],
   ])('settles a repeated %s report once (POD-7911)', async (name, report) => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     const id = `msg_repeat_${name}`
     await queueOne(h, id, id)
     await vi.advanceTimersByTimeAsync(1_000)
@@ -2463,7 +2357,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
   // exactly as it did after a restart.
   it('honours a proven "no" that follows an unconfirmed failure of a settled row (POD-7911)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_later_no', 'msg_later_no')
     await vi.advanceTimersByTimeAsync(1_000)
     await h.inbox.deliveryOutcome(SID, {
@@ -2486,20 +2380,14 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     expect(h.promptFailed).toHaveBeenCalledTimes(told)
   })
 
-  it('delivers a queued row through the contract and never as PTY bytes', async () => {
+  it('asks for the delivery of a queued row and never types it as PTY bytes', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
 
     expect(await queueOne(h, 'msg_srv_1', 'msg_srv_1')).toEqual({ ok: true, queued: true })
     await vi.advanceTimersByTimeAsync(1_000)
 
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({
-        sessionId: SID,
-        turnId: 'msg_srv_1',
-        text: 'first prompt',
-      }),
-    ])
+    expect(h.ensured).toContain(SID)
     // NOTHING typed toward the PTY: those bytes have nowhere to go.
     expect(h.sent).toEqual([])
     expect(h.applied).not.toHaveBeenCalled()
@@ -2515,7 +2403,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
   it('names the entry a delivered row became, with the confirmation or after it (POD-4774)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_named_now', 'msg_named_now')
     await queueOne(h, 'msg_named_late', 'msg_named_late')
     await vi.advanceTimersByTimeAsync(1_000)
@@ -2558,7 +2446,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
   })
 
   it("names a direct send's entry under its turn id, with no row here (POD-4774)", async () => {
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.deliveryOutcome(SID, {
       rowId: 'msg_direct',
       outcome: 'delivered',
@@ -2579,7 +2467,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     ['opencode-server', 'opencode-message'],
   ])('routes only exact %s history id proof to the alarm after a failed row settles', async (driverId, kind) => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [], hasBoundDriver: true, driverId })
+    const h = harness({ hasBoundDriver: true, driverId })
     await queueOne(h, 'msg_failed', 'msg_failed')
     await vi.advanceTimersByTimeAsync(1_000)
     await h.inbox.deliveryOutcome(SID, {
@@ -2618,7 +2506,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
   it("keeps the program's own ids from any outcome, after the row settles (POD-4841)", async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_ids_delivered', 'msg_ids_delivered')
     await queueOne(h, 'msg_ids_unconfirmed', 'msg_ids_unconfirmed')
     await vi.advanceTimersByTimeAsync(1_000)
@@ -2647,7 +2535,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
   it('hands a delivered outcome for a row no longer queued to the ledger as late proof (POD-4840)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_late', 'msg_late')
     await vi.advanceTimersByTimeAsync(1_000)
     await h.inbox.deliveryOutcome(SID, {
@@ -2675,7 +2563,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
   })
   it('hands an accepted outcome to the ledger with how it is held; the row stays until it settles (POD-4886)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_held', 'msg_held')
     await vi.advanceTimersByTimeAsync(1_000)
     const turn = { kind: 'codex-turn', id: 'turn-1' }
@@ -2710,7 +2598,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
   it('reads a hold it does not know as held in memory, never durably (POD-4886)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'msg_new_kind', 'msg_new_kind')
     await vi.advanceTimersByTimeAsync(1_000)
     await h.inbox.deliveryOutcome(SID, {
@@ -2725,221 +2613,37 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     })
   })
 
-  it.each([
-    ['durable', { held: 'durable' }],
-    ['memory', {}],
-    [undefined, {}],
-  ] as const)('forwards a row the program holds %s again as a recovery saying so (POD-4886)', async (held, expected) => {
+  it('asks for the delivery during a busy turn without any server readiness polling', async () => {
     vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'codex',
-      transcriptAvailable: true,
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractReceipts: [],
-      held: async () => held,
-    })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'persisted',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'held by the program',
-      attempts: 1,
-      deliveryOwner: 'daemon',
-      inputOrigin: 'human',
-      principal: agentPrincipal(),
-      sourceMessageId: 'persisted',
-    })
-    await h.inbox.drain(SID, { justBound: true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(1)
-    expect(h.contractCalls[0]).toMatchObject({
-      turnId: 'persisted',
-      deliveryRecovery: true,
-      ...expected,
-    })
-    if (held !== 'durable') expect(h.contractCalls[0]).not.toHaveProperty('held')
-  })
-
-  it('keeps the row visibly queued when the contract refuses (not_running)', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      contractReceipts: [
-        { outcome: 'refused', refusal: { reason: 'not_running', detail: 'daemon gone' } },
-      ],
-    })
-
-    expect(await queueOne(h, 'msg_srv_2', 'msg_srv_2')).toEqual({ ok: true, queued: true })
-    await vi.advanceTimersByTimeAsync(5_000)
-
-    // One attempt, then the drain ended — the row REMAINS, visible, for the
-    // next bind/reconnect drain. It is never confirmed and never silently gone.
-    expect(h.contractCalls).toHaveLength(1)
-    expect(h.applied).not.toHaveBeenCalled()
-    expect(h.rows).toHaveLength(1)
-    expect(h.sent).toEqual([])
-  })
-
-  it('hands a pending contract drain to the fresh bind after exit recovery', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'grok',
-      hasBoundDriver: true,
-      driverId: 'grok-acp',
-      contractPending: true,
-    })
-    const accepted: TurnReceipt = {
-      outcome: 'accepted',
-      turnEpoch: 1,
-      deliveredAs: 'when-ready',
-      provenBy: 'protocol-ack',
-      at: new Date().toISOString(),
-    }
-
-    expect(await queueOne(h, 'msg_srv_exit_bind', 'msg_srv_exit_bind')).toEqual({
-      ok: true,
-      queued: true,
-    })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(h.contractCalls).toHaveLength(1)
-    expect(h.inbox.isDraining(SID)).toBe(false)
-
-    // The first delivery is still awaiting its runtime reply when the child dies.
-    h.setStatus('exited')
-    expect(await h.inbox.recoverQueuedAfterExit(SID)).toBe(true)
-    h.setStatus('live')
-    h.inbox.markSessionBound(SID)
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(1_000)
-
-    expect(h.contractCalls).toHaveLength(2)
-    expect(h.inbox.isDraining(SID)).toBe(false)
-
-    // The stale receipt must not remove the row or stop the replacement drain.
-    h.contractResolvers[0]!(accepted)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows).toHaveLength(1)
-    expect(h.applied).not.toHaveBeenCalled()
-    expect(h.inbox.isDraining(SID)).toBe(false)
-
-    // Custody replies never own settlement; the replacement stream does.
-    h.contractResolvers[1]!(accepted)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows).toHaveLength(1)
-    await h.inbox.deliveryOutcome(SID, { rowId: 'msg_srv_exit_bind', outcome: 'delivered' })
-    expect(h.rows).toEqual([])
-    expect(h.applied).toHaveBeenCalledTimes(1)
-    expect(h.inbox.isDraining(SID)).toBe(false)
-  })
-
-  it('forwards during a busy turn without any server readiness polling', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [], phase: 'working' })
+    const h = harness({ phase: 'working' })
     await queueOne(h, 'msg_srv_3', 'msg_srv_3')
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(1)
+    const asked = h.ensured.length
+    expect(asked).toBeGreaterThan(0)
     expect(h.rows).toHaveLength(1)
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(40000)
-    expect(h.contractCalls).toHaveLength(1)
+    expect(h.ensured).toHaveLength(asked)
     expect(h.applied).not.toHaveBeenCalled()
     await h.inbox.deliveryOutcome(SID, { rowId: 'msg_srv_3', outcome: 'delivered' })
     expect(h.rows).toEqual([])
   })
 
-  it('reimports custody on explicit rearm after a busy refusal', async () => {
+  it('withdraws one row by its message id and leaves the rest queued', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [{ outcome: 'refused', refusal: { reason: 'busy' } }] })
-    await queueOne(h, 'msg_srv_4', 'msg_srv_4')
-    await vi.advanceTimersByTimeAsync(30000)
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(2)
-    expect(h.contractCalls[1]).toMatchObject({ deliveryRecovery: true })
-    expect(h.rows).toHaveLength(1)
-    expect(h.applied).not.toHaveBeenCalled()
-  })
-
-  // Archive is the one refusal the server owns (POD-4775): it must still win
-  // when it lands mid-admission.
-  it('honors an archive that lands while authorization is pending', async () => {
-    vi.useFakeTimers()
-    let authorize!: (decision: { ok: true }) => void
-    const permission = new Promise<{ ok: true }>((resolve) => {
-      authorize = resolve
-    })
-    const h = harness({ contractReceipts: [], authorizeAtDrain: () => permission })
-    await queueOne(h, 'held-during-admission')
-    Object.assign(h.session, { archived: true })
-    authorize({ ok: true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([])
-    expect(h.rows).toHaveLength(1)
-  })
-
-  it('honors an archive that lands after custody was reserved', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
-    let release!: (rows: typeof h.rows) => void
-    let reserved = false
-    h.listQueue.mockImplementation(async () => {
-      if (h.rows.some((row) => row.deliveryOwner === 'daemon') && !reserved) {
-        reserved = true
-        return new Promise<typeof h.rows>((resolve) => {
-          release = resolve
-        })
-      }
-      return [...h.rows]
-    })
-    await queueOne(h, 'held-after-reservation')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(reserved).toBe(true)
-    Object.assign(h.session, { archived: true })
-    release([...h.rows])
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([])
-    expect(h.rows).toHaveLength(1)
-  })
-
-  it('preserves FIFO admission while the first custody reply is delayed', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractPending: true })
-    await queueOne(h, 'first')
-    await queueOne(h, 'second')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(1)
-    h.contractResolvers[0]!({
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: new Date().toISOString(),
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toHaveLength(2)
-    expect(h.rows).toHaveLength(2)
-    expect(h.applied).not.toHaveBeenCalled()
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('cancels by row id without double-decrementing when the event beats the reply', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'cancel-source', 'cancel-source')
     await queueOne(h, 'keep-source', 'keep-source')
     await vi.advanceTimersByTimeAsync(0)
-    h.contractCancel.mockImplementation(async (sessionId, rowId) => {
-      await h.inbox.deliveryOutcome(sessionId, { rowId, outcome: 'dropped' })
-      return { ok: true }
-    })
     expect(await h.inbox.retract(SID, 'cancel-source')).toBe('cancelled')
-    expect(h.contractCancel).toHaveBeenCalledWith(SID, 'cancel-source')
+    expect(h.withdraw).toHaveBeenCalledTimes(1)
     expect(h.rows.map((row) => row.id)).toEqual(['keep-source'])
+    expect(h.interrupted).toHaveBeenCalledWith({ sourceMessageId: 'cancel-source', sessionId: SID })
   })
 
   it('settles failed and dropped outcomes visibly by durable row identity', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'source-failed', 'source-failed')
     await queueOne(h, 'source-dropped', 'source-dropped')
     await vi.advanceTimersByTimeAsync(0)
@@ -2963,7 +2667,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     // rejection keys on the reported id — downstream guards settle only a
     // row that is still queued, so a stale id is a no-op rather than a loss.
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.deliveryOutcome(SID, {
       rowId: 'msg_direct_failed',
       outcome: 'failed',
@@ -2984,7 +2688,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     // rejection would stamp a delivered message as failed. The ledger row
     // stays queued until the transcript echo or the turn boundary settles it.
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.deliveryOutcome(SID, {
       rowId: 'msg_direct_unproven',
       outcome: 'failed',
@@ -2999,7 +2703,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     // An explicit retraction its holder ordered and already knows about:
     // nothing to settle, and no ledger row to invent one for.
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.deliveryOutcome(SID, { rowId: 'msg_direct_dropped', outcome: 'dropped' })
     expect(h.rejected).toEqual([])
     expect(h.applied).not.toHaveBeenCalled()
@@ -3014,7 +2718,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     // unblocks the turn-boundary backstop (the inbox row leaves) but never
     // dead-letters the ledger row: echo or the boundary settles it.
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'ambiguous', 'source-ambiguous')
     await vi.advanceTimersByTimeAsync(0)
     await h.inbox.deliveryOutcome(SID, {
@@ -3038,7 +2742,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     // Keyed on the structured cause, not reason prose: frames from daemons
     // that predate `cause` keep the previous visible-failure behaviour.
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await queueOne(h, 'legacy', 'source-legacy')
     await vi.advanceTimersByTimeAsync(0)
     await h.inbox.deliveryOutcome(SID, {
@@ -3055,39 +2759,9 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     ])
   })
 
-  it('keeps the row visibly queued on an unverified receipt (the RPC timeout answer)', async () => {
+  it('leaves the row queued when no deliveries port is wired, rather than typing into the void', async () => {
     vi.useFakeTimers()
-    // This receipt is byte-for-byte what machines/rpc.ts synthesizes when the
-    // runtimeSendRequest window closes with no daemon reply — the frame may
-    // never have reached any daemon. Server drivers never legitimately emit
-    // `unverified` (conformance pins it terminal-only), so confirming here
-    // would delete a row nobody delivered: the original vanish, back through
-    // a different door.
-    const h = harness({
-      contractReceipts: [
-        {
-          outcome: 'unverified',
-          deliveredAs: 'when-ready',
-          verificationWindowMs: 12_000,
-          at: new Date().toISOString(),
-        },
-      ],
-    })
-
-    expect(await queueOne(h, 'msg_srv_6', 'msg_srv_6')).toEqual({ ok: true, queued: true })
-    await vi.advanceTimersByTimeAsync(30_000)
-
-    // One attempt, then stop — the row REMAINS queued and unconfirmed, and no
-    // retry storms out of this drain (the next bind/reconnect re-drains it).
-    expect(h.contractCalls).toHaveLength(1)
-    expect(h.applied).not.toHaveBeenCalled()
-    expect(h.rows).toHaveLength(1)
-    expect(h.sent).toEqual([])
-  })
-
-  it('leaves the row queued when no contract port is wired, rather than typing into the void', async () => {
-    vi.useFakeTimers()
-    const h = harness({})
+    const h = harness({ noDeliveries: true })
 
     expect(await queueOne(h, 'msg_srv_5', 'msg_srv_5')).toEqual({ ok: true, queued: true })
     await vi.advanceTimersByTimeAsync(30_000)
@@ -3365,107 +3039,9 @@ describe('async ownership at attention delivery', () => {
 })
 
 describe('agent drain via the runtime contract', () => {
-  it.each([
-    true,
-    false,
-  ])('retracts revoked persisted custody only when cancellation succeeds: %s', async (cancelled) => {
-    vi.useFakeTimers()
-    const h = harness({
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      authorizeAtDrain: async () => ({ ok: false, reason: 'revoked' }),
-      contractReceipts: [],
-    })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'revoked',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'prior custody',
-      attempts: 1,
-      deliveryOwner: 'daemon',
-      inputOrigin: 'human',
-      principal: agentPrincipal(),
-      sourceMessageId: 'receipt',
-    })
-    if (!cancelled) h.contractCancel.mockResolvedValueOnce({ reason: 'busy' } as never)
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCancel).toHaveBeenCalledWith(SID, 'revoked')
-    expect(h.contractCalls).toEqual([])
-    expect(h.rows).toHaveLength(cancelled ? 0 : 1)
-    expect(h.rejected).toHaveLength(cancelled ? 1 : 0)
-  })
-
-  // No rollout and no second route: agent rows always forward, and a fresh
-  // bind re-admits still-pending rows flagged as recovery (idempotent by turn
-  // id). Nothing is ever typed for agents.
-  it('recovers persisted daemon custody after restart', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'codex',
-      transcriptAvailable: true,
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractReceipts: [],
-    })
-    // Fresh inbox instance, only durable state survived the server.
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'persisted',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'already admitted',
-      attempts: 1,
-      deliveryOwner: 'daemon',
-      inputOrigin: 'human',
-      principal: agentPrincipal(),
-      sourceMessageId: 'receipt',
-    })
-    await h.inbox.drain(SID, { justBound: true })
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: 'persisted', deliveryRecovery: true }),
-    ])
-    expect(h.sent).toEqual([])
-    expect(h.rows).toHaveLength(1)
-    expect(h.applied).not.toHaveBeenCalled()
-    await h.inbox.deliveryOutcome(SID, {
-      rowId: 'persisted',
-      outcome: 'failed',
-      reason: 'ambiguous prior delivery',
-    })
-    expect(h.getDraft()).toBe('already admitted')
-    expect(h.promptFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ text: 'already admitted' }),
-    )
-    expect(h.rows).toHaveLength(0)
-  })
-
-  it('imports legacy attempts after restart without re-entering the typing loop', async () => {
-    vi.useFakeTimers()
-    const h = harness({ hasBoundDriver: true, driverId: 'generic-pty', contractReceipts: [] })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'legacy',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'already typed',
-      attempts: 2,
-      inputOrigin: 'human',
-      principal: agentPrincipal(),
-      sourceMessageId: null,
-    })
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(h.contractCalls).toEqual([expect.objectContaining({ deliveryRecovery: true })])
-    expect(h.rows[0]).toMatchObject({ deliveryOwner: 'daemon', attempts: 2 })
-    expect(h.sent).toEqual([])
-  })
-
   it("queues a person's chat as a steer; mail, jobs and the creation prompt wait for the boundary (POD-5855)", async () => {
     vi.useFakeTimers()
-    const h = harness({ hasBoundDriver: true, driverId: 'generic-pty', contractReceipts: [] })
+    const h = harness({ hasBoundDriver: true, driverId: 'generic-pty' })
     await h.inbox.queueInitialPrompt({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3493,155 +3069,13 @@ describe('agent drain via the runtime contract', () => {
       'msg-job': 'when-ready',
       'msg-continue': 'when-ready',
     })
-    // The mode travels to the daemon with the row.
-    expect(h.contractCalls).toContainEqual(
-      expect.objectContaining({ turnId: 'msg-chat', delivery: 'steer' }),
-    )
+    // The mode travels to the daemon with the row (the `session.deliver` body).
     vi.useRealTimers()
-  })
-
-  it('persists custody before the RPC and carries creation-prompt identity', async () => {
-    vi.useFakeTimers()
-    const h = harness({ hasBoundDriver: true, driverId: 'generic-pty', contractPending: true })
-    await h.inbox.queueInitialPrompt({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'create once',
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows[0]).toMatchObject({ attempts: 1, deliveryOwner: 'daemon' })
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ initialPrompt: true, deliveryRecovery: false }),
-    ])
-    expect(h.applied).not.toHaveBeenCalled()
-    h.contractResolvers[0]!({
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: new Date().toISOString(),
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows).toHaveLength(1)
-    const event = { rowId: h.rows[0]!.id, outcome: 'failed' as const }
-    await Promise.all([h.inbox.deliveryOutcome(SID, event), h.inbox.deliveryOutcome(SID, event)])
-    expect(h.promptFailed).toHaveBeenCalledTimes(1)
-    expect(h.getDraft()).toBe('create once')
-  })
-
-  // A forward whose answer never came (the 12 s RPC window) is `unknown`: the
-  // text may still arrive, so it is NOT written back into the draft and the
-  // owner is NOT asked to send it again (POD-4775).
-  it('retains an unacknowledged row for late proof and retries only its custody import', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      contractReceipts: [
-        {
-          outcome: 'unverified',
-          deliveredAs: 'when-ready',
-          verificationWindowMs: 12000,
-          at: new Date().toISOString(),
-        },
-      ],
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'once',
-      sourceMessageId: 'lost',
-    })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows).toHaveLength(1)
-    expect(h.getDraft()).toBeUndefined()
-    expect(h.setSessionDraft).not.toHaveBeenCalled()
-    expect(h.unconfirmed).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceMessageId: 'lost', sessionId: SID }),
-    )
-    expect(h.promptFailed).toHaveBeenCalledTimes(1)
-    expect(h.promptFailed).toHaveBeenCalledWith(expect.objectContaining({ unconfirmed: true }))
-    expect(h.rejected).toEqual([])
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ deliveryRecovery: false }),
-      expect.objectContaining({ deliveryRecovery: true }),
-    ])
-    await h.inbox.deliveryOutcome(SID, { rowId: 'lost', outcome: 'delivered' })
-    expect(h.rows).toHaveLength(0)
-    expect(h.applied).toHaveBeenCalledTimes(1)
-    expect(h.getDraft()).toBeUndefined()
-  })
-
-  // POD-5296: a slow answer must never undo a known delivery. A recovery
-  // forward (row.attempts > 0 — the daemon already had this id once, e.g.
-  // msg_d0117333 accepted held=memory before the link dropped) whose receipt
-  // times out keeps its status and stays queued for the next bind/sweep;
-  // only the daemon's fenced delivery outcome settles it. The forward path
-  // never consults the ledger status, so the recovery flag alone protects
-  // every known-delivery state: accepted, typed, typing and dispatched.
-  it.each([
-    ['accepted'],
-    ['typed'],
-    ['typing'],
-    ['dispatched'],
-  ] as const)('a recovery forward that times out never downgrades a %s row to unknown', async (prior) => {
-    vi.useFakeTimers()
-    const h = harness({
-      contractReceipts: [
-        {
-          outcome: 'unverified',
-          deliveredAs: 'when-ready',
-          verificationWindowMs: 12000,
-          at: new Date().toISOString(),
-        },
-      ],
-    })
-    const id = `msg_recovery_${prior}`
-    h.rows.push({
-      delivery: 'when-ready',
-      id,
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'already handed on',
-      attempts: 1,
-      deliveryOwner: null,
-      inputOrigin: 'human',
-      principal: agentPrincipal(),
-      sourceMessageId: id,
-    })
-    if (prior === 'accepted') {
-      // The incident: the server already recorded accepted held=memory.
-      await h.inbox.deliveryOutcome(SID, { rowId: id, outcome: 'accepted', held: 'memory' })
-      expect(h.accepted).toHaveBeenCalledOnce()
-    }
-
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: id, deliveryRecovery: true }),
-    ])
-    expect(h.unconfirmed).not.toHaveBeenCalled()
-    expect(h.promptFailed).not.toHaveBeenCalled()
-    expect(h.rejected).toEqual([])
-    expect(h.rows).toHaveLength(1)
-    expect(h.getDraft()).toBeUndefined()
-
-    // Forwarded again on the next bind/sweep; still only the daemon settles it.
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: id, deliveryRecovery: true }),
-      expect.objectContaining({ turnId: id, deliveryRecovery: true }),
-    ])
-    expect(h.unconfirmed).not.toHaveBeenCalled()
-    await h.inbox.deliveryOutcome(SID, { rowId: id, outcome: 'delivered' })
-    expect(h.applied).toHaveBeenCalledTimes(1)
-    expect(h.rows).toHaveLength(0)
   })
 
   it('a daemon report that cannot prove the text landed is unknown: no draft, no dead letter', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3667,7 +3101,7 @@ describe('agent drain via the runtime contract', () => {
 
   it('a daemon that says the agent was not accepting input fails the row as never-live', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3697,7 +3131,7 @@ describe('agent drain via the runtime contract', () => {
     'agent-exited',
   ] as const)('a daemon that proves the message is not in the conversation (%s) fails it with that cause', async (cause) => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3726,7 +3160,7 @@ describe('agent drain via the runtime contract', () => {
 
   it('reads a failure cause it does not know as unconfirmed, never as a "no" (POD-4887)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3747,7 +3181,7 @@ describe('agent drain via the runtime contract', () => {
 
   it('hands a late proven "no" for a row no longer queued to the ledger (POD-4887)', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3808,7 +3242,7 @@ describe('agent drain via the runtime contract', () => {
     ),
   )('a %s-origin %s message leaves the owner and the draft alone', async (origin, _label, event, cause) => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3838,7 +3272,7 @@ describe('agent drain via the runtime contract', () => {
     'human',
   ] as const)("a person's (%s-origin) message that was never typed goes back to the draft", async (origin) => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3854,7 +3288,7 @@ describe('agent drain via the runtime contract', () => {
 
   it("an agent's message to a target waiting on a person still tells the owner, without a draft", async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3877,7 +3311,7 @@ describe('agent drain via the runtime contract', () => {
 
   it("a person's message that was never typed names its cause and goes back to the draft", async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3893,7 +3327,7 @@ describe('agent drain via the runtime contract', () => {
 
   it("a parent's spawn prompt is the child's initial prompt", async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueInitialPrompt({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3903,12 +3337,13 @@ describe('agent drain via the runtime contract', () => {
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(h.rows.map((row) => row.id)).toEqual([spawnPromptMessageId(SID)])
-    expect(h.contractCalls).toEqual([expect.objectContaining({ initialPrompt: true })])
+    // The delivery carries `initialPrompt` (`deliver-command.ts` `prepare`).
+    expect(isInitialPromptRow(SID, h.rows[0]!)).toBe(true)
   })
 
   it('does not overwrite a newer human draft on delivery failure', async () => {
     vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
+    const h = harness()
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
@@ -3921,57 +3356,29 @@ describe('agent drain via the runtime contract', () => {
     expect(h.getDraft()).toBe('new human draft')
   })
 
-  // RETIRED WITH THE FLAG-GATED ROLLOUT (POD-4279, switch removed POD-4280).
-  // These tests flipped the hot delivery switch between legacy
-  // typing and contract delivery mid-drain. Agents no longer read any switch —
-  // drain always forwards — so there is no legacy arm to flip between.
-  // Daemon custody (POD-4291) survives the rollout removal: a daemon-owned row
-  // still needs a successful driver cancel, and later sends still forward.
-  it("a daemon-held row leaves only on the daemon's ok; too late leaves it to its outcome", async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'codex',
-      transcriptAvailable: true,
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractReceipts: [],
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
+  // A row a machine holds is pulled back only by a `session.retract` (POD-8062): its end, never
+  // the inbox, settles it.
+  it('a row a machine holds waits for its retract: nothing is settled here', async () => {
+    const h = harness({ agentKind: 'codex' })
+    h.rows.push({
+      delivery: 'when-ready',
+      id: 'mail-cancel',
       sessionId: SID,
+      queuedAt: 1,
       text: 'cancel me',
-      mutationId: asMutationId('cancel-owned'),
+      attempts: 1,
+      deliveryOwner: 'daemon',
+      inputOrigin: 'mail',
+      principal: agentPrincipal(),
       sourceMessageId: 'mail-cancel',
     })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(h.contractCalls).toHaveLength(1)
-    h.contractCancel.mockResolvedValueOnce({ reason: 'busy', tooLate: 'typing' })
-    expect(await h.inbox.retract(SID, 'mail-cancel')).toBe('too-late')
+    expect(await h.inbox.retract(SID, 'mail-cancel')).toBe('waiting')
+    expect(h.withdraw).toHaveBeenCalledTimes(1)
     expect(h.rows).toEqual([
       expect.objectContaining({ id: 'mail-cancel', deliveryOwner: 'daemon' }),
     ])
-    expect(h.rows[0]?.retractRequestedAt).toBeUndefined()
-    expect(h.typing).toHaveBeenCalledExactlyOnceWith({
-      sourceMessageId: 'mail-cancel',
-      sessionId: SID,
-    })
     expect(h.interrupted).not.toHaveBeenCalled()
-    expect(await h.inbox.retract(SID, 'mail-cancel')).toBe('cancelled')
-    expect(h.contractCancel).toHaveBeenCalledTimes(2)
-    expect(h.rows).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledExactlyOnceWith({
-      sourceMessageId: 'mail-cancel',
-      sessionId: SID,
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'after cancel',
-      mutationId: asMutationId('after-cancel'),
-    })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(h.contractCalls).toHaveLength(2)
-    expect(h.sent).toEqual([])
+    expect(h.typing).not.toHaveBeenCalled()
   })
 
   it('a row no daemon holds is withdrawn here, without asking one', async () => {
@@ -3986,7 +3393,6 @@ describe('agent drain via the runtime contract', () => {
     expect(h.rows).toEqual([expect.objectContaining({ id: 'held' })])
     expect(h.rows[0]?.deliveryOwner).not.toBe('daemon')
     expect(await h.inbox.retract(SID, 'held')).toBe('cancelled')
-    expect(h.contractCancel).not.toHaveBeenCalled()
     expect(h.rows).toEqual([])
     expect(h.interrupted).toHaveBeenCalledExactlyOnceWith({
       sourceMessageId: 'held',
@@ -3994,109 +3400,17 @@ describe('agent drain via the runtime contract', () => {
     })
   })
 
-  it('a retract the machine cannot answer waits on the row and goes first on the next bind', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'codex',
-      transcriptAvailable: true,
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractReceipts: [],
-    })
+  it('with no deliveries port a retract only waits', async () => {
+    const h = harness({ agentKind: 'codex', status: 'hibernated', noDeliveries: true })
     await h.inbox.queueText({
       writer: messageTestWriter(),
       sessionId: SID,
-      text: 'typed later?',
-      mutationId: asMutationId('offline-owned'),
-      sourceMessageId: 'offline',
+      text: 'still here',
+      sourceMessageId: 'held',
+      principal: agentPrincipal(),
     })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(h.contractCalls).toHaveLength(1)
-    // The machine went away: the request times out as not_running.
-    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' })
-    expect(await h.inbox.retract(SID, 'offline')).toBe('waiting')
-    expect(h.rows).toEqual([
-      expect.objectContaining({ id: 'offline', retractRequestedAt: expect.any(Number) }),
-    ])
-    expect(h.interrupted).not.toHaveBeenCalled()
-    expect(h.typing).not.toHaveBeenCalled()
-    // Nothing on the server decides it: a retry with the machine still away
-    // asks again and changes nothing.
-    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' })
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(0)
+    expect(await h.inbox.retract(SID, 'held')).toBe('waiting')
     expect(h.rows).toHaveLength(1)
-    // Reconnect: the bind's forward sends the retract, never the row again.
-    await h.inbox.drain(SID, { justBound: true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.contractCancel).toHaveBeenLastCalledWith(SID, 'offline')
-    expect(h.contractCalls).toHaveLength(1)
-    expect(h.rows).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledExactlyOnceWith({
-      sourceMessageId: 'offline',
-      sessionId: SID,
-    })
-  })
-
-  it('a retract that reaches the machine too late on reconnect leaves the row to its outcome', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      agentKind: 'codex',
-      transcriptAvailable: true,
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractReceipts: [],
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'typed during the cut',
-      mutationId: asMutationId('late-owned'),
-      sourceMessageId: 'late',
-    })
-    await vi.advanceTimersByTimeAsync(1_000)
-    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' })
-    expect(await h.inbox.retract(SID, 'late')).toBe('waiting')
-    h.contractCancel.mockResolvedValueOnce({ reason: 'busy', tooLate: 'delivered' })
-    await h.inbox.drain(SID, { justBound: true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(h.rows).toEqual([expect.objectContaining({ id: 'late' })])
-    expect(h.rows[0]?.retractRequestedAt).toBeUndefined()
-    expect(h.interrupted).not.toHaveBeenCalled()
-    // Its delivered outcome settles it as any other.
-    await h.inbox.deliveryOutcome(SID, { rowId: 'late', outcome: 'delivered' })
-    expect(h.rows).toEqual([])
-    expect(h.applied).toHaveBeenCalledWith({ sessionId: SID, sourceMessageId: 'late' })
-  })
-
-  // No flag, no legacy queue: agent rows forward from the first admission, and a
-  // fresh bind re-admits still-pending rows flagged as recovery (idempotent by
-  // turn id) instead of typing them. Nothing is ever typed for agents.
-  it.each([
-    'generic-pty',
-    'codex-app-server',
-  ])('routes agent rows through the contract from admission across a fresh bind: %s', async (driverId) => {
-    vi.useFakeTimers()
-    const h = harness({ status: 'starting', agentKind: 'codex', contractReceipts: [] })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'first bound prompt',
-      mutationId: asMutationId('fresh-bind'),
-    })
-    await vi.advanceTimersByTimeAsync(400)
-    expect(h.contractCalls).toEqual([expect.objectContaining({ turnId: 'fresh-bind' })])
-    expect(h.sent).toEqual([])
-    h.session.driverId = driverId
-    h.setStatus('live')
-    h.inbox.markSessionBound(SID)
-    await h.inbox.drain(SID, { justBound: true })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: 'fresh-bind' }),
-      expect.objectContaining({ turnId: 'fresh-bind', deliveryRecovery: true }),
-    ])
-    expect(h.sent).toEqual([])
   })
 
   // There is one route (POD-4427): agent rows forward through the contract
@@ -4122,172 +3436,29 @@ describe('agent drain via the runtime contract', () => {
 })
 
 /**
- * A FORWARD PASS THAT ENDS EARLY ASKS FOR THE QUEUED INPUT RETRY (POD-7916, design POD-7834
- * D10). The local refresh hands `drain` an `onEarlyEnd`; the pass calls it when it stopped on a
- * running session with a row still waiting for something other than the daemon's report. One
- * test per way a pass ends early: each asks once, and the pass the retry's nudge runs once the
- * cause is gone settles or forwards the row. An empty queue, a parked session and a pass that
- * hands every row over never ask.
+ * AN AGENT'S DRAIN ASKS FOR ITS NEXT DELIVERY (POD-8062). The rows go to the machine as
+ * `session.deliver` commands (`deliver-command.ts`): the drain only asks, holds nothing in
+ * memory, never ends early and never waits. Whether a row may go is the creator's to read.
  */
-describe('the early end of a forward pass (POD-7916)', () => {
-  const waiting = (
-    over: Partial<QueuedInboxMessage> = {},
-  ): QueuedInboxMessage & { sessionId: SessionId; queuedAt: number } => ({
-    delivery: 'when-ready',
-    id: 'row-1',
-    sessionId: SID,
-    queuedAt: 1,
-    text: 'hello',
-    attempts: 0,
-    deliveryOwner: null,
-    inputOrigin: 'controller',
-    principal: agentPrincipal(),
-    sourceMessageId: 'm-1',
-    ...over,
-  })
-  const depsOf = (h: ReturnType<typeof harness>) =>
-    (h.inbox as unknown as { deps: Record<string, unknown> }).deps
-  /** One pass as the local refresh runs it: the callback it hands over, settled. */
-  const pass = async (h: ReturnType<typeof harness>) => {
+describe("an agent's drain asks for its next delivery (POD-8062)", () => {
+  it('asks once per drain, never ends early and holds nothing', async () => {
+    vi.useFakeTimers()
+    const h = harness()
     const onEarlyEnd = vi.fn(async () => {})
     await h.inbox.drain(SID, { onEarlyEnd })
     await vi.advanceTimersByTimeAsync(10)
-    return onEarlyEnd
-  }
-  /** The pass the retry's nudge runs in the holder. */
-  const retry = async (h: ReturnType<typeof harness>) => {
-    await h.inbox.drain(SID)
-    await vi.advanceTimersByTimeAsync(10)
-  }
-  const unverified = (): TurnReceipt => ({
-    outcome: 'unverified',
-    deliveredAs: 'when-ready',
-    verificationWindowMs: 12_000,
-    at: new Date().toISOString(),
+    expect(h.ensured).toEqual([SID])
+    expect(onEarlyEnd).not.toHaveBeenCalled()
+    expect(h.inbox.holdsWork(SID)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('never asks for an empty queue, a parked session or a pass that hands every row over', async () => {
-    vi.useFakeTimers()
-    const empty = harness({ contractReceipts: [] })
-    expect(await pass(empty)).not.toHaveBeenCalled()
-
-    const parked = harness({ status: 'hibernated', contractReceipts: [] })
-    parked.rows.push(waiting())
-    expect(await pass(parked)).not.toHaveBeenCalled()
-    expect(parked.contractCalls).toEqual([])
-
-    const handed = harness({ contractReceipts: [] })
-    handed.rows.push(waiting())
-    expect(await pass(handed)).not.toHaveBeenCalled()
-    expect(handed.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
-  })
-
-  it('held input (a withdrawn credential) asks, and is forwarded once released', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
-    let held = true
-    depsOf(h).inputHeld = () => held
-    h.rows.push(waiting())
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.contractCalls).toEqual([])
-    held = false
-    await retry(h)
-    expect(h.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
-  })
-
-  it('a retract waiting for the machine asks, and the retract settles once answered', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
-    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon', retractRequestedAt: 5 }))
-    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' } as never)
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.rows).toHaveLength(1)
-    await retry(h)
-    expect(h.rows).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledTimes(1)
-    expect(h.contractCalls).toEqual([])
-  })
-
-  it('a refused authorisation whose cancel is unanswered asks, and is refused once answered', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
-    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon' }))
-    h.revoke()
-    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' } as never)
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.rows).toHaveLength(1)
-    expect(h.rejected).toEqual([])
-    await retry(h)
-    expect(h.rows).toEqual([])
-    expect(h.rejected).toHaveLength(1)
-  })
-
-  it('a chat upload that cannot be staged yet asks, and is forwarded once staged', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [] })
-    const upload = { id: 'up-1', filename: 'a.png', mediaType: 'image/png', kind: 'image' as const }
-    depsOf(h).stageChatUpload = vi
-      .fn()
-      .mockResolvedValueOnce({ retry: 'the machine is busy' })
-      .mockResolvedValueOnce({ ref: { ...upload, path: '/staged/a.png' } })
-    h.rows.push(waiting({ attachments: [upload] }))
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.contractCalls).toEqual([])
-    await retry(h)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({
-        turnId: 'row-1',
-        attachments: [expect.objectContaining({ path: '/staged/a.png' })],
-      }),
-    ])
-  })
-
-  it('a refused forward asks, and is forwarded again once the machine takes it', async () => {
-    vi.useFakeTimers()
-    const h = harness({
-      contractReceipts: [{ outcome: 'refused', refusal: { reason: 'not_running' } }],
+  it('a drain whose ask throws logs it and never throws to its caller', async () => {
+    const h = harness()
+    const deps = (h.inbox as unknown as { deps: { deliveries: { ensure: unknown } } }).deps
+    deps.deliveries.ensure = vi.fn(async () => {
+      throw new Error('database away')
     })
-    // The store's release: a refusal that proves nothing was written undoes the reservation.
-    const queue = depsOf(h).queue as {
-      releaseDelivery?: (id: string, attempts: number) => Promise<void>
-    }
-    queue.releaseDelivery = async (id, attempts) => {
-      const row = h.rows.find((candidate) => candidate.id === id)
-      if (row) Object.assign(row, { attempts, deliveryOwner: null })
-    }
-    h.rows.push(waiting())
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.rows).toEqual([
-      expect.objectContaining({ id: 'row-1', attempts: 0, deliveryOwner: null }),
-    ])
-    await retry(h)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: false }),
-      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: false }),
-    ])
-  })
-
-  it('an unanswered recovery forward asks, and is forwarded again as recovery', async () => {
-    vi.useFakeTimers()
-    const h = harness({ contractReceipts: [unverified()] })
-    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon' }))
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.promptFailed).not.toHaveBeenCalled()
-    await retry(h)
-    expect(h.contractCalls).toEqual([
-      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: true }),
-      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: true }),
-    ])
-  })
-
-  it('a starting session with a transcript asks, and is forwarded once live', async () => {
-    vi.useFakeTimers()
-    const h = harness({ status: 'starting', transcriptAvailable: true, contractReceipts: [] })
-    h.rows.push(waiting())
-    expect(await pass(h)).toHaveBeenCalledTimes(1)
-    expect(h.contractCalls).toEqual([])
-    h.setStatus('live')
-    await retry(h)
-    expect(h.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
+    await expect(h.inbox.drain(SID)).resolves.toBeUndefined()
   })
 })

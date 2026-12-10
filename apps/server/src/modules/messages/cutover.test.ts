@@ -29,6 +29,11 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { OPERATOR } from '../../test-support/capabilities'
 import { reportToServer } from '../../test-support/machine-reports'
+import {
+  deliverBody,
+  deliverCommandsSent,
+  deliveredSends,
+} from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, ptyFrames, waitFor } from '../sessions/oracle-support'
 import { mailHarness } from './characterization-support'
@@ -734,27 +739,22 @@ describe('mail e2e: send -> delivery -> reply, through the derived surfaces', ()
     // POD-4279; 99ef2c33b; cfb9924a7 POD-4661). This used to wait for the body
     // to be TYPED into the agent's PTY and count the submit-verification
     // Enters. The server no longer types into an agent session: the send rides
-    // the durable queue and leaves, at once, as ONE `runtimeDurableSendRequest`
-    // keyed by the queue row, and only the driver's `delivery` runtime event
+    // the durable queue and leaves as ONE `session.deliver` machine command
+    // keyed by the queue row (POD-8062), and only the driver's `delivery` runtime event
     // settles it (4bd403fed). What "delivered exactly once" means now is one
     // request carrying the body once, and no PTY byte at all.
     const BODY = 'please confirm you got this'
-    type DurableSend = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-    const durableSends = () =>
-      o.daemon.filter(
-        (m): m is DurableSend =>
-          m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-      )
+    const durableSends = () => deliverCommandsSent(o.daemon, sessionId)
     await waitFor(() => durableSends().length > 0, 'the message to reach the driver')
     await settled(() => durableSends().length, 'the durable hand-off')
-    const requests = durableSends()
+    const requests = await deliveredSends(o.reg, o.store.hostMachine!.id, o.daemon, sessionId)
     expect(requests).toHaveLength(1)
     const [request] = requests
     // The body is byte-faithful and appears once. No envelope assertion here: an
     // OPERATOR send lands unwrapped by design (deliversUnwrapped),
     // so the id is not in the text — the reply below uses the id the SENDER was
     // handed, which is the operator's real affordance.
-    expect(request!.text.split(BODY).length - 1).toBe(1)
+    expect(request!.text!.split(BODY).length - 1).toBe(1)
     expect(request!.turnId).toBe(request!.rowId)
     // Operator bodies ride the mail substrate after POD-729 but stamp as
     // controller so a standing offer clears and the turn is user-origin (POD-552).
@@ -834,7 +834,6 @@ describe('mail e2e: send -> delivery -> reply, through the derived surfaces', ()
  * typed stays failed whatever arrives later.
  */
 describe('late proof of an unconfirmed message (POD-4840)', () => {
-  type DurableSend = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
   const setup = async () => {
     const o = await makeOracle()
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id)
@@ -899,8 +898,8 @@ describe('late proof of an unconfirmed message (POD-4840)', () => {
       }
       await waitFor(
         () =>
-          o.daemon.some(
-            (m) => m.type === 'runtimeDurableSendRequest' && (m as DurableSend).rowId === sent.id,
+          deliverCommandsSent(o.daemon, sessionId).some(
+            (command) => deliverBody(command).rowId === sent.id,
           ),
         'the message to reach the driver',
       )

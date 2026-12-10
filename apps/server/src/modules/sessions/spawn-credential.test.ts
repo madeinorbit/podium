@@ -49,6 +49,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import {
   completeRun,
   endFirstStart,
@@ -1754,12 +1755,10 @@ describe('after the daemon reconnects (Task 5)', () => {
           text: 'unsent work',
         }),
       ).toMatchObject({ ok: true, queued: true })
-      const handedOn = () =>
-        daemon.filter(
-          (m) =>
-            (m.type === 'runtimeDurableSendRequest' || m.type === 'runtimeSendRequest') &&
-            m.sessionId === busy,
-        )
+      const handedOn = () => [
+        ...deliverCommandsSent(daemon, busy),
+        ...daemon.filter((m) => m.type === 'runtimeSendRequest' && m.sessionId === busy),
+      ]
       const queued = async () => (await store.sync.listQueuedMessages(busy)).length
       await vi.waitFor(async () => expect(await queued()).toBe(1))
       expect(handedOn()).toHaveLength(0)

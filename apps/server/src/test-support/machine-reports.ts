@@ -299,6 +299,21 @@ export async function reportInventoryOverSocket(
   await reports.send(inventoryValueItems(inventory))
 }
 
+/**
+ * End a machine command over a raw test socket whose daemon reported through
+ * {@link reportInventoryOverSocket} on this link: one `machineCommandResult` report in the same
+ * history, waiting until the server saved it.
+ */
+export async function reportCommandResultOverSocket(
+  databaseId: string,
+  body: MachineReportBody<'machineCommandResult'>,
+): Promise<void> {
+  const reports = socketHistories.get(databaseId)
+  if (!reports) throw new Error(`no report link for ${databaseId}: report the inventory first`)
+  const saved = await reports.send([{ kind: 'machineCommandResult', body }])
+  if (saved.refused.length) throw new Error(`the command result was refused: ${body.id}`)
+}
+
 /** Disk-discovery input as individual saved values and removals, in one report batch. */
 export async function reportFoundConversations(
   registry: SessionRegistry,

@@ -104,17 +104,4 @@ describe('the turn frame states the posture the driver runs the turn on', () => 
     expect(d.turns[0]).not.toHaveProperty('allowedTools')
     expect(d.turns[0]).not.toHaveProperty('structuredPermissions')
   })
-
-  it('the durable twin carries the posture the same way', async () => {
-    const d = daemon()
-    runtimeHandlers.runtimeDurableSendRequest(d.ctx, {
-      ...(frame({ posture: { mode: { native: 'acceptEdits' } } }) as object),
-      type: 'runtimeDurableSendRequest',
-      rowId: 'row-1',
-      deliveryRecovery: false,
-      initialPrompt: false,
-    } as never)
-    await vi.waitFor(() => expect(d.turns).toHaveLength(1))
-    expect(d.turns[0]?.posture).toEqual({ mode: { native: 'acceptEdits' } })
-  })
 })

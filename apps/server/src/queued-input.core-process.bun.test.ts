@@ -1,8 +1,10 @@
 /**
- * QUEUED INPUT IS TRIED AGAIN BY A JOB AND A MACHINE NUDGE (POD-7916; design POD-7834 D10), on
- * real Core processes over one database. No server process runs a timer for it: the job
- * `sessions.queued-input` reads the machines with a running session holding a row and nudges
- * each; the process holding that machine runs the forward pass.
+ * QUEUED INPUT IS A MACHINE COMMAND, TRIED AGAIN BY A JOB (POD-8062, POD-7916), on real Core
+ * processes over one database. A row queued through any process gets its `session.deliver` in
+ * the transaction that queued it; the process holding the machine's link hands it over, the
+ * daemon reads the text as a command file and ends the command. No server process runs a timer
+ * and nothing is nudged: a refused delivery is made again by the job `sessions.queued-input`,
+ * which only reads and writes rows.
  */
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -11,13 +13,19 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
-  type DaemonMessage,
+  type MachineCommandMessage,
+  SESSION_DELIVER_TEXT_FILE,
+  type SessionDeliverCommandBody,
 } from '@podium/protocol/daemon'
-import { QUEUED_INPUT_RETRY_MS } from './modules/sessions/queued-input-retry'
+import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreQueuedInputOp } from './test-support/core-test-queued-input'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { reportInventoryOverSocket } from './test-support/machine-reports'
+import {
+  daemonReportHistory,
+  inventoryValueItems,
+  socketReportLink,
+} from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 type Engine = 'sqlite' | 'pg'
@@ -50,9 +58,25 @@ async function target(cluster: Cluster, index: number) {
   return { daemon, issueId: issue.id }
 }
 
+/** What one daemon database remembers across its connections: its reports and its mark. */
+const daemonState = new Map<
+  string,
+  { reports: ReturnType<typeof daemonReportHistory>; epoch: number; mark: number }
+>()
+
+const BIND = {
+  cmd: 'claude',
+  cwd: '/proj',
+  agentKind: 'claude-code',
+  geometry: { cols: 80, rows: 24 },
+} as const
+
 /**
- * Connect the machine's daemon to process `index` and bind a live session: a new one, or
- * `sessionId` again. The daemon answers every forward with `answers()`'s next receipt.
+ * Connect the machine's daemon to process `index` and start a session through its first-start
+ * command, or bind `sessionId` again. The daemon runs every `session.deliver` it is handed as a
+ * real one does: it states it received it, reads its text over the link, and ends it with
+ * `answers()`'s next receipt (`accept`: its delivery queue took the row; `refuse`: no agent
+ * process to take it, `not_running`).
  */
 async function attach(
   cluster: Cluster,
@@ -61,39 +85,72 @@ async function attach(
   answers: () => Receipt,
   sessionId?: string,
 ) {
+  const databaseId = `database-${recipient.daemon.machineId}`
+  const state = daemonState.get(databaseId) ?? {
+    reports: daemonReportHistory(databaseId),
+    epoch: 0,
+    mark: 0,
+  }
+  daemonState.set(databaseId, state)
   const socket = await cluster.connectDaemon(index, recipient.daemon, [
     CAP_MACHINE_COMMANDS_V1,
     CAP_MACHINE_REPORTS_V1,
   ])
+  const link = socketReportLink(socket)
   const frames: ControlMessage[] = []
-  const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
+  let running = Promise.resolve()
+  const run = async (command: MachineCommandMessage) => {
+    state.epoch = command.epoch
+    state.mark = Math.max(state.mark, command.seq)
+    link.send({ type: 'machineCommandsReceived', databaseId, epoch: state.epoch, mark: state.mark })
+    const requestId = `read-${command.id}`
+    link.send({
+      type: 'machineCommandFileRead',
+      requestId,
+      commandId: command.id,
+      name: SESSION_DELIVER_TEXT_FILE,
+      offset: 0,
+      length: 65_536,
+    })
+    const read = await link.waitFor(
+      (frame): frame is Extract<ControlMessage, { type: 'machineCommandFileData' }> =>
+        frame.type === 'machineCommandFileData' && frame.requestId === requestId,
+    )
+    if (!read.ok) throw new Error(`the text of ${command.id} was refused: ${read.reason}`)
+    const at = new Date().toISOString()
+    const saved = await state.reports.send([
+      {
+        kind: 'machineCommandResult',
+        body:
+          answers() === 'accept'
+            ? {
+                epoch: command.epoch,
+                id: command.id,
+                state: 'succeeded',
+                result: {
+                  receipt: {
+                    outcome: 'accepted',
+                    turnEpoch: 1,
+                    deliveredAs: 'when-ready',
+                    provenBy: 'protocol-ack',
+                    at,
+                  },
+                },
+              }
+            : { epoch: command.epoch, id: command.id, state: 'failed', reason: 'not_running' },
+      },
+    ])
+    if (saved.refused.length) throw new Error(`the end of ${command.id} was refused`)
+  }
   socket.on('message', (raw, binary) => {
     if (binary) return
     const frame = JSON.parse(raw.toString()) as ControlMessage
     frames.push(frame)
-    if (frame.type !== 'runtimeDurableSendRequest') return
-    const at = new Date().toISOString()
-    send({
-      type: 'runtimeSendResult',
-      requestId: frame.requestId,
-      sessionId: frame.sessionId,
-      receipt:
-        answers() === 'accept'
-          ? {
-              outcome: 'accepted',
-              turnEpoch: 1,
-              deliveredAs: 'when-ready',
-              provenBy: 'protocol-ack',
-              at,
-            }
-          : { outcome: 'refused', refusal: { reason: 'not_running' } },
-    } as DaemonMessage)
+    if (frame.type !== 'machineCommand' || frame.kind !== 'session.deliver') return
+    running = running.then(() => run(frame)).catch((error) => console.error(error))
   })
-  await reportInventoryOverSocket(
-    socket,
-    `database-${recipient.daemon.machineId}`,
-    fixtureInventory(),
-  )
+  await state.reports.attach(link)
+  await state.reports.send(inventoryValueItems(fixtureInventory()))
   await until(
     async () =>
       (await cluster.client(index).machines.list.query()).some(
@@ -105,9 +162,9 @@ async function attach(
       ),
     'the daemon inventory to finish probing',
   )
-  const id =
-    sessionId ??
-    (
+  let id = sessionId
+  if (id === undefined) {
+    id = (
       (await cluster.session(index, {
         op: 'create',
         machineId: recipient.daemon.machineId,
@@ -115,25 +172,28 @@ async function attach(
         issueId: recipient.issueId,
       })) as { sessionId: string }
     ).sessionId
-  send({
-    type: 'bind',
-    sessionId: id,
-    cmd: 'claude',
-    cwd: '/proj',
-    agentKind: 'claude-code',
-    geometry: { cols: 80, rows: 24 },
-  } as DaemonMessage)
+    const started = await startCoreSession(link, state.reports, databaseId, id, BIND)
+    state.epoch = started.command.epoch
+    state.mark = Math.max(state.mark, started.command.seq)
+  } else {
+    // A daemon that connects again states what it holds, so nothing it had is handed twice.
+    link.send({ type: 'machineCommandsReceived', databaseId, epoch: state.epoch, mark: state.mark })
+    link.send({ type: 'bind', sessionId: id, ...BIND } as never)
+  }
+  const bound = id
   await until(
     async () =>
-      ((await cluster.session(index, { op: 'messages', sessionId: id })) as { resident: string })
+      ((await cluster.session(index, { op: 'messages', sessionId: bound })) as { resident: string })
         .resident === 'live',
     'the session to bind',
   )
-  return { socket, frames, sessionId: id }
+  // The daemon's work so far: every command it was handed has ended and its end was saved.
+  const settled = () => running
+  return { socket, frames, sessionId: bound, settled }
 }
 
 /** What each process logged about the queue, the job and the feed: printed when a test fails. */
-const WORTH_SHOWING = /queued|refus|lost track|forward|job|bind|recovery/i
+const WORTH_SHOWING = /queued|refus|deliver|job|bind|recovery|command/i
 function dump(cluster: Awaited<ReturnType<typeof startCoreTestCluster>>) {
   for (const index of [0, 1]) {
     const lines = cluster
@@ -145,11 +205,14 @@ function dump(cluster: Awaited<ReturnType<typeof startCoreTestCluster>>) {
   }
 }
 
-/** The forwards of row `rowId` the daemon was handed. */
+/** The deliveries of row `rowId` the daemon was handed. */
 const forwardsOf = (frames: readonly ControlMessage[], rowId: string) =>
   frames.filter(
-    (frame) => frame.type === 'runtimeDurableSendRequest' && frame.rowId === rowId,
-  ) as Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>[]
+    (frame): frame is MachineCommandMessage =>
+      frame.type === 'machineCommand' &&
+      frame.kind === 'session.deliver' &&
+      (frame.body as SessionDeliverCommandBody).rowId === rowId,
+  )
 
 /** Answers `first` once, then `rest`. */
 function answersOnce(first: Receipt, rest: Receipt): () => Receipt {
@@ -162,50 +225,32 @@ function answersOnce(first: Receipt, rest: Receipt): () => Receipt {
 }
 
 for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
-  test(`${engine}: a row queued through the process without the machine reaches it through the job and the nudge alone`, async () => {
+  test(`${engine}: a row queued through the process without the machine reaches it in that transaction, and once`, async () => {
     const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 500 })
     try {
       const recipient = await target(cluster, 1)
       const connected = await attach(cluster, 1, recipient, () => 'accept')
       try {
-        // The holder hears of the queued row only through the job's nudge.
-        await queuedInput(cluster, 1, { action: 'stopLocalRefresh' })
-        // A local refresh that lost track while the cluster started has made the job due now
-        // already (seen a few seconds after boot); start from no job row.
+        // Start from no job row: what follows is the queueing transaction's own command.
         await queuedInput(cluster, 0, { action: 'clearJob' })
-        expect(await queuedInput(cluster, 0, { action: 'job' })).toBeNull()
         const rowId = `q-${randomUUID()}`
         expect(
           await queuedInput(cluster, 0, {
             action: 'queue',
             sessionId: connected.sessionId,
-            text: 'only the job',
+            text: 'only the command',
             id: rowId,
           }),
         ).toMatchObject({ ok: true, queued: true })
-        const job = (await queuedInput(cluster, 0, { action: 'job' })) as {
-          dueAt: number
-          now: number
-        }
-        // Scheduled a minute ahead by the transaction that queued the row.
-        expect(job.dueAt - job.now).toBeGreaterThan(QUEUED_INPUT_RETRY_MS - 10_000)
-        await delay(1_500)
-        expect(forwardsOf(connected.frames, rowId)).toEqual([])
-
-        expect(await queuedInput(cluster, 0, { action: 'runJob' })).toMatchObject({
-          outcome: 'again',
-        })
+        // The process holding the machine hands the delivery over; no job ran and no nudge.
         await until(
           async () => forwardsOf(connected.frames, rowId).length > 0,
-          'the nudged holder to forward the row',
+          'the machine process to hand the delivery over',
         )
-        // Each due time is one run, on either process; the daemon is handed the row once.
-        expect(await queuedInput(cluster, 1, { action: 'runJob' })).toMatchObject({
-          outcome: 'again',
-        })
-        expect(await queuedInput(cluster, 0, { action: 'runJob' })).toMatchObject({
-          outcome: 'again',
-        })
+        expect(forwardsOf(connected.frames, rowId)[0]?.id).toBe(`deliver:${rowId}:1`)
+        // Each run of the job, on either process, makes nothing more: the daemon holds the row.
+        await queuedInput(cluster, 1, { action: 'runJob' })
+        await queuedInput(cluster, 0, { action: 'runJob' })
         await delay(1_500)
         expect(forwardsOf(connected.frames, rowId)).toHaveLength(1)
       } finally {
@@ -219,7 +264,7 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
     }
   }, 120_000)
 
-  test(`${engine}: a refused forward is forwarded again by the job, with no timer in the serving process`, async () => {
+  test(`${engine}: a refused delivery is made again by the job, with no timer in the serving process`, async () => {
     const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 500 })
     try {
       const recipient = await target(cluster, 0)
@@ -234,10 +279,10 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
         })
         await until(
           async () => forwardsOf(connected.frames, rowId).length === 1,
-          'the first, refused forward',
+          'the first, refused delivery',
         )
         await delay(1_500)
-        // Nothing else starts the pass again: the session's record did not change.
+        // Nothing else makes it again: the session's record did not change.
         expect(forwardsOf(connected.frames, rowId)).toHaveLength(1)
         expect(await queuedInput(cluster, 0, { action: 'job' })).not.toBeNull()
         expect(await queuedInput(cluster, 1, { action: 'runJob' })).toMatchObject({
@@ -245,11 +290,14 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
         })
         await until(
           async () => forwardsOf(connected.frames, rowId).length === 2,
-          'the job to forward the row again',
+          'the job to make the delivery again',
         )
-        // Whether it goes as a recovery depends on which process's pass reserved the row first
-        // (the queueing process passes too); the daemon is asked for the same turn either way.
-        expect(forwardsOf(connected.frames, rowId)[1]).toMatchObject({ turnId: rowId })
+        // A new try of the same row, numbered after the refused one; nothing was typed, so it
+        // goes fresh.
+        expect(forwardsOf(connected.frames, rowId)[1]).toMatchObject({
+          id: `deliver:${rowId}:2`,
+          body: { rowId, recovery: false },
+        })
       } finally {
         connected.socket.terminate()
       }
@@ -281,16 +329,16 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
       })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 1,
-        'the first, refused forward',
+        'the first, refused delivery',
       )
       // The serving process's local refresh loses track: the job is due now, no sweep runs.
       await queuedInput(cluster, 0, { action: 'loseTrack' })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 2,
-        'the worker-run job to forward the row again',
+        'the worker-run job to make the delivery again',
       )
-      // The nudge commits in the transaction that finishes the run, and the runner counts the
-      // run after it: the forward can arrive before the count.
+      // The delivery commits in the transaction that finishes the run, and the runner counts the
+      // run after it: the hand-over can arrive before the count.
       await until(
         async () =>
           (await cluster.jobDiagnostics(1)).runners.some(
@@ -334,12 +382,12 @@ test('SQLite: the self-hosted worker child runs the job', async () => {
       })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 1,
-        'the first, refused forward',
+        'the first, refused delivery',
       )
       await queuedInput(cluster, 0, { action: 'loseTrack' })
       await until(
         async () => forwardsOf(connected.frames, rowId).length === 2,
-        'the child-run job to forward the row again',
+        'the child-run job to make the delivery again',
       )
       const serving = await cluster.jobDiagnostics(0)
       expect(serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0)).toBe(true)
@@ -371,8 +419,11 @@ test.skipIf(process.platform === 'win32')(
       })
       await until(
         async () => forwardsOf(before.frames, rowId).length === 1,
-        'the refused forward before the restart',
+        'the refused delivery before the restart',
       )
+      // Its end is saved before the process dies: an end lost with it would leave the delivery
+      // open on a daemon that, here, never runs it again.
+      await before.settled()
       await cluster.kill(0)
       before.socket.terminate()
       await cluster.start(0)
@@ -380,9 +431,8 @@ test.skipIf(process.platform === 'win32')(
       expect(await queuedInput(cluster, 0, { action: 'job' })).not.toBeNull()
       const after = await attach(cluster, 0, recipient, () => 'accept', before.sessionId)
       try {
-        // The bind pass after the restart can run before the session's runtime is attached
-        // again, and end on the gateway's own refusal: the early end the job is there for.
-        // The test stands in for the worker's minute: each try is one run of the job.
+        // The refused try waits for the job: the test stands in for the worker's minute, each
+        // try one run of the job.
         await until(
           async () => {
             if (forwardsOf(after.frames, rowId).length > 0) return true

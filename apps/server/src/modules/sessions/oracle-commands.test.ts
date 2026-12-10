@@ -22,6 +22,12 @@ import { attachCommandDaemon, confirmingRetirement } from '../../test-support/ho
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
+  type DeliveredSend,
+  deliverCommandsSent,
+  deliveredSends,
+  endDeliver,
+} from '../../test-support/session-deliver'
+import {
   nextRunCommand,
   runCommandsSent,
   runEnded,
@@ -65,18 +71,14 @@ const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
  * THE AGENT'S CONTRACT FRAMES, AS THE DAEMON SEES THEM (358ad0ffb / 81460a99b,
  * POD-4427 / POD-4279; the helpers mirror relay.test.ts, ceb56a21f).
  *
- * A queued send leaves as ONE `runtimeDurableSendRequest` keyed by the queue
- * row (`rowId` = `turnId`, 99ef2c33b); a when-ready send (continue) as a
- * `runtimeSendRequest`; a stop as a `session.interrupt` machine command (POD-7675); an answer as a
- * `runtimeAnswerRequest`. Custody is the `runtimeSendResult`; only the
- * driver's `delivery` runtime event settles a durable row (4bd403fed).
+ * A queued send leaves as ONE `session.deliver` machine command keyed by the queue row
+ * (POD-8062; the row id is the turn id, 99ef2c33b), its text a command file the daemon reads; a
+ * stop as a `session.interrupt` machine command (POD-7675); an answer as a
+ * `runtimeAnswerRequest`. Custody is the delivery's end; only the driver's `delivery` runtime
+ * event settles a durable row (4bd403fed).
  */
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId)
 const runtimeSends = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
     (m): m is Extract<ControlMessage, { type: 'runtimeSendRequest' }> =>
@@ -95,17 +97,17 @@ const answerRequests = (daemon: ControlMessage[]): AnswerRequest[] =>
 
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 
-/** The durable sends once `count` of them have been handed on (a predicate wait). */
+/** The deliveries once `count` of them have been handed over (a predicate wait), with text. */
 async function durableSendsOnceHandedOn(
   o: Oracle,
   sessionId: SessionId,
   count: number,
-): Promise<DurableSendRequest[]> {
+): Promise<DeliveredSend[]> {
   await waitFor(
     () => durableSends(o.daemon, sessionId).length >= count,
-    `${count} durable send(s) to be handed on`,
+    `${count} delivery command(s) to be handed over`,
   )
-  return durableSends(o.daemon, sessionId)
+  return await deliveredSends(o.reg, o.reg.sessionStore.hostMachine!.id, o.daemon, sessionId)
 }
 
 async function nextInterruptRequest(o: Oracle, sessionId: SessionId) {
@@ -114,19 +116,10 @@ async function nextInterruptRequest(o: Oracle, sessionId: SessionId) {
   return interruptRequests(o.daemon, sessionId).at(-1)!
 }
 
-/** The daemon takes custody of a durable row, as a real one does. Not delivery. */
-const grantCustody = (o: Oracle, send: DurableSendRequest): Promise<void> =>
-  o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeSendResult',
-    requestId: send.requestId,
-    sessionId: send.sessionId,
-    receipt: {
-      outcome: 'queued',
-      position: 1,
-      deliveredAs: 'queue',
-      at: '2026-01-01T00:00:00.000Z',
-    },
-  })
+/** The daemon's delivery queue takes a row, as a real one does: the delivery succeeds. Not
+ *  delivery to the agent. */
+const grantCustody = (o: Oracle, send: DeliveredSend): Promise<void> =>
+  endDeliver(o.reg, o.reg.sessionStore.hostMachine!.id, send.command)
 
 /** The driver's `delivered` outcome for one durable row, on the runtime stream. */
 const deliveryEvent = (daemon: ControlMessage[], sessionId: SessionId, rowId: string, seq = 1) => {
@@ -796,7 +789,7 @@ describe('oracle: sendText / resumeAndSend', () => {
    * These oracles used to pin PTY bytes for a claude-code session: one bare Esc
    * for interrupt, one bracketed-paste frame stamped 'controller' for a send,
    * typed once a readiness window had run. That design was deleted. An agent's
-   * send rides the durable queue and leaves as ONE `runtimeDurableSendRequest`
+   * send rides the durable queue and leaves as ONE `session.deliver` command
    * keyed by the queue row (`rowId` = `turnId`, 99ef2c33b), handed on at once
    * (the server never holds a message on its view of the agent, cfb9924a7) and
    * settled only by the driver's `delivery` runtime event (4bd403fed). An
@@ -1013,8 +1006,11 @@ describe('oracle: sendText / resumeAndSend', () => {
     })
     expect(o.daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
     expect(await o.store.sync.listQueuedMessages(sessionId)).toHaveLength(2)
-    // The wake's run ends once the session binds, and its end hands the queue on (POD-7680).
-    expect(durableSends(o.daemon, sessionId)).toEqual([])
+    // The wake's run and the first row's delivery are saved together (POD-8062): one delivery,
+    // for the oldest row, behind the run in the session's partition; 'two' waits for its end.
+    expect(durableSends(o.daemon, sessionId).map((command) => command.id)).toEqual([
+      'deliver:msg_00000000-0000-4000-8000-00000000d001:1',
+    ])
     await goLive(o, sessionId)
 
     // FIFO custody: 'two' goes only once the daemon has taken 'one'.
@@ -1060,7 +1056,7 @@ describe('oracle: sendText / resumeAndSend', () => {
       'both rows to settle on their delivery events',
     )
     // One FRESH write per row, in order; the replay added none; never PTY bytes.
-    const sends = durableSends(o.daemon, sessionId)
+    const sends = await deliveredSends(o.reg, machineId, o.daemon, sessionId)
     expect(sends.filter((send) => !send.deliveryRecovery).map((send) => send.text)).toEqual([
       'one',
       'two',
@@ -1377,7 +1373,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
    * 'continue\r' typed at the PTY stamped 'auto_continue'. An agent's continue
    * is a message from system:auto-continue (POD-4846, `autoContinueSender`)
    * and, like every agent send since POD-4795, is one durable row: one
-   * when-ready `runtimeDurableSendRequest` carrying 'continue' with origin
+   * when-ready `session.deliver` carrying 'continue' with origin
    * 'auto_continue' (no send gate reads the errored phase since POD-4775).
    * A plain shell keeps the raw keystroke, pinned byte-for-byte below. The
    * command's own gate — ONLY when the phase is errored — is unchanged on both.
@@ -1405,7 +1401,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
       'the continue row to be handed on',
     )
     // The short frame (POD-4868): its id in the text, no mail rules.
-    expect(durableSends(o.daemon, sessionId)).toEqual([
+    expect(await durableSendsOnceHandedOn(o, sessionId, 1)).toEqual([
       expect.objectContaining({
         text: expect.stringMatching(
           /^\[podium message (msg_\S+) · from system:auto-continue · to your session\]\ncontinue\n\[end podium message \1\]$/,

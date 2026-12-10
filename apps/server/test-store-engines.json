@@ -304,7 +304,6 @@
     "apps/server/src/modules/sessions/handoff/ports.types.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/handoff/preflight.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/handoff/refusal.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/sessions/inbox-chat-uploads.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/inbox-effect-once.test.ts": "The session inbox's saved marks (POD-7911) are guarded store writes; their effect-once checks must hold on both store engines.",
     "apps/server/src/modules/sessions/inbox-gateway-delivery.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/inbox-wake.test.ts": "Queued text and its session.run wake must commit and roll back together, including repeated sends and bounded statement counts, on both engines (POD-7919).",

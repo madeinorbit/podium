@@ -2,8 +2,8 @@
  * The message delivery job across server processes (POD-7917). A waiting message has a
  * `messages.deliver` job row for its target; whichever serving process takes the row runs the
  * pass, the row's hold keeps a target to one process at a time, and a process that holds no
- * link of the workspace hands mail on too: the process holding the session's machine forwards
- * what it queued (POD-7852).
+ * link of the workspace hands mail on too: the process holding the session's machine hands over
+ * the `session.deliver` the queueing transaction made (POD-7852, POD-8062).
  */
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
@@ -13,13 +13,17 @@ import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   type DaemonMessage,
+  type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import type { MessageRow } from './store/types'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreDeliveryRun } from './test-support/core-test-delivery'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { reportInventoryOverSocket } from './test-support/machine-reports'
+import {
+  reportCommandResultOverSocket,
+  reportInventoryOverSocket,
+} from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 type Rows = { lock: { holderSessionId: string }; mails: MessageRow[] }
@@ -39,13 +43,15 @@ async function until(check: () => Promise<boolean>, what: string, timeoutMs = 10
 }
 
 /**
- * A daemon's frames, and its answer to every durable send: accepted, as a running agent's daemon
- * answers once the row is in its queue. A session's queue forwards its next row after an answer.
- * It answers the connect scan too.
+ * A daemon's frames, and its end of every `session.deliver` (POD-8062): it states it received
+ * it and ends it `succeeded` with an accepted receipt, as a running agent's daemon does once the
+ * row is in its queue. A session's next row gets its delivery after that end. It answers the
+ * connect scan too.
  */
-function answering(socket: WebSocket) {
+function answering(socket: WebSocket, databaseId: string) {
   const frames: ControlMessage[] = []
   const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
+  let ending = Promise.resolve()
   socket.on('message', (raw, binary) => {
     if (binary) return
     const frame = JSON.parse(raw.toString()) as ControlMessage
@@ -60,21 +66,82 @@ function answering(socket: WebSocket) {
       } as DaemonMessage)
       return
     }
-    if (frame.type !== 'runtimeDurableSendRequest') return
-    send({
-      type: 'runtimeSendResult',
-      requestId: frame.requestId,
-      sessionId: frame.sessionId,
-      receipt: {
-        outcome: 'accepted',
-        turnEpoch: 1,
-        deliveredAs: 'when-ready',
-        provenBy: 'protocol-ack',
-        at: new Date().toISOString(),
-      },
-    } as DaemonMessage)
+    if (frame.type !== 'machineCommand' || frame.kind !== 'session.deliver') return
+    send({ type: 'machineCommandsReceived', databaseId, epoch: frame.epoch, mark: frame.seq })
+    ending = ending
+      .then(() =>
+        reportCommandResultOverSocket(databaseId, {
+          epoch: frame.epoch,
+          id: frame.id,
+          state: 'succeeded',
+          result: {
+            receipt: {
+              outcome: 'accepted',
+              turnEpoch: 1,
+              deliveredAs: 'when-ready',
+              provenBy: 'protocol-ack',
+              at: new Date().toISOString(),
+            },
+          },
+        }),
+      )
+      .catch((error) => console.error(error))
   })
   return { frames, send }
+}
+
+/**
+ * A session's first start, played as the daemon plays it (POD-8068): it receives the session's
+ * `session.run`, states it, asks for the start material, binds, and ends the command. The mark is
+ * the run's own: a mark that went back would start a new epoch.
+ */
+async function startSession(
+  daemon: ReturnType<typeof answering>,
+  databaseId: string,
+  sessionId: string,
+) {
+  let command: MachineCommandMessage | undefined
+  await until(async () => {
+    command = daemon.frames.find(
+      (frame): frame is MachineCommandMessage =>
+        frame.type === 'machineCommand' &&
+        frame.kind === 'session.run' &&
+        (frame.body as { sessionId?: string }).sessionId === sessionId,
+    )
+    return command !== undefined
+  }, `the first start of ${sessionId}`)
+  const run = command
+  if (!run) throw new Error(`no first start of ${sessionId}`)
+  daemon.send({ type: 'machineCommandsReceived', databaseId, epoch: run.epoch, mark: run.seq })
+  const requestId = `start-${sessionId}`
+  daemon.send({
+    type: 'sessionStartMaterialRequest',
+    requestId,
+    commandId: run.id,
+    sessionId,
+    cwd: '/proj',
+  } as DaemonMessage)
+  await until(
+    async () =>
+      daemon.frames.some(
+        (frame) => frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
+      ),
+    `the start material of ${sessionId}`,
+  )
+  daemon.send({
+    type: 'bind',
+    sessionId,
+    cmd: 'claude',
+    cwd: '/proj',
+    agentKind: 'claude-code',
+    geometry: { cols: 80, rows: 24 },
+  } as DaemonMessage)
+  await reportCommandResultOverSocket(databaseId, {
+    epoch: run.epoch,
+    id: run.id,
+    state: 'succeeded',
+    result: { cwd: '/proj' },
+  })
 }
 
 /** A daemon of process `index` with `count` live sessions bound on it. */
@@ -84,8 +151,12 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
     CAP_MACHINE_COMMANDS_V1,
     CAP_MACHINE_REPORTS_V1,
   ])
-  const { frames, send } = answering(socket)
-  await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
+  const databaseId = `database-${daemon.machineId}`
+  const daemonEnd = answering(socket, databaseId)
+  const { frames, send } = daemonEnd
+  await reportInventoryOverSocket(socket, databaseId, fixtureInventory())
+  // The daemon states the commands it holds (none yet), so the server hands them over.
+  send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 } as DaemonMessage)
   await until(
     async () =>
       (await cluster.client(index).machines.list.query()).some(
@@ -104,14 +175,7 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
       machineId: daemon.machineId,
       agentKind: 'claude-code',
     })) as { sessionId: string }
-    send({
-      type: 'bind',
-      sessionId,
-      cmd: 'claude',
-      cwd: '/proj',
-      agentKind: 'claude-code',
-      geometry: { cols: 80, rows: 24 },
-    } as DaemonMessage)
+    await startSession(daemonEnd, databaseId, sessionId)
     sessionIds.push(sessionId)
   }
   for (const sessionId of sessionIds)
@@ -124,10 +188,12 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
   return { daemon, socket, frames, sessionIds }
 }
 
-/** The rows handed to a session at the transport seam, by row id. */
+/** The rows handed to a session's machine as `session.deliver` commands, by row id. */
 const handedOn = (frames: readonly ControlMessage[]) =>
   frames.flatMap((frame) =>
-    frame.type === 'runtimeDurableSendRequest' ? [(frame as { rowId: string }).rowId] : [],
+    frame.type === 'machineCommand' && frame.kind === 'session.deliver'
+      ? [(frame.body as { rowId: string }).rowId]
+      : [],
   )
 
 const state = async (
@@ -284,8 +350,12 @@ test.skipIf(process.platform === 'win32')(
         CAP_MACHINE_COMMANDS_V1,
         CAP_MACHINE_REPORTS_V1,
       ])
-      const { frames, send } = answering(socket)
-      await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
+      const databaseId = `database-${daemon.machineId}`
+      const daemonEnd = answering(socket, databaseId)
+      const { frames, send } = daemonEnd
+      await reportInventoryOverSocket(socket, databaseId, fixtureInventory())
+      // The daemon states the commands it holds (none yet), so the server hands them over.
+      send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 } as DaemonMessage)
       await until(
         async () =>
           (await cluster.client(1).machines.list.query()).some(
@@ -301,14 +371,7 @@ test.skipIf(process.platform === 'win32')(
         agentKind: 'claude-code',
         issueId: recipient.issueId,
       })) as { sessionId: string }
-      send({
-        type: 'bind',
-        sessionId,
-        cmd: 'claude',
-        cwd: '/proj',
-        agentKind: 'claude-code',
-        geometry: { cols: 80, rows: 24 },
-      } as DaemonMessage)
+      await startSession(daemonEnd, databaseId, sessionId)
       await until(
         async () =>
           ((await cluster.session(1, { op: 'messages', sessionId })) as { resident: string })

@@ -28,6 +28,7 @@ import { SessionRegistry } from '../../relay'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { sessionCommandCtx } from './command-ctx'
 import { dispatchSessionCommand } from './command-plane'
 import { disposeOracles, makeOracle } from './oracle-support'
@@ -70,8 +71,9 @@ const bind = (sessionId: SessionId) =>
     geometry: { cols: 80, rows: 24 },
   }) as const
 
+/** The queued rows handed to the daemon: one `session.deliver` command each (POD-8062). */
 const handOns = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter((m) => m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId)
+  deliverCommandsSent(daemon, sessionId)
 
 const newMessageId = () => `msg_${randomUUID()}`
 

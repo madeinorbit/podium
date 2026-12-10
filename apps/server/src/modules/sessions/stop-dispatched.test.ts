@@ -26,6 +26,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import {
+  deliverBody,
+  deliverCommandsSent,
+  takingDeliveries,
+} from '../../test-support/session-deliver'
 import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
@@ -47,7 +52,11 @@ async function makeRegistry() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const toDaemon: ControlMessage[] = []
-  await attachHostDaemon(reg, (m) => toDaemon.push(m))
+  // A daemon whose delivery queue takes each row at once, as a real one does (POD-8062).
+  await attachHostDaemon(
+    reg,
+    takingDeliveries(reg, store.hostMachine!.id, (m) => toDaemon.push(m)),
+  )
   await reg.sessionStore.repos.addRepo(
     '/r',
     reg.sessionStore.hostMachine!.id,
@@ -100,13 +109,9 @@ async function bindLiveResumable(reg: SessionRegistry, sessionId: string) {
   })
 }
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-
-function durableSends(toDaemon: ControlMessage[], sessionId: string): DurableSendRequest[] {
-  return toDaemon.filter(
-    (m): m is DurableSendRequest =>
-      m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-  )
+/** The rows handed to the daemon, one `session.deliver` body each (POD-8062). */
+function durableSends(toDaemon: ControlMessage[], sessionId: string) {
+  return deliverCommandsSent(toDaemon, sessionId).map(deliverBody)
 }
 
 const AGENT_SENDER = {
@@ -178,7 +183,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     await vi.waitFor(() => expect(durableSends(toDaemon, sessionId)).toHaveLength(1))
     expect(durableSends(toDaemon, sessionId)[0]).toMatchObject({
       rowId: sent.message.id,
-      deliveryRecovery: false,
+      recovery: false,
     })
 
     const stopped = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
@@ -190,7 +195,8 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
     expect(await reg.modules.sessions.hasQueuedMessage(sessionId, sent.message.id)).toBe(true)
 
-    // The resume re-forwards the same row as a recovery — never a fresh write.
+    // The resume hands the same row over again as a recovery — never a fresh write: the new
+    // process's delivery queue holds none of the rows the old one took (POD-8062).
     // (A bare rebind cannot revive a hibernated session — markLive only
     // returns starting/reconnecting/exited to live — so this drives the real
     // resume: resurrect spawns, the daemon binds, the bind-time drain forwards.)
@@ -210,7 +216,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     await vi.waitFor(() => expect(durableSends(toDaemon, sessionId)).toHaveLength(2))
     expect(durableSends(toDaemon, sessionId)[1]).toMatchObject({
       rowId: sent.message.id,
-      deliveryRecovery: true,
+      recovery: true,
     })
 
     // What the real daemon files for that recovery (unverified write): the

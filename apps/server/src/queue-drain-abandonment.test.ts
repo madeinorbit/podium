@@ -17,8 +17,8 @@
  * parked in the driver's own FIFO — and pin that each report reason ended it in
  * `dead_letter` with a notice to its sender. POD-4795 deleted that pipeline:
  * every agent send, the interrupt included, is one durable `queued_messages`
- * row under the message id, handed on as a `runtimeDurableSendRequest` whose
- * `turnId` is the row id, and interrupt is only that row's delivery MODE. The
+ * row under the message id, handed on as a `session.deliver` machine command
+ * whose turn id is the row id (POD-8062), and interrupt is only that row's delivery MODE. The
  * daemon still files this frame (the terminal injection queue on never-live and
  * teardown, a server family's queue on a failed hand-off, a bind failure), and
  * the ids it names are those row ids. A report naming a durable row discards
@@ -45,13 +45,24 @@ import {
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
-import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+} from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { confirmingRetirement } from './test-support/host-daemon'
+import { TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import {
+  deliverCommandsSent,
+  deliveredSends,
+  deliveriesSettled,
+  takingDeliveries,
+} from './test-support/session-deliver'
 
 const MACHINE = 'm1'
 const OTHER_MACHINE = 'm2'
@@ -65,8 +76,6 @@ const INVENTORY = JSON.stringify({
   ],
   tools: [],
 })
-
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
 
 describe('a queue-drain abandonment crosses the wire and leaves durable work queued', () => {
   let store: SessionStore
@@ -92,8 +101,21 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     toOther = []
     await registry.gateway.attachDaemon(
       MACHINE,
-      confirmingRetirement(registry, MACHINE, (message) => toDaemon.push(message)),
+      confirmingRetirement(
+        registry,
+        MACHINE,
+        // Its delivery queue takes each row at once, as a real daemon's does.
+        takingDeliveries(registry, MACHINE, (message) => toDaemon.push(message)),
+      ),
+      [CAP_MACHINE_COMMANDS_V1],
     )
+    // It runs machine commands and says which it has (none yet): deliveries are handed to it.
+    await registry.gateway.routeDaemonFrame(MACHINE, {
+      type: 'machineCommandsReceived',
+      databaseId: TEST_DAEMON_DATABASE_ID,
+      epoch: 0,
+      mark: 0,
+    })
     await registry.gateway.attachDaemon(
       OTHER_MACHINE,
       confirmingRetirement(registry, OTHER_MACHINE, (message) => toOther.push(message)),
@@ -119,11 +141,9 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
   const acksFor = (reportId: string): ControlMessage[] =>
     toDaemon.filter((m) => m.type === 'runtimeQueueDrainAbandonedAck' && m.reportId === reportId)
 
-  const durableSends = (sessionId: SessionId): DurableSendRequest[] =>
-    toDaemon.filter(
-      (m): m is DurableSendRequest =>
-        m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId,
-    )
+  /** The deliveries handed over for the session, in the old frame's words (POD-8062). */
+  const durableSends = (sessionId: SessionId) => deliverCommandsSent(toDaemon, sessionId)
+  const sendsOf = (sessionId: SessionId) => deliveredSends(registry, MACHINE, toDaemon, sessionId)
 
   /** Agent mail (enveloped, so the push alone never settles it). */
   const AGENT_SENDER = {
@@ -176,13 +196,15 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
       },
     )
     await vi.waitFor(() => expect(durableSends(sessionId)).toHaveLength(1))
-    const [request] = durableSends(sessionId)
+    const [request] = await sendsOf(sessionId)
     expect(request).toMatchObject({
       rowId: sent.message.id,
       turnId: sent.message.id,
       delivery: 'interrupt',
       deliveryRecovery: false,
     })
+    // The daemon's queue took it: the delivery has ended.
+    await deliveriesSettled(registry, sessionId)
     // No second pipeline: nothing went to the driver outside the durable row.
     expect(toDaemon.some((m) => m.type === 'runtimeSendRequest')).toBe(false)
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
@@ -262,7 +284,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     // interrupt mode, never as a fresh write.
     await registry.gateway.routeDaemonFrame(MACHINE, bind(sessionId))
     await vi.waitFor(() => expect(durableSends(sessionId)).toHaveLength(2))
-    expect(durableSends(sessionId)[1]).toMatchObject({
+    expect((await sendsOf(sessionId))[1]).toMatchObject({
       rowId: messageId,
       delivery: 'interrupt',
       deliveryRecovery: true,

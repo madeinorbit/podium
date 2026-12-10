@@ -11,6 +11,7 @@ import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
+import { deliverBody, deliverCommandsSent } from './test-support/session-deliver'
 
 const WORKTREE = '/repo/.worktrees/target'
 const registries: SessionRegistry[] = []
@@ -20,12 +21,9 @@ afterEach(async () => {
   for (const reg of registries.splice(0)) await reg.dispose()
 })
 
-type DurableSendRequest = Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }>
-const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSendRequest[] =>
-  daemon.filter(
-    (message): message is DurableSendRequest =>
-      message.type === 'runtimeDurableSendRequest' && message.sessionId === sessionId,
-  )
+/** The row ids handed to the session's machine as `session.deliver` commands (POD-8062). */
+const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
+  deliverCommandsSent(daemon, sessionId).map(deliverBody)
 
 /** Observe the registry's committed issue changes and mail delivery. */
 async function heldIssueMail() {

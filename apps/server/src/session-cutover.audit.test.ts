@@ -222,6 +222,8 @@ async function ctxFor(
         issueId,
         input,
       ),
+    uploadsAtRest: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsAtRest(issueId, input),
     isAgentDriven: async (sessionId) => modules.sessions.receiptSender.onContract(sessionId),
     // POD-729: the chat paths send through the `mail.send` CONTRACT, not through
     // the delivery service — the capability is closed over here, at the composition

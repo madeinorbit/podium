@@ -687,7 +687,6 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
       rpc.runtimeSend(
         {
           sessionId: 'session-1' as never,
-          rowId: 'row-1',
           text: 'hello',
           origin: 'controller' as never,
           delivery: 'when-ready' as never,

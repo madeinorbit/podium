@@ -29,6 +29,7 @@ import type { SessionStore } from '../store'
 import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
+import { deliveredTurns } from '../test-support/session-deliver'
 import { started } from '../test-support/session-run'
 import { countStatements } from '../test-support/statement-count'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
@@ -2429,12 +2430,10 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
         sessionId,
         text: 'typed before the cut',
       })
-      const forwarded = await vi.waitFor(() => {
-        const request = commands.find(
-          (message): message is Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }> =>
-            message.type === 'runtimeDurableSendRequest' &&
-            message.text.includes('typed before the cut'),
-        )
+      const forwarded = await vi.waitFor(async () => {
+        const request = (
+          await deliveredTurns(registry, store.hostMachine!.id, commands, sessionId)
+        ).find((turn) => turn.text?.includes('typed before the cut'))
         if (!request) throw new Error('the message has not reached the driver yet')
         return request
       })

@@ -22,6 +22,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { envelope, expectAppliedOnPath, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { sessionCommandCtx } from './command-ctx'
@@ -86,8 +87,9 @@ async function erroredAgent(o: Oracle, cwd = '/p'): Promise<SessionId> {
   return sessionId
 }
 
+/** The queued rows handed to the daemon: one `session.deliver` command each (POD-8062). */
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter((m) => m.type === 'runtimeDurableSendRequest' && m.sessionId === sessionId)
+  deliverCommandsSent(daemon, sessionId)
 
 const keystrokes = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(

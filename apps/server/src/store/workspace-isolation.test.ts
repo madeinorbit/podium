@@ -1286,13 +1286,8 @@ const othersGroup: Group = {
       },
     },
     queuedInput: {
-      read: async ({ store, tag }) => ({
-        machines: await store.queuedInput.machinesWaiting('', 10),
-        sharedMachine: await store.queuedInput.sessionsWaitingOn(MACHINE),
-        ownMachine: await store.queuedInput.sessionsWaitingOn(asMachineId(`only-${tag}`)),
-        otherMachine: await store.queuedInput.sessionsWaitingOn(
-          asMachineId(`only-${sessions.other(tag)}`),
-        ),
+      read: async ({ store }) => ({
+        sessions: await store.queuedInput.sessionsAwaitingDelivery('', 10),
       }),
     },
     artifactUploads: {

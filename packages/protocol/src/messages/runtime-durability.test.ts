@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { parseControlMessage } from '../daemon'
 import {
   isDurableRuntimeEvent,
-  RuntimeDurableSendRequestMessage,
   RuntimeEvent,
   type RuntimeEventBody,
   RuntimeEventMessage,
@@ -237,28 +236,6 @@ describe('a send from an older server that still marks coalescable', () => {
     const control = parseControlMessage(JSON.stringify(send))
     expect(control).toMatchObject({ type: 'runtimeSendRequest', turnId: 'row' })
     expect(control).not.toHaveProperty('coalescable')
-  })
-})
-
-describe('durable admission command', () => {
-  it('requires migration discriminators and cannot parse as a legacy send', () => {
-    const frame = {
-      type: 'runtimeDurableSendRequest',
-      requestId: 'rpc',
-      sessionId: 'session',
-      turnId: 'row',
-      rowId: 'row',
-      deliveryRecovery: true,
-      initialPrompt: true,
-      text: 'create once',
-      origin: 'human',
-      delivery: 'when-ready',
-    }
-    expect(RuntimeDurableSendRequestMessage.parse(frame)).toMatchObject(frame)
-    expect(RuntimeSendRequestMessage.safeParse(frame).success).toBe(false)
-    expect(
-      RuntimeDurableSendRequestMessage.safeParse({ ...frame, deliveryRecovery: undefined }).success,
-    ).toBe(false)
   })
 })
 
