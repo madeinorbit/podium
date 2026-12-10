@@ -1,11 +1,11 @@
 /**
- * SCANS AND CLONES AS EFFECT RECORDS (POD-6396).
+ * SCANS AS EFFECT RECORDS (POD-6396).
  *
- * Through the composed server: the old routes create `folder.scan`,
- * `machine.scan` and `repo.clone` records, the executors talk to the daemon
- * through its RPC (stubbed here: the one boundary these tests do not cross),
- * and the routes answer as before. The machine's last scan is its newest
- * succeeded record.
+ * Through the composed server: the old routes create `folder.scan` and
+ * `machine.scan` records, the executors ask the daemon through its queries
+ * (stubbed here: the one boundary these tests do not cross), and the routes
+ * answer as before. The machine's last scan is its newest succeeded record. A
+ * clone is the machine command `repo.clone` (POD-8082, `../repos/clone-command.test.ts`).
  */
 
 import type { GitRepositoryWire } from '@podium/model'
@@ -27,18 +27,14 @@ import { changeRows } from '../sync-write/outbox-test-support'
 import {
   connectScanThroughEffect,
   FOLDER_SCAN_KIND,
-  GITHUB_CLI_TIMEOUT,
   MACHINE_SCAN_KIND,
   MAX_KEPT,
-  REPO_CLONE_KIND,
 } from './discovery-effects'
 
 afterEach(() => {
   vi.restoreAllMocks()
   return disposeOracles()
 })
-
-const rpc = (o: Oracle) => o.reg.modules.rpc
 
 const repo = (path: string, originUrl?: string): GitRepositoryWire => ({
   path,
@@ -51,8 +47,6 @@ const scanned = (repositories: GitRepositoryWire[]): ScanReposResult => ({
   repositories,
   diagnostics: [],
 })
-
-const READY = { state: 'ready' as const, login: 'mike' }
 
 async function records(o: Oracle) {
   const ids = [
@@ -331,122 +325,6 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
   })
 })
 
-describe('repos.cloneGithub runs as a repo.clone record', () => {
-  const input = (o: Oracle) => ({
-    machineId: o.store.hostMachine!.id,
-    repository: 'octo/app',
-    destination: '/src/app',
-  })
-
-  it('clones, registers the checkout with its origin, and answers as before', async () => {
-    const o = await makeOracle()
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned([]))
-    const clone = vi
-      .spyOn(rpc(o), 'githubCli')
-      .mockResolvedValue({ status: READY, path: '/src/app' })
-    const answer = await o.call.repos.cloneGithub(input(o))
-    expect(clone).toHaveBeenCalledWith('clone', o.store.hostMachine!.id, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    expect(answer.path).toBe('/src/app')
-    expect(answer.repos).toContain('/src/app')
-    const registered = await o.store.repos.listRepos(o.store.hostMachine!.id)
-    expect(registered.find((r) => r.path === '/src/app')?.originUrl).toBe(
-      'https://github.com/octo/app.git',
-    )
-    const [record] = await records(o)
-    expect([record?.kind, record?.status]).toEqual([REPO_CLONE_KIND, 'succeeded'])
-  })
-
-  it("the GitHub CLI's refusal answers as the precondition it always was", async () => {
-    const o = await makeOracle()
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned([]))
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({ status: { state: 'logged-out' } })
-    await expect(o.call.repos.cloneGithub(input(o))).rejects.toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message: 'GitHub CLI is not signed in on this machine',
-    })
-    const [record] = await records(o)
-    expect([record?.status, record?.error?.code]).toEqual(['failed', 'clone'])
-  })
-
-  it('a timed-out clone is checked: a checkout of that repository there is registered', async () => {
-    const o = await makeOracle()
-    const probe = vi
-      .spyOn(o.reg.modules.machineQueries, 'ask')
-      .mockResolvedValueOnce(scanned([]))
-      .mockResolvedValue(scanned([repo('/src/app', 'git@github.com:octo/app.git')]))
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({
-      status: { state: 'logged-out' },
-      error: GITHUB_CLI_TIMEOUT,
-    })
-    expect((await o.call.repos.cloneGithub(input(o))).path).toBe('/src/app')
-    expect(probe).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: 'checkout.scan' }),
-      o.store.hostMachine!.id,
-      { roots: ['/src/app'], includeHome: false, maxDepth: 0 },
-      undefined,
-    )
-    expect((await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path)).toContain(
-      '/src/app',
-    )
-  })
-
-  it('a checkout of another repository at the destination is not taken for the clone', async () => {
-    const o = await makeOracle()
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(
-      scanned([repo('/src/app', 'https://github.com/someone/else.git')]),
-    )
-    vi.spyOn(rpc(o), 'githubCli').mockResolvedValue({
-      status: { state: 'logged-out' },
-      error: GITHUB_CLI_TIMEOUT,
-    })
-    await expect(o.call.repos.cloneGithub(input(o))).rejects.toMatchObject({
-      code: 'INTERNAL_SERVER_ERROR',
-    })
-    const [record] = await records(o)
-    expect([record?.status, record?.error?.code]).toEqual(['unknown', 'lost-track'])
-    expect(
-      (await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path),
-    ).not.toContain('/src/app')
-  })
-
-  it('a clone left running by a stopped server is registered when the checkout is there', async () => {
-    const o = await makeOracle()
-    const { sweep } = await stoppedRunner(o)
-    const id = await leftRunning(o, REPO_CLONE_KIND, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(
-      scanned([repo('/src/app', 'https://github.com/octo/app.git')]),
-    )
-    const clone = vi.spyOn(rpc(o), 'githubCli')
-    await sweep()
-    const row = await o.store.effects.get(id)
-    expect(row?.status).toBe('succeeded')
-    expect(row?.result).toEqual({ path: '/src/app' })
-    expect((await o.store.repos.listRepos(o.store.hostMachine!.id)).map((r) => r.path)).toContain(
-      '/src/app',
-    )
-    // Checked, never cloned again.
-    expect(clone).not.toHaveBeenCalled()
-  })
-
-  it('a clone left running with nothing at the destination is unknown', async () => {
-    const o = await makeOracle()
-    const { sweep } = await stoppedRunner(o)
-    const id = await leftRunning(o, REPO_CLONE_KIND, {
-      repository: 'octo/app',
-      destination: '/src/app',
-    })
-    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue(scanned([]))
-    await sweep()
-    expect((await o.store.effects.get(id))?.status).toBe('unknown')
-  })
-})
-
 it.each([
   'machine-offline',
   'timeout',
@@ -484,10 +362,7 @@ it.each([
   const registered = await o.store.repos.listRepos(o.store.hostMachine!.id)
   const { sweep } = await stoppedRunner(o)
   vi.spyOn(o.reg.modules.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
-  for (const [kind, input] of [
-    [REPO_CLONE_KIND, { repository: 'octo/app', destination: '/src/app' }],
-    ['repo.create', { parentPath: '/src', name: 'app' }],
-  ] as const) {
+  for (const [kind, input] of [['repo.create', { parentPath: '/src', name: 'app' }]] as const) {
     const id = await leftRunning(o, kind, input)
     await sweep()
     expect(await o.store.effects.get(id)).toMatchObject({

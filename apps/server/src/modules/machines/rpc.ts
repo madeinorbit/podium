@@ -24,7 +24,6 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   DirOp,
-  GitHubCliResultMessage,
   HandoffBindingExportInstruction,
   HandoffBindingFinalizeResultMessage,
   HandoffBindingImportInstruction,
@@ -249,7 +248,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * reason to renumber the world.
  */
 const DIR_OP = daemonRequestKind<DirOpResult>('dp')
-const GITHUB_CLI = daemonRequestKind<Payload<GitHubCliResultMessage>>('gh')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
 const USAGE = daemonRequestKind<{
   hostname: string
@@ -344,8 +342,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       ...(msg.path === undefined ? {} : { path: msg.path }),
       ...(msg.error === undefined ? {} : { error: msg.error }),
     }),
-  githubCliResult: (broker, machineId, msg) =>
-    void broker.settle(GITHUB_CLI, msg.requestId, machineId, payloadOf(msg)),
   repoOpResult: (broker, machineId, msg) =>
     void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
   usageResult: (broker, machineId, msg) =>
@@ -637,31 +633,6 @@ export class DaemonRpcService {
       }),
       machineId,
       async (cause) => ({ error: await this.offlineText(machineId, cause) }),
-    )
-  }
-
-  /** Clone a GitHub repository on one machine. No credential is returned. */
-  async githubCli(
-    action: 'clone',
-    machineId: MachineId,
-    input: { repository?: string; destination?: string } = {},
-  ): Promise<Payload<GitHubCliResultMessage>> {
-    return await this.request(
-      GITHUB_CLI,
-      130_000,
-      () => ({ status: { state: 'logged-out' }, error: 'GitHub CLI request timed out' }),
-      (requestId) => ({
-        type: 'githubCliRequest',
-        requestId,
-        action,
-        ...(input.repository ? { repository: input.repository } : {}),
-        ...(input.destination ? { destination: input.destination } : {}),
-      }),
-      machineId,
-      async (cause) => ({
-        status: { state: 'logged-out' as const },
-        error: await this.offlineText(machineId, cause),
-      }),
     )
   }
 

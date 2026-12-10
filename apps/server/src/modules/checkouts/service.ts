@@ -201,8 +201,8 @@ async function registeredOn(
  * THE CHECKOUT ROOTS A REGISTRATION MOVED, WITHOUT A SCAN (POD-8177): a registered root with no
  * row gets one, a row under no registered root goes. Database only, in the caller's transaction
  * and inside the caller's ledger commit, so their records commit with the registration that
- * moved them; true when it wrote. A request's registration (`RepoRegistry.addPrepared`,
- * `addKnownOrigin`) and a machine command's end (`registerClonedRepo`) write it; a removal's
+ * moved them; true when it wrote. A request's registration (`RepoRegistry.addPrepared`) and a
+ * machine command's end (`registerClonedRepo`) write it; a removal's
  * `registrationsChanged` is the same diff with no scan rows, in a commit of its own.
  */
 export async function writeRegisteredCheckoutRoots(

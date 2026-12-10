@@ -97,7 +97,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   dirOpResult: ['rpc'],
-  githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
   usageResult: ['rpc'],
   imageUploadResult: ['rpc'],
@@ -227,7 +226,6 @@ export const MACHINE_SCOPE_CARRIER = {
   dirOpResult: 'request-correlated',
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',
-  githubCliResult: 'request-correlated',
   repoOpResult: 'request-correlated',
   transcriptMirrorResult: 'request-correlated',
   shippingJobResult: 'request-correlated',

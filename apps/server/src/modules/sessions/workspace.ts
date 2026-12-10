@@ -9,7 +9,6 @@ import {
   machinePathSegments,
   machinePathsEqual,
   type RepoId,
-  repoNameFromOrigin,
   type SessionId,
   type UserId,
 } from '@podium/model'
@@ -24,6 +23,7 @@ import type { MachineQueryService } from '../machine-queries/service'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
 import { repoOnMachineByIdentity } from '../repos/identity'
+import { MANAGED_CLONES_FOLDER, managedCloneFolder } from '../repos/managed-folder'
 import {
   transferHandoffPackage,
   verifiedBundleBases,
@@ -420,10 +420,16 @@ export class SessionWorkspace {
         if (!(error instanceof MachineQueryRefused)) throw error
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
       })
-    const repoName =
-      repoNameFromOrigin(sourceRepo.originUrl)?.replace(/[^a-zA-Z0-9._-]+/gu, '-') || 'repository'
-    const suffix = sourceRepo.repoId.replace(/[^a-zA-Z0-9]+/gu, '').slice(-8) || 'checkout'
-    const targetPath = joinMachinePath(home.homePath, 'podium-repos', `${repoName}-${suffix}`)
+    // The one managed-folder rule, shared with `repo.clone` (POD-8082).
+    const folder = managedCloneFolder({
+      originUrl: sourceRepo.originUrl,
+      repoId: sourceRepo.repoId,
+    })
+    const targetPath = joinMachinePath(
+      home.homePath,
+      MANAGED_CLONES_FOLDER,
+      `${folder.name}-${folder.suffix}`,
+    )
     const cloned = await this.ports.rpc.repoOp(
       'clone',
       home.homePath,

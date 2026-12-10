@@ -329,8 +329,9 @@ describe('machine scope and the writer class', () => {
     // (POD-8028); the base already counted 47, the login copy (POD-8027) and other machine
     // queries having removed their replies without moving this number. 45 with the file write's
     // reply gone too (`file.write`, command files). 35 once the ten harness action replies went
-    // (POD-8074).
-    expect(rpcFrames.length).toBe(35)
+    // (POD-8074). 34 once a clone became the machine command `repo.clone` (POD-8082): the GitHub
+    // CLI's reply is gone.
+    expect(rpcFrames.length).toBe(34)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
@@ -352,13 +353,7 @@ describe('machine scope and the writer class', () => {
     // check that would fail if a new machine-adjacent frame were added and
     // routed without deciding how its scope travels.
     const audited = new Set(Object.keys(MACHINE_SCOPE_CARRIER))
-    const machineAdjacent = [
-      'updateStatus',
-      'hostMetrics',
-      'machineQueryAnswer',
-      'githubCliResult',
-      'repoOpResult',
-    ]
+    const machineAdjacent = ['updateStatus', 'hostMetrics', 'machineQueryAnswer', 'repoOpResult']
     for (const type of machineAdjacent) expect(audited.has(type)).toBe(true)
     for (const carrier of Object.values(MACHINE_SCOPE_CARRIER)) {
       expect(['principal', 'request-correlated']).toContain(carrier)

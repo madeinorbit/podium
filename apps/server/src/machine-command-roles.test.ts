@@ -1,12 +1,14 @@
 /**
- * EVERY SERVER ROLE KNOWS THE MACHINE COMMAND KINDS WITH FILES (POD-8060, acceptance A).
+ * EVERY SERVER ROLE KNOWS THE MACHINE COMMAND KINDS WITH FILES (POD-8060, acceptance A) AND THE
+ * CLONE (POD-8082, acceptance A).
  *
  * An `api` process creates a save and waits for it, a `machine` process answers the daemon's
  * reads and applies its reports, the background worker expires and purges. Each needs the kind
  * `file.write` (its status, its files, its end rules) defined in its own process, so each entry
  * must load `modules/files/write-command.ts`: `workspace-composition.ts` (the data composition
- * every `api` and `machine` process builds) and `background-worker.ts`. The walk reads value
- * imports only, as `workspace-composition.imports.test.ts` does.
+ * every `api` and `machine` process builds) and `background-worker.ts`. A clone's end registers
+ * the repository in whichever of them ended it, so each loads `modules/repos/clone-command.ts`
+ * too. The walk reads value imports only, as `workspace-composition.imports.test.ts` does.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -14,7 +16,10 @@ import { commandStatusOf } from '@podium/protocol/command-status'
 import { describe, expect, it } from 'vitest'
 
 const SRC = import.meta.dirname
-const KIND_MODULE = join(SRC, 'modules/files/write-command.ts')
+const KIND_MODULES = [
+  join(SRC, 'modules/files/write-command.ts'),
+  join(SRC, 'modules/repos/clone-command.ts'),
+]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
 const DYNAMIC_IMPORT = /\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/g
@@ -48,16 +53,16 @@ function loads(entry: string): Set<string> {
   return seen
 }
 
-describe('the file.write kind in every role', () => {
+describe('the file.write and repo.clone kinds in every role', () => {
   for (const [role, entry] of [
     ['api and machine (the data composition)', 'workspace-composition.ts'],
     ['worker', 'background-worker.ts'],
   ] as const) {
-    it(`${role}: ${entry} loads its definition`, () => {
+    it(`${role}: ${entry} loads their definitions`, () => {
       const loaded = loads(entry)
       // A canary: the walk reaches the machine command module at all.
       expect(loaded.has(join(SRC, 'modules/machine-commands/index.ts'))).toBe(true)
-      expect(loaded.has(KIND_MODULE)).toBe(true)
+      for (const module of KIND_MODULES) expect(loaded.has(module)).toBe(true)
     })
   }
 
@@ -69,5 +74,15 @@ describe('the file.write kind in every role', () => {
     expect(kind?.scrubOnEnd).toBeUndefined()
     expect(kind?.status).toBeDefined()
     expect(commandStatusOf('file.write')?.title).toBe('Save file')
+  })
+
+  it('loading the data composition defines repo.clone, its status, its request and its end', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    const kind = machineCommandKinds.get('repo.clone')
+    expect(kind?.status?.request).toBeDefined()
+    // Its end is the kind's own (`status.ended`): the registration, in the ending transaction.
+    expect(kind?.status?.ended).toBeDefined()
+    expect(commandStatusOf('repo.clone')?.title).toBe('Clone repository')
   })
 })

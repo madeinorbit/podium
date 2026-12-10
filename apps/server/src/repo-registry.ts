@@ -175,25 +175,6 @@ export class RepoRegistry {
     this.registrationPushed(repo.machineId)
   }
 
-  /** Register a checkout whose origin was established by a machine-side clone. */
-  async addKnownOrigin(path: string, machineId: MachineId, originUrl: string): Promise<void> {
-    const p = pathOrThrow(path)
-    // Same gate as `add` — a clone lands a repo on a machine just as much as a
-    // registration does, and this is the second write path (POD-2700).
-    await this.requireRepoHost(machineId, p)
-    await this.commitRepoWrite(
-      this.serverWriter,
-      async () =>
-        await writeRepoRegistration(this.store, {
-          machineId,
-          path: p,
-          originUrl,
-          prefix: undefined,
-        }),
-    )
-    this.registrationPushed(machineId)
-  }
-
   /** The one repository-host check (`checkRepoHost`), thrown at the request's edge. */
   private async requireRepoHost(machineId: MachineId, path: string): Promise<void> {
     const refusal = await checkRepoHost(this.store, machineId, path)

@@ -166,7 +166,6 @@ const DISPATCH: Dispatcher = {
   // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
   // against the machine the request was sent to (POD-1175).
   dirOpResult: toRpc,
-  githubCliResult: toRpc,
   repoOpResult: toRpc,
   usageResult: toRpc,
   imageUploadResult: toRpc,

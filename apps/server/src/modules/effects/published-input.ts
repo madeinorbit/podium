@@ -21,6 +21,8 @@ type Field =
   | string
   | { readonly lengthOf: string }
   | { readonly from: string; readonly when: 'defined' | 'present' | 'truthy' }
+  /** The value, and when it holds an `originUrl`, that address without its user part. */
+  | { readonly addressOf: string }
 type PublicationRule =
   | { readonly omit: readonly string[] }
   | { readonly fields: Readonly<Record<string, Field>> }
@@ -64,6 +66,15 @@ export const EFFECT_PUBLISHED_INPUT = {
     },
   },
   'session.handoff': { fields: { machineId: 'machineId' } },
+  // A clone (a machine command since POD-8082) shows the repository and the folder, never a user
+  // part of an address (`git@`); an address with a secret is never stored.
+  'repo.clone': {
+    fields: {
+      repository: { addressOf: 'repository' },
+      destination: 'destination',
+      prefix: defined('prefix'),
+    },
+  },
   // A worktree removal (POD-8015) shows what is removed, not the sessions the machine checks.
   'worktree.free': {
     fields: {
@@ -94,6 +105,17 @@ export const EFFECT_PUBLISHED_INPUT = {
   },
 } as const satisfies Record<string, PublicationRule>
 
+/** An address without its user part: `https://user@host/x` and `git@host:x` lose `user@`. */
+function withoutAddressUser(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value
+  const url = (value as { originUrl?: unknown }).originUrl
+  if (typeof url !== 'string') return value
+  const full = url.trim().match(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/?#]*@(.*)$/u)
+  const scp = full ? null : url.trim().match(/^[^@/:]+@([^:/]+:.*)$/u)
+  const bare = full ? `${full[1]}${full[2]}` : scp ? (scp[1] ?? url) : url
+  return { ...value, originUrl: bare }
+}
+
 function publish(rule: PublicationRule, input: Stored): Stored {
   if ('omit' in rule) {
     const out = { ...input }
@@ -104,6 +126,7 @@ function publish(rule: PublicationRule, input: Stored): Stored {
   for (const [key, field] of Object.entries(rule.fields)) {
     if (typeof field === 'string') out[key] = input[field]
     else if ('lengthOf' in field) out[key] = (input[field.lengthOf] as { length: number }).length
+    else if ('addressOf' in field) out[key] = withoutAddressUser(input[field.addressOf])
     else {
       const value = input[field.from]
       const include =
@@ -174,7 +197,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'machine.scan',
   'machine.uninstall',
   'machine.update',
-  'repo.clone',
   'repo.create',
   'server.move',
   'server.update',

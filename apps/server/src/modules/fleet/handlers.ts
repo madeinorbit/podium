@@ -43,6 +43,7 @@ import { mods } from '../../trpc'
 import type { ScanReposResult } from '../checkouts/query'
 import { awaitEffect } from '../effects/await'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
+import { cloneThroughCommand } from '../repos/clone-route'
 import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
@@ -54,9 +55,6 @@ import {
   MACHINE_SCAN_KIND,
   MACHINE_SCAN_WAIT_MS,
   type MachineScanInput,
-  REPO_CLONE_KIND,
-  REPO_CLONE_WAIT_MS,
-  type RepoCloneResult,
   runMachineEffect,
   sameScan,
 } from './discovery-effects'
@@ -633,20 +631,15 @@ export const repoSetDefaultParentBranchHandler = async ({
   return await env.store.repos.listRepos()
 }
 
-/** A `repo.clone` effect record (POD-6396): the clone, its check, its registration. */
+/**
+ * A clone is the machine command `repo.clone` (POD-8082): the route waits for its record, and the
+ * command's end registered the repository in whichever process ended it.
+ */
 export const repoCloneGithubHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; repository: string; destination: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'clone repositories')
-  const row = await runMachineEffect(ctx, {
-    command: 'repos.cloneGithub',
-    kind: REPO_CLONE_KIND,
-    machineId: input.machineId,
-    input: { repository: input.repository, destination: input.destination },
-    waitMs: REPO_CLONE_WAIT_MS,
-  })
-  const { path } = row.result as RepoCloneResult
+  const path = await cloneThroughCommand(ctx, input)
   return { path, repos: await ctx.repos.list() }
 }
 

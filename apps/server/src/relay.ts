@@ -5586,8 +5586,6 @@ export class SessionRegistry {
     registerDiscoveryEffects({
       modules: () => this.modules,
       discovery: this.repoDiscovery,
-      addKnownOrigin: async (path, machineId, originUrl) =>
-        await cloneRegistry.addKnownOrigin(path, machineId, originUrl),
     })
     // The folder picker's writes and a machine's update (POD-6417).
     registerFolderEffects({

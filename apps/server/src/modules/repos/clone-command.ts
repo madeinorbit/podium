@@ -1,0 +1,335 @@
+/**
+ * CLONING A REPOSITORY ONTO A MACHINE IS THE MACHINE COMMAND `repo.clone` (POD-8082).
+ *
+ * The one clone command for every caller: a person's clone of a GitHub repository
+ * (`effects.create` with the kind `repo.clone`; the `repos.cloneGithub` route is an adapter over
+ * it), and the clones a session start, a revival, a branch transfer and a handoff need on another
+ * machine ({@link createRepoCloneCommand}, with a managed folder).
+ *
+ * - BODY: `{ machineId, repository: { github } | { originUrl }, destination: { parentPath, name }
+ *   | { managed: { name, suffix } }, prefix? }` (`RepoCloneCommandBody`). A managed folder's
+ *   `name` and `suffix` come from the repository's row ({@link managedCloneFolder}); only the
+ *   machine resolves its home folder, so the server never asks for it.
+ * - AN ADDRESS WITH A SECRET is refused before any row is written, for every caller
+ *   (`secret-in-url`): a user part with a password, or an http(s) user part that is a token.
+ *   Existing rows are not rewritten.
+ * - ORDER: a named folder's partition is the folder (two clones into one folder must not
+ *   overlap); a managed folder's is the repository (two starts that need the same repository
+ *   must not clone twice: the second runs after the first and finds the clone).
+ * - TIME: no start-by; the clone waits for its machine ("Waiting for <machine> (offline)").
+ *   Once the machine has it, the daemon ends it after its own 30 minutes (`timed-out`). A person
+ *   may cancel it at any time. The server keeps no timer.
+ * - WHO: `onBehalfOf` is the member who asked (or the member of the start); the hand-over checks
+ *   again that the member may use the machine (`recheck`).
+ * - THE END ({@link recordEndOfClone}), database only, in whichever process ended the command: a
+ *   succeeded clone is registered (`registerClonedRepo`, POD-8177) in the ending transaction, and
+ *   the record reads "Cloned to <path>"; a refused registration ends the record failed with the
+ *   registration's reason (the folder stays on the machine). Any other end registers nothing.
+ * - THE FEED shows the repository and the folder, never a user part of an address
+ *   (`published-input.ts`).
+ *
+ * Registered at module load by an import every server role makes (`ledger-composition.ts`).
+ */
+import { createHash } from 'node:crypto'
+import { FLEET_CONTRACTS } from '@podium/commands'
+import {
+  asMachineId,
+  type EffectTarget,
+  isAbsoluteMachinePath,
+  type MachineId,
+  machinePathBasename,
+  machinePathDirname,
+  machinePathsEqual,
+  type UserId,
+} from '@podium/model'
+import type { SyncSubmitRefusal } from '@podium/protocol'
+import { repoCloneStatus, SECRET_IN_URL_TEXT } from '@podium/protocol/command-status'
+import { RepoCloneCommandBody, RepoCloneCommandResult } from '@podium/protocol/daemon'
+import type { z } from 'zod'
+import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
+import { canonicalizeRepoOrigin } from '../../repo-id'
+import type { SessionStore } from '../../store'
+import { normalizeRepoPath } from '../../store/repos'
+import {
+  type CommandEndedContext,
+  type CreatedMachineCommand,
+  createMachineCommand,
+  defineCommandKind,
+  type MachineCommandView,
+  type RecordEndAmend,
+  type RequestedCommand,
+} from '../machine-commands'
+import { repoHostRefusal } from '../machines/repo-host'
+import { NO_TARGET } from '../sync-write/registry'
+import { managedCloneFolder } from './managed-folder'
+import { registerClonedRepo } from './register-cloned'
+
+export const REPO_CLONE_KIND = 'repo.clone' as const
+
+/** The longest partition; a longer one is named by its hash. */
+const PARTITION_MAX = 512
+
+/** A person's clone, as `effects.create` takes it: today's route input without the machine. */
+export const RepoCloneInput = FLEET_CONTRACTS['repos.cloneGithub'].input
+  .omit({ machineId: true })
+  .strict()
+export type RepoCloneInput = z.infer<typeof RepoCloneInput>
+
+/** Why a clone was not created; nothing was written. */
+export type RepoCloneRefusal = 'secret-in-url'
+
+export class RepoCloneRefusedError extends Error {
+  constructor(readonly refusal: RepoCloneRefusal) {
+    super(SECRET_IN_URL_TEXT)
+    this.name = 'RepoCloneRefusedError'
+  }
+}
+
+/** A user part that is an access token: a known token prefix, or a long opaque word. */
+const TOKEN_USER = /^(gh[pousr]_|github_pat_|glpat-|x-access-token|x-oauth-basic|oauth2$)/iu
+const OPAQUE_USER = /^[A-Za-z0-9_-]{20,}$/u
+
+const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+/**
+ * Whether `url` holds a secret in its user part: a password (`user:secret@`), or for http(s) a
+ * user name that is a token (`https://<token>@host/…`). An ssh user (`git@host:o/r.git`,
+ * `ssh://git@host/…`) is no secret.
+ */
+export function originUrlHoldsSecret(url: string): boolean {
+  const raw = url.trim()
+  const full = raw.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/u)
+  if (full) {
+    const authority = full[2] ?? ''
+    const at = authority.lastIndexOf('@')
+    if (at < 0) return false
+    const user = authority.slice(0, at)
+    if (user.includes(':')) return true
+    const scheme = (full[1] ?? '').toLowerCase()
+    if (scheme !== 'http' && scheme !== 'https') return false
+    const name = decoded(user)
+    return TOKEN_USER.test(name) || OPAQUE_USER.test(name)
+  }
+  // scp-like `user@host:path`: a user with a `:` before the `@` carries a password.
+  const scp = raw.match(/^([^@/]+)@[^:/]+:/u)
+  return scp !== null && (scp[1] ?? '').includes(':')
+}
+
+/** `url` without its user part, as the feed shows an address. */
+export function withoutUserPart(url: string): string {
+  const raw = url.trim()
+  const full = raw.match(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*@)(.*)$/u)
+  if (full) return `${full[1]}${full[3]}`
+  const scp = raw.match(/^[^@/:]+@([^:/]+:.*)$/u)
+  return scp ? (scp[1] ?? raw) : raw
+}
+
+/** A partition name, hashed when it is too long. */
+const bounded = (prefix: string, key: string): string => {
+  const partition = `${prefix}${key}`
+  return partition.length <= PARTITION_MAX
+    ? partition
+    : `${prefix}#${createHash('sha256').update(key).digest('hex')}`
+}
+
+/** What a caller asks for: the body without its machine, and the repository's row id if any. */
+export interface RepoCloneAsk {
+  readonly machineId: MachineId
+  readonly repository: RepoCloneCommandBody['repository']
+  readonly destination: RepoCloneCommandBody['destination']
+  readonly prefix?: string
+  /** A managed folder's repository row: its id names the partition; absent, the origin does. */
+  readonly repoId?: string | null
+}
+
+/**
+ * The command a clone names, or `secret-in-url`. Pure: no row is read or written, so every caller
+ * asks it before its transaction writes anything.
+ */
+export function repoCloneCommand(
+  ask: RepoCloneAsk,
+): RequestedCommand<RepoCloneCommandBody> | { readonly refused: RepoCloneRefusal } {
+  if ('originUrl' in ask.repository && originUrlHoldsSecret(ask.repository.originUrl)) {
+    return { refused: 'secret-in-url' }
+  }
+  const body: RepoCloneCommandBody = {
+    machineId: ask.machineId,
+    repository: ask.repository,
+    destination: ask.destination,
+    ...(ask.prefix === undefined ? {} : { prefix: ask.prefix }),
+  }
+  const { destination, repository } = ask
+  const partition =
+    'managed' in destination
+      ? bounded(
+          `clone:${ask.machineId}:`,
+          ask.repoId ??
+            ('github' in repository
+              ? `github.com/${repository.github.toLowerCase()}`
+              : (canonicalizeRepoOrigin(repository.originUrl) ??
+                withoutUserPart(repository.originUrl))),
+        )
+      : bounded(
+          `path:${ask.machineId}:`,
+          `${destination.parentPath.replace(/[\\/]+$/u, '')}/${destination.name}`,
+        )
+  return { machineId: ask.machineId, partition, body }
+}
+
+/** The managed destination of the repository whose row holds this origin and id. */
+export function managedDestination(repo: {
+  readonly originUrl: string
+  readonly repoId: string
+}): RepoCloneCommandBody['destination'] {
+  return { managed: managedCloneFolder(repo) }
+}
+
+/**
+ * Create a clone in the caller's transaction (POD-8115's callers). Throws
+ * {@link RepoCloneRefusedError} before any row is written for an address with a secret, and
+ * `MachineCommandRefusedError` as `createMachineCommand` does.
+ */
+export async function createRepoCloneCommand(
+  store: SessionStore,
+  ask: RepoCloneAsk & { readonly onBehalfOf?: UserId; readonly effectId?: string },
+  opts: Parameters<typeof createMachineCommand>[2] = {},
+): Promise<CreatedMachineCommand> {
+  const built = repoCloneCommand(ask)
+  if ('refused' in built) throw new RepoCloneRefusedError(built.refused)
+  return await createMachineCommand(
+    store,
+    {
+      kind: REPO_CLONE_KIND,
+      machineId: built.machineId,
+      partition: built.partition,
+      body: built.body,
+      ...(ask.onBehalfOf === undefined ? {} : { onBehalfOf: ask.onBehalfOf }),
+      ...(ask.effectId === undefined ? {} : { effectId: ask.effectId }),
+    },
+    opts,
+  )
+}
+
+const refusedWith = (message: string): SyncSubmitRefusal => ({ kind: 'conflict', message })
+
+/** A person's clone: the folder split into its parent and its name, checked from rows. */
+async function buildPersonsClone(
+  store: SessionStore,
+  input: RepoCloneInput,
+  target: EffectTarget,
+): Promise<RequestedCommand<RepoCloneCommandBody> | SyncSubmitRefusal> {
+  if (target.kind !== 'machine') return { kind: 'invalid', details: ['target'] }
+  const machineId = asMachineId(target.id)
+  const path = normalizeRepoPath(input.destination)
+  if (!isAbsoluteMachinePath(path)) {
+    return {
+      kind: 'invalid',
+      details: ['input.destination'],
+      message: 'Clone destination must be an absolute path.',
+    }
+  }
+  const parentPath = machinePathDirname(path)
+  const name = machinePathBasename(path)
+  if (name === '' || name === '.' || name === '..' || machinePathsEqual(parentPath, path)) {
+    return {
+      kind: 'invalid',
+      details: ['input.destination'],
+      message: 'Clone destination must name a folder.',
+    }
+  }
+  const machine = await store.machines.getMachine(machineId)
+  if (machine === undefined) return { kind: 'target-not-found' }
+  const refusal = repoHostRefusal(machine, path)
+  if (refusal !== undefined) return refusedWith(refusal)
+  const built = repoCloneCommand({
+    machineId,
+    repository: { github: input.repository },
+    destination: { parentPath, name },
+  })
+  if ('refused' in built) return refusedWith(SECRET_IN_URL_TEXT)
+  return built
+}
+
+/** The origin a clone registers: the machine's word, else the one the body asked for. */
+function originOf(body: RepoCloneCommandBody | undefined, reported: string | undefined) {
+  if (reported) return reported
+  if (body === undefined) return undefined
+  return 'github' in body.repository
+    ? `https://github.com/${body.repository.github}.git`
+    : body.repository.originUrl
+}
+
+const failedRecord = (reason: string, result: unknown): RecordEndAmend => ({
+  state: 'failed',
+  reason,
+  result,
+})
+
+/**
+ * THE END OF A CLONE (the kind's `status.ended`): register what the machine cloned, in the ending
+ * transaction, and say what the record ends with. Database only; answers every case as a value.
+ */
+export async function recordEndOfClone(
+  command: MachineCommandView,
+  ctx: CommandEndedContext,
+): Promise<RecordEndAmend | undefined> {
+  if (command.state !== 'succeeded') return undefined
+  const parsedBody = RepoCloneCommandBody.safeParse(command.body)
+  const body = parsedBody.success ? parsedBody.data : undefined
+  const parsedResult = RepoCloneCommandResult.safeParse(command.result ?? {})
+  const result = parsedResult.success ? parsedResult.data : {}
+  if (!result.path) {
+    return failedRecord('clone', {
+      ...result,
+      error: 'The machine did not say where it cloned the repository.',
+    })
+  }
+  const originUrl = originOf(body, result.originUrl)
+  const registered = await registerClonedRepo(ctx, {
+    machineId: command.machineId,
+    path: result.path,
+    ...(originUrl === undefined ? {} : { originUrl }),
+    ...(body?.prefix === undefined ? {} : { prefix: body.prefix }),
+    causationId: command.id,
+  })
+  if (registered.outcome === 'refused') {
+    return failedRecord(registered.reason, { ...result, detail: registered.detail })
+  }
+  return {
+    state: 'succeeded',
+    reason: command.reason,
+    result: { ...result, path: registered.path },
+  }
+}
+
+defineCommandKind<RepoCloneCommandBody>({
+  kind: REPO_CLONE_KIND,
+  schema: RepoCloneCommandBody,
+  // The member who asked must still use the machine when the machine gets it.
+  recheck: true,
+  status: {
+    view: repoCloneStatus,
+    about: (_body, machineId): EffectTarget => ({ kind: 'machine', id: machineId }),
+    ended: recordEndOfClone,
+    request: {
+      input: RepoCloneInput,
+      // Machine `use`, live: the old executor's check.
+      allowed: async (target, principal, context) => {
+        if (target.kind !== 'machine') return undefined
+        if (principal.kind === 'system') return NO_TARGET
+        const ownership = await ownershipSnapshotFromMachines(context.modules.machines)
+        return checkMachineUse(principal, asMachineId(target.id), ownership) === undefined
+          ? NO_TARGET
+          : undefined
+      },
+      build: async (input: RepoCloneInput, target, _principal, context) =>
+        await buildPersonsClone(context.store, input, target),
+    },
+  },
+})
