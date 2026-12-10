@@ -49,6 +49,14 @@ function databaseFile(): string {
   return join(directory, 'podium.db')
 }
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 async function open(file: string): Promise<SessionStore> {
   const store = await openTestStore(file, CREDENTIAL_IDENTITY_MACHINE)
   stores.add(store)
@@ -243,9 +251,9 @@ describe('the account identity is saved with its binding', () => {
       label: 'Existing account',
       identity: { fingerprint: 'fp-FAKE-before', email: 'before@example.invalid' },
     })
-    const written = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const entered = Promise.withResolvers<void>()
+    const written = deferred()
+    const release = deferred()
+    const entered = deferred()
     const newer = second.transact(async () => {
       await second.credentials.setIdentity(CREDENTIAL_IDENTITY_ID, {
         fingerprint: 'fp-FAKE-newer',
