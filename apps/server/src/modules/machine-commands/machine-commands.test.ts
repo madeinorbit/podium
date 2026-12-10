@@ -33,6 +33,7 @@ import {
   createMachineCommandKinds,
   type MachineCommandKinds,
   type MachineCommandView,
+  recheckVerbOf,
 } from './kinds'
 import { judgeMark, MachineCommandService } from './service'
 import { defineMachineCommandSweepJobs } from './sweep-job-kinds'
@@ -53,6 +54,8 @@ interface Harness {
   readonly links: Set<MachineId>
   readonly frames: Map<MachineId, ControlMessage[]>
   readonly access: Map<UserId, boolean>
+  /** Who may manage a machine; absent: yes (POD-8074). */
+  readonly manage: Map<UserId, boolean>
   service: MachineCommandService
   nudges: MachineNudges
   clock: number
@@ -104,6 +107,7 @@ const newService = (
     },
     linkSupports: (machineId) => h.links.has(machineId),
     mayUseMachine: async (member) => h.access.get(member) !== false,
+    mayManageMachine: async (member) => h.manage.get(member) !== false,
     ...(holdWrites ? { holdWrites: (keys, fn) => holdWrites.run(keys, fn) } : {}),
     now: () => h.clock,
   })
@@ -124,6 +128,7 @@ beforeEach(async () => {
   }
   const kinds = createMachineCommandKinds()
   kinds.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+  kinds.define({ kind: 'test.manage', schema: z.object({ n: z.number() }), recheck: 'manage' })
   const jobs = createJobKinds()
   h = {
     store,
@@ -133,6 +138,7 @@ beforeEach(async () => {
     links: new Set(),
     frames: new Map(),
     access: new Map(),
+    manage: new Map(),
     service: undefined as unknown as MachineCommandService,
     nudges: undefined as unknown as MachineNudges,
     clock: START,
@@ -483,6 +489,26 @@ describe('the hand-over', () => {
       state: 'failed',
       reason: 'access-ended',
     })
+  })
+
+  it('rechecks the verb a kind names: lost manage ends a manage kind, a use kind still goes (POD-8074)', async () => {
+    const member = 'user-demoted' as UserId
+    await create('uses', M1, { onBehalfOf: member })
+    await create('manages', M1, { onBehalfOf: member, kind: 'test.manage', partition: 'harness:m:x' })
+    h.manage.set(member, false)
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['uses'])
+    expect(await getMachineCommand(h.store, 'manages')).toMatchObject({
+      state: 'failed',
+      reason: 'access-ended',
+    })
+  })
+
+  it('reads recheck true as the use verb, and no recheck as none', () => {
+    expect(recheckVerbOf(true)).toBe('use')
+    expect(recheckVerbOf('manage')).toBe('manage')
+    expect(recheckVerbOf(false)).toBeUndefined()
+    expect(recheckVerbOf(undefined)).toBeUndefined()
   })
 
   it('gives a machine only its own commands', async () => {
