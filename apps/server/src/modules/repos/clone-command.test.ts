@@ -626,7 +626,7 @@ describe('the kind in every role', () => {
     expect(kind?.status?.view).toBe(repoCloneStatus)
     expect(kind?.status?.request).toBeDefined()
     expect(kind?.status?.ended).toBeDefined()
-    expect(kind?.recheck).toBe(true)
+    expect(kind?.recheck).toBe('use')
     expect(kind?.scrubOnEnd).toBeUndefined()
   })
 })

@@ -312,7 +312,7 @@ defineCommandKind<RepoCloneCommandBody>({
   kind: REPO_CLONE_KIND,
   schema: RepoCloneCommandBody,
   // The member who asked must still use the machine when the machine gets it.
-  recheck: true,
+  recheck: 'use',
   status: {
     view: repoCloneStatus,
     about: (_body, machineId): EffectTarget => ({ kind: 'machine', id: machineId }),
