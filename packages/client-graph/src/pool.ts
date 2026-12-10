@@ -399,7 +399,9 @@ export class MobxPool {
   @observableRef accessor live: LiveStore | undefined = undefined
   @action bindLive(live: LiveStore): void {
     if (this.live && this.live !== live) throw new Error('The LiveStore already has an owner')
+    if (this.live === live) return
     this.live = live
+    this.queries.bindActivity(live)
   }
   @observableRef accessor sessionDrafts: import('./models').SessionDrafts | undefined = undefined
   @action bindSessionDrafts(drafts: import('./models').SessionDrafts): void {
@@ -649,8 +651,8 @@ export class MobxPool {
       links,
       issue: (id) => inMemory(omitGone(this.row('issue', id))) as SliceIssue | undefined,
       session: (id) => inMemory(omitGone(this.row('session', id))) as SliceSession | undefined,
-      // The member's cached stamp (its object's): no row read.
-      sessionActivity: (id) => (this.object('session', id) as SessionModel).activityMs,
+      // The member's cached activity time (its object's, POD-8048): no row read.
+      sessionActivityTime: (id) => (this.object('session', id) as SessionModel).activityTimeMs,
       repo: (id) => inMemory(omitGone(this.row('repo', id))) as RepoRow | undefined,
       // An issue answers from its object's cached in-memory read (no table
       // probe per run); other entities from the table.

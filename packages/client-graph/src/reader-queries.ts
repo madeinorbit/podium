@@ -1,3 +1,4 @@
+import type { LiveStore } from '@podium/client-core/live'
 import type { NavigationTopologyDelta } from '@podium/client-core/ui'
 import type { IssueCloseMemberCounts } from '@podium/client-core/values'
 import { createDemandAtoms } from '@podium/mobx-helpers'
@@ -105,6 +106,9 @@ export class ReaderQueries {
   private readonly sessionPathAtoms = new Map<string, { atom: IAtom; value: boolean }>()
   private readonly topologyListeners = new SideSet<(delta: NavigationTopologyDelta) => void>(
     'readerQueries.topologyListeners',
+  )
+  private readonly activityListeners = new SideSet<(sessionId: string) => void>(
+    'readerQueries.activityListeners',
   )
   private readonly worktrees = createWorktreeQuestions()
   private readonly worktreePathAtoms = createDemandAtoms<string>(
@@ -220,6 +224,55 @@ export class ReaderQueries {
       }),
     )
   }
+  /**
+   * THE SESSION QUESTIONS FILE THE ACTIVITY TIME (POD-8048). Their orders and picks (the header's
+   * most recent session, the next session in attention order, the setup's default agent, a
+   * root's latest activity) rank the newer of a session's record time and its activity feed
+   * entry. A feed change re-files that one session; a removed entry files its record time again.
+   * Bound once by the pool when its LiveStore arrives; released with the queries.
+   */
+  bindActivity(live: LiveStore): void {
+    this.stopTables.push(
+      observe(live.sessionActivityFeed, (change) => {
+        const id = change.name
+        if (!this.pool.tables.session.has(id)) return
+        // untracked-read: reader-resident-maintenance
+        const row = untracked(() => this.pool.tables.session.get(id)) as
+          | Readonly<Record<string, unknown>>
+          | undefined
+        this.changeSessionFacts(id, (questions) => questions.set(id, this.filedSession(id, row)))
+        if (!this.publishing) this.publishQueries()
+        for (const listener of this.activityListeners) listener(id)
+      }),
+    )
+  }
+  /**
+   * A session's activity feed entry changed (POD-8048): a declared query that orders by the
+   * activity time re-reads that one member, as a row change would make it.
+   */
+  onActivity(listener: (sessionId: string) => void): () => void {
+    this.activityListeners.add(listener)
+    return () => this.activityListeners.delete(listener)
+  }
+  /**
+   * A resident session row as the session questions file it (POD-8048): its `lastActiveAt` is the
+   * session model's derived `activityAt` (the newer of the record and its activity reading, the
+   * one rule every order reads). The questions are a maintained index that files rows on row
+   * events and cannot observe a model field, so the row is filed as a shallow copy for this one
+   * filing (as `withLiveBusy` reads `busy`), and `bindActivity` re-files it when the reading
+   * moves. The stored row is never written; unread never reads the copy.
+   */
+  private filedSession(
+    id: string,
+    row: Readonly<Record<string, unknown>> | undefined,
+  ): Readonly<Record<string, unknown>> | undefined {
+    if (!row) return row
+    // untracked-read: reader-resident-maintenance
+    const activityAt = untracked(() => this.pool.sessionObject(id).activityAt)
+    return activityAt && activityAt !== row.lastActiveAt
+      ? { ...row, lastActiveAt: activityAt }
+      : row
+  }
   private changeWorktree(id: string, row: Readonly<Record<string, unknown>> | undefined): void {
     const before = this.worktrees.first()
     const key = machinePathKey(id)
@@ -318,7 +371,7 @@ export class ReaderQueries {
       })
     if (entity === 'session') {
       this.changeSessionFacts(id, (questions) => {
-        if (present) questions.set(id, row as Readonly<Record<string, unknown>> | undefined)
+        if (present) questions.set(id, this.filedSession(id, row))
         else questions.setFacts(id, this.index().sessionQuestionFact(id))
       })
     } else {

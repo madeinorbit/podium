@@ -125,9 +125,16 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
                     changed(row.id)
               })
             : undefined
+        // An open seat's activity reading moves its place (POD-8048) without a row change.
+        const stopActivity = order
+          ? pool.queries.onActivity((id) => {
+              if (pool.queries.hasMember('issue', issue.id, relation, id)) changed(id)
+            })
+          : undefined
         return () => {
           stopMembers()
           stopRows?.()
+          stopActivity?.()
         }
       },
     })
@@ -144,13 +151,15 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
   }
   const members = seats('members', 'pageSessions', undefined, () => true)
   const liveMembers = seats('live-members', 'pageSessions', false, () => true)
+  // Open seats order by attention, the coordinator, then the activity time (POD-8048): a
+  // session in a long turn stays first while its reading moves.
   const active = seats(
     'active',
     'pageSessions',
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   const retired = seats('retired', 'pageSessions', undefined, (session) => !session.open)
   // The dock includes explicitly attached shells; raw page membership excludes them.
@@ -160,7 +169,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   // A sub-task row in the dock shows only what runs now: its open seats,
   // behind the tree its parent already holds, never its whole history.
@@ -170,7 +179,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     false,
     (session) => session.open,
     (session) =>
-      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
     'tree',
   )
   const dockRetired = seats(
@@ -200,7 +209,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     false,
     (session) => session.agentKind !== 'shell',
     (session) =>
-      `${session.attention ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+      `${session.attention ? '0' : '1'}|${String(9e15 - (session.activityTimeMs ?? 0)).padStart(16, '0')}`,
   )
   return {
     children: child,
