@@ -234,6 +234,7 @@ import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
+import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
 import { sessionRunCommand } from './runtime/session-run-command'
 import { SessionStartMaterialClient } from './runtime/session-start-material'
@@ -1586,6 +1587,17 @@ export async function createDaemonHostRuntime(args: {
       }),
     )
   }
+  // A running session's model change and its compaction are machine commands this daemon asks
+  // its driver for (POD-8065).
+  const sessionModelDeps = {
+    handle: (sessionId: SessionId) => ctx.agentRuntime?.handleFor(sessionId),
+    effective: (sessionId: SessionId) => {
+      const declared = ctx.agentRuntime?.capabilitiesFor(sessionId)?.configure
+      return declared?.supported ? declared.value.effective : undefined
+    },
+  }
+  args.machineCommandKinds?.register('session.configure', sessionConfigureCommand(sessionModelDeps))
+  args.machineCommandKinds?.register('session.compact', sessionCompactCommand(sessionModelDeps))
   // The Podium home of each harness (managed installs §4.3): filled from the
   // person's own folder, read through the account the daemon manages.
   podiumHomes = new PodiumHomes({

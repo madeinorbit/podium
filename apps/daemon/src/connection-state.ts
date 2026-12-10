@@ -48,7 +48,6 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
-  CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
   isDurableRuntimeEvent,
@@ -1217,9 +1216,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // their repository on disk; the server sends them only when accepted.
         CAP_REPO_ROOT_CHECK,
         // POD-7657: a stopped session's last context measurement, read from its
-        // transcript on disk; and compacting a session's context on request.
+        // transcript on disk.
         CAP_TRANSCRIPT_CONTEXT,
-        CAP_RUNTIME_COMPACT,
         // POD-7689: this daemon stores the server's settings and reports what it acted on.
         ...settingsCaps(deps.holdsSettings === true),
         // POD-7688: this daemon stores, runs and reports machine commands; it sends the

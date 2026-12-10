@@ -20,8 +20,6 @@ import { isDriverRefusal } from '@podium/harness/driver/host'
 import type { AgentKind, SessionId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type SessionPosture } from '@podium/protocol'
 import type {
-  Refusal,
-  RuntimeConfigureResultMessage,
   RuntimeLifecycleResultMessage,
   RuntimeSendRequestMessage,
   SessionSnapshot,
@@ -120,10 +118,8 @@ export const runtimeHandlers: Pick<
   | 'runtimeSendRequest'
   | 'runtimeDurableSendRequest'
   | 'runtimeInterruptRequest'
-  | 'runtimeCompactRequest'
   | 'runtimeAnswerRequest'
   | 'runtimeLifecycleRequest'
-  | 'runtimeConfigureRequest'
   | 'runtimeQueueDrainAbandonedAck'
   | 'runtimeEventAck'
   | 'runtimeWatch'
@@ -343,37 +339,6 @@ export const runtimeHandlers: Pick<
   },
 
   /**
-   * Compact the session's context now (POD-7657). The answer is the lifecycle
-   * result: accepted, or a typed refusal. The compaction is observed on the
-   * causal stream like any other.
-   */
-  runtimeCompactRequest: (ctx, msg) => {
-    const answer = (result: { ok: true } | Refusal): void => {
-      ctx.send({
-        type: 'runtimeLifecycleResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      answer({ reason: 'not_running' })
-      return
-    }
-    if (!handle.compact) {
-      answer({ reason: 'unsupported', detail: 'this driver cannot compact on request' })
-      return
-    }
-    void handle
-      .compact()
-      .then(answer)
-      .catch((err: unknown) =>
-        answer({ reason: 'not_running', detail: err instanceof Error ? err.message : String(err) }),
-      )
-  },
-
-  /**
    * PULL A DAEMON-HELD DELIVERY BACK before it is typed, without stopping any turn. Stopping a
    * turn is the `session.interrupt` machine command (POD-7675,
    * `session-interrupt-command.ts`).
@@ -469,63 +434,6 @@ export const runtimeHandlers: Pick<
           : { reason: 'not_running', detail: 'process retirement was not confirmed' },
       )
     })().catch((error) => answer({ reason: 'not_running', detail: String(error) }))
-  },
-
-  /**
-   * CHANGE A RUNNING SESSION'S STICKY SETTINGS (POD-3081).
-   *
-   * NOTHING IS DECIDED HERE, and that is the whole design of this handler. The
-   * daemon does not filter fields it thinks a driver cannot take, does not
-   * pre-empt a refusal, and does not translate one into a friendlier reason. It
-   * forwards the patch and returns what the handle said. Each of those
-   * temptations would put a second, staler copy of a driver's capability
-   * declaration on the machine side of the wire — and this axis spent the epic
-   * being exactly that: a declaration nobody checked against the behaviour.
-   *
-   * The one capability READ is `effective`, and it is a report rather than a
-   * decision: the server has to tell a person whether the model they picked is
-   * live now or from their next message, and only the driver knows which. It is
-   * read AFTER the driver granted the change, off the live binding, so it
-   * describes the driver that actually holds the session.
-   */
-  runtimeConfigureRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    const answer = (result: RuntimeConfigureResultMessage['result']): void => {
-      ctx.send({
-        type: 'runtimeConfigureResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        result,
-      })
-    }
-    if (!handle) {
-      answer({ reason: 'not_running', detail: 'session is not behind the runtime contract' })
-      return
-    }
-    const declared = ctx.agentRuntime?.capabilitiesFor(msg.sessionId)?.configure
-    void handle
-      .configure({
-        ...(msg.model !== undefined ? { model: msg.model } : {}),
-        ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
-        ...(msg.permissionMode !== undefined ? { permissionMode: msg.permissionMode } : {}),
-      })
-      .then((result) => {
-        if (!('ok' in result)) {
-          answer(result)
-          return
-        }
-        answer({
-          ok: true,
-          // A driver that granted the change has a supported declaration by
-          // construction; `next-turn` is the conservative reading if one somehow
-          // did not, because it promises the caller less.
-          effective: declared?.supported ? declared.value.effective : 'next-turn',
-        })
-      })
-      // A THROW IS `not_running`, NOT A CRASH REPORT. The handle's transport
-      // dying mid-call is the same fact from the caller's side as the session
-      // being gone, and it is the one this reason exists for.
-      .catch((err: unknown) => answer({ reason: 'not_running', detail: String(err) }))
   },
 }
 
