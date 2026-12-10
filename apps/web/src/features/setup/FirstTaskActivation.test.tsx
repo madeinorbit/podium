@@ -30,7 +30,29 @@ const machineId = asMachineId('machine-a')
 // The shared panel owns one view per opening, keyed by the stable request client.
 const trpc = {
   machineQueries: { ask: { query: vi.fn() } },
-  harnessInstalls: { action: { mutate: harnessAction } },
+  // A harness action is a machine command (POD-8074): its record is created through
+  // `sync.submit`; `harnessAction` sees each create as the ask it stands for.
+  sync: {
+    submit: {
+      mutate: async (submitted: {
+        command: string
+        input: { kind: string; target: { id: string }; input: { harness: string } }
+      }) => {
+        if (submitted.command === 'effects.create')
+          harnessAction({
+            machineId: submitted.input.target.id,
+            harness: submitted.input.input.harness,
+            action: submitted.input.kind.replace(/^harness\./, ''),
+          })
+        return {
+          outcome: 'applied',
+          result: null,
+          receipt: { feedId: 'fixture', epoch: 'fixture', seq: 0 },
+          replayed: false,
+        }
+      },
+    },
+  },
   settings: {
     get: {
       query: vi.fn(async () => ({

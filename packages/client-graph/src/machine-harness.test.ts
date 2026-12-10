@@ -4,9 +4,9 @@ import {
   type HarnessInstallProgress,
   type Inventory,
 } from '@podium/model'
-import { CAP_HARNESS_INSTALL_CANCEL } from '@podium/protocol'
 import { autorun, observableRef, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
+import { HarnessCommandsFixture } from './harness-commands-fixture'
 import { MachineHarness } from './machine-harness'
 import type { MachineModel } from './synced-models'
 
@@ -14,7 +14,10 @@ class Machine {
   readonly id = asMachineId('test-machine')
   online = true
   use = 'granted' as const
-  deliveryCaps: string[] | undefined = undefined
+  readonly commands = new HarnessCommandsFixture({ online: () => this.online })
+  get commandStatuses() {
+    return this.commands.commandStatuses
+  }
   @observableRef accessor inventory: Inventory = { os: 'linux', arch: 'x64', agents: [], tools: [] }
 }
 function agent(own: boolean, managed: boolean): AgentInventory {
@@ -203,18 +206,32 @@ describe('machine harness state', () => {
       expect(seen).toEqual([0, 50, 'verify', undefined])
     })
 
-    it('offers the cancel while installing only on a machine that supports it', () => {
+    it('offers the cancel of an install only through the person’s own install record (POD-8074)', async () => {
       const old = fixture(installing({ phase: 'download' }))
+      expect(old.row.installCommand).toBeUndefined()
       expect(old.row.canCancel).toBe(false)
       expect(old.row.actions).toEqual([])
 
       const current = fixture(installing({ phase: 'download' }))
-      current.machine.deliveryCaps = [CAP_HARNESS_INSTALL_CANCEL]
+      const create = (id: string, kind: string, harness: string) =>
+        current.machine.commands.transport.sync.submit.mutate({
+          mutationId: 'mut_test' as never,
+          command: 'effects.create',
+          version: 1,
+          input: { id, kind, target: { kind: 'machine', id: current.machine.id }, input: { harness } },
+        })
+      // Another harness's install, and another kind on this one, are not this install.
+      await create('eff_other', 'harness.install', 'claude-code')
+      await create('eff_check', 'harness.check', 'codex')
+      expect(current.row.canCancel).toBe(false)
+      await create('eff_mine', 'harness.install', 'codex')
+      expect(current.row.installCommand?.id).toBe('eff_mine')
       expect(current.row.canCancel).toBe(true)
-      expect(current.row.actions).toEqual(['cancel-install'])
-      expect(current.row.actionLabel('cancel-install')).toBe('Cancel install')
       // The other actions stay closed until the install ends.
       expect(current.row.canAct).toBe(false)
+      current.machine.commands.asks.at(-1)?.resolve({ ok: true })
+      expect(current.row.installCommand).toBeUndefined()
+      expect(current.row.canCancel).toBe(false)
     })
 
     it('offers Try again after a failed first install, with the error as a getter', () => {

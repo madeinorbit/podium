@@ -16,6 +16,11 @@ import {
   AgentSetupView,
   SUGGESTED_HARNESSES,
 } from './agent-setup-view'
+import {
+  type HarnessCommandAsk,
+  HarnessCommandsFixture,
+  type HarnessFixtureAnswer,
+} from './harness-commands-fixture'
 import { MachineHarness } from './machine-harness'
 import type { MachineModel } from './synced-models'
 
@@ -37,6 +42,15 @@ class Machine {
   readonly harnessInstalls = BUILTIN_HARNESS_KINDS.map(
     (kind) => new MachineHarness(this as unknown as MachineModel, kind),
   )
+  /** The harness actions asked of this machine: machine commands (POD-8074). */
+  readonly commands = new HarnessCommandsFixture({
+    online: () => this.online,
+    onAsk: (ask) => this.onAsk?.(ask),
+  })
+  onAsk: ((ask: HarnessCommandAsk) => void) | undefined
+  get commandStatuses() {
+    return this.commands.commandStatuses
+  }
   setAgents(agents: AgentInventory[]): void {
     runInAction(() => {
       this.inventory = { os: 'linux', arch: 'x64', agents, tools: [] }
@@ -158,8 +172,21 @@ function setup(
     action: HarnessAction
     harness: BuiltinHarnessKind
     confirmedConversations?: string[]
-    reply: Deferred<HarnessActionResult>
+    /** A read's deferred answer; a command's end (`reject` only for a read). */
+    reply: { resolve(value: Answer): void; reject(cause: unknown): void }
   }[] = []
+  machine.onAsk = (ask) =>
+    actions.push({
+      action: ask.action,
+      harness: ask.harness,
+      ...(ask.confirmedConversations ? { confirmedConversations: ask.confirmedConversations } : {}),
+      reply: {
+        resolve: ask.resolve,
+        reject: () => {
+          throw new Error('a machine command ends on its record, not by rejecting')
+        },
+      },
+    })
   const logins: { harness: BuiltinHarnessKind; reply: Deferred<{ sessionId: SessionId }> }[] = []
   const client = {
     machineQueries: {
@@ -170,27 +197,16 @@ function setup(
           actions.push({
             action: input.kind === 'harness.home-info' ? 'home-info' : 'changes',
             harness,
-            reply,
+            reply: {
+              resolve: (value) => reply.resolve(value as HarnessActionResult),
+              reject: reply.reject,
+            },
           })
           return reply.promise.then((answer) => ({ ok: true as const, answer }))
         }),
       },
     },
-    harnessInstalls: {
-      action: {
-        mutate: vi.fn(
-          (input: {
-            harness: BuiltinHarnessKind
-            action: HarnessAction
-            confirmedConversations?: string[]
-          }) => {
-            const reply = deferred<HarnessActionResult>()
-            actions.push({ ...input, reply })
-            return reply.promise
-          },
-        ),
-      },
-    },
+    ...machine.commands.transport,
     credentials: {
       login: {
         mutate: vi.fn((input: { harness: BuiltinHarnessKind }) => {
@@ -231,7 +247,9 @@ function setup(
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-const ok = (over: Partial<HarnessActionResult> = {}): HarnessActionResult => ({ ok: true, ...over })
+/** A read's answer or a command's end, as a test writes it. */
+type Answer = Omit<HarnessActionResult, 'changes'> & HarnessFixtureAnswer
+const ok = (over: Partial<Answer> = {}): Answer => ({ ok: true, ...over })
 
 // ---------------------------------------------------------------------------
 // Grouping
@@ -405,7 +423,7 @@ describe('agent setup selection and installs', () => {
       ['cursor', 'install'],
     ])
     expect(item('cursor').status).toBe('installing')
-    actions[1]?.reply.reject(new Error('machine went away'))
+    actions[1]?.reply.resolve({ ok: false, outcome: 'interrupted', error: 'machine went away' })
     await settle()
     expect(item('cursor').failure).toBe('machine went away')
   })
@@ -413,11 +431,7 @@ describe('agent setup selection and installs', () => {
   it('a cancelled install, from here or another client, goes back to not installed', async () => {
     const { actions, item } = setup()
     item('cursor').install()
-    actions[0]?.reply.resolve({
-      ok: false,
-      outcome: 'cancelled',
-      error: 'The install was cancelled.',
-    } as HarnessActionResult)
+    actions[0]?.reply.resolve({ ok: false, outcome: 'cancelled' })
     await settle()
     expect(item('cursor').failure).toBeUndefined()
     expect(item('cursor').status).toBe('not-installed')
@@ -455,28 +469,45 @@ describe('agent setup selection and installs', () => {
     expect(view.selectedKinds).toEqual(['opencode'])
   })
 
-  it('does not install where Podium can’t, or while the machine is offline', () => {
+  it('does not install where Podium can’t; an install for an offline machine waits for it', () => {
     const { item, actions, machine } = setup()
     item('antigravity').install()
     expect(actions).toEqual([])
     runInAction(() => {
       machine.online = false
     })
-    expect(item('cursor').canInstall).toBe(false)
+    // An action is a machine command (POD-8074): asked offline, it waits for the machine.
+    expect(item('cursor').canInstall).toBe(true)
     item('cursor').install()
-    expect(actions).toEqual([])
+    expect(actions.map((call) => [call.harness, call.action])).toEqual([['cursor', 'install']])
+    expect(item('cursor').status).toBe('installing')
+    expect(item('cursor').installStep?.text).toBe('Waiting for the machine (offline)')
   })
 
-  it('cancels an install only when the machine offers cancel', () => {
-    const { item, actions } = setup()
+  it('cancels a running install through its command record, and only one it can see', async () => {
+    const { item, machine } = setup()
+    // Grok installs by the machine's report, with no record of this person's ask: no cancel.
     expect(item('grok').canCancel).toBe(false)
     item('grok').cancel()
-    expect(actions).toEqual([])
-    // The install-progress task adds `cancel` to an installing row's actions.
-    Object.defineProperty(item('grok').row, 'actions', { value: ['cancel-install'] })
-    expect(item('grok').canCancel).toBe(true)
-    item('grok').cancel()
-    expect(actions.map((call) => [call.harness, call.action])).toEqual([['grok', 'cancel-install']])
+    expect(machine.commands.cancels).toEqual([])
+    item('cursor').install()
+    const record = machine.commands.records[0]
+    expect(item('cursor').canCancel).toBe(true)
+    item('cursor').cancel()
+    await settle()
+    expect(machine.commands.cancels).toEqual([record?.id])
+    expect(item('cursor').status).toBe('not-installed')
+    expect(item('cursor').failure).toBeUndefined()
+  })
+
+  it('reads the reads (home, changes) only while the machine is online', () => {
+    const { view, machine } = setup()
+    view.openDetail('claude-code')
+    runInAction(() => {
+      machine.online = false
+    })
+    expect(view.detail?.disabled('changes')).toBe(true)
+    expect(view.detail?.disabled('remove-changes')).toBe(false)
   })
 })
 

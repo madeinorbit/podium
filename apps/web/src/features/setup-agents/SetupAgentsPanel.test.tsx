@@ -1,5 +1,6 @@
 import type { MachineModel } from '@podium/client-graph'
 import { type AgentSetupOrigin, AgentSetupView } from '@podium/client-graph/agent-setup-view'
+import { HarnessCommandsFixture } from '@podium/client-graph/harness-commands-fixture'
 import { MachineHarness } from '@podium/client-graph/machine-harness'
 import {
   type AgentInventory,
@@ -33,6 +34,17 @@ class Machine {
   readonly harnessInstalls = BUILTIN_HARNESS_KINDS.map(
     (kind) => new MachineHarness(this as unknown as MachineModel, kind),
   )
+  /** The harness actions asked of this machine: machine commands (POD-8074), each done at once. */
+  readonly commands = new HarnessCommandsFixture({
+    onAsk: (ask) => {
+      this.asked(ask.harness, ask.action)
+      ask.resolve({ ok: true })
+    },
+  })
+  asked: (harness: BuiltinHarnessKind, action: string) => void = () => {}
+  get commandStatuses() {
+    return this.commands.commandStatuses
+  }
   setAgents(agents: AgentInventory[]): void {
     runInAction(() => {
       this.inventory = { os: 'linux', arch: 'x64', agents, tools: [] }
@@ -108,9 +120,8 @@ function setup(
     runInAction(() => {
       machine.inventory = { ...platform, agents, tools: [] }
     })
-  const mutate = vi.fn(
-    async (_input: { harness: BuiltinHarnessKind; action: string }) => ({ ok: true }) as never,
-  )
+  const mutate = vi.fn((_input: { harness: BuiltinHarnessKind; action: string }) => {})
+  machine.asked = (harness, action) => mutate({ harness, action })
   const login = vi.fn(async () => ({ sessionId: asSessionId('login-session') }))
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
@@ -123,7 +134,7 @@ function setup(
           }),
         },
       },
-      harnessInstalls: { action: { mutate } },
+      ...machine.commands.transport,
       credentials: { login: { mutate: login } },
     },
     preferences: {
