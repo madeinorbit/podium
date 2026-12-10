@@ -94,7 +94,11 @@ export function composeHeadlessDeliveryDaemon(input: {
       stripEnv: [],
     }),
     assertNativeAccount: () => {},
-    sessionEnv: (session) => ({ HOME: '/tmp', PODIUM_RELAY: session.sessionId, AGENT: session.agent }),
+    sessionEnv: (session) => ({
+      HOME: '/tmp',
+      PODIUM_RELAY: session.sessionId,
+      AGENT: session.agent,
+    }),
     durableLabel,
     bindHeadlessSession: () => {},
     readHistory: async () => ({ items: [], hasMore: false }),
