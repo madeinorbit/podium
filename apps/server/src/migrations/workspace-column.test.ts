@@ -24,7 +24,7 @@
 import { openDatabase, type SqlDatabase, type SqlParam } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TABLE_MANIFEST } from '../store/workspace-manifest'
-import removedChatStorage from './drizzle/20261210064003_remove-chat-bridge/upgrade-fixture.json'
+import removedChatStorage from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 

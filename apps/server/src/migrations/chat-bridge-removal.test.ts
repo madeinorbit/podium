@@ -1,10 +1,10 @@
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { expect, it } from 'vitest'
-import fixture from './drizzle/20261210064003_remove-chat-bridge/upgrade-fixture.json'
+import fixture from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 
-const REMOVAL = '20261210064003_remove-chat-bridge'
+const REMOVAL = '20261210081013_remove-chat-bridge'
 const AT = '2026-12-10T00:00:00.000Z'
 
 function insert(db: SqlDatabase, table: string, row: Record<string, unknown>): void {
@@ -82,6 +82,15 @@ it('removes old chat storage and credentials while preserving each workspace’s
           updated_at: 0,
         })
       }
+      insert(db, 'machine_command_files', {
+        workspace_id: workspace,
+        command_id: 'keep-command',
+        name: 'upload',
+        size: 5,
+        sha256: 'a'.repeat(64),
+        storage_key: 'keep-file',
+        created_at: 1,
+      })
       for (const proc of [fixture.procedure, 'settings.set']) {
         insert(db, 'applied_mutations', {
           workspace_id: workspace,
@@ -151,6 +160,9 @@ it('removes old chat storage and credentials while preserving each workspace’s
         { key: 'notifications.ntfyTopic', value: JSON.stringify('keep-topic') },
       ])
       expect(read('jobs')).toMatchObject([{ kind: 'messages.deliver' }])
+      expect(read('machine_command_files')).toMatchObject([
+        { command_id: 'keep-command', name: 'upload', storage_key: 'keep-file' },
+      ])
       expect(read('sessions')).toMatchObject([{ id: 'session', title: 'keep session' }])
       expect(read('sync_kind')).toEqual([
         {

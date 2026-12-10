@@ -31,7 +31,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import removedChatStorage from '../apps/server/src/migrations/drizzle/20261210064003_remove-chat-bridge/upgrade-fixture.json'
+import removedChatStorage from '../apps/server/src/migrations/drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
 
 const ROOT = join(import.meta.dirname, '..')
 
@@ -517,7 +517,7 @@ APPROVED_CONTRACT_STEPS.set(
 )
 
 APPROVED_CONTRACT_STEPS.set(
-  'apps/server/src/migrations/drizzle/20261210064003_remove-chat-bridge/migration.sql',
+  'apps/server/src/migrations/drizzle/20261210081013_remove-chat-bridge/migration.sql',
   {
     reason:
       'Operator decision 2026-12-10 (POD-8233): removes the retired integration and its stored credentials, routing and queued work. The upgrade test preserves unrelated workspace data.',

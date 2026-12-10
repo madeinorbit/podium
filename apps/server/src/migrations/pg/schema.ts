@@ -1665,6 +1665,30 @@ export const locks = pgTable(
   ],
 )
 
+export const machineCommandFiles = pgTable(
+  'machine_command_files',
+  {
+    commandId: textC('command_id').notNull().$type<SqliteRow<'machineCommandFiles'>['commandId']>(),
+    name: textC('name').notNull().$type<SqliteRow<'machineCommandFiles'>['name']>(),
+    size: int8('size').notNull().$type<SqliteRow<'machineCommandFiles'>['size']>(),
+    sha256: textC('sha256').notNull().$type<SqliteRow<'machineCommandFiles'>['sha256']>(),
+    storageKey: textC('storage_key')
+      .notNull()
+      .$type<SqliteRow<'machineCommandFiles'>['storageKey']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommandFiles'>['createdAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommandFiles'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_command_files_pk',
+      columns: [table.workspaceId, table.commandId, table.name],
+    }),
+    index('idx_machine_command_files_key').on(table.workspaceId, table.storageKey),
+  ],
+)
+
 export const machineCommandHeads = pgTable(
   'machine_command_heads',
   {
@@ -1741,30 +1765,6 @@ export const machineCommands = pgTable(
       table.kind,
       table.createdAt,
     ),
-  ],
-)
-
-export const machineCommandFiles = pgTable(
-  'machine_command_files',
-  {
-    commandId: textC('command_id').notNull().$type<SqliteRow<'machineCommandFiles'>['commandId']>(),
-    name: textC('name').notNull().$type<SqliteRow<'machineCommandFiles'>['name']>(),
-    size: int8('size').notNull().$type<SqliteRow<'machineCommandFiles'>['size']>(),
-    sha256: textC('sha256').notNull().$type<SqliteRow<'machineCommandFiles'>['sha256']>(),
-    storageKey: textC('storage_key')
-      .notNull()
-      .$type<SqliteRow<'machineCommandFiles'>['storageKey']>(),
-    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommandFiles'>['createdAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineCommandFiles'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'machine_command_files_pk',
-      columns: [table.workspaceId, table.commandId, table.name],
-    }),
-    index('idx_machine_command_files_key').on(table.workspaceId, table.storageKey),
   ],
 )
 

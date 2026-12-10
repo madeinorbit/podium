@@ -223,6 +223,116 @@ type TranscriptLakeMode = 'on' | 'off';
  */
 type SettingSource = 'env' | 'file' | 'settings' | 'default';
 
+/**
+ * THE CLIENT-LOG FAMILY — `logs.forward · logs.crash · logs.setLevel`
+ * ([spec:2026-08-11-logging-strategy-design]).
+ *
+ * Two ingestion writes and one operator command. The first two are a client
+ * reporting itself; the third is the valve the whole design exists to open —
+ * raising one running client so a problem on a user's machine can be diagnosed
+ * without shipping them a new build. That asymmetry is why they sit at different
+ * role floors, and each contract says so where it is declared.
+ *
+ * A client (web, desktop webview, mobile) keeps its own ring buffer and forwards
+ * what matters to ITS OWN SERVER: `forward` is the routine batch, `crash` is the
+ * one-shot "I died, here is the flight recorder". Both are server-side ingestion
+ * with no client code in this chunk — these contracts are the shape chunks 4 and
+ * 5 build their forwarding sinks against.
+ *
+ * ---------------------------------------------------------------------------
+ * NO CONSENT GATE ON THIS HOP, AND THAT IS A DECISION WITH A REASON
+ * ---------------------------------------------------------------------------
+ *
+ * Podium is self-hosted: the client's server is the USER'S OWN server, so
+ * forwarding a log line to it discloses nothing to anybody — it moves the user's
+ * data from one of their processes to another. The consent gate sits one hop
+ * further out, where a scrubbed crash SIGNATURE may leave the installation
+ * entirely (`telemetry.recordCrash`, the existing `crash` tier). The design spec
+ * states this in "Client → server forwarding"; it is written here too because
+ * this is the contract a reviewer reads when asking "why is there no consent
+ * check on an endpoint that accepts logs".
+ *
+ * ---------------------------------------------------------------------------
+ * BOUNDS ARE PART OF THE CONTRACT, NOT OF THE HANDLER
+ * ---------------------------------------------------------------------------
+ *
+ * An ingestion endpoint that accepts an unbounded array is a disk-filler with an
+ * authentication check in front of it. Every collection and every string below
+ * is capped in the SCHEMA, so an oversized batch is refused by the transport
+ * before a handler sees it, and the cap is visible to the client author writing
+ * the batching sink rather than discoverable by exceeding it in production.
+ *
+ * The caps are deliberately generous against the spec's own client behaviour
+ * (flush every 5 s or 50 records) so a client that batches correctly never meets
+ * them: they exist to bound the worst case, not to shape the normal one.
+ */
+
+declare const logsSetLevelInput: z.ZodObject<{
+    /** `null` puts the matched clients back to their boot default. */
+    level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
+    /** How long the raise lasts. Absent leaves the duration to the client's own
+     *  default, which is the thing holding the timer. */
+    ttlMs: z.ZodOptional<z.ZodNumber>;
+    /** Absent means every connected client — see {@link logLevelTarget}. */
+    target: z.ZodOptional<z.ZodObject<{
+        /** The server-minted connection id (`c3`), as reported by a previous call. */
+        clientId: z.ZodOptional<z.ZodString>;
+        role: z.ZodOptional<z.ZodString>;
+        machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
+    }, "strip", z.ZodTypeAny, {
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        role?: string | undefined;
+        clientId?: string | undefined;
+    }, {
+        machineId?: string | undefined;
+        role?: string | undefined;
+        clientId?: string | undefined;
+    }>>;
+}, "strip", z.ZodTypeAny, {
+    level: "error" | "warn" | "info" | "debug" | "trace" | null;
+    target?: {
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        role?: string | undefined;
+        clientId?: string | undefined;
+    } | undefined;
+    ttlMs?: number | undefined;
+}, {
+    level: "error" | "warn" | "info" | "debug" | "trace" | null;
+    target?: {
+        machineId?: string | undefined;
+        role?: string | undefined;
+        clientId?: string | undefined;
+    } | undefined;
+    ttlMs?: number | undefined;
+}>;
+declare const logsSetDaemonLevelInput: z.ZodObject<{
+    /** Null restores the matched daemons to their boot default immediately on delivery. */
+    level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
+    /** The server saves an absolute deadline: 30 minutes by default, capped at 24 hours. */
+    ttlMs: z.ZodOptional<z.ZodNumber>;
+    target: z.ZodOptional<z.ZodObject<{
+        machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
+    }, "strip", z.ZodTypeAny, {
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+    }, {
+        machineId?: string | undefined;
+    }>>;
+}, "strip", z.ZodTypeAny, {
+    level: "error" | "warn" | "info" | "debug" | "trace" | null;
+    target?: {
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+    } | undefined;
+    ttlMs?: number | undefined;
+}, {
+    level: "error" | "warn" | "info" | "debug" | "trace" | null;
+    target?: {
+        machineId?: string | undefined;
+    } | undefined;
+    ttlMs?: number | undefined;
+}>;
+type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
+type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
+
 interface LinearIssue {
     identifier: string;
     title: string;
@@ -336,116 +446,6 @@ interface IssueSearchPage {
     /** Continues the answer after the last hit; `null` when it is complete. */
     next: string | null;
 }
-
-/**
- * THE CLIENT-LOG FAMILY — `logs.forward · logs.crash · logs.setLevel`
- * ([spec:2026-08-11-logging-strategy-design]).
- *
- * Two ingestion writes and one operator command. The first two are a client
- * reporting itself; the third is the valve the whole design exists to open —
- * raising one running client so a problem on a user's machine can be diagnosed
- * without shipping them a new build. That asymmetry is why they sit at different
- * role floors, and each contract says so where it is declared.
- *
- * A client (web, desktop webview, mobile) keeps its own ring buffer and forwards
- * what matters to ITS OWN SERVER: `forward` is the routine batch, `crash` is the
- * one-shot "I died, here is the flight recorder". Both are server-side ingestion
- * with no client code in this chunk — these contracts are the shape chunks 4 and
- * 5 build their forwarding sinks against.
- *
- * ---------------------------------------------------------------------------
- * NO CONSENT GATE ON THIS HOP, AND THAT IS A DECISION WITH A REASON
- * ---------------------------------------------------------------------------
- *
- * Podium is self-hosted: the client's server is the USER'S OWN server, so
- * forwarding a log line to it discloses nothing to anybody — it moves the user's
- * data from one of their processes to another. The consent gate sits one hop
- * further out, where a scrubbed crash SIGNATURE may leave the installation
- * entirely (`telemetry.recordCrash`, the existing `crash` tier). The design spec
- * states this in "Client → server forwarding"; it is written here too because
- * this is the contract a reviewer reads when asking "why is there no consent
- * check on an endpoint that accepts logs".
- *
- * ---------------------------------------------------------------------------
- * BOUNDS ARE PART OF THE CONTRACT, NOT OF THE HANDLER
- * ---------------------------------------------------------------------------
- *
- * An ingestion endpoint that accepts an unbounded array is a disk-filler with an
- * authentication check in front of it. Every collection and every string below
- * is capped in the SCHEMA, so an oversized batch is refused by the transport
- * before a handler sees it, and the cap is visible to the client author writing
- * the batching sink rather than discoverable by exceeding it in production.
- *
- * The caps are deliberately generous against the spec's own client behaviour
- * (flush every 5 s or 50 records) so a client that batches correctly never meets
- * them: they exist to bound the worst case, not to shape the normal one.
- */
-
-declare const logsSetLevelInput: z.ZodObject<{
-    /** `null` puts the matched clients back to their boot default. */
-    level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** How long the raise lasts. Absent leaves the duration to the client's own
-     *  default, which is the thing holding the timer. */
-    ttlMs: z.ZodOptional<z.ZodNumber>;
-    /** Absent means every connected client — see {@link logLevelTarget}. */
-    target: z.ZodOptional<z.ZodObject<{
-        /** The server-minted connection id (`c3`), as reported by a previous call. */
-        clientId: z.ZodOptional<z.ZodString>;
-        role: z.ZodOptional<z.ZodString>;
-        machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
-    }, "strip", z.ZodTypeAny, {
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        role?: string | undefined;
-        clientId?: string | undefined;
-    }, {
-        machineId?: string | undefined;
-        role?: string | undefined;
-        clientId?: string | undefined;
-    }>>;
-}, "strip", z.ZodTypeAny, {
-    level: "error" | "warn" | "info" | "debug" | "trace" | null;
-    target?: {
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-        role?: string | undefined;
-        clientId?: string | undefined;
-    } | undefined;
-    ttlMs?: number | undefined;
-}, {
-    level: "error" | "warn" | "info" | "debug" | "trace" | null;
-    target?: {
-        machineId?: string | undefined;
-        role?: string | undefined;
-        clientId?: string | undefined;
-    } | undefined;
-    ttlMs?: number | undefined;
-}>;
-declare const logsSetDaemonLevelInput: z.ZodObject<{
-    /** Null restores the matched daemons to their boot default immediately on delivery. */
-    level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** The server saves an absolute deadline: 30 minutes by default, capped at 24 hours. */
-    ttlMs: z.ZodOptional<z.ZodNumber>;
-    target: z.ZodOptional<z.ZodObject<{
-        machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
-    }, "strip", z.ZodTypeAny, {
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    }, {
-        machineId?: string | undefined;
-    }>>;
-}, "strip", z.ZodTypeAny, {
-    level: "error" | "warn" | "info" | "debug" | "trace" | null;
-    target?: {
-        machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    } | undefined;
-    ttlMs?: number | undefined;
-}, {
-    level: "error" | "warn" | "info" | "debug" | "trace" | null;
-    target?: {
-        machineId?: string | undefined;
-    } | undefined;
-    ttlMs?: number | undefined;
-}>;
-type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
-type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
 
 interface WaveMachine {
     id: string;
@@ -1268,6 +1268,31 @@ interface SubstrateOutcome {
         model: string;
         effort: string;
     };
+}
+
+/**
+ * THE DERIVED FILE SURFACE (POD-314) — `write` from the contract table, `read`
+ * and `list` from the query table.
+ *
+ * The selector returns the three things this family reaches (see `registry.ts`),
+ * so the widening past a single service is visible in the family rather than in
+ * the builder.
+ *
+ * `write` IS A MACHINE COMMAND (POD-8060; an effect record since POD-6395). The
+ * procedure is an adapter with the shipped input and answer: it keeps the root
+ * gate, creates a `file.write` record through `sync.submit` as its caller
+ * (`write-command.ts`), and waits for the RECORD in the database at most 30 s: a
+ * re-read on each change notice of any process, with no effect runner and no
+ * link. A save still waiting for its machine answers when it would give up; one
+ * the machine has and has not confirmed answers so, never "saved".
+ */
+
+/** What `files.write` has always answered. */
+interface FileWriteAnswer {
+    ok: boolean;
+    baseHash?: string;
+    conflict?: boolean;
+    error?: string;
 }
 
 interface CodexServerAiMarker {
@@ -7321,12 +7346,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "write": TRPC.TRPCMutationProcedure<{
             input: Input_files_write;
-            output: {
-                baseHash?: string | undefined;
-                conflict?: boolean | undefined;
-                error?: string | undefined;
-                ok: boolean;
-            };
+            output: FileWriteAnswer;
             meta: unknown;
         }>;
     };

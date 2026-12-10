@@ -1115,17 +1115,6 @@ CREATE TABLE "messages" (
 	CONSTRAINT "messages_delivery_held" CHECK (delivery_held IN ('memory','durable'))
 );
 --> statement-breakpoint
-CREATE TABLE "messaging_session_attachments" (
-	"chat_id" text COLLATE "C",
-	"thread_ref" text COLLATE "C",
-	"user_id" text COLLATE "C" NOT NULL,
-	"session_id" text COLLATE "C" NOT NULL,
-	"attached_at" timestamp(3) with time zone NOT NULL,
-	"relayed_item_id" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "messaging_session_attachments_pk" PRIMARY KEY("workspace_id","chat_id","thread_ref")
-);
---> statement-breakpoint
 CREATE TABLE "meta" (
 	"key" text COLLATE "C" PRIMARY KEY,
 	"value" text COLLATE "C" NOT NULL
@@ -1913,58 +1902,6 @@ CREATE TABLE "tab_order" (
 	CONSTRAINT "tab_order_pk" PRIMARY KEY("workspace_id","user_id","worktree")
 );
 --> statement-breakpoint
-CREATE TABLE "telegram_chat_bindings" (
-	"chat_id" text COLLATE "C",
-	"user_id" text COLLATE "C" NOT NULL,
-	"bound_at" timestamp(3) with time zone NOT NULL,
-	"actor_kind" text COLLATE "C" NOT NULL,
-	"actor_id" text COLLATE "C",
-	"on_behalf_of" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "telegram_chat_bindings_pk" PRIMARY KEY("workspace_id","chat_id")
-);
---> statement-breakpoint
-CREATE TABLE "telegram_inbox" (
-	"workspace_id" text COLLATE "C",
-	"bot_id" text COLLATE "C",
-	"update_id" bigint,
-	"chat_id" text COLLATE "C" NOT NULL,
-	"update_json" json NOT NULL,
-	"received_at" timestamp(3) with time zone NOT NULL,
-	"handled_at" timestamp(3) with time zone,
-	CONSTRAINT "telegram_inbox_pk" PRIMARY KEY("workspace_id","bot_id","update_id")
-);
---> statement-breakpoint
-CREATE TABLE "telegram_poll_state" (
-	"workspace_id" text COLLATE "C",
-	"bot_id" text COLLATE "C" NOT NULL,
-	"next_offset" bigint DEFAULT 0 NOT NULL,
-	CONSTRAINT "telegram_poll_state_pk" PRIMARY KEY("workspace_id")
-);
---> statement-breakpoint
-CREATE TABLE "telegram_replies" (
-	"workspace_id" text COLLATE "C",
-	"bot_id" text COLLATE "C",
-	"update_id" bigint,
-	"ordinal" bigint,
-	"method" text COLLATE "C" NOT NULL,
-	"body_json" json NOT NULL,
-	"state" text COLLATE "C" DEFAULT 'pending' NOT NULL,
-	"dispatched_at" timestamp(3) with time zone,
-	CONSTRAINT "telegram_replies_pk" PRIMARY KEY("workspace_id","bot_id","update_id","ordinal")
-);
---> statement-breakpoint
-CREATE TABLE "telegram_setups" (
-	"workspace_id" text COLLATE "C",
-	"setup_id" text COLLATE "C",
-	"bot_id" text COLLATE "C" NOT NULL,
-	"user_id" text COLLATE "C" NOT NULL,
-	"code" text COLLATE "C" NOT NULL,
-	"created_at" timestamp(3) with time zone NOT NULL,
-	"expires_at" timestamp(3) with time zone NOT NULL,
-	CONSTRAINT "telegram_setups_pk" PRIMARY KEY("workspace_id","setup_id")
-);
---> statement-breakpoint
 CREATE TABLE "transcript_costs" (
 	"machine_id" text COLLATE "C",
 	"native_id" text COLLATE "C",
@@ -2308,7 +2245,6 @@ CREATE INDEX "idx_messages_delivery_order" ON "messages" ("workspace_id","delive
 CREATE INDEX "idx_messages_delivery_expiry_explicit" ON "messages" ("workspace_id","delivery_status","expires_at" NULLS FIRST,"id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivery_expiry_implicit" ON "messages" ("workspace_id","delivery_status","lifecycle","expires_at","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_messages_recipient_no_id" ON "messages" ("workspace_id","to_kind","created_at","id") WHERE "to_id" IS NULL;--> statement-breakpoint
-CREATE INDEX "idx_messaging_session_attachments_session" ON "messaging_session_attachments" ("workspace_id","session_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "notices_open_dedupe" ON "notices" ("workspace_id","recipient_user_id","dedupe_key") WHERE "resolved_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_notices_dedupe_key" ON "notices" ("workspace_id","dedupe_key");--> statement-breakpoint
 CREATE INDEX "idx_notices_open" ON "notices" ("workspace_id","resolved_at","id");--> statement-breakpoint
@@ -2392,12 +2328,6 @@ CREATE INDEX "idx_snoozes_session" ON "snoozes" ("workspace_id","session_id");--
 CREATE INDEX "idx_subscriptions_subscriber_event" ON "subscriptions" ("workspace_id","subscriber_id","source_kind","event");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_match" ON "subscriptions" ("workspace_id","event","source_kind","source_ref");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_created" ON "subscriptions" ("workspace_id","created_at","id");--> statement-breakpoint
-CREATE INDEX "idx_telegram_inbox_chat" ON "telegram_inbox" ("workspace_id","bot_id","chat_id","handled_at","update_id");--> statement-breakpoint
-CREATE INDEX "idx_telegram_inbox_pairing" ON "telegram_inbox" ("workspace_id","bot_id","received_at");--> statement-breakpoint
-CREATE INDEX "idx_telegram_inbox_retention" ON "telegram_inbox" ("workspace_id","handled_at","bot_id","update_id") WHERE "handled_at" IS NOT NULL;--> statement-breakpoint
-CREATE INDEX "idx_telegram_replies_sent" ON "telegram_replies" ("workspace_id","dispatched_at","bot_id","update_id","ordinal") WHERE "state" = 'sent' AND "dispatched_at" IS NOT NULL;--> statement-breakpoint
-CREATE INDEX "idx_telegram_setups_user" ON "telegram_setups" ("workspace_id","user_id");--> statement-breakpoint
-CREATE INDEX "idx_telegram_setups_expiry" ON "telegram_setups" ("workspace_id","expires_at","setup_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_issue" ON "transcript_costs" ("workspace_id","issue_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_session" ON "transcript_costs" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_text_segment" ON "transcript_text" ("workspace_id","machine_id","native_id","id");--> statement-breakpoint
