@@ -56,6 +56,7 @@ import {
   SESSION_ACTIVITY_REPORT_MAX_BYTES,
   SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
   SessionActivityReport,
+  SessionContextUseReport,
   SessionLastActiveReport,
 } from './session-activity'
 import {
@@ -308,6 +309,12 @@ export const MACHINE_REPORT_KINDS = {
    * The time of the session's last runtime event, whole seconds (POD-7678): at most one per
    * `SESSION_LAST_ACTIVE_MIN_GAP_MS`, the last one always.
    */
+  sessionContextUse: machineReportKind({
+    kind: 'sessionContextUse',
+    form: 'value',
+    body: SessionContextUseReport,
+    maxBytes: 1024,
+  }),
   sessionLastActive: machineReportKind({
     kind: 'sessionLastActive',
     form: 'value',

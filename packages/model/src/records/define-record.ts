@@ -124,7 +124,7 @@ export interface SavedLiveReading<
 > {
   readonly schema: Schema
   readonly saved: { readonly table: string; readonly schema?: Saved }
-  readonly source: { readonly report: string }
+  readonly source: { readonly report: string; readonly minGapMs?: number }
 }
 
 /** A live part: a payload schema (memory only), or a saved reading. */

@@ -119,6 +119,18 @@ export const SessionActivitySaved = SessionActivityLive.extend({
 })
 export type SessionActivitySaved = z.infer<typeof SessionActivitySaved>
 
+/** The last real context measurement made by the machine (POD-8046). Pending and other
+ * process states remain on session.condition; they never replace this saved value. */
+export const SessionContextUseSaved = z.object({
+  usedTokens: z.number().int().nonnegative().nullable(),
+  capacityTokens: z.number().int().positive().nullable(),
+  percent: z.number().int().min(0).max(100),
+  measuredAt: z.string().datetime(),
+})
+export type SessionContextUseSaved = z.infer<typeof SessionContextUseSaved>
+export const SessionContextUseLive = SessionContextUseSaved
+export type SessionContextUseLive = z.infer<typeof SessionContextUseLive>
+
 /** The longest activity label the server sends (the murmur caps what it shows at 48). */
 export const MURMUR_LABEL_MAX = 64
 

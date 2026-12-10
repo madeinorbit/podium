@@ -1316,6 +1316,25 @@ export const sessionActivity = sqliteTable(
   ],
 )
 
+/** The last real context measurement (POD-8046), outside the record change log. */
+export const sessionContextUse = sqliteTable(
+  'session_context_use',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    usedTokens: integer('used_tokens'),
+    capacityTokens: integer('capacity_tokens'),
+    percent: integer('percent').notNull(),
+    measuredAt: text('measured_at').notNull(),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_context_use_pk' }),
+  ],
+)
+
 // USER ACCOUNTS (POD-1075, ADR 9 D1.2). The identity `client_sessions`,
 // ownership and attribution all resolve to. `role` is the instance-level
 // account role (`admin` | `member`, ADR 9 D1.4) — distinct from the per-command

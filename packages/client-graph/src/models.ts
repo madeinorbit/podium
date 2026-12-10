@@ -1626,9 +1626,9 @@ export class SessionModel extends EntityModel {
       undefined
     )
   }
-  /** Compatibility only: normalized context wins, including explicit clears
-   * and over-capacity percentages that the old wire cannot represent. */
+  /** A known rich reading wins; the coarse saved reading is historical display only. */
   @lazy get contextUsagePercent(): number | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.percent
     return this.context === undefined
       ? lastValue(this.contextReading)?.contextUsagePercent
       : contextUsagePercentOf(this.context)
@@ -1644,6 +1644,34 @@ export class SessionModel extends EntityModel {
     return this.contextRecordState === 'here'
       ? this.liveReadings?.sessionConditionOf(this.id)
       : undefined
+  }
+  @lazy private get contextUseReading() {
+    return this.contextRecordState === 'here'
+      ? this.liveReadings?.recordReading('session.contextUse', this.id)
+      : undefined
+  }
+  @lazy private get savedContextUse() {
+    return lastValue(this.contextUseReading)
+  }
+  @lazy private get contextUsingSaved(): boolean {
+    const condition = this.contextReading
+    const percent = condition?.known
+      ? condition.value.context?.status === 'available' || condition.value.context?.status === 'stale'
+        ? condition.value.context.occupancy.percent?.value
+        : condition.value.contextUsagePercent
+      : undefined
+    return percent === undefined && this.savedContextUse !== undefined
+  }
+  /** The saved source's observation time, used only to label historical output. */
+  @lazy get contextLastAt(): number | undefined {
+    if (!this.contextUsingSaved) return undefined
+    const reading = this.contextUseReading
+    return reading?.known ? reading.at : reading?.lastAt
+  }
+  @lazy get contextMeasuredAt(): string | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.measuredAt
+    const context = this.context
+    return context?.status === 'available' || context?.status === 'stale' ? context.sample.at : undefined
   }
   /** Original observation, including identity, model, accuracy and event time.
    * Requested model changes never relabel it. Offline is derived below. */
@@ -1681,13 +1709,15 @@ export class SessionModel extends EntityModel {
       ? 'unsupported'
       : 'supported'
   }
-  @lazy get contextProvenance(): 'normalized' | 'legacy-percent' | undefined {
+  @lazy get contextProvenance(): 'normalized' | 'legacy-percent' | 'saved-measurement' | undefined {
+    if (this.contextUsingSaved) return 'saved-measurement'
     if (this.context !== undefined) return 'normalized'
     return lastValue(this.contextReading)?.contextUsagePercent !== undefined
       ? 'legacy-percent'
       : undefined
   }
   @lazy get contextOccupancy(): ContextOccupancy | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'available' || context?.status === 'stale'
       ? context.occupancy
@@ -1696,6 +1726,7 @@ export class SessionModel extends EntityModel {
   /** Untruncated adapter percentage. Legacy peers supply only a percentage,
    * with no sample identity, token counts, capacity or rich detail. */
   @lazy get contextPercent(): number | undefined {
+    if (this.contextUsingSaved) return this.savedContextUse?.percent
     return this.context === undefined
       ? lastValue(this.contextReading)?.contextUsagePercent
       : this.contextOccupancy?.percent?.value
@@ -1708,6 +1739,7 @@ export class SessionModel extends EntityModel {
     return this.contextOccupancy?.remainingTokens?.value
   }
   @lazy get contextCapacity(): ContextCapacity | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'unsupported' ? undefined : context?.effectiveCapacity
   }
@@ -1715,6 +1747,7 @@ export class SessionModel extends EntityModel {
     return this.contextCapacity?.basis
   }
   @lazy get contextObservedModel(): ContextModelIdentity | undefined {
+    if (this.contextUsingSaved) return undefined
     const context = this.context
     return context?.status === 'unsupported' ? undefined : context?.model
   }
@@ -1733,6 +1766,7 @@ export class SessionModel extends EntityModel {
     if (this.contextRecordState === 'loading') return 'unknown'
     if (this.contextRecordState === 'gone' || isGone(this.contextImplementation))
       return 'unavailable'
+    if (this.contextUsingSaved) return 'stale'
     const context = this.context
     if (this.contextOccupancy !== undefined || this.contextProvenance === 'legacy-percent')
       return context?.status === 'stale' || !this.contextCurrent ? 'stale' : 'available'
@@ -1749,6 +1783,7 @@ export class SessionModel extends EntityModel {
       return { code: 'session-gone', message: 'This session is no longer available' }
     if (isGone(this.contextImplementation))
       return { code: 'machine-gone', message: 'This session’s machine is no longer available' }
+    if (this.contextUsingSaved) return { code: 'last-known', message: 'Last context measurement made by the machine' }
     const context = this.context
     if (context && context.status !== 'available') return context.reason
     if (this.contextState === 'stale')

@@ -22,7 +22,12 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SavedReadings } from '../modules/live-readings'
 import { LinkRows } from '../modules/machine-queries/link-rows'
-import type { SessionRegistry } from '../relay'
+import type { SessionStore } from '../store'
+import { SessionFactsReader } from '../modules/sessions/facts'
+import { SessionRecords, subjectMeta } from '../modules/sessions/records'
+import { readSessionContextUse } from '../modules/sessions/context-reads'
+import { SessionReadToolkit, type SessionReadToolkitDeps } from '../modules/sessions/read-toolkit'
+
 import { seedSessionRow } from './session-row-seed'
 
 export type CoreSavedReadingsOp =
@@ -40,6 +45,7 @@ export type CoreSavedReadingsOp =
   | { op: 'unlink'; machineId: string }
   /** One reader's answer, as server code reads it. */
   | { op: 'read'; sessionId: string }
+  | { op: 'context'; sessionId: string }
 
 export interface CoreSavedReadingFrame {
   readonly sessionId: string
@@ -50,8 +56,7 @@ export interface CoreSavedReadingFrame {
   readonly at: number
 }
 
-export function coreTestSavedReadings(registry: SessionRegistry) {
-  const store = registry.sessionStore
+export function coreTestSavedReadings(store: SessionStore, linked: (machineId: MachineId) => boolean) {
   const frames: CoreSavedReadingFrame[] = []
   const holder = `core-test-${randomUUID()}`
   const linkedHere = new Set<MachineId>()
@@ -69,7 +74,7 @@ export function coreTestSavedReadings(registry: SessionRegistry) {
   const readings = new SavedReadings({
     repository: store.savedReadings,
     links: {
-      linkedHere: (machineId) => registry.modules.machines.hasDaemon(machineId),
+      linkedHere: linked,
       holder,
     },
     publish: (_topic, sessionId, value) =>
@@ -93,6 +98,29 @@ export function coreTestSavedReadings(registry: SessionRegistry) {
   const producer = readings.producer('session.activity')
   return async (op: CoreSavedReadingsOp): Promise<unknown> => {
     switch (op.op) {
+      case 'context': {
+        const id = asSessionId(op.sessionId)
+        const records = new SessionRecords({ store, sessions: new Map() })
+        const facts = new SessionFactsReader(new Map(), records, readings)
+        const context = await readSessionContextUse(readings, id)
+        const metadata = async () => [...(await records.resolve([id], 'facts.byIds')).values()].map(subjectMeta)
+        const toolkit = new SessionReadToolkit({
+          readSessionFactsByIds: (ids) => facts.readByIds(ids),
+          readSessionFactsByIdPrefix: (prefix) => facts.readByIdPrefix(prefix),
+          readSessionFactsSpawnedBy: (ids) => facts.readChildren(ids),
+          sessionById: async () => (await metadata())[0],
+          machineOnline: () => context?.state === 'live',
+          machineName: async () => 'Test machine',
+          liveBusy: async () => new Set(),
+          readRepo: async () => ({ ok: false, output: '' }),
+          sessionRefs: async () => new Map(),
+          issues: { reports: { issueForCwd: async () => null } },
+          messages: { deliveredUnacked: async () => [] },
+          events: { appendEvent: async () => 1 },
+          now: () => new Date().toISOString(),
+        } as unknown as SessionReadToolkitDeps)
+        return { reading: context ?? null, facts: await facts.readByIds([id]), status: await toolkit.status(id, 'operator') }
+      }
       case 'session': {
         const owner = asUserId((await store.users.earliestAdmin())?.id ?? 'user-test-owner')
         await seedSessionRow(store, fixtureWriteScope(), {

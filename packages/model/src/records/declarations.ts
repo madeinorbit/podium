@@ -73,6 +73,7 @@ import {
   SessionActivityLive,
   SessionActivitySaved,
   SessionConditionLive,
+  SessionContextUseLive,
   SessionMurmurLabelLive,
   SessionTerminalStateLive,
 } from './live-payloads'
@@ -188,14 +189,19 @@ const session = defineRecord({
   key: 'sessionId',
   group: 'byRule',
   // What only the running process knows (POD-6764): pushed on the session
-  // topics while a reader watches, never on the record. Only `session.activity`
-  // is saved, in a table of its own outside the change log (POD-8050).
+  // topics while a reader watches, never on the record. Saved readings keep their
+  // last measurement in their own tables outside the change log (POD-8050, POD-8046).
   liveReadings: {
     'session.condition': SessionConditionLive,
     'session.activity': {
       schema: SessionActivityLive,
       saved: { table: 'session_activity', schema: SessionActivitySaved },
       source: { report: 'sessionActivity' },
+    },
+    'session.contextUse': {
+      schema: SessionContextUseLive,
+      saved: { table: 'session_context_use' },
+      source: { report: 'sessionContextUse', minGapMs: 60_000 },
     },
     'session.terminalState': SessionTerminalStateLive,
     // A Concertmaster's activity label for the call in flight (POD-7528).

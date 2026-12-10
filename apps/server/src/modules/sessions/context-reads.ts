@@ -1,4 +1,5 @@
 import { type MachineId, type SessionId, sameContextSample } from '@podium/model'
+import type { SavedReadings } from '../live-readings'
 import {
   admitContextReadResult,
   type ContextObservation,
@@ -187,3 +188,10 @@ export class SessionContextReads {
     this.flights.clear()
   }
 }
+
+/** Coarse context use is always the machine's last saved measurement. Unlike native
+ * measure/breakdown above, this request reader needs neither a session nor a daemon link. */
+export const readSessionContextUse = (
+  readings: Pick<SavedReadings, 'readSavedReading'>,
+  sessionId: SessionId,
+) => readings.readSavedReading('session.contextUse', sessionId)

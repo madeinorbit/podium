@@ -269,6 +269,14 @@ export const TOPIC_KINDS = {
    * and output times as the daemon last reported them. Its frames say whether the value is live
    * or last known, with the reporting machine's observation time.
    */
+  'session.contextUse': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 1_000,
+    id: SessionId,
+    payload: recordOf('session').liveReadings['session.contextUse'].schema,
+  },
   'session.activity': {
     style: 'value',
     producer: 'server',

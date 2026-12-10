@@ -197,6 +197,8 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   await store.sessions.setTabOrder(BOB, ROOT, [sid(1)])
   // The saved terminal activity (POD-8050): the same session ids in both workspaces.
   for (const n of [1, 2, 4]) {
+    await store.savedReadings.saveSessionContextUse(sid(n),
+      { usedTokens: n * 100, capacityTokens: 1000, percent: n * 10, measuredAt: at }, at, MACHINE)
     await store.savedReadings.saveSessionActivity(
       sid(n),
       { busy: n === 1, active: true, lastInputAt: at, lastHumanInputAt: at, lastOutputAt: null },

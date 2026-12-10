@@ -96,6 +96,8 @@ function world(
   /** The machines this process holds a daemon link to now. */
   const here = new Set<MachineId>()
   const repository: SavedReadingsPort = {
+    saveSessionContextUse: async () => false,
+    sessionContextUses: async () => new Map(),
     saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
       calls.saves++
       const row = rows.get(sessionId)

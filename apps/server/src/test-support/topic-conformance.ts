@@ -62,7 +62,7 @@ import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/q
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
 import { Session } from '../modules/sessions/session'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import type { SavedSessionActivityRow } from '../store/saved-readings'
+import type { SavedSessionActivityRow, SavedSessionContextUseRow } from '../store/saved-readings'
 
 export const MACHINE = asMachineId('m-conformance')
 export const OTHER_MACHINE = asMachineId('m-other')
@@ -498,9 +498,16 @@ export async function createTopicWorld(
   // POD-8050: the saved reading `session.activity` over an in-memory table, live while the
   // session's machine is attached.
   const savedActivity = new Map<string, SavedSessionActivityRow>()
+  const savedContext = new Map<string, SavedSessionContextUseRow>()
   let activityReading = 0
   const savedReadings = new SavedReadings({
     repository: {
+      saveSessionContextUse: async (sessionId, value, observedAt, machineId) => {
+        savedContext.set(sessionId, { sessionId, value, observedAt, machineId, savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false }, linkHolder: undefined })
+        return true
+      },
+      sessionContextUses: async (ids) => new Map(ids.flatMap((id) => savedContext.has(id) ? [[id, savedContext.get(id)!]] : [])),
       saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
         savedActivity.set(sessionId, {
           sessionId,
@@ -560,6 +567,7 @@ export async function createTopicWorld(
     ),
     'session.condition': counted('session.condition', sessionProducer('session.condition')),
     'session.activity': counted('session.activity', savedReadings.producer('session.activity')),
+    'session.contextUse': counted('session.contextUse', savedReadings.producer('session.contextUse')),
     'machine.condition': counted('machine.condition', {
       snapshot: (id) => conditions.snapshot(asMachineId(id)),
     }),
@@ -698,6 +706,10 @@ export async function createTopicWorld(
           MACHINE,
         )
         await savedReadings.changed('session.activity', SESSION)
+        const at = new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString()
+        await savedReadings.saveReading('session.contextUse', SESSION,
+          { usedTokens: null, capacityTokens: null, percent: activityReading % 100, measuredAt: at }, at, MACHINE)
+        await savedReadings.changed('session.contextUse', SESSION)
       },
     },
     murmur: {

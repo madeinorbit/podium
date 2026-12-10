@@ -495,6 +495,7 @@ export async function createDaemonHostRuntime(args: {
   sessionFactReports?: SessionFactsDeps
   /** The last-active values (POD-7678), set at `daemon.ts`'s send point; dropped here. */
   sessionLastActive?: Pick<SessionLastActive, 'drop' | 'retain'>
+  sessionContextUse?: Pick<SessionLastActive, 'drop' | 'retain'>
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
@@ -571,6 +572,7 @@ export async function createDaemonHostRuntime(args: {
     drop(sessionId: SessionId): void {
       activity.drop(sessionId)
       args.sessionLastActive?.drop(sessionId)
+      args.sessionContextUse?.drop(sessionId)
       facts.drop(sessionId)
       args.sessionAuthReport?.remove(sessionId)
       sessionCwdTracker.clear(sessionId)
@@ -578,6 +580,7 @@ export async function createDaemonHostRuntime(args: {
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
       args.sessionLastActive?.retain(sessionIds)
+      args.sessionContextUse?.retain(sessionIds)
       facts.retain(sessionIds)
       args.sessionAuthReport?.retain(sessionIds)
       sessionCwdTracker.retain(sessionIds)

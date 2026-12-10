@@ -40,6 +40,7 @@ import {
   type SavedLiveTopic,
   type SessionId,
   type SessionStatus,
+  type SessionContextUseSaved,
 } from '@podium/model'
 import type { TopicValueState } from '@podium/protocol'
 import { type TopicProducer, TopicReading } from '../../gateway/topic-routing'
@@ -67,6 +68,7 @@ export interface SavedReading<Value = unknown> {
 /** The saved value of each saved topic, as its declaration's saved schema reads. */
 export interface SavedValues {
   readonly 'session.activity': SavedSessionActivity
+  readonly 'session.contextUse': SessionContextUseSaved
 }
 
 /**
@@ -111,10 +113,16 @@ interface SavedTable {
 
 export type SavedReadingsPort = Pick<
   SavedReadingsRepository,
-  'saveSessionActivity' | 'sessionActivities'
+  'saveSessionActivity' | 'sessionActivities' | 'saveSessionContextUse' | 'sessionContextUses'
 >
 
 const TABLES: { readonly [K in SavedLiveTopic]: SavedTable } = {
+  'session.contextUse': {
+    save: (repository, id, value, observedAt, machineId) =>
+      repository.saveSessionContextUse(id as SessionId, value as SessionContextUseSaved, observedAt, machineId),
+    read: (repository, ids) => repository.sessionContextUses(ids as SessionId[]),
+    resting: (value) => value,
+  },
   'session.activity': {
     save: (repository, recordId, value, observedAt, machineId) =>
       repository.saveSessionActivity(

@@ -323,6 +323,7 @@ export const TABLE_MANIFEST = {
       "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret, live grant keys); a workspace's own secrets moved to workspace_secrets (POD-7013)",
     hard: true,
   },
+  session_context_use: workspace('natural', "a session's saved context measurement (POD-8046)"),
   session_activity: workspace('natural', "a session's saved terminal activity (POD-8050)"),
   session_drafts: workspace('natural', 'per session'),
   session_message_hops: workspace('natural', "the hop of a workspace session's current turn"),

@@ -95,8 +95,9 @@ interface AskWire {
   snapshot: { sessionId: SessionId; status: string; phase?: string; issueId?: IssueId } | null
 }
 
-function contextLabel(percent: number | null | undefined): string {
-  return percent == null ? 'unknown' : `${percent}%`
+function contextLabel(percent: number | null | undefined, reading?: StatusWire['contextUse']): string {
+  if (percent == null) return 'unknown'
+  return reading ? `${percent}% (${reading.state === 'lastKnown' ? 'last known' : 'live'}, observed ${reading.observedAt}, measured ${reading.value.measuredAt})` : `${percent}%`
 }
 
 /**
@@ -116,7 +117,7 @@ function renderSubagents(s: StatusWire): string | null {
     lines.push(
       `  session ${child.displayRef ?? child.sessionId} parent=${child.parentSessionId} ` +
         `harness=${child.harness} model=${child.model ?? 'default'} ` +
-        `effort=${child.effort ?? 'default'} context=${contextLabel(child.contextUsagePercent)} ` +
+        `effort=${child.effort ?? 'default'} context=${contextLabel(child.contextUsagePercent, child.contextUse)} ` +
         `${child.status}/${child.phase}`,
     )
   }
@@ -130,7 +131,7 @@ export function renderStatus(s: StatusWire): string {
       : (s.driverId ?? 'unknown')
   return [
     `${s.sessionId} ${s.status}/${s.phase}`,
-    `runtime: driver=${driverSelection} harness=${s.harness ?? s.agentKind} model=${s.model ?? 'default'} effort=${s.effort ?? 'default'} context=${contextLabel(s.contextUsagePercent)}`,
+    `runtime: driver=${driverSelection} harness=${s.harness ?? s.agentKind} model=${s.model ?? 'default'} effort=${s.effort ?? 'default'} context=${contextLabel(s.contextUsagePercent, s.contextUse)}`,
     `placement: machine=${s.machine ?? 'unknown'} account=${s.account ?? 'default'}`,
     `state: nativeSubagentCount=${s.nativeSubagentCount} draft=${s.draft ? 'yes' : 'no'}`,
     renderSubagents(s),

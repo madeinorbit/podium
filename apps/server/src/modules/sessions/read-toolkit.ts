@@ -219,6 +219,7 @@ export class SessionReadToolkit {
         model: child.observedModel ?? child.requestedModel ?? child.model ?? null,
         effort: child.observedEffort ?? child.requestedEffort ?? child.effort ?? null,
         contextUsagePercent: child.contextUsagePercent ?? null,
+        contextUse: child.contextUse ?? null,
         status: this.shownStatus(child),
         phase: this.phaseOf(child, busy.has(child.sessionId)),
       })
@@ -430,8 +431,9 @@ export class SessionReadToolkit {
        */
       model: target.observedModel ?? target.requestedModel ?? target.model ?? null,
       effort: target.observedEffort ?? target.requestedEffort ?? target.effort ?? null,
-      // A live reading (POD-6764), so it is read off the facts, not the record.
+      // The facts reader joins the saved measurement, independent of this process's sessions.
       contextUsagePercent: found.contextUsagePercent ?? null,
+      contextUse: found.contextUse ?? null,
       account: target.credentialId ?? target.accountId ?? null,
       error,
       draft: target.draftUpdatedAt !== undefined,

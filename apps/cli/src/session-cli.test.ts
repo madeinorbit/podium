@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ALL_ISSUE_STATUSES, isIssueStage } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { parseSessionArgs, runSessionCli, type SessionControlClient } from './session-cli'
+import { parseSessionArgs, renderStatus, runSessionCli, type SessionControlClient } from './session-cli'
 
 /** Every send carries the message id its CLI minted (POD-4763). */
 const MESSAGE_ID = expect.stringMatching(
@@ -587,4 +587,15 @@ describe('misplaced flags on podium session (POD-3836)', () => {
       /unknown flag --force/,
     )
   })
+})
+
+
+it('prints the saved context percent with freshness and both observation and measurement times', () => {
+  const observedAt = '2026-12-10T12:00:01.000Z'
+  const measuredAt = '2026-12-10T12:00:00.000Z'
+  const contextUse = { state: 'lastKnown' as const, observedAt,
+    value: { usedTokens: null, capacityTokens: null, percent: 42, measuredAt } }
+  expect(renderStatus({ ...STATUS, contextUsagePercent: 42, contextUse } as never))
+    .toContain(`context=42% (last known, observed ${observedAt}, measured ${measuredAt})`)
+  expect(renderStatus({ ...STATUS, contextUsagePercent: null } as never)).toContain('context=unknown')
 })

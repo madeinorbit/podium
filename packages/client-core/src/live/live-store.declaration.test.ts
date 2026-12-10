@@ -37,6 +37,7 @@ const values = {
   'machine.condition': { online: true, since: 'now', lastSeenAt: 'later' },
   'machine.metrics': { machineId: 'm1', hostname: 'host', sampledAt: 'now' },
   'session.condition': { requestsGated: 2, contextUsagePercent: 47 },
+  'session.contextUse': { usedTokens: null, capacityTokens: null, percent: 42, measuredAt: '2026-12-10T12:00:00.000Z' },
   'session.activity': { busy: true, active: true, lastInputAt: 'now', lastOutputAt: null },
   'session.terminalState': {
     controller: null,

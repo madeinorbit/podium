@@ -25,7 +25,7 @@
  * at once, continuous activity one value per gap, and the last value always goes. The server moves
  * `sessions.last_active_at` forward from it and stamps no time of its own on a runtime event.
  */
-import { SessionIdField } from '@podium/model'
+import { SessionContextUseSaved, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
 /** A shell stays busy this long after its last output while a command runs. */
@@ -83,3 +83,10 @@ export type SessionLastActiveReport = z.infer<typeof SessionLastActiveReport>
 /** Input of this origin is input a person is responsible for. */
 export const isHumanInputOrigin = (origin: string | undefined): boolean =>
   origin === 'human' || origin === 'controller'
+
+/** A coarse context measurement; its observation time is stamped by the value store. */
+export const SessionContextUseReport = SessionContextUseSaved.extend({
+  sessionId: SessionIdField,
+  observedAt: z.string().datetime(),
+})
+export type SessionContextUseReport = z.infer<typeof SessionContextUseReport>

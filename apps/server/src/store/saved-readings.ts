@@ -4,14 +4,14 @@
  * typed table of its own outside the change log. Pure persistence: what a value is, when it is
  * live and how it is delivered belong to `modules/live-readings/`, the only caller.
  *
- * One table so far, `session_activity` (the reading `session.activity`). Each statement is the
+ * Each statement is the
  * table's own: a saved reading's columns are its declared saved schema, so a statement cannot be
  * shared across tables without losing the types. A second table adds its statements here.
  *
  * Nothing here is captured: the table is no record source, so a write is no `captureWrite`.
  */
 
-import type { MachineId, SessionId, SessionStatus } from '@podium/model'
+import type { MachineId, SessionId, SessionStatus, SessionContextUseSaved } from '@podium/model'
 import { and, eq, sql } from 'drizzle-orm'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
@@ -37,9 +37,12 @@ export interface SavedSessionActivity {
 }
 
 /** A saved row with what the reader needs to judge it. */
-export interface SavedSessionActivityRow {
+export type SavedSessionActivityRow = SavedSessionRow<SavedSessionActivity>
+export type SavedSessionContextUseRow = SavedSessionRow<SessionContextUseSaved>
+
+export interface SavedSessionRow<Value> {
   readonly sessionId: SessionId
-  readonly value: SavedSessionActivity
+  readonly value: Value
   /** The reporting machine's time of the value. */
   readonly observedAt: string
   /** The machine that reported it. */
@@ -67,6 +70,7 @@ export interface SavedSessionActivityRow {
 
 const P = (name: string) => sql.placeholder(name)
 const activity = (t: StoreTables) => t.sessionActivity
+const contextUse = (t: StoreTables) => t.sessionContextUse
 
 /**
  * THE SAVE: one upsert that answers whether the row changed. A stored row is replaced when
@@ -159,12 +163,90 @@ const deleteOfSession = prepared((db, t) =>
     .prepare(),
 )
 
+
+const saveContext = prepared((db, t) =>
+  db
+    .insert(contextUse(t))
+    .values({
+      workspaceId: WORKSPACE,
+      sessionId: P('sessionId'),
+      usedTokens: P('usedTokens'),
+      capacityTokens: P('capacityTokens'),
+      percent: P('percent'),
+      measuredAt: P('measuredAt'),
+      observedAt: P('observedAt'),
+      machineId: P('machineId'),
+      savedAt: databaseNow(db),
+    })
+    .onConflictDoUpdate({
+      target: [contextUse(t).workspaceId, contextUse(t).sessionId],
+      set: {
+        usedTokens: sql`excluded.used_tokens`,
+        capacityTokens: sql`excluded.capacity_tokens`,
+        percent: sql`excluded.percent`,
+        measuredAt: sql`excluded.measured_at`,
+        observedAt: sql`excluded.observed_at`,
+        machineId: sql`excluded.machine_id`,
+        savedAt: sql`excluded.saved_at`,
+      },
+      setWhere: sql`${contextUse(t).machineId} <> excluded.machine_id OR ${contextUse(t).observedAt} < excluded.observed_at`,
+    })
+    .returning({ sessionId: contextUse(t).sessionId })
+    .prepare(),
+)
+
+
+const contextByIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: contextUse(t).sessionId,
+      usedTokens: contextUse(t).usedTokens,
+      capacityTokens: contextUse(t).capacityTokens,
+      percent: contextUse(t).percent,
+      measuredAt: contextUse(t).measuredAt,
+      observedAt: contextUse(t).observedAt,
+      machineId: contextUse(t).machineId,
+      savedAt: contextUse(t).savedAt,
+      // Aliased: the rows are keyed by column name, and `machine_id` is a column of both
+      // tables. Unaliased, the session's column took the place of the saved row's and every
+      // field after it moved by one.
+      sessionStatus: sql<string | null>`${t.sessions.status}`.as('session_status'),
+      sessionMachineId: sql<MachineId | null>`${t.sessions.machineId}`.as('session_machine_id'),
+      sessionDeletedAt: sql<unknown>`${t.sessions.deletedAt}`.as('session_deleted_at'),
+      linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
+    })
+    .from(contextUse(t))
+    .leftJoin(
+      t.sessions,
+      and(sameWorkspace(t.sessions, contextUse(t)), eq(t.sessions.id, contextUse(t).sessionId)),
+    )
+    .leftJoin(
+      t.machineLinks,
+      and(
+        sameWorkspace(t.machineLinks, contextUse(t)),
+        eq(t.machineLinks.machineId, contextUse(t).machineId),
+      ),
+    )
+    .where(inWorkspace(contextUse(t), inListOf(contextUse(t).sessionId, size)))
+    .prepare(),
+)
+
+
+const deleteContextOfSession = prepared((db, t) =>
+  db
+    .delete(contextUse(t))
+    .where(inWorkspace(contextUse(t), eq(contextUse(t).sessionId, param(contextUse(t).sessionId, 'id'))))
+    .prepare(),
+)
+
+
 /** Remove a session's saved readings, in the caller's transaction (`purgeSession`). */
 export async function deleteSavedReadingsOfSession(
   db: WorkspaceDb,
   sessionId: SessionId,
 ): Promise<void> {
   await deleteOfSession(db).run({ id: sessionId })
+  await deleteContextOfSession(db).run({ id: sessionId })
 }
 
 /** One row of {@link byIds}, as either engine returns it. */
@@ -193,6 +275,10 @@ const rowOf = (r: ByIdsRow): SavedSessionActivityRow => ({
     lastHumanInputAt: r.lastHumanInputAt,
     lastOutputAt: r.lastOutputAt,
   },
+  ...metadataOf(r),
+})
+
+const metadataOf = (r: Omit<ByIdsRow, keyof SavedSessionActivity>) => ({
   observedAt: r.observedAt,
   machineId: r.machineId,
   savedAt: Number(r.savedAt),
@@ -253,6 +339,37 @@ export class SavedReadingsRepository {
     }
     return out
   }
+
+  /** Save a real context measurement; lower values after compaction still replace older ones. */
+  async saveSessionContextUse(
+    sessionId: SessionId,
+    value: SessionContextUseSaved,
+    observedAt: string,
+    machineId: MachineId,
+  ): Promise<boolean> {
+    return (await saveContext(this.db).all({ sessionId, ...value, observedAt, machineId })).length > 0
+  }
+
+  async sessionContextUses(
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, SavedSessionContextUseRow>> {
+    const out = new Map<SessionId, SavedSessionContextUseRow>()
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += MAX_IDS) {
+      const chunk = unique.slice(at, at + MAX_IDS)
+      const size = inListSize(chunk.length)
+      for (const row of await contextByIds(this.db, size).all(inListValues(chunk, size))) {
+        out.set(row.sessionId, {
+          sessionId: row.sessionId,
+          value: { usedTokens: row.usedTokens, capacityTokens: row.capacityTokens,
+            percent: row.percent, measuredAt: row.measuredAt },
+          ...metadataOf(row),
+        })
+      }
+    }
+    return out
+  }
+
 }
 
 /**

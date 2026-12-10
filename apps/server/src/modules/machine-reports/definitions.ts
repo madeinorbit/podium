@@ -6,7 +6,7 @@
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
 import type { CheckoutsService } from '../checkouts/service'
 import type { GitRefWatch } from '../issues/git-ref-watch'
-import type { SavedReadingPorts } from '../live-readings'
+import { defineSavedReadingKind, type SavedReadingPorts } from '../live-readings'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { MachinesService } from '../machines/service'
 import type { MemoryService } from '../memory/service'
@@ -130,6 +130,8 @@ export const sessionTitleReport = define({
  * `session.activity` (POD-8050). The long form of `defineSavedReadingKind`: its merge, the busy
  * edge and the offer (`reportActivity`).
  */
+export const sessionContextUseReport = defineSavedReadingKind<MachineReportPorts>('session.contextUse')
+
 export const sessionActivityReport = define({
   kind: K.sessionActivity,
   subject: 'session',
@@ -290,6 +292,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     gitRefTipReport,
     repositoryCheckoutsReport,
     sessionActivityReport,
+    sessionContextUseReport,
     sessionLastActiveReport,
     sessionModelReport,
     sessionModeReport,

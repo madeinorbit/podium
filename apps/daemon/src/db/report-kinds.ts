@@ -38,7 +38,7 @@
  * from and removes them.
  */
 import type { ObservedAgentState } from '@podium/harness'
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, SAVED_LIVE_PARTS } from '@podium/model'
 import {
   equalMachineQuota,
   gitRefTipKey,
@@ -82,6 +82,7 @@ export interface DaemonReportKinds {
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
   readonly repositoryCheckouts: ReportValue<MachineReportBody<'repositoryCheckouts'>>
   readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
+  readonly sessionContextUse: ReportValue<MachineReportBody<'sessionContextUse'>>
   readonly sessionLastActive: ReportValue<MachineReportBody<'sessionLastActive'>>
   readonly sessionModel: ReportValue<MachineReportBody<'sessionModel'>>
   readonly sessionMode: ReportValue<MachineReportBody<'sessionMode'>>
@@ -240,6 +241,12 @@ function declareDaemonReportKinds(
     repositoryCheckouts: store.value(kinds.repositoryCheckouts, { key: (body) => body.path }),
     // The activity facts of a session (POD-7679): equal bodies store nothing.
     sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
+    sessionContextUse: store.value(kinds.sessionContextUse, {
+      key: (body) => body.sessionId,
+      minGapMs: SAVED_LIVE_PARTS.get('session.contextUse')?.source.minGapMs,
+      equals: (a, b) => a.usedTokens === b.usedTokens &&
+        a.capacityTokens === b.capacityTokens && a.percent === b.percent,
+    }),
     // The time of the session's last runtime event or observation of its agent working (POD-7678,
     // POD-8052): only a newer time is a change.
     sessionLastActive: store.value(kinds.sessionLastActive, {

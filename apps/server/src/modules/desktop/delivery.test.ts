@@ -105,6 +105,7 @@ function world() {
     'session.terminalState': {},
     'session.condition': {},
     'session.activity': {},
+        'session.contextUse': {},
     'session.desktop': desktopTopic,
     'session.murmurLabel': {},
   }

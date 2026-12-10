@@ -42,6 +42,7 @@ import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
 import { createSessionLastActive } from './session-last-active'
+import { createSessionContextUse } from './session-context-use'
 import { createDaemonSettings } from './settings'
 
 export type { DurableBackend } from './control/context'
@@ -253,6 +254,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
   // the daemon and where every observation of a working agent is stored (POD-8052); the server
   // stamps no time of its own on an event.
+  const contextUse = createSessionContextUse({
+    report: machineReportsOf(reportStore).kinds.sessionContextUse,
+    releaseGap: (key) => machineReports.releaseGap(key),
+  })
   const lastActive = createSessionLastActive({
     report: machineReportsOf(reportStore).kinds.sessionLastActive,
     releaseGap: (valueKey) => machineReports.releaseGap(valueKey),
@@ -268,6 +273,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     installDir,
     deliveryJournal: (sessionId) => runtimeEventOutbox.deliveryJournal(sessionId),
     send: (message) => {
+      contextUse.sent(message)
       if (message.type === 'runtimeEvent') {
         lastActive.sent(message)
         const outgoing = prepareRuntimeEventDelivery(runtimeEventOutbox, message)
@@ -319,6 +325,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       color: machineReportsOf(reportStore).kinds.sessionColor,
     },
     sessionLastActive: lastActive,
+    sessionContextUse: contextUse,
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
     deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
     sessionRecords: openSessionRecordStore(reportStore.db),

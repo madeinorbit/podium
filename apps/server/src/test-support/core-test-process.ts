@@ -1139,7 +1139,7 @@ process.on('message', (command: CoreTestCommand) => {
 let savedReadings: ReturnType<typeof coreTestSavedReadings> | undefined
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'savedReadings') return
-  savedReadings ??= coreTestSavedReadings(server.registry)
+  savedReadings ??= coreTestSavedReadings(store, (id) => live?.registry.modules.machines.hasDaemon(id) ?? false)
   void savedReadings(command).then(
     (value) =>
       process.send?.({ type: 'savedReadingsDone', id: command.id, value } satisfies CoreTestReply),

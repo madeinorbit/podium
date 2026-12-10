@@ -392,6 +392,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'last_input_at last_human_input_at last_output_at observed_at',
     text: 'session_id machine_id workspace_id',
   },
+  session_context_use: {
+    timestamp: 'measured_at observed_at',
+    text: 'session_id machine_id workspace_id',
+  },
   session_drafts: {
     timestamp: 'updated_at listed_at',
     json: 'history',

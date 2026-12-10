@@ -1,4 +1,5 @@
 import { Popover } from '@base-ui/react/popover'
+import { relativeTime } from '@podium/client-core/focus'
 import { useCommands, useRequestClient } from '@podium/client-core/react'
 import { ContextDetailView } from '@podium/client-graph/context-detail'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -20,6 +21,13 @@ import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
 import { MENU_HOVER_CARD } from '@/lib/menu-surface'
 import { cn } from '@/lib/utils'
+import { useAgeNow } from '@/lib/clock-hooks'
+
+const ContextLastKnownAge = observer(function ContextLastKnownAge({ session }: { session: SessionModel }) {
+  const at = session.contextLastAt
+  const now = useAgeNow(at ?? 0, 0, at !== undefined)
+  return at === undefined ? null : <p className="text-text-dim">Last known · <time dateTime={new Date(at).toISOString()}>{relativeTime(at, now)}</time></p>
+})
 
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })
 const percentages = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
@@ -113,8 +121,8 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
 
   const occupancy = session.contextOccupancy
   const percent = session.contextPercent
-  const over = percent !== undefined && percent > 100
-  const high = percent !== undefined && percent >= 80
+  const over = session.contextState === 'available' && percent !== undefined && percent > 100
+  const high = session.contextState === 'available' && percent !== undefined && percent >= 80
   // A count or reported percentage alone never invents a denominator. Only
   // the drawing uses the model's bounded ratio. Only displayed percentages
   // are rounded; the normalized measurement and native token counts stay intact.
@@ -377,6 +385,7 @@ const ContextReadingBadge = observer(function ContextReadingBadge({
     (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
   return (
     <>
+      <ContextLastKnownAge session={session} />
       {session.contextState !== 'available' && (
         <span className="rounded-[4px] border border-hairline-bar px-1.5 py-0.5 text-[9px] text-text-dim">
           {
@@ -535,7 +544,7 @@ const ContextSummary = observer(function ContextSummary({ session }: { session: 
           </dd>
         </div>
       </dl>
-      {percent !== undefined && percent > 100 && (
+      {session.contextState === 'available' && percent !== undefined && percent > 100 && (
         <p className="mt-2 font-medium text-warning">Over capacity</p>
       )}
       {session.contextProvenance === 'legacy-percent' && (

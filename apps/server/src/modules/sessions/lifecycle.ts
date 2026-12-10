@@ -607,7 +607,7 @@ export class SessionLifecycle {
    *  initializer here would capture `undefined`. */
   private factsReader: SessionFactsReader | undefined
   private get facts(): SessionFactsReader {
-    this.factsReader ??= new SessionFactsReader(this.sessions, this.records)
+    this.factsReader ??= new SessionFactsReader(this.sessions, this.records, this.deps.savedReadings)
     return this.factsReader
   }
   // RETIRED at POD-309 (ADR 5 D8): the hub-mirror apply path lived here —

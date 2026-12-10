@@ -239,6 +239,7 @@ const sessionsGroup: Group = {
     },
     savedReadings: {
       read: async ({ store }) => ({
+        context: [...(await store.savedReadings.sessionContextUses([sessions.sid(1), sessions.sid(2), sessions.sid(4)]))],
         // Entries, not the Map: the answers are compared as JSON.
         activity: [
           ...(await store.savedReadings.sessionActivities([
@@ -250,6 +251,8 @@ const sessionsGroup: Group = {
         ],
       }),
       write: async ({ store }) => {
+        await store.savedReadings.saveSessionContextUse(sessions.sid(1),
+          { usedTokens: 5, capacityTokens: 100, percent: 5, measuredAt: LATER }, LATER, sessions.MACHINE)
         await store.savedReadings.saveSessionActivity(
           sessions.sid(1),
           {
