@@ -38,7 +38,7 @@
  * from and removes them.
  */
 import type { ObservedAgentState } from '@podium/harness'
-import { type AgentRuntimeState, SAVED_LIVE_PARTS } from '@podium/model'
+import { type AgentRuntimeState, recordOf } from '@podium/model'
 import {
   equalMachineQuota,
   gitRefTipKey,
@@ -243,7 +243,7 @@ function declareDaemonReportKinds(
     sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
     sessionContextUse: store.value(kinds.sessionContextUse, {
       key: (body) => body.sessionId,
-      minGapMs: SAVED_LIVE_PARTS.get('session.contextUse')?.source.minGapMs,
+      minGapMs: recordOf('session').liveReadings['session.contextUse'].source.minGapMs,
       equals: (a, b) =>
         a.usedTokens === b.usedTokens &&
         a.capacityTokens === b.capacityTokens &&

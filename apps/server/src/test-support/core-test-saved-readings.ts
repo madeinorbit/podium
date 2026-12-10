@@ -109,9 +109,9 @@ export function coreTestSavedReadings(
         const metadata = async () =>
           [...(await records.resolve([id], 'facts.byIds')).values()].map(subjectMeta)
         const toolkit = new SessionReadToolkit({
-          readSessionFactsByIds: (ids) => facts.readByIds(ids),
-          readSessionFactsByIdPrefix: (prefix) => facts.readByIdPrefix(prefix),
-          readSessionFactsSpawnedBy: (ids) => facts.readChildren(ids),
+          readSessionFactsByIds: (ids: readonly SessionId[]) => facts.readByIds(ids),
+          readSessionFactsByIdPrefix: (prefix: string) => facts.readByIdPrefix(prefix),
+          readSessionFactsSpawnedBy: (ids: readonly SessionId[]) => facts.readChildren(ids),
           sessionById: async () => (await metadata())[0],
           machineOnline: () => context?.state === 'live',
           machineName: async () => 'Test machine',

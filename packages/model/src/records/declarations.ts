@@ -74,6 +74,7 @@ import {
   SessionActivitySaved,
   SessionConditionLive,
   SessionContextUseLive,
+  SessionContextUseSaved,
   SessionMurmurLabelLive,
   SessionTerminalStateLive,
 } from './live-payloads'
@@ -200,7 +201,7 @@ const session = defineRecord({
     },
     'session.contextUse': {
       schema: SessionContextUseLive,
-      saved: { table: 'session_context_use' },
+      saved: { table: 'session_context_use', schema: SessionContextUseSaved },
       source: { report: 'sessionContextUse', minGapMs: 60_000 },
     },
     'session.terminalState': SessionTerminalStateLive,
