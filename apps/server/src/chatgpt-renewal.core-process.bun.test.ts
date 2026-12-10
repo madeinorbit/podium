@@ -281,12 +281,13 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     await until(async () => (await state(cluster)).row === null, 'the marked renewal to finish')
     expect(await state(cluster)).toMatchObject({ seq: 8, status: 'attention', row: null })
     const fifthOutcome = await fifth
-    expect(fifthOutcome).toMatchObject({ refused: expect.any(String) })
+    console.log(
+      `[POD-8106] stopped with the answer out: called again after ${calledAfterMs} ms; the caller was refused after ${fifthOutcome.ms} ms (${'refused' in fifthOutcome ? fifthOutcome.refused : 'not refused'})`,
+    )
+    // The mark ends the caller's wait at once: the clear "sign in again" refusal.
+    expect(fifthOutcome).toMatchObject({ refused: expect.stringContaining('needs attention') })
     await Bun.sleep(2_000)
     expect(refreshForms(api.openai)).toHaveLength(9)
-    console.log(
-      `[POD-8106] stopped with the answer out: called again after ${calledAfterMs} ms; the caller was refused after ${fifthOutcome.ms} ms (${'refused' in fifthOutcome ? fifthOutcome.refused : ''})`,
-    )
   } catch (error) {
     throw dump(cluster, error)
   } finally {
