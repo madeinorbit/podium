@@ -425,31 +425,6 @@ export interface IssueDeps {
    * which may be inside the write's span: a listener that writes defers itself with `afterCommit`.
    */
   onIssueClosedChanged?(event: { issueId: IssueId; closed: boolean }): void
-  /** Shell lifetime verbs for the worktree-free trigger (POD-4525). The free
-   *  removes the dock mapping, then parks/kills each freed shell per the same
-   *  rule the stop path uses (teardown inputs with worktreeFreed true). Live
-   *  session reads come from the sessions module; absent ⇒ mapping-only
-   *  removal (legacy unit fixtures without a sessions wiring). Optional so
-   *  existing test deps literals stay valid. */
-  shellPolicy?: {
-    liveSession(sessionId: SessionId):
-      | {
-          sessionId: SessionId
-          agentKind: string
-          loginHarness?: unknown
-          issueId?: IssueId | null
-          status: string
-          lastActiveAt: string
-          terminal: { lastResumedAtMs: number }
-        }
-      | undefined
-    /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
-    activity(sessionId: SessionId): Promise<SessionActivity | undefined>
-    isHeld(sessionId: SessionId): boolean
-    isWatched(sessionId: SessionId): boolean
-    park(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
-    kill(sessionId: SessionId): Promise<void>
-  }
   /** Permanent artifact snapshot store (#441) — the server-pull
    *  snapshotter panelArtifactAdd/Remove ride. Optional so existing test deps
    *  literals stay valid; absent ⇒ legacy path-only artifact entries. */

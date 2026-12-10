@@ -1,3 +1,4 @@
+import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   type ArtifactId,
@@ -1364,6 +1365,11 @@ export class IssueCrudModule {
               restoredFrom: opts?.restoredFrom ?? null,
             },
           )
+          // The close and all of its park/free intent are one database write. No process
+          // owns a tail that a restart could lose (POD-8069).
+          const closedBy = opts?.caller ?? committed.ownerUserId
+          if (!wasClosed && this.store.isClosed(committed) && closedBy) await this.onIssueClosed?.({ issueId: committed.id, closedBy })
+          if (wasClosed && !this.store.isClosed(committed)) await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {
             await this.announceReassignment(
               writer,
@@ -1457,13 +1463,6 @@ export class IssueCrudModule {
       // delegate's "Merge / Send back" cannot demand a decision forever after
       // the coordinator finished through another session (POD-290).
       await this.attention().retireIssueOffers(writer, row)
-      // AWAITED [POD-3820]. The hook opens its own store work; dropping the
-      // promise inside this span is the shape that wedged the lock queue
-      // (POD-3802). Awaiting is cheap: the cleanup registers its own tail with
-      // `afterCommit` and returns, so the close still does not wait for the
-      // worktree stop.
-      const closedBy = opts?.caller ?? row.ownerUserId
-      if (closedBy) await this.onIssueClosed?.({ issueId: row.id, closedBy })
 
       try {
         // AWAITED inside the try: with no span open the follow-up runs here and

@@ -2755,20 +2755,6 @@ export class SessionRegistry {
         ),
       machineName: async (machineId) => await machines.machineName(machineId),
       machineOnline: (machineId) => machines.hasDaemon(machineId),
-      // Shell lifetime verbs for the worktree-free trigger (POD-4525): live
-      // reads off the registry map, viewer state for held/watched, and the
-      // teardown/kill verbs the policy maps onto.
-      shellPolicy: {
-        liveSession: (sessionId) => sessionsSvc.sessions.get(sessionId),
-        activity: async (sessionId) =>
-          (await savedReadings.readSavedReading('session.activity', sessionId))?.value,
-        isHeld: (sessionId) => sessionsSvc.state.isHeld(sessionId),
-        isWatched: (sessionId) => sessionsSvc.state.isWatched(sessionId),
-        park: async (sessionId) => await sessionsSvc.parkShellSession({ sessionId }),
-        // A freed worktree's dock shell, in the issue's cleanup (`sessions.lifecycle`).
-        kill: async (sessionId) =>
-          await sessionsSvc.killSession(sessionsSvc.serverWriter, { sessionId }),
-      },
       // Issue launches resolve the starter, assignee or creator before reading
       // personal preferences. With nobody known, use workspace defaults;
       // another member's personal overlay must never fill a launch default.

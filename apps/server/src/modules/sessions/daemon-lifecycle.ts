@@ -121,7 +121,7 @@ export interface SessionDaemonLifecyclePorts {
    * A session's end was applied (POD-7674): after the commit, a closed issue whose worktree holds
    * `cwd` gets its free command when nothing uses the worktree any more.
    */
-  sessionGone?(session: { readonly machineId: MachineId; readonly cwd: string }): void
+  sessionGone?(session: { readonly machineId: MachineId; readonly cwd: string }): Promise<void>
   /** Re-arm the unread mark of every member for a session (a parked shell, as the shell park). */
   rearmUnread?(sessionId: SessionId): Promise<void>
   /** A parked row whose durable host turned out to be alive [POD-1953]. */
@@ -565,7 +565,7 @@ export class SessionDaemonLifecycle {
     const after = await this.writeSessionEnd(sessionId, report)
     // A session in a closed issue's worktree ended (POD-7674): after the commit, the worktree's
     // free command is stored when nothing uses it any more. Every end kind counts.
-    this.ports.sessionGone?.({ machineId, cwd: s.cwd })
+    await this.ports.sessionGone?.({ machineId, cwd: s.cwd })
     return after
   }
 

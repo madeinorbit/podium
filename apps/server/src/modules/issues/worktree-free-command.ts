@@ -23,7 +23,6 @@ import { mintCommandEffectId } from '../machine-commands/command-status'
 import type { CommandPrincipal } from '../../command-principal'
 import { isMemberCwd } from '../../issue-util'
 import type { SessionStore } from '../../store'
-import { afterCommit } from '../../store/executor/executor'
 import {
   type CommandRequestContext,
   cancelMachineCommand,
@@ -271,20 +270,11 @@ export async function freeWorktreeIfUnused(
  * After the current commit: the closed issues whose worktree holds `cwd` on `machineId` get
  * {@link freeWorktreeIfUnused}. A session there has ended; its worktree may be unused now.
  */
-export function freeAfterSessionGone(
+export async function freeAfterSessionGone(
   store: SessionStore,
   session: { readonly machineId: MachineId; readonly cwd: string },
-): void {
-  afterCommit(async () => {
-    try {
-      await freeWorktreesAfterSessionGone(store, session)
-    } catch (err) {
-      log.warn('could not look at a closed issue’s worktree after a session ended', {
-        cwd: session.cwd,
-        err: describeError(err),
-      })
-    }
-  }, 'worktree-free-after-session')
+): Promise<void> {
+  await freeWorktreesAfterSessionGone(store, session)
 }
 
 /**

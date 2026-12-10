@@ -35,9 +35,6 @@ export interface RestoreIssueResult {
 type IssueLifecycleWriter = Pick<LedgerWriter, 'commit'>
 
 export class IssueSessionLifecycle {
-  /** One close cleanup per issue at a time: a second close while one runs joins it. */
-  private readonly closedIssueStops = new Map<string, Promise<void>>()
-
   constructor(
     private readonly deps: {
       /** The workspace these issues and sessions belong to (POD-7483). */
@@ -136,63 +133,15 @@ export class IssueSessionLifecycle {
     /** Whose sessions the close stops (POD-6287): the closer's, nobody else's. */
     closedBy?: UserId
   }): Promise<void> {
-    // AFTER THE COMMIT, not inside the span [POD-3806]: the close must not wait for this, and a
-    // read made from inside the close's span would join it as a savepoint. With no span open it
-    // runs now.
-    afterCommit(() => {
-      void this.stopClosedIssueNow(input).catch((error) => {
-        log.warn('closed issue cleanup failed', { err: error, issueId: input.issueId })
-      })
-    }, 'closed-issue-cleanup')
-  }
-
-  private async stopClosedIssueNow(input: { issueId: IssueId; closedBy?: UserId }): Promise<void> {
-    let issueId: IssueId
-    try {
-      issueId = await this.deps.issues.reports.resolveRef(input.issueId)
-    } catch (error) {
-      log.warn('closed-issue cleanup could not resolve its issue', {
-        err: error,
-        issueId: input.issueId,
-      })
-      return
-    }
-    const inFlight = this.closedIssueStops.get(issueId)
-    if (inFlight) return inFlight
-
-    const task = (async (): Promise<void> => {
-      const current = await this.deps.issues.reports.get(issueId)
-      if (!current || current.deletedAt || !isIssueClosed(current)) return
-      // ONLY THE CLOSER'S SESSIONS (POD-6287, MU-24). A close is the closer stopping their own
-      // work on the task; another member's agent on it keeps running. A row closed by the server
-      // stops the assignee's.
-      const meta = input.closedBy ? undefined : await this.deps.issues.reports.getMeta(issueId)
-      const ownedBy = input.closedBy ?? meta?.closedByUserId ?? meta?.ownerUserId
-      log.info('closed issue stop requested', { issueId })
-      const result = await this.stopIssue({
-        issueId,
-        ownedBy,
-        closing: true,
-        principal: systemPrincipal(this.deps.workspaceId, 'issue-close'),
-      })
-      if (!result.ok) {
-        log.warn('closed issue cleanup refused', {
-          issueId,
-          cleanupReason: result.reason ?? 'unknown',
-          stopped: result.stopped.length,
-        })
-      }
-      // The issue's worktree, when nothing uses it any more: one stored command for its machine.
-      // While a park of a session there is open this stores nothing; the park's end asks again.
-      await freeWorktreeIfUnused(this.deps.store, issueId)
-    })()
-    this.closedIssueStops.set(issueId, task)
-    void task
-      .finally(() => {
-        if (this.closedIssueStops.get(issueId) === task) this.closedIssueStops.delete(issueId)
-      })
-      .catch(() => {})
-    return task
+    const issueId = await this.deps.issues.reports.resolveRef(input.issueId)
+    const current = await this.deps.store.issues.getIssue(issueId)
+    if (!current || current.deletedAt || !isIssueClosed(current)) return
+    await this.stopIssue({
+      issueId,
+      ownedBy: input.closedBy ?? current.closedByUserId ?? current.ownerUserId ?? undefined,
+      closing: true,
+      principal: systemPrincipal(this.deps.workspaceId, 'issue-close'),
+    })
   }
 
   /** Carry the transport-derived caller through every handoff apply point. */

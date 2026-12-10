@@ -864,15 +864,6 @@ export class IssueStore {
         payload,
       })
     } catch {}
-    // A REOPEN CANCELS THE FREE of its worktree (POD-7674): every reopen path logs here. A free
-    // still waiting on the server is never sent; one handed over is stopped before the removal.
-    if (kind === 'issue.reopened') {
-      try {
-        await cancelIssueWorktreeFrees(this.deps.store, asIssueId(subject))
-      } catch (error) {
-        log.warn('a reopen could not cancel its worktree’s free', { issueId: subject, err: error })
-      }
-    }
     // The closed-predicate flips, in process (POD-7681): every close and reopen path logs here.
     if (kind === 'issue.closed' || kind === 'issue.reopened') {
       this.deps.onIssueClosedChanged?.({
