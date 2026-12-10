@@ -1432,35 +1432,6 @@
       "encoded": "{\"delegation\":{\"actor\":\"delegation.actor\",\"onBehalfOf\":\"delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"delegation.grantedScope.userId\"},\"parentBindingId\":\"delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"transitionId\",\"machineAccess\":\"unreachable\",\"sessionAccess\":\"not-found\",\"principal\":{\"kind\":\"system\",\"job\":\"principal.job\"},\"adopt\":{\"ownerUserId\":\"adopt.ownerUserId\",\"issueId\":\"adopt.issueId\"}}"
     },
     {
-      "schema": "SessionBindingRetireMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "sessionBindingRetire",
-        "sessionId": "sessionId",
-        "transitionId": "transitionId",
-        "retiredAt": "retiredAt"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"sessionBindingRetire\",\"sessionId\":\"sessionId\",\"transitionId\":\"transitionId\",\"retiredAt\":\"retiredAt\"}"
-    },
-    {
-      "schema": "SessionBindingRetireMessage",
-      "variant": "full",
-      "wire": {
-        "type": "sessionBindingRetire",
-        "sessionId": "sessionId",
-        "transitionId": "transitionId",
-        "retiredAt": "retiredAt",
-        "durableLabel": "durableLabel"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"sessionBindingRetire\",\"sessionId\":\"sessionId\",\"transitionId\":\"transitionId\",\"retiredAt\":\"retiredAt\",\"durableLabel\":\"durableLabel\"}"
-    },
-    {
       "schema": "SessionBindingSpawnInstruction",
       "variant": "minimal",
       "wire": {

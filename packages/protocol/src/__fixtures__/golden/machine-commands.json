@@ -1337,6 +1337,56 @@
       "encoded": "{\"wasRunning\":true,\"waited\":\"turn-end\"}"
     },
     {
+      "schema": "SessionRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "SessionRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "retire": {
+          "retiredAt": "retire.retiredAt"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"retire\":{\"retiredAt\":\"retire.retiredAt\"}}"
+    },
+    {
+      "schema": "SessionRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "wasRunning": true,
+        "retired": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true,\"retired\":true}"
+    },
+    {
+      "schema": "SessionRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "wasRunning": true,
+        "retired": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true,\"retired\":true}"
+    },
+    {
       "schema": "SessionRetractCommandBody",
       "variant": "minimal",
       "wire": {

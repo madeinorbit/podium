@@ -2972,12 +2972,12 @@
         "type": "runtimeLifecycleRequest",
         "requestId": "requestId",
         "sessionId": "sessionId",
-        "verb": "kill"
+        "verb": "hibernate"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeLifecycleRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"verb\":\"kill\"}"
+      "encoded": "{\"type\":\"runtimeLifecycleRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"verb\":\"hibernate\"}"
     },
     {
       "schema": "RuntimeCommandMessage",
