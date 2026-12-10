@@ -93,7 +93,10 @@ export function checkCommandFilesDeclaration(
   kind: string,
   files: CommandFilesDeclaration | undefined,
 ): void {
-  for (const [name, declared] of Object.entries({ ...files?.in, ...files?.out })) {
+  for (const [name, declared] of [
+    ...Object.entries(files?.in ?? {}),
+    ...Object.entries(files?.out ?? {}),
+  ]) {
     if (!MACHINE_COMMAND_FILE_NAME.test(name)) {
       throw new Error(`machine command kind '${kind}': '${name}' is not a command file name`)
     }
