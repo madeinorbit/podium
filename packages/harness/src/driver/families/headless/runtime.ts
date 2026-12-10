@@ -82,7 +82,6 @@ import {
 import { HeadlessTurnFailure } from '../turn-error.js'
 import { headlessInstallation } from './invocation.js'
 import {
-  acknowledgeHostedTurn,
   type HostedTurnDeadline,
   type HostedTurnDeps,
   type HostedTurnInput,
@@ -94,7 +93,6 @@ import type {
   HeadlessTurnEvent,
   HeadlessTurnHandle,
   HeadlessTurnSpec,
-  HostedTurnIdentity,
 } from './types.js'
 
 const log = createLogger('harness:headless-driver')
@@ -268,12 +266,10 @@ export interface HeadlessRunnerHooks {
  *  (./turn.ts); tests inject fakes that record specs and simulate outcomes. */
 export interface HeadlessDriverRunners {
   runTurn(deps: HostedTurnDeps, input: HostedTurnInput): HeadlessTurnHandle
-  acknowledge(owner: EngineProcessOwner, label: string, identity: HostedTurnIdentity): Promise<void>
 }
 
 const defaultRunners: HeadlessDriverRunners = {
   runTurn: runHostedHeadlessTurn,
-  acknowledge: acknowledgeHostedTurn,
 }
 
 /**
@@ -475,8 +471,6 @@ export interface HeadlessRuntime {
   createWithId(sessionId: SessionId, spec: SessionSpec): Promise<AgentSessionHandle>
   resumeWithId(sessionId: SessionId, ref: ResumeRef, spec: SessionSpec): Promise<AgentSessionHandle>
   adopt(binding: SessionBinding): Promise<AgentSessionHandle>
-  /** Release a hosted driver's turn on exact identity match; rejects otherwise. */
-  acknowledge(identity: HostedTurnIdentity): Promise<void>
   clear(sessionId: SessionId): void
   dispose(): void
 }
@@ -1941,12 +1935,6 @@ export function createHeadlessRuntime(
     createWithId,
     resumeWithId,
     adopt: adoptBinding,
-    acknowledge: (identity) =>
-      runners.acknowledge(
-        host.engines(),
-        sessions.get(identity.sessionId)?.label ?? host.durableLabel(identity.sessionId),
-        identity,
-      ),
     clear: (sessionId) => {
       const session = sessions.get(sessionId)
       if (session) {

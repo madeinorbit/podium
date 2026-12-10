@@ -81,7 +81,6 @@ export function composeHeadlessDeliveryDaemon(input: {
         answerPermission: async () => {},
       }
     },
-    acknowledge: async () => {},
   }
   const durableLabel = (sessionId: SessionId): string => `podium-4827-${sessionId}`
   const host: HeadlessDriverHost = {

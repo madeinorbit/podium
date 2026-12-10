@@ -112,7 +112,6 @@ async function fixture() {
         },
       }
     },
-    acknowledge: async () => {},
   }
   const host: HeadlessDriverHost = {
     ...testTurnPosturePort(),
