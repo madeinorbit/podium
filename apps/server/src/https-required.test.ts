@@ -28,12 +28,12 @@ function appFor(publicUrl?: string, trustedProxyHops = 0) {
     trustedProxyHops,
     publicUrl: () => publicUrl,
   })
-  registerAuthRoute(app, {
+  registerAuthRoute(app, () => ({
     identity: identity.workspace,
     memberOfRequest,
     publicUrl: () => publicUrl,
     memberOfAccount: (id) => store.users.findMemberByAccount(id),
-  })
+  }))
   app.use('/trpc/*', clientAuthGuard({ memberOfRequest, renew: identity.workspace.renew }))
   app.get('/trpc/ping', (c) => c.json({ ok: true }))
   registerHttpsRequiredPage(app, memberOfRequest)

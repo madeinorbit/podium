@@ -178,24 +178,33 @@ function installationFields(identity: {
     : {}
 }
 
-export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteOptions): void {
-  const now = opts.now ?? (() => Date.now())
-  const maxFailures = opts.throttle?.maxFailures ?? 12
-  const lockoutMs = opts.throttle?.lockoutMs ?? 60_000
-  // This bounded, expiring bucket is intentionally independent of password-login throttling.
-  const pairingFailures = new PairingFailureThrottle({
-    maxFailures,
-    lockoutMs,
-    retentionMs: opts.throttle?.retentionMs ?? Math.max(lockoutMs, 60_000),
-    // Buckets are small; room for many lockouts keeps the untracked case rare.
-    maxEntries: opts.throttle?.maxEntries ?? 16_384,
-  })
-  const { identity, memberOfRequest } = opts
-  const { codes, deviceSignIns } = identity.core
-  const factsOf = (c: Context) => memberOfRequest.factsOf(c.req.raw)
+export function registerMobilePairingRoutes(
+  app: Hono,
+  deps: (request: Request) => MobilePairingRouteOptions,
+): void {
+  // A workspace's budget is collected with its identity when its data composition drops.
+  const failures = new WeakMap<WorkspaceIdentity, PairingFailureThrottle>()
+  const failuresOf = (opts: MobilePairingRouteOptions): PairingFailureThrottle => {
+    const known = failures.get(opts.identity)
+    if (known) return known
+    const maxFailures = opts.throttle?.maxFailures ?? 12
+    const lockoutMs = opts.throttle?.lockoutMs ?? 60_000
+    // This bounded, expiring bucket is intentionally independent of password-login throttling.
+    const pairingFailures = new PairingFailureThrottle({
+      maxFailures,
+      lockoutMs,
+      retentionMs: opts.throttle?.retentionMs ?? Math.max(lockoutMs, 60_000),
+      // Buckets are small; room for many lockouts keeps the untracked case rare.
+      maxEntries: opts.throttle?.maxEntries ?? 16_384,
+    })
+    failures.set(opts.identity, pairingFailures)
+    return pairingFailures
+  }
+  const factsOf = (c: Context) => deps(c.req.raw).memberOfRequest.factsOf(c.req.raw)
   const secure = (c: Context) => factsOf(c).scheme === 'https'
   const controlTransportAllowed = (c: Context) => secure(c) || factsOf(c).sameMachine
   const signedInDevice = async (c: Context) => {
+    const { memberOfRequest } = deps(c.req.raw)
     const caller = await memberOfRequest(c.req.raw)
     if (caller.kind !== 'member') {
       const refusal = refusalAnswer(caller)
@@ -206,6 +215,7 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   }
 
   app.use('/auth/mobile-pair/*', async (c, next) => {
+    const opts = deps(c.req.raw)
     c.header('cache-control', 'no-store')
     const origin = c.req.header('origin')
     if (
@@ -218,6 +228,9 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   })
 
   app.post('/auth/mobile-pair/start', async (c) => {
+    const opts = deps(c.req.raw)
+    const { identity } = opts
+    const codes = identity.core.codes.forWorkspace(identity.workspaceId)
     const server = opts.serverIdentity()
     if (!server.publicUrl) return c.json({ error: 'public URL is not configured' }, 409)
     let serverUrl: string
@@ -275,8 +288,11 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   })
 
   app.post('/auth/mobile-pair/claim', async (c) => {
+    const opts = deps(c.req.raw)
+    const codes = opts.identity.core.codes.forWorkspace(opts.identity.workspaceId)
+    const pairingFailures = failuresOf(opts)
     if (!secure(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
-    const at = now()
+    const at = opts.now?.() ?? Date.now()
     // No known client (a nearby proxy no hop is trusted for): no per-peer budget,
     // since that one address would be every client's. The codes carry 256 bits.
     const key = factsOf(c).clientAddress
@@ -310,6 +326,8 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   })
 
   app.post('/auth/mobile-pair/status', async (c) => {
+    const { identity } = deps(c.req.raw)
+    const codes = identity.core.codes.forWorkspace(identity.workspaceId)
     if (!controlTransportAllowed(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
     const caller = await signedInDevice(c)
     if (caller instanceof Response) return caller
@@ -331,6 +349,8 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   })
 
   const decision = (value: 'approved' | 'denied') => async (c: Context) => {
+    const { identity } = deps(c.req.raw)
+    const codes = identity.core.codes.forWorkspace(identity.workspaceId)
     if (!controlTransportAllowed(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
     const caller = await signedInDevice(c)
     if (caller instanceof Response) return caller
@@ -344,8 +364,12 @@ export function registerMobilePairingRoutes(app: Hono, opts: MobilePairingRouteO
   app.post('/auth/mobile-pair/deny', decision('denied'))
 
   app.post('/auth/mobile-pair/complete', async (c) => {
+    const opts = deps(c.req.raw)
+    const { deviceSignIns } = opts.identity.core
+    const codes = opts.identity.core.codes.forWorkspace(opts.identity.workspaceId)
+    const pairingFailures = failuresOf(opts)
     if (!secure(c)) return c.json({ error: 'secure HTTPS is required' }, 400)
-    const at = now()
+    const at = opts.now?.() ?? Date.now()
     // No known client (a nearby proxy no hop is trusted for): no per-peer budget,
     // since that one address would be every client's. The codes carry 256 bits.
     const key = factsOf(c).clientAddress

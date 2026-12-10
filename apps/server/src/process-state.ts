@@ -19,12 +19,6 @@ export interface RouteNotConverted {
 }
 
 export const ROUTES_NOT_CONVERTED: readonly RouteNotConverted[] = [
-  { group: 'auth', paths: ['/auth/*'], task: 'POD-8090' },
-  { group: 'members', paths: ['/members/*', '/invites/*'], task: 'POD-8090' },
-  { group: 'admin', paths: ['/admin/*'], task: 'POD-8090' },
-  { group: 'sign-in', paths: ['/sign-ins/*'], task: 'POD-8090' },
-  { group: 'phone pairing', paths: ['/mobile/*', '/pair/*'], task: 'POD-8090' },
-  { group: 'readiness', paths: ['/readiness'], task: 'POD-8090' },
   { group: 'files', paths: ['/files/*'], task: 'POD-8091' },
   { group: 'artifacts', paths: ['/files/artifact/*'], task: 'POD-8091' },
   { group: 'mcp', paths: ['/mcp', '/mcp/*'], task: 'POD-8091' },

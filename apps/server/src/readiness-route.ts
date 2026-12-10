@@ -8,7 +8,9 @@ export function registerReadinessRoute(
   app: Hono,
   readiness: () => ServerReadiness,
   /** Hosted with a separate identity database: how its changes are followed (POD-7947). */
-  membershipCatchUp?: () => MembershipCatchUpStatus | Promise<MembershipCatchUpStatus>,
+  membershipCatchUp?: (
+    request: Request,
+  ) => MembershipCatchUpStatus | undefined | Promise<MembershipCatchUpStatus | undefined>,
   /** `setupPage: false` (a hosted server) leaves `/setup/mobile` out. Default: served. */
   opts: { setupPage?: boolean } = {},
 ): void {
@@ -25,10 +27,11 @@ export function registerReadinessRoute(
    */
   app.get('/readiness', async (c) => {
     const status = readiness()
+    const followed = await membershipCatchUp?.(c.req.raw)
     return c.json(
       {
         ...status,
-        ...(membershipCatchUp ? { membershipCatchUp: await membershipCatchUp() } : {}),
+        ...(followed ? { membershipCatchUp: followed } : {}),
       },
       status.dataPlane === 'available' ? 200 : 503,
     )

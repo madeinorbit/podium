@@ -18,7 +18,6 @@ import {
   MIN_CLIENT_WIRE_VERSION,
   type MobileWebIdentity,
   type ServedWebIdentity,
-  SIGN_IN_ENDED_CLOSE,
   type UpdateTarget,
   wireSchemaDigest,
 } from '@podium/protocol'
@@ -1321,23 +1320,21 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // has no such person and no `/setup/*` route at all.
   if (capabilities.setupRoutes) app.use('/setup/*', cors())
   app.use('/readiness', cors())
-  // Readiness is one of the route groups not converted (process-state.ts): it reads the
-  // permanent compositions, when this process holds them.
-  const followedIdentity = machine?.identityFollowing
-  const readIdentity = api
   registerReadinessRoute(
     app,
     readiness,
-    followedIdentity
-      ? followedIdentity.status
-      : readIdentity &&
-          identityInWorker &&
-          readIdentity.identity.workspace.followChanges !== undefined
-        ? async () => {
-            const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
-            return await membershipCatchUpOfJob(database, readIdentity.id)
-          }
-        : undefined,
+    async (request) => {
+      // Readiness is unbound on hosted. Self-hosted installation catch-up remains available
+      // before a workspace is selected, without capturing a permanent data composition.
+      const id = maybeBoundWorkspaceOf(request) ?? (!hosted ? installation?.workspaceId : undefined)
+      if (!id) return undefined
+      const followed = liveHost?.loaded(id)?.identityFollowing
+      if (followed) return await followed.status()
+      const data = dataHost.loaded(id)
+      if (!data || !identityInWorker || !data.identity.workspace.followChanges) return undefined
+      const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
+      return await membershipCatchUpOfJob(database, id)
+    },
     {
       setupPage: capabilities.setupRoutes,
     },
@@ -1366,71 +1363,45 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     worker: () => syncWorker,
     principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),
   })
-  // THE ROUTE GROUPS THIS TASK DOES NOT CONVERT (design point 9; ROUTES_NOT_CONVERTED in
-  // process-state.ts): auth, members, admin, sign-in, phone pairing, /files, artifacts, /mcp and
-  // /live serve the permanent workspace. A process that has none answers them
-  // `503 route_not_converted` (the guard behind the edge).
-  let memberInvites: ReturnType<typeof memberLinks> | undefined
-  if (api) {
-    app.use('/auth/*', cors())
-    app.use('/auth/*', authReadinessBoundary(readiness))
-    // The people routes refuse a signed-in non-member of the bound workspace.
-    app.use('/auth/*', workspaceEdge.signedInGate)
-    registerAuthRoute(app, {
+  app.use('/auth/*', cors())
+  app.use('/auth/*', authReadinessBoundary(readiness))
+  app.use('/auth/*', workspaceEdge.signedInGate)
+  registerAuthRoute(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
       publicUrl: claimedPublicUrl,
       syncBoundaryId: replicaBoundaryOf({
         installationNamesWorkspace: capabilities.installationNamesWorkspace,
         installationBoundary: opts.workspaceId ?? installationIdentity.installationId,
-        // The request's bound workspace (POD-7309).
-        workspaceOf: (request) => maybeBoundWorkspaceOf(request),
+        workspaceOf: maybeBoundWorkspaceOf,
       }),
-      identity: api.identity.workspace,
-      // One resolver for every human-client transport; the status route reports
-      // its result and holds no policy of its own.
+      identity: data.identity.workspace,
       memberOfRequest,
       controlPlaneAvailable: () => controlPlaneAvailable(readiness()),
-      memberOfAccount: (accountId) => api.store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
       allowedOrigins,
       isLocalRequest: isHostLocal,
       readiness,
-      // Signing a device out closes that device's open sockets at once.
-      onDeviceSignInEnded: api.signInEnded,
-      onLogin: (event) => machine?.registry.modules.bus.emit('auth.login', event),
+      onDeviceSignInEnded: data.signInEnded,
+      onLogin: (event) => data.events.emit('auth.login', event),
       ...(installation?.signInCarryOver ? { carryOver: installation.signInCarryOver } : {}),
-    })
-    memberInvites = memberLinks({
-      users: api.store.users,
-      identity: api.identity.workspace,
-      onDeviceSignInEnded: api.signInEnded,
-    })
-    registerMemberRoutes(app, {
-      onMembershipChanged: (memberId, change) => {
-        // Role changes rescope the member's authority at commit; the People
-        // ceremony also ends their old socket so the client reconnects with it.
-        // A removed or disabled member's sockets close with a code that tells
-        // the client its access ended, not that the network dropped (POD-6910).
-        const ended = change === 'remove' || change === 'disable'
-        for (const conn of machine?.registry.clientGateway.registry.values() ?? []) {
-          if (conn.principal.user !== memberId) continue
-          if (ended && conn.endSignIn) conn.endSignIn(SIGN_IN_ENDED_CLOSE.accessEnded)
-          else conn.terminate?.()
-        }
-      },
-      users: api.store.users,
-      identity: api.identity.workspace,
-      onDeviceSignInEnded: api.signInEnded,
-      // The sockets of that member on other processes close at the signal, not at their next
-      // heartbeat: each process reruns the heartbeat's check for them (POD-7288).
+    }
+  })
+  registerMemberRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      users: data.store.users,
+      identity: data.identity.workspace,
+      onDeviceSignInEnded: data.signInEnded,
       onSignedOutEverywhere: (memberId) =>
-        api.store.database.wakeUps.publishMemberAccess(api.store.workspaceId, memberId),
+        data.store.database.wakeUps.publishMemberAccess(data.id, memberId),
       resolveUserId: memberIdOfRequest,
-      // Only a caller the same-machine rule admitted, which has no sign-in.
-      // Such a request is already this workspace's sole member with all of
-      // its rights; the sign-in only outlives the rule (POD-7838).
+      // A caller admitted by the same-machine rule takes a sign-in before the first invite
+      // ends that rule (POD-7838). Its identity is the request's workspace's.
       signInOfOwn: async (request, desktop) => {
         const resolution = await memberOfRequest(request)
         if (resolution.kind !== 'member' || resolution.deviceSignIn !== null) return undefined
-        const issued = await api.identity.workspace.core.deviceSignIns.create(
+        const issued = await data.identity.workspace.core.deviceSignIns.create(
           resolution.accountId,
           browserSignInDevice(
             request.headers.get('user-agent') ?? undefined,
@@ -1445,45 +1416,64 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       appUrl: () =>
         resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
       allowedOrigins,
-    })
-    // The admin area's viewer, Access and Audit reads (POD-6299).
-    registerAdminRoutes(app, {
-      users: api.store.users,
-      settings: api.store.settings,
-      sessions: api.store.sessions,
-      identity: api.identity.workspace,
-      audit: api.store.settingsAudit,
+    }
+  })
+  registerAdminRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      users: data.store.users,
+      settings: data.store.settings,
+      sessions: data.store.sessions,
+      identity: data.identity.workspace,
+      audit: data.store.settingsAudit,
       machineNames: async (ids) =>
         new Map(
-          [...(await api.store.machines.getMachines(ids))].map(([id, machine]) => [
+          [...(await data.store.machines.getMachines(ids))].map(([id, machine]) => [
             id,
             machine.name,
           ]),
         ),
       resolveUserId: memberIdOfRequest,
-      loginRequired: () => credentialsRequiredOf(api),
+      loginRequired: () => credentialsRequiredOf(data),
       allowedOrigins,
-    })
-    registerSignInRoutes(app, {
-      identity: api.identity.workspace,
+    }
+  })
+  registerSignInRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      identity: data.identity.workspace,
       memberOfRequest,
-      audit: api.store.settingsAudit,
+      audit: data.store.settingsAudit,
       allowedOrigins,
-      onDeviceSignInEnded: api.signInEnded,
-    })
-    registerMobilePairingRoutes(app, {
-      identity: api.identity.workspace,
+      onDeviceSignInEnded: data.signInEnded,
+    }
+  })
+  registerMobilePairingRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      identity: data.identity.workspace,
       memberOfRequest,
-      memberOfAccount: (accountId) => api.store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
       allowedOrigins,
       serverIdentity: () => ({
         publicUrl: resolvePublicUrl(loadConfig(), process.env),
         instanceId,
-        workspaceId: opts.workspaceId,
+        ...(hosted ? { workspaceId: data.id } : {}),
         installationId: installationIdentity.installationId,
-        installationPublicKey: installationPublicKey,
+        installationPublicKey,
       }),
-    })
+    }
+  })
+  // The host's control socket belongs to the installation, never a request-selected workspace.
+  const memberInvites = api
+    ? memberLinks({
+        users: api.store.users,
+        identity: api.identity.workspace,
+        onDeviceSignInEnded: api.signInEnded,
+      })
+    : undefined
+  // The data routes still serve the permanent workspace until POD-8091.
+  if (api) {
     // An <img src> or a download link from another origin needs no CORS, but a
     // fetch() of /files/asset does — and HtmlFilePanel and OpenInBrowserButton
     // both build asset URLs from the resolved httpOrigin expecting them to be

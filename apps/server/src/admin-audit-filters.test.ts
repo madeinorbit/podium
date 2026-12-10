@@ -67,16 +67,17 @@ beforeAll(async () => {
   }
   for (const row of await store.settingsAudit.securityEvents(100)) ids.set(row.command, row.id)
   app = new Hono()
-  registerAdminRoutes(app, {
+  const identity = (await openTestIdentity(store)).workspace
+  registerAdminRoutes(app, () => ({
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
-    identity: (await openTestIdentity(store)).workspace,
+    identity,
     audit: store.settingsAudit,
     machineNames: async () => new Map(),
     resolveUserId: async () => asUserId(caller),
     loginRequired: async () => true,
-  })
+  }))
 })
 afterAll(async () => await store?.close())
 

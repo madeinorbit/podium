@@ -31,7 +31,7 @@ async function fixture(path = ':memory:') {
   if (!firstAdmin) throw new Error('Fixture has no installer')
   const admin = asUserId(firstAdmin.id)
   const app = new Hono()
-  registerAdminRoutes(app, {
+  registerAdminRoutes(app, () => ({
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -43,7 +43,7 @@ async function fixture(path = ':memory:') {
       return id ? asUserId(id) : undefined
     },
     loginRequired: async () => true,
-  })
+  }))
   const request = (path: string, member: UserId | null = admin, method = 'GET', origin?: string) =>
     app.request(`http://podium.test/auth/admin/${path}`, {
       method,

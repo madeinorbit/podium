@@ -569,6 +569,8 @@ export type CodePurpose =
   | 'transfer-claim'
 
 export interface OneTimeCodeOperations {
+  /** Phone pairing belongs to one workspace, including when its account belongs to several. */
+  forWorkspace(workspaceId: string): OneTimeCodeOperations
   /** A code for an account, made by that account's signed-in device, by an admin, or by the host. */
   issue(input: {
     purpose: 'pair-device' | 'password-reset' | 'host-sign-in' | 'transfer-claim'

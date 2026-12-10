@@ -33,6 +33,12 @@ export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId
 }
 
 export type CoreWorkspaceOp =
+  /** A sign-in due for renewal, through the real identity operations. */
+  | { op: 'renewalSignIn'; workspaceId: string; accountId: string }
+  /** Data-level login events observed by the test listener in this process. */
+  | { op: 'authLogins' }
+  /** The current principal of each client connection in the workspace. */
+  | { op: 'clientRoles'; workspaceId: string }
   /**
    * A member of the workspace, invited by the host and accepted. A new account (no `accountId`)
    * also gets a browser sign-in: its cookie.
@@ -43,6 +49,8 @@ export type CoreWorkspaceOp =
       name: string
       role: 'admin' | 'member'
       accountId?: string
+      /** Adopt the workspace's first admin with this id (for a collision across workspaces). */
+      memberId?: string
     }
   /**
    * End a device sign-in through the workspace's identity, as a sign-out does: its sockets close

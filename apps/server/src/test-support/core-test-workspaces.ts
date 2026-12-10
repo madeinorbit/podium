@@ -10,6 +10,7 @@
 import { appendFileSync } from 'node:fs'
 import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import type { DataEventMap } from '../data-events'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
@@ -25,6 +26,7 @@ import { cookieOf } from './test-identity'
 type Server = Awaited<ReturnType<typeof startServer>>
 
 const dropped: { host: 'data' | 'live'; id: string; reason: string }[] = []
+const authLogins: (DataEventMap['auth.login'] & { workspaceId: string })[] = []
 
 const running = new Set<unknown>()
 /**
@@ -80,6 +82,11 @@ export function failHydrate(workspaceId: string, count: number): void {
  * file, each live composition's close steps in the order they ran. Call once, at start.
  */
 export function watchHostDrops(server: Server, sequenceFile?: string): void {
+  server.hosts.data.onLoaded((data) => {
+    data.events.on('auth.login', (event) => {
+      authLogins.push({ ...event, workspaceId: data.id })
+    })
+  })
   server.hosts.data.onDropped((id, reason) => dropped.push({ host: 'data', id, reason }))
   server.hosts.live?.onDropped((id, reason) => dropped.push({ host: 'live', id, reason }))
   if (!sequenceFile) return
@@ -113,6 +120,7 @@ export function watchHostDrops(server: Server, sequenceFile?: string): void {
 
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {
   if (op.op === 'hosts') return hostsOf(server)
+  if (op.op === 'authLogins') return authLogins
   const id = asWorkspaceId(op.workspaceId)
   if (op.op === 'seedSession') {
     const held = await server.hosts.data.acquire(id, 'request')
@@ -148,24 +156,63 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       held.release()
     }
   }
+  if (op.op === 'clientRoles') {
+    return [...(server.hosts.live?.loaded(id)?.registry.clientGateway.registry.values() ?? [])].map(
+      (conn) => ({ memberId: conn.principal.user, role: conn.principal.role }),
+    )
+  }
+  if (op.op === 'renewalSignIn') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const issued = await held.workspace.identity.workspace.core.deviceSignIns.create(
+        op.accountId,
+        { kind: 'browser' },
+        'cookie',
+        { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
+        { expiresAt: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000), fixed: false },
+      )
+      return { cookie: cookieOf(issued), signInId: issued.deviceSignInId }
+    } finally {
+      held.release()
+    }
+  }
   if (op.op === 'member') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
       const identity = held.workspace.identity.workspace
       // A placeholder address on the reserved example domain; nothing is mailed in a test.
       const email = `${op.name}@example.com`
-      const { invitation } = await identity.memberships.invite({
-        actor: { system: 'host' },
-        role: op.role,
-        email,
-      })
-      const accepted = await identity.memberships.accept({
-        token: invitation.token,
-        account:
-          op.accountId === undefined
-            ? { kind: 'new', name: op.name, email, password: 'core-test-password' }
-            : { kind: 'existing', accountId: op.accountId },
-      })
+      const account =
+        op.accountId === undefined
+          ? { kind: 'new' as const, name: op.name, email, password: 'core-test-password' }
+          : { kind: 'existing' as const, accountId: op.accountId }
+      const invitation =
+        op.memberId === undefined
+          ? (
+              await identity.memberships.invite({
+                actor: { system: 'host' },
+                role: op.role,
+                email,
+              })
+            ).invitation
+          : undefined
+      const accepted = invitation
+        ? await identity.memberships.accept({
+            token: invitation.token,
+            account,
+          })
+        : await identity.memberships
+            .adopt({
+              by: 'organisation',
+              memberId: op.memberId,
+              role: 'admin',
+              status: 'active',
+              account,
+            })
+            .then((member) => {
+              if (!member.account) throw new Error('an adopted active member needs an account')
+              return { memberId: member.memberId, accountId: member.account.id }
+            })
       const signIn =
         op.accountId === undefined
           ? await identity.core.deviceSignIns.create(
@@ -342,7 +389,7 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
         return null
       }
       const ended = await identity.core.deviceSignIns.revoke(op.signInId)
-      held.workspace.signInEnded(op.signInId, ended.accountId)
+      await held.workspace.signInEnded(op.signInId, ended.accountId)
       return ended
     } finally {
       held.release()

@@ -729,6 +729,10 @@ export async function startLiveInstallation(
     data: { store, identity, credentials },
   } = machine
   const installation = process.installation.read() as Installation
+  // LEGACY(remove-after: 2027-03): forwards auth.login to the one-workspace plugin bus until POD-8184 and POD-8095; removing it drops the sign-in count of a plugin on register({ bus })
+  const stopAuthLogin = machine.data.events.on('auth.login', (event) =>
+    registry.modules.bus.emit('auth.login', event),
+  )
   const env = globalThis.process.env
   const appVersion = process.appVersion
   const development = installation.development
@@ -1361,7 +1365,7 @@ export async function startLiveInstallation(
                   ? {
                       hostSignIns: hostSignIns(
                         identity.workspace,
-                        (deviceSignInId) => machine.data.signInEnded(deviceSignInId, null),
+                        (deviceSignInId) => process.sockets.revokeClientCredential(deviceSignInId),
                         installation.signInCarryOver,
                       ),
                     }
@@ -1427,6 +1431,7 @@ export async function startLiveInstallation(
       if (controlSocket) started.add('api.controlSocket')
     },
     persist: [
+      ['auth.login.stopForwarding', () => stopAuthLogin()],
       ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
       ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
       // An armed refresh timer that outlives the server would resolve a

@@ -555,13 +555,13 @@ describe('hosted edge, two workspaces in one database', () => {
     function workspaceApp(store: SessionStore, identity: WorkspaceIdentity): Hono {
       const sub = new Hono()
       const memberOfAccount = (id: string) => store.users.findMemberByAccount(id)
-      registerAuthRoute(sub, {
+      registerAuthRoute(sub, () => ({
         identity,
         memberOfRequest,
         memberOfAccount,
         syncBoundaryId: (request) => maybeBoundWorkspaceOf(request),
-      })
-      registerMemberRoutes(sub, {
+      }))
+      registerMemberRoutes(sub, () => ({
         users: store.users,
         identity,
         resolveUserId: async (request) => {
@@ -569,8 +569,8 @@ describe('hosted edge, two workspaces in one database', () => {
           return member.kind === 'member' ? member.memberId : undefined
         },
         appUrl: () => ORIGIN,
-      })
-      registerMobilePairingRoutes(sub, {
+      }))
+      registerMobilePairingRoutes(sub, () => ({
         identity,
         memberOfRequest,
         memberOfAccount,
@@ -579,7 +579,7 @@ describe('hosted edge, two workspaces in one database', () => {
           instanceId: 'instance',
           workspaceId: store.workspaceId,
         }),
-      })
+      }))
       registerMcpRoute(
         sub,
         { mcpToolSpecs: async () => [], callMcpTool: async () => 'called' },

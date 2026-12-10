@@ -56,13 +56,13 @@ export function memberActions(
 
 export function registerMemberRoutes(
   app: Hono,
-  options: {
+  deps: (request: Request) => {
     users: UsersRepository
     identity: WorkspaceIdentity
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
-    onDeviceSignInEnded?: (id: string, accountId: string | null) => void
+    onDeviceSignInEnded?: (id: string, accountId: string | null) => void | Promise<void>
     /**
      * After sign-out-everywhere committed: tell every process holding the member's sockets,
      * so the ones whose sign-ins ended close now (POD-7288).
@@ -74,15 +74,8 @@ export function registerMemberRoutes(
      * holds a sign-in. `desktop` labels the row (see `browserSignInDevice`).
      */
     signInOfOwn?: (request: Request, desktop: boolean) => Promise<Headers | undefined>
-    onMembershipChanged?: (
-      memberId: string,
-      change: 'remove' | 'disable' | 'enable' | 'role',
-    ) => void
   },
 ) {
-  const { users, identity } = options
-  const { core, memberships } = identity
-  const links = memberLinks(options)
   const routes = new Hono()
   routes.onError((error, c) => {
     if (error instanceof MembershipRefused) {
@@ -121,6 +114,7 @@ export function registerMemberRoutes(
     )
   })
   routes.use('*', async (c, next) => {
+    const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
     if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
@@ -128,6 +122,8 @@ export function registerMemberRoutes(
     await next()
   })
   const actorMembership = async (request: Request) => {
+    const options = deps(request)
+    const { memberships } = options.identity
     const id = await options.resolveUserId(request)
     if (!id) return undefined
     return (await memberships.list()).find((m) => m.memberId === id && m.status === 'active')
@@ -136,12 +132,12 @@ export function registerMemberRoutes(
     const member = await actorMembership(request)
     return member?.role === 'admin' ? member : undefined
   }
-  const confirmed = async (member: MembershipView, current: string | undefined) =>
+  const confirmed = async (request: Request, member: MembershipView, current: string | undefined) =>
     !member.hasPassword ||
     Boolean(
       member.account &&
         current !== undefined &&
-        (await core.accounts.verifyPassword(member.account.id, current)),
+        (await deps(request).identity.core.accounts.verifyPassword(member.account.id, current)),
     )
   const reauthRequired = (c: Context) =>
     c.json({ error: 'Confirm with your current password', code: REAUTH_REQUIRED }, 403)
@@ -149,10 +145,14 @@ export function registerMemberRoutes(
     const actor = await admin(c.req.raw)
     if (!actor) return { refusal: c.json({ error: 'Administrator required' }, 403) }
     const body = MemberTarget.passthrough().parse(await c.req.json())
-    if (!(await confirmed(actor, body.current))) return { refusal: reauthRequired(c) }
+    if (!(await confirmed(c.req.raw, actor, body.current))) return { refusal: reauthRequired(c) }
     return { actor: { memberId: actor.memberId }, body, target: body.id }
   }
   routes.get('/list', async (c) => {
+    const {
+      users,
+      identity: { core, memberships },
+    } = deps(c.req.raw)
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
     const members = await memberships.list()
@@ -183,6 +183,8 @@ export function registerMemberRoutes(
     })
   })
   routes.get('/directory', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const actor = await options.resolveUserId(c.req.raw)
     const self = actor ? await users.get(actor) : undefined
     if (!actor || !self || self.disabledAt) return c.json({ error: 'Sign in required' }, 401)
@@ -194,13 +196,19 @@ export function registerMemberRoutes(
     return c.json({ members, currentMemberId: actor })
   })
   routes.post('/invite', async (c) => {
+    const options = deps(c.req.raw)
+    const {
+      users,
+      identity: { memberships },
+    } = options
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
     const { current, deviceKind, ...data } = CreateMemberInvite.extend({
       current: z.string().max(1024).optional(),
       deviceKind: z.literal('desktop').optional(),
     }).parse(await c.req.json())
-    if (data.role === 'admin' && !(await confirmed(actor, current))) return reauthRequired(c)
+    if (data.role === 'admin' && !(await confirmed(c.req.raw, actor, current)))
+      return reauthRequired(c)
     const result = await memberships.invite({ actor: { memberId: actor.memberId }, ...data })
     // A FIRST INVITATION MUST NOT SIGN ITS ADMIN OUT (POD-7838). An admin who
     // never set a password is served by the same-machine rule, which holds no
@@ -223,6 +231,10 @@ export function registerMemberRoutes(
     return c.json({ invite, url: linkFor(c, invite.token).href, mailSent: result.mailed })
   })
   routes.post('/revoke', async (c) => {
+    const {
+      users,
+      identity: { memberships },
+    } = deps(c.req.raw)
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
     const { id } = z.object({ id: z.string().min(1) }).parse(await c.req.json())
@@ -232,27 +244,33 @@ export function registerMemberRoutes(
   })
   for (const action of ['remove', 'disable', 'enable'] as const)
     routes.post(`/${action}`, async (c) => {
+      const { memberships } = deps(c.req.raw).identity
       const change = await confirmedAdmin(c)
       if ('refusal' in change) return change.refusal
       await memberships[action]({ actor: change.actor, memberId: change.target })
-      options.onMembershipChanged?.(change.target, action)
       return c.json({ ok: true })
     })
   routes.post('/role', async (c) => {
+    const { memberships } = deps(c.req.raw).identity
     const change = await confirmedAdmin(c)
     if ('refusal' in change) return change.refusal
     const { role } = z.object({ role: z.enum(['admin', 'member']) }).parse(change.body)
     await memberships.setRole({ actor: change.actor, memberId: change.target, role })
-    options.onMembershipChanged?.(change.target, 'role')
     return c.json({ ok: true })
   })
   routes.post('/recovery', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const change = await confirmedAdmin(c)
     if ('refusal' in change) return change.refusal
     const invite = await links.createRecovery(asUserId(change.actor.memberId), change.target)
     return c.json({ invite, url: linkFor(c, invite.token).href })
   })
   routes.post('/sign-out-everywhere', async (c) => {
+    const options = deps(c.req.raw)
+    const {
+      users,
+      identity: { core, memberships },
+    } = options
     const actor = await actorMembership(c.req.raw)
     if (!actor?.account) return c.json({ error: 'Sign in required' }, 401)
     const { id } = z
@@ -280,15 +298,17 @@ export function registerMemberRoutes(
       await users.audit('members.signOut', asUserId(actor.memberId), { memberId: target })
       return { ids, accountId }
     })
-    for (const id of ended.ids) options.onDeviceSignInEnded?.(id, ended.accountId)
+    for (const id of ended.ids) await options.onDeviceSignInEnded?.(id, ended.accountId)
     options.onSignedOutEverywhere?.(asUserId(target))
     return c.json({ ok: true })
   })
   routes.post('/inspect', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const { token } = z.object({ token: z.string().max(100) }).parse(await c.req.json())
     return c.json(await links.inspect(token))
   })
   routes.post('/complete', async (c) => {
+    const links = memberLinks(deps(c.req.raw))
     const body = z
       .object({
         token: z.string().max(100),
@@ -301,6 +321,7 @@ export function registerMemberRoutes(
     return c.json(await links.complete(body))
   })
   function linkFor(c: Context, token: string): URL {
+    const options = deps(c.req.raw)
     const origin = c.req.header('origin')
     const browserOrigin = origin && /^https?:\/\//.test(origin) ? origin : undefined
     const url = new URL(options.appUrl() || browserOrigin || new URL(c.req.url).origin)

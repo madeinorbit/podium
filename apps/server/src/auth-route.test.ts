@@ -53,12 +53,12 @@ const peer = () => {
 
 function makeApp(opts: Partial<AuthRouteOptions> = {}) {
   const app = new Hono()
-  registerAuthRoute(app, {
+  registerAuthRoute(app, () => ({
     identity: identity.workspace,
     memberOfRequest: identity.memberOfRequest,
     memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
     ...opts,
-  })
+  }))
   return app
 }
 
@@ -259,13 +259,13 @@ describe('POST /auth/login', () => {
       '/auth/*',
       authReadinessBoundary(() => readiness),
     )
-    registerAuthRoute(app, {
+    registerAuthRoute(app, () => ({
       identity: identity.workspace,
       memberOfRequest: identity.memberOfRequest,
       memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
       readiness: () => readiness,
       controlPlaneAvailable: () => true,
-    })
+    }))
     const login = await post(app, '/auth/login', { password: PASSWORD })
     expect(login.status).toBe(200)
     const status = await get(app, '/auth/status', { cookie: cookieOf(login) ?? '' })
@@ -289,11 +289,11 @@ describe('POST /auth/login', () => {
         controlPlane: 'blocked',
       })),
     )
-    registerAuthRoute(app, {
+    registerAuthRoute(app, () => ({
       identity: identity.workspace,
       memberOfRequest: identity.memberOfRequest,
       memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
-    })
+    }))
     expect((await post(app, '/auth/login', { password: PASSWORD })).status).toBe(503)
   })
 

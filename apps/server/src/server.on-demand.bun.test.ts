@@ -165,14 +165,22 @@ for (const engine of ['sqlite', 'pg'] as const) {
     it('loads a workspace on the first request naming it and drops it once idle', async () => {
       const loads = server.hosts.data.counts().loads
       const registries = SessionRegistry.constructed
-      const response = await fetch(`${origin()}/sync/bootstrap`, { headers: proxied(B) })
-      await response.arrayBuffer()
-      expect(response.status).not.toBe(404)
+      const response = await fetch(`${origin()}/auth/status`, { headers: proxied(B) })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ needsAuth: true, authed: false })
       expect(server.hosts.data.counts().loads).toBe(loads + 1)
       // A request loads data only: no live composition, no registry.
       expect(server.hosts.live?.loaded(B)).toBeUndefined()
       expect(SessionRegistry.constructed).toBe(registries)
       await until(() => server.hosts.data.loaded(B) === undefined, 'B is dropped')
+    })
+
+    it('an unadmitted sign-in page request without a workspace starts no load or idle time', async () => {
+      const before = server.hosts.data.counts()
+      const response = await fetch(`${origin()}/auth/status`)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ error: 'workspace_required' })
+      expect(server.hosts.data.counts()).toEqual(before)
     })
 
     it('runs none of the start work of a self-hosted server (acceptance 15)', () => {

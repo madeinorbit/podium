@@ -526,6 +526,19 @@ export const codeById = prepared<{ id: string }, CodeRow>((db, t) =>
     .where(eq(t.oneTimeCode.id, p(t.oneTimeCode.id, 'id'))),
 )
 
+/** Indexed lookup before a workspace's phone pairing code is claimed. */
+export const pairingCodeByHash = prepared<{ codeHash: string }, CodeRow>((db, t) =>
+  db
+    .select(codeColumns(t))
+    .from(t.oneTimeCode)
+    .where(
+      and(
+        eq(t.oneTimeCode.codeHash, p(t.oneTimeCode.codeHash, 'codeHash')),
+        eq(t.oneTimeCode.purpose, 'pair-device'),
+      ),
+    ),
+)
+
 export const decideCode = prepared<
   { id: string; accountId: string; decision: string; now: Date },
   { id: string }

@@ -54,6 +54,7 @@ import {
   type ClientMessage,
   type PresenceRoomClientMessage,
   type ServerFeatureFacts,
+  SIGN_IN_ENDED_CLOSE,
   type TopicClientMessage,
 } from '@podium/protocol'
 import type { MemberAccessChange } from '../hot-path-ports'
@@ -493,7 +494,8 @@ export class ClientMux {
       if (conn.authzGeneration !== undefined && conn.authzGeneration > change.generation) continue
       touched.push(conn)
       if (change.effect === 'revoked' || change.role === null) {
-        conn.terminate?.()
+        if (conn.endSignIn) conn.endSignIn(SIGN_IN_ENDED_CLOSE.accessEnded)
+        else conn.terminate?.()
         this.detachClient(conn.id, 'access-revoked')
       } else {
         conn.principal = userClientPrincipal(conn.id, conn.principal.user, change.role)

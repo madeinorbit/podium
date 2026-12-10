@@ -96,7 +96,7 @@ export interface AuthRouteOptions {
   readiness?: () => ServerReadiness
   /** A device sign-in ended through this server: its open sockets close now. */
   /** One sign-in of `accountId` ended (POD-7766: its sockets on every process close). */
-  onDeviceSignInEnded?: (deviceSignInId: string, accountId: string | null) => void
+  onDeviceSignInEnded?: (deviceSignInId: string, accountId: string | null) => void | Promise<void>
   /**
    * The sign-in carry-over (POD-6751), on a server that built its own identity
    * core. Absent: a cookie from before shared sign-in is never read.
@@ -127,14 +127,12 @@ function transferDestination(next: string, requestUrl: string): string {
   return '/'
 }
 
-export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
-  const { identity, memberOfRequest } = opts
-  const { core } = identity
-
+export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRouteOptions): void {
   // Refuse before showing a prompt or accepting a password. This is the same
   // resolution as the data plane, including the same-machine HTTP exception.
   app.use('/auth/*', async (c, next) => {
     if (c.req.method === 'OPTIONS') return await next()
+    const { memberOfRequest } = deps(c.req.raw)
     if (memberOfRequest.factsOf(c.req.raw).scheme === 'http') {
       const resolution = await memberOfRequest(c.req.raw)
       if (resolution.kind === 'https_required') {
@@ -152,6 +150,7 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
    * Origin header at all is a same-origin or native caller.
    */
   const foreignOrigin = (c: Context): boolean => {
+    const opts = deps(c.req.raw)
     const origin = c.req.header('origin')
     return (
       origin !== undefined &&
@@ -165,6 +164,9 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
   }
 
   app.get('/auth/status', async (c) => {
+    const opts = deps(c.req.raw)
+    const { identity, memberOfRequest } = opts
+    const { core } = identity
     // The answer depends on who asks, so no cache may keep it for anybody else
     // (POD-6754 finding F5).
     c.header('cache-control', 'no-store')
@@ -224,6 +226,9 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
   )
 
   app.post('/auth/server-transfer-claim', async (c) => {
+    const opts = deps(c.req.raw)
+    const { core } = opts.identity
+    const { memberOfRequest } = opts
     if (foreignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     c.header('cache-control', 'no-store')
     let body: Record<string, string | File>
@@ -264,6 +269,9 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
   })
 
   app.post('/auth/login', async (c) => {
+    const opts = deps(c.req.raw)
+    const { identity, memberOfRequest } = opts
+    const { core } = identity
     if (foreignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     const required = await identity.signInRequired()
     if (!required && !opts.isLocalRequest?.(c.req.raw)) {
@@ -377,11 +385,15 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
   })
 
   app.post('/auth/logout', async (c) => {
+    const opts = deps(c.req.raw)
+    const { core } = opts.identity
+    const { memberOfRequest } = opts
     if (foreignOrigin(c)) return c.json({ error: 'Origin refused' }, 403)
     // Ends the one device sign-in this request carries and clears its cookie.
     // The member's other devices, and their agents, are not touched.
     const ended = await core.signIn.signOut(c.req.raw, memberOfRequest.factsOf(c.req.raw))
-    if (ended.deviceSignInId) opts.onDeviceSignInEnded?.(ended.deviceSignInId, ended.accountId)
+    if (ended.deviceSignInId)
+      await opts.onDeviceSignInEnded?.(ended.deviceSignInId, ended.accountId)
     appendCookies(c, ended.headers)
     // A cookie from before shared sign-in is ended and cleared too, never carried (R18).
     if (await opts.carryOver?.endForCookie(c.req.raw)) {

@@ -18,21 +18,14 @@ beforeEach(async () => {
 afterEach(async () => {
   await store.close()
 })
-function app(
-  options: {
-    admin?: boolean
-    workspace?: WorkspaceIdentity
-    onMembershipChanged?: (memberId: string, change: string) => void
-  } = {},
-) {
+function app(options: { admin?: boolean; workspace?: WorkspaceIdentity } = {}) {
   const hono = new Hono()
-  registerMemberRoutes(hono, {
+  registerMemberRoutes(hono, () => ({
     users: store.users,
     identity: options.workspace ?? identity.workspace,
     resolveUserId: async () => (options.admin ? firstAdminMemberId() : undefined),
     appUrl: () => 'https://workspace.example/',
-    ...(options.onMembershipChanged ? { onMembershipChanged: options.onMembershipChanged } : {}),
-  })
+  }))
   return hono
 }
 function post(hono: Hono, action: string, body: unknown, origin?: string) {
@@ -63,29 +56,6 @@ test('admin creates a copyable link; unauthenticated invitee completes and canno
   expect((await post(app(), 'complete', body)).status).toBe(400)
   expect((await post(hono, 'remove', { id: userId })).status).toBe(200)
   expect(await store.users.get(asUserId(userId))).toBeUndefined()
-})
-
-test('the socket hook hears which membership change it was, so a removal can say access ended (POD-6910)', async () => {
-  const changes: [string, string][] = []
-  const hono = app({ admin: true, onMembershipChanged: (id, change) => changes.push([id, change]) })
-  const bob = await identity.addMember({
-    name: 'Bob',
-    email: 'bob@example.com',
-    password: 'bob-pass-123',
-  })
-  const carol = await identity.addMember({
-    name: 'Carol',
-    email: 'carol@example.com',
-    password: 'carol-pass-123',
-  })
-  expect((await post(hono, 'role', { id: carol, role: 'admin' })).status).toBe(200)
-  expect((await post(hono, 'disable', { id: carol })).status).toBe(200)
-  expect((await post(hono, 'remove', { id: bob })).status).toBe(200)
-  expect(changes).toEqual([
-    [carol, 'role'],
-    [carol, 'disable'],
-    [bob, 'remove'],
-  ])
 })
 
 test('management requires admin and refuses cross-origin mutations', async () => {
@@ -166,12 +136,12 @@ test('revocation and configured identity mail retain a copyable link on provider
 
 test('without a configured URL, desktop requests get an HTTP invite link', async () => {
   const hono = new Hono()
-  registerMemberRoutes(hono, {
+  registerMemberRoutes(hono, () => ({
     users: store.users,
     identity: identity.workspace,
     resolveUserId: async () => firstAdminMemberId(),
     appUrl: () => undefined,
-  })
+  }))
   const response = await post(hono, 'invite', {}, 'tauri://localhost')
   expect(response.status).toBe(200)
   expect((await response.json()).url).toMatch(/^https:\/\/workspace.example\/#invite=/)
@@ -190,12 +160,12 @@ test('members read active names and roles; only the admin list carries emails', 
   })
   const read = async (actor: string | undefined, action = 'directory') => {
     const hono = new Hono()
-    registerMemberRoutes(hono, {
+    registerMemberRoutes(hono, () => ({
       users: store.users,
       identity: identity.workspace,
       resolveUserId: async () => (actor ? asUserId(actor) : undefined),
       appUrl: () => undefined,
-    })
+    }))
     return hono.request(`https://workspace.example/auth/members/${action}`)
   }
   const asBob = await (await read(bob)).json()

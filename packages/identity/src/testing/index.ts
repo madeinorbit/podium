@@ -13,8 +13,10 @@
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { buildIdentity } from '../core'
+import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
 import { isGeneratedIdentifier, sha256Hex, signToken, storedTokenForm } from '../secrets'
+import { claimPairingCode, decideCode } from '../statements'
 import {
   type Account,
   type Capabilities,
@@ -854,6 +856,8 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
 
       // 8 -----------------------------------------------------------------
       test(7, async () => {
+        const pairingCodes = core.codes.forWorkspace('ws_pairing')
+        const otherWorkspace = core.codes.forWorkspace('ws_other_pairing')
         const aliceDevice = await core.deviceSignIns.create(
           alice.id,
           { kind: 'browser' },
@@ -862,17 +866,17 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         )
         const verifier = randomBytes(32).toString('base64url')
         const challenge = sha256Hex(verifier)
-        const pairing = await core.codes.issue({
+        const pairing = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: alice.id,
           createdBy: alice.id,
         })
-        expect(await core.codes.status(pairing.id, alice.id)).toEqual({
+        expect(await pairingCodes.status(pairing.id, alice.id)).toEqual({
           state: 'pending',
           expiresAt: pairing.expiresAt,
         })
         // Another account learns nothing about the attempt.
-        expect(await core.codes.status(pairing.id, bob.id)).toEqual({ state: 'expired' })
+        expect(await pairingCodes.status(pairing.id, bob.id)).toEqual({ state: 'expired' })
 
         const phone = {
           kind: 'phone' as const,
@@ -880,7 +884,19 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           deviceId: 'pixel',
           platform: 'android',
         }
-        const claim = await core.codes.claim({
+        // The same account cannot move an attempt to a different workspace, and a refused
+        // cross-use cannot consume or approve the original attempt.
+        expect(
+          await otherWorkspace.claim({
+            code: pairing.code,
+            challenge,
+            device: phone,
+            delivery: 'bearer',
+          }),
+        ).toBe(undefined)
+        expect(await otherWorkspace.status(pairing.id, alice.id)).toEqual({ state: 'expired' })
+        expect(await otherWorkspace.decide(pairing.id, alice.id, 'approved')).toBe(false)
+        const claim = await pairingCodes.claim({
           code: pairing.code,
           challenge,
           device: phone,
@@ -888,43 +904,106 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         })
         expect(claim === undefined).toBe(false)
         if (!claim) return
+        expect(
+          await otherWorkspace.redeem(
+            { claimId: claim.claimId, verifier },
+            phone,
+            'bearer',
+            https(),
+          ),
+        ).toBe(undefined)
         expect(claim.phrase.length).toBe(3)
         // A claimed code no longer works as a code, and cannot be claimed twice.
-        expect(await core.codes.redeem({ code: pairing.code }, phone, 'bearer', https())).toBe(
+        expect(await pairingCodes.redeem({ code: pairing.code }, phone, 'bearer', https())).toBe(
           undefined,
         )
         expect(
-          await core.codes.claim({
+          await pairingCodes.claim({
             code: pairing.code,
             challenge,
             device: phone,
             delivery: 'bearer',
           }),
         ).toBe(undefined)
-        const waiting = await core.codes.status(pairing.id, alice.id)
+        const waiting = await pairingCodes.status(pairing.id, alice.id)
         expect(waiting.state).toBe('claimed')
         expect(waiting.state === 'claimed' && waiting.phrase).toEqual(claim.phrase)
         expect(waiting.state === 'claimed' && waiting.device.name).toBe('Pixel')
 
         // Until the signed-in device approves, the claim is pending, even with the right verifier.
         expect(
-          await core.codes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
+          await pairingCodes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
         ).toBe('pending')
         // Bob cannot approve Alice's attempt.
-        expect(await core.codes.decide(pairing.id, bob.id, 'approved')).toBe(false)
-        expect(await core.codes.decide(pairing.id, alice.id, 'approved')).toBe(true)
+        expect(await pairingCodes.decide(pairing.id, bob.id, 'approved')).toBe(false)
+        expect(await pairingCodes.decide(pairing.id, alice.id, 'approved')).toBe(true)
+        expect(
+          await otherWorkspace.redeem(
+            { claimId: claim.claimId, verifier },
+            phone,
+            'bearer',
+            https(),
+          ),
+        ).toBe(undefined)
 
         // A wrong verifier is refused and consumes nothing.
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: claim.claimId, verifier: 'wrong' },
             phone,
             'bearer',
             https(),
           ),
         ).toBe(undefined)
+
+        // Rows issued without a workspace are refused throughout the ceremony, including an
+        // already claimed and approved row. There is no unscoped fallback.
+        const unscoped = randomBytes(32).toString('base64url')
+        const unscopedId = randomBytes(16).toString('base64url')
+        await saveCode(runtime, {
+          id: unscopedId,
+          purpose: 'pair-device',
+          accountId: alice.id,
+          codeHash: sha256Hex(unscoped),
+          receiverChallenge: null,
+          device: null,
+          createdBy: alice.id,
+          now: runtime.now(),
+          expiresAt: new Date(runtime.now().getTime() + 60_000),
+        })
+        expect(
+          await pairingCodes.claim({
+            code: unscoped,
+            challenge,
+            device: phone,
+            delivery: 'bearer',
+          }),
+        ).toBe(undefined)
+        const unscopedClaim = randomBytes(16).toString('base64url')
+        await claimPairingCode(runtime.db()).run({
+          codeHash: sha256Hex(unscoped),
+          now: runtime.now(),
+          claimId: unscopedClaim,
+          challenge,
+          device: JSON.stringify({
+            device: phone,
+            delivery: 'bearer',
+            phrase: ['one', 'two', 'three'],
+          }),
+        })
+        expect(await pairingCodes.status(unscopedId, alice.id)).toEqual({ state: 'expired' })
+        expect(await pairingCodes.decide(unscopedId, alice.id, 'approved')).toBe(false)
+        await decideCode(runtime.db()).run({
+          id: unscopedId,
+          accountId: alice.id,
+          decision: 'approved',
+          now: runtime.now(),
+        })
+        expect(
+          await pairingCodes.redeem({ claimId: unscopedClaim, verifier }, phone, 'bearer', https()),
+        ).toBe(undefined)
         const paired = issued(
-          await core.codes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
+          await pairingCodes.redeem({ claimId: claim.claimId, verifier }, phone, 'bearer', https()),
         )
         expect(await resolved(paired)).toBe(alice.id)
         expect(
@@ -932,26 +1011,26 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
             (entry) => entry.kind === 'phone',
           )?.deviceName,
         ).toBe('Pixel')
-        expect(await core.codes.status(pairing.id, alice.id)).toEqual({ state: 'completed' })
+        expect(await pairingCodes.status(pairing.id, alice.id)).toEqual({ state: 'completed' })
         expect(await resolved(aliceDevice)).toBe(alice.id)
 
         // The fifth wrong verifier denies the attempt, also for the right one.
-        const second = await core.codes.issue({
+        const second = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: bob.id,
           createdBy: bob.id,
         })
-        const secondClaim = await core.codes.claim({
+        const secondClaim = await pairingCodes.claim({
           code: second.code,
           challenge,
           device: phone,
           delivery: 'bearer',
         })
         if (!secondClaim) return expect(secondClaim === undefined).toBe(false)
-        expect(await core.codes.decide(second.id, bob.id, 'approved')).toBe(true)
+        expect(await pairingCodes.decide(second.id, bob.id, 'approved')).toBe(true)
         for (let attempt = 0; attempt < 5; attempt++) {
           expect(
-            await core.codes.redeem(
+            await pairingCodes.redeem(
               { claimId: secondClaim.claimId, verifier: `wrong-${attempt}` },
               phone,
               'bearer',
@@ -960,31 +1039,31 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           ).toBe(undefined)
         }
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: secondClaim.claimId, verifier },
             phone,
             'bearer',
             https(),
           ),
         ).toBe(undefined)
-        expect(await core.codes.status(second.id, bob.id)).toEqual({ state: 'denied' })
+        expect(await pairingCodes.status(second.id, bob.id)).toEqual({ state: 'denied' })
         expect((await core.deviceSignIns.listForAccount(bob.id)).length).toBe(0)
 
         // A denied attempt cannot be redeemed.
-        const third = await core.codes.issue({
+        const third = await pairingCodes.issue({
           purpose: 'pair-device',
           accountId: bob.id,
           createdBy: bob.id,
         })
-        const thirdClaim = await core.codes.claim({
+        const thirdClaim = await pairingCodes.claim({
           code: third.code,
           challenge,
           device: phone,
           delivery: 'bearer',
         })
-        expect(await core.codes.decide(third.id, bob.id, 'denied')).toBe(true)
+        expect(await pairingCodes.decide(third.id, bob.id, 'denied')).toBe(true)
         expect(
-          await core.codes.redeem(
+          await pairingCodes.redeem(
             { claimId: thirdClaim?.claimId ?? '', verifier },
             phone,
             'bearer',

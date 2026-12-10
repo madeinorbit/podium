@@ -18,6 +18,7 @@ import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { FeedIdentityRegistry } from '@podium/sync'
+import { DataEvents } from './data-events'
 import { FeedPosition } from './gateway/feed-position'
 import { type MemberCredentials, memberCredentials } from './identity/member-credentials'
 import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
@@ -46,6 +47,8 @@ export interface DataComposition {
   readonly memberOfRequest: MemberOfRequest
   /** A member's password and address, through their account (POD-6746). */
   readonly credentials: MemberCredentials
+  /** Data-level notifications, also in an api process that holds no live composition. */
+  readonly events: DataEvents
   /**
    * WHERE THE WORKSPACE'S FEED STANDS, FOR `/sync` (POD-8102): the ledger composition's
    * authority (never a second one) and the one feed position over it. A live composition's
@@ -53,15 +56,12 @@ export interface DataComposition {
    */
   readonly syncServing: SyncDeltaPorts & { readonly serving: FeedPosition }
   /**
-   * Raise the ledger's access-move mark (bounded), once nothing else commits, then release the
-   * workspace's store (`StoreDatabase.releaseWorkspace`): nothing of it fires afterwards.
+   * A device sign-in ended: notify every workspace of its account. Each machine process's
+   * member-access follower rechecks its own sockets, including the publishing process's.
+   * `accountId` null: no account-wide notification (the host's local control socket).
    */
-  /**
-   * A DEVICE SIGN-IN ENDED (POD-6910, POD-7288): its sockets close in every workspace this
-   * process serves, and every process re-checks the sockets of the members of its account.
-   * `accountId` null: a host-local end, whose members are this process's alone.
-   */
-  signInEnded(deviceSignInId: string, accountId: string | null): void
+  signInEnded(deviceSignInId: string, accountId: string | null): Promise<void>
+  /** Flush the ledger, drop event listeners and release the workspace's store. */
   close(): Promise<void>
 }
 
@@ -70,7 +70,6 @@ export type DataProcess = Pick<
   ServerProcess,
   | 'database'
   | 'files'
-  | 'sockets'
   | 'capabilities'
   | 'options'
   | 'recoveryOnly'
@@ -164,7 +163,7 @@ export async function composeData(process: DataProcess, id: WorkspaceId): Promis
   // A Sync process only reads it, and no socket of this process admits saved data any more, so
   // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
   if (process.runs.api && !process.recoveryOnly && !process.rehearsal) await serving.identity()
-  const endedAccounts = new Set<string>()
+  const events = new DataEvents()
   return {
     id,
     store,
@@ -175,39 +174,28 @@ export async function composeData(process: DataProcess, id: WorkspaceId): Promis
     identity,
     memberOfRequest,
     credentials,
+    events,
     syncServing: { authority: ledger.ledger.authority, serving },
-    signInEnded: (deviceSignInId, accountId) => {
-      process.sockets.revokeClientCredential(deviceSignInId)
+    signInEnded: async (_deviceSignInId, accountId) => {
       if (accountId === null) return
-      if (endedAccounts.size === 0) {
-        queueMicrotask(() => {
-          const accounts = [...endedAccounts]
-          endedAccounts.clear()
-          for (const account of accounts) {
-            void identity.workspace.core.membersOfAccount(account).then(
-              (members) => {
-                for (const member of members) {
-                  store.database.wakeUps.publishMemberAccess(
-                    asWorkspaceId(member.workspaceId),
-                    asUserId(member.memberId),
-                  )
-                }
-              },
-              (err: unknown) =>
-                log.warn('could not tell other processes a sign-in ended; their heartbeat will', {
-                  err,
-                }),
-            )
-          }
-        })
+      try {
+        const members = await identity.workspace.core.membersOfAccount(accountId)
+        for (const member of members) {
+          store.database.wakeUps.publishMemberAccess(
+            asWorkspaceId(member.workspaceId),
+            asUserId(member.memberId),
+          )
+        }
+      } catch (err) {
+        log.warn('could not announce a sign-in ended; the socket heartbeat will recheck', { err })
       }
-      endedAccounts.add(accountId)
     },
     // The identity holds nothing to close: its core lives on the store's database.
     close: async () => {
       try {
         await ledger.flush()
       } finally {
+        events.close()
         await process.database.releaseWorkspace(id)
       }
     },

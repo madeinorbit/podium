@@ -58,7 +58,7 @@ function mount(
     users: store.users,
     trustedProxyHops: opts.trustedProxyHops ?? 1,
   })
-  registerMobilePairingRoutes(app, {
+  registerMobilePairingRoutes(app, () => ({
     identity: identity.workspace,
     memberOfRequest,
     memberOfAccount: (id) => store.users.findMemberByAccount(id),
@@ -70,12 +70,12 @@ function mount(
       installationPublicKey: INSTALLATION_KEY,
     }),
     throttle: { maxFailures: opts.maxFailures },
-  })
-  registerSignInRoutes(app, {
+  }))
+  registerSignInRoutes(app, () => ({
     identity: identity.workspace,
     memberOfRequest,
     audit: store.settingsAudit,
-  })
+  }))
 }
 
 beforeEach(async () => {
@@ -445,12 +445,14 @@ describe('mobile pairing routes', () => {
       ).status,
     ).toBe(401)
 
-    const stale = await identity.workspace.core.codes.issue({
-      purpose: 'pair-device',
-      accountId,
-      createdBy: 'test',
-      ttlMs: 1,
-    })
+    const stale = await identity.workspace.core.codes
+      .forWorkspace(identity.workspace.workspaceId)
+      .issue({
+        purpose: 'pair-device',
+        accountId,
+        createdBy: 'test',
+        ttlMs: 1,
+      })
     // Wait just past the issued deadline, independent of the wall-clock tick.
     await new Promise((resolve) =>
       setTimeout(resolve, Math.max(1, stale.expiresAt.getTime() - Date.now() + 1)),

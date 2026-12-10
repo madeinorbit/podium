@@ -91,7 +91,7 @@ it('an invitation race creates exactly one active membership and the People list
     expect(raw).not.toContain(secret)
 })
 
-it('role, disable, enable and remove use memberships, close Bob sockets and leave Alice connected', async () => {
+it('role changes rescope Bob in place; disable and remove close his sockets and leave Alice connected', async () => {
   const f = await boot()
   const alice = await f.as('alice')
   const bob = await f.as('bob')
@@ -105,13 +105,17 @@ it('role, disable, enable and remove use memberships, close Bob sockets and leav
       alice.cookie,
     )
   expect((await change('role', { role: 'admin' })).status).toBe(200)
-  await bobFeed.until(() => bobFeed.closed())
+  await bobFeed.until(() =>
+    [...f.handle.registry.clientGateway.registry.values()].some(
+      (conn) => conn.principal.user === f.members.bob.id && conn.principal.role === 'admin',
+    ),
+  )
+  expect(bobFeed.closed()).toBe(false)
   expect((await (await bob.fetch('/auth/admin/viewer')).json()).sections).toContain('people')
   let memberships = await f.handle.identity.memberships.list()
   expect(memberships.find((m) => m.memberId === f.members.bob.id)?.role).toBe('admin')
-  const secondBobFeed = await f.feedWith(await f.signInDevice('bob'))
   expect((await change('disable')).status).toBe(200)
-  await secondBobFeed.until(() => secondBobFeed.closed())
+  await bobFeed.until(() => bobFeed.closed())
   expect((await bob.fetch('/auth/members/directory')).status).toBe(401)
   expect((await change('enable')).status).toBe(200)
   const thirdBobCookie = await f.signInDevice('bob')

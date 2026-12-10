@@ -87,7 +87,7 @@ async function setup(size: number): Promise<Fixture> {
   }
   const app = new Hono()
   const resolveUserId = async () => admin
-  registerAdminRoutes(app, {
+  registerAdminRoutes(app, () => ({
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -97,18 +97,18 @@ async function setup(size: number): Promise<Fixture> {
       new Map([...(await store.machines.getMachines(ids))].map(([id, m]) => [id, m.name])),
     resolveUserId,
     loginRequired: async () => true,
-  })
-  registerMemberRoutes(app, {
+  }))
+  registerMemberRoutes(app, () => ({
     users: store.users,
     identity: identity.workspace,
     resolveUserId,
     appUrl: () => 'http://podium.test',
-  })
-  registerSignInRoutes(app, {
+  }))
+  registerSignInRoutes(app, () => ({
     identity: workspace,
     memberOfRequest: identity.memberOfRequest,
     audit: store.settingsAudit,
-  })
+  }))
   // First touch of a device records last-seen; subsequent requests reuse it.
   await identity.memberOfRequest(
     new Request('https://podium.test', { headers: { cookie: adminCookie } }),

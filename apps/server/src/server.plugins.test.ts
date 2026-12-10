@@ -17,6 +17,7 @@ describe('startServer plugin seam', () => {
   let handle: Awaited<ReturnType<typeof startServer>>
   let seen: PodiumPluginHooks | undefined
   const registered: string[] = []
+  const logins: unknown[] = []
 
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-plugin-'))
@@ -30,6 +31,9 @@ describe('startServer plugin seam', () => {
           // Async on purpose: startServer must AWAIT registration before it listens.
           register: async (hooks) => {
             seen = hooks
+            hooks.bus.on('auth.login', (event) => {
+              logins.push(event)
+            })
             registered.push('test-cloud')
             hooks.hono.get('/cloud/ping', async (c) =>
               c.json({
@@ -71,5 +75,30 @@ describe('startServer plugin seam', () => {
   it('core surfaces are untouched by plugin registration', async () => {
     const health = await fetch(`http://127.0.0.1:${handle.port}/health`)
     expect(await health.text()).toBe('ok')
+  })
+
+  it('forwards a self-hosted auth.login from the data composition to the plugin bus', async () => {
+    const { invitation } = await handle.identity.memberships.invite({
+      actor: { system: 'host' },
+      role: 'member',
+      email: 'observer@example.com',
+    })
+    const joined = await handle.identity.memberships.accept({
+      token: invitation.token,
+      account: {
+        kind: 'new',
+        name: 'Observer',
+        email: 'observer@example.com',
+        password: 'observer-password',
+      },
+    })
+    const response = await fetch(`http://127.0.0.1:${handle.port}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'observer@example.com', password: 'observer-password' }),
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ ok: true, memberId: joined.memberId })
+    expect(logins).toEqual([{ userId: joined.memberId, delivery: 'cookie' }])
   })
 })

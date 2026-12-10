@@ -179,7 +179,7 @@ export function projectSecurityEvent(row: SecurityEventRow, names: Names): Secur
 
 export function registerAdminRoutes(
   app: Hono,
-  options: {
+  deps: (request: Request) => {
     users: UsersRepository
     settings: SettingsRepository
     sessions: SessionsRepository
@@ -193,8 +193,6 @@ export function registerAdminRoutes(
     now?: () => number
   },
 ) {
-  const { users } = options
-  const now = options.now ?? (() => Date.now())
   const routes = new Hono()
   routes.onError((error, c) =>
     c.json(
@@ -203,6 +201,7 @@ export function registerAdminRoutes(
     ),
   )
   routes.use('*', async (c, next) => {
+    const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
     if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
@@ -211,6 +210,8 @@ export function registerAdminRoutes(
   })
   /** The enabled member asking, with their role; undefined when nobody is signed in. */
   const caller = async (c: Context): Promise<{ id: UserId; role: UserRole } | undefined> => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const id = await options.resolveUserId(c.req.raw)
     const member = id ? await users.get(id) : undefined
     return id && member && !member.disabledAt ? { id, role: member.role } : undefined
@@ -218,6 +219,8 @@ export function registerAdminRoutes(
   const adminRequired = (c: Context) => c.json({ error: 'Administrator required' }, 403)
 
   routes.get('/viewer', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (!who) return c.json({ error: 'Sign in required' }, 401)
     // WHO SETS UP THIS SERVER (POD-6882). First-run setup (where the server
@@ -239,6 +242,8 @@ export function registerAdminRoutes(
   })
 
   routes.post('/setup/finish', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (!who) return c.json({ error: 'Sign in required' }, 401)
     const firstAdmin = who.role === 'admin' ? await users.earliestAdmin() : undefined
@@ -248,9 +253,10 @@ export function registerAdminRoutes(
   })
 
   routes.get('/access', async (c) => {
+    const options = deps(c.req.raw)
     const who = await caller(c)
     if (who?.role !== 'admin') return adminRequired(c)
-    const at = now()
+    const at = options.now?.() ?? Date.now()
     const [members, signInRequired] = await Promise.all([
       options.identity.memberships.list(),
       options.loginRequired(),
@@ -274,6 +280,8 @@ export function registerAdminRoutes(
   })
 
   routes.get('/audit', async (c) => {
+    const options = deps(c.req.raw)
+    const { users } = options
     const who = await caller(c)
     if (who?.role !== 'admin') return adminRequired(c)
     const query = z

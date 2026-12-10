@@ -21,6 +21,7 @@ import type {
   TopicPayload,
 } from '@podium/protocol'
 import type { SessionCwdReport } from '@podium/protocol/daemon'
+import type { DataEventMap } from '../data-events'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
@@ -46,7 +47,7 @@ export interface EventMap {
    * Emitted AFTER the session row is written, so a login that failed to persist
    * is never reported as one.
    */
-  'auth.login': { userId: UserId; delivery: 'cookie' | 'native'; platform?: string }
+  'auth.login': DataEventMap['auth.login']
   /** A session's agent runtime state changed (daemon agentState message). */
   'session.stateChanged': {
     sessionId: SessionId
