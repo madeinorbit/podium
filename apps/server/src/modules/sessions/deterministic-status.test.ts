@@ -112,7 +112,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
       getRecapWatermark: async () => null,
       setRecapWatermark: async () => {},
     },
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     readTranscript: async () => ({ items: [], hasMore: false }),
     now: () => '2026-07-17T22:00:00.000Z',
   })
