@@ -31,13 +31,19 @@ export type CredentialIdentity = z.infer<typeof CredentialIdentity>
 
 /**
  * One harness home on one machine that holds this login, with its reported
- * login state. `removal-pending`: Podium was told to remove it and the machine
- * has not confirmed yet (spec §8 "cleanup").
+ * login state. `removal-pending`: Podium asked the machine to remove it, and the
+ * machine has not confirmed yet (spec §8 "cleanup"); the ask waits for an
+ * offline machine. `removal-failed`: the removal ended without the machine's
+ * confirmation, so something may remain there (POD-8075); `removalReason` names
+ * why, and the person may try again or dismiss it. The `default` home is a
+ * login file Podium copied into the harness's own folder; any other is a home
+ * folder Podium made.
  */
 export const CredentialHome = z.object({
   machineId: MachineIdField,
   homeId: z.string(),
-  state: z.enum(['in', 'out', 'unknown', 'removal-pending']),
+  state: z.enum(['in', 'out', 'unknown', 'removal-pending', 'removal-failed']),
+  removalReason: z.string().max(128).optional(),
 })
 export type CredentialHome = z.infer<typeof CredentialHome>
 

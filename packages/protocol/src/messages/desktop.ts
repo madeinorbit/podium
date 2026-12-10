@@ -39,8 +39,8 @@ export const CAP_DESKTOP_V1 = 'desktop.v1'
 export const CAP_DESKTOP_STREAM_V1 = 'desktop.stream.v1'
 /**
  * This daemon gives each person's desktop apps their own home (POD-7732): it
- * reads `person` on `desktopRequest`, and answers `desktopHomeRequest` (the
- * person's signed-in summary, Clear sign-ins).
+ * reads `person` on `desktopRequest`. The person's signed-in summary and Clear
+ * sign-ins are a machine query and a machine command (POD-8075).
  */
 export const CAP_DESKTOP_HOME_V1 = 'desktop.home.v1'
 
@@ -311,27 +311,6 @@ export const DesktopBrowserSummary = z.object({
   error: z.string().max(2_000).optional(),
 })
 export type DesktopBrowserSummary = z.infer<typeof DesktopBrowserSummary>
-
-/**
- * Server → daemon: the person's signed-in summary, or Clear sign-ins (POD-7732).
- * Sent only to a daemon that accepted CAP_DESKTOP_HOME_V1. `person` is the
- * caller's own key, never one a caller supplied.
- */
-export const DesktopHomeRequestMessage = z.object({
-  type: z.literal('desktopHomeRequest'),
-  requestId: z.string(),
-  person: DesktopPerson,
-  op: z.enum(['summary', 'clear']),
-})
-export type DesktopHomeRequestMessage = z.infer<typeof DesktopHomeRequestMessage>
-
-/** Daemon → server: the answer to one `desktopHomeRequest`, the summary after the op. */
-export const DesktopHomeResultMessage = DesktopBrowserSummary.extend({
-  type: z.literal('desktopHomeResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-})
-export type DesktopHomeResultMessage = z.infer<typeof DesktopHomeResultMessage>
 
 /** The longest base64 PNG the daemon publishes. */
 const DESKTOP_PNG_MAX = 24 * 1024 * 1024

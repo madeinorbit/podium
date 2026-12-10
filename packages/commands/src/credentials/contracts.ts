@@ -13,7 +13,7 @@ export {
 /**
  * THE CREDENTIAL CONTRACTS (credential management design §6, §8, §12; epic Task 4).
  *
- * `credentials.add · rename · renew · remove · share · unshare · allowMachine ·
+ * `credentials.add · rename · renew · remove · placementRemoval · share · unshare · allowMachine ·
  * disallowMachine · chatgptSignInStart · chatgptSignInComplete · signInStart ·
  * signInCancel · login · useOnMyMachines`. A credential belongs to the person who added it. Its owner,
  * or a person the owner gave `manage`, may change it; a person with `use` may run
@@ -360,6 +360,38 @@ export const credentialsDisallowMachineContract = {
   conflictRule: 'Idempotent revocation',
 } as const satisfies CommandContract<typeof credentialsDisallowMachineInput>
 
+export const credentialsPlacementRemovalInput = z.object({
+  credentialId,
+  machineId: MachineIdField,
+  /** `propagated-file`: a login file Podium copied; `home`: a home folder Podium made. */
+  placement: z.enum(['home', 'propagated-file']),
+  /** `retry`: ask the machine again; `dismiss`: stop showing it, as removed. */
+  action: z.enum(['retry', 'dismiss']),
+})
+
+/**
+ * `credentials.placementRemoval` (POD-8075): a removal that failed ("A login file may remain
+ * on <machine>") is tried again, with a new machine command, or dismissed.
+ */
+export const credentialsPlacementRemovalContract = {
+  ...common,
+  name: 'credentials.placementRemoval',
+  input: credentialsPlacementRemovalInput,
+  policy: {
+    action: 'write',
+    roleFloor: 'member',
+    resource: 'secret',
+    confirmation: 'none',
+    rationale:
+      'Tries a failed removal of what Podium placed on a machine again, or dismisses it. Owner ' +
+      'or `manage`, as removing the credential.',
+  },
+  redaction: NO_SECRET,
+  ownership: NO_NEW_ROWS('Moves one placement of an existing credential; a retry adds a command.'),
+  errorConsistency: NAMED_TARGET,
+  conflictRule: 'Idempotent: a placement whose removal did not fail is left as it is',
+} as const satisfies CommandContract<typeof credentialsPlacementRemovalInput>
+
 const SIGN_IN_REDACTION: RedactionPolicy = {
   reviewed: true,
   inputPaths: ['pastedUrl'],
@@ -490,6 +522,7 @@ export const CREDENTIAL_CONTRACTS = {
   chatgptSignInStart: credentialsChatgptSignInStartContract,
   allowMachine: credentialsAllowMachineContract,
   disallowMachine: credentialsDisallowMachineContract,
+  placementRemoval: credentialsPlacementRemovalContract,
   remove: credentialsRemoveContract,
   rename: credentialsRenameContract,
   renew: credentialsRenewContract,

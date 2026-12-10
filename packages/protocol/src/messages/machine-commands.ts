@@ -30,6 +30,8 @@
  */
 import { z } from 'zod'
 import { ApprovalChannelTarget } from './approvals'
+import { DesktopBrowserSummary, DesktopPerson } from './desktop'
+import { HomeHarness } from './homes'
 
 /** The daemon understands machine commands: handshake capability and build-report capability. */
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
@@ -43,10 +45,13 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `file.write` saves a file from the editor (POD-8060);
  * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`);
  * `repo.clone` clones a repository onto the machine (POD-8082);
+ * `folder.create`, `folder.rename`, `repo.create` are the folder picker's writes (POD-8061);
  * `machine.uninstall` removes Podium from the machine (POD-8116, `uninstall.ts`);
  * `machine.update`, `machine.channel`, `machine.stop` and `machine.set-server` run an operation
  * on the machine a person approved (POD-8076);
- * `upload.place` writes a staged shell attachment (POD-8063).
+ * `upload.place` writes a staged shell attachment (POD-8063);
+ * `login.remove` and `home.remove` remove a login file and a harness home Podium placed, and
+ * `desktop.clear-sign-ins` clears a person's browser sign-ins on the machine (POD-8075).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -74,6 +79,9 @@ export const MACHINE_COMMAND_KINDS = [
   'machine.stop',
   'machine.set-server',
   'upload.place',
+  'login.remove',
+  'home.remove',
+  'desktop.clear-sign-ins',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -548,3 +556,60 @@ export const FolderCommandResult = z.object({
   registered: z.boolean().optional(),
 })
 export type FolderCommandResult = z.infer<typeof FolderCommandResult>
+
+/**
+ * THE BODY OF A `login.remove` COMMAND (POD-8075): remove the login file propagation copied for
+ * `harness` on the machine, only while the login it holds still has `fingerprint` (a hash of the
+ * account id, no secret). The daemon finds the file by its own facts: the machine's own login,
+ * in the account's folder, or in the Podium home where only Podium's install runs the harness.
+ */
+export const LoginRemoveCommandBody = z.object({
+  harness: HomeHarness,
+  fingerprint: z.string().min(1).max(256),
+})
+export type LoginRemoveCommandBody = z.infer<typeof LoginRemoveCommandBody>
+
+/**
+ * How a `login.remove` ended, when it `succeeded`: `removed`; `absent`, there was no file;
+ * `changed`, the file holds another login now (someone signed in since), so it stays. All three
+ * mean this credential's copy is not on the machine. A `failed` one carries `error`, the
+ * daemon's words.
+ */
+export const LOGIN_REMOVE_OUTCOMES = ['removed', 'absent', 'changed'] as const
+export const LoginRemoveCommandResult = z.object({
+  outcome: z.enum(LOGIN_REMOVE_OUTCOMES).optional(),
+  error: z.string().max(2000).optional(),
+})
+export type LoginRemoveCommandResult = z.infer<typeof LoginRemoveCommandResult>
+
+/**
+ * THE BODY OF A `home.remove` COMMAND (POD-8075): remove the Podium home `homeId`. The daemon
+ * stops what runs in it and deletes the folder; `default` (the harness's own folder) is refused.
+ * The vendor's sign-out is not run (the server's switch for it is off).
+ */
+export const HomeRemoveCommandBody = z.object({
+  homeId: z.string().min(1).max(512),
+})
+export type HomeRemoveCommandBody = z.infer<typeof HomeRemoveCommandBody>
+
+/** How a `home.remove` ended: `removed`, or `absent` (already gone); `error` when it failed. */
+export const HOME_REMOVE_OUTCOMES = ['removed', 'absent'] as const
+export const HomeRemoveCommandResult = z.object({
+  outcome: z.enum(HOME_REMOVE_OUTCOMES).optional(),
+  freedBytes: z.number().int().nonnegative().optional(),
+  error: z.string().max(2000).optional(),
+})
+export type HomeRemoveCommandResult = z.infer<typeof HomeRemoveCommandResult>
+
+/**
+ * THE BODY OF A `desktop.clear-sign-ins` COMMAND (POD-8075): clear the browser sign-ins of the
+ * desktop home `person` (the key the server makes from the member's own id) on the machine.
+ * Its result is the summary after the clear, a count, never a site's name or a cookie.
+ */
+export const DesktopClearSignInsCommandBody = z.object({ person: DesktopPerson })
+export type DesktopClearSignInsCommandBody = z.infer<typeof DesktopClearSignInsCommandBody>
+export const DesktopClearSignInsCommandResult = DesktopBrowserSummary
+export type DesktopClearSignInsCommandResult = z.infer<typeof DesktopClearSignInsCommandResult>
+
+/** How long the daemon lets one `desktop.clear-sign-ins` run before it ends it `timed-out`. */
+export const DESKTOP_CLEAR_SIGN_INS_LIMIT_MS = 60_000
