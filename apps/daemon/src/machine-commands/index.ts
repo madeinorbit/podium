@@ -23,5 +23,7 @@ export {
   type MachineCommandRunnerDeps,
 } from './runner'
 
-// Kinds that need no part of the daemon register at module load (POD-8060: saving a file).
+// Kinds that need no part of the daemon register at module load (POD-8060: saving a file;
+// POD-8082: cloning a repository).
 import './file-write'
+import './clone'

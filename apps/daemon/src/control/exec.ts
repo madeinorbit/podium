@@ -5,7 +5,7 @@ import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { githubCliClone, githubCliList, githubCliStatus } from '../github-cli'
+import { githubCliList, githubCliStatus } from '../github-cli'
 import { bundleStagePath } from '../handoff-package'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
@@ -214,26 +214,12 @@ async function runUsageScan(
   })
 }
 
-async function runGitHubCli(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'githubCliRequest' }>,
-): Promise<void> {
-  const result = await githubCliClone(msg.repository, msg.destination)
-  ctx.send({ type: 'githubCliResult', requestId: msg.requestId, ...result })
-}
-
-export const execHandlers: Pick<
-  ControlHandlers,
-  'repoOpRequest' | 'usageRequest' | 'githubCliRequest'
-> = {
+export const execHandlers: Pick<ControlHandlers, 'repoOpRequest' | 'usageRequest'> = {
   repoOpRequest: (ctx, msg) => {
     void runRepoOp(ctx, msg)
   },
   usageRequest: (ctx, msg) => {
     void runUsageScan(ctx, msg)
-  },
-  githubCliRequest: (ctx, msg) => {
-    void runGitHubCli(ctx, msg)
   },
 }
 

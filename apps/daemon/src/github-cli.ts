@@ -1,16 +1,15 @@
 import { execFile } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
-import {
-  type GitHubCliResultMessage,
-  type GitHubCliStatusWire,
-  GitHubRepositoryWire,
-} from '@podium/protocol'
+import { type GitHubCliStatusWire, GitHubRepositoryWire } from '@podium/protocol'
 
 const execFileAsync = promisify(execFile)
 
-type Result = Omit<GitHubCliResultMessage, 'type' | 'requestId'>
+/** The `github.list` machine query's answer. */
+export interface GitHubListAnswer {
+  readonly status: GitHubCliStatusWire
+  readonly repositories?: GitHubRepositoryWire[]
+  readonly error?: string
+}
 export type GitHubExec = (
   args: string[],
   options?: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number },
@@ -26,8 +25,6 @@ const liveExec: GitHubExec = async (args, options = {}) => {
   })
   return { stdout, stderr }
 }
-
-const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 
 function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
@@ -73,7 +70,7 @@ export function parseGitHubRepositoryLines(stdout: string): unknown[] {
     .map((line) => JSON.parse(line) as unknown)
 }
 
-export async function githubCliList(exec: GitHubExec = liveExec): Promise<Result> {
+export async function githubCliList(exec: GitHubExec = liveExec): Promise<GitHubListAnswer> {
   const status = await githubCliStatus(exec)
   if (status.state !== 'ready') return { status }
   try {
@@ -96,31 +93,5 @@ export async function githubCliList(exec: GitHubExec = liveExec): Promise<Result
     return { status, repositories }
   } catch (error) {
     return { status, error: `Could not list GitHub repositories: ${errorText(error)}` }
-  }
-}
-
-export async function githubCliClone(
-  repository: string | undefined,
-  destination: string | undefined,
-  exec: GitHubExec = liveExec,
-): Promise<Result> {
-  const status = await githubCliStatus(exec)
-  if (status.state !== 'ready') return { status }
-  if (!repository || !repositoryName.test(repository)) {
-    return { status, error: 'Choose a GitHub repository to clone.' }
-  }
-  if (!destination || !isAbsolute(destination)) {
-    return { status, error: 'Clone destination must be an absolute path.' }
-  }
-  try {
-    await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
-    await exec(['repo', 'clone', repository, destination], {
-      timeout: 120_000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    })
-    return { status, path: destination }
-  } catch (error) {
-    return { status, error: `Could not clone ${repository}: ${errorText(error)}` }
   }
 }
