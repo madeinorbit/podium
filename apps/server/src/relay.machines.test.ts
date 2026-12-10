@@ -620,13 +620,14 @@ async function handoffRegistry(
   const sha = 'a'.repeat(40)
   await attachDaemonWithInventory(reg, 'm1', (msg) => {
     source.push(msg)
-    if (msg.type === 'repoOpRequest') {
-      const exists = msg.args?.ref === 'main'
+    // A git read is a machine query (modules/git/read.ts): the source knows `main` only.
+    if (msg.type === 'machineQuery' && msg.kind === 'git.read') {
+      const exists = (msg.request as { args?: { ref?: string } }).args?.ref === 'main'
       reg.gateway.routeDaemonFrame('m1', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: exists,
-        output: exists ? sha : 'missing',
+        type: 'machineQueryAnswer',
+        id: msg.id,
+        ok: true,
+        answer: { ok: exists, output: exists ? sha : 'missing' },
       })
     }
     if (msg.type === 'handoffExportRequest') {
@@ -719,13 +720,15 @@ async function handoffRegistry(
         ok: true,
         output: '',
       })
-    } else if (msg.type === 'repoOpRequest') {
-      const exists = msg.args?.ref === sha
+    }
+    // The target holds the source's `main` commit.
+    if (msg.type === 'machineQuery' && msg.kind === 'git.read') {
+      const exists = (msg.request as { args?: { ref?: string } }).args?.ref === sha
       reg.gateway.routeDaemonFrame('m2', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: exists,
-        output: exists ? sha : 'missing',
+        type: 'machineQueryAnswer',
+        id: msg.id,
+        ok: true,
+        answer: { ok: exists, output: exists ? sha : 'missing' },
       })
     }
     if (msg.type === 'handoffImportChunk')

@@ -24,6 +24,7 @@ import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { runEnded } from '../test-support/session-run'
 
 const MACHINE = asMachineId('m-write-model')
 const root = mkdtempSync(join(tmpdir(), 'session-write-model-'))
@@ -97,6 +98,10 @@ async function twoProcesses(agentKind: 'claude-code' | 'shell' = 'claude-code') 
     agentKind,
     geometry: { cols: 80, rows: 24 },
   })
+  // The fixture daemon ends the first run on the bind with a report of its own, sent without
+  // waiting: it is saved before a test's report takes the next number, or that one reads as
+  // repeated (POD-8312).
+  await runEnded(m.reg, sessionId)
   const id = sessionId as SessionId
   const resident = () => m.reg.modules.sessions.sessions.get(id)
   return { path, m, a, b, id, resident }

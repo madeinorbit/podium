@@ -45,6 +45,7 @@ import { openTestStore } from './test-support/open-test-store'
 import {
   type ProcessStartFrame,
   runCommandsSent,
+  runEnded,
   runStarted,
   scriptRestarts,
 } from './test-support/session-run'
@@ -257,6 +258,21 @@ async function fixture(
       { harness: 'codex', id: 'codex-app-server', family: 'server' },
     ],
   } as never)
+  // The credential turn boundary runs off the state-change bus as a task of its own
+  // (relay.ts, `session.stateChanged`). Counted here so a test acts only after it ended: one
+  // still running takes a restart asked for meanwhile, and the ask answers nothing.
+  const health = reg.modules.credentialHealth
+  const onTurnBoundary = health.onTurnBoundary.bind(health)
+  const boundaries = { started: 0, open: 0 }
+  health.onTurnBoundary = async (...args) => {
+    boundaries.started += 1
+    boundaries.open += 1
+    try {
+      return await onTurnBoundary(...args)
+    } finally {
+      boundaries.open -= 1
+    }
+  }
   const f: Fixture = {
     reg,
     store,
@@ -313,7 +329,21 @@ async function fixture(
           value: opts.resume ?? `conv-${sessionId.slice(0, 8)}`,
         },
       })
+      // The fixture daemon ends the first run when it sees the bind: until then the row is
+      // `starting`, which a restart reads as a turn (POD-8068).
+      await runEnded(reg, sessionId)
+      // The resident copy takes the run end's status from the change log (SessionFollower); a
+      // restart is judged on it (SessionRun.requestFor), the row is read by `standing`.
+      await until(
+        () => reg.modules.sessions.sessions.get(sessionId)?.status === 'live',
+        'the resident copy to be live',
+      )
+      const started = boundaries.started
       await f.state(sessionId, 'idle')
+      await until(
+        () => boundaries.started > started && boundaries.open === 0,
+        'the first idle state’s credential turn boundary to end',
+      )
       return sessionId
     },
     state: async (sessionId, phase) => {
@@ -672,6 +702,12 @@ describe('acceptance 2: a session in a turn', () => {
     // Nothing touched: no stop, no start, and the row is live again.
     expect(f.restarts.stops).toEqual([])
     await until(async () => (await f.row(sessionId))?.status === 'live', 'the row to be live')
+    // The machine process's resident copy follows the end's status from the change log
+    // (SessionFollower); the turn's end below is judged on it.
+    await until(
+      () => f.reg.modules.sessions.sessions.get(sessionId)?.status === 'live',
+      'the resident copy to be live',
+    )
     expect(sequence(f, before)).toEqual(['run'])
 
     await f.state(sessionId, 'idle')

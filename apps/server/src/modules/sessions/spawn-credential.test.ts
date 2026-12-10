@@ -38,6 +38,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { resolveTrustedProxyHops } from '../../server'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { fixtureInventory } from '../../test-support/daemon-inventory'
 import {
   answerHeldAsSurvivors,
   attachHostDaemon,
@@ -196,18 +197,23 @@ async function reportLogins(
   store: SessionStore,
   logins: { kind: AgentKind; fingerprint: string }[],
 ) {
+  // The attached daemon's inventory (every harness installed), with these logins' identities:
+  // the saved inventory is what a start checks the harness against (fa669d2898).
   await store.machines.setMachineInventory(
     store.hostMachine!.id,
-    JSON.stringify({
-      os: 'linux',
-      arch: 'x64',
-      tools: [],
-      agents: logins.map((l) => ({
-        kind: l.kind,
-        installed: true,
-        login: { state: 'in', identity: { fingerprint: l.fingerprint } },
-      })),
-    }),
+    JSON.stringify(
+      fixtureInventory({
+        agents: fixtureInventory().agents.map((agent) => {
+          const login = logins.find((l) => l.kind === agent.kind)
+          return login
+            ? {
+                ...agent,
+                login: { state: 'in' as const, identity: { fingerprint: login.fingerprint } },
+              }
+            : agent
+        }),
+      }),
+    ),
   )
 }
 

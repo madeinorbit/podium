@@ -14,6 +14,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runEnded } from '../../test-support/session-run'
 import { storeSql } from '../../test-support/store-sql'
 import { shellActivityInputs } from './session-activity'
 
@@ -43,6 +44,9 @@ async function shell(
     agentKind,
     geometry: { cols: 80, rows: 24 },
   })
+  // The fixture daemon ends the first run on the bind with a report of its own, sent without
+  // waiting: it is saved before a test's first report takes the next number (POD-8305).
+  await runEnded(reg, sessionId)
   /** The daemon's stamp: strictly increasing per value, as its value store keeps it. */
   let stamp = Date.parse(at(0))
   const report = (
