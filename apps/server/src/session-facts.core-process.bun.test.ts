@@ -117,7 +117,8 @@ test.each([
 ] as const)('%s: drafts saved by the machine socket survive its crash and appear in API records', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine,worker' } })
   try {
-    const daemon = await cluster.enrollDaemon(0)
+    const { code } = await cluster.client(0).machines.pairingCode.mutate({ podiumManaged: false })
+    const daemon = await cluster.pairDaemon(1, code)
     const sessionId = `draft-roles-${engine}`
     await cluster.sessionRow(0, {
       op: 'seed',
