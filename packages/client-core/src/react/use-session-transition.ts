@@ -15,6 +15,7 @@ type SessionTransitionInput = Pick<
   | 'revision'
   | 'observedRevision'
   | 'lifecycleFailure'
+  | 'machineName'
 >
 
 /**

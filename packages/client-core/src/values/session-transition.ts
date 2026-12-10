@@ -20,7 +20,7 @@ export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
   /** A start or a resume is saved and waits for its machine to connect (POD-7680, POD-7758):
    *  no time limit. */
-  | { readonly kind: 'waiting-for-machine' }
+  | { readonly kind: 'waiting-for-machine'; readonly machine?: string }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
       readonly kind: 'refused'
@@ -32,7 +32,10 @@ type TransitionFields = Pick<
   SessionMeta,
   'desired' | 'revision' | 'observedRevision' | 'lifecycleFailure'
 > &
-  Partial<Pick<SessionMeta, 'status'>>
+  Partial<Pick<SessionMeta, 'status'>> & {
+    /** The machine the session waits for, by name, when the caller knows it. */
+    readonly machineName?: string
+  }
 
 const ON_ITS_WAY = {
   running: 'starting',
@@ -56,7 +59,7 @@ export function sessionTransition(
     machineOnline === false &&
     (session.desired === undefined || session.desired === 'running')
   ) {
-    return { kind: 'waiting-for-machine' }
+    return waitingFor(session)
   }
   if (session?.desired === undefined) return undefined
   if (session.desired === 'running' && session.status === 'live') return undefined
@@ -64,7 +67,7 @@ export function sessionTransition(
   const observed = session.observedRevision ?? 1
   if (revision > observed) {
     if (session.desired === 'running' && machineOnline === false) {
-      return { kind: 'waiting-for-machine' }
+      return waitingFor(session)
     }
     return { kind: ON_ITS_WAY[session.desired] }
   }
@@ -74,6 +77,12 @@ export function sessionTransition(
   }
   return undefined
 }
+
+/** The wait for a machine, named when the row names it (POD-8068: "Waiting for <machine>"). */
+const waitingFor = (session: TransitionFields): SessionTransition =>
+  session.machineName
+    ? { kind: 'waiting-for-machine', machine: session.machineName }
+    : { kind: 'waiting-for-machine' }
 
 /** The words for a transition, the same on every surface. */
 export function sessionTransitionLabel(t: SessionTransition): string {
@@ -85,7 +94,7 @@ export function sessionTransitionLabel(t: SessionTransition): string {
     case 'hibernating':
       return 'Hibernating…'
     case 'waiting-for-machine':
-      return 'Waiting for the machine…'
+      return t.machine ? `Waiting for ${t.machine}…` : 'Waiting for the machine…'
     case 'resume-timeout':
       return 'Resume timed out waiting for the agent. The request may still complete.'
     case 'refused':

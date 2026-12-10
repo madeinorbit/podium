@@ -44,6 +44,14 @@ describe('sessionTransition (POD-6399)', () => {
     const resuming = { desired: 'running' as const, revision: 2, observedRevision: 1 }
     expect(sessionTransition(resuming, false)).toEqual({ kind: 'waiting-for-machine' })
     expect(sessionTransitionLabel({ kind: 'waiting-for-machine' })).toBe('Waiting for the machine…')
+    // A row that names its machine is waited for by name (POD-8068).
+    expect(sessionTransition({ ...resuming, machineName: 'studio' }, false)).toEqual({
+      kind: 'waiting-for-machine',
+      machine: 'studio',
+    })
+    expect(sessionTransitionLabel({ kind: 'waiting-for-machine', machine: 'studio' })).toBe(
+      'Waiting for studio…',
+    )
     // Connected, or not known: on its way as before.
     expect(sessionTransition(resuming, true)).toEqual({ kind: 'starting' })
     expect(sessionTransition(resuming)).toEqual({ kind: 'starting' })
