@@ -122,6 +122,12 @@ export interface SyncWriteContext {
 
 type MaybePromise<T> = T | Promise<T>
 
+/** Prerequisites that commit their own short write, then wait outside the command's write. */
+type BeforeWrite<In> = (
+  ctx: SyncWriteContext,
+  input: In,
+) => Promise<{ result: unknown } | undefined>
+
 /**
  * Called when the handler threw, AFTER its unit of work rolled back, with what it
  * threw. For a family that keeps a trail of refused writes (the settings audit,
@@ -141,6 +147,7 @@ export interface ContractRegistration<C extends AnyCommandContract, Out> {
   readonly contract: C
   target(input: z.infer<C['input']>, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: z.infer<C['input']>): Promise<Out>
+  readonly beforeWrite?: BeforeWrite<z.infer<C['input']>>
   readonly rolledBack?: RolledBack<z.infer<C['input']>>
   readonly compaction?: Compaction<z.infer<C['input']>>
 }
@@ -151,6 +158,7 @@ export interface DefRegistration<D extends CommandDef, Out> {
   readonly def: D
   target(input: z.infer<D['input']>, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: z.infer<D['input']>): Promise<Out>
+  readonly beforeWrite?: BeforeWrite<z.infer<D['input']>>
   readonly rolledBack?: RolledBack<z.infer<D['input']>>
 }
 
@@ -161,6 +169,7 @@ export interface SyncCommand extends FrontDoorCommand {
   readonly input: z.ZodTypeAny
   target(input: unknown, ctx: SyncTargetContext): MaybePromise<SyncWriteTarget>
   handle(ctx: SyncWriteContext, input: unknown): Promise<unknown>
+  beforeWrite?: BeforeWrite<unknown>
   rolledBack?(ctx: SyncTargetContext, input: unknown, error: unknown): Promise<void>
   compaction?(ctx: SyncWriteContext, input: unknown): ReceiptCompaction | undefined
 }
@@ -201,6 +210,8 @@ function normalise(
   const target = (input: unknown, ctx: SyncTargetContext) =>
     registration.target(input as never, ctx)
   const handle = (ctx: SyncWriteContext, input: unknown) => registration.handle(ctx, input as never)
+  const before = registration.beforeWrite as BeforeWrite<unknown> | undefined
+  const beforeWrite = before === undefined ? {} : { beforeWrite: before }
   const hook = registration.rolledBack as RolledBack<unknown> | undefined
   const rolledBack =
     hook === undefined
@@ -219,6 +230,7 @@ function normalise(
       input: contract.input,
       target,
       handle,
+      ...beforeWrite,
       ...rolledBack,
       ...(compact === undefined ? {} : { compaction: compact }),
     }
@@ -231,6 +243,7 @@ function normalise(
     input: def.input,
     target,
     handle,
+    ...beforeWrite,
     ...rolledBack,
   }
 }

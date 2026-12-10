@@ -693,6 +693,26 @@ const INTERRUPTED_SEND: SubstrateOutcome = {
   disposition: 'dead_letter',
 }
 
+/** File prerequisites for synced sends, before the entry opens its message/receipt write.
+ * The claim commits its rows/jobs first and only then waits for the worker. */
+export async function prepareSendUploads(
+  ctx: SessionCommandCtx,
+  input: { sessionId: SessionId; attachments?: readonly RuntimeAttachmentRef[] },
+): Promise<string | undefined> {
+  if (!input.attachments?.some((attachment) => attachment.path === undefined)) return
+  const target = await ctx.target(input.sessionId, 'sessions.sendText')
+  // The handler preserves its existing refusal for these targets and claims nothing.
+  if (
+    !target ||
+    target.archived ||
+    ((target.status === 'exited' || target.status === 'hibernated') &&
+      target.agentKind !== 'shell' &&
+      !target.resumable)
+  )
+    return
+  return await claimHeldUploads(ctx, target.issueId, input.attachments)
+}
+
 function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
   return async (ctx: SessionCommandCtx, input: SendInput): Promise<SubstrateOutcome> => {
     const target = await ctx.target(input.sessionId, proc)

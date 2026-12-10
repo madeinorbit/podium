@@ -230,6 +230,16 @@ export class SyncWriteEntry {
     const ctx = this.contextFor(principal, mutationId, envelope.expectedRevision, confirmed)
     let application: { outcome: 'applied' | 'replayed'; value: unknown }
     try {
+      // External prerequisites own their row/job write, then wait after that commit.
+      // A refusal has queued no message and records no receipt, so the same id can retry.
+      const early = await command.beforeWrite?.(ctx, input)
+      if (early !== undefined)
+        return answer({
+          outcome: 'applied',
+          result: early.result,
+          receipt: await this.deps.receipt(),
+          replayed: false,
+        })
       // A command whose answer can be large stores a digest of it (POD-7035).
       const compaction = command.compaction?.(ctx, input)
       application = await this.deps.mutations.apply(

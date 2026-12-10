@@ -59,6 +59,7 @@ import {
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { sessionCommandCtx } from './command-ctx'
 import {
+  prepareSendUploads,
   SESSION_COMMAND_HANDLERS,
   type SessionCommandCtx,
   type SessionCommandKey,
@@ -275,6 +276,26 @@ function registerPlaneCommand(
       if (row === undefined || !scopeByAuthorize) return NO_TARGET
       return await sessionIssueTarget(deps.modules(), principal, row)
     },
+    ...(key === 'sendText' || key === 'resumeAndSend'
+      ? {
+          beforeWrite: async (ctx: SyncWriteContext, raw: unknown) => {
+            const input = prepare(ctx, raw as Record<string, unknown>) as unknown as Parameters<
+              typeof prepareSendUploads
+            >[1]
+            if (!input.attachments?.some((attachment) => attachment.path === undefined)) return
+            const plane = await planeCtx(
+              deps,
+              ctx.principal,
+              overrideFor(ctx.confirmed),
+              ctx.ledger,
+            )
+            const refusal = await prepareSendUploads(plane, input)
+            return refusal === undefined
+              ? undefined
+              : { result: { ok: false, reason: refusal, disposition: 'dead_letter' } }
+          },
+        }
+      : {}),
     handle: async (ctx, raw) => {
       const input = prepare(ctx, raw as Record<string, unknown>) as Record<string, unknown> & {
         sessionId: SessionId

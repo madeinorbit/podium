@@ -33,7 +33,28 @@ export async function claimChatUploads(
   issueId: IssueId,
   inputs: readonly UploadClaim[],
 ): Promise<void> {
-  outsideWrite()
+  if (spanOpen()) {
+    // The synced send's prerequisite already waited after its own commit. Inside the
+    // message write only an at-rest replay is allowed: no scheduling, storage or wait.
+    const panel = await store.issues.panel.read(issueId)
+    let ready = true
+    for (const { uploadId, ownerUserId } of inputs) {
+      const row = await store.pendingUploads.get(uploadId)
+      if (
+        !row ||
+        row.ownerUserId !== ownerUserId ||
+        row.claimed?.issueId !== issueId ||
+        row.move ||
+        !panel.artifacts.some(
+          (entry) =>
+            entry.chatUploadId === uploadId && entry.artifactId === row.claimed?.artifactId,
+        )
+      )
+        ready = false
+    }
+    if (ready) return
+    outsideWrite()
+  }
   await store.transact(async () => {
     const issue = await store.issues.getIssue(issueId)
     if (!issue || issue.deletedAt) throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)

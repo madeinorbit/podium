@@ -445,7 +445,7 @@ describe('held chat uploads (POD-2148)', () => {
     expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
   })
 
-  it('the resident send entry refuses a file wait before scheduling or moving it', async () => {
+  it('a send claims its uploads after their row write commits, then queues one file-bearing message', async () => {
     const o = await makeOracle()
     await provisionHost(o)
     const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
@@ -474,18 +474,57 @@ describe('held chat uploads (POD-2148)', () => {
     const first = await o.call.sessions.sendText(send)
     const again = await o.call.sessions.sendText(send)
 
-    expect(first).toMatchObject({
-      ok: false,
-      reason: UPLOAD_MOVE_TIMEOUT,
-    })
-    expect(again).toMatchObject({
-      ok: false,
-      reason: UPLOAD_MOVE_TIMEOUT,
-    })
-    expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []).toEqual([])
-    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
-    expect(await o.store.pendingUploads.get(ref.id)).not.toHaveProperty('claimed')
+    expect(first).toMatchObject({ ok: true })
+    expect(again).toMatchObject({ ok: true })
+    const artifacts = (await o.reg.issues.reports.get(issue.id))?.panel?.artifacts ?? []
+    expect(artifacts.filter((artifact) => artifact.chatUploadId === ref.id)).toHaveLength(1)
+    const queued = await o.store.sync.listQueuedMessages(sessionId)
+    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([[ref]])
   })
+
+  it('no worker refuses three uploaded files once after 20 s, and the same send id succeeds after it starts', async () => {
+    const o = await makeOracle({ uploadWorker: false })
+    await provisionHost(o)
+    const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
+      repoPath: '/p',
+      title: 'Files',
+      startNow: false,
+    })
+    const { sessionId } = await dispatchSessionCommand(
+      await ctxFor(o, human(firstAdminMemberId())),
+      'create',
+      { agentKind: 'claude-code', cwd: '/p', issueId: issue.id },
+    )
+    const refs = [await hold(o, sessionId), await hold(o, sessionId), await hold(o, sessionId)]
+    const input = {
+      sessionId,
+      text: 'look at all three',
+      attachments: refs,
+      mutationId: 'msg_3b809365-c55f-4d7f-9f31-c935df2cd7a1',
+    }
+    const started = performance.now()
+    expect(await o.call.sessions.sendText(input)).toMatchObject({
+      ok: false,
+      reason: UPLOAD_MOVE_TIMEOUT,
+    })
+    expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
+    expect(performance.now() - started).toBeLessThan(25_000)
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    for (const ref of refs)
+      expect(await o.store.pendingUploads.get(ref.id)).toMatchObject({ move: 'claiming' })
+    const worker = uploadWorkers[uploadWorkers.length - 1]
+    if (!worker) throw new Error('upload worker fixture is missing')
+    worker.start()
+    await vi.waitFor(async () => {
+      for (const ref of refs)
+        expect((await o.store.pendingUploads.get(ref.id))?.move).toBeUndefined()
+    })
+    expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
+    expect(await o.call.sessions.sendText(input)).toMatchObject({ ok: true })
+    const queued = await o.store.sync.listQueuedMessages(sessionId)
+    expect(queued.map((row) => JSON.parse(row.attachmentsJson ?? '[]'))).toEqual([refs])
+    expect((await o.reg.issues.reports.get(issue.id))?.panel?.artifacts).toHaveLength(3)
+  }, 35_000)
 
   it('a session with no issue has nowhere to keep a file, so the send is refused', async () => {
     const o = await makeOracle()

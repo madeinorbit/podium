@@ -124,6 +124,10 @@ const conversation = (id: string, note: string) => ({
 function registerPut(
   h: Harness,
   opts: {
+    beforeWrite?: (
+      ctx: SyncWriteContext,
+      input: z.infer<typeof putInput>,
+    ) => Promise<{ result: unknown } | undefined>
     runs?: { count: number }
     /** Awaited in the target resolver, before the unit of work opens. */
     targetGate?: (input: z.infer<typeof putInput>) => Promise<void>
@@ -134,6 +138,7 @@ function registerPut(
 ): void {
   h.registry.register({
     contract: putContract,
+    beforeWrite: opts.beforeWrite,
     target: async (input) => {
       await opts.targetGate?.(input)
       return NO_TARGET
@@ -710,6 +715,58 @@ describe('sync write entry point: dedup, provenance and the receipt', () => {
     )
 
     expect(seen).toEqual([{ mutationId: 'm-rev', expectedRevision: 7 }])
+  })
+})
+
+describe('sync write prerequisites', () => {
+  it('runs an authorized prerequisite outside the message write and does not receipt its refusal', async () => {
+    const h = await harness()
+    const runs = { count: 0 }
+    let blocked = true
+    let prerequisites = 0
+    registerPut(h, {
+      runs,
+      beforeWrite: async () => {
+        expect(spanOpen()).toBe(false)
+        prerequisites++
+        await h.store.transact(async () => {
+          await h.store.pendingUploads.insert({
+            id: 'prerequisite',
+            ownerUserId: h.adminId,
+            filename: 'file.txt',
+            entry: 'file.txt',
+            mediaType: 'text/plain',
+            size: 1,
+            createdAt: 1,
+          })
+        })
+        expect(spanOpen()).toBe(false)
+        return blocked ? { result: { ok: false, reason: 'try again' } } : undefined
+      },
+      gate: async () => {
+        expect(spanOpen()).toBe(true)
+      },
+    })
+    const call = envelope('prerequisite-send', { id: 'a', note: 'one message' })
+    expect(await h.entry.submit(call, h.admin, 'relay')).toMatchObject({ outcome: 'rejected' })
+    expect(prerequisites).toBe(0)
+    expect(await h.entry.submit(call, h.admin, 'trpc')).toMatchObject({
+      outcome: 'applied',
+      result: { ok: false },
+    })
+    expect(runs.count).toBe(0)
+    expect(
+      await h.store.sync.getAppliedMutation(scopedMutationId(h.admin, call.mutationId)),
+    ).toBeUndefined()
+    blocked = false
+    const first = await h.entry.submit(call, h.admin, 'trpc')
+    expect(first).toMatchObject({ outcome: 'applied', result: { stored: 'a' }, replayed: false })
+    expect(await h.entry.submit(call, h.admin, 'trpc')).toMatchObject({
+      outcome: 'applied',
+      result: { stored: 'a' },
+      replayed: true,
+    })
+    expect(runs.count).toBe(1)
   })
 })
 
