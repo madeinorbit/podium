@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AgentKind,
   isMachinePathWithinRoot,
   joinMachinePath,
   type MachineId,
@@ -8,10 +7,8 @@ import {
   machinePathSegments,
   machinePathsEqual,
   type RepoId,
-  type UserId,
 } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
-import { resolveRole } from '@podium/runtime'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import type { GitReader } from '../git/read'
@@ -19,9 +16,11 @@ import type { DurableIssueAccessIndex } from '../issues/access-index'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import type { MachineQueryService } from '../machine-queries/service'
 import type { DaemonRpcService } from '../machines/rpc'
-import type { MachinesService, MachineUseResolver } from '../machines/service'
+import type { MachinesService } from '../machines/service'
+import { cloneRefusalOf } from '../repos/ensure-on-machine'
 import { repoOnMachineByIdentity } from '../repos/identity'
 import { MANAGED_CLONES_FOLDER, managedCloneFolder } from '../repos/managed-folder'
+import type { StartClone } from './clone-start'
 import {
   transferHandoffPackage,
   verifiedBundleBases,
@@ -48,68 +47,64 @@ export interface SessionWorkspacePorts {
 export class SessionWorkspace {
   constructor(private readonly ports: SessionWorkspacePorts) {}
 
+  /**
+   * WHERE A NEW SESSION PINNED TO A MACHINE STARTS, FROM ROWS ONLY (POD-8115). The start calls it
+   * once it has resolved the machine (`SessionStart`, with `planTarget`), so it asks no machine,
+   * waits for nothing, and answers at once in any server process:
+   *  - the machine is the source repository's (or the folder is in no registered repository): the
+   *    folder as asked;
+   *  - the machine has the repository (the one identity rule): the same folder in its checkout;
+   *  - otherwise: a provisional folder (the managed clone folder under the machine's saved home,
+   *    else the folder as asked) and `clone`: the start writes the session `starting` with the
+   *    repository's clone in the same transaction (`SessionStart.spawn`), and the clone's end
+   *    places the session and creates its run. A repository that cannot be cloned (no origin, a
+   *    secret in its address) is refused here, before anything is written.
+   * The harness gate is the start's, on the saved rows (`resolveMachineForAgent`,
+   * `requireAgentPlacement`, POD-8068): a machine that reconnected a second ago is accepted, and
+   * the daemon answers in `session.run` when it cannot host the agent.
+   */
   async prepareTarget(input: {
-    agentKind?: AgentKind
     cwd: string
-    machineId?: MachineId
-    use?: MachineUseResolver
-    /** Whose default harness an unnamed agent kind resolves to (POD-6285). */
-    owner: UserId
-  }): Promise<{ cwd: string; machineId?: MachineId }> {
-    if (!input.machineId) return { cwd: input.cwd }
-    const parsed = AgentKind.safeParse(input.agentKind)
-    const agentKind = parsed.success
-      ? parsed.data
-      : resolveRole(await this.ports.store.settings.getSettingsFor(input.owner), 'coding').harness
-    await this.ports.machines.resolveMachineForAgent(
-      input.machineId,
-      input.cwd,
-      agentKind,
-      input.use,
-    )
+    machineId: MachineId
+  }): Promise<{ cwd: string; clone?: StartClone }> {
     const sourceRepo = (await this.ports.store.repos.listRepos())
       .filter((repo) => isMachinePathWithinRoot(repo.path, input.cwd))
       .sort((a, b) => b.path.length - a.path.length)[0]
-    if (!sourceRepo || sourceRepo.machineId === input.machineId) {
-      return { cwd: input.cwd, machineId: input.machineId }
-    }
-    const targetRepo = await this.ensureTargetRepo(sourceRepo, input.machineId)
+    if (!sourceRepo || sourceRepo.machineId === input.machineId) return { cwd: input.cwd }
     const suffix = machinePathRelativeToRoot(sourceRepo.path, input.cwd)
+    const cwdSuffix = suffix ? machinePathSegments(suffix, sourceRepo.path) : []
+    const inFolder = (root: string) =>
+      cwdSuffix.length ? joinMachinePath(root, ...cwdSuffix) : root
+    const present = await repoOnMachineByIdentity(
+      this.ports.store.repos,
+      sourceRepo,
+      input.machineId,
+    )
+    if (present) return { cwd: inFolder(present.path) }
+    const refusal = cloneRefusalOf(sourceRepo)
+    if (refusal) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: refusal.message })
+    // The folder the machine will choose, when its saved inventory names its home; the clone's
+    // end writes the folder the machine reports either way.
+    const home = (await this.ports.store.machines.getMachine(input.machineId))?.inventory?.homePath
+    const folder = managedCloneFolder({
+      originUrl: sourceRepo.originUrl as string,
+      repoId: sourceRepo.repoId as RepoId,
+    })
     return {
-      cwd: suffix
-        ? joinMachinePath(targetRepo.path, ...machinePathSegments(suffix, sourceRepo.path))
-        : targetRepo.path,
-      machineId: input.machineId,
+      cwd: home
+        ? inFolder(joinMachinePath(home, MANAGED_CLONES_FOLDER, `${folder.name}-${folder.suffix}`))
+        : input.cwd,
+      clone: {
+        sourceRepo: {
+          machineId: sourceRepo.machineId,
+          path: sourceRepo.path,
+          originUrl: sourceRepo.originUrl,
+          repoId: sourceRepo.repoId,
+          prefix: sourceRepo.prefix,
+        },
+        cwdSuffix,
+      },
     }
-  }
-
-  /**
-   * The repository at `sourceRepoPath`, as `targetMachineId` has it — cloned there
-   * if it has none. Returns the TARGET's checkout path (POD-1386).
-   *
-   * This is `prepareTarget`'s first half, exposed for callers that place a
-   * REPOSITORY rather than a session cwd — `issues.start` with a machine pin.
-   * Sharing it is the point: handoff resolves the target repo by `repoId` and
-   * clones on absence, while issue start used to compare the source path
-   * literally against the target's registered paths and refuse. Two machines have
-   * two layouts, so that predicate refused on every correctly-configured second
-   * machine. One resolver, not two.
-   *
-   * Same machine in and out is a no-op returning the source path, so a caller does
-   * not have to ask whether a move is needed.
-   */
-  async resolveRepoOnMachine(sourceRepoPath: string, targetMachineId: MachineId): Promise<string> {
-    const sourceRepo = (await this.ports.store.repos.listRepos())
-      .filter((repo) => isMachinePathWithinRoot(repo.path, sourceRepoPath))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (!sourceRepo)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `no registered repository contains ${sourceRepoPath}`,
-      })
-    if (sourceRepo.machineId === targetMachineId) return sourceRepo.path
-    const target = await this.ensureTargetRepo(sourceRepo, targetMachineId)
-    return target.path
   }
 
   /**
@@ -117,8 +112,8 @@ export class SessionWorkspace {
    * faults behind POD-1386.
    *
    * A machine-pinned start hands `worktree add <path> <startPoint>` to the target,
-   * and a start point it cannot resolve fails. `resolveRepoOnMachine` already puts
-   * the right REPOSITORY there; this puts the right COMMITS in it.
+   * and a start point it cannot resolve fails. The repository must be there already;
+   * this puts the right COMMITS in it.
    *
    * CLONE-PLUS-FETCH IS NOT SUFFICIENT, and that is the whole reason this exists:
    * our integration branches never reach origin, so no amount of fetching from a
@@ -361,8 +356,7 @@ export class SessionWorkspace {
   /**
    * Where a source repository ALREADY lives on another machine, or null (POD-1571).
    *
-   * The lookup-only half of {@link resolveRepoOnMachine}, for the call sites that must
-   * not create anything: adding a session to a started issue, and recreating its
+   * The lookup only, for the call sites that must not create anything: adding a session to a started issue, and recreating its
    * worktree, both need a repository that is already there — the worktree they are
    * about to use is IN it. Returning null on absence is the point: the caller then
    * guards against the source path and `requireMachineForRepo` still refuses, with its
@@ -381,6 +375,13 @@ export class SessionWorkspace {
     return (await this.repoOnMachineByIdentity(source, targetMachineId))?.path ?? null
   }
 
+  /**
+   * THE HANDOFF'S CLONE, LEFT FOR ITS ONE CALLER (POD-8115): a session's start no longer calls
+   * it (`prepareTarget` is rows only, and the start's clone is the saved `repo.clone` of
+   * `ensureRepoOnMachine`). The handoff's preflight still waits on it; POD-8072 converts that
+   * caller to `ensureRepoOnMachine` (`clone:handoff`) and deletes this, `repoOp('clone')` and
+   * the daemon's clone repo op.
+   */
   async ensureTargetRepo(
     sourceRepo: {
       machineId: MachineId

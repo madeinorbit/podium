@@ -99,6 +99,11 @@ export interface LifecycleControllerPorts {
   openRun(sessionId: SessionId): Promise<{ readonly id: string } | undefined>
   /** Ask for the cancel of an open run. */
   cancelRun(id: string): Promise<void>
+  /**
+   * End the wait of a start that waits for its repository's clone (POD-8115, `endStartWait`):
+   * the row `exited`, the clone cancelled while not handed over. `false`: it waits on nothing.
+   */
+  endStartWait?(sessionId: SessionId): Promise<boolean>
   /** Record that `revision` is done (or refused, with `failure`). A no-op when the
    *  record has moved past `revision` meanwhile. */
   acknowledge(sessionId: SessionId, revision: number, failure?: string): Promise<void>
@@ -225,6 +230,11 @@ export class SessionLifecycleController {
     }
     const desired = lifecycle.desired
     if (desired === 'running') return await this.passRunning(row, revision)
+    // A START THAT WAITS FOR ITS REPOSITORY'S CLONE (POD-8115) has no run to cancel: its wait
+    // ends here (the row is `exited`), and the pass reads the row again.
+    if (status === 'starting' && (await this.ports.endStartWait?.(sessionId))) {
+      return await this.pass(sessionId, hint)
+    }
     // A NEWER WISH WHILE A RUN IS OPEN (POD-7680 decision 9): ask for its cancel and act once it
     // has ended; the run's end asks for the next pass. A live session's run has nothing left to
     // do but report: the wish is acted on now.

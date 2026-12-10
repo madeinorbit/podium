@@ -409,6 +409,21 @@ export const sessions = sqliteTable(
      * apps show. NULL: no stop is open. Additive.
      */
     stoppingJson: text('stopping_json'),
+    /**
+     * THE COMMAND A NEW SESSION'S START WAITS ON (POD-8115, POD-8071): the id of the open
+     * `repo.clone` (later a branch transfer's leg) that must end before the session's
+     * `session.run` is created. Written with the row, `WHERE start_waits_on IS NULL` by a later
+     * step, cleared `WHERE start_waits_on = <the ended command>` by that command's end handler,
+     * and read by a stop or a delete, which cancels the command while it waits. NULL: the start
+     * waits on nothing. Additive.
+     */
+    startWaitsOn: text('start_waits_on'),
+    /**
+     * THE `session.run` THE WAITING START CREATES (POD-8115), as the request fixed it: its JSON
+     * body. Written with `start_waits_on`, cleared with it. Never sent to a client app and never
+     * a person's text (a start that waits queues its first prompt as a message). Additive.
+     */
+    startRunJson: text('start_run_json'),
     ...workspaceColumn(),
   },
   (table) => [

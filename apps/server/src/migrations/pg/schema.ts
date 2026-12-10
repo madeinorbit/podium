@@ -3240,6 +3240,8 @@ export const sessions = pgTable(
       .default(false)
       .$type<SqliteRow<'sessions'>['titleLocked']>(),
     stoppingJson: jsonText('stopping_json').$type<SqliteRow<'sessions'>['stoppingJson']>(),
+    startWaitsOn: textC('start_waits_on').$type<SqliteRow<'sessions'>['startWaitsOn']>(),
+    startRunJson: jsonText('start_run_json').$type<SqliteRow<'sessions'>['startRunJson']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [

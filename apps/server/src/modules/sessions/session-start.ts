@@ -68,7 +68,9 @@ import {
   asSessionId,
   type CredentialId,
   type IssueId,
+  joinMachinePath,
   type MachineId,
+  type RepoId,
   type SessionId,
   type SessionMeta,
   spawnedByParentSessionId,
@@ -91,13 +93,16 @@ import { harnessSupportsEffort, harnessSupportsInitialPrompt } from '../../harne
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
 import type { SessionRow, SessionStore } from '../../store'
+import { NO_LIFECYCLE } from '../../store/types'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand } from '../machine-commands'
 import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
+import { ensureRepoOnMachine } from '../repos/ensure-on-machine'
 import { authorSpawnBinding } from './binding-mint'
+import type { PlannedStart, StartClone } from './clone-start'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { NO_LONGER_ALLOWED } from './lifecycle-controller'
@@ -154,6 +159,15 @@ export interface SessionStartPorts {
     agentKind: AgentKind,
     use?: MachineUseResolver,
   ): Promise<MachineId>
+  /**
+   * Where a start with `planTarget` runs on its resolved machine, from rows only (POD-8115,
+   * `SessionWorkspace.prepareTarget`): the folder in the machine's checkout, or a provisional one
+   * and the repository's clone to make. Absent = the folder as asked (unit fixtures).
+   */
+  prepareTarget?(input: { cwd: string; machineId: MachineId }): Promise<{
+    cwd: string
+    clone?: StartClone
+  }>
   /** The issue that owns this cwd's worktree on `machineId`, if exactly one does. */
   soleOwnerForCwd(cwd: string, machineId: MachineId): Promise<IssueId | undefined>
   /** Whether `userId` may put work into the issue: every active member may
@@ -291,6 +305,18 @@ export interface SessionStartInput {
   workFolder?: IssueWorkFolderPlan
   /** What the issue's start wrote, for the run's end (POD-8068). Only with `workFolder`. */
   issueWorktree?: IssueWorktreeWrite
+  /**
+   * THE REPOSITORY IS NOT ON THE MACHINE YET (POD-8115, `SessionWorkspace.prepareTarget`): the
+   * start writes the session `starting` with the repository's clone in the same transaction, and
+   * the clone's end places the session and creates its run. Its first prompt is queued.
+   */
+  clone?: StartClone
+  /**
+   * The folder names a place on any machine (a person's new session pinned to a machine): once
+   * the machine is resolved, the start finds the repository there, or saves its clone
+   * (`SessionStartPorts.prepareTarget`, POD-8115). Only with `machineId`.
+   */
+  planTarget?: true
   /** More writes of the caller in the start's commit (an issue's start writes the issue). */
   withStart?: (scope: WriteScope) => Promise<void>
 }
@@ -338,11 +364,13 @@ export class SessionStart {
     }
   }
 
-  private async refBirth(row: SessionRow): Promise<RefBirth | undefined> {
+  private async refBirth(row: SessionRow, cloning?: RepoId): Promise<RefBirth | undefined> {
     if (row.issueId && (await readIssue(this.ports.store.issues, row.issueId))) {
       return { issueId: row.issueId }
     }
-    const repoId = await this.ports.store.repos.resolveRepoIdForPath(row.cwd, row.machineId)
+    // A start that waits for its repository's clone: the repository the clone registers.
+    const repoId =
+      cloning ?? (await this.ports.store.repos.resolveRepoIdForPath(row.cwd, row.machineId))
     if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return undefined
     return { repoId }
   }
@@ -394,9 +422,10 @@ export class SessionStart {
   }
 
   private async start(
-    input: SessionStartInput,
+    asked: SessionStartInput,
     onDraft: (issueId: IssueId) => void,
   ): Promise<SessionSpawnResult> {
+    let input = asked
     if (process.env.PODIUM_REHEARSAL === '1')
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
@@ -490,6 +519,11 @@ export class SessionStart {
       agentKind,
       input.use,
     )
+    // The folder on the resolved machine, from rows only (POD-8115): what follows reads it.
+    if (input.planTarget && input.machineId && this.ports.prepareTarget) {
+      const target = await this.ports.prepareTarget({ cwd: input.cwd, machineId })
+      input = { ...input, cwd: target.cwd, ...(target.clone ? { clone: target.clone } : {}) }
+    }
     let requestedDriverId = input.requestedDriverId
     if (requestedDriverId === undefined && input.requestTerminalDriver && agentKind !== 'shell') {
       const machine = await this.ports.store.machines.getMachine(machineId)
@@ -545,9 +579,12 @@ export class SessionStart {
     // stages them on the agent's machine at delivery (POD-2148). So is a long
     // one: the argv prompt rides the run command's wish, which is bounded
     // (POD-7758).
+    // A start that waits for its repository's clone queues it too: the run it plans is kept on
+    // the row until the clone ends, and a person's text is never kept there (POD-8115).
     const useArgv =
       taskPrompt !== undefined &&
       !initialAttachments &&
+      input.clone === undefined &&
       harnessSupportsInitialPrompt(agentKind) &&
       jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
@@ -631,6 +668,7 @@ export class SessionStart {
       sessionId,
       ...(input.workFolder ? { workFolder: input.workFolder } : {}),
       ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
+      ...(input.clone ? { clone: input.clone } : {}),
       withStart: async (scope) => {
         await input.withStart?.(scope)
         await queueFirstPrompt()
@@ -696,6 +734,8 @@ export class SessionStart {
     workFolder?: IssueWorkFolderPlan
     /** What the issue's start wrote (POD-8068): see `create()`'s field of the same name. */
     issueWorktree?: IssueWorktreeWrite
+    /** The repository's clone the start waits for (POD-8115): see `create()`'s field. */
+    clone?: StartClone
     /** More writes of the caller in the start's commit, after the row is inserted. */
     withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
@@ -883,23 +923,59 @@ export class SessionStart {
         ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
       },
     }
-    const birth = await this.refBirth(row)
+    const birth = await this.refBirth(row, input.clone?.sourceRepo.repoId ?? undefined)
     // THE ROW, ITS REF, ITS QUEUED FIRST PROMPT AND ITS RUN COMMAND IN ONE
     // COMMIT, in the caller's transaction when it has one (an issue start writes
     // the issue with it). Nothing is registered here and no session object is
     // kept: the machine process builds the resident session from this row when it
     // hands the run over (POD-8068). The person the start is for is the command's
     // on-behalf-of: the hand-over checks their use of the machine again.
+    const runId = runCommandId.forFirstStart(sessionId)
     await this.ports.writer.commit({
       write: async (scope) => {
+        // THE REPOSITORY'S CLONE (POD-8115), in this transaction: the session waits on it, and
+        // the run planned here is created by the clone's end. Present after all (registered
+        // since the placement read it): the session starts in that checkout now.
+        let placed = row
+        let waitsOn: string | undefined
+        if (input.clone) {
+          const ensured = await ensureRepoOnMachine(this.ports.store, {
+            sourceRepo: input.clone.sourceRepo,
+            machineId,
+            onBehalfOf: ownerUserId,
+            followUp: { kind: 'start', sessionId, run: (row.lifecycle ?? NO_LIFECYCLE).revision },
+          })
+          if ('refused' in ensured) {
+            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: ensured.message })
+          }
+          if ('present' in ensured) {
+            const { cwdSuffix } = input.clone
+            placed = {
+              ...row,
+              cwd: cwdSuffix.length
+                ? joinMachinePath(ensured.present.repoPath, ...cwdSuffix)
+                : ensured.present.repoPath,
+            }
+          } else {
+            waitsOn = ensured.cloning.commandId
+            const plan: PlannedStart = {
+              runId,
+              run,
+              onBehalfOf: ownerUserId,
+              cwdSuffix: [...input.clone.cwdSuffix],
+            }
+            placed = { ...row, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
+          }
+        }
         // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
         // row's own write: one still waiting on the server is never sent after the start.
-        await cancelWorktreeFrees(this.ports.store, machineId, input.cwd)
-        await this.ports.store.sessions.insertSession(scope, row)
+        await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
+        await this.ports.store.sessions.insertSession(scope, placed)
         if (birth) await this.rows.allocateRef(scope, sessionId, birth)
         await input.withStart?.(scope)
+        if (waitsOn !== undefined) return
         await createMachineCommand(this.ports.store, {
-          id: runCommandId.forFirstStart(sessionId),
+          id: runId,
           machineId,
           kind: SESSION_RUN_KIND,
           partition: sessionPartition(sessionId),

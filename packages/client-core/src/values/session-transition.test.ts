@@ -14,6 +14,24 @@ describe('sessionTransition (POD-6399)', () => {
     expect(sessionTransition({ desired: 'running', revision: 2 })).toEqual({ kind: 'starting' })
   })
 
+  it('says a start waits for its repository to be cloned onto its machine, untimed (POD-8115)', () => {
+    const cloning = { status: 'starting' as const, startWait: 'cloning' as const, revision: 1 }
+    expect(sessionTransition({ ...cloning, machineName: 'studio' })).toEqual({
+      kind: 'cloning',
+      machine: 'studio',
+    })
+    // Offline or not: the clone is saved and waits for the machine either way.
+    expect(sessionTransition(cloning, false)).toEqual({ kind: 'cloning' })
+    expect(sessionTransitionLabel({ kind: 'cloning', machine: 'studio' })).toBe(
+      'Cloning onto studio… Stop or delete the session to cancel.',
+    )
+    expect(sessionTransitionLabel({ kind: 'cloning' })).toBe(
+      'Cloning onto the machine… Stop or delete the session to cancel.',
+    )
+    // Once the clone ended, the start is an ordinary start.
+    expect(sessionTransition({ status: 'starting', revision: 1 })?.kind).not.toBe('cloning')
+  })
+
   it('is nothing once the controller acknowledged it, whatever the status says', () => {
     // A session that exited on its own keeps desired running: not "Starting…".
     expect(

@@ -929,28 +929,24 @@ describe('session handoff orchestration', () => {
     ])
   })
 
-  it('clones and remaps the cwd before creating a new session on a fresh target', async () => {
+  it('a new session on a fresh target asks the machine nothing: it saves the clone and waits (POD-8115)', async () => {
     const { reg, target, store } = await handoffRegistry({ targetHasRepo: false })
-    const prepared = await reg.modules.sessions.workspace.prepareTarget({
+    const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/source/repo',
       machineId: asMachineId('m2'),
-      owner: firstAdminMemberId(),
+      planTarget: true,
     })
-    const targetRepo = (await store.repos.listRepos(asMachineId('m2')))[0]
-    expect(prepared).toEqual({ cwd: targetRepo?.path, machineId: 'm2' })
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      ...prepared,
+    const clones = await store.machineCommands.openOfKind(asMachineId('m2'), 'repo.clone')
+    expect(clones).toHaveLength(1)
+    expect(await store.sessions.getSession(sessionId)).toMatchObject({
+      status: 'starting',
+      startWaitsOn: clones[0]?.id,
     })
-    await runStarted(reg, sessionId)
-    expect(target).toContainEqual(
-      expect.objectContaining({
-        type: 'spawn',
-        sessionId,
-        cwd: targetRepo?.path,
-      }),
-    )
+    expect(await store.repos.listRepos(asMachineId('m2'))).toEqual([])
+    expect(target).not.toContainEqual(expect.objectContaining({ type: 'machineQuery' }))
+    expect(target).not.toContainEqual(expect.objectContaining({ type: 'repoOpRequest' }))
+    expect(target).not.toContainEqual(expect.objectContaining({ type: 'spawn', sessionId }))
   })
 
   it('resolves the source repo from the issue worktree when rollback restored a stale cwd', async () => {

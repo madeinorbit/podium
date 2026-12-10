@@ -201,6 +201,12 @@ export interface SessionRow {
    *  `sessions.stopping_json`. Written only by the stop's own transactions
    *  (`SessionsRepository.setStopping`), never by an upsert. Absent = none open. */
   stopping?: SessionStopping
+  /** The command the session's start waits on (POD-8115): its open `repo.clone`. Written with
+   *  the row, cleared by that command's end. Absent/null = the start waits on nothing. */
+  startWaitsOn?: string | null
+  /** The `session.run` body (JSON) the waiting start creates when that command ends (POD-8115).
+   *  Never a person's text; never sent to a client app. */
+  startRunJson?: string | null
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host

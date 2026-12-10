@@ -916,6 +916,8 @@ export function sessionColumnValues(row: SessionRow) {
     createdByActorKind: createdBy ? createdBy.kind : null,
     createdByActorId: createdBy ? createdBy.id : null,
     createdByOnBehalfOf: row.createdBy?.onBehalfOf ?? null,
+    startWaitsOn: row.startWaitsOn ?? null,
+    startRunJson: row.startRunJson ?? null,
   }
   return values
 }
@@ -3171,6 +3173,8 @@ function mapSession(r: SessionSelect): SessionRow {
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.titleLocked ? { titleLocked: true } : {}),
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),
+    ...(r.startWaitsOn ? { startWaitsOn: r.startWaitsOn } : {}),
+    ...(r.startRunJson ? { startRunJson: r.startRunJson } : {}),
     workState: r.workState ?? null,
     machineId: r.machineId,
     lastResumedAt: r.lastResumedAt ?? null,

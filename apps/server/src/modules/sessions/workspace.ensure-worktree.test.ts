@@ -1,39 +1,8 @@
-import { asMachineId, asRepoId, asUserId, type MachineId } from '@podium/model'
-
-const OWNER = asUserId('mem_workspace_test_owner')
-
+import { asMachineId, asRepoId, type MachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 import { SessionWorkspace, type SessionWorkspacePorts } from './workspace'
-
-describe('prepareTarget on the saved inventory (POD-8005)', () => {
-  it('resolves an explicit agent target from its saved inventory, then prepares the repo, asking nothing', async () => {
-    const order: string[] = []
-    const resolveMachineForAgent = vi.fn(() => {
-      order.push('resolve')
-      return asMachineId('machine-b')
-    })
-    const listRepos = vi.fn(() => {
-      order.push('repos')
-      return []
-    })
-    const workspace = new SessionWorkspace({
-      machines: { resolveMachineForAgent },
-      store: { repos: { listRepos } },
-    } as unknown as SessionWorkspacePorts)
-
-    await expect(
-      workspace.prepareTarget({
-        agentKind: 'claude-code',
-        cwd: '/repo',
-        machineId: asMachineId('machine-b'),
-        owner: OWNER,
-      }),
-    ).resolves.toEqual({ cwd: '/repo', machineId: 'machine-b' })
-    expect(order).toEqual(['resolve', 'repos'])
-  })
-})
 
 /**
  * POD-1704, now POD-7680 — `resumeWorkFolder` decides where a resumed session runs and, for an
@@ -201,7 +170,6 @@ it.each([
     },
   ]
   const workspace = new SessionWorkspace({
-    machines: { resolveMachineForAgent: async () => targetMachine },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>
@@ -209,15 +177,9 @@ it.each([
       },
     },
   } as unknown as SessionWorkspacePorts)
-  expect(
-    await workspace.prepareTarget({
-      agentKind: 'shell',
-      cwd,
-      machineId: targetMachine,
-      owner: OWNER,
-    }),
-  ).toEqual({ cwd: expected, machineId: targetMachine })
-  expect(await workspace.resolveRepoOnMachine(cwd, targetMachine)).toBe(target)
+  expect(await workspace.prepareTarget({ cwd, machineId: targetMachine })).toEqual({
+    cwd: expected,
+  })
   expect(await workspace.findRepoOnMachine(root, targetMachine)).toBe(target)
 })
 
@@ -260,6 +222,65 @@ it.each([
     { originUrl: source.originUrl, path: expected },
     targetMachine,
   )
+})
+
+it.each([
+  ['/home/me', '/home/me/podium-repos/podium-12345678/src/app'],
+  [String.raw`C:\Users\Me`, String.raw`C:\Users\Me\podium-repos\podium-12345678\src\app`],
+  [undefined, '/src/podium/src/app'],
+] as const)('a target without the repository: rows only, the clone to make and the folder under home %s (POD-8115)', async (home, expected) => {
+  const source = {
+    machineId: asMachineId('source'),
+    path: '/src/podium',
+    repoId: asRepoId('repo_0000000012345678'),
+    originUrl: 'https://example.test/podium.git',
+    prefix: 'POD',
+  }
+  const targetMachine = asMachineId('target')
+  const getMachine = vi.fn(async () => ({ inventory: home ? { homePath: home } : undefined }))
+  const workspace = new SessionWorkspace({
+    store: {
+      repos: {
+        listRepos: async (machineId?: MachineId) =>
+          [source].filter((r) => !machineId || r.machineId === machineId),
+      },
+      machines: { getMachine },
+    },
+  } as unknown as SessionWorkspacePorts)
+  expect(
+    await workspace.prepareTarget({ cwd: '/src/podium/src/app', machineId: targetMachine }),
+  ).toEqual({
+    cwd: expected,
+    clone: { sourceRepo: source, cwdSuffix: ['src', 'app'] },
+  })
+})
+
+it.each([
+  ['no origin', { originUrl: null }, /no origin/u],
+  [
+    'a secret in its address',
+    { originUrl: 'https://u:pw@example.test/p.git' },
+    /password or token/u,
+  ],
+] as const)('a target without the repository, which has %s: refused at the request (POD-8115)', async (_name, over, text) => {
+  const source = {
+    machineId: asMachineId('source'),
+    path: '/src/podium',
+    repoId: asRepoId('repo_0000000012345678'),
+    prefix: null,
+    ...over,
+  }
+  const workspace = new SessionWorkspace({
+    store: {
+      repos: {
+        listRepos: async (machineId?: MachineId) =>
+          [source].filter((r) => !machineId || r.machineId === machineId),
+      },
+    },
+  } as unknown as SessionWorkspacePorts)
+  await expect(
+    workspace.prepareTarget({ cwd: '/src/podium', machineId: asMachineId('target') }),
+  ).rejects.toThrow(text)
 })
 
 it('registers a handoff clone through the repo write funnel, so its record is published (POD-6770)', async () => {

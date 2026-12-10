@@ -15,6 +15,7 @@ import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
 import { readIssue, readIssues } from '../issues/issue-reader'
 import { DEPLOYMENT, perf } from '../perf/registry'
+import { isCloneOfStart } from '../repos/clone-follow-ups'
 import { isResident, type SessionRecordReads, type SessionSubject } from './records'
 import type { Session, SessionDurableFields } from './session'
 import { projectSessionMeta, type SessionIdentity, type SessionRecord } from './session-record'
@@ -378,7 +379,12 @@ export function wireSession(
 
 /** {@link wireSession} for a durable record read from the database (POD-6160). */
 export function wireRecord(record: SessionRecord, pass: ProjectionPass): SessionMeta {
-  const meta = wireProjected(record, projectSessionMeta(record, record), record, pass)
+  const projected = wireProjected(record, projectSessionMeta(record, record), record, pass)
+  // A start that waits for its repository's clone (POD-8115): what it waits on, by its kind.
+  const meta =
+    record.startWaitsOn && isCloneOfStart(record.startWaitsOn)
+      ? { ...projected, startWait: 'cloning' as const }
+      : projected
   if (!record.stopping) return meta
   // Being stopped for access (POD-7880): what a client app shows, not which command or for whom.
   const { when, by } = record.stopping

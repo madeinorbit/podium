@@ -69,6 +69,9 @@ export interface SessionIdentity {
 export interface SessionRecord extends SessionIdentity, SessionDurableState {
   /** The row's open access stop (POD-7880): on the record only, never on a resident session. */
   stopping?: SessionStopping
+  /** The command the row's start waits on (POD-8115): on the record only; such a session is
+   *  not resident before its run is handed over. */
+  startWaitsOn?: string
 }
 
 export function identityFromInit(init: StoredSessionInit): SessionIdentity {

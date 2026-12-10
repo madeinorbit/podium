@@ -287,6 +287,8 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
+import { endStartWait } from './modules/sessions/clone-start'
+import { ensureDeliverCommands } from './modules/sessions/deliver-command'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
@@ -298,7 +300,6 @@ import {
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
-import { ensureDeliverCommands } from './modules/sessions/deliver-command'
 import { scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
@@ -2206,9 +2207,9 @@ export class SessionRegistry {
           'accessWithdrawn' | 'holdsInput' | 'hold' | 'holdFor' | 'releaseHold'
         >
       | undefined
-    const issueUploads = new LifecyclePort<
-      Pick<IssueService['crud'], 'chatUploadOwner'>
-    >('session issue uploads')
+    const issueUploads = new LifecyclePort<Pick<IssueService['crud'], 'chatUploadOwner'>>(
+      'session issue uploads',
+    )
     const sessionIssues = new LifecyclePort<
       Pick<
         IssueSessionLifecycle,
@@ -3302,6 +3303,14 @@ export class SessionRegistry {
       cancelRun: async (id) => {
         await cancelMachineCommand(this.store, id)
       },
+      // Read first: a start that waits on nothing opens no commit.
+      endStartWait: async (sessionId) =>
+        !!(await this.store.sessions.getSession(sessionId))?.startWaitsOn &&
+        (
+          await writes.system('sessions.lifecycle').commit({
+            write: async (scope) => await endStartWait(this.store, scope, sessionId),
+          })
+        ).result,
       acknowledge: async (sessionId, revision, failure) =>
         await sessionsSvc.acknowledgeDesiredState(
           writes.system('sessions.lifecycle'),

@@ -29,6 +29,7 @@ import { afterCommit, followUpAfterCommit } from '../../store/executor/executor'
 import type { EventBus } from '../bus'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
+import { endStartWait } from './clone-start'
 import type { SessionWriter } from './lifecycle'
 import type { SessionRepository } from './repository'
 import type { Session } from './session'
@@ -159,11 +160,15 @@ export class SessionKill {
     // the session fully alive — still in the map, clients attached, PTY not
     // signalled — and propagates to the caller, instead of tearing down live
     // state for a row the rolled-back transaction still holds.
-    await writer.commit({
+    const committed = await writer.commit({
       write: async (scope) => {
         // Before the tombstone: each sender's notice names the session's issue
         // as the way on, read from the session while it still stands.
         await this.ports.failMessagesToRemovedSessions(scope, [input.sessionId])
+        // A start that waits for its repository's clone (POD-8115): the wait ends
+        // with the session, and a clone not handed over yet is cancelled. Such a
+        // session never had a run, so no machine holds a process for it.
+        const waited = await endStartWait(this.ports.store, scope, input.sessionId)
         await this.ports.store.sessions.softDeleteSessions(
           scope,
           [input.sessionId],
@@ -173,6 +178,7 @@ export class SessionKill {
         await this.ports.store.sync.deleteQueuedMessagesForSession(input.sessionId)
         // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
         await this.ports.store.messages.clearTurnHop(input.sessionId)
+        return { waited }
       },
       // THE LIVE TEARDOWN WAITS FOR THE OUTERMOST COMMIT [POD-3366], which is
       // what the paragraph above always meant. "Durable tombstone FIRST, live
@@ -187,16 +193,17 @@ export class SessionKill {
         this.ports.repository.publishSessionProjection(changes)
       },
     })
-    let retirementConfirmed = false
-    await followUpAfterCommit(async () => {
-      await this.retireSessionProcess({
-        sessionId: input.sessionId,
-        machineId,
-        retiredAt: deletedAt,
-        ...(session ? { durableLabel: session.durableLabel } : {}),
-      })
-      retirementConfirmed = true
-    }, 'session-kill-retirement')
+    let retirementConfirmed = committed.result.waited
+    if (!committed.result.waited)
+      await followUpAfterCommit(async () => {
+        await this.retireSessionProcess({
+          sessionId: input.sessionId,
+          machineId,
+          retiredAt: deletedAt,
+          ...(session ? { durableLabel: session.durableLabel } : {}),
+        })
+        retirementConfirmed = true
+      }, 'session-kill-retirement')
     // The broadcast and the death notification are mechanism 3: external
     // effects nobody waits for, whose failure must not be reported as a
     // divergent projection. `session` was captured before the commit, so the

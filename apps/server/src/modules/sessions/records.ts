@@ -471,6 +471,7 @@ export class SessionRecords {
       if (!init) continue
       const record = recordFromInit(init)
       if (row.stopping) record.stopping = row.stopping
+      if (row.startWaitsOn) record.startWaitsOn = row.startWaitsOn
       records.push(record)
     }
     if (records.length === 0) return records

@@ -74,6 +74,7 @@ import {
   machineAccessMessage,
   machineUseDecision,
 } from '../../machine-access'
+import { UPLOAD_MOVE_UNAVAILABLE } from '../files/upload-move-refs'
 import type { IssueSessionLifecycle } from '../issue-session-lifecycle'
 import type { MachineUseResolver } from '../machines/service'
 import type { SendDisposition } from '../messages/service'
@@ -81,7 +82,6 @@ import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { type AnswerChoice, type InterruptOutcome, inboxPrincipalFromCommand } from './inbox'
 import type { SessionLifecycle } from './lifecycle'
 import type { LifecycleOutcome } from './lifecycle-controller'
-import { UPLOAD_MOVE_UNAVAILABLE } from '../files/upload-move-refs'
 import type { ConfigureOutcome } from './runtime-gateway'
 import {
   ambiguousSessionPrefixMessage,
@@ -884,9 +884,9 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
       message: 'this agent cannot accept file attachments',
     })
   }
-  // Explicit placement is gated BEFORE the target is prepared, because
-  // preparing may clone a repository onto the target machine — a side effect
-  // a denied principal must never cause.
+  // Explicit placement is gated BEFORE the target is prepared, because the
+  // start may clone a repository onto the target machine — a side effect a
+  // denied principal must never cause.
   if (rest.machineId !== undefined) ctx.assertMachineUse(rest.machineId)
   const ownership = createdOwnership(ctx.principal)
   if (!ownership.owner)
@@ -900,11 +900,6 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
     if (!ctx.sessions.launchCredential) throw new Error('credential choice is not wired here')
     await ctx.sessions.launchCredential(rest.credentialId, asUserId(ownership.owner))
   }
-  const target = await ctx.sessions.workspace.prepareTarget({
-    ...rest,
-    use: ctx.machineUse,
-    owner: asUserId(ownership.owner),
-  })
   const createdDraftId =
     !rest.issueId && draftIssue
       ? (
@@ -941,7 +936,9 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
     }
     return await ctx.sessions.createSession({
       ...rest,
-      ...target,
+      // Where it runs on its machine is the start's, from rows only (POD-8115): a machine that
+      // lacks the repository gets its clone in the start's own transaction, and nothing waits.
+      ...(rest.machineId ? { planTarget: true as const } : {}),
       ...(issueId ? { issueId } : {}),
       ...(attachments?.length ? { initialAttachments: attachments } : {}),
       use: ctx.machineUse,

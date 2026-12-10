@@ -47,7 +47,7 @@ import { repoCloneStatus, SECRET_IN_URL_TEXT } from '@podium/protocol/command-st
 import { RepoCloneCommandBody, RepoCloneCommandResult } from '@podium/protocol/daemon'
 import type { z } from 'zod'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
-import { canonicalizeRepoOrigin } from '../../repo-id'
+import { canonicalizeRepoOrigin, deriveRepoId } from '../../repo-id'
 import type { SessionStore } from '../../store'
 import { normalizeRepoPath } from '../../store/repos'
 import {
@@ -61,6 +61,7 @@ import {
 } from '../machine-commands'
 import { repoHostRefusal } from '../machines/repo-host'
 import { NO_TARGET } from '../sync-write/registry'
+import { afterClone, type CloneOutcome } from './clone-follow-ups'
 import { managedCloneFolder } from './managed-folder'
 import { registerClonedRepo } from './register-cloned'
 
@@ -271,24 +272,43 @@ const failedRecord = (reason: string, result: unknown): RecordEndAmend => ({
   result,
 })
 
+/** The detail of `identity-mismatch`: the machine cloned another repository than was asked. */
+const IDENTITY_MISMATCH_TEXT = 'The folder holds another repository than the one asked for.'
+
 /**
  * THE END OF A CLONE (the kind's `status.ended`): register what the machine cloned, in the ending
- * transaction, and say what the record ends with. Database only; answers every case as a value.
+ * transaction, then let the flow its id names go on (`afterClone`, POD-8115), and say what the
+ * record ends with. Database only; answers every case as a value.
  */
 export async function recordEndOfClone(
   command: MachineCommandView,
   ctx: CommandEndedContext,
 ): Promise<RecordEndAmend | undefined> {
-  if (command.state !== 'succeeded') return undefined
+  const { amend, outcome } = await settleClone(command, ctx)
+  await afterClone(command, ctx, outcome)
+  return amend
+}
+
+/** The registration of a clone's end, and how the flow that follows reads it. */
+async function settleClone(
+  command: MachineCommandView,
+  ctx: CommandEndedContext,
+): Promise<{ readonly amend: RecordEndAmend | undefined; readonly outcome: CloneOutcome }> {
+  if (command.state !== 'succeeded') {
+    return { amend: undefined, outcome: { failed: command.reason ?? command.state } }
+  }
   const parsedBody = RepoCloneCommandBody.safeParse(command.body)
   const body = parsedBody.success ? parsedBody.data : undefined
   const parsedResult = RepoCloneCommandResult.safeParse(command.result ?? {})
   const result = parsedResult.success ? parsedResult.data : {}
   if (!result.path) {
-    return failedRecord('clone', {
-      ...result,
-      error: 'The machine did not say where it cloned the repository.',
-    })
+    return {
+      amend: failedRecord('clone', {
+        ...result,
+        error: 'The machine did not say where it cloned the repository.',
+      }),
+      outcome: { failed: 'clone' },
+    }
   }
   const originUrl = originOf(body, result.originUrl)
   const registered = await registerClonedRepo(ctx, {
@@ -299,12 +319,32 @@ export async function recordEndOfClone(
     causationId: command.id,
   })
   if (registered.outcome === 'refused') {
-    return failedRecord(registered.reason, { ...result, detail: registered.detail })
+    return {
+      amend: failedRecord(registered.reason, { ...result, detail: registered.detail }),
+      outcome: { failed: registered.reason },
+    }
+  }
+  // THE IDENTITY CHECK of a clone a flow waits on: the row at the folder is the repository the
+  // flow asked for (its id is derived from the address the body asked for). A folder that held
+  // another repository already (`existed`) is not this one.
+  const asked = body && 'originUrl' in body.repository ? body.repository.originUrl : undefined
+  if (
+    asked !== undefined &&
+    canonicalizeRepoOrigin(asked) !== null &&
+    registered.repoId !== deriveRepoId({ originUrl: asked, machineId: command.machineId, path: '' })
+  ) {
+    return {
+      amend: failedRecord('identity-mismatch', { ...result, detail: IDENTITY_MISMATCH_TEXT }),
+      outcome: { failed: 'identity-mismatch' },
+    }
   }
   return {
-    state: 'succeeded',
-    reason: command.reason,
-    result: { ...result, path: registered.path },
+    amend: {
+      state: 'succeeded',
+      reason: command.reason,
+      result: { ...result, path: registered.path },
+    },
+    outcome: { repoPath: registered.path },
   }
 }
 

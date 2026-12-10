@@ -467,6 +467,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     machineName: (machineId) => machines.machineName(machineId),
     resolveMachineForAgent: (requested, cwd, agentKind, use) =>
       machines.resolveMachineForAgent(requested, cwd, agentKind, use),
+    prepareTarget: (target) => bag.workspace.prepareTarget(target),
     soleOwnerForCwd: async (cwd, machineId) =>
       (await bag.deps.issueAccess.soleOwnerForCwd(cwd, machineId)) ?? undefined,
     // Every active member may put work into every task (design §2.2,

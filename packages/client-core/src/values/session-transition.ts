@@ -21,6 +21,9 @@ export type SessionTransition =
   /** A start or a resume is saved and waits for its machine to connect (POD-7680, POD-7758):
    *  no time limit. */
   | { readonly kind: 'waiting-for-machine'; readonly machine?: string }
+  /** A new session's repository is being cloned onto its machine (POD-8115): its start waits
+   *  for the clone, however long; stopping or deleting the session ends the wait. */
+  | { readonly kind: 'cloning'; readonly machine?: string }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
       readonly kind: 'refused'
@@ -32,7 +35,7 @@ type TransitionFields = Pick<
   SessionMeta,
   'desired' | 'revision' | 'observedRevision' | 'lifecycleFailure'
 > &
-  Partial<Pick<SessionMeta, 'status'>> & {
+  Partial<Pick<SessionMeta, 'status' | 'startWait'>> & {
     /** The machine the session waits for, by name, when the caller knows it. */
     readonly machineName?: string
   }
@@ -54,6 +57,11 @@ export function sessionTransition(
   session: TransitionFields | undefined,
   machineOnline?: boolean,
 ): SessionTransition | undefined {
+  if (session?.status === 'starting' && session.startWait === 'cloning') {
+    return session.machineName
+      ? { kind: 'cloning', machine: session.machineName }
+      : { kind: 'cloning' }
+  }
   if (
     session?.status === 'starting' &&
     machineOnline === false &&
@@ -95,6 +103,8 @@ export function sessionTransitionLabel(t: SessionTransition): string {
       return 'Hibernating…'
     case 'waiting-for-machine':
       return t.machine ? `Waiting for ${t.machine}…` : 'Waiting for the machine…'
+    case 'cloning':
+      return `Cloning onto ${t.machine ?? 'the machine'}… Stop or delete the session to cancel.`
     case 'resume-timeout':
       return 'Resume timed out waiting for the agent. The request may still complete.'
     case 'refused':

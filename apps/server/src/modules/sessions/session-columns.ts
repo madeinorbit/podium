@@ -112,6 +112,8 @@ export const SESSION_COLUMN_OWNER = {
   refLetter: 'both',
   refDraft: 'both',
   stoppingJson: 'both',
+  startWaitsOn: 'both',
+  startRunJson: 'both',
   // tombstone
   deletedAt: 'tombstone',
   deletedByIssueId: 'tombstone',
@@ -175,6 +177,16 @@ export const BOTH_COLUMN_CONDITIONS: Record<
     request:
       'the open access stop, written in the transaction that saves its command; never in the object',
     machine: 'cleared in the transaction that ends the command, after re-reading that it names it',
+  },
+  startWaitsOn: {
+    request:
+      'written with the row by the start that creates its clone; a later step WHERE start_waits_on IS NULL; a stop or delete WHERE start_waits_on = <the command it cancels>',
+    machine:
+      'cleared by the end handler of the command it names, WHERE start_waits_on = <that command>; never in the object',
+  },
+  startRunJson: {
+    request: 'written with start_waits_on, in the same statement',
+    machine: 'cleared with start_waits_on, in the same statement; never in the object',
   },
 }
 

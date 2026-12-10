@@ -32,6 +32,7 @@ export const repoCloneStatus = defineCommandStatus<
   | 'prefix-unavailable'
   | 'path-invalid'
   | 'secret-in-url'
+  | 'identity-mismatch'
 >({
   kind: 'repo.clone',
   title: 'Clone repository',
@@ -71,5 +72,7 @@ export const repoCloneStatus = defineCommandStatus<
     'path-invalid':
       'The clone is on {machine}, but its folder is not a path Podium can register. Add it by hand.',
     'secret-in-url': SECRET_IN_URL_TEXT,
+    'identity-mismatch':
+      'The folder on {machine} holds another repository than the one asked for, so the session could not use it. Move that folder away, then start again.',
   },
 })
