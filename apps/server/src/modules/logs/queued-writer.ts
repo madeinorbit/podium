@@ -46,6 +46,7 @@
 import { join } from 'node:path'
 import { createLogger, type LogRecord } from '@podium/logger'
 import { createFileSink, type FileSink } from '@podium/logger/node'
+import { runOutsideLogContext } from '../../workspace-log-context'
 
 const log = createLogger('server:logs')
 
@@ -62,6 +63,15 @@ export const WRITE_SLICE = 16
 
 /** Where records from a key we have stopped opening files for go. */
 export const OVERFLOW_NAME = 'other'
+
+/**
+ * The overflow file of a key: `other` in the key's own folder (`<workspace>/other`, POD-8104),
+ * so a workspace's records never land in a file outside its folder.
+ */
+export function overflowNameOf(key: string): string {
+  const slash = key.lastIndexOf('/')
+  return slash < 0 ? OVERFLOW_NAME : `${key.slice(0, slash + 1)}${OVERFLOW_NAME}`
+}
 
 export interface QueuedWriterPolicy {
   /** Directory the `<name>.ndjson` files are created in. */
@@ -152,7 +162,8 @@ export class QueuedRecordWriter {
   }
 
   /**
-   * Which file this key's records go in. Decided once, at first sight.
+   * Which file this key's records go in. Decided once, at first sight. A key may name a folder
+   * (`<folder>/<name>`); past the file budget it shares its folder's {@link overflowNameOf}.
    *
    * Callers ask for this BEFORE enqueuing so they can report the destination
    * synchronously, and the answer never moves afterwards.
@@ -160,7 +171,7 @@ export class QueuedRecordWriter {
   assign(key: string): string {
     const existing = this.assigned.get(key)
     if (existing !== undefined) return existing
-    const name = this.assigned.size >= this.maxFiles ? OVERFLOW_NAME : key
+    const name = this.assigned.size >= this.maxFiles ? overflowNameOf(key) : key
     this.assigned.set(key, name)
     return name
   }
@@ -241,11 +252,16 @@ export class QueuedRecordWriter {
 
   private schedule(): void {
     if (this.scheduled !== undefined || this.stopped || this.pending.length === 0) return
-    this.scheduled = setImmediate(() => {
-      this.scheduled = undefined
-      this.drainSlice()
-      this.schedule()
-    })
+    // THE DRAIN IS THE PROCESS'S, NOT THE SENDER'S (POD-8104): it writes every workspace's
+    // records and opens the sinks lazily, so it is scheduled outside whatever workspace's call
+    // enqueued first; a sink's own warning then names no workspace.
+    this.scheduled = runOutsideLogContext(() =>
+      setImmediate(() => {
+        this.scheduled = undefined
+        this.drainSlice()
+        this.schedule()
+      }),
+    )
     // A pending drain must not hold a shutting-down server open; `close()` does
     // the final flush, and it does it synchronously.
     this.scheduled.unref?.()

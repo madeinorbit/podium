@@ -232,7 +232,7 @@ import { localRefreshOf } from './modules/local-refresh'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
 import { FleetLogLevelDirector } from './modules/logs/fleet-director'
-import type { FleetLogStore } from './modules/logs/fleet-store'
+import type { WorkspaceFleetLogs } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { WorkspaceLogIngest } from './modules/logs/service'
 import {
@@ -753,8 +753,9 @@ export interface RegistryModules {
    *  connections and pushes a frame. */
   clientLogLevels: ClientLogLevelDirector
   /** Where a raised REMOTE DAEMON's records land (POD-3156). A separate store
-   *  from `logs` above, deliberately — see `modules/logs/fleet-store.ts`. */
-  fleetLogs: FleetLogStore
+   *  from `logs` above, deliberately — see `modules/logs/fleet-store.ts`. This
+   *  workspace's door to the process's one store, which names it (POD-8104). */
+  fleetLogs: WorkspaceFleetLogs
   /** Saved daemon verbosity with an absolute expiry. Machine settings own delivery and repair. */
   fleetLogLevels: FleetLogLevelDirector
   /** Framework idempotency (POD-382) — the ONE mutationId dedup, exposed on the
@@ -853,6 +854,11 @@ export class SessionRegistry {
   static hydrateFaultForTests: ((workspaceId: WorkspaceId) => Error | undefined) | undefined
   /** Recovery passes this registry ran (POD-8102): a clean reload runs none. */
   recoveryPasses = 0
+  /** The sessions this registry holds in memory (POD-8104: the operator's count). */
+  private residentSessions: ReadonlyMap<SessionId, Session> = new Map()
+  sessionsInMemory(): number {
+    return this.residentSessions.size
+  }
   private recovering: Promise<void> | undefined
   /** Installation capabilities derived once by the server composition root. */
   readonly capabilities: ServerCapabilities
@@ -1246,6 +1252,7 @@ export class SessionRegistry {
       },
     })
     const liveSessions = new Map<SessionId, Session>()
+    this.residentSessions = liveSessions
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:
     // the gateway owns it (POD-390), and the mux below is what mutates it.
     const clientRegistry = new ClientRegistry()
@@ -1253,8 +1260,9 @@ export class SessionRegistry {
     // Stateless: it selects connections and delivers a frame, so a client that
     // reconnects is back at its own default with nothing to clean up.
     const clientLogLevels = new ClientLogLevelDirector(clientRegistry)
-    // FLEET DAEMON LOG CAPTURE (POD-3156, POD-3184): the process's store (POD-8148).
-    const fleetLogs = logWriters.fleetLogs
+    // FLEET DAEMON LOG CAPTURE (POD-3156, POD-3184): the process's store (POD-8148), through
+    // this workspace's door, which files its machines in its own folder (POD-8104).
+    const fleetLogs = logWriters.fleetLogs.forWorkspace(this.store.workspaceId)
 
     const issueAccess = new DurableIssueAccessIndex(
       this.store.issues,

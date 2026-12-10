@@ -43,7 +43,7 @@ import { z } from 'zod'
  * Deliberately the same three fields the ingestion contract's `logOrigin`
  * carries, and named the same, because they are what the server files forwarded
  * records under: the operator reading
- * `~/.podium/logs/clients/<role>-<machine>.ndjson` sees exactly this tuple, and
+ * `~/.podium/logs/clients/<workspace>/<role>-<machine>.ndjson` sees exactly this tuple, and
  * an addressing scheme that did not match it would make them translate between
  * two vocabularies for one client.
  *

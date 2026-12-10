@@ -194,7 +194,7 @@ down the client socket to the connections open right now:
 ```
 
 The reply lists every connection it reached, with the role/version/machine that
-connection reported — which is the same tuple `clients/<origin>.ndjson` is named
+connection reported — which is the same tuple `clients/<workspace>/<origin>.ndjson` is named
 after, and is how you find out what is connected in the first place. An unknown
 `clientId` is not an error; it simply reaches nobody. The CLI prints that
 reached-list verbatim for exactly this reason.
@@ -262,8 +262,8 @@ capped at 24h — plus three differences that are the whole design:
   including records below the level the daemon was running at.
 - **The machine is not self-reported.** The daemon frame carries no machine
   field. The server files the records under the machine the daemon socket
-  *authenticated as*, so `fleet-<id>.ndjson` is a claim the server made, where
-  `clients/<origin>.ndjson` is a claim the client made about itself.
+  *authenticated as*, so `fleet/<workspace>/<id>.ndjson` is a claim the server made, where
+  `clients/<workspace>/<origin>.ndjson` is a claim the client made about itself.
 
 A raise that a machine misses because it was offline is simply not delivered —
 the command sends only to machines with a live socket and lists what it reached.
@@ -302,13 +302,19 @@ disagree on purpose:
 On disk:
 
 - **Server family:** `~/.podium/logs/<role>.ndjson`, rotated at 10 MB × 5.
-- **Forwarded client logs:** `~/.podium/logs/clients/<origin>.ndjson`, one file
-  per origin (role + machine), same rotation.
-- **Forwarded remote-daemon logs:** `~/.podium/logs/fleet/<machine>.ndjson`, one
-  file per machine, same rotation. A separate directory from `clients/` on
-  purpose: the machine there is the one the server *authenticated*, not one a
-  peer described itself as, and the two evidentiary grades should not share a
+- **Forwarded client logs:** `~/.podium/logs/clients/<workspace>/<origin>.ndjson`,
+  one file per origin (role + machine) of each workspace, same rotation.
+- **Forwarded remote-daemon logs:** `~/.podium/logs/fleet/<workspace>/<machine>.ndjson`,
+  one file per machine of each workspace, same rotation. A separate directory from
+  `clients/` on purpose: the machine there is the one the server *authenticated*, not
+  one a peer described itself as, and the two evidentiary grades should not share a
   filename space.
+- **Both are kept per workspace (POD-8104)**, on a self-hosted server too (its one
+  workspace, `local`): a machine id and a client origin can be the same in two
+  workspaces of one process. `podium logs <origin>` and `podium logs fleet-<machine>`
+  read this host's own workspace; `--workspace <id>` reads another's. Files a server
+  wrote before this change, directly under `clients/` and `fleet/`, are left where
+  they are and nothing reads them.
 - **How both forwarded families are written:** one primitive
   (`apps/server/src/modules/logs/queued-writer.ts`). Ingestion **never writes on
   the request or socket callback that carried the batch**. Records are tagged and

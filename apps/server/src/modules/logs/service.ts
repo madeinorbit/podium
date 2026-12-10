@@ -46,8 +46,12 @@
  * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
  * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
  * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
- * told to B's bus only. The files are not yet keyed by workspace (POD-8104 picks the folder
- * from the id each call now carries).
+ * told to B's bus only.
+ *
+ * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
+ * picked from the workspace each call carries. An origin is what a client says about itself, so
+ * the same one can arrive from two workspaces; their records never share a file. One sink per
+ * file in the process.
  */
 
 import { join } from 'node:path'
@@ -56,6 +60,7 @@ import { createLogger, type LogRecord } from '@podium/logger'
 import type { FileSink } from '@podium/logger/node'
 import type { WorkspaceId } from '@podium/model'
 import { type CrashStore, createCrashStore } from '@podium/runtime/crash-store'
+import { logFileKey, workspaceLogFolder } from '@podium/runtime/forwarded-log-files'
 import { logDir } from '@podium/runtime/run-registry'
 import { QueuedRecordWriter } from './queued-writer'
 
@@ -77,6 +82,11 @@ const log = createLogger('server:logs')
  * budget, and it should move deliberately rather than be discovered.
  */
 export const MAX_ORIGIN_FILES = 64
+
+/** The writer's key of a workspace's origin: its file below `clients/`, without the extension. */
+function originFileKey(workspaceId: WorkspaceId, origin: LogOrigin): string {
+  return `${workspaceLogFolder(workspaceId)}/${originKey(origin)}`
+}
 
 /**
  * Records held across all origins before drop-oldest begins.
@@ -120,7 +130,7 @@ export interface IngestCaller {
 }
 
 export interface LogIngestDeps {
-  /** Defaults to `<stateDir>/logs/clients`. */
+  /** Defaults to `<stateDir>/logs/clients`; each workspace's files are in a folder below it. */
   dir?: string
   crashStore?: CrashStore
   /** Injected by tests. Production uses the chunk-2 rotating file sink. */
@@ -159,13 +169,7 @@ export interface CrashResult {
  * pushing the path past a filesystem's limit.
  */
 export function originKey(origin: LogOrigin): string {
-  const raw = origin.machineId ? `${origin.role}-${origin.machineId}` : origin.role
-  const safe = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return safe.length > 0 ? safe : 'unknown'
+  return logFileKey(origin.machineId ? `${origin.role}-${origin.machineId}` : origin.role)
 }
 
 /**
@@ -221,14 +225,15 @@ export class LogIngestService {
    *
    * THE CLIENT'S DROP COUNT IS WRITTEN INTO THE FILE, not just returned. A gap
    * in a log is ambiguous — a quiet client and an overflowing forwarding queue
-   * look identical — and the reader of `clients/web-m1.ndjson` is not holding
+   * look identical — and the reader of `clients/<workspace>/web-m1.ndjson` is not holding
    * this process's counters.
    */
-  forward(_caller: IngestCaller, input: LogsForwardInput): ForwardResult {
-    const key = originKey(input.origin)
+  forward(caller: IngestCaller, input: LogsForwardInput): ForwardResult {
+    const origin = originKey(input.origin)
+    const key = originFileKey(caller.workspaceId, input.origin)
     const dropped = input.dropped ?? 0
     if (this.writer.closed) {
-      return { accepted: 0, origin: key, dropped, serverDropped: this.writer.droppedFor(key) }
+      return { accepted: 0, origin, dropped, serverDropped: this.writer.droppedFor(key) }
     }
     if (dropped > 0) {
       this.writer.enqueue(
@@ -250,12 +255,12 @@ export class LogIngestService {
       this.writer.enqueue(key, taggedRecord(record, input.origin))
       accepted += 1
     }
-    return { accepted, origin: key, dropped, serverDropped: this.writer.droppedFor(key) }
+    return { accepted, origin, dropped, serverDropped: this.writer.droppedFor(key) }
   }
 
-  /** Drops THIS SERVER made under its own backpressure, for this origin. */
-  serverDroppedFor(_caller: IngestCaller, origin: LogOrigin): number {
-    return this.writer.droppedFor(originKey(origin))
+  /** Drops THIS SERVER made under its own backpressure, for this origin of the caller's workspace. */
+  serverDroppedFor(caller: IngestCaller, origin: LogOrigin): number {
+    return this.writer.droppedFor(originFileKey(caller.workspaceId, origin))
   }
 
   /**

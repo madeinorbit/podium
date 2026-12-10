@@ -970,8 +970,12 @@ interface SetLevelResult {
  * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
  * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
  * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
- * told to B's bus only. The files are not yet keyed by workspace (POD-8104 picks the folder
- * from the id each call now carries).
+ * told to B's bus only.
+ *
+ * ITS FILES ARE KEPT PER WORKSPACE (POD-8104): `clients/<workspace>/<origin>.ndjson`, the folder
+ * picked from the workspace each call carries. An origin is what a client says about itself, so
+ * the same one can arrive from two workspaces; their records never share a file. One sink per
+ * file in the process.
  */
 
 interface ForwardResult {

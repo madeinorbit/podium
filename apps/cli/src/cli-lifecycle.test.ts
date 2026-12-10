@@ -318,14 +318,38 @@ describe('podium logs', () => {
     it('a NAMED component also finds a forwarded client’s per-origin file (POD-1947)', () => {
       const dir = mkdtempSync(join(tmpdir(), 'podium-logs-'))
       try {
-        mkdirSync(join(dir, 'clients'))
-        writeFileSync(join(dir, 'clients', 'web-m2.ndjson'), '')
+        mkdirSync(join(dir, 'clients', 'local'), { recursive: true })
+        writeFileSync(join(dir, 'clients', 'local', 'web-m2.ndjson'), '')
         writeFileSync(join(dir, 'server.ndjson'), '')
         // The origin `podium logs level` just printed is what a reader types next.
-        expect(logFilesFor(['web-m2'], dir)).toEqual([join(dir, 'clients', 'web-m2.ndjson')])
+        expect(logFilesFor(['web-m2'], dir)).toEqual([
+          join(dir, 'clients', 'local', 'web-m2.ndjson'),
+        ])
         // …but the bare command still means THIS host's processes. A default that
         // swept in every client that ever forwarded would bury the server's own.
         expect(logFilesFor([], dir)).toEqual([join(dir, 'server.ndjson')])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('reads the forwarded files of the workspace the operator names (POD-8104)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'podium-logs-'))
+      try {
+        for (const workspace of ['local', 'ws_a']) {
+          mkdirSync(join(dir, 'fleet', workspace), { recursive: true })
+          writeFileSync(join(dir, 'fleet', workspace, 'flatblock.ndjson'), '')
+        }
+        expect(logFilesFor(['fleet-flatblock'], dir)).toEqual([
+          join(dir, 'fleet', 'local', 'flatblock.ndjson'),
+        ])
+        expect(logFilesFor(['fleet-flatblock'], dir, 'ws_a')).toEqual([
+          join(dir, 'fleet', 'ws_a', 'flatblock.ndjson'),
+        ])
+        expect(parseLogsArgs(['fleet-flatblock', '--workspace', 'ws_a'])).toMatchObject({
+          components: ['fleet-flatblock'],
+          workspace: 'ws_a',
+        })
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }

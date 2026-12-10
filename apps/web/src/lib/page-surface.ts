@@ -14,7 +14,7 @@ import { nativeDesktopBridge } from '@/lib/nativeDesktop'
  * for "Reload does nothing" turns on which surface was looking.
  *
  * NOT "the webview has no service worker". That claim is false and was believed
- * for a while: `~/.podium/logs/clients/desktop-*.ndjson` shows the macOS webview
+ * for a while: `~/.podium/logs/clients/<workspace>/desktop-*.ndjson` shows the macOS webview
  * ATTEMPTING a registration and failing it — 24 `Script …/sw.js load failed`
  * rejections across three Macs. So the API is present, the registration fails,
  * and no active worker is ever observed; why the script will not load is not

@@ -261,6 +261,13 @@ export const asDeviceId = (s: string): DeviceId => s as DeviceId
 export const WorkspaceId = z.string().min(1).brand<'WorkspaceId'>()
 export type WorkspaceId = z.infer<typeof WorkspaceId>
 export const asWorkspaceId = (s: string): WorkspaceId => s as WorkspaceId
+/**
+ * THE WORKSPACE OF A SELF-HOSTED INSTALL [POD-6959 design 2.4]: the server's self-hosted
+ * composition opens it (`apps/server/src/self-hosted-workspace.ts` says more), and the command
+ * line that reads a host's own forwarded log files reads this workspace's unless told another
+ * (POD-8104). The migrations write the same value as SQL (`DEFAULT 'local'`).
+ */
+export const SELF_HOSTED_WORKSPACE_ID: WorkspaceId = asWorkspaceId('local')
 
 // ---------------------------------------------------------------------------
 // Tier 2 — added by POD-361, recorded for ratification (see the header)

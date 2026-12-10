@@ -41,8 +41,8 @@
  *
  * THE EXCEPTION IS A DAEMON CO-RESIDENT WITH ITS SERVER. Those records are
  * already on that machine's disk, written by the same process's own file sink,
- * and forwarding them files a second copy of them under `logs/fleet/`. So the
- * steady stream is OFF there and the caller says which case it is in
+ * and forwarding them files a second copy of them under `logs/fleet/<workspace>/`.
+ * So the steady stream is OFF there and the caller says which case it is in
  * ({@link DaemonLogForwardOptions.coResident}). A RAISE still forwards on such a
  * daemon — that is today's behaviour, it is what makes a raise capture the whole
  * all-in-one process, and it stays correct because a raise is bounded.
@@ -110,7 +110,7 @@
  * under a raise, which is the {@link DaemonLogForwardOptions.coResident}
  * exception above. Under a raise the sinks are registered in the shared logger,
  * so the window captures the whole process — server records included — and files
- * it under that machine, keeping `logs/fleet/<machine>.ndjson` mean the same
+ * it under that machine, keeping `logs/fleet/<workspace>/<machine>.ndjson` mean the same
  * thing on every machine in a fleet. It is a duplicate of records already on
  * that host's own disk, which is why it is bounded by the raise rather than
  * running continuously. The server-side store does NOT stamp `role: daemon` over

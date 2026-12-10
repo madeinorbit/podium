@@ -90,7 +90,13 @@ describe('fleetFileFor', () => {
   it('names the file the server writes, so the next command is typeable', () => {
     expect(
       fleetFileFor({ machineId: 'Flatblock' as never, name: 'Flatblock', connected: true }),
-    ).toBe('logs/fleet/flatblock.ndjson')
+    ).toBe('logs/fleet/local/flatblock.ndjson')
+  })
+
+  it("names another workspace's folder when the operator gives one (POD-8104)", () => {
+    expect(
+      fleetFileFor({ machineId: 'flatblock' as never, name: 'Flatblock', connected: true }, 'ws_a'),
+    ).toBe('logs/fleet/ws_a/flatblock.ndjson')
   })
 })
 
@@ -108,7 +114,7 @@ describe('renderSetDaemonLevelReply', () => {
     expect(text).toContain('flatblock')
     expect(text).toContain('connected=true')
     expect(text).toContain('Expires at')
-    expect(text).toContain('logs/fleet/flatblock.ndjson')
+    expect(text).toContain('logs/fleet/local/flatblock.ndjson')
   })
 
   it('an offline target shows that its setting was saved and has the original deadline', () => {

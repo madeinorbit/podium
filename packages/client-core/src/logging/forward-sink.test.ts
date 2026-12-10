@@ -228,7 +228,7 @@ describe('forwarding sink', () => {
   /**
    * A GAP IN THE SERVER'S FILE IS AMBIGUOUS UNLESS THE CLIENT SAYS SO
    * (POD-3167). A quiet client and a client whose forwarding queue is
-   * overflowing look identical to whoever reads `clients/web-m1.ndjson`, and the
+   * overflowing look identical to whoever reads `clients/<workspace>/web-m1.ndjson`, and the
    * two have different fixes — so the count rides along with the next batch.
    */
   it('reports what it dropped on the next batch it sends', async () => {

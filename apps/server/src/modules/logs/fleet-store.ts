@@ -39,6 +39,15 @@
  *     about itself, `logs/fleet/…` is which machine the server authenticated.
  *
  * ---------------------------------------------------------------------------
+ * ONE FOLDER PER WORKSPACE (POD-8104)
+ * ---------------------------------------------------------------------------
+ * A process serves many workspaces and keeps ONE store; a machine id is proposed by the
+ * daemon at pairing, so two workspaces can hold the same one. The file is therefore
+ * `fleet/<workspace>/<machine>.ndjson` (`fleetLogFile`, shared with the command line that reads
+ * it), on a self-hosted server too, and each workspace reaches the store through its own
+ * {@link WorkspaceFleetLogs}, which names the workspace on every batch. One sink per file.
+ *
+ * ---------------------------------------------------------------------------
  * WHAT IS SHARED ANYWAY
  * ---------------------------------------------------------------------------
  * The MECHANISM, all of it. `createFileSink` and its 10 MB × 5 rotation live in
@@ -77,8 +86,9 @@
 import { join } from 'node:path'
 import type { LogRecord } from '@podium/logger'
 import type { FileSink } from '@podium/logger/node'
-import type { MachineId } from '@podium/model'
+import type { MachineId, WorkspaceId } from '@podium/model'
 import type { DaemonLogBatchMessage } from '@podium/protocol/daemon'
+import { logFileKey, workspaceLogFolder } from '@podium/runtime/forwarded-log-files'
 import { logDir } from '@podium/runtime/run-registry'
 import { QueuedRecordWriter } from './queued-writer'
 
@@ -108,7 +118,7 @@ export const MAX_FLEET_FILES = 32
  * to hold a raise, and then bounded because it is now permanent.
  *
  * 10 MiB × 2 = 20 MiB per machine. The FILE size is unchanged, so a raised
- * window still lands contiguously and an operator reading `<machine>.ndjson`
+ * window still lands contiguously and an operator reading `<workspace>/<machine>.ndjson`
  * sees the same span they did before; what came off is the ARCHIVE depth, which
  * was retention of old incidents and is the part a continuously-forwarding fleet
  * cannot be given for free. 640 MB is the ceiling of 32 machines all pathological
@@ -122,7 +132,7 @@ export const FLEET_ROTATE_BYTES = 10 * 1024 * 1024
 export const FLEET_ROTATE_FILES = 2
 
 export interface FleetLogStoreDeps {
-  /** Defaults to `<stateDir>/logs/fleet`. */
+  /** Defaults to `<stateDir>/logs/fleet`; each workspace's files are in a folder below it. */
   dir?: string
   /** Injected by tests. Production uses the rotating file sink. */
   createSink?: (path: string) => FileSink
@@ -160,12 +170,12 @@ export interface FleetIngestResult {
  * could change and not of this code.
  */
 export function machineFileKey(machineId: string): string {
-  const safe = machineId
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return safe.length > 0 ? safe : 'unknown'
+  return logFileKey(machineId)
+}
+
+/** The writer's key of a workspace's machine: its file below `fleet/`, without the extension. */
+function fleetKey(workspaceId: WorkspaceId, machineId: MachineId): string {
+  return `${workspaceLogFolder(workspaceId)}/${machineFileKey(machineId)}`
 }
 
 /**
@@ -259,11 +269,14 @@ export class FleetLogStore {
    * holding this process's counters.
    */
   append(
+    workspaceId: WorkspaceId,
     machineId: MachineId,
     batch: { records: readonly DaemonLogRecordWire[]; dropped?: number; v?: string },
   ): FleetIngestResult {
-    const key = machineFileKey(machineId)
+    const key = fleetKey(workspaceId, machineId)
     const name = this.writer.assign(key)
+    // `logs/fleet/<workspace>/<machine>.ndjson`: the name the command line builds too
+    // (`fleetLogFile`), unless the file budget sent the machine to its workspace's `other`.
     const file = `logs/fleet/${name}.ndjson`
     const dropped = batch.dropped ?? 0
     if (dropped > 0) this.daemonDropped.set(key, (this.daemonDropped.get(key) ?? 0) + dropped)
@@ -299,19 +312,52 @@ export class FleetLogStore {
     return this.writer.pendingWrites()
   }
 
-  /** Drops the DAEMON reported for this machine since the server booted. */
-  droppedFor(machineId: MachineId): number {
-    return this.daemonDropped.get(machineFileKey(machineId)) ?? 0
+  /** Drops the DAEMON reported for this machine of the workspace since the server booted. */
+  droppedFor(workspaceId: WorkspaceId, machineId: MachineId): number {
+    return this.daemonDropped.get(fleetKey(workspaceId, machineId)) ?? 0
   }
 
-  /** Drops THIS SERVER made under its own backpressure, for this machine. */
-  serverDroppedFor(machineId: MachineId): number {
-    return this.writer.droppedFor(machineFileKey(machineId))
+  /** Drops THIS SERVER made under its own backpressure, for this machine of the workspace. */
+  serverDroppedFor(workspaceId: WorkspaceId, machineId: MachineId): number {
+    return this.writer.droppedFor(fleetKey(workspaceId, machineId))
+  }
+
+  /** One workspace's door to this store: what its registry holds (POD-8104). */
+  forWorkspace(workspaceId: WorkspaceId): WorkspaceFleetLogs {
+    return new WorkspaceFleetLogs(this, workspaceId)
   }
 
   /** Drain what is queued — unsliced, there is no request left to protect — and
    *  release the per-machine file descriptors. */
   async close(): Promise<void> {
     await this.writer.close()
+  }
+}
+
+/**
+ * ONE WORKSPACE'S DOOR TO THE PROCESS'S FLEET LOG STORE (POD-8104): its registry's daemon links
+ * append through it, and it names the workspace on every batch, which picks the folder. It owns
+ * no file: the process closes the store.
+ */
+export class WorkspaceFleetLogs {
+  constructor(
+    /** The process's one store. */
+    readonly shared: FleetLogStore,
+    readonly workspaceId: WorkspaceId,
+  ) {}
+
+  append(
+    machineId: MachineId,
+    batch: { records: readonly DaemonLogRecordWire[]; dropped?: number; v?: string },
+  ): FleetIngestResult {
+    return this.shared.append(this.workspaceId, machineId, batch)
+  }
+
+  droppedFor(machineId: MachineId): number {
+    return this.shared.droppedFor(this.workspaceId, machineId)
+  }
+
+  serverDroppedFor(machineId: MachineId): number {
+    return this.shared.serverDroppedFor(this.workspaceId, machineId)
   }
 }

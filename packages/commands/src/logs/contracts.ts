@@ -355,7 +355,7 @@ export const logsCrashContract = {
  *
  * `role` and `machineId` are the client's own self-description as it arrived in
  * `hello`, and are exactly what the server files that client's forwarded records
- * under — so the operator reading `clients/mobile-m1.ndjson` types what they are
+ * under — so the operator reading `clients/<workspace>/mobile-m1.ndjson` types what they are
  * already looking at. `clientId` is the server-minted connection id, which is
  * the only way to name ONE of two browser tabs.
  */

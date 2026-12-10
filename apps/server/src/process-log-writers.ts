@@ -8,7 +8,9 @@
  * `ServerProcess`, and every workspace's registry takes them: a process with many workspaces
  * must not run one writer per workspace over the same files.
  *
- * Version records and connected client ids are keyed by workspace. POD-8104 keys the log files.
+ * Version records and connected client ids are keyed by workspace. The two log stores keep each
+ * workspace's files in its own folder (POD-8104: `clients/<workspace>/…`, `fleet/<workspace>/…`),
+ * picked from the workspace each registry's door names.
  */
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'

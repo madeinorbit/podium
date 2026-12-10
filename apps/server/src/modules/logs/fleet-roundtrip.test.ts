@@ -26,7 +26,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clearSinks, createLogger, resetLevels, setLogLevel } from '@podium/logger'
-import { asMachineId, type MachineId } from '@podium/model'
+import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { asCapabilityRef, asDeviceId, type MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import {
@@ -45,6 +45,8 @@ import { daemonLogLevelSetting, FleetLogLevelDirector } from './fleet-director'
 import { FleetLogStore } from './fleet-store'
 
 const FLATBLOCK = asMachineId('flatblock')
+/** The workspace whose folder the records land in (POD-8104). */
+const WORKSPACE = asWorkspaceId('ws_roundtrip')
 
 const principalFor = (machine: MachineId): MachinePrincipal => ({
   kind: 'machine',
@@ -69,7 +71,7 @@ afterEach(() => {
 })
 
 const read = (file: string): Record<string, unknown>[] =>
-  readFileSync(join(dir, file), 'utf8')
+  readFileSync(join(dir, WORKSPACE, file), 'utf8')
     .split('\n')
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -128,7 +130,7 @@ function server(store: FleetLogStore) {
         machineId: MachineId,
         msg: { records: never[]; dropped?: number; v?: string },
       ) => {
-        store.append(machineId, msg)
+        store.append(WORKSPACE, machineId, msg)
       },
     },
   } as unknown as DaemonFeaturePorts

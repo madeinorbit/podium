@@ -310,8 +310,11 @@ describe('the log writers are the process’s', () => {
 
     expect(counted).toEqual({ logs: 1, fleetLogs: 1, mobileVersions: 1 })
     expect(writerTimers).toHaveLength(1)
-    expect(a.modules.fleetLogs).toBe(shared.fleetLogs)
-    expect(b.modules.fleetLogs).toBe(shared.fleetLogs)
+    // Each through its own workspace's door, which files its machines in its folder (POD-8104).
+    expect(a.modules.fleetLogs.shared).toBe(shared.fleetLogs)
+    expect(b.modules.fleetLogs.shared).toBe(shared.fleetLogs)
+    expect(a.modules.fleetLogs.workspaceId).toBe(storeA.workspaceId)
+    expect(b.modules.fleetLogs.workspaceId).toBe(storeB.workspaceId)
 
     const onA = vi.fn()
     const onB = vi.fn()

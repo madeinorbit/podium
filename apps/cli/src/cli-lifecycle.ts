@@ -5,6 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import {
   loadConfig,
   localServerUrl,
@@ -15,6 +16,7 @@ import {
 } from '@podium/runtime/config'
 import { type LiveConnectivity, readLiveConnectivity } from '@podium/runtime/connectivity'
 import { CRASH_MAX_EVENTS, type CrashEvent, createCrashStore } from '@podium/runtime/crash-store'
+import { workspaceLogFolder } from '@podium/runtime/forwarded-log-files'
 import { instanceServiceName } from '@podium/runtime/instance'
 import { listLive, logDir, type RunRecord, RunRole, reclaim } from '@podium/runtime/run-registry'
 import { desiredParentUnit, legacyUnitNames } from '@podium/runtime/topology-migration'
@@ -453,11 +455,16 @@ export interface LogsOptions {
   pretty: boolean
   /** Empty means every component. */
   components: string[]
+  /**
+   * Whose forwarded files a named component reads (POD-8104): this host's own workspace
+   * unless the operator names one (`--workspace <id>`, a host that serves several).
+   */
+  workspace?: string
 }
 
 /** What `podium logs` itself accepts; its sub-verbs parse their own (POD-3836). */
 const LOGS_FLAGS = declareFlags({
-  known: [],
+  known: ['workspace'],
   booleans: ['follow', 'pretty'],
   shorts: { f: 'follow' },
 })
@@ -479,6 +486,7 @@ export function parseLogsArgs(argv: string[]): LogsOptions {
     follow: args.follow === true,
     pretty: args.pretty === true,
     components: positionals,
+    ...(typeof args.workspace === 'string' ? { workspace: args.workspace } : {}),
   }
 }
 
@@ -495,27 +503,35 @@ export function parseLogsArgs(argv: string[]): LogsOptions {
  * Rotated archives (`.1` … `.4`) are history and are not tailed; they are plain
  * NDJSON files in the same directory for anyone who wants them.
  *
- * `clients/<origin>.ndjson` is searched too (POD-1947). A raised client's records
+ * `clients/<workspace>/<origin>.ndjson` is searched too (POD-1947). A raised client's records
  * are the ONE thing in this directory a reader arrives at by name rather than by
  * role — `podium logs level debug --role web` tells you the origin, and the next
  * thing anybody types is that origin. Only for a component named explicitly: the
  * bare `podium logs` still means this host's own processes, and a default that
  * swept in every client that ever forwarded would bury them.
+ *
+ * Both forwarded stores are kept per workspace (POD-8104): the files of
+ * `workspace`, this host's own unless the operator names another.
  */
-export function logFilesFor(components: string[], dir: string = logDir()): string[] {
+export function logFilesFor(
+  components: string[],
+  dir: string = logDir(),
+  workspace: string = SELF_HOSTED_WORKSPACE_ID,
+): string[] {
   const wanted = components.length > 0 ? components : [...LOG_COMPONENTS]
   const named = components.length > 0
+  const folder = workspaceLogFolder(workspace)
   return wanted
     .flatMap((role) => [
       join(dir, `${role}.ndjson`),
       join(dir, `${role}.log`),
       ...(named
         ? [
-            join(dir, 'clients', `${role}.ndjson`),
+            join(dir, 'clients', folder, `${role}.ndjson`),
             // …and the fleet store, for the same reason and by the same rule
             // (POD-3156). `podium logs fleet-<machine>` reads what a raised
             // remote daemon sent; the bare `podium logs` still means this host.
-            join(dir, 'fleet', `${role.replace(/^fleet-/, '')}.ndjson`),
+            join(dir, 'fleet', folder, `${role.replace(/^fleet-/, '')}.ndjson`),
           ]
         : []),
     ])
@@ -664,7 +680,7 @@ export function exportCrashCommand(argv: string[]): void {
  */
 export function logsHelpText(): string {
   return [
-    'podium logs [component…] [-f] [--pretty]',
+    'podium logs [component…] [-f] [--pretty] [--workspace <id>]',
     '',
     `Tail this host's own NDJSON logs. Components: ${LOG_COMPONENTS.join(', ')}, a`,
     'client origin (`web-<machine>`) for records a client forwarded here, or',
@@ -672,6 +688,8 @@ export function logsHelpText(): string {
     '',
     '  -f, --follow          Follow the files as they are written (and across rotation)',
     '  --pretty              Render each record as a readable line instead of NDJSON',
+    '  --workspace <id>      Whose forwarded records a client origin or `fleet-<machine>`',
+    '                        names: they are kept per workspace. Default: this host’s own.',
     '',
     'Connected clients (these reach the server; the rest is local files):',
     '  logs clients          List the clients connected right now — and reset them',
@@ -724,7 +742,7 @@ export async function logsCommand(argv: string[]): Promise<void> {
     return
   }
   // `clients` / `level` are the SAME reason, one hop further out (POD-1947):
-  // raising a connected client is what fills `logs/clients/<origin>.ndjson`, and
+  // raising a connected client is what fills `logs/clients/<workspace>/<origin>.ndjson`, and
   // the verb that reads those files is where an operator looks for the verb that
   // fills them. Unlike everything else here it needs the server — imported
   // lazily so `podium logs -f` still costs no tRPC client.
@@ -734,7 +752,7 @@ export async function logsCommand(argv: string[]): Promise<void> {
     return
   }
   // `daemons` / `daemon-level` are the same pair one plane over (POD-3156):
-  // raising a remote machine's daemon is what fills `logs/fleet/<machine>.ndjson`,
+  // raising a remote machine's daemon is what fills `logs/fleet/<workspace>/<machine>.ndjson`,
   // and the verb that reads those files is where an operator looks for the verb
   // that fills them. Lazily imported for the same reason.
   if (argv[0] === 'daemons' || argv[0] === 'daemon-level') {
@@ -760,7 +778,7 @@ export async function logsCommand(argv: string[]): Promise<void> {
     process.exitCode = 1
     return
   }
-  const { follow, pretty, components } = options
+  const { follow, pretty, components, workspace } = options
   const readers: Array<{ command: string; args: string[] }> = []
   const units =
     config.persistence === 'systemd'
@@ -786,7 +804,7 @@ export async function logsCommand(argv: string[]): Promise<void> {
   const files =
     config.persistence === 'systemd' || (components.length > 0 && fileComponents.length === 0)
       ? []
-      : logFilesFor(fileComponents)
+      : logFilesFor(fileComponents, logDir(), workspace)
   if (files.length)
     readers.push({
       command: 'tail',

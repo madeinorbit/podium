@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { forwardedLogLevel, type LogsCrashInput, type LogsForwardInput } from '@podium/commands'
 import { LEVELS } from '@podium/logger'
-import { asMachineId } from '@podium/model'
+import { asMachineId, asWorkspaceId } from '@podium/model'
 import type { PodiumConfig } from '@podium/runtime/config'
 import { createCrashStore } from '@podium/runtime/crash-store'
 import { readQueue, TelemetryEmitter } from '@podium/telemetry'
@@ -115,6 +115,25 @@ const linesIn = (file: string): Record<string, unknown>[] =>
     .map((l) => JSON.parse(l) as Record<string, unknown>)
 
 describe('forwarded client logs', () => {
+  it('keeps the same origin of two workspaces in two folders (POD-8104)', async () => {
+    const shared = new LogIngestService({
+      dir: join(dir, 'clients'),
+      crashStore: createCrashStore({ dir: join(dir, 'crashes') }),
+    })
+    const a = new WorkspaceLogIngest(shared, asWorkspaceId('ws_a'))
+    const b = new WorkspaceLogIngest(shared, asWorkspaceId('ws_b'))
+    a.forward(batch({ records: [record('in a')] }))
+    b.forward(batch({ records: [record('in b')] }))
+    await shared.close()
+
+    expect(linesIn(join(dir, 'clients', 'ws_a', 'web-m1.ndjson')).map((r) => r.msg)).toEqual([
+      'in a',
+    ])
+    expect(linesIn(join(dir, 'clients', 'ws_b', 'web-m1.ndjson')).map((r) => r.msg)).toEqual([
+      'in b',
+    ])
+  })
+
   it('writes the batch to a per-origin NDJSON file, tagged with the origin', async () => {
     const ingest = service()
 
@@ -122,7 +141,7 @@ describe('forwarded client logs', () => {
 
     expect(result).toEqual({ accepted: 2, origin: 'web-m1', dropped: 0, serverDropped: 0 })
     await drain()
-    const lines = linesIn(join(dir, 'clients', 'web-m1.ndjson'))
+    const lines = linesIn(join(dir, 'clients', 'local', 'web-m1.ndjson'))
     expect(lines).toHaveLength(2)
     expect(lines[0]).toMatchObject({
       ts: '2026-08-11T14:03:22.847Z',
@@ -145,8 +164,8 @@ describe('forwarded client logs', () => {
     )
     await drain()
 
-    expect(linesIn(join(dir, 'clients', 'web-m1.ndjson'))).toHaveLength(2)
-    expect(linesIn(join(dir, 'clients', 'mobile-m2.ndjson'))).toHaveLength(1)
+    expect(linesIn(join(dir, 'clients', 'local', 'web-m1.ndjson'))).toHaveLength(2)
+    expect(linesIn(join(dir, 'clients', 'local', 'mobile-m2.ndjson'))).toHaveLength(1)
     await ingest.close()
   })
 
@@ -158,7 +177,9 @@ describe('forwarded client logs', () => {
     ingest.forward(batch({ records: [record('turned up for diagnosis', 'debug')] }))
     await drain()
 
-    expect(linesIn(join(dir, 'clients', 'web-m1.ndjson'))[0]).toMatchObject({ level: 'debug' })
+    expect(linesIn(join(dir, 'clients', 'local', 'web-m1.ndjson'))[0]).toMatchObject({
+      level: 'debug',
+    })
     await ingest.close()
   })
 
@@ -182,9 +203,12 @@ describe('forwarded client logs', () => {
     // Two named files, then everything else shares one — not one file per
     // machineId, which is how a client that mints a fresh id per launch would
     // otherwise turn the log dir into a directory of single-line files.
-    expect(linesIn(join(dir, 'clients', 'web-a.ndjson'))).toHaveLength(1)
-    expect(linesIn(join(dir, 'clients', 'web-b.ndjson'))).toHaveLength(1)
-    expect(linesIn(join(dir, 'clients', 'other.ndjson')).map((r) => r.msg)).toEqual(['c', 'd'])
+    expect(linesIn(join(dir, 'clients', 'local', 'web-a.ndjson'))).toHaveLength(1)
+    expect(linesIn(join(dir, 'clients', 'local', 'web-b.ndjson'))).toHaveLength(1)
+    expect(linesIn(join(dir, 'clients', 'local', 'other.ndjson')).map((r) => r.msg)).toEqual([
+      'c',
+      'd',
+    ])
     await ingest.close()
   })
 
@@ -288,7 +312,7 @@ describe('forwarded client logs', () => {
 
     expect(result.dropped).toBe(12)
     expect(result.serverDropped).toBe(0)
-    const lines = linesIn(join(dir, 'clients', 'web-m1.ndjson'))
+    const lines = linesIn(join(dir, 'clients', 'local', 'web-m1.ndjson'))
     // The marker is written INTO the file, because the person reading it is not
     // holding this process's counters and a gap is otherwise ambiguous.
     expect(lines[0]).toMatchObject({
@@ -328,7 +352,7 @@ describe('forwarded client logs', () => {
     ingest.forward(batch({ records: Array.from({ length: 120 }, (_, i) => record(`r${i}`)) }))
     await ingest.close()
 
-    expect(linesIn(join(dir, 'clients', 'web-m1.ndjson'))).toHaveLength(120)
+    expect(linesIn(join(dir, 'clients', 'local', 'web-m1.ndjson'))).toHaveLength(120)
   })
 
   it('refuses a batch after close rather than queueing into a closed service', async () => {

@@ -4,8 +4,9 @@
  * still a reset. Offline delivery and restarts keep the original deadline.
  */
 
-import { asMachineId, type MachineId } from '@podium/model'
+import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { localServerUrl, resolvePort } from '@podium/runtime/config'
+import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import { formatDuration, LogsLevelCliError, parseRaiseDuration } from './logs-level-cli'
 import { makeOperatorIssueClient } from './operator-client'
 
@@ -68,8 +69,9 @@ export function logsDaemonHelpText(): string {
     '',
     'Turn up what a REMOTE MACHINE’s daemon records, and keep those records here,',
     'so a host that is misbehaving can be diagnosed without an SSH session on it.',
-    'The raised daemon forwards to this server, into logs/fleet/<machine>.ndjson —',
-    'read it with `podium logs fleet-<machine>`.',
+    'The raised daemon forwards to this server, into',
+    'logs/fleet/<workspace>/<machine>.ndjson — read it with `podium logs fleet-<machine>`',
+    '(add `--workspace <id>` on a host that serves more than its own workspace).',
     '',
     'Remote daemons forward warnings and errors normally. A raise adds detail and',
     'starts with the flight recorder, including the minute before the command.',
@@ -193,17 +195,16 @@ export function parseLogsDaemonArgs(argv: string[]): LogsDaemonPlan {
 }
 
 /**
- * PURE: the file a reached daemon's records land in — the same name
- * `machineFileKey` derives server-side, so an operator goes straight from "I
- * raised this" to "here is its file" without an `ls` in between.
+ * PURE: the file a reached daemon's records land in — built by the same function the
+ * server's fleet store files them with (`fleetLogFile`), so an operator goes straight
+ * from "I raised this" to "here is its file" without an `ls` in between. Kept per
+ * workspace (POD-8104): this host's own unless the operator names another.
  */
-export function fleetFileFor(daemon: RaisedDaemonWire): string {
-  const safe = daemon.machineId
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '_')
-    .replace(/^[._-]+/, '')
-    .slice(0, 48)
-  return `logs/fleet/${safe.length > 0 ? safe : 'unknown'}.ndjson`
+export function fleetFileFor(
+  daemon: RaisedDaemonWire,
+  workspaceId: string = SELF_HOSTED_WORKSPACE_ID,
+): string {
+  return `logs/${fleetLogFile(workspaceId, daemon.machineId)}`
 }
 
 function describe(daemon: RaisedDaemonWire): string {
@@ -247,7 +248,7 @@ export function renderSetDaemonLevelReply(
       `Expires at ${new Date(reply.until).toISOString()}; offline daemons apply only the remaining time.`,
       '',
       'Reproduce the problem, then read:',
-      ...[...new Set(daemons.map(fleetFileFor))].map((f) => `  ${f}`),
+      ...[...new Set(daemons.map((daemon) => fleetFileFor(daemon)))].map((f) => `  ${f}`),
       'The first batch is the daemon’s flight recorder, so the file starts before now.',
       'It turns itself back down when the window expires; `podium logs daemon-level reset`',
       'is sooner.',

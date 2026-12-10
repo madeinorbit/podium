@@ -12,9 +12,15 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asMachineId } from '@podium/model'
+import { asMachineId, asWorkspaceId } from '@podium/model'
+import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { FleetLogStore, machineFileKey, taggedDaemonRecord } from './fleet-store'
+import {
+  FleetLogStore,
+  type FleetLogStoreDeps,
+  machineFileKey,
+  taggedDaemonRecord,
+} from './fleet-store'
 
 let dir: string
 beforeEach(() => {
@@ -31,8 +37,25 @@ const record = (msg: string, level: 'warn' | 'debug' = 'warn') => ({
   msg,
 })
 
+/** The workspace the tests file under (POD-8104: every file is in its workspace's folder). */
+const W = asWorkspaceId('ws_test')
+
+/** The process's store, reached through workspace W's door as a registry reaches it. */
+function storeIn(deps: Omit<FleetLogStoreDeps, 'dir'> = {}) {
+  const shared = new FleetLogStore({ dir, ...deps })
+  const door = shared.forWorkspace(W)
+  return {
+    append: door.append.bind(door),
+    droppedFor: door.droppedFor.bind(door),
+    serverDroppedFor: door.serverDroppedFor.bind(door),
+    pendingWrites: () => shared.pendingWrites(),
+    close: () => shared.close(),
+  }
+}
+
+/** A file of workspace W's folder. */
 const read = (file: string): Record<string, unknown>[] =>
-  readFileSync(join(dir, file), 'utf8')
+  readFileSync(join(dir, 'ws_test', file), 'utf8')
     .split('\n')
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -61,7 +84,7 @@ function countingSink() {
 
 describe('fleet daemon log ingestion', () => {
   it('files a machine’s records under that machine', async () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
 
     const result = store.append(asMachineId('flatblock'), {
       records: [record('one'), record('two', 'debug')],
@@ -73,7 +96,7 @@ describe('fleet daemon log ingestion', () => {
 
     expect(result).toEqual({
       accepted: 2,
-      file: 'logs/fleet/flatblock.ndjson',
+      file: 'logs/fleet/ws_test/flatblock.ndjson',
       dropped: 0,
       serverDropped: 0,
     })
@@ -83,7 +106,7 @@ describe('fleet daemon log ingestion', () => {
   })
 
   it('keeps two machines in two files', async () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
 
     store.append(asMachineId('flatblock'), { records: [record('theirs')] })
     store.append(asMachineId('ludovico'), { records: [record('ours')] })
@@ -135,7 +158,7 @@ describe('fleet daemon log ingestion', () => {
    * written INTO the file, ahead of the batch it preceded.
    */
   it('writes the daemon’s reported drops into the file, before the batch', async () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
 
     const result = store.append(asMachineId('flatblock'), {
       records: [record('after the gap')],
@@ -156,7 +179,7 @@ describe('fleet daemon log ingestion', () => {
   })
 
   it('accumulates reported drops per machine for the operator’s reply', () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
 
     store.append(asMachineId('flatblock'), { records: [record('a')], dropped: 3 })
     store.append(asMachineId('flatblock'), { records: [record('b')], dropped: 4 })
@@ -169,7 +192,7 @@ describe('fleet daemon log ingestion', () => {
   /** The bound exists so one fleet cannot turn the log dir into a file per
    *  machine; the overflow bucket is where the rest land, visibly. */
   it('folds machines past the file budget into one shared file', async () => {
-    const store = new FleetLogStore({ dir, maxMachineFiles: 2 })
+    const store = storeIn({ maxMachineFiles: 2 })
 
     store.append(asMachineId('one'), { records: [record('1')] })
     store.append(asMachineId('two'), { records: [record('2')] })
@@ -179,8 +202,37 @@ describe('fleet daemon log ingestion', () => {
     // The overflow is NAMED in the result now: the assignment is made at accept
     // time, so a machine past the budget is told where it actually went rather
     // than being told its own name and finding its records elsewhere.
-    expect(third.file).toBe('logs/fleet/other.ndjson')
+    expect(third.file).toBe('logs/fleet/ws_test/other.ndjson')
     expect(read('other.ndjson').map((l) => l.msg)).toEqual(['3'])
+  })
+
+  /**
+   * ONE MACHINE ID IN TWO WORKSPACES (POD-8104): a daemon proposes its id at pairing, so two
+   * workspaces can each have a `flatblock`. Each one's records stay in its own folder.
+   */
+  it('keeps the same machine id of two workspaces in two folders', async () => {
+    const shared = new FleetLogStore({ dir })
+    const a = shared.forWorkspace(asWorkspaceId('ws_a'))
+    const b = shared.forWorkspace(asWorkspaceId('ws_b'))
+    const flatblock = asMachineId('flatblock')
+
+    const inA = a.append(flatblock, { records: [record('in a')], dropped: 2 })
+    const inB = b.append(flatblock, { records: [record('in b')] })
+    await shared.close()
+
+    expect(inA.file).toBe('logs/fleet/ws_a/flatblock.ndjson')
+    expect(inB.file).toBe('logs/fleet/ws_b/flatblock.ndjson')
+    // The command line builds the same name from the same ids.
+    expect(inA.file).toBe(`logs/${fleetLogFile('ws_a', 'flatblock')}`)
+    const lines = (workspace: string) =>
+      readFileSync(join(dir, workspace, 'flatblock.ndjson'), 'utf8')
+        .split('\n')
+        .filter((line) => line.length > 0)
+        .map((line) => (JSON.parse(line) as { msg: string }).msg)
+    expect(lines('ws_a')).toEqual(['daemon dropped records before this batch', 'in a'])
+    expect(lines('ws_b')).toEqual(['in b'])
+    expect(a.droppedFor(flatblock)).toBe(2)
+    expect(b.droppedFor(flatblock)).toBe(0)
   })
 
   /** A filename built from an id gets an allowlist, not a blocklist. */
@@ -205,7 +257,7 @@ describe('fleet daemon log ingestion', () => {
 describe('ingestion backpressure and event-loop occupancy', () => {
   it('writes nothing in the socket callback — the batch is only queued', async () => {
     const sink = countingSink()
-    const store = new FleetLogStore({ dir, createSink: sink.make })
+    const store = storeIn({ createSink: sink.make })
 
     const result = store.append(asMachineId('flatblock'), {
       records: Array.from({ length: 50 }, (_, i) => record(`r${i}`)),
@@ -214,12 +266,12 @@ describe('ingestion backpressure and event-loop occupancy', () => {
     expect(result.accepted).toBe(50)
     expect(sink.writes).toEqual([])
     expect(store.pendingWrites()).toBe(50)
-    void await store.close()
+    void (await store.close())
   })
 
   it('writes a bounded slice per event-loop turn, not the whole backlog', async () => {
     const sink = countingSink()
-    const store = new FleetLogStore({ dir, createSink: sink.make })
+    const store = storeIn({ createSink: sink.make })
 
     for (let b = 0; b < 8; b++) {
       store.append(asMachineId('flatblock'), {
@@ -242,7 +294,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
 
   it('eventually writes everything it accepted', async () => {
     const sink = countingSink()
-    const store = new FleetLogStore({ dir, createSink: sink.make })
+    const store = storeIn({ createSink: sink.make })
 
     store.append(asMachineId('flatblock'), {
       records: Array.from({ length: 120 }, (_, i) => record(`r${i}`)),
@@ -258,7 +310,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
    *  an unbounded one just moves the failure somewhere less legible. */
   it('drops oldest past its own bound and counts that separately from the daemon’s', async () => {
     const sink = countingSink()
-    const store = new FleetLogStore({ dir, createSink: sink.make })
+    const store = storeIn({ createSink: sink.make })
     const flatblock = asMachineId('flatblock')
 
     // 12 000 records with no chance to drain: far past the 5 000 bound.
@@ -279,7 +331,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
   /** At shutdown there is no request left to protect, and the tail of a log is
    *  the part that explains why the process is stopping. */
   it('drains the queue on close rather than losing the tail', async () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
 
     store.append(asMachineId('flatblock'), {
       records: Array.from({ length: 120 }, (_, i) => record(`r${i}`)),
@@ -291,7 +343,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
   })
 
   it('refuses a batch after close rather than queueing into a closed store', async () => {
-    const store = new FleetLogStore({ dir })
+    const store = storeIn()
     await store.close()
 
     const result = store.append(asMachineId('flatblock'), { records: [record('too late')] })
@@ -303,16 +355,16 @@ describe('ingestion backpressure and event-loop occupancy', () => {
   /** The file a batch is told it landed in must not depend on how far the drain
    *  has got — the answer is given while the socket callback is still running. */
   it('assigns a machine its file at accept time, before anything is opened', async () => {
-    const store = new FleetLogStore({ dir, maxMachineFiles: 2 })
+    const store = storeIn({ maxMachineFiles: 2 })
 
     const one = store.append(asMachineId('one'), { records: [record('1')] })
     const two = store.append(asMachineId('two'), { records: [record('2')] })
     const three = store.append(asMachineId('three'), { records: [record('3')] })
 
-    expect(one.file).toBe('logs/fleet/one.ndjson')
-    expect(two.file).toBe('logs/fleet/two.ndjson')
+    expect(one.file).toBe('logs/fleet/ws_test/one.ndjson')
+    expect(two.file).toBe('logs/fleet/ws_test/two.ndjson')
     // Past the budget: told the truth immediately, not after a drain.
-    expect(three.file).toBe('logs/fleet/other.ndjson')
-    void await store.close()
+    expect(three.file).toBe('logs/fleet/ws_test/other.ndjson')
+    void (await store.close())
   })
 })

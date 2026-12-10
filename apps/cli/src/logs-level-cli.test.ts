@@ -128,7 +128,7 @@ describe('renderSetLevelReply', () => {
     expect(text).toContain('Raised 2 clients to debug for 30m')
     expect(text).toContain('c3  role=web v=0.4.1 machine=ludovico')
     expect(text).toContain('c7  role=mobile')
-    expect(text).toContain('logs/clients/')
+    expect(text).toContain('logs/clients/local/')
   })
   it('a raise that reached nobody reads as a failure, not as an ok', () => {
     const text = renderSetLevelReply('raise', NOBODY, {})

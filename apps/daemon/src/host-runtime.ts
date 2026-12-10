@@ -1308,7 +1308,7 @@ export async function createDaemonHostRuntime(args: {
     // so the phases of a lost delivery are only ever knowable from here.
     //
     // On its OWN namespace since POD-3224, so these reach the coordinator's
-    // `logs/fleet/<machine>.ndjson` under the steady stream rather than only
+    // `logs/fleet/<workspace>/<machine>.ndjson` under the steady stream rather than only
     // under an operator's raise — which is the raise nobody thinks to make until
     // after the update they wanted to understand.
     log: (event, fields) => updateLog.info(event, fields),
@@ -1356,7 +1356,7 @@ export async function createDaemonHostRuntime(args: {
    * It lifts BOTH what the journal keeps and what the steady stream forwards
    * (`log-forward.ts` reads the same floor), so a delivery's phases —
    * accepted, download deciles, verified, swapped, restarting, and what the next
-   * boot concluded — reach the coordinator's `logs/fleet/<machine>.ndjson`
+   * boot concluded — reach the coordinator's `logs/fleet/<workspace>/<machine>.ndjson`
    * without anybody having raised this machine first. That raise is the one
    * nobody thinks to make until after the update they wanted to understand.
    *
