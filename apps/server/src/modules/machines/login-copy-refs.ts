@@ -32,7 +32,9 @@ export const LOGIN_COPY: JobKindRef<LoginCopyPayload> = Object.freeze({
 })
 
 /** The row's key: the target machine and the login. */
-export function loginCopyKey(payload: Pick<LoginCopyPayload, 'targetMachineId' | 'harness' | 'fingerprint'>): string {
+export function loginCopyKey(
+  payload: Pick<LoginCopyPayload, 'targetMachineId' | 'harness' | 'fingerprint'>,
+): string {
   return `${payload.targetMachineId}:${payload.harness}:${payload.fingerprint}`
 }
 
@@ -54,4 +56,3 @@ export async function recordTransfer(
     at: new Date(now()).toISOString(),
   })
 }
-

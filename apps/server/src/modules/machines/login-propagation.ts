@@ -1,4 +1,7 @@
-import { harnessPortableCredential, harnessSupportsCredentialPropagation } from '@podium/harness/metadata'
+import {
+  harnessPortableCredential,
+  harnessSupportsCredentialPropagation,
+} from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
 import type { AgentKind, HarnessAgent, MachineId, UserId } from '@podium/model'
 import type { PortableCredentialBundle } from '@podium/protocol'
@@ -182,7 +185,9 @@ export class LoginPropagationService {
     for (const id of custody) {
       if (id !== targetId && (await this.online(id))) donorIds.add(id)
     }
-    const catalog = buildLoginCatalog([...(await store.machines.getMachines([...donorIds])).values()])
+    const catalog = buildLoginCatalog([
+      ...(await store.machines.getMachines([...donorIds])).values(),
+    ])
     const entries = catalogEntriesForHarness(catalog, harness)
     const fits: { choice: (typeof wanted)[number]; donor: MachineId }[] = []
     for (const choice of wanted) {

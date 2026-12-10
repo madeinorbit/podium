@@ -12,13 +12,14 @@
  * saved and a login file must never be, and its identity guard makes a repeat harmless. Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
  */
+
+import type { CredentialHandlerPorts } from '@podium/harness/inventory'
 import type {
   AnyMachineQueryKind,
   MACHINE_QUERY_KINDS,
   QueryAnswer,
   QueryParsedRequest,
 } from '@podium/protocol'
-import type { CredentialHandlerPorts } from '@podium/harness/inventory'
 import type { DaemonContext } from '../control/context'
 
 /** What a handler gets besides the request. */

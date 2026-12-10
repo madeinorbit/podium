@@ -216,7 +216,10 @@ export async function copyLogin(
   }
   if (installed.preserved?.includes(harness)) {
     return {
-      outcome: { status: 'preserved', reason: 'the target holds a different login, which was kept' },
+      outcome: {
+        status: 'preserved',
+        reason: 'the target holds a different login, which was kept',
+      },
       record: () => recordTransfer(store, owner, choice, targetId, 'preserved', now),
     }
   }

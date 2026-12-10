@@ -612,4 +612,3 @@ describe('model probe ANTHROPIC_API_KEY (pinned, POD-6534 decision: unchanged)',
     expect(headers?.authorization).toBeUndefined()
   }, 30_000)
 })
-

@@ -198,9 +198,10 @@ describe('which login copies are wanted', () => {
       reason: 'no online donor login found',
     })
     // The machine process that holds the donor's link sees it as its own.
-    await expect(
-      decider(s, (id) => id === 'donor').schedule(toTarget),
-    ).resolves.toMatchObject({ status: 'scheduled', donorMachineId: 'donor' })
+    await expect(decider(s, (id) => id === 'donor').schedule(toTarget)).resolves.toMatchObject({
+      status: 'scheduled',
+      donorMachineId: 'donor',
+    })
     await s.machineLinks.release(asMachineId('target'), 'holder-machine')
     await s.database.jobs.cancel(s.workspaceId, LOGIN_COPY.kind, copyKey)
     await expect(decider(s, (id) => id === 'donor').schedule(toTarget)).resolves.toEqual({
