@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "06a58c84-0910-48a7-9230-bee11041fd83",
+  "id": "b135709f-b4ba-4d4b-8241-16454f6a207d",
   "prevIds": [
-    "d8d41ddd-985d-4cd7-b719-1c71c21a841b"
+    "51cad27e-300e-4ec8-8f0b-ad678710f9f3"
   ],
   "ddl": [
     {
@@ -2587,6 +2587,26 @@
       "default": null,
       "generated": null,
       "name": "removed_at",
+      "entityType": "columns",
+      "table": "credential_placements"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "removal_seq",
+      "entityType": "columns",
+      "table": "credential_placements"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "removal_reason",
       "entityType": "columns",
       "table": "credential_placements"
     },
@@ -10871,16 +10891,6 @@
       "table": "sessions"
     },
     {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "name": "headless",
-      "entityType": "columns",
-      "table": "sessions"
-    },
-    {
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -18573,24 +18583,6 @@
           "isExpression": false
         },
         {
-          "value": "headless",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "\"sessions\".\"headless\" = 1",
-      "origin": "manual",
-      "name": "idx_sessions_headless",
-      "entityType": "indexes",
-      "table": "sessions"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
           "value": "asks_user",
           "isExpression": false
         }
@@ -19418,7 +19410,7 @@
       "table": "credential_placements"
     },
     {
-      "value": "state IN ('present', 'removal-pending', 'removed')",
+      "value": "state IN ('present', 'removal-pending', 'removal-failed', 'removed')",
       "name": "credential_placements_state",
       "entityType": "checks",
       "table": "credential_placements"
