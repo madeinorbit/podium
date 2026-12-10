@@ -458,7 +458,7 @@ const setAvailabilityOf = prepared((db, t) =>
 const setAvailabilityInEpochOf = prepared((db, t) => {
   const storedEpoch =
     dialectOf(db) === 'pg'
-      ? sql`(${t.machines.availabilityJson} ->> 'epoch')`
+      ? sql`(${t.machines.availabilityJson} ->> 'epoch') COLLATE "C"`
       : sql`json_extract(${t.machines.availabilityJson}, '$.epoch')`
   return captureWrite(
     db
