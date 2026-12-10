@@ -214,10 +214,40 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   ),
   nothing(`${S}trpc.ts`, 't', CODE, 'the tRPC builder with the base middleware'),
   nothing(
-    `${S}relay.ts`,
-    'SessionRegistry.constructed',
+    `${S}modules/sessions/session.ts`,
+    'Session.constructed',
     SEQ,
-    'how many registries this process built (/version)',
+    'how many session objects this process built (POD-8185; the live census reads it)',
+  ),
+  nothing(
+    `${S}modules/sessions/session.ts`,
+    'Session.NO_COLOR',
+    CODE,
+    'the color names a title change reads as no color; readonly',
+  ),
+  nothing(
+    `${S}live/live-census.ts`,
+    'machineRoleRequired',
+    SEQ,
+    'how many MachineRoleRequired this process threw (the live census)',
+  ),
+  nothing(
+    `${S}live/live-census.ts`,
+    'armed',
+    'none: timers',
+    'the timers armed through the live census and not yet fired or cleared; handles and labels, no data',
+  ),
+  nothing(
+    `${S}store/append-only.ts`,
+    'GUARD_TEXT',
+    CODE,
+    'empty since POD-8264 removed the last guarded table; readonly, nothing writes it',
+  ),
+  nothing(
+    `${S}store/append-only.ts`,
+    'APPEND_ONLY',
+    CODE,
+    'empty since POD-8264 removed the last guarded table; readonly, nothing writes it',
   ),
   nothing(
     `${S}relay.ts`,
@@ -578,6 +608,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'handlers',
     WEAK_STORE,
     "a store's access-stop handlers, reached only with that store",
+  ),
+  nothing(
+    `${S}modules/sessions/deliver-command.ts`,
+    'handlers',
+    WEAK_STORE,
+    "a store's delivery sender check, reached only with that store",
   ),
   nothing(
     `${S}modules/sessions/park-command.ts`,

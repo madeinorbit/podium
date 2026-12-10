@@ -358,7 +358,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   queued_messages: {
     json: 'attachments_json',
-    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id delivery_journal',
+    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id delivery_journal delivery_waiting_reason',
   },
   quota_windows: {
     json: 'trail_json',

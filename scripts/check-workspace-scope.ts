@@ -191,6 +191,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'definePairingCodeExpiryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQueuedInputJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQuotaHistoryPruneJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineSignInExpireJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   {
     name: 'defineRevokeAfterUninstallJob',
     reason: 'a job kind, registered in `jobKinds` (listed)',
