@@ -306,6 +306,8 @@ export async function startTwoMemberInstance(
      * (POD-7767): two processes. Off by default, as under any test runner.
      */
     syncChild?: boolean
+    /** Run the background worker's jobs in this process (a test runner runs none by default). */
+    backgroundWorkerInline?: boolean
   } = {},
 ): Promise<TwoMemberInstance> {
   const priorStateDir = process.env.PODIUM_STATE_DIR
@@ -324,6 +326,7 @@ export async function startTwoMemberInstance(
     ...(options.runtimeWorkers ? {} : { skipSyncWorkerForTests: true }),
     newMemberIdForTests: () => fixtureIds.shift() ?? newMemberId(),
     ...(options.syncChild ? { syncChild: 'child' as const } : {}),
+    ...(options.backgroundWorkerInline ? { backgroundWorker: 'inline' as const } : {}),
   })
   if (options.syncChild) {
     const deadline = Date.now() + 60_000

@@ -12,10 +12,11 @@
  * - A machine paired with copying off keeps its own logins, both at enrollment
  *   and when its custodian later ticks a login again.
  *
- * Alice's and Bob's extra machines are fake daemons that answer credential
- * export and install like a real one (a login slot per machine); machines paired
- * "later" connect over the real `/daemon` socket with a pairing code minted by
- * their owner, so the enrollment path is the production one.
+ * Alice's and Bob's extra machines are fake daemons that answer the login copy's
+ * machine queries, `login.export` and `login.install`, like a real one (a login
+ * slot per machine); machines paired "later" connect over the real `/daemon`
+ * socket with a pairing code minted by their owner, so the enrollment path is the
+ * production one. The copies are background jobs (POD-8027), run in this process.
  */
 
 import { CREDENTIAL_PROPAGATION_HARNESSES } from '@podium/harness/metadata'
@@ -25,11 +26,16 @@ import {
   type MachineId,
   SHARED_MACHINE_ACCOUNT_WARNING,
 } from '@podium/model'
-import { CAP_CREDENTIAL_IDENTITY_GUARD, createHandshakeDialer } from '@podium/protocol'
+import {
+  CAP_CREDENTIAL_IDENTITY_GUARD,
+  CAP_MACHINE_QUERIES_V1,
+  createHandshakeDialer,
+} from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
+import { LOGIN_COPY, loginCopyKey } from './modules/machines/login-copy-refs'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import {
   MEMBERS,
@@ -54,6 +60,8 @@ interface FakeMachine {
   id: MachineId
   login: string | undefined
   frames: ControlMessage[]
+  /** Runs before the machine answers an export, as a test's interposition. */
+  onExport?: () => Promise<void>
 }
 const fakes = new Map<string, FakeMachine>()
 
@@ -68,31 +76,45 @@ const codexInventory = (fingerprint: string | undefined) =>
     ],
   })
 
-/** Answer export and install as a real daemon's guards would. */
-function credentialAnswer(machine: FakeMachine, msg: ControlMessage): DaemonMessage | undefined {
-  if (msg.type === 'credentialExportRequest') {
-    const ok =
-      msg.propagation && machine.login !== undefined && msg.expectedFingerprint === machine.login
+/** Answer the login copy's queries as a real daemon's guards would. */
+async function loginAnswer(
+  machine: FakeMachine,
+  msg: ControlMessage,
+): Promise<DaemonMessage | undefined> {
+  if (msg.type !== 'machineQuery') return undefined
+  if (msg.kind === 'login.export') {
+    const request = msg.request as { kinds: 'codex'[]; expectedFingerprint?: string }
+    const hook = machine.onExport
+    machine.onExport = undefined
+    await hook?.()
+    const ok = machine.login !== undefined && request.expectedFingerprint === machine.login
     return {
-      type: 'credentialExportResult',
-      requestId: msg.requestId,
-      bundles: ok ? [BUNDLE] : [],
-      unavailable: ok ? [] : msg.kinds,
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: { bundles: ok ? [BUNDLE] : [], unavailable: ok ? [] : request.kinds },
     }
   }
-  if (msg.type === 'credentialInstallRequest') {
-    const occupiedByOther = machine.login !== undefined && machine.login !== msg.expectedFingerprint
-    if (!occupiedByOther) machine.login = msg.expectedFingerprint
+  if (msg.kind === 'login.install') {
+    const request = msg.request as { expectedFingerprint?: string }
+    const occupiedByOther =
+      machine.login !== undefined && machine.login !== request.expectedFingerprint
+    if (!occupiedByOther) machine.login = request.expectedFingerprint
     return {
-      type: 'credentialInstallResult',
-      requestId: msg.requestId,
-      installed: occupiedByOther ? [] : ['codex'],
-      failed: occupiedByOther ? ['codex'] : [],
-      ...(occupiedByOther ? { preserved: ['codex' as const] } : {}),
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: {
+        installed: occupiedByOther ? [] : ['codex'],
+        failed: occupiedByOther ? ['codex'] : [],
+        ...(occupiedByOther ? { preserved: ['codex' as const] } : {}),
+      },
     }
   }
   return undefined
 }
+
+const LOGIN_CAPS = [CAP_CREDENTIAL_IDENTITY_GUARD, CAP_MACHINE_QUERIES_V1]
 
 async function addMachine(
   name: string,
@@ -117,11 +139,12 @@ async function addMachine(
     id,
     (msg) => {
       machine.frames.push(msg)
-      const answer = credentialAnswer(machine, msg)
-      if (answer) queueMicrotask(() => void registry.gateway.routeDaemonFrame(id, answer))
+      void loginAnswer(machine, msg).then((answer) => {
+        if (answer) void registry.gateway.routeDaemonFrame(id, answer)
+      })
     },
     codexInventory(login),
-    { caps: capable ? [CAP_CREDENTIAL_IDENTITY_GUARD] : [] },
+    { caps: capable ? LOGIN_CAPS : [] },
   )
 }
 
@@ -139,12 +162,17 @@ async function pairMachine(
     ...options,
   })) as { code: string }
   const ws = new WebSocket(`ws://127.0.0.1:${f.handle.port}/daemon`)
-  const machine = { id: asMachineId(name), login: undefined, frames: [] as ControlMessage[], ws }
+  const machine: FakeMachine & { ws: WebSocket } = {
+    id: asMachineId(name),
+    login: undefined,
+    frames: [],
+    ws,
+  }
   const dialer = createHandshakeDialer({
     peerRole: 'machine',
     credential: { kind: 'pairCode', code, publicKey: publicKeyWire(mintSigningKeyPair()) },
     claims: { machineId: name, hostname: name },
-    caps: [CAP_CREDENTIAL_IDENTITY_GUARD],
+    caps: LOGIN_CAPS,
   })
   await new Promise<void>((resolve, reject) => {
     let established = false
@@ -161,21 +189,34 @@ async function pairMachine(
       }
       const msg = JSON.parse(raw.toString()) as ControlMessage
       machine.frames.push(msg)
-      const answer = credentialAnswer(machine, msg)
-      if (answer) ws.send(JSON.stringify(answer))
+      void loginAnswer(machine, msg).then((answer) => {
+        if (answer) ws.send(JSON.stringify(answer))
+      })
     })
   })
   fakes.set(name, machine)
   return machine
 }
 
-const credentialFrames = (name: string) =>
+const loginQueries = (name: string, kind?: string) =>
   (fakes.get(name)?.frames ?? []).filter(
     (frame) =>
-      frame.type === 'credentialExportRequest' || frame.type === 'credentialInstallRequest',
+      frame.type === 'machineQuery' &&
+      (kind === undefined ? frame.kind.startsWith('login.') : frame.kind === kind),
   )
-const installs = (name: string) =>
-  (fakes.get(name)?.frames ?? []).filter((frame) => frame.type === 'credentialInstallRequest')
+const credentialFrames = (name: string) => loginQueries(name)
+const installs = (name: string) => loginQueries(name, 'login.install')
+
+/** The copy job of Alice's login to `target` has ended: its row is gone. */
+const copyEnded = async (target: string, fingerprint: string): Promise<boolean> => {
+  const { sessionStore } = f.handle.registry
+  const row = await sessionStore.database.jobs.get(
+    sessionStore.workspaceId,
+    LOGIN_COPY.kind,
+    loginCopyKey({ targetMachineId: target, harness: 'codex', fingerprint }),
+  )
+  return row === undefined
+}
 
 const until = async (pred: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> => {
   const deadline = Date.now() + ms
@@ -201,7 +242,7 @@ const choose = async (who: MemberName, fingerprint: string, enabled: boolean) =>
   })
 
 beforeAll(async () => {
-  f = await startTwoMemberInstance()
+  f = await startTwoMemberInstance({ backgroundWorkerInline: true })
   // Alice: the laptop she is signed in on, an empty VPS, and a desk machine
   // signed in to a different account.
   await addMachine('alice-laptop', 'alice', ALICE)
@@ -244,8 +285,8 @@ describe('MU-27: Alice’s ticked login reaches every machine she holds custody 
     expect(await choose('alice', ALICE, true)).toEqual({ ok: true, enabled: true })
     await until(() => installs('alice-vps').length === 1)
     expect(installs('alice-vps')[0]).toMatchObject({
-      propagation: true,
-      expectedFingerprint: ALICE,
+      kind: 'login.install',
+      request: { bundles: [BUNDLE], expectedFingerprint: ALICE },
     })
     expect(fakes.get('alice-vps')?.login).toBe(ALICE)
     expect((await codexRow('alice', ALICE))?.useOnMyMachines).toBe(true)
@@ -264,7 +305,7 @@ describe('MU-27: Alice’s ticked login reaches every machine she holds custody 
   it('a machine she pairs later receives it too', async () => {
     const later = await pairMachine('alice', 'alice-later')
     await until(() => installs('alice-later').length === 1)
-    expect(installs('alice-later')[0]).toMatchObject({ expectedFingerprint: ALICE })
+    expect(installs('alice-later')[0]).toMatchObject({ request: { expectedFingerprint: ALICE } })
     expect(later.login).toBe(ALICE)
   })
 
@@ -295,7 +336,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
   it('sends no credentialInstall frame at enrollment despite a ticked donor login', async () => {
     expect((await codexRow('alice', ALICE))?.useOnMyMachines).toBe(true)
     const { modules, sessionStore } = f.handle.registry
-    const propagation = vi.spyOn(modules.loginPropagation, 'propagate')
+    const propagation = vi.spyOn(modules.loginPropagation, 'schedule')
     try {
       const target = await pairMachine('alice', 'alice-keeps-own', {
         copyAgentCredentials: false,
@@ -331,7 +372,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
 
   it('sends no credentialInstall frame on a later tick while other managed machines still receive the login', async () => {
     await choose('alice', ALICE, false)
-    const propagation = vi.spyOn(f.handle.registry.modules.loginPropagation, 'propagate')
+    const propagation = vi.spyOn(f.handle.registry.modules.loginPropagation, 'schedule')
     try {
       const managed = await pairMachine('alice', 'alice-managed-after-copy-off')
       await until(
@@ -341,9 +382,10 @@ describe('a machine paired with copying off keeps its own logins', () => {
       )
       await Promise.all(propagation.mock.results.map((result) => result.value))
       propagation.mockClear()
-      // The mutation awaits propagation to every custody machine, including the
+      // The mutation decides the copy to every custody machine, including the
       // excluded target. It also proves the donor remains usable by other targets.
       expect(await choose('alice', ALICE, true)).toEqual({ ok: true, enabled: true })
+      await until(() => installs(managed.id).length === 1)
       expect(propagation).toHaveBeenCalledWith(
         expect.objectContaining({
           targetMachineId: 'alice-keeps-own',
@@ -354,10 +396,7 @@ describe('a machine paired with copying off keeps its own logins', () => {
       expect(installs('alice-keeps-own')).toEqual([])
       expect(fakes.get('alice-keeps-own')?.login).toBeUndefined()
       expect(installs(managed.id)).toHaveLength(1)
-      expect(installs(managed.id)[0]).toMatchObject({
-        propagation: true,
-        expectedFingerprint: ALICE,
-      })
+      expect(installs(managed.id)[0]).toMatchObject({ request: { expectedFingerprint: ALICE } })
       expect(managed.login).toBe(ALICE)
     } finally {
       propagation.mockRestore()
@@ -386,9 +425,10 @@ describe('unticking stops future copies and recalls nothing', () => {
     await until(() => installs('alice-after-untick').length === 1)
   })
 
-  it('an incapable peer returns an upgrade refusal to the member, without copying credentials', async () => {
+  it('an incapable peer receives nothing: its copy job ends without asking it', async () => {
     await addMachine('alice-legacy-target', 'alice', undefined, false)
-    await expect(choose('alice', ALICE, true)).rejects.toThrow(/upgrade.*daemon/i)
+    expect(await choose('alice', ALICE, true)).toEqual({ ok: true, enabled: true })
+    await until(() => copyEnded('alice-legacy-target', ALICE))
     expect(credentialFrames('alice-legacy-target')).toEqual([])
     expect(fakes.get('alice-legacy-target')?.login).toBeUndefined()
   })
@@ -408,52 +448,44 @@ it('refuses an in-flight transfer if the target starts keeping its own logins du
     true,
     new Date().toISOString(),
   )
-  const exportLogin = modules.rpc.credentialExport.bind(modules.rpc)
-  const exporting = vi
-    .spyOn(modules.rpc, 'credentialExport')
-    .mockImplementationOnce(async (...args) => {
-      const exported = await exportLogin(...args)
-      await sessionStore.machines.upsertMachine({
-        id: target,
-        name: target,
-        hostname: target,
-        tokenHash: `${target}-token`,
-        ownerUserId: MEMBERS.alice.id,
-        podiumManaged: false,
-      })
-      return exported
+  let exported = 0
+  fakes.get(donor)!.onExport = async () => {
+    exported += 1
+    await sessionStore.machines.upsertMachine({
+      id: target,
+      name: target,
+      hostname: target,
+      tokenHash: `${target}-token`,
+      ownerUserId: MEMBERS.alice.id,
+      podiumManaged: false,
     })
-  try {
-    await expect(
-      modules.loginPropagation.propagate({
-        targetMachineId: asMachineId(target),
-        agentKind: 'codex',
-        principalUserId: MEMBERS.alice.id,
-        fingerprint,
-        force: true,
-      }),
-    ).resolves.toEqual({
-      status: 'skipped',
-      reason: 'stale transfer refused: target keeps its own logins',
-    })
-    expect(exporting).toHaveBeenCalledOnce()
-    expect(installs(target)).toEqual([])
-    expect(fakes.get(target)?.login).toBeUndefined()
-  } finally {
-    exporting.mockRestore()
   }
+  await expect(
+    modules.loginPropagation.schedule({
+      targetMachineId: asMachineId(target),
+      agentKind: 'codex',
+      principalUserId: MEMBERS.alice.id,
+      fingerprint,
+      force: true,
+    }),
+  ).resolves.toMatchObject({ status: 'scheduled', donorMachineId: donor })
+  // The job reads the target again after the export, and copies nothing.
+  await until(() => copyEnded(target, fingerprint))
+  expect(exported).toBe(1)
+  expect(installs(target)).toEqual([])
+  expect(fakes.get(target)?.login).toBeUndefined()
 })
 
 it.each([
   'donor',
   'target',
-] as const)('a late downgrade of the %s is refused at actual RPC dispatch', async (role) => {
+] as const)('a %s downgraded to a daemon without the identity guard is never asked', async (role) => {
   const fingerprint = `fp-late-${role}`
   const donor = `alice-late-${role}-donor`
   const target = `alice-late-${role}-target`
   await addMachine(donor, 'alice', fingerprint)
   await addMachine(target, 'alice', undefined)
-  const { modules, sessionStore, gateway } = f.handle.registry
+  const { modules, sessionStore } = f.handle.registry
   await sessionStore.nativeLogins.setOptIn(
     MEMBERS.alice.id,
     'codex',
@@ -461,69 +493,27 @@ it.each([
     true,
     new Date().toISOString(),
   )
-  const downgrade = async (machineId: MachineId) => {
+  // An older daemon that ignores identity fields replaces the peer: before the copy for the
+  // donor, while the donor exports for the target. The link holder judges the link at each send.
+  const downgrade = async (machineId: string) => {
     const machine = fakes.get(machineId)!
     machine.login = SOMEONE_ELSE
-    // This older implementation ignores identity fields. Replace the peer
-    // after propagation's preflight, at the RPC's asynchronous send boundary.
-    await modules.machines.attach(
-      machineId,
-      (msg) => {
-        machine.frames.push(msg)
-        if (msg.type === 'credentialExportRequest') {
-          queueMicrotask(
-            () =>
-              void gateway.routeDaemonFrame(machineId, {
-                type: 'credentialExportResult',
-                requestId: msg.requestId,
-                bundles: [BUNDLE],
-                unavailable: [],
-              }),
-          )
-        } else if (msg.type === 'credentialInstallRequest') {
-          machine.login = fingerprint
-          queueMicrotask(
-            () =>
-              void gateway.routeDaemonFrame(machineId, {
-                type: 'credentialInstallResult',
-                requestId: msg.requestId,
-                installed: ['codex'],
-                failed: [],
-              }),
-          )
-        }
-      },
-      [],
-    )
+    machine.frames = []
+    await modules.machines.attach(asMachineId(machineId), (msg) => machine.frames.push(msg), [])
   }
-  const exportLogin = modules.rpc.credentialExport.bind(modules.rpc)
-  const installLogin = modules.rpc.credentialInstall.bind(modules.rpc)
-  try {
-    if (role === 'donor')
-      vi.spyOn(modules.rpc, 'credentialExport').mockImplementationOnce(async (...args) => {
-        await downgrade(args[1])
-        return await exportLogin(...args)
-      })
-    else
-      vi.spyOn(modules.rpc, 'credentialInstall').mockImplementationOnce(async (...args) => {
-        await downgrade(args[1])
-        return await installLogin(...args)
-      })
-    const result = await modules.loginPropagation.propagate({
+  if (role === 'donor') await downgrade(donor)
+  else fakes.get(donor)!.onExport = async () => await downgrade(target)
+  await expect(
+    modules.loginPropagation.schedule({
       targetMachineId: asMachineId(target),
       agentKind: 'codex',
       principalUserId: MEMBERS.alice.id,
       fingerprint,
       force: true,
-    })
-    expect(result).toMatchObject({
-      status: 'failed',
-      reason: expect.stringMatching(/upgrade.*daemon/i),
-    })
-    const changed = role === 'donor' ? donor : target
-    expect(credentialFrames(changed)).toEqual([])
-    expect(fakes.get(changed)?.login).toBe(SOMEONE_ELSE)
-  } finally {
-    vi.restoreAllMocks()
-  }
+    }),
+  ).resolves.toMatchObject({ status: 'scheduled' })
+  await until(() => copyEnded(target, fingerprint))
+  const changed = role === 'donor' ? donor : target
+  expect(credentialFrames(changed)).toEqual([])
+  expect(fakes.get(changed)?.login).toBe(SOMEONE_ELSE)
 })
