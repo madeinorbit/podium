@@ -30700,20 +30700,20 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "LiveMachines/fleet",
       "rule": "helper-consumer",
-      "tokens": "9378694f7956579a99af094b0dbf538800f19a5366e0a86b9bca8335c4cfd669",
+      "tokens": "b0f6cb3215570bc489086f1f939c19430267abdfcaa56e81c7c04f7efb1315f8",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "c89b2e416a1e02df521e37cbfaad3dc86c0d65c8a34716754e5014cc7bca1a0c",
+      "fingerprint": "d4d04c596af8a6a511e8b43f3ab6146d469038b3f6b637844cd29f2b7c7f3081",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "bound": "No per-interaction bound established for this existing collection origin.",
       "guard": "scripts/check-interaction-scans.ts",
       "trigger": "Pulse reading in LiveMachines/fleet.",
-      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: f185aaf5d6538dffc4a7854993dc9a52f56c7a491818a1123a805a04b6233199. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 7d221a88afede7906ec3e92bcefaf5670dc4cd5d3fcbddfe896bd313348d13e0. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 6b28ec53e7d9f660f1c280db46a291e24e39a58a2e73a0472e94e1db7a88fd17. POD-2647 moves relativeTime into the shared age formatter module without changing its answers, collection origins, demand, classification or multiplicity; age.test.ts covers former-answer parity. The consumer source is unchanged. Predecessor: 30b2df138086c36d324c8a8bb1a95c01da2e3d3bfee5a0256a59d83b3db5d272. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578)."
+      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: f185aaf5d6538dffc4a7854993dc9a52f56c7a491818a1123a805a04b6233199. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 7d221a88afede7906ec3e92bcefaf5670dc4cd5d3fcbddfe896bd313348d13e0. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 6b28ec53e7d9f660f1c280db46a291e24e39a58a2e73a0472e94e1db7a88fd17. POD-2647 moves relativeTime into the shared age formatter module without changing its answers, collection origins, demand, classification or multiplicity; age.test.ts covers former-answer parity. The consumer source is unchanged. Predecessor: 30b2df138086c36d324c8a8bb1a95c01da2e3d3bfee5a0256a59d83b3db5d272. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-8026 routes the same machine reads through askMachine and passes the existing reload action to the Machines retry control. Scanner evidence preserves the exact origins, gates and multiplicity; collection cardinality debt and REQUIRED REPAIR status are unchanged. Predecessor: c89b2e416a1e02df521e37cbfaad3dc86c0d65c8a34716754e5014cc7bca1a0c."
     },
     {
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
@@ -30805,7 +30805,7 @@
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
       "holder": "PulseScreen/PulseScreen/feed",
       "rule": "reader-summary",
-      "tokens": "a1aa459f051abd345d1afc1046fe072e90a0fff84ac657fac04dd4d9223808d0",
+      "tokens": "77717fe594446903e99a743487126da44fbe08abbef7d0a464f4aeb521a55276",
       "gate": [],
       "origin": [
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
@@ -30816,14 +30816,14 @@
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "f674aab04d13c1158a03dc1ab90774345bc834f895b2e5fc6fa56a7968676e09",
+      "fingerprint": "d34be96765a9fc7908281d06580c7fa5c49ee719f20fbd059b892c7b08bf7920",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "bound": "No per-interaction bound established for this existing collection origin.",
       "guard": "scripts/check-interaction-scans.ts",
       "trigger": "Pulse reading in PulseScreen/PulseScreen/feed.",
-      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: 14ce25f65f6dd859009a289343af3efb4c583e1f4aa67fc1e9a694080d447733. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 2ae006d45c6e5593389be70e20af342644b6ed8db679d48b2ea8ac7f8bacabe3. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 8f43f11c39795a61a386d9ba749038f57b504687bd26d3b6a92221a6c8c731a9. POD-2396 separates shared reading errors and removes the unused quota-history request; existing machine collection scope is unchanged. Predecessor: d68580d53f9d328ce194431028062c058fb25657f756776258ca5d52c08f26ad. POD-2401 routes retries to independent quota or sequenced usage/cost requests; existing machine collection scope is unchanged. Predecessor: 72cbc8ddda387eab78442d91bace3b65e0149b168b964449796f2fe0eb34c549. POD-2638 pauses polling while content is hidden or the app is inactive; only the helper body changed, with the same five collection origins and occurrence count. Collection cardinality debt is unchanged. Predecessor: e10376998936b85cc0fa9e1eb95c9cee348f2548f4a32330d8a0a4ecae2ff037. Predecessor: c2b843e7b8cdc4e8743a7ff30adf965320f33df8e4ac4bd6f84f33a876f1ab62. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578)."
+      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt. Predecessor: 14ce25f65f6dd859009a289343af3efb4c583e1f4aa67fc1e9a694080d447733. POD-2385 moved this reading into the shared view model / split the screen memo. Predecessor: 2ae006d45c6e5593389be70e20af342644b6ed8db679d48b2ea8ac7f8bacabe3. POD-2391 moves the same reading to the shared opening or a host-only component; collection cardinality debt is unchanged. Predecessor: 8f43f11c39795a61a386d9ba749038f57b504687bd26d3b6a92221a6c8c731a9. POD-2396 separates shared reading errors and removes the unused quota-history request; existing machine collection scope is unchanged. Predecessor: d68580d53f9d328ce194431028062c058fb25657f756776258ca5d52c08f26ad. POD-2401 routes retries to independent quota or sequenced usage/cost requests; existing machine collection scope is unchanged. Predecessor: 72cbc8ddda387eab78442d91bace3b65e0149b168b964449796f2fe0eb34c549. POD-2638 pauses polling while content is hidden or the app is inactive; only the helper body changed, with the same five collection origins and occurrence count. Collection cardinality debt is unchanged. Predecessor: e10376998936b85cc0fa9e1eb95c9cee348f2548f4a32330d8a0a4ecae2ff037. Predecessor: c2b843e7b8cdc4e8743a7ff30adf965320f33df8e4ac4bd6f84f33a876f1ab62. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-8026 routes the same machine reads through askMachine and passes the existing reload action to the Machines retry control. Scanner evidence preserves the exact origins, gates and multiplicity; collection cardinality debt and REQUIRED REPAIR status are unchanged. Predecessor: f674aab04d13c1158a03dc1ab90774345bc834f895b2e5fc6fa56a7968676e09."
     },
     {
       "file": "apps/mobile/src/screens/PulseScreen.tsx",
