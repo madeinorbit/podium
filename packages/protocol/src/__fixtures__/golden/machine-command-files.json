@@ -1,0 +1,138 @@
+{
+  "family": "machine-command-files",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "MachineCommandFileDataMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandFileData",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileData\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "MachineCommandFileDataMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandFileData",
+        "requestId": "requestId",
+        "ok": true,
+        "size": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dataBase64": "dataBase64",
+        "reason": "no-such-file"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileData\",\"requestId\":\"requestId\",\"ok\":true,\"size\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"dataBase64\":\"dataBase64\",\"reason\":\"no-such-file\"}"
+    },
+    {
+      "schema": "MachineCommandFileReadMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandFileRead",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "name": "name",
+        "offset": 1,
+        "length": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileRead\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"name\":\"name\",\"offset\":1,\"length\":1}"
+    },
+    {
+      "schema": "MachineCommandFileReadMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandFileRead",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "name": "name",
+        "offset": 1,
+        "length": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileRead\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"name\":\"name\",\"offset\":1,\"length\":1}"
+    },
+    {
+      "schema": "MachineCommandFileWriteMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandFileWrite",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "name": "name",
+        "generation": 1,
+        "restart": true,
+        "part": 1,
+        "dataBase64": "dataBase64",
+        "partSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "last": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileWrite\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"name\":\"name\",\"generation\":1,\"restart\":true,\"part\":1,\"dataBase64\":\"dataBase64\",\"partSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"last\":true}"
+    },
+    {
+      "schema": "MachineCommandFileWriteMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandFileWrite",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "name": "name",
+        "generation": 1,
+        "restart": true,
+        "part": 1,
+        "dataBase64": "dataBase64",
+        "partSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "last": true,
+        "fileSize": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileWrite\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"name\":\"name\",\"generation\":1,\"restart\":true,\"part\":1,\"dataBase64\":\"dataBase64\",\"partSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"last\":true,\"fileSize\":1}"
+    },
+    {
+      "schema": "MachineCommandFileWrittenMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandFileWritten",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileWritten\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "MachineCommandFileWrittenMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandFileWritten",
+        "requestId": "requestId",
+        "ok": true,
+        "generation": 1,
+        "parts": 1,
+        "reason": "not-yours"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandFileWritten\",\"requestId\":\"requestId\",\"ok\":true,\"generation\":1,\"parts\":1,\"reason\":\"not-yours\"}"
+    }
+  ]
+}
