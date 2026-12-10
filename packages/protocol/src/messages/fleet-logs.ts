@@ -24,7 +24,7 @@
  * A daemon does not, and MUST NOT. There is no machine field on
  * {@link DaemonLogBatchMessage} and there must never be one: the daemon socket
  * is authenticated per machine, the mux resolves a `MachinePrincipal` from the
- * TRANSPORT (never from a frame body — see `gateway/daemon-mux.ts`), and that
+ * TRANSPORT (never from a frame body — see `apps/server/src/live/gateway/daemon-mux.ts`), and that
  * principal is what names the file the records land in. A `machineId` on this
  * frame would be a payload-supplied identity for records the server is about to
  * file by identity, which is the shape D17 refuses. The version the records were

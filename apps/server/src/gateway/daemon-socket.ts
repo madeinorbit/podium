@@ -3,7 +3,8 @@
  *
  * This file holds the connection: the frames in, the handshake ordering, the
  * backpressure, the close. It holds NO routing table and NO feature logic — it
- * hands the resolved machine principal and the parsed frame to {@link DaemonMux}
+ * hands the resolved machine principal and the parsed frame to the daemon frame router
+ * (`live/gateway/daemon-mux.ts`)
  * and stops. Before this extraction the equivalent code called
  * `registry.modules.sessions.attachDaemon/onDaemonMessageFrom/detachDaemon`,
  * which made one feature the multiplexer for every other feature's traffic.

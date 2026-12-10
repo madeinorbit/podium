@@ -53,15 +53,16 @@ import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
 import type { DaemonPtyOutputBatch, MachinePrincipal } from '@podium/protocol'
 import { asCapabilityRef, asDeviceId } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import { withOperation } from '../store/executor/operation-scope'
 import {
   type DaemonPortId,
   daemonPlaneClassFor,
   daemonPortsFor,
   type RpcDaemonFrame,
   type SessionsDaemonFrame,
-} from './daemon-frame-routing'
-import type { DaemonControlPeer, DaemonFeaturePorts, DaemonFrame } from './daemon-ports'
+} from '../../gateway/daemon-frame-routing'
+import type { DaemonControlPeer, DaemonFeaturePorts, DaemonFrame } from '../../gateway/daemon-ports'
+import { withOperation } from '../../store/executor/operation-scope'
+import { countLiveConstruction } from '../live-census'
 
 const log = createLogger('server:gateway')
 
@@ -235,7 +236,9 @@ export interface DaemonMuxDeps {
 }
 
 export class DaemonMux {
-  constructor(private readonly deps: DaemonMuxDeps) {}
+  constructor(private readonly deps: DaemonMuxDeps) {
+    countLiveConstruction('DaemonMux')
+  }
 
   /**
    * A daemon proved its identity and is now reachable.

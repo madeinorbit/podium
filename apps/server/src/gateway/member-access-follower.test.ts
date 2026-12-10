@@ -59,7 +59,7 @@ function fixture(options: { pollMs?: number } = {}): Fixture {
       }
       return found
     },
-    // What `ClientMux.applyAccessChange` does to the connections, in short.
+    // What the client frame router's `applyAccessChange` does to the connections, in short.
     apply: (change) => {
       applied.push(change)
       for (const conn of [...conns]) {

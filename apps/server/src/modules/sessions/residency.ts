@@ -1,5 +1,6 @@
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
+import { countLiveConstruction } from '../../live/live-census'
 import { LogRate } from '../../log-rate'
 import type { SessionRow, SessionStore } from '../../store'
 import type { Session } from './session'
@@ -101,6 +102,7 @@ export class SessionResidency {
   constructor(private readonly ports: SessionResidencyPorts) {
     const interval = ports.sweepIntervalMs ?? 5_000
     if (ports.evictParked && interval > 0) {
+      countLiveConstruction('residencySweep')
       this.sweepTimer = setInterval(() => this.sweep(), interval)
       this.sweepTimer.unref?.()
     }

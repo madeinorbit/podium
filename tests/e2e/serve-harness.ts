@@ -54,7 +54,7 @@ import {
 import type { WorkerJob } from '../../apps/daemon/src/discovery-worker'
 import { runReclaimDiskEstimateJob } from '../../apps/daemon/src/reclaim-disk-estimate'
 import { DiscoveryWorkerClient, type WorkerLike } from '../../apps/daemon/src/worker-client'
-import { inProcessMachinePrincipal } from '../../apps/server/src/gateway/daemon-mux'
+import { inProcessMachinePrincipal } from '../../apps/server/src/live/gateway/daemon-mux'
 import { MODEL_CATALOG_VERSION } from '../../apps/server/src/model-catalog'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
 import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'

@@ -16,9 +16,9 @@
 
 import type { SessionId } from '@podium/model'
 import type { RoomRef } from '@podium/protocol'
-import type { SessionsClientFrame } from './client-frame-routing'
-import type { ClientPrincipal } from './client-principal'
-import type { ClientConn } from './client-registry'
+import type { SessionsClientFrame } from '../../gateway/client-frame-routing'
+import type { ClientPrincipal } from '../../gateway/client-principal'
+import type { ClientConn } from '../../gateway/client-registry'
 
 /**
  * SESSIONS. The client-facing session world: the bootstrap a fresh connection is
@@ -33,10 +33,7 @@ export interface SessionsClientPort {
    * bootstrap and feed admission; the gateway deliberately does not await it.
    * Parked browser-open requests wait for a successful session-room join.
    */
-  onClientAttached(
-    principal: ClientPrincipal,
-    conn: ClientConn,
-  ): Promise<void>
+  onClientAttached(principal: ClientPrincipal, conn: ClientConn): Promise<void>
   /** Move controller roles from a reconnecting user's stale connection before
    * the gateway evicts it. Both principals were authenticated by the gateway. */
   onClientReclaim(prior: ClientConn, next: ClientConn): void
@@ -49,7 +46,11 @@ export interface SessionsClientPort {
   /** A stream room join succeeded; apply feature-owned join consequences. */
   onRoomJoined(conn: ClientConn, room: RoomRef): void
   /** One session-owned frame, attributed to the connection it arrived on. */
-  onSessionClientFrame(principal: ClientPrincipal, conn: ClientConn, msg: SessionsClientFrame): Promise<void>
+  onSessionClientFrame(
+    principal: ClientPrincipal,
+    conn: ClientConn,
+    msg: SessionsClientFrame,
+  ): Promise<void>
   /** Canonical terminal input bytes, authenticated by the transport before delivery. */
   onSessionClientInput(
     principal: ClientPrincipal,

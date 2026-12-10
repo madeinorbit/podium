@@ -747,7 +747,16 @@ export class Session {
   transcriptAvailable = false
   readonly terminal: SessionTerminal
 
+  /**
+   * HOW MANY SESSION OBJECTS THIS PROCESS HAS BUILT (POD-8185): the live census's `Session`
+   * key (`live/live-census.ts`) reads it. A field of its own, not an import of the census: the
+   * data composition loads this class for its record projection and must load nothing of
+   * `live/`.
+   */
+  static constructed = 0
+
   constructor(init: SessionInit) {
+    Session.constructed += 1
     const identity = identityFromInit(init)
     this.sessionId = identity.sessionId
     this.ownerUserId = identity.ownerUserId

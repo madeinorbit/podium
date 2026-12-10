@@ -39,6 +39,7 @@
 import { createLogger, describeError } from '@podium/logger'
 import type { EffectStatus } from '@podium/model'
 import type { LedgerWriter, WriteScope } from '@podium/sync'
+import { countLiveConstruction } from '../../live/live-census'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import { withWriteProvenance } from '../../write-provenance'
 import type { LocalRefreshFeed } from '../local-refresh'
@@ -131,7 +132,9 @@ export class EffectsRunner {
   private sweeping: Promise<void> | undefined
   private stopped = false
 
-  constructor(private readonly deps: EffectsRunnerDeps) {}
+  constructor(private readonly deps: EffectsRunnerDeps) {
+    countLiveConstruction('EffectsRunner')
+  }
 
   /**
    * Follow effect changes from every process, then sweep on the slow cadence. `firstSweep:

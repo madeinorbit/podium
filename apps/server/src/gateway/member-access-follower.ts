@@ -3,7 +3,7 @@
  *
  * A disable, a removal or a new role commits on whichever process served it. That process
  * applies it to its own sockets at the commit (`UsersRepository.onAccessChange` →
- * `ClientMux.applyAccessChange`). The member's sockets on other processes learn it here: one
+ * `applyAccessChange` of `live/gateway/client-mux.ts`). The member's sockets on other processes learn it here: one
  * follower per workspace per process.
  *
  * - THE SIGNAL. The store publishes a `member-access` wake-up after every such commit, naming
@@ -80,7 +80,7 @@ export interface MemberAccessFollowerDeps {
   readonly connections: () => Iterable<FollowedConnection>
   /** The rows of these members, in one statement; a member with no row is absent. */
   readonly readAccess: (ids: readonly UserId[]) => Promise<ReadonlyMap<UserId, MemberAccessRow>>
-  /** What a committed change does to this process's connections (`ClientMux`). */
+  /** What a committed change does to this process's connections (the client frame router). */
   readonly apply: (change: MemberAccessChange) => void
   /** The healing poll's period; `0` turns it off. Default: the wake-up poll's. */
   readonly pollMs?: number

@@ -118,6 +118,7 @@ import {
 } from './installation'
 import { HolderCheck } from './live/holder-check'
 import { installLiveLookup, liveOf, liveProxy, MachineRoleRequired } from './live/live-bridge'
+import { type LiveCensus, liveCensus } from './live/live-census'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { registerMcpRoute } from './mcp-route'
@@ -408,6 +409,13 @@ export function registerVersionRoute(
       readonly refusals?: Readonly<Record<string, number>>
       /** Refused admissions the failed-admission counts recorded since start (POD-8093). */
       readonly admissionRefusalsRecorded?: number
+      /**
+       * THE LIVE CENSUS (POD-8185, `live/live-census.ts`): every named live constructor built in
+       * this process, the timers files under `live/` hold armed, and how many
+       * `MachineRoleRequired` it has thrown. Its `SessionRegistry` key is
+       * `registriesConstructed`.
+       */
+      readonly liveCensus: LiveCensus
     }
     /** The installation's durable identity (PDM-51). Optional so a route
      *  assembled without one (the version-route suite) answers as before. */
@@ -1393,6 +1401,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         }),
       },
       admissionRefusalsRecorded: admissionRefusals?.totals().recorded ?? 0,
+      liveCensus: liveCensus(),
     }),
     instanceId,
     // THE INSTALLATION'S FIELDS (POD-8091): a self-hosted server's; a hosted process is no

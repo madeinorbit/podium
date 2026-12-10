@@ -4,7 +4,7 @@ import {
   negotiateVersion,
   type WireVersionOffer,
 } from '@podium/protocol'
-import type { MobileClientVersions } from './mobile-client-versions'
+import type { MobileClientVersions } from '../../gateway/mobile-client-versions'
 /**
  * THE CLIENT SOCKET MUX (POD-390, under POD-317's gateway).
  *
@@ -58,20 +58,21 @@ import {
   SIGN_IN_ENDED_CLOSE,
   type TopicClientMessage,
 } from '@podium/protocol'
-import type { MemberAccessChange } from '../hot-path-ports'
-import type { ActivityFeed } from './activity-feed'
+import type { ActivityFeed } from '../../gateway/activity-feed'
 import {
   type ClientPortId,
   clientPlaneClassFor,
   clientPortsFor,
   type SessionsClientFrame,
-} from './client-frame-routing'
+} from '../../gateway/client-frame-routing'
+import type { ClientPrincipal } from '../../gateway/client-principal'
+import { userClientPrincipal } from '../../gateway/client-principal'
+import type { ClientConn, ClientRegistry } from '../../gateway/client-registry'
+import type { PresenceRouting } from '../../gateway/presence-routing'
+import type { TopicRouting } from '../../gateway/topic-routing'
+import type { MemberAccessChange } from '../../hot-path-ports'
+import { countLiveConstruction } from '../live-census'
 import type { ClientFeaturePorts } from './client-ports'
-import type { ClientPrincipal } from './client-principal'
-import { userClientPrincipal } from './client-principal'
-import type { ClientConn, ClientRegistry } from './client-registry'
-import type { PresenceRouting } from './presence-routing'
-import type { TopicRouting } from './topic-routing'
 
 const log = createLogger('server:gateway')
 
@@ -226,7 +227,9 @@ export interface ClientMuxDeps {
 const wireFacts = (facts: ServerFeatureFacts) => ({ ...facts, flags: [...facts.flags] })
 
 export class ClientMux {
-  constructor(private readonly deps: ClientMuxDeps) {}
+  constructor(private readonly deps: ClientMuxDeps) {
+    countLiveConstruction('ClientMux')
+  }
 
   get ports(): ClientFeaturePorts {
     return this.deps.ports

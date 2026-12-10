@@ -122,7 +122,7 @@ describe('the WS boundary', () => {
     // — directly or through the registry, the routing table or the ports — the
     // extraction would have moved the socket rather than confining it, and the
     // mux would stop being unit-testable against a plain function sink.
-    const seen = closureOf(join(SERVER_SRC, 'gateway/client-mux.ts'))
+    const seen = closureOf(join(SERVER_SRC, 'live/gateway/client-mux.ts'))
     // POSITIVE CONTROL for this walk specifically: it must have reached the
     // registry and the routing table, or its NO is an empty walk.
     const reached = [...seen].map((f) => relative(SERVER_SRC, f))

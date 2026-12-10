@@ -48,7 +48,7 @@ export class SessionClientPlane {
   /**
    * A machine's daemon became reachable / went away — the SESSION half of
    * attach/detach. Delegated to {@link SessionMachineReconciler}; the gateway
-   * (`gateway/daemon-mux.ts`) owns the transport half and calls these.
+   * (`live/gateway/daemon-mux.ts`) owns the transport half and calls these.
    */
   onMachineAttached(principal: MachinePrincipal): Promise<void> {
     return this.ports.machineReconciler.onAttached(principal)
@@ -175,10 +175,10 @@ export class SessionClientPlane {
   /**
    * A machine's daemon became reachable / went away — the SESSION half of
    * attach/detach. Delegated to {@link SessionMachineReconciler}; the gateway
-   * (`gateway/daemon-mux.ts`) owns the transport half and calls these.
+   * (`live/gateway/daemon-mux.ts`) owns the transport half and calls these.
    */
 
-  // ---- the sessions FEATURE PORT for client frames (gateway/client-mux.ts) ----
+  // ---- the sessions FEATURE PORT for client frames (live/gateway/client-mux.ts) ----
   /**
    * A client connection was admitted: send it the world it is owed.
    *
@@ -302,7 +302,7 @@ export class SessionClientPlane {
    *  the guards below decide, and `explicit` only buys a send the daemon would otherwise
    *  dedup away. Both answer the same question — is the session working in a worktree
    *  its issue doesn't know about? */
-  // ---- the sessions FEATURE PORT for daemon frames (gateway/daemon-mux.ts) ----
+  // ---- the sessions FEATURE PORT for daemon frames (live/gateway/daemon-mux.ts) ----
   /**
    * One SESSION-OWNED daemon frame, attributed to the machine that sent it.
    *

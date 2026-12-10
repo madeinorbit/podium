@@ -1,5 +1,5 @@
 import { firstAdminMemberId } from '@podium/model'
-import type { ClientMux, ClientPeer, ClientTransport } from '../gateway/client-mux'
+import type { ClientMux, ClientPeer, ClientTransport } from '../live/gateway/client-mux'
 
 /** Explicit in-process transport authenticator used only by server fixtures. */
 export function attachTestClient(mux: ClientMux, peer: ClientPeer): string {

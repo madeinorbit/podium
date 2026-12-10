@@ -6,7 +6,7 @@
  * every step below exists because the persisted row and the live process can
  * disagree, and something has to decide which one is right.
  *
- * THE SEAM. `gateway/daemon-mux.ts` already owns the transport half — socket
+ * THE SEAM. `live/gateway/daemon-mux.ts` already owns the transport half — socket
  * registration, placeholder adoption, queued-control flush, the request for the
  * sessions the daemon holds, the machine broadcast and the `machine.connected` /
  * `machine.disconnected` bus emits. It calls into `SessionLifecycle` for the

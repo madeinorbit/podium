@@ -4,7 +4,7 @@
  * This file holds the connection: the publication authority resolved off the
  * upgrade request, the frames in, the backpressure, the close. It holds NO
  * routing table and NO feature logic — it hands the connection to
- * {@link ClientMux} and stops. Before this extraction the equivalent code called
+ * client frame router (`live/gateway/client-mux.ts`) and stops. Before this extraction the equivalent code called
  * `registry.modules.sessions.attachClient/onClientMessage/detachClient`, which
  * made one feature the multiplexer — and the socket owner — for every other
  * feature's client traffic.

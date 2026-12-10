@@ -47,6 +47,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import type { LocalRefreshChange, LocalRefreshFeed } from '../modules/local-refresh'
 import type { FollowedSession } from '../modules/sessions/repository'
+import { countLiveConstruction } from './live-census'
 import {
   SESSION_COLUMN_REACTIONS,
   type SessionColumnReactionPorts,
@@ -84,7 +85,9 @@ export class SessionFollower {
   /** Sessions whose columns were installed, for tests. */
   installs = 0
 
-  constructor(private readonly deps: SessionFollowerDeps) {}
+  constructor(private readonly deps: SessionFollowerDeps) {
+    countLiveConstruction('SessionFollower')
+  }
 
   /**
    * Register on the feed. Call before the resident sessions are read from their rows (see THE

@@ -13,6 +13,7 @@
  */
 import type { WorkspaceId } from '@podium/model'
 import { boundWorkspaceOf } from '../workspace-edge'
+import { countMachineRoleRequired } from './live-census'
 import type { LiveComposition } from './live-composition'
 
 /** This process cannot answer from live state: it has no `machine` role, or the workspace is not live here. */
@@ -22,6 +23,8 @@ export class MachineRoleRequired extends Error {
   readonly status = 503
   constructor(readonly workspaceId: WorkspaceId) {
     super(`machine_role_required: workspace ${workspaceId} is not live in this process`)
+    // Counted here, so a throw a caller swallows is still seen (`live-census.ts`).
+    countMachineRoleRequired()
   }
 }
 

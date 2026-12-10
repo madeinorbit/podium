@@ -101,10 +101,8 @@ import { composeReactions, REACTIONS, type ReactionDefinition } from './composit
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
 import { ActivityFeed } from './gateway/activity-feed'
 import { activityFeedSources } from './gateway/activity-feed-sources'
-import { ClientMux } from './gateway/client-mux'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
-import { DaemonMux } from './gateway/daemon-mux'
 import { FeedPosition } from './gateway/feed-position'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { PresenceRouting } from './gateway/presence-routing'
@@ -114,6 +112,8 @@ import type { MemberCredentials } from './identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from './installation-services'
 import { checkIssueAccess, mayReachPrivate } from './issue-authz'
 import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
+import { ClientMux } from './live/gateway/client-mux'
+import { DaemonMux } from './live/gateway/daemon-mux'
 import {
   checkMachineUse,
   checkMachineVerb,
@@ -218,6 +218,7 @@ import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
 import './modules/machines/login-queries'
 import './modules/hibernation/settings'
+import { countLiveConstruction, liveConstructions } from './live/live-census'
 import { SessionFollower } from './live/session-follower'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -855,9 +856,12 @@ export class SessionRegistry {
   private readonly effectsRunnerOn: boolean
   /**
    * HOW MANY REGISTRIES THIS PROCESS HAS BUILT since it started (POD-8102): `/version` reports
-   * it, so a test in another process sees that an `api` process built none.
+   * it, so a test in another process sees that an `api` process built none. The live census's
+   * `SessionRegistry` key (`live/live-census.ts`, POD-8185), not a counter of its own.
    */
-  static constructed = 0
+  static get constructed(): number {
+    return liveConstructions().SessionRegistry
+  }
   /**
    * A TEST'S FAILING LOAD (POD-8102): an error for `hydrate` to throw at its end for this
    * workspace, or undefined. Read only under NODE_ENV=test.
@@ -1130,7 +1134,7 @@ export class SessionRegistry {
         (options.now ?? Date.now)(),
       ),
     })
-    SessionRegistry.constructed += 1
+    countLiveConstruction('SessionRegistry')
     // A LOAD THAT FAILS HALF WAY LEAVES NOTHING (POD-8102, design 3.5): timers and wake-up
     // subscriptions already run when `hydrate` throws, and nobody else holds the registry.
     try {
@@ -3252,6 +3256,8 @@ export class SessionRegistry {
     // THE SESSION LIFECYCLE CONTROLLER (ADR 12 D5 E1, POD-6356): makes a
     // session's desired state true through the daemon channel, after each edit
     // commits and again whenever that session's machine reconnects.
+    // Counted here, not in its class: the data composition loads the class's module.
+    countLiveConstruction('SessionLifecycleController')
     const sessionLifecycleController = new SessionLifecycleController({
       read: async (sessionId) => await sessionsSvc.desiredStateOf(sessionId),
       pending: async (machineId) => await this.store.sessions.lifecyclePending(machineId),
@@ -5356,6 +5362,8 @@ export class SessionRegistry {
     const memberClientGateway = new LifecyclePort<Pick<ClientMux, 'applyAccessChange'>>(
       'member access client gateway',
     )
+    // The live part's follower (live census); the Sync process builds one of its own.
+    countLiveConstruction('MemberAccessFollower')
     this.memberAccess = new MemberAccessFollower({
       workspaceId: this.store.workspaceId,
       wakeUps: this.store.database.wakeUps,
@@ -5412,6 +5420,8 @@ export class SessionRegistry {
     }
     this.memberAccess.start()
     // NUDGES (POD-7688): a write on any process reaches the process holding a machine's socket.
+    // Counted here, not in its class: the data composition loads the class for its create half.
+    countLiveConstruction('MachineNudges')
     const machineNudges = new MachineNudges({
       store: this.store,
       connectedHere: () => machines.onlineMachineIds(),

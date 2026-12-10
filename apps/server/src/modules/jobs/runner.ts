@@ -48,6 +48,7 @@ import { randomUUID } from 'node:crypto'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
+import { countLiveConstruction } from '../../live/live-census'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
@@ -303,6 +304,7 @@ export class JobRunner {
       // Its runs reach this process's modules and links: one workspace's (POD-7886).
       throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
     }
+    if (options.lane === 'machine-link') countLiveConstruction('machineLinkJobLane')
     if (options.lane === 'identity') {
       // Its runs reach one workspace's identity seam (POD-7947).
       // The seam's own workspace id may differ from the store's (a per-tenant machine serves

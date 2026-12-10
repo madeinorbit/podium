@@ -45,7 +45,7 @@ import { join } from 'node:path'
 const ROOT = join(import.meta.dirname, '..')
 
 const FUNNEL_FILE = 'apps/server/src/modules/funnel.ts'
-const MUX_FILE = 'apps/server/src/gateway/client-mux.ts'
+const MUX_FILE = 'apps/server/src/live/gateway/client-mux.ts'
 const SERVING_FILE = 'apps/server/src/gateway/feed-serving.ts'
 
 /**

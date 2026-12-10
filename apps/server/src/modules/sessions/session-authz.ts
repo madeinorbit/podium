@@ -443,7 +443,7 @@ export class SessionAuthz {
    * and means "no flag" for any other harness. Missing values follow the same
    * rule; selecting a different harness must not inherit that harness's model or effort
    */
-  // ---- the sessions FEATURE PORT for client frames (gateway/client-mux.ts) ----
+  // ---- the sessions FEATURE PORT for client frames (live/gateway/client-mux.ts) ----
   /**
    * A client connection was admitted: send it the world it is owed.
    *

@@ -16,7 +16,6 @@ import {
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { captureLogs } from '../test-support/capture-logs'
 import {
   DAEMON_FRAME_PORTS,
   type DaemonPortId,
@@ -24,9 +23,10 @@ import {
   MACHINE_SCOPE_CARRIER,
   PRINCIPAL_SCOPED_FRAMES,
   REQUEST_CORRELATED_FRAMES,
-} from './daemon-frame-routing'
+} from '../../gateway/daemon-frame-routing'
+import type { DaemonFeaturePorts } from '../../gateway/daemon-ports'
+import { captureLogs } from '../../test-support/capture-logs'
 import { DaemonMux, inProcessMachinePrincipal } from './daemon-mux'
-import type { DaemonFeaturePorts } from './daemon-ports'
 
 /** Records every port call as `port.method(...args)` in arrival order. */
 function fakePorts() {

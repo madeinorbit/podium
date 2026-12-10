@@ -99,7 +99,7 @@ export interface SessionClientControlPorts {
   onTabRelease(sessionId: SessionId, reporterClientId: string): void | Promise<void>
 }
 
-/** Client control-plane adapter; transport framing remains in gateway/client-mux. */
+/** Client control-plane adapter; transport framing remains in live/gateway/client-mux. */
 /** Frames that open a view of one session: it is held resident while they are
  *  handled (POD-6160 D2f). A draft frame is not one (POD-8153): the draft is
  *  its row's, written by row, and each draft path authorizes itself (the

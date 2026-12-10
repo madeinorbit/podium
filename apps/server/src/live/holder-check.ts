@@ -33,6 +33,7 @@ import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
 import type { MachineLinksRepository } from '../store/machine-links'
 import { HostRefusal } from '../workspace-host'
+import { clearLiveTimer, type LiveTimer, liveTimeout } from './live-census'
 
 const log = createLogger('server:holder-check')
 
@@ -175,13 +176,18 @@ export class HolderCheck {
    */
   private async ask(workspaceId: WorkspaceId, holder: string, address: string): Promise<Asked> {
     const abort = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let timer: LiveTimer | undefined
     const limit = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const timeout = new DOMException('the holds call timed out', 'TimeoutError')
-        abort.abort(timeout)
-        reject(timeout)
-      }, this.callTimeoutMs)
+      // Through the live census (POD-8185): a file under live/ arms no timer of its own.
+      timer = liveTimeout(
+        'holder-check holds call',
+        () => {
+          const timeout = new DOMException('the holds call timed out', 'TimeoutError')
+          abort.abort(timeout)
+          reject(timeout)
+        },
+        this.callTimeoutMs,
+      )
     })
     try {
       const answer = await Promise.race([
@@ -193,7 +199,7 @@ export class HolderCheck {
       if (error instanceof PipeBroken && error.gone) return { kind: 'gone' }
       return { kind: 'not-answering', error }
     } finally {
-      clearTimeout(timer)
+      clearLiveTimer(timer)
     }
   }
 }

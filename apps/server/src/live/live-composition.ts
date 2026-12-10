@@ -58,6 +58,7 @@ import { type PersistStep, runPersistenceSteps } from '../shutdown'
 import type { DataComposition } from '../workspace-composition'
 import type { DrainReason } from '../workspace-host'
 import { runInWorkspaceLog } from '../workspace-log-context'
+import { countLiveConstruction } from './live-census'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
 const log = createLogger('server:http')
@@ -112,6 +113,7 @@ async function composeLiveIn(
   api: DataComposition,
   holds: LiveCompositionHolds,
 ): Promise<LiveComposition> {
+  countLiveConstruction('composeLive')
   const { capabilities, options, recoveryOnly, rehearsal, runs } = process
   const { store, files, identity } = api
   // THE INSTALLATION'S FACTS, where this workspace is the installation's (a self-hosted server):

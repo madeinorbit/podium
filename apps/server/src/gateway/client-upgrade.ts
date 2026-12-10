@@ -41,7 +41,7 @@ export interface WsClientPrincipal {
   /**
    * Is the socket still entitled to stay open? Asked on every client heartbeat,
    * with the role the connection holds NOW: a role change rescopes a live socket
-   * (`ClientMux.applyAccessChange`), and the check holds it to that role, not to
+   * (`applyAccessChange` of `live/gateway/client-mux.ts`), and the check holds it to that role, not to
    * the one it was admitted with. False or a rejection closes the socket, and so
    * does a check that has not answered within two heartbeats.
    */

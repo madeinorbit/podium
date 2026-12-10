@@ -1,4 +1,4 @@
-import { attachTestClient } from '../test-support/client-transport'
+import { attachTestClient } from '../../test-support/client-transport'
 /**
  * THE CLIENT MUX (POD-390): the routing table is TOTAL, the gate FAILS CLOSED,
  * the principal comes from the transport, and the fan-out mechanism delivers the
@@ -21,16 +21,16 @@ import {
   type ServerMessage,
 } from '@podium/protocol'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import { captureLogs } from '../test-support/capture-logs'
-import type { ActivityFeed } from './activity-feed'
-import { CLIENT_FRAME_PORTS, clientPortsFor } from './client-frame-routing'
+import type { ActivityFeed } from '../../gateway/activity-feed'
+import { CLIENT_FRAME_PORTS, clientPortsFor } from '../../gateway/client-frame-routing'
+import { CLIENT_PRINCIPAL_GRADE } from '../../gateway/client-principal'
+import { ClientRegistry } from '../../gateway/client-registry'
+import type { PresenceRouting } from '../../gateway/presence-routing'
+import type { TopicRouting } from '../../gateway/topic-routing'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { captureLogs } from '../../test-support/capture-logs'
 import { ClientMux, type ClientMuxDeps } from './client-mux'
 import type { ClientFeaturePorts } from './client-ports'
-import { CLIENT_PRINCIPAL_GRADE } from './client-principal'
-import { ClientRegistry } from './client-registry'
-import type { PresenceRouting } from './presence-routing'
-import type { TopicRouting } from './topic-routing'
 
 /** `Promise.withResolvers` needs lib es2024; this package targets lower (POD-3509). */
 function deferred<T = void>(): {
@@ -54,8 +54,8 @@ function deferred<T = void>(): {
  * restores it in a `finally`.
  */
 const forced = vi.hoisted(() => ({ plane: false, ports: false }))
-vi.mock('./client-frame-routing', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./client-frame-routing')>()
+vi.mock('../../gateway/client-frame-routing', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../gateway/client-frame-routing')>()
   return {
     ...actual,
     clientPlaneClassFor: (type: string) => (forced.plane ? null : actual.clientPlaneClassFor(type)),

@@ -279,7 +279,7 @@ export class FeedServing {
   /**
    * Did this peer go away while its admission was reading the world?
    *
-   * BY ID, NOT BY OBJECT IDENTITY: `ClientMux.peerOf` mints a fresh peer object on
+   * BY ID, NOT BY OBJECT IDENTITY: the client frame router's `peerOf` (`live/gateway/client-mux.ts`) mints a fresh peer object on
    * every call, so a `hello` following an attach legitimately replaces the entry
    * with an equal-but-different object, and an identity test would abandon a live
    * admission. {@link detach} deleting the id is the only signal that means gone.
@@ -306,8 +306,8 @@ export class FeedServing {
    * THE DEFERRAL IS A CONTRACT, NOT AN OMISSION — rule 57's requirement, applied
    * to a rule 51 case-2 site. {@link attach} and {@link renegotiate} are reached
    * only from `websocket.open` and `websocket.message`, Bun handlers whose return
-   * value the runtime discards; `ClientMux.attachClient` must return the minted
-   * connection id synchronously and `ClientMux.renegotiate` reads the refusal
+   * value the runtime discards; the client frame router's `attachClient` must return the
+   * minted connection id synchronously and its `renegotiate` reads the refusal
    * synchronously, so there is no frame between here and the socket that could
    * await. Widening these entry points to return a promise would force that
    * handler async and let frame N+1 begin before frame N finished — the wall
