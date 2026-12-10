@@ -334,7 +334,7 @@ describe('the repository reads what the migration wrote', () => {
     const present = async (key: 'integrations.linearApiKey') =>
       (await secrets.presence()).find((p) => p.key === key)?.present
 
-    // The positive control first: both rows are there, so the absences below
+    // The positive control first: the row is there, so the absences below
     // are not those of a store that never held anything.
     expect(await present('integrations.linearApiKey')).toBe(true)
 
@@ -342,9 +342,22 @@ describe('the repository reads what the migration wrote', () => {
     expect(await secrets.get('integrations.linearApiKey')).toBeUndefined()
     expect(await present('integrations.linearApiKey')).toBe(false)
 
-    // A blank must not leave a row that reads as configured.
-    await secrets.set('integrations.linearApiKey', 'replacement', '2026-07-31T00:00:00.000Z')
-    await secrets.set('integrations.linearApiKey', '', '2026-07-31T00:00:00.000Z')
-    expect(await present('integrations.linearApiKey')).toBe(false)
+    // Use another migrated row for the blank-write check. A new non-empty
+    // Linear value needs an open vault; that behavior has its own vault suite.
+    const blankDb = preMigrationDb()
+    try {
+      runDrizzleMigrations(blankDb, throughThisMigration())
+      const blankSecrets = repositoryAfterSplit(blankDb)
+      expect(await blankSecrets.get('integrations.linearApiKey')).toBe(
+        SEEDED['integrations.linearApiKey'],
+      )
+      await blankSecrets.set('integrations.linearApiKey', '', '2026-07-31T00:00:00.000Z')
+      expect(await blankSecrets.get('integrations.linearApiKey')).toBeUndefined()
+      expect(
+        (await blankSecrets.presence()).find((p) => p.key === 'integrations.linearApiKey')?.present,
+      ).toBe(false)
+    } finally {
+      blankDb.close()
+    }
   })
 })

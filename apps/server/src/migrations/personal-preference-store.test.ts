@@ -278,7 +278,7 @@ describe('the migration moves the keys the model classifies — no second list',
     expect(
       [...LIFTED_KEYS, ...POST_MIGRATION_PERSONAL_KEYS].filter((k) => !retired.includes(k)).sort(),
     ).toEqual([...settingsPathsInTier('personal-preference')].sort())
-    // Twenty-four, asserted, so a classification that collapsed to a handful
+    // Twenty-three, asserted, so a classification that collapsed to a handful
     // would not make this suite pass by checking almost nothing.
     expect(LIFTED_KEYS).toHaveLength(23)
   })
@@ -287,13 +287,13 @@ describe('the migration moves the keys the model classifies — no second list',
     // The non-vacuity guard for every assertion below. A fixture of identical or
     // default values makes a mis-keyed lift indistinguishable from a correct one.
     //
-    // Strings carry the burden because eighteen of the twenty-four leaves are
+    // Strings carry the burden because seventeen of the twenty-three leaves are
     // strings and every one of them is a plausible swap partner. Booleans cannot
     // all differ — there are only two — so the property asserted for them is the
     // one that actually catches a swap: two booleans under the SAME parent hold
     // OPPOSITE values, and no other boolean shares a parent with one.
     const strings = LIFTED_KEYS.filter((k) => typeof SEEDED[k] === 'string').map((k) => SEEDED[k])
-    expect(strings.length).toBe(18)
+    expect(strings.length).toBe(17)
     expect(new Set(strings).size).toBe(strings.length)
     expect(SEEDED['autoContinue.enabled']).not.toBe(SEEDED['autoContinue.promptDismissed'])
     const booleans = LIFTED_KEYS.filter((k) => typeof SEEDED[k] === 'boolean')
