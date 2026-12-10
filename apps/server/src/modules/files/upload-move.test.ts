@@ -284,11 +284,14 @@ describe('durable chat upload moves', () => {
           }),
         )
       const inputs = rows.map((row) => ({ uploadId: row.id, ownerUserId: OWNER }))
+      const started = performance.now()
       const claim = claimChatUploads(f.store, ISSUE, inputs).catch((error) => error)
       await vi.waitFor(async () =>
         expect((await f.store.pendingUploads.get(rows[2]!.id))?.move).toBe('claiming'),
       )
       const error = await claim
+      expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
+      expect(performance.now() - started).toBeLessThan(25_000)
       expect(error).toBeInstanceOf(IssueRefusal)
       expect(error.message).toBe(UPLOAD_MOVE_TIMEOUT)
       for (const row of rows) {

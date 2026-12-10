@@ -32,7 +32,7 @@ import {
 import { formatIssueRef } from '@podium/protocol'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { repoOpCommand } from '../../daemon/src/repo-op'
 import { systemPrincipal, userCommandPrincipal } from './command-principal'
 import { sessionsForIssue } from './issue-util'
@@ -55,6 +55,7 @@ import { seedMailboxRow } from './test-support/seed-issue-mail'
 import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
 import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
+import { uploadMoveTestWorker } from './test-support/upload-move-worker'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -7608,6 +7609,10 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
 })
 
 describe('IssueService chat upload claims (POD-2148)', () => {
+  const workers: Awaited<ReturnType<typeof uploadMoveTestWorker>>[] = []
+  afterEach(async () => {
+    for (const worker of workers.splice(0)) await worker.close(0)
+  })
   async function claimHarness() {
     const base = mkdtempSync(join(tmpdir(), 'podium-chat-claim-'))
     const h = await harness([sess('/wt')])
@@ -7620,6 +7625,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
     h.deps.artifacts = artifacts
     h.deps.pendingUploads = pending
     const svc = await IssueService.create(h.deps)
+    workers.push(await uploadMoveTestWorker(h.deps.store, new LocalBlobStorage({ stateDir: base })))
     const issue = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'X',

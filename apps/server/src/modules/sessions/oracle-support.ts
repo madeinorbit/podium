@@ -1,3 +1,4 @@
+import type { BlobStore } from '@podium/blob-store'
 import type { CommandPrincipal } from '../../command-principal'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
@@ -199,6 +200,8 @@ export async function makeOracle(
     machineId?: MachineId
     offlineMachines?: OfflineMachine[]
     portableStateFence?: PortableStateFence
+    /** A workspace file store supplied by focused file-flow tests. */
+    files?: BlobStore
     /**
      * The registry's clock, when a test needs to age something rather than wait
      * for it (POD-2836). The composer-readiness window is measured from the
@@ -276,6 +279,7 @@ export async function makeOracle(
   })
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
+    ...(opts.files ? { files: opts.files } : {}),
     ...(opts.portableStateFence ? { portableStateFence: opts.portableStateFence } : {}),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.mailAwait ? { mailAwait: opts.mailAwait } : {}),

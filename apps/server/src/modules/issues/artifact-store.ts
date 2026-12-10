@@ -709,13 +709,8 @@ export class IssueArtifactStore {
     }
   }
 
-  /**
-   * Take a pending chat upload's file as this artifact's member (POD-2148): its
-   * bytes are copied from `from`, the upload's key, to the artifact key, then
-   * the source is deleted (design 2.5, copy then delete). Idempotent per
-   * `artifactId`: a retried claim whose copy already happened finds the
-   * artifact in place and only deletes what is left of the source.
-   */
+  /** Copy a chat upload into its stable artifact key. Repeated copies in one direction
+   * keep the existing artifact. Only the worker may follow this with adoptDelete. */
   async adoptCopy(o: {
     issueId: IssueId
     artifactId: ArtifactId
@@ -748,8 +743,8 @@ export class IssueArtifactStore {
     await this.files.delete(from)
   }
 
-  /** Copy a chat upload's artifact back to `to`, its pending key, and delete the
-   *  artifact (the reverse of {@link adoptCopy}): a chat upload whose task failed to
+  /** Copy a chat upload's artifact back to `to`, its pending key
+   *  (deletion is a separate worker step) (the reverse of {@link adoptCopy}): a chat upload whose task failed to
    *  launch returns to pending (POD-2148). Nothing to move is left as it is; a
    *  source already back in place (a crash after the copy) is kept, and only the
    *  artifact goes. */

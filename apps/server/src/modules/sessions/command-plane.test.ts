@@ -1,3 +1,6 @@
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { uploadMoveTestWorker } from '../../test-support/upload-move-worker'
+import { UPLOAD_MOVE_TIMEOUT } from '../files/upload-move-refs'
 /**
  * The command plane's ACCEPTANCE properties (POD-381), driven through the real
  * services rather than through mocks: every fixture below is a live
@@ -50,7 +53,7 @@ import {
   type SessionCommandDeps,
   spawnedByFor,
 } from './command-plane'
-import { disposeOracles, makeOracle, messageOf } from './oracle-support'
+import { disposeOracles, makeOracle as makeBaseOracle, messageOf } from './oracle-support'
 import {
   ambiguousSessionPrefixMessage,
   asyncSessionIssueAccess,
@@ -60,7 +63,20 @@ import {
   type SessionVisibility,
 } from './session-access'
 
-afterEach(() => disposeOracles())
+const uploadWorkers: Awaited<ReturnType<typeof uploadMoveTestWorker>>[] = []
+async function makeOracle(
+  opts: Parameters<typeof makeBaseOracle>[0] & { uploadWorker?: boolean } = {},
+) {
+  const { uploadWorker = true, ...rest } = opts
+  const files = new MemoryBlobStorage()
+  const o = await makeBaseOracle({ ...rest, files: files.forWorkspace(SELF_HOSTED_WORKSPACE_ID) })
+  uploadWorkers.push(await uploadMoveTestWorker(o.store, files, uploadWorker))
+  return o
+}
+afterEach(async () => {
+  for (const worker of uploadWorkers.splice(0)) await worker.close(0)
+  await disposeOracles()
+})
 
 const COLLEAGUE: UserId = asUserId('colleague')
 const GHOST = '00000000-0000-4000-8000-000000000000'
@@ -346,123 +362,37 @@ describe('held chat uploads (POD-2148)', () => {
     )
   })
 
-  it('a claim whose panel commit fails hands the file back, so the same refs work on retry', async () => {
-    const o = await makeOracle()
+  it('a launch without a worker fails once after 20 s and preserves its claiming file', async () => {
+    const o = await makeOracle({ uploadWorker: false })
     await provisionHost(o)
-    const ref = await hold(o, 'coldstart-e05f', true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    const create = {
-      sessionId: asSessionId('8b2e4c1a-6d3f-4a7b-9e05-1c2d3e4f5a6b'),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId('iss_2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d'),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
-    await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
-    expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
-
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
-      new Uint8Array(Buffer.from(png, 'base64')),
-    )
-  })
-
-  it.each([
-    ['moving the file back fails', 'relinquish'],
-    ['clearing the claim fails after the move', 'markUnclaimed'],
-  ] as const)('a failed claim commit whose rollback fails (%s) still works on retry', async (_label, broken) => {
-    const o = await makeOracle()
-    await provisionHost(o)
-    const ref = await hold(o, `coldstart-${broken}`, true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    if (broken === 'relinquish') {
-      vi.spyOn(o.reg.modules.issueArtifacts, 'relinquish').mockRejectedValueOnce(new Error('EBUSY'))
-    } else {
-      vi.spyOn(o.reg.modules.pendingUploads, 'markUnclaimed').mockRejectedValueOnce(
-        new Error('EIO'),
-      )
-    }
-    const create = {
-      sessionId: asSessionId(
-        broken === 'relinquish'
-          ? '0e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b'
-          : '1f2a3b4c-5d6e-4f7a-8b9c-0d1e2f3a4b5c',
-      ),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId(
-          broken === 'relinquish'
-            ? 'iss_3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6e'
-            : 'iss_4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f',
-        ),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
-    await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
-    expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toEqual([])
-    expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
-
-    // A fresh launch (new ids) with the same file.
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
-      ...create,
-      sessionId: asSessionId(crypto.randomUUID()),
-      draftIssue: { repoPath: '/p', issueId: asIssueId(`iss_${crypto.randomUUID()}`) },
-    })
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
-      new Uint8Array(Buffer.from(png, 'base64')),
-    )
-  })
-
-  it('a discard that cannot hand a file back keeps the draft’s stored files', async () => {
-    const o = await makeOracle()
-    await provisionHost(o)
-    const ref = await hold(o, 'coldstart-keepdir', true)
-    vi.spyOn(o.reg.issues.crud, 'panelApply').mockRejectedValueOnce(new Error('revision conflict'))
-    // Both the claim's rollback and the discard's release fail to move it back.
-    vi.spyOn(o.reg.modules.issueArtifacts, 'relinquish')
-      .mockRejectedValueOnce(new Error('EBUSY'))
-      .mockRejectedValueOnce(new Error('EBUSY'))
+    const ref = await hold(o, 'launch-no-worker', true)
+    const issueId = asIssueId('iss_5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a')
     const removeIssue = vi.spyOn(o.reg.modules.issueArtifacts, 'removeIssue')
-    const create = {
-      sessionId: asSessionId('2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6e'),
-      agentKind: 'claude-code' as const,
-      cwd: '/p',
-      draftIssue: {
-        repoPath: '/p',
-        issueId: asIssueId('iss_5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a'),
-      },
-      initialPrompt: 'what is in this picture?',
-      attachments: [ref],
-    }
-
+    const started = performance.now()
     await expect(
-      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create),
-    ).rejects.toThrow('revision conflict')
+      dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', {
+        agentKind: 'claude-code',
+        cwd: '/p',
+        draftIssue: { repoPath: '/p', issueId },
+        initialPrompt: 'what is in this picture?',
+        attachments: [ref],
+      }),
+    ).rejects.toThrow(UPLOAD_MOVE_TIMEOUT)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(19_500)
+    expect(performance.now() - started).toBeLessThan(25_000)
     expect(removeIssue).not.toHaveBeenCalled()
-
-    // The same create re-adopts the file where it was left.
-    await dispatchSessionCommand(await ctxFor(o, human(firstAdminMemberId())), 'create', create)
-    const draft = (await o.reg.issues.reports.list('/p')).find((issue) => issue.draft)
-    expect(await o.reg.issues.crud.chatUploadBytes(asIssueId(draft?.id ?? ''), ref.id)).toEqual(
+    expect(await o.store.pendingUploads.get(ref.id)).toMatchObject({
+      move: 'claiming',
+      claimed: { issueId },
+    })
+    const worker = uploadWorkers[uploadWorkers.length - 1]
+    if (!worker) throw new Error('upload worker fixture is missing')
+    await worker.runNow('files.upload-move', o.store.workspaceId, ref.id)
+    expect(await o.store.pendingUploads.get(ref.id)).not.toHaveProperty('move')
+    expect(await o.reg.modules.pendingUploads.bytes({ id: ref.id, entry: ref.filename })).toEqual(
       new Uint8Array(Buffer.from(png, 'base64')),
     )
-  })
+  }, 30_000)
 
   it('a create that fails after its session registered keeps the draft and its claimed files', async () => {
     const o = await makeOracle()
