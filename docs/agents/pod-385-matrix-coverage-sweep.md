@@ -50,7 +50,6 @@ still be classified wrongly; nothing here checks that.
 | `conversation_identities` | `conversation-registry` |
 | `conversation_segments` | `segments` |
 | `issue_comments` | `issue-comments` |
-| `messaging_issue_topics` | `messaging-issue-topics` |
 
 These are classified. Their rows just cannot be audited mechanically, which is Limit 1 as a
 concrete cost — and is why a future membership gate should key on something stronger than `sites`.

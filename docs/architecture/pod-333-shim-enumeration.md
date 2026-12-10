@@ -140,13 +140,3 @@ path was found.
 As §3.1 predicted: the scoped feed landed before the POD-308 wire cutover, so
 there is no pre-scoping path beside the scoped one and no transitional watermark
 or rescope/evict adapter. No deviation to record.
-
-### 2.6 Singleton `telegramChatId` — **DID NOT EXIST (already per-user)**
-
-`notifications.telegramChatId` is already per-user routing
-(`settings.getSettingsFor(userId)`), and `notifications.telegramBotToken` remains
-a server-only admin-managed secret, which is not a shim. The unknown-chat
-fallback §3.1.6 S4 warns about does not exist either:
-`resolveTelegramPrincipal` returns `{ ok: false, reason: 'unbound' | 'ambiguous' }`
-and there is no operator-identity arm. Because it is already per-user, Job 2
-needed no `telegramChatId` config migration.

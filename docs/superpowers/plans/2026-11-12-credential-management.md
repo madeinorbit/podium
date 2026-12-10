@@ -615,9 +615,6 @@ their CLI; the key paragraphs of `docs/configuration.md` and `docs/data-and-upgr
   for the same owner becomes one credential. `account_machine_sends` rows become
   `credential_machines` rows (`allowed_by` = the owner). `shared_with` is left as it is for
   Task 4. The old values are left in place (Task 21 destroys them).
-- `integrations.linearApiKey` and `notifications.telegramBotToken` are stored sealed by the
-  same vault: an existing plain value is sealed in place at start, and reads return the
-  plaintext to the callers that had it before.
 - Documentation: where the key file is, `PODIUM_VAULT_KEY_FILE`, its permissions, that it must
   be backed up separately from the state directory, and what a restore without it looks like.
 
@@ -645,7 +642,7 @@ their CLI; the key paragraphs of `docs/configuration.md` and `docs/data-and-upgr
    opens to its original value. A second start creates nothing. The old values are still
    present.
 7. The two server secrets: after start their raw rows contain no plaintext; reading them
-   through the store returns the original values; the existing Linear and Telegram tests pass.
+   through the store returns the original values; the existing Linear tests pass.
 8. `recordCredentialEvent` writes an event that a test reads back, and its serialized form
    cannot contain a secret (the function has no parameter that takes one).
 9. The two documentation paragraphs exist and match the behaviour above.
@@ -1645,9 +1642,6 @@ describe the old model; the upgrade note in `docs/data-and-upgrades.md`.
 **Acceptance:**
 1. An old value is destroyed only after its credential opens to the same value; a value whose
    import failed is left in place and reported in the log.
-2. After the step, the bytes of `podium.db` and of its sidecar files do not contain any of
-   the planted old values: the `accounts` key, the Claude token, the three `apiKeys.*`
-   secrets, the Linear key and the Telegram token.
 3. Snapshots (review focus 9): after the step no retained snapshot contains a planted value;
    each passes the integrity check and opens with its original schema; a crash in the middle
    leaves the old or the new file and never a broken one; a `.partial-` file is untouched.

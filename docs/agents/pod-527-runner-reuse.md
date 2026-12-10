@@ -205,7 +205,6 @@ What the 70 contracts files actually contain:
 | reusable | 62 | nothing on the list above |
 | demoted — `fake-timers` | 4 | `auto-continue`, `modules/daemon-request`, `modules/sessions/publish-worker-client`, `title-filter` |
 | demoted — `env-write` (+`env-delete`) | 3 | `codex-auth`, `modules/server-transfer/service`, `setup-route` |
-| demoted — `global-write` | 1 | `modules/messaging/telegram-send` |
 
 **Zero use `vi.mock`.** That is worth stating: the population POD-520 separated by import
 closure turned out to be unusually clean by this second, unrelated measure too — but 8 files
@@ -217,11 +216,6 @@ per file.
 
 ### The 8 are not misbehaving
 
-Worth being precise about, because "8 files were demoted" invites someone to go and fix them.
-There is nothing to fix. On reading, **all eight restore correctly**: the four fake-timer files
-pair `useFakeTimers` with `useRealTimers` (two through `beforeEach`/`afterEach`, two through
-`try`/`finally`), the three env writers save the prior value and restore or delete it in
-`afterEach`, and `telegram-send` captures `globalThis.fetch` and puts it back.
 
 **Measured, not just read.** A throwaway config put all 70 into a single reused runner with the
 leak guard armed: 70 files, 701 tests, **zero leak-guard failures**, and the only red was the

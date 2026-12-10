@@ -1930,17 +1930,6 @@ mutation itself — and that exact shape is in both the `--probe` fixture and th
 The general form: an anchor that rides on formatting is an instrument that reports the
 formatting.
 
-**MUTATION EVIDENCE, four mutants, one per run, each compiled before it was believed.**
-(1) Deleting `settings.telegramSetupStart` → killed by the census as `settings-guard` AND
-by two cases of the running-router guard. (2) A hand-written `specs.smuggled` mutation
-planted after the derived spread → killed by `audit:spec` and by the census's
-`derived-family-clean` and `ratchet`; `tsgo` exit 0, so this was a valid mutant and not a
-compile failure misread as a kill. (3) Dropping `...specFamily` → killed by the
-presence check, which is what stops the absence checks being satisfiable by deletion.
-(4) Restating `specsCreateInput` as an identical inline `z.object` → **compiles, and
-PASSES `mutations-wire-golden.test.ts`**, killed only by the `toBe` identity assertion and
-the new textual check. That is POD-305's finding reproduced end to end: a restatement is
-byte-identical on the wire and invisible to every golden fixture.
 
 **Deletion audit: 61 → 58 on `router-triple-access`, and it is 2 vanished + 1 MOVED.**
 Three `mods(ctx).specs.<verb>` reach-throughs left `router.ts`; one came back as a single
@@ -1957,19 +1946,6 @@ detector belongs to POD-314's cutover; POD-1180 already records the blind spot.
 `settings` is POD-352's. Growing this diff to cover them is the round-trip this run cannot
 afford; the census is what makes leaving them explicit rather than invisible.
 
-**POD-420 (3.7c) — the settings WRITE family, and the settings guard converted from ABSENT
-to DERIVED-SURFACE-EXACT.** The paragraph above about the guard's third claim ("no
-`*_CONTRACTS` table names a `settings.*` command") described the state until #352's
-children arrived. `SETTINGS_CONTRACTS` now names four, and the guard's contract half is an
-exact correspondence instead of an emptiness check: every `settings.*` contract declaring
-`trpc` must be served as a mutation, and every served `settings.*` procedure must be either
-a contract or one of three NAMED hand-written exceptions. **Both directions and no ratchet
-relief survive the conversion** — whole-map equality on names AND verbs — because the
-reasoning that made the guard worth having generalises past settings: an absorbed surface
-reads as progress on every ratchet. The conversion was mutation-verified against POD-386's
-own mutant (deleting `settings.telegramSetupStart`) plus its contract-side twin, and
-`describe('this guard can say NO')` plants both new defects — a settings write no contract
-names, and a contract the router does not serve.
 
 **ONE CONTRACT PER MATRIX ROW, which is the content of the split.** The blob's members sit
 on three rows with three visibility classes and two offline classes; `visibility` is
@@ -2002,12 +1978,6 @@ not name `outbox`: the class says "may be queued", the exposure says "nothing qu
 yet", and `audit:settings` pins that no client outbox executor names a settings command so
 the day one appears the decision is retaken deliberately.
 
-**The structural half: `settings.set` now REFUSES a secret change.** Derived from
-`SERVER_SECRET_KEYS`, so a secret added to the model becomes unwritable-by-blob on the same
-commit — not a detector over key names, which fails open on the one it misses. It compares
-VALUES, not mentions, because the shipped clients round-trip the whole blob including the
-secrets they were served. Two existing suites configured a Telegram token through the blob
-and now fail correctly; both were repointed at `setSecret`.
 
 **The fingerprint producer POD-418 specified and did not build.** `HMAC-SHA256(serverKey,
 domain ‖ key ‖ value)` truncated to 8 bytes, under a persistent 0600 key in the state dir
@@ -2043,7 +2013,7 @@ the mobile web prerequisite bundle that exact asset and exit 0.
 
 **The real-tree counterfactuals fired, with one detector repaired.** Twelve hash-guarded
 production mutations challenged visibility, exposure, runtime defaults, durable-class
-membership, machine authorization, Telegram refusal, secret scrubbing, router mutations,
+membership, machine authorization, secret scrubbing, router mutations,
 per-user keying, and the instance/tenant fence. Removing `rename.exposure` initially left
 the session source audit green; POD-424 added the missing sibling totality check and the
 same mutation then produced exactly one finding. Current clean audits nevertheless report

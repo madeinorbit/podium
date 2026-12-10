@@ -265,13 +265,12 @@ The daemon in `apps/daemon/src/session-observers.ts` performs the same cursor/ep
 | `session.stateChanged` effect bus | No | No | Yes |
 | Steward completion/ack fallback | No | No | Accepted terminal transition only |
 | Parent completion nudge | No | No | Accepted terminal transition only |
-| Web/ntfy/Telegram notification | No | No | Accepted transition only |
+| Web/ntfy notification | No | No | Accepted transition only |
 | Auto-continue | No | No | Accepted live retryable error only |
 | Hibernation candidate mutation | No direct mutation | No | Terminal proof may become eligible |
 
 `apps/server/src/modules/notify/service.ts` should append `session.phase` from the accepted transition envelope rather than comparing two unproven snapshots. Its event payload must include `transitionId`, provider/turn identity, generation, cursor, source/receipt timestamps, provenance, input origin, and prior/next phase.
 
-`apps/server/src/steward.ts` should require an accepted-live `transitionId` before grouping completion, ack fallback, subscription, or parent-nudge work. The notification fact identity should be anchored to the terminal transition/turn, not a newly allocated event row. Existing once-until-parent-ack policy can remain; the causal ID prevents the same terminal fact from being reborn after restart. Telegram and ntfy are downstream of this same gate, not independent classifiers.
 
 Hibernation is derived policy, not an observation side effect. A bootstrap snapshot may restore a terminal checkpoint but must not reset or instantly satisfy the idle timer. POD-1019 should require a live observer generation, unchanged terminal cursor/turn, no newer input or queued work, quiet output epoch, exact resume binding, and the same candidate signature across two evaluations, followed by an immediate pre-stop revalidation.
 
@@ -318,7 +317,7 @@ This can land additively without requiring every process and row to change at on
 2. **Server acceptance gate.** Support both old `agentState` and new causal messages. Legacy frames remain visible during the transition but are marked `legacy_unfenced`; they cannot overwrite a v1 checkpoint. Once a session has accepted v1 evidence, it never downgrades.
 3. **First reconciliation.** A legacy session's first v1 attach folds history into one `bootstrap` snapshot. It may establish display state and source recency, but emits zero `session.phase`, notifications, nudges, retries, or hibernation actions. This is the fleet-storm cutover boundary.
 4. **Provider tranches.** Land the shared foundation/POD-1015, then Claude barrier/nudge gating (POD-1018), Codex seed-once (POD-1016), and Grok seed-once/timestamp normalization (POD-1017), preserving the human priority order.
-5. **Policy consumers.** Move two-pass hibernation/auto-reap proof to POD-1019 only after causal terminal checkpoints exist. Verify restart and Telegram behavior in POD-1020.
+5. **Policy consumers.** Move two-pass hibernation/auto-reap proof to POD-1019 only after causal terminal checkpoints exist. Verify restart behavior in POD-1020.
 6. **Retire legacy effects.** After all supported daemons advertise causal-state v1, reject unfenced legacy frames for effects globally; keep read compatibility for old persisted rows.
 
 During mixed deployment, an old daemon cannot provide the guarantee and should be visibly diagnosed as legacy rather than silently treated as causal. Availability may remain, but the UI/diagnostics must not claim rock-solid detection for an unfenced session.
@@ -361,7 +360,7 @@ For Claude Code, Codex, and Grok independently:
 
 1. Create immutable native history ending in done.
 2. Start observation and assert exactly one bootstrap snapshot and zero live callbacks/phase rows.
-3. Recreate the observer and daemon generation repeatedly with the file unchanged; assert zero extra phase rows, parent nudges, web pushes, ntfy/Telegram calls, auto-continue actions, and hibernation-timer changes.
+3. Recreate the observer and daemon generation repeatedly with the file unchanged; assert zero extra phase rows, parent nudges, web pushes, ntfy calls, auto-continue actions, and hibernation-timer changes.
 4. Append/emit one real prompt, work/tool activity, and authoritative terminal; assert exactly one working edge and one terminal edge with the same provider binding and epoch.
 5. Replay the same offsets/hooks; assert every consumer remains unchanged.
 6. Deliver late tool/output for the closed epoch; assert `terminal_epoch_closed`. Deliver a causal new prompt; assert exactly one new epoch/working edge.
@@ -380,7 +379,7 @@ At the `apps/server/src/modules/sessions/service.ts` acceptance seam, spy on:
 - `autoContinue.onStateChange`;
 - issue activity/attention callbacks;
 - `session.stateChanged` bus emission;
-- NotifyService `session.phase`, web, ntfy, and Telegram delivery;
+- NotifyService `session.phase`, web and ntfy delivery;
 - steward subscription, ack fallback, and session-parent queueing; and
 - hibernation candidate state.
 
@@ -418,7 +417,6 @@ The implementation should be organized around contracts, not provider patches:
 
 ## Open decisions for human review
 
-1. **Observation-gap effects.** Recommended: silently reconcile a complete observer gap to one snapshot and send no retroactive parent/Telegram notification. Alternative: require a durable daemon live-event outbox in POD-1015 so events observed before a crash can still be delivered exactly once. Provider history alone must never be treated as live.
 2. **Reconnect presentation.** Recommended: show lifecycle `reconnecting` explicitly with last-known turn detail, and make automation treat it as non-live. Alternative: keep the last phase badge visually primary, but still forbid it from implying current work.
 3. **Legacy terminal sessions and auto-reap.** Recommended: allow a v1 bootstrap-reconciled terminal checkpoint to become auto-reap eligible only after two unchanged live-generation validation passes and all POD-955 safety checks, while emitting no completion effects. Alternative: require a new live terminal transition, which leaves old finished fleet sessions ineligible indefinitely.
 4. **Provider ID fallback.** Recommended: when a provider exposes no stable turn ID, use a Podium monotonic epoch anchored to the provider-confirmed prompt cursor/native IDs. Do not block the whole design on providers adding IDs, and do not use timestamps as identity.

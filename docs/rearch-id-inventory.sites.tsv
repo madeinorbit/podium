@@ -639,61 +639,6 @@ apps/server/src/modules/messages/spawn.ts	29	ts-property	A-schema-flip	machineId
 apps/server/src/modules/messages/spawn.ts	30	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/server/src/modules/messages/spawn.ts	40	tagged-identity	B-helper-adoption	return=session:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`session:${m.fromSession}`
 apps/server/src/modules/messages/spawn.ts	41	tagged-identity	B-helper-adoption	return=issue:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`issue:${m.fromIssue}`
-apps/server/src/modules/messaging/commands.ts	102	tagged-identity	B-helper-adoption	return=i:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`i:${issueId}`
-apps/server/src/modules/messaging/service.test.ts	95	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
-apps/server/src/modules/messaging/service.test.ts	96	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string;
-apps/server/src/modules/messaging/service.test.ts	97	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string;
-apps/server/src/modules/messaging/service.test.ts	200	ts-property	A-schema-flip	sessionIssueId	type member; gains the brand with its schema	sessionIssueId?: MessagingDeps['sessionIssueId']
-apps/server/src/modules/messaging/service.test.ts	208	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string;
-apps/server/src/modules/messaging/service.test.ts	209	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string;
-apps/server/src/modules/messaging/service.test.ts	244	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/messaging/service.test.ts	533	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId?: string;
-apps/server/src/modules/messaging/service.test.ts	533	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId?: string;
-apps/server/src/modules/messaging/service.test.ts	534	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/modules/messaging/service.test.ts	534	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId: string;
-apps/server/src/modules/messaging/service.test.ts	1073	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string;
-apps/server/src/modules/messaging/service.test.ts	1103	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/messaging/service.ts	37	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/messaging/service.ts	39	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/messaging/service.ts	39	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string
-apps/server/src/modules/messaging/service.ts	40	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/messaging/service.ts	41	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/messaging/service.ts	42	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/messaging/service.ts	42	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/messaging/service.ts	43	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/messaging/service.ts	57	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId?: string | null
-apps/server/src/modules/messaging/service.ts	58	ts-property	A-schema-flip	originSessionId	type member; gains the brand with its schema	originSessionId?: string | null
-apps/server/src/modules/messaging/service.ts	61	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/messaging/service.ts	76	ts-property	A-schema-flip	sessionIssueId	type member; gains the brand with its schema	sessionIssueId?: (sessionId: string) => string | null
-apps/server/src/modules/messaging/service.ts	84	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/modules/messaging/service.ts	90	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/messaging/service.ts	114	composite-key	C-stringly-on-purpose	chatId	composite key over non-entity values (paths/display/cursors) — not a branded id	`${ref.chatId}\0${ref.threadRef ?? ''}`
-apps/server/src/modules/messaging/service.ts	210	composite-key	C-stringly-on-purpose	botToken+chatId	composite key over non-entity values (paths/display/cursors) — not a branded id	`${botToken}\n${chatId}`
-apps/server/src/modules/messaging/service.ts	219	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/modules/messaging/service.ts	250	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId?: string
-apps/server/src/modules/messaging/service.ts	254	composite-key	C-stringly-on-purpose	botToken+chatId	composite key over non-entity values (paths/display/cursors) — not a branded id	`${botToken}\n${chatId}`
-apps/server/src/modules/messaging/service.ts	543	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/messaging/service.ts	673	tagged-identity	B-helper-adoption	return=turn:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`turn:${threadId}`
-apps/server/src/modules/messaging/service.ts	677	tagged-identity	B-helper-adoption	return=session:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`session:${sessionId}`
-apps/server/src/modules/messaging/telegram.ts	22	ts-property	A-schema-flip	updateId	type member; gains the brand with its schema	updateId: number
-apps/server/src/modules/messaging/telegram.ts	23	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/modules/messaging/telegram.ts	33	ts-property	A-schema-flip	updateId	type member; gains the brand with its schema	updateId: number
-apps/server/src/modules/messaging/telegram.ts	34	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/modules/messaging/telegram.ts	36	ts-property	A-schema-flip	callbackQueryId	type member; gains the brand with its schema	callbackQueryId: string
-apps/server/src/modules/messaging/telegram.ts	44	ts-property	A-schema-flip	lastUpdateId	type member; gains the brand with its schema	lastUpdateId?: number
-apps/server/src/modules/messaging/telegram.ts	52	ts-property	A-schema-flip	update_id	type member; gains the brand with its schema	update_id?: unknown;
-apps/server/src/modules/messaging/telegram.ts	57	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id?: unknown
-apps/server/src/modules/messaging/telegram.ts	61	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id?: unknown
-apps/server/src/modules/messaging/telegram.ts	62	ts-property	A-schema-flip	message_thread_id	type member; gains the brand with its schema	message_thread_id?: unknown
-apps/server/src/modules/messaging/telegram.ts	91	ts-property	A-schema-flip	message_thread_id	type member; gains the brand with its schema	message_thread_id?: unknown
-apps/server/src/modules/messaging/telegram.ts	92	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id?: unknown
-apps/server/src/modules/messaging/telegram.ts	303	ts-property	A-schema-flip	message_thread_id	type member; gains the brand with its schema	message_thread_id?: unknown
-apps/server/src/modules/messaging/topic-recap.ts	23	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId?: string | null
-apps/server/src/modules/messaging/topic-recap.ts	24	ts-property	A-schema-flip	originSessionId	type member; gains the brand with its schema	originSessionId?: string | null
-apps/server/src/modules/messaging/types.ts	14	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId?: string
-apps/server/src/modules/messaging/types.ts	22	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/modules/messaging/types.ts	43	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
-apps/server/src/modules/notify/service.ts	44	composite-key	C-stringly-on-purpose	<expressions>	composite key over non-entity values (paths/display/cursors) — not a branded id	`${telegram.botToken.trim()}\n${telegram.chatId.trim()}`
 apps/server/src/modules/notify/service.ts	50	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/server/src/modules/sessions/draft-doc.ts	24	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/server/src/modules/sessions/handoff-transfer.ts	45	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
@@ -1948,7 +1893,6 @@ packages/runtime/src/instance.ts	213	ts-property	A-schema-flip	instanceId	type m
 packages/runtime/src/settings.ts	123	zod-field	A-schema-flip	id	zod declaration; becomes a branded schema	id: z.string()
 packages/runtime/src/settings.ts	127	zod-field	A-schema-flip	machineId	zod declaration; becomes a branded schema	machineId: z.string().optional()
 packages/runtime/src/settings.ts	144	zod-field	A-schema-flip	accountId	zod declaration; becomes a branded schema	accountId: z.string().default('')
-packages/runtime/src/settings.ts	278	zod-field	A-schema-flip	telegramChatId	zod declaration; becomes a branded schema	telegramChatId: z.string().default('')
 packages/runtime/src/settings.ts	432	ts-property	A-schema-flip	accountId	type member; gains the brand with its schema	accountId: string
 packages/runtime/src/setup.ts	6	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: NetworkOption;
 packages/sync/src/change-log.ts	21	ts-property	A-schema-flip	entityId	type member; gains the brand with its schema	entityId: string;

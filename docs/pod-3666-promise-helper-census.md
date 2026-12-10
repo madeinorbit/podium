@@ -98,7 +98,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/migrations/snapshot-verifier.ts:99` | `spawnSnapshotVerifierChild` | reachable-source |
 | `apps/server/src/modules/logs/service.test.ts:84` | `tick` | boundary-test |
 | `apps/server/src/modules/memory/transcript-indexer.ts:312` | `sleep` | reachable-source |
-| `apps/server/src/modules/messaging/telegram.ts:360` | `sleep` | reachable-source |
 | `apps/server/src/modules/operations/engine.ts:1512` | `invokeCancelWithin` | reachable-source |
 | `apps/server/src/modules/sessions/oracle-support.ts:315` | `relay` | reachable-source |
 | `apps/server/src/modules/sessions/session-revival.ts:276` | `sleep` | reachable-source |
@@ -184,7 +183,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/modules/messages/service.ts:570` | `listSessions` | reachable-source |
 | `apps/server/src/modules/messages/service.ts:590` | `listSessions` | reachable-source |
 | `apps/server/src/modules/messages/service.ts:592` | `machineName` | reachable-source |
-| `apps/server/src/modules/messaging/telegram.ts:360` | `sleep` | reachable-source |
 | `apps/server/src/modules/operations/engine.ts:1225` | `enqueueResult` | reachable-source |
 | `apps/server/src/modules/operations/engine.ts:1239` | `enqueue` | reachable-source |
 | `apps/server/src/modules/operations/engine.ts:1244` | `drive` | reachable-source |

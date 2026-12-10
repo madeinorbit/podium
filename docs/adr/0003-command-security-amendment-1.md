@@ -18,9 +18,6 @@
   strategies), ADR 7 (plane inventory; external chat adapter sits **outside** the three peer
   planes), **ADR 9** (identity, ownership and sharing — principal taxonomy, delegation,
   machine verbs, system classes)
-- **Specs:** command contract; relay command channel;
-  approval broker; instance isolation; curated
-  name vs live title; Telegram bridge / setup ceremony
 - **Base tip verified:** `2ddfec21` (issue/279-integration), 2026-07-29
 - **File discipline:** this amendment owns **only** this file plus a single "Amended by" line in
   `docs/adr/0003-command-security.md`. No index edits (POD-359 owns `docs/adr/README.md`), no
@@ -86,17 +83,6 @@ implementer who reads "multi-user" and reaches for tenant columns has misread th
   `token_hash`, `created_at`, `last_seen_at`, `inventory_json`. Access is gated by instance
   authentication alone, and `ensureLocalMachine` seeds `LOCAL_MACHINE_ID` for the all-in-one case
   (readiness §3.1.4 M4).
-- **The Telegram edge has one chat id and one implied identity.**
-  `packages/runtime/src/settings.ts` declares `telegramBotToken` and `telegramChatId` as sibling
-  `z.string().default('')` under `notifications`; `apps/server/src/modules/messaging/telegram.ts`
-  long-polls with `const wantChatId = this.config.chatId.trim()` and drops every update where
-  `msg.chatId !== wantChatId`. Inbound authentication is "you are the configured chat", which
-  resolves to the operator by default.
-- **A claim-code ceremony already exists — it just binds a chat to the *instance*.**
-  `apps/server/src/modules/settings/service.ts` `startTelegramSetup` / `pollTelegramSetup` mint a
-  short code, poll `getUpdates` for it, and write the matched `chatId` into settings
- ; `apps/server/src/hub/pairing.ts` `PairingManager` is the single-use,
-  short-TTL code precedent. D22 gives that ceremony a user on the other end.
 
 Everything preserved by construction: D1's contract fields, D3's default-closed exposure rule, D4's
 three delivery classes, D5 redaction, D6 optimistic reducer, D9's outbox states and invariants,
@@ -110,7 +96,7 @@ partitions, D13's `expectedRevision` acceptance. No number owned by another ADR 
 Numbering continues ADR 3's sequence (D1–D13 are the base document's). Existing decisions keep
 their numbers; each decision below states which base decision it extends.
 
-### D14 — Principal is `(user, device, capability)`; D7's table names a person, an agent, a system class and Telegram
+### D14 — Principal is `(user, device, capability)`; D7's table names a person, an agent, a system class
 
 **Extends D7.**
 
@@ -134,7 +120,6 @@ their numbers; each decision below states which base decision it extends.
 | scheduled automation | **agent-delegated (broad scope)** | its creating human | the automation identity | Server-side record created at the moment a human created the schedule (ADR 9 D8 S6) |
 | system (steward, expiry jobs, boot reconcile, derived-field maintenance) | **system** | **none, and never assigned one** | the named system job | In-process construction only; not reachable from any transport (D21) |
 | `peer` | **machine** | none (a machine is not a person) | the paired machine | Peer auth strategy module (ADR 5) — machine token / pairing, not payload |
-| **Telegram (external chat ingress)** | **human user, via binding** | the user bound to that chat id | the bound user | Claim-code **binding record** (D22). Unbound chat ⇒ **no principal**, request refused |
 
 3. **The agent row carries a delegation reference, not a string.** The relay principal names a
    durable delegation record (`agentIdentity`, `onBehalfOf: UserId`, granted `scope`, lifecycle);
@@ -143,11 +128,6 @@ their numbers; each decision below states which base decision it extends.
    informational/audit only, and a forged value must be inert. POD-315's existing test obligation
    ("a mismatched `origin.actor` cannot escalate or rebind `Capability`") extends verbatim to
    `onBehalfOf` and to the delegation reference.
-4. **Telegram is a named ingress in this table and is *not* a D3 exposure tag.** No command is
-   served on the Telegram edge. The binding resolves an inbound message to a user principal; that
-   principal issues ordinary session commands over the ordinary surfaces. This keeps
-   ADR 7's classification (external chat adapters sit outside the three peer planes) and D3 rule 3
-   (no smuggling host/edge frames through command exposure) intact.
 
 **Rationale.** The seam D7 anticipated has to be closed before Phase 1 because Phase 1's thesis is
 that `packages/model` is the one authoritative definition of every field (readiness §3.2); landing
@@ -163,7 +143,6 @@ class that has no row has no principal source, and therefore no principal.
 | Keep `OPERATOR` as the tRPC principal and add users later | `OPERATOR` is `admin` + `scope: 'all'` and `checkIssueAccess` short-circuits on `scope.kind === 'all'`. Every ownership check would be dead code on the one transport humans actually use, so nothing would be tested until the flip. |
 | Carry `onBehalfOf` in the durable write payload | A payload-supplied delegator is an impersonation primitive: any agent could mail, close or spawn as anyone. The delegation must be a server-minted record the transport resolves. |
 | One `principal` opaque string per transport, parsed per handler | Reproduces the `PROC_ACTION` string-map failure / POD-248 fixed once already: a rename silently resets authz. Structured principal, resolved at context construction, is the shipped lesson. |
-| Give Telegram a D3 exposure tag so commands can be invoked from chat | Contradicts ADR 7 (external chat is outside the peer planes) and D3 rule 3. It would also make an unauthenticated inbound webhook a command surface — the precise shape D3 exists to forbid. |
 | Give the system class a service user so everything has a user | Readiness §3.1.6 S5 rejects it directly: a system job with a human identity can act *as* that person and widen their visibility. See D21. |
 
 ### D15 — Roles are a floor on **which commands**; ownership and grants decide **which rows**
@@ -478,51 +457,6 @@ what makes it testable: the steward may look at everything, and every mark it le
 | Forbid system principals from reading across owners | Breaks the steward, expiry sweeps and derived-field maintenance on day one, and would push them into per-owner impersonation — strictly worse. Read-across with attributed, scope-local writes is the narrower power. |
 | Treat scheduled automations as system jobs (no human) | They have a creator and act on that creator's data with that creator's reach; without delegation, revoking the creator leaves their cron agents running — the exact leak D16 exists to close. |
 
-### D22 — Telegram is an authentication surface: a claim-code **binding**, failing closed
-
-**Extends D7/D14; ADR 9 D8 S4 owns the settings classification.**
-
-**Decision.**
-
-1. An inbound Telegram message must resolve to a **user** before anything acts on it. Resolution is
-   by a durable **binding record** `(chatId → UserId)` established by a **claim-code ceremony**: the
-   code is issued in the authenticated web UI and presented to the bot, mirroring machine pairing
-   (adapter; `PairingManager`'s single-use, short-TTL codes are the precedent).
-2. **Unknown chats fail closed.** An inbound message from a chat with no binding yields **no
-   principal** and is refused. It must **never** fall back to an operator identity, and the refusal
-   must not disclose whether the instance exists in any richer form than an unbound chat already
-   knows.
-3. The bound user is the actor and on-behalf-of (D17). All
-   effects flow through ordinary commands with that principal's rights, resolved live per D16 — so
-   revoking the human stops their Telegram edge with no separate revocation path.
-4. **Settings split.** `notifications.telegramBotToken` stays `secret-value`, server-only,
-   admin-managed (ADR 1 D6; admin-grade per D15.3). `telegramChatId` is routing configuration
-   already classified as preference-not-secret, and becomes **per-user** state rather than one
-   instance singleton.
-5. Telegram remains **outside** D3's exposure tags (D14.4): the binding produces a principal, not a
-   command transport.
-
-**Rationale.** The single-operator design made the inbound direction "whoever holds the bot is the
-operator" — verifiably so: the adapter drops every update whose `chatId` differs from the one
-configured value. With several people, that is an impersonation surface, and D7's rule (principal
-from authenticated transport only) admits exactly one fix: a real binding ceremony. The work is
-small and easy to skip precisely because the feature already "works" single-user. Notably the
-ceremony **already exists** — `startTelegramSetup` / `pollTelegramSetup` mint and redeem a code
-today; what it lacks is a user on the other end and a per-user binding table instead of a settings
-singleton.
-
-**Rejected alternatives:**
-
-| Alternative | Why rejected |
-|---|---|
-| Keep the single `telegramChatId` and treat that chat as the operator | Impersonation by construction: anyone in that chat acts as the operator, and under multi-user "the operator" is no longer a well-defined person. Directly violates D7. |
-| Map Telegram user ids to Podium users by name/email matching | Unverified identity assertion from an external system — the payload-identity failure D7.1 forbids, wearing a different hat. Nothing proves the Telegram account belongs to the person whose name it matches. |
-| Fall back to the instance owner for unbound chats "so nothing breaks" | Fail-open. The whole point of the ceremony is that an unbound chat has no identity; defaulting one silently re-creates the impersonation surface the ceremony removes. |
-| Make Telegram a D3 exposure tag so commands are directly invocable | Contradicts ADR 7's placement of external chat outside the peer planes and D3 rule 3; it would also make an external webhook a first-class command surface with its own authz path. |
-| Defer the binding until sharing UX lands | The edge is live today. The moment a second account exists, the existing chat acts as a person who did not authorise it. This is Phase 1/3 work, not Phase 6 work. |
-
----
-
 ## 3. Deliberately open — recorded, not answered
 
 These are open in `docs/multi-user-readiness.md` and are **not** decided here. Each is listed with
@@ -569,8 +503,6 @@ ADR 3's numbered properties 1–8 are **unchanged and unrenumbered**. This amend
     denied and unreachable must be distinguishable.
 16. **System principals are user-less** — they read across owners, attribute every write as
     `system`, never widen visibility, and cannot be reached from any transport.
-17. **Unbound external ingress has no identity** — an unbound Telegram chat yields no principal and
-    is refused, never an operator fallback.
 
 ---
 
@@ -585,7 +517,7 @@ ADR 3's numbered properties 1–8 are **unchanged and unrenumbered**. This amend
   mechanism, and Phase 2's conformance suite can prove it rather than build it.
 - Revocation needs no reaper: one intersection, evaluated at apply, transitively stops agents,
   sub-agents and scheduled automations.
-- Machine access, agent delegation and Telegram identity all land on one principal model, so
+- Machine access, agent delegation identity all land on one principal model, so
   unattended processes inherit the compute boundary with no second ACL to diverge.
 - The shipped mail primitive is protected by being written down, rather than "tightened" by a
   well-meaning implementer reading the private default.
@@ -640,8 +572,6 @@ Additive to ADR 3's security-properties checklist and acceptance list. In compli
       invisible id fails identically to a nonexistent id.
 - [ ] System principals have no `onBehalfOf`, are unreachable from every transport, and never modify
       owner/visibility/grants as a side effect; scheduled automations run delegated.
-- [ ] An unbound Telegram chat yields no principal; `telegramBotToken` is admin-managed
-      `secret-value`; `telegramChatId` is per-user.
 - [ ] No `instance_id` (or equivalent tenant discriminator) appears on any capability, envelope,
       outbox entry or grant row.
 
@@ -668,9 +598,6 @@ Checked on integration tip `2ddfec21`, 2026-07-29.
 | Event subscriptions follow the `mailSend` pattern | `apps/server/src/modules/issues/registry.ts` — subscription block comment "like mailSend they are 'write' with no existing-issue target — the source-within-subtree / own-row checks live in the handlers" (lines 1195–1199) |
 | Machines have no owner and no grant list | `apps/server/src/migrations/schema.ts` — `machines` = `id`, `name`, `hostname`, `token_hash`, `created_at`, `last_seen_at`, `inventory_json` (line 147) |
 | The all-in-one host machine is seeded as `local` | `apps/server/src/modules/machines/service.ts` — `ensureLocalMachine(hostname = LOCAL_MACHINE_ID, …)` (line 346), importing `LOCAL_MACHINE_ID` from `../../local-machine`, which re-exports `readOrCreateDaemonSecret` from `@podium/runtime/local-machine` |
-| Telegram inbound is "one chat id = one implied identity" | `apps/server/src/modules/messaging/telegram.ts` — `const wantChatId = this.config.chatId.trim()` (line 221); `if (msg.chatId !== wantChatId) continue` (lines 240, 252) |
-| `telegramBotToken` and `telegramChatId` are sibling settings strings today | `packages/runtime/src/settings.ts` — `notifications.telegramBotToken` (line 272), `notifications.telegramChatId` (line 274), both `z.string().default('')` |
-| A claim-code ceremony already exists, binding a chat to the **instance** | `apps/server/src/modules/settings/service.ts` — `startTelegramSetup` / `pollTelegramSetup` mint a code, poll `getUpdates`, write the matched `chatId` into settings (, lines 232–285) |
 | `PairingManager` is the single-use, short-TTL code precedent | `apps/server/src/hub/pairing.ts` — `class PairingManager` with `mint()` / `redeem()`, 600s default TTL, single-use regardless of outcome (line 15) |
 | `CommandScope` / `CommandAction` are the leaf contract vocabulary this amendment extends | `packages/protocol/src/commands.ts` — `type CommandAction = 'read' \| 'write' \| 'manage'`; `type CommandScope = 'issue' \| 'repo' \| 'global'`; `CommandDef` fields |
 | D7 already anticipated a user principal | `docs/adr/0003-command-security.md` §D3 transport table — `trpc` row reads "operator / future user principal" |
@@ -678,7 +605,6 @@ Checked on integration tip `2ddfec21`, 2026-07-29.
 | D9 invariants forbid silent drop and require reason codes | `docs/adr/0003-command-security.md` §D9 invariants 1–3 |
 | ADR 1 D5 makes `InstanceId` a deployment partition | `docs/adr/0001-authority-ownership.md` §2 D5 |
 | ADR 7 places external chat adapters outside the three peer planes, with no tRPC for the external edge | `docs/adr/0007-plane-inventory.md` lines 94 and 291 |
-| Human decisions encoded here | `docs/multi-user-readiness.md` — header block (private default), §3.1.1 (visibility sets, default-closed), §3.1.2 (open items), §3.1.3 A1–A5 (delegation), §3.1.4 M1–M6 (machine verbs), §3.1.5 (mail ratification, human ceiling, consistent error, reparent open), §3.1.6 S1–S6 (Telegram, system, scheduled), §3.2 (no identity today, minimum shape) |
 
 ---
 

@@ -226,7 +226,7 @@ commitments above rather than creating duplicate counts.
 | A.1 Chat/conversation | **PARTIAL** — transcript/send/ledger/card/activity features remain mixed legacy/runtime; POD-2297/2298/2299 and POD-2293 are open; attachments hit IS2; draft and todo facts hit AS6/AS9. |
 | A.2 Terminal surface | **PARTIAL** — the engine terminal remains functional, but agent panel/control/presence/soft keys/links/titles/HUD consume the legacy attach path; server client attach is AS1–AS3. |
 | A.3 Lifecycle/fleet | **PARTIAL** — spawn/resume/adoption work per driver; runtime list/import, generalized handoff, OOM, cloud, and family-blind board state map to LD1–LD6 and XT1–XT6. |
-| A.4 Messaging/steward | **PARTIAL** — receipt seams exist, but mail/await/nudge/auto-continue/push/Telegram still mix legacy paths; IS1/IS3/IS13 cover the gap. |
+| A.4 Messaging/steward | **PARTIAL** — receipt seams exist, but mail/await/nudge/auto-continue/push still mix legacy paths; IS1/IS3/IS13 cover the gap. |
 | A.6 Transcripts/history/search | **PARTIAL** — normalized driver history exists, while lake/FTS/registry/resume picker/read toolkit remain legacy consumers; AS4/AS5/AS7 and SA3 cover it. |
 | A.7 Models/quota/accounts | **PARTIAL** — product features exist separately, but runtime configure/accounting/accounts/login/credential primitives are unimplemented or incomplete; AS9/SA3 cover it. |
 | A.8 Issues/workflows/automations | **PARTIAL** — git state, prime/re-prime, profile checks, scheduled sends, path completion, and lock release remain mixed; AS8/IS3/LD12 cover it. |

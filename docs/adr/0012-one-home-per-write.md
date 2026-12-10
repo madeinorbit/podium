@@ -322,7 +322,7 @@ Superseded 2026-12-05: feature removed.
 
 *Secrets*
 
-- Passwords, login tokens, API keys, git tokens and Telegram binding codes never go to a person's
+- Passwords, login tokens, API keys, git tokens binding codes never go to a person's
   device or into synced data. Apps see only whether a secret is set. A machine's daemon may
   receive what that machine needs.
 
@@ -523,7 +523,6 @@ patches, pending creates and pending effect records alike.
 About 25 commands have no synced effect:
 
 - sign-in, accounts, setup;
-- secrets and the Telegram setup;
 - logs, telemetry, performance reports, model refresh.
 
 Prescribed for them:

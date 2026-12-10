@@ -29,11 +29,6 @@ answers it is NOT.
 
 ### Not `personal`, and POD-1211's own argument is why
 
-`personal` is **grantable**. POD-1211 rejected it for the audit trail on exactly that ground, and
-the ground holds harder here: "share my sidebar order, my session defaults, my ntfy topic and my
-Telegram chat id" is a verb that must not exist. `per-user-state` is non-grantable BY
-CONSTRUCTION (ADR 9 D3 rule 4) — sharing an entity never shares anybody's per-user rows — and
-that is a live prohibition rather than a label:
 
 ```ts
 // packages/sync/src/feed/visibility.ts

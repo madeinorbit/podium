@@ -34,8 +34,7 @@ below, which is kept outside it on purpose.
 
 ### The vault key
 
-The API keys, tokens and other secrets Podium stores (provider keys, the Linear key,
-the Telegram bot token) are encrypted in `podium.db`. The key that opens them is
+The API keys, tokens and other secrets Podium stores (provider keys and the Linear key) are encrypted in `podium.db`. The key that opens them is
 **not** in the state directory. It is a file:
 
 `$PODIUM_VAULT_KEY_FILE`, else `$XDG_CONFIG_HOME/podium/vault-<instance>.key`, else
@@ -59,7 +58,7 @@ What this does not reach:
   copies of the state directory you made yourself and any machine backups. Podium cannot
   clean them.
 - **Restoring one of Podium's snapshots with the previous version means adding the keys
-  again** (provider keys, the Linear key and the Telegram bot token): the snapshots no
+  again** (provider keys, the Linear key): the snapshots no
   longer hold them, and the previous version cannot read the vault.
 - **If an old backup cannot be trusted** (lost, shared, kept somewhere others can read),
   replace the key at its provider: revoke it there, create a new one, and add the new
@@ -91,7 +90,7 @@ as described next.
 If the server starts without its key (a database restored on another machine, a
 lost file), it still starts. `podium vault status` shows the vault as **locked**
 and names the path where it expects the file. Stored credentials read "needs
-attention", the Linear and Telegram integrations act as not configured, and
+attention", the Linear integration acts as not configured, and
 nothing new can be stored; no new key replaces the old one by itself. Put the
 file back and restart. If it is lost for good, `podium vault reset --confirm` (an
 admin only) deletes the stored secrets so that they can be added again; nothing
@@ -459,7 +458,7 @@ to the installer.
    `--version` takes precedence and accepts an optional `v` prefix. This selects
    the installed version only: `--channel` still chooses future updates and
    defaults to `stable`.
-6. Add your provider keys, the Linear key and the Telegram bot token again: the
+6. Add your provider keys, the Linear key again: the
    snapshot no longer holds them. Attachments you had not sent yet in a message
    box must be attached again.
 

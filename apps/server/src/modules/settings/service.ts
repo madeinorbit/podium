@@ -55,12 +55,10 @@ type SecretStore = Pick<
   'get' | 'getOrEmpty' | 'set' | 'clear' | 'presence' | 'fingerprintKey'
 >
 
-/** What a preference write commits through: the command's own writer, or the
- *  service's system writer for a server-originated one (POD-6673). */
+/** What a preference command commits through (POD-6673). */
 export type PreferenceWriter = Pick<LedgerWriter, 'commit'>
 
 export interface SettingsServiceOptions {
-  preferenceWriter?: PreferenceWriter
   now?: () => number
   /**
    * WHERE A SETTINGS COMMAND IS RECORDED (POD-421).
@@ -137,7 +135,6 @@ export class SettingsService {
   private readonly now: () => number
   private readonly fingerprintKey: () => Buffer | Promise<Buffer>
   private readonly audit: SettingsAuditPort
-  private readonly preferenceWriter: PreferenceWriter | undefined
   // The machine's saved model report, read directly from the workspace database.
   private readonly modelCatalog: ModelCatalog
 
@@ -148,7 +145,6 @@ export class SettingsService {
     options: SettingsServiceOptions,
   ) {
     this.audit = options.audit
-    this.preferenceWriter = options.preferenceWriter
     this.now = options.now ?? Date.now
     this.fingerprintKey = options.fingerprintKey ?? (() => this.secrets.fingerprintKey())
     this.modelCatalog = new ModelCatalog(
@@ -369,7 +365,7 @@ export class SettingsService {
   async updatePreferences(
     actor: UserId,
     values: Readonly<Record<string, unknown>>,
-    writer: PreferenceWriter | undefined = this.preferenceWriter,
+    writer?: PreferenceWriter,
   ): Promise<PodiumSettings> {
     // THE SECRET REFUSAL SURVIVES THE ROUTING CHANGE (POD-1213).
     //
@@ -420,10 +416,6 @@ export class SettingsService {
    * a bypass flag or a guard with an exception — both of which are how the guard
    * eventually forgives the wrong caller.
    *
-   * It still emits `settings.changed`, because every subscriber that reacts to a
-   * changed token (the notify service's replay, the messaging bridge) must react
-   * whichever command wrote it.
-   *
    * The material lands in the keyed store. Provider keys are credentials.
    * The RETURN carries no material: `secretPresence` names presence, an
    * opaque fingerprint and a rotation time, and has no value key by construction.
@@ -433,12 +425,6 @@ export class SettingsService {
     // rotation time is now DURABLE — POD-420 could only return it.
     const updatedAt = new Date(this.now()).toISOString()
     await this.secrets.set(key, value, updatedAt)
-    // Still emitted, and still with the blob pair: every subscriber that reacts
-    // to a changed credential (the notify replay, the messaging bridge) must
-    // react whichever command wrote it, and they read the material through
-    // their own dependency rather than off this payload.
-    const settings = await this.store.getSettings()
-    await this.bus.emitSettled('settings.changed', { previous: settings, next: settings })
     return secretPresence(key, value, await this.fingerprintKey(), updatedAt)
   }
 
@@ -453,8 +439,6 @@ export class SettingsService {
     // In the keyed store absence IS the row being absent (POD-418 removed the
     // `''` spelling at the model; the migration removed it at rest).
     await this.secrets.clear(key)
-    const settings = await this.store.getSettings()
-    await this.bus.emitSettled('settings.changed', { previous: settings, next: settings })
     return secretPresence(key, '', await this.fingerprintKey())
   }
 

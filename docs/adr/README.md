@@ -87,7 +87,7 @@ D7.3 narrowing (its Amd 1 D8) and ADR 7's classification of `rescope` (its Amd 1
 "Per-client feed scoping" Deferred bullet in ADR 2 is physically struck in place, since the
 amendment records its trigger as fired.
 **(7) Totality applied to the amendments' own classes.** D9's test would have failed on the
-aggregates this round creates (User/account, grant edge, delegation record, Telegram binding,
+aggregates this round creates (User/account, grant edge, delegation record binding,
 per-user `client_session`), which had no matrix row anywhere. ADR 1 Amd 1 §3 §11 classifies them,
 deriving every cell from an existing ADR 9 / ADR 3 decision and routing the one genuine policy
 cell — whether the member directory is tenant-visible so grantees can be named — to O1 rather

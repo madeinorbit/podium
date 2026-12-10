@@ -84,7 +84,6 @@ merge-by-repo (same git origin on multiple machines collapses to one workspace e
 - `latestHostMetrics` keyed by `machineId`; `listMachines()` (online = has a live entry in `daemons`); emit `machinesChanged`.
 - Sessions carry `machineId`; new/resumed sessions bind `toDaemon: (msg) => this.toMachine(this.sessions.get(id)?.machineId ?? machineId, msg)`.
 
-**CONVERT every one of main's `this.toDaemon(...)` call sites** to per-machine routing via the owning session's `machineId`. **PRESERVE main's additions:** file-relay (`knownPathsFor`, file RPC), the MCP route, quota hooks, telegram/ntfy `NotificationPushers`, `persist(session)` inside shell-busy `onActivity`, and the `lastSessionsBroadcast` byte-identical-dedup. Also port `apps/server/src/session.ts`'s `machineId` field (+ `session.ts` reconcile).
 
 **Test gate:** `bun run test apps/server/src/relay` — `relay.machines.test.ts` (harvested) AND the reconciled `relay.test.ts` both green. Pay attention to the codex/title/recency tests main added — they must still pass.
 

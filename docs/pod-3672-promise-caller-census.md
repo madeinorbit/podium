@@ -121,7 +121,6 @@ Each row is one derived producer span. The attached `census.json` includes all s
 | `apps/server/src/modules/messages/service.test.ts:248:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/messages/service.test.ts:252:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/messages/service.ts:1261:9` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
-| `apps/server/src/modules/messaging/telegram.ts:183:19` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/operations/engine.ts:1192:21` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/operations/engine.ts:1227:22` | existence | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/operations/engine.ts:688:22` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |

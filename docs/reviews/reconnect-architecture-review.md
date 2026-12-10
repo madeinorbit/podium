@@ -29,7 +29,7 @@ Nothing wires `window` `online` (web) or NetInfo/AppState (native) to `hub.conne
 ### 4. Native mobile has no platform connectivity wiring at all — and two likely crashes
 The Expo app ships/tests as react-native-web; there is **no `AppState` listener, no NetInfo dependency** anywhere. Consequences on a real native build:
 - Socket never torn down on background; heartbeat (2.5 s), reconnect loop, outbox retry (5 s), and a 60 s snapshot tick all keep running until iOS kills the process's sockets — then the app churns retries in the background and may sit inside a 10 s backoff at foreground.
-- `tabIsVisible()` returns `true` without `document` (`packages/client-core/src/engine/state.ts:169`), so a native client registers as permanently "watching" — which **suppresses ntfy/Telegram push** server-side (`apps/server/src/modules/notify/service.ts:296-300`). A backgrounded phone silently swallows its own notifications.
+- `tabIsVisible()` returns `true` without `document` (`packages/client-core/src/engine/state.ts:169`), so a native client registers as permanently "watching" — which **suppresses ntfy push** server-side (`apps/server/src/modules/notify/service.ts:296-300`). A backgrounded phone silently swallows its own notifications.
 - Two shared paths likely throw on device, masked by the happy-dom test alias: `platformOnlineEvents()` calls `window.addEventListener` (RN defines `window` without it), and `readServerConfig` dereferences `window.location` (`apps/mobile/src/client/trpc.ts:159-169`).
 - `navigator.onLine` is undefined on RN ⇒ outbox believes it is always online and retries every 5 s in airplane mode.
 

@@ -103,16 +103,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'owned by POD-7294: durable effect recovery replaces the sweep.',
   },
   {
-    file: 'modules/messaging/session-attachment.ts',
-    name: 'SessionAttachments.relayNow:timer',
-    reason: 'owned by POD-7829: attachment delivery depends on the session’s machine link.',
-  },
-  {
-    file: 'modules/messaging/service.ts',
-    name: 'MessagingService.acquireTyping:interval',
-    reason: 'stays: typing indicator of one live conversation held by this process.',
-  },
-  {
     file: 'modules/jobs/runner.ts',
     name: 'JobRunner.start:this.summaryTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',

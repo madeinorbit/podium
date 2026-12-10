@@ -197,7 +197,6 @@ Issues tab → unified work list using `sidebarSections`/`partitionUnifiedWork` 
 Machine submenu (>1 machine, online dots), resume-from-history (`useConversationSearch` equivalent — check what client-core exposes; scope worktree/repo), spawn-into-issue (`issueId` on create/spawn target), agent list from settings/machines instead of the hardcoded `AGENT_KINDS`.
 
 ## Slice S7 — Settings/search/tools parity (expand at execution)
-Settings section list → sub-screens covering web's 14 tabs (`SettingsView.tsx` is the reference; whole-blob load/save semantics; RoleBackendEditor equivalent; Telegram connect flow with `telegramSetupStart`/`telegramSetupPoll`; MachinesPanel with pairing code mint; NetworkStep; password section; updates channel). Omni-search screen over `search.query` with FTS marks. Usage screen (`usage.summary`). Notification-triggers screen (`issues.subscriptionList/Add/SetEnabled/Remove`). Onboarding repo-scan flow for the repos-empty state (`repos.browse`, `discovery.scanFolder`, `repos.addMany`).
 
 ## Slice S8 — Terminal & file viewer parity (expand at execution)
 Key toolbar parity from `terminal-client`'s `TOOLBAR_GROUPS` (render RN-native buttons dispatching `keySequence`/`ctrlSequence`); ArrowSwipeKey port; clickable file paths (file-link provider → file route); file viewer route: markdown preview/source + save-with-conflict-guard (`files.read`/`files.write` via `readFileScoped`), read-only code view on native; keyboard/viewport pinning audit on web (visualViewport) and native (KeyboardAvoidingView).

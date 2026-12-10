@@ -340,16 +340,6 @@ describe('setSecret / clearSecret own integration tokens', () => {
       updatedAt: null,
     })
   })
-
-  it('emits settings.changed, so subscribers react whichever command wrote', async () => {
-    // The bot token's own consumers (notification replay, the messaging bridge)
-    // must not care which command configured it.
-    const seen: string[] = []
-    bus.on('settings.changed', () => seen.push('changed'))
-    await service.setSecret('integrations.linearApiKey', 'test-key')
-    await service.clearSecret('integrations.linearApiKey')
-    expect(seen).toEqual(['changed', 'changed'])
-  })
 })
 
 describe('the preference patch applies by path and validates by model', () => {

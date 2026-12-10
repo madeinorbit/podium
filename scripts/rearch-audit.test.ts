@@ -659,7 +659,7 @@ describe('inventory checks', () => {
   it('composition-root forward refs match `let x!: T`, not a plain lazy local', () => {
     const ctx = ctxOf({
       'apps/server/src/relay.ts': [
-        '  let messaging!: MessagingService',
+        '  let service!: ExampleService',
         '  let webDir = process.env.PODIUM_WEB_DIR',
       ].join('\n'),
     })

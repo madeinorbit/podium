@@ -22,8 +22,6 @@ const SERVER_SRC = join(import.meta.dirname, '..', '..')
 const ALLOWED = new Set([
   // The migration that rewrites stored values to `live`, and its bundled copy.
   'migrations/drizzle-manifest.generated.ts',
-  // The chat bridge's display word, derived from the machine's link.
-  'modules/messaging/session-attachment.ts',
   // A machine's link state as a placement refusal (fd65f289b0): the machine is reconnecting,
   // so work is not routed to it. Read from the link, never a session status.
   'modules/machines/service.ts',

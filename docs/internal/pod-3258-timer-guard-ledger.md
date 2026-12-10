@@ -45,7 +45,6 @@ These are the models the eleven above were copied from. No change made.
 |---|---|
 | `gateway/daemon-socket.ts` inventory settle | sends an `inventoryRequest` frame over the socket |
 | `gateway/plane-liveness.ts` heartbeat | sweeps socket liveness; no persistence |
-| `modules/messaging/service.ts` typing refresh | `adapter.sendTyping` only |
 | `modules/updates/dev-bundle.ts` lock renew | renews a filesystem `DevBundleLock`, and is **already serialised** by its own promise chain (`renewal = renewal.then(...)`) |
 | `server.ts` attribution window | resets in-memory query/task attribution counters |
 

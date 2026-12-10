@@ -26,7 +26,7 @@ restated — so a matrix edit that weakened the secret row changes these answers
 and reddens a named test.
 
 The five secrets: `apiKeys.openrouter`, `apiKeys.anthropic`, `apiKeys.openai`,
-`integrations.linearApiKey`, `notifications.telegramBotToken`.
+`integrations.linearApiKey`.
 
 ## Decisions taken at forks (no human in the loop)
 

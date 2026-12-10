@@ -156,7 +156,7 @@ Native only:
 - `AppState 'active'` → `hub.connectNow()` + `hub.setVisible(true)`.
 - `'background'` (and iOS `'inactive'` on the way there) → `hub.setVisible(false)` + suspend the transport: new `SocketHub.suspend()` = intentional close (no dispose): stop heartbeat, clear reconnect timer, close socket with `intentionalClose`-style latch that `connectNow()` clears. This stops the 2.5 s ping and the reconnect churn the moment the app leaves the foreground; `'active'` resumes via `connectNow()`.
 - Listener added once in the boot effect, removed in cleanup (mirror the existing `pagehide` pair at `MobileClientProvider.tsx:535-538,643-646`).
-- `setVisible(false)` on background is what un-suppresses server push (ntfy/Telegram, `notify/service.ts:296-300`) — add a test asserting the visibility frame is sent before the socket closes (order matters; send, flush, then close).
+- `setVisible(false)` on background is what un-suppresses server push (ntfy, `notify/service.ts:296-300`) — add a test asserting the visibility frame is sent before the socket closes (order matters; send, flush, then close).
 
 ### C4. Visibility truth on native
 

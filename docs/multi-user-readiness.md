@@ -346,19 +346,6 @@ Superseded 2026-12-05: feature removed.
 **S3 — Attention routing becomes per-user by construction.** Needs-human questions, approvals and
 notifications reach *their* human. Routing stays per-user by construction.
 
-**S4 — Telegram splits along the line ADR 1 §6 already drew, and gains an authentication problem.**
-`notifications.telegramBotToken` stays `secret-value`, server-only, admin-managed.
-`telegramChatId` (today a single `z.string().default('')` in `PodiumSettings`) is routing config,
-already classified as preference-not-secret — it moves to per-user.
-
-The Telegram edge is an **authentication surface**. Today the inbound direction is effectively "whoever holds the bot is the operator" — one
-chat id, one implied identity. With several people, an arriving message must resolve to a *user*
-before anything acts on it. Per ADR 3 D7 (principal from authenticated transport only) that requires
-a real binding ceremony — a claim code issued in the web UI and presented to the bot, the same shape
-as machine pairing (adapter; `PairingManager` is the precedent) — and **unknown chats
-must fail closed**, never fall back to an operator identity. Small work; easy to skip because the
-feature already "works" single-user.
-
 **S5 — System automations are NOT delegated, and must not be.** The steward, expiry jobs, boot
 reconcile and derived-field maintenance have no human behind them and should not be given one. ADR 1
 already declares a `system` writer class for exactly this. The rule that makes it safe under

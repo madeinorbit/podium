@@ -377,7 +377,6 @@ Field assignment order (62); an eager read of any of these above its own line fa
 | 3 | `this.db` | 1509 |
 | 4 | `this.queries` | 1512 |
 | 5 | `this.context` | 1513 |
-| 6 | `this.telegramPoll` | 1514 |
 | 7 | `this.secrets` | 1517 |
 | 8 | `this.observationCheckpoints` | 1527 |
 | 9 | `this.sessions` | 1528 |
@@ -399,7 +398,6 @@ Field assignment order (62); an eager read of any of these above its own line fa
 | 25 | `this.machines` | 1594 |
 | 26 | `this.signInCarryOver` | 1602 |
 | 27 | `this.users` | 1603 |
-| 28 | `this.telegramBindings` | 1622 |
 | 29 | `this.events` | 1623 |
 | 30 | `this.notificationFacts` | 1624 |
 | 31 | `this.notices` | 1625 |
@@ -433,7 +431,6 @@ Field assignment order (62); an eager read of any of these above its own line fa
 | 59 | `this.shipping` | 1690 |
 | 60 | `this.updateRecovery` | 1691 |
 | 61 | `this.operations` | 1692 |
-| 62 | `this.messagingSessionAttachments` | 1693 |
 
 ## wireSessionLifecycle — `apps/server/src/modules/sessions/session-wiring.ts`
 

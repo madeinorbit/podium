@@ -109,7 +109,6 @@ Both hold the same URL. `resolveSessionRelay()` falls back to `PODIUM_AGENT_RELA
 
 **Rule.** Adding a relay consumer? Ask whether the command is the session describing **itself** (session relay) or claiming **delegate authority** (agent relay). Default to the agent relay; the session relay is the narrow exception, and every addition to it widens what a human's shell can do while still being *right*, not merely convenient.
 
-**In-process `EventBus`** (`apps/server/src/modules/bus.ts`) is **not** a wire plane. External chat adapters (Telegram long-poll/webhook) sit on bus + direct-session messaging services — **outside** the three peer planes; not tRPC for the external edge.
 
 ---
 
@@ -306,7 +305,6 @@ package's `OutboxCommand`; there is no generic mutation WS frame type.
 | Path | Classification |
 |------|----------------|
 | Operator/agent mail (`messages.*` tRPC + agent-relay procs) | C/c (delivery ledger is feature storage) |
-| External chat (Telegram adapter) | **Outside** three peer planes: bus + webhook/long-poll; **no tRPC** for the external edge |
 | In-process `EventBus` | Not a plane; features translate bus → plane sends |
 
 #### D6.8 Workflows

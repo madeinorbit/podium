@@ -105,11 +105,6 @@ in any schema to make anyone look.
 
 ### Rows that already existed and now name what they classify
 
-The six POD-385 listed (`approval_requests`, `automation_runs`, `conversation_identities`,
-`conversation_segments`, `issue_comments`, `messaging_issue_topics`), plus seven that landed
-since (`users`, `user_credentials`, `server_secrets`, `telegram_chat_bindings`, and POD-1076's
-`session_user_state` / `issue_user_state` / `issue_message_user_state`), plus the state-dir paths
-behind `artifacts`, `blobs`, `handoff-bundle` and `instance-id`.
 
 The per-user rows' `sites` also stopped saying "a singleton today" about tables POD-1076 has
 already re-keyed. `snooze` is now explicitly labelled as **the one member still keyed on the

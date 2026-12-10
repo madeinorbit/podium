@@ -119,7 +119,6 @@ structural claim holds; 1 is an open item.**
 | `modules/machines/rpc.ts` | 915 | 745 | operation-surface |
 | `store/issues.ts` | 879 | 671 | operation-surface |
 | `modules/issues/service/crud.ts` | 820 | 596 | operation-surface (POD-320) |
-| `modules/messaging/service.ts` | 810 | 643 | cohesive-owner |
 | `store/sessions.ts` | 779 | 617 | operation-surface |
 | `modules/issues/service/reads.ts` | 738 | 626 | operation-surface (POD-320) |
 | `modules/workflows/service.ts` | 724 | 504 | operation-surface |

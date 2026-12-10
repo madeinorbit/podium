@@ -249,13 +249,6 @@ taxonomy without a home, and would invite accidental cross-instance joins.
 
 ### Decision D6 — Secrets never replicate or queue
 
-**Decision.** Material classified **`secret-value`** (provider API keys under
-`PodiumSettings.apiKeys`, `integrations.linearApiKey`,
-`notifications.telegramBotToken`, pairing token preimages, managed credential blobs in
-`accounts.credential`, client auth token preimages) is **server- or machine-local
-only**. Wire/read projections expose **presence + fingerprint** at most
-(`secret-presence`). Outbox **must not** enqueue secret writes (ADR 3: online-only +
-apply-time re-auth).
 
 **Preferences** (including `settings.experimental` —, POD-418 drift:
 intentionally replicated, no secret annotation) are `preference` / `public` and may be
@@ -400,16 +393,11 @@ reconcile; Authority still homes). Comments: `cmt_${randomUUID()}`. Needs-human:
 
 ### 6. Settings, secrets, accounts
 
-Verified secret fields in `packages/runtime/src/settings.ts` `PodiumSettings`:
-`apiKeys.openrouter|anthropic|openai`, `integrations.linearApiKey`,
-`notifications.telegramBotToken` (chat id is routing config, not a bearer secret of the
-same class — treat as `preference` / non-secret unless product policy tightens).
-`experimental` is **preference** (POD-418).
 
 | Aggregate / field group | Home | ID minting | Writers | Replication | Conflict | Tombstone | Offline | Secret |
 |---|---|---|---|---|---|---|---|---|
-| **Preferences** (roles/session defaults, hibernation, sidebar, gitWorkflow, issues.assistant, steward, autoContinue, experimental, telegramChatId, ntfy topic name, …) | server | settings singleton / keys | operator | server→clients | **field-LWW** per preference key | reset-to-default = write | offline-eligible | **preference** |
-| **Server-owned secrets** (apiKeys.*, linearApiKey, telegramBotToken, …) | server | n/a | operator online only | **none** for values; wire **secret-presence** (+ fingerprint) | online replace | clear server-side | **online-only**, never outbox | **secret-value** |
+| **Preferences** (roles/session defaults, hibernation, sidebar, gitWorkflow, issues.assistant, steward, autoContinue, experimental, ntfy topic name, …) | server | settings singleton / keys | operator | server→clients | **field-LWW** per preference key | reset-to-default = write | offline-eligible | **preference** |
+| **Server-owned secrets** (apiKeys.*, linearApiKey, …) | server | n/a | operator online only | **none** for values; wire **secret-presence** (+ fingerprint) | online replace | clear server-side | **online-only**, never outbox | **secret-value** |
 | **Managed credentials / accounts** (`accounts`) | server | server account id | operator; inject at spawn server→daemon | presence/identity to clients; **values never** | exp-rev | delete row | online-only for secret material | **secret-value** at rest |
 | **Operator `config.features`** | process/config | n/a | operator / deploy | **none** via entity sync | n/a | n/a | n/a | public flags / deploy |
 

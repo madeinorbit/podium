@@ -81,10 +81,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `apps/server/src/store/events.ts` | EventsRepository | `listKindSubjectSinceWithPrior` | 386 | — |
 | `apps/server/src/store/issues.ts` | IssuesRepository | `purgeIssueUserState` | 1181 | — |
 | `apps/server/src/store/messages.ts` | MessagesRepository | `listPendingSenders` | 342 | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `listForChat` | 26 | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `getByIssue` | 36 | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `getByThreadRef` | 46 | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `upsert` | 56 | — |
 | `apps/server/src/store/read-watermarks.ts` | ReadWatermarksRepository | `getRecapWatermark` | 20 | — |
 | `apps/server/src/store/read-watermarks.ts` | ReadWatermarksRepository | `setRecapWatermark` | 27 | — |
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdForOrder` | 540 | — |
@@ -103,10 +99,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `EventsRepository.listKindSubjectSinceWithPrior` | `apps/server/src/modules/sessions/activity-history.test.ts`, `apps/server/src/modules/sessions/activity-history.ts` |
 | `IssuesRepository.purgeIssueUserState` | **none** — the declaration is the only occurrence in the tree |
 | `MessagesRepository.listPendingSenders` | **none** — the declaration is the only occurrence in the tree |
-| `MessagingTopicsRepository.listForChat` | `apps/server/src/modules/messaging/service.test.ts`, `apps/server/src/modules/messaging/service.ts` |
-| `MessagingTopicsRepository.getByIssue` | `apps/server/src/modules/messaging/service.test.ts`, `apps/server/src/modules/messaging/service.ts` |
-| `MessagingTopicsRepository.getByThreadRef` | `apps/server/src/modules/messaging/service.test.ts`, `apps/server/src/modules/messaging/service.ts` |
-| `MessagingTopicsRepository.upsert` | unanswerable by name — another repository declares a member with this name |
 | `ReadWatermarksRepository.getRecapWatermark` | `apps/server/src/modules/sessions/deterministic-status.test.ts`, `apps/server/src/modules/sessions/read-toolkit.test.ts` +1 |
 | `ReadWatermarksRepository.setRecapWatermark` | `apps/server/src/modules/sessions/deterministic-status.test.ts`, `apps/server/src/modules/sessions/read-toolkit.test.ts` +1 |
 | `ShippingRepository.issueIdForOrder` | `apps/server/src/feed-visibility.ts` |
@@ -115,7 +107,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `TranscriptCostsRepository.costedSessionIds` | **none** — the declaration is the only occurrence in the tree |
 <!-- /census:no-caller -->
 
-Named is weaker than called, and the table says only what a name scan can say. `MessagingTopicsRepository.listForChat` is named by `modules/messaging/service.ts` because the deps interface declares it and `service.test.ts` stubs it — nothing calls it. `MessagesRepository.listPendingSenders` has no occurrence outside its own declaration at all; the method the code uses is the sibling `listPendingSendersForSession`.
 
 Converting a member with no caller and no test would be work spent on nothing. Those are worth deleting before the wave that owns their file rather than porting; filed separately so the epic does not have to decide it inline.
 
@@ -155,7 +146,6 @@ Converting a member with no caller and no test would be work spent on nothing. T
 | `apps/server/src/store/user-preferences.ts` | 5 | 0 | 1 |
 | `apps/server/src/store/accounts.ts` | 4 | 0 | 0 |
 | `apps/server/src/store/messaging-topics.ts` | 4 | 4 | 0 |
-| `apps/server/src/store/telegram-bindings.ts` | 4 | 0 | 0 |
 | `apps/server/src/store/read-watermarks.ts` | 2 | 2 | 0 |
 | `apps/server/src/store/settings-audit.ts` | 2 | 0 | 0 |
 | `apps/server/src/store/table-writes.ts` | 2 | 0 | 1 |
@@ -446,10 +436,6 @@ Every method in these files is reached only through a caller. There is no test t
 | `apps/server/src/store/messages.ts` | MessagesRepository | `listDeliveredUnacked` | 901 | yes | server:services, server:boundary | — |
 | `apps/server/src/store/messages.ts` | MessagesRepository | `listSettleNotifiable` | 925 | yes | server:services | — |
 | `apps/server/src/store/messages.ts` | MessagesRepository | `markReminded` | 943 | yes | server:services | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `listForChat` | 26 | **no** | — | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `getByIssue` | 36 | **no** | — | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `getByThreadRef` | 46 | **no** | — | — |
-| `apps/server/src/store/messaging-topics.ts` | MessagingTopicsRepository | `upsert` | 56 | **no** | — | — |
 | `apps/server/src/store/notification-facts.ts` | NotificationFactsRepository | `claim` | 28 | yes | server:services, server:boundary | `apps/server/src/modules/messages/gate-agent.test.ts` |
 | `apps/server/src/store/notification-facts.ts` | NotificationFactsRepository | `hasActive` | 49 | yes | server:boundary | `apps/server/src/restart-notification-storm.integration.test.ts` |
 | `apps/server/src/store/notification-facts.ts` | NotificationFactsRepository | `retire` | 61 | yes | server:services, server:boundary | `apps/server/src/modules/messages/gate-agent.test.ts` |
@@ -611,10 +597,6 @@ Every method in these files is reached only through a caller. There is no test t
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `completeVerifiedOrder` | 2578 | yes | server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `subscribe` | 34 | yes | `apps/server/src/migrations/change-provenance-upgrade.test.ts`, `apps/server/src/migrations/convergence.test.ts`, `apps/server/src/migrations/integrity.test.ts` +12 more — also server:services, server:boundary, server:normalized-wire | — |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `wrote` | 41 | yes | `apps/server/src/store/repos-read-cost.test.ts` | `apps/server/src/store/repos-read-cost.test.ts` |
-| `apps/server/src/store/telegram-bindings.ts` | TelegramBindingsRepository | `list` | 93 | yes | `apps/server/src/store/telegram-bindings.test.ts` — also server:boundary | `apps/server/src/relay.test.ts`, `apps/server/src/store/telegram-bindings.test.ts` |
-| `apps/server/src/store/telegram-bindings.ts` | TelegramBindingsRepository | `listForUser` | 105 | yes | `apps/server/src/store/telegram-bindings.test.ts` — also server:boundary | `apps/server/src/store/telegram-bindings.test.ts` |
-| `apps/server/src/store/telegram-bindings.ts` | TelegramBindingsRepository | `upsert` | 116 | yes | `apps/server/src/store/telegram-bindings.test.ts` — also server:boundary | `apps/server/src/relay.test.ts`, `apps/server/src/restart-notification-storm.integration.test.ts` +1 |
-| `apps/server/src/store/telegram-bindings.ts` | TelegramBindingsRepository | `remove` | 137 | yes | `apps/server/src/store/telegram-bindings.test.ts` | `apps/server/src/store/telegram-bindings.test.ts` |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `record` | 115 | yes | server:services | `apps/server/src/modules/cost/service.test.ts` |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `forIssues` | 173 | yes | server:services | — |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `allAttributed` | 183 | yes | server:services | — |
