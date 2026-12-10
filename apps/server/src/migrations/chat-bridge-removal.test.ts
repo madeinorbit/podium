@@ -104,6 +104,7 @@ it('removes old chat storage and credentials while preserving each workspace’s
       insert(db, 'sessions', {
         workspace_id: workspace,
         id: 'session',
+        owner_user_id: 'member',
         agent_kind: 'codex',
         cwd: '/project',
         title: 'keep session',

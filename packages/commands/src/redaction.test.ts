@@ -196,7 +196,7 @@ describe('the shipped settings contracts — this reader against the real declar
   it('EVERY settings contract declares a reviewed policy, so no caller can reach the unknown arm through the table', () => {
     const names = Object.keys(SETTINGS_CONTRACTS)
     // Non-vacuity floor: an empty table would satisfy the loop below perfectly.
-    expect(names.length).toBeGreaterThanOrEqual(6)
+    expect(names).toHaveLength(3)
     for (const name of names) {
       const contract = SETTINGS_CONTRACTS[name as keyof typeof SETTINGS_CONTRACTS]
       expect(contract.redaction.reviewed).toBe(true)

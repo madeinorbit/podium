@@ -365,11 +365,10 @@ describe('redaction was reviewed, and the answers differ where the tiers differ'
   })
 
   it('no BLOB arm redacts an OUTPUT, because no output has a value key by construction', () => {
-    // Tier membership includes writes and presence projections. Ceremony outputs
-    // carry material and are asserted separately below.
+    // Tier membership includes writes and the presence projection.
     const blobArms = (NAMES as SettingsContractName[]).filter((n) => CONTRACT_TIER[n] !== undefined)
-    // Set, clear, full secret presence and member bot availability expose no value key.
-    expect(blobArms).toHaveLength(4)
+    // Set, clear and secret presence expose no value key.
+    expect(blobArms).toHaveLength(3)
     for (const name of blobArms) {
       expect(SETTINGS_CONTRACTS[name].redaction.outputPaths).toEqual([])
       expect(SETTINGS_CONTRACTS[name].redaction.reviewed).toBe(true)
