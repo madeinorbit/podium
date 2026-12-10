@@ -333,8 +333,12 @@ function harness(
     harnessName: harnessDisplayName,
     prepareSend: options.prepareSend ?? vi.fn(async () => {}),
     ownerOf: options.ownerOf ?? (async () => (options.owner === undefined ? ALICE : options.owner)),
-    setSessionDraft,
-    draftText: async () => draft,
+    clearDraftIfText: async ({ text, sessionId }) => {
+      if (draft === text) await setSessionDraft({ sessionId, text: '' })
+    },
+    restoreDraftIfEmpty: async (input) => {
+      if (!draft) await setSessionDraft(input)
+    },
     enqueueWithWake: async (row, principal) => ({
       inserted: await enqueue(row),
       wake: await resurrect(row.sessionId, principal),

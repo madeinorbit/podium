@@ -557,10 +557,9 @@ export interface SessionInboxDeps {
     origin: ObservationInputOrigin,
   ): Promise<void>
   ownerOf(sessionId: SessionId): Promise<UserId | null | undefined>
-  /** Seed/restore the server-persisted composer draft without a client echo. */
-  setSessionDraft?(input: { sessionId: SessionId; text: string }): Promise<void>
-  /** Read the current draft so automatic recovery never overwrites a human edit. */
-  draftText?(sessionId: SessionId): Promise<string | undefined>
+  /** Conditional row writes: delivery clears only matching text; recovery only inserts. */
+  clearDraftIfText?(input: { sessionId: SessionId; text: string }): Promise<void>
+  restoreDraftIfEmpty?(input: { sessionId: SessionId; text: string }): Promise<void>
   /** Authorize the wake, then save the queued row and its session.run command in
    * one transaction. Repeating an existing row asks for the same open run. A
    * refused or failed wake keeps the row; a throw rolls both writes back. */
@@ -1719,8 +1718,7 @@ export class SessionInbox {
     const sessionId = session.sessionId
     if (row.sourceMessageId)
       await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
-    if ((await this.deps.draftText?.(sessionId)) === row.text)
-      await this.deps.setSessionDraft?.({ sessionId, text: '' })
+    await this.deps.clearDraftIfText?.({ sessionId, text: row.text })
     await this.deps.queue.delete(row.id)
     this.forwardedRows.get(sessionId)?.ids.delete(row.id)
   }
@@ -1899,7 +1897,7 @@ export class SessionInbox {
     // draft clears only while it still holds the row's text, and a failed
     // person's text goes back only into an empty composer. The draft writes
     // stay out of the transaction: they are broadcast at once and run on the
-    // draft's own serialized edit queue. Then ONE transaction claims the row
+    // row's own conditional statements. Then ONE transaction claims the row
     // (deletes it and gets it back) and writes the owner's notice. A repeat in
     // this or any other process finds nothing to claim and stops; the broadcast
     // and the next drain follow the commit, for the winner only.
@@ -1907,8 +1905,7 @@ export class SessionInbox {
     if (event.outcome === 'delivered') {
       if (row.sourceMessageId)
         await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
-      if ((await this.deps.draftText?.(sessionId)) === row.text)
-        await this.deps.setSessionDraft?.({ sessionId, text: '' })
+      await this.deps.clearDraftIfText?.({ sessionId, text: row.text })
     } else if (event.outcome === 'dropped') {
       await this.deps.authorization.interrupted?.({
         sessionId,
@@ -1969,10 +1966,7 @@ export class SessionInbox {
    * was written, in that transaction (POD-7911).
    */
   private async restoreDraft(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
-    const draft = await this.deps.draftText?.(sessionId)
-    if (draft === undefined || draft === '') {
-      await this.deps.setSessionDraft?.({ sessionId, text: row.text })
-    }
+    await this.deps.restoreDraftIfEmpty?.({ sessionId, text: row.text })
   }
 
   /**

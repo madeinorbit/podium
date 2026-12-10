@@ -158,6 +158,25 @@ export class SessionClientControl {
     client: ClientConn,
     message: SessionsClientFrame,
   ): Promise<void> {
+    if (message.type !== 'draftEdit' && message.type !== 'setSessionDraft') {
+      return this.runFrame(principal, client, message)
+    }
+    // Socket dispatch does not await handlers. Queue before any authorization
+    // read so an older edit cannot overtake the same connection's newer text.
+    const operation = (client.draftFrameTail ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.runFrame(principal, client, message))
+    client.draftFrameTail = operation
+    return operation.finally(() => {
+      if (client.draftFrameTail === operation) delete client.draftFrameTail
+    })
+  }
+
+  private runFrame(
+    principal: ClientPrincipal,
+    client: ClientConn,
+    message: SessionsClientFrame,
+  ): Promise<void> {
     // The access check and a parked session's restore share its row through
     // the operation loader. Denied frames never acquire a lease or replay.
     return withOperation(async () => {

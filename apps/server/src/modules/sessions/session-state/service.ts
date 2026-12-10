@@ -34,6 +34,7 @@ import {
   applyDraftEdit,
   type Capability,
   computePriorities,
+  DRAFT_LISTED_AT_MIN_GAP_MS,
   type DraftDoc,
   emptyDraftDoc,
   type IssueId,
@@ -50,6 +51,7 @@ import { actsInOrReport } from '../../../command-principal'
 import type { ClientConn } from '../../../gateway/client-registry'
 import { mayReachPrivate } from '../../../issue-authz'
 import type { SessionStore, SnoozeMap } from '../../../store'
+import type { StoredDraftDoc } from '../../../store/sessions'
 import type { Session, SessionDurableState } from '../session'
 
 const log = createLogger('server:sessions')
@@ -200,18 +202,7 @@ export type SessionStateReadResult<T> =
   /** Invisible and nonexistent intentionally collapse to the same result. */
   | { readonly kind: 'absent' }
 
-const DRAFT_WRITE_DEBOUNCE_MS = 750
-
 export class SessionStateService {
-  /**
-   * Draft documents of the sessions whose draft was used in this process
-   * (POD-6160): read from `session_drafts` on first use ({@link docOf}), never
-   * loaded at boot, and dropped with the session.
-   */
-  private readonly draftDocs = new Map<SessionId, DraftDoc>()
-  private readonly draftEdits = new Map<SessionId, { tail: Promise<void>; cancelled: boolean }>()
-  private readonly draftDocWriteTimers = new Map<SessionId, ReturnType<typeof setTimeout>>()
-
   private readonly lastPriority = new Map<SessionId, string>()
   /** The sessions some device held at the last {@link pushPriorities} (POD-7681). */
   private readonly heldAtLastPush = new Set<SessionId>()
@@ -245,79 +236,10 @@ export class SessionStateService {
     return this.ports.store.workspaceId
   }
 
-  /**
-   * Forget what this process holds about drafts. Nothing is loaded: a draft
-   * document is read when its session's draft is used (POD-6160).
-   *
-   * `session_drafts` is ONE row per session, and the versioning columns sit
-   * beside the text column older builds wrote. So a draft persisted before the
-   * versioned columns reads as an ordinary document at rev 0.
-   */
-  async loadFromStore(): Promise<void> {
-    for (const queue of this.draftEdits.values()) queue.cancelled = true
-    this.draftEdits.clear()
-    this.draftDocs.clear()
-  }
-
-  /** A restored session's cached draft document is dropped after commit, so its
-   *  next use reads the restored row. The draft time is no session state: the
-   *  projection reads it from the table (POD-8045). */
-  async prepareStoredDrafts(sessionIds: readonly SessionId[]): Promise<() => void> {
-    return () => {
-      for (const sessionId of sessionIds) this.draftDocs.delete(sessionId)
-    }
-  }
-
-  /** A session's draft document: the one this process holds, else its row. */
-  private async docOf(sessionId: SessionId): Promise<DraftDoc | undefined> {
-    const held = this.draftDocs.get(sessionId)
-    if (held) return held
-    const stored = await this.ports.store.sessions.draftDocOf(sessionId)
-    // An edit that landed while the row was read wins over the row.
-    const raced = this.draftDocs.get(sessionId)
-    if (raced) return raced
-    if (!stored) return undefined
-    const doc: DraftDoc = {
-      sessionId,
-      text: stored.text,
-      rev: stored.rev,
-      origin: stored.origin ?? 'seed',
-      editedAt: stored.updatedAt,
-      history: stored.history,
-    }
-    this.draftDocs.set(sessionId, doc)
-    return doc
-  }
-
-  /**
-   * Unfinished draft work for this session lives in this process only: an edit
-   * queued or running, or a document write waiting on its timer
-   * (POD-6160 D2f: such a session stays resident until it settles).
-   */
-  holdsWork(sessionId: SessionId): boolean {
-    return this.draftEdits.has(sessionId) || this.draftDocWriteTimers.has(sessionId)
-  }
-
-  /**
-   * The session leaves memory without leaving the database (POD-6160 D2f): its
-   * draft document is its row again, read on the next use. The view-history
-   * stamps stay; they describe the clients, not the session's residency.
-   */
-  evictSession(sessionId: SessionId): void {
-    this.draftDocs.delete(sessionId)
-  }
-
   removeSession(sessionId: SessionId): void {
-    const queue = this.draftEdits.get(sessionId)
-    if (queue) queue.cancelled = true
-    this.draftEdits.delete(sessionId)
-    this.draftDocs.delete(sessionId)
     this.lastPriority.delete(sessionId)
     this.lastHeldAt.delete(sessionId)
     this.lastUnwatchedAt.delete(sessionId)
-    const versioned = this.draftDocWriteTimers.get(sessionId)
-    if (versioned) clearTimeout(versioned)
-    this.draftDocWriteTimers.delete(sessionId)
   }
 
   // -------------------------------------------------------------------------
@@ -777,29 +699,24 @@ export class SessionStateService {
   // -------------------------------------------------------------------------
 
   async draftRevision(sessionId: SessionId): Promise<number | undefined> {
-    return (await this.docOf(sessionId))?.rev
+    return (await this.ports.store.sessions.draftDocOf(sessionId))?.rev
   }
 
   /** The current server-side composer text, used only to avoid clobbering a
    * human edit while automatic prompt recovery restores or clears its seed. */
   async draftText(sessionId: SessionId): Promise<string | undefined> {
-    return (await this.docOf(sessionId))?.text
+    return (await this.ports.store.sessions.draftDocOf(sessionId))?.text
   }
 
   /**
-   * An UNVERSIONED write — a legacy `setSessionDraft` frame, or the server
-   * seeding a draft itself (a spawn's initial prompt).
-   *
-   * It is sequenced like any other edit, based on whatever rev the document is
-   * at, which makes it unconditionally fresh and therefore always accepted. That
-   * is precisely the old last-writer-wins behaviour, now expressed inside the
-   * one arbitration rather than beside it.
+   * A server seed or `setSessionDraft` frame uses the row's current revision.
+   * A competing write between its read and statement refuses it too.
    */
   async setDraft(
     input: { sessionId: SessionId; text: string },
     fromClientId?: string,
   ): Promise<void> {
-    await this.applyVersionedEdit(
+    await this.commitVersionedEdit(
       input.sessionId,
       { text: input.text, origin: fromClientId ?? 'seed' },
       fromClientId,
@@ -824,7 +741,7 @@ export class SessionStateService {
     const fromClientId = principal.clientId
     if (!fromClientId) return
     if (!(await this.canReadSession(principal, input.sessionId))) return
-    await this.applyVersionedEdit(
+    await this.commitVersionedEdit(
       input.sessionId,
       { baseRev: input.baseRev, text: input.text, origin: fromClientId },
       fromClientId,
@@ -848,66 +765,23 @@ export class SessionStateService {
     // Only to a caller of this workspace (POD-7483): another workspace's client
     // is shown nothing.
     if (!actsInOrReport(principal, this.workspaceId, 'session-state:replay')) return
-    // Every stored draft (a row exists only while its text is not empty), with
-    // the documents this process holds taking precedence (POD-6160). The stored
-    // ones are not cached: a draft is held once its session uses it.
+    // Only stored rows. A restarted or handing-over service has the same view.
     const stored = await this.ports.store.sessions.loadDraftDocs()
-    const candidates = new Set<SessionId>([
-      ...(Object.keys(stored) as SessionId[]),
-      ...this.draftDocs.keys(),
-    ])
+    const candidates = Object.keys(stored) as SessionId[]
     // ONE OWNER READ FOR EVERY DRAFT (POD-7036). Asked one session at a time,
     // each parked session was a registry miss and a read of its row, on every
     // client connect: the same ~330 sessions about 5,500 times each in six days
     // on the live server (the POD-7027 audit's finding 11). `visibleSessions`
     // reads the parked ones' rows in one batch and answers as `canReadSession`.
-    const visible = await this.visibleSessions(principal, [...candidates])
-    const visibleIds = [...candidates].filter((sessionId) => visible.has(sessionId))
-    // No await may separate reading a document from sending it. Live edits can
-    // replace draftDocs during authorization; replaying a captured older rev
-    // afterward would overwrite the client's newer text (POD-3539).
+    const visible = await this.visibleSessions(principal, candidates)
+    const visibleIds = candidates.filter((sessionId) => visible.has(sessionId))
+    // Authorization can suspend while an edit lands. Refresh once after it;
+    // sending the rows has no intervening await (POD-3539).
+    const current = await this.ports.store.sessions.loadDraftDocs()
     for (const sessionId of visibleIds) {
-      const row = stored[sessionId]
-      const doc =
-        this.draftDocs.get(sessionId) ??
-        (row
-          ? {
-              sessionId,
-              text: row.text,
-              rev: row.rev,
-              origin: row.origin ?? 'seed',
-              editedAt: row.updatedAt,
-              history: row.history,
-            }
-          : undefined)
-      if (doc?.text) send(this.draftWire(doc))
+      const row = current[sessionId]
+      if (row?.text) send(this.draftWire(this.document(sessionId, row)))
     }
-  }
-
-  private applyVersionedEdit(
-    sessionId: SessionId,
-    edit: { baseRev?: number; text: string; origin: string },
-    fromClientId?: string,
-  ): Promise<void> {
-    // The DRAFT-tag commit suspends. Serialize the complete edit so a later
-    // clear cannot overtake that commit and leave the older tag installed.
-    let queue = this.draftEdits.get(sessionId)
-    if (!queue) {
-      queue = { tail: Promise.resolve(), cancelled: false }
-      this.draftEdits.set(sessionId, queue)
-    }
-    const currentQueue = queue
-    const operation = currentQueue.tail
-      .catch(() => {})
-      .then(async () => {
-        if (!currentQueue.cancelled) await this.commitVersionedEdit(sessionId, edit, fromClientId)
-      })
-    currentQueue.tail = operation
-    return operation.finally(() => {
-      if (this.draftEdits.get(sessionId) === currentQueue && currentQueue.tail === operation) {
-        this.draftEdits.delete(sessionId)
-      }
-    })
   }
 
   private async commitVersionedEdit(
@@ -915,16 +789,14 @@ export class SessionStateService {
     edit: { baseRev?: number; text: string; origin: string },
     fromClientId?: string,
   ): Promise<void> {
-    // WHO HEARS ABOUT IT, resolved before the document is read (an await here
-    // separates nothing: the read below is what the send must not be split
-    // from). A session whose owner cannot be resolved has no audience.
     const owner = await this.ports.sessionOwner({ sessionId })
-    const current = (await this.docOf(sessionId)) ?? emptyDraftDoc(sessionId)
+    const stored = await this.ports.store.sessions.draftForEdit(sessionId)
+    const current = this.document(sessionId, stored.doc)
     const result = applyDraftEdit(current, {
       baseRev: edit.baseRev ?? current.rev,
       text: edit.text,
       origin: edit.origin,
-      at: new Date().toISOString(),
+      at: stored.at,
     })
     if (result.status === 'rejected') {
       if (fromClientId) this.ports.deliverToClient(fromClientId, this.draftWire(result.doc))
@@ -939,12 +811,29 @@ export class SessionStateService {
       return
     }
     const doc = result.doc
-    this.draftDocs.set(sessionId, doc)
-    // THE DRAFT FLIP IS DECIDED BY THE DRAFT ROW'S WRITE (POD-8045), never by a
-    // session object, so it holds in a process that keeps none: the session
-    // record's `draftUpdatedAt` is the row's listed time, and the write says
-    // whether it changed ({@link writeDraftDoc}).
-    if (this.draftDocs.get(sessionId) !== doc) return
+    const write = async () =>
+      await this.ports.store.sessions.compareDraftDoc(sessionId, stored.doc?.rev ?? null, {
+        text: doc.text,
+        updatedAt: doc.editedAt,
+        rev: doc.rev,
+        origin: doc.origin,
+        history: doc.history,
+      })
+    // Ordinary typing is one root write. Only a change to the record's coarse
+    // listed time needs the existing record-feed commit to drain its capture.
+    const changesRecord =
+      !stored.doc ||
+      !doc.text ||
+      !stored.listedAt ||
+      Date.parse(stored.listedAt) <= Date.parse(stored.at) - DRAFT_LISTED_AT_MIN_GAP_MS
+    const written = changesRecord
+      ? (await this.ports.liveWriter.commit({ write })).result
+      : await write()
+    if (!written) {
+      const latest = this.document(sessionId, await this.ports.store.sessions.draftDocOf(sessionId))
+      if (fromClientId) this.ports.deliverToClient(fromClientId, this.draftWire(latest))
+      return
+    }
     // TO EVERY CLIENT, THE SENDER INCLUDED (POD-2045).
     //
     // The sender is not being told what it typed — it already knows that. It is
@@ -963,15 +852,52 @@ export class SessionStateService {
     // workspace, so any member saw another's private composer as it was typed.
     // The audience is the replay's (`replayDrafts`): this workspace's
     // connections whose person may reach the session.
-    if (owner) {
-      const workspaceId = this.workspaceId
-      const target = { id: sessionId, owner: owner.owner }
-      this.ports.broadcastToClients(this.draftWire(doc), {
-        to: (conn) =>
-          conn.workspaceId === workspaceId && mayReachPrivate(conn.principal.user, target),
-      })
-    }
-    await this.persistDraftDoc(sessionId, doc)
+    this.broadcastDraft(doc, owner)
+  }
+
+  private document(sessionId: SessionId, row?: StoredDraftDoc): DraftDoc {
+    return row
+      ? {
+          sessionId,
+          text: row.text,
+          rev: row.rev,
+          origin: row.origin ?? 'seed',
+          editedAt: row.updatedAt,
+          history: row.history,
+        }
+      : emptyDraftDoc(sessionId)
+  }
+
+  private broadcastDraft(doc: DraftDoc, owner: { owner: UserId | null } | undefined): void {
+    if (!owner) return
+    const workspaceId = this.workspaceId
+    const target = { id: doc.sessionId, owner: owner.owner }
+    this.ports.broadcastToClients(this.draftWire(doc), {
+      to: (conn) =>
+        conn.workspaceId === workspaceId && mayReachPrivate(conn.principal.user, target),
+    })
+  }
+
+  async clearDraftIfText(input: { sessionId: SessionId; text: string }): Promise<void> {
+    const owner = await this.ports.sessionOwner(input)
+    const { result } = await this.ports.liveWriter.commit({
+      write: async () =>
+        await this.ports.store.sessions.clearDraftIfText(input.sessionId, input.text),
+    })
+    if (result)
+      this.broadcastDraft(
+        { ...this.document(input.sessionId, result), text: '', rev: result.rev + 1 },
+        owner,
+      )
+  }
+
+  async restoreDraftIfEmpty(input: { sessionId: SessionId; text: string }): Promise<void> {
+    const owner = await this.ports.sessionOwner(input)
+    const { result } = await this.ports.liveWriter.commit({
+      write: async () =>
+        await this.ports.store.sessions.restoreDraftIfEmpty(input.sessionId, input.text),
+    })
+    if (result) this.broadcastDraft(this.document(input.sessionId, result), owner)
   }
 
   private draftWire(doc: DraftDoc): LiveServerMessage {
@@ -982,66 +908,6 @@ export class SessionStateService {
       rev: doc.rev,
       origin: doc.origin,
       editedAt: doc.editedAt,
-    }
-  }
-
-  /**
-   * Persist the document behind a FIXED WINDOW, not a per-keystroke debounce
-   * (POD-1204).
-   *
-   * It used to clear the pending timer on every accepted edit and start a new
-   * one, which meant continuous typing wrote NOTHING: the window only ever
-   * elapsed after the person paused. Meanwhile every one of those revs had been
-   * broadcast to the clients — so anything that re-hydrates from the store
-   * (a restart, `restoreDeletedForIssue` at runtime) reloaded a document whose
-   * rev was BELOW the one the clients had already adopted, and their next edit
-   * arrived with a base the arbitration could only reject.
-   *
-   * A window that is not restarted bounds that loss to one interval however long
-   * the burst runs, and the write still lands on the LATEST document — the timer
-   * re-reads `draftDocs`, so nothing coalesced away is lost. A clear is written
-   * immediately and closes the window: it is the state that must never be a
-   * debounce behind, since a stale non-empty row is what holds a session's
-   * delivery.
-   */
-  private async persistDraftDoc(sessionId: SessionId, doc: DraftDoc): Promise<void> {
-    if (!doc.text) {
-      const pending = this.draftDocWriteTimers.get(sessionId)
-      if (pending) clearTimeout(pending)
-      this.draftDocWriteTimers.delete(sessionId)
-      await this.writeDraftDoc(doc)
-      return
-    }
-    if (this.draftDocWriteTimers.has(sessionId)) return
-    const timer = setTimeout(async () => {
-      this.draftDocWriteTimers.delete(sessionId)
-      await this.writeDraftDoc(this.draftDocs.get(sessionId) ?? doc)
-    }, DRAFT_WRITE_DEBOUNCE_MS)
-    timer.unref?.()
-    this.draftDocWriteTimers.set(sessionId, timer)
-  }
-
-  /**
-   * Write the document's row. The statement also decides the draft's LISTED
-   * time (POD-8045), the `draftUpdatedAt` of the session record, from the stored
-   * one, and answers whether it changed: the draft appeared, its time moved, or
-   * it was cleared. Only then is the session list told.
-   */
-  private async writeDraftDoc(doc: DraftDoc): Promise<void> {
-    try {
-      const { result } = await this.ports.liveWriter.commit({
-        write: async () =>
-          await this.ports.store.sessions.setDraftDoc(doc.sessionId, {
-            text: doc.text,
-            updatedAt: doc.editedAt,
-            rev: doc.rev,
-            origin: doc.origin,
-            history: doc.history,
-          }),
-      })
-      if (result?.changed) this.ports.broadcastSessions()
-    } catch (error) {
-      log.warn('failed to persist the versioned draft', { err: error, sessionId: doc.sessionId })
     }
   }
 }

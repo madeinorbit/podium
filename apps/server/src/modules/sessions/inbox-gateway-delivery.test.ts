@@ -217,10 +217,12 @@ function harness(
     composerReadiness: harnessComposerReadiness,
     prepareSend: vi.fn(async () => {}),
     ownerOf: async () => ALICE,
-    setSessionDraft: vi.fn(async ({ text }: { sessionId: SessionId; text: string }) => {
-      draft = text || undefined
-    }),
-    draftText: async () => draft,
+    clearDraftIfText: async ({ text }) => {
+      if (draft === text) draft = undefined
+    },
+    restoreDraftIfEmpty: async ({ text }) => {
+      if (!draft) draft = text || undefined
+    },
     enqueueWithWake: vi.fn(async () => ({ inserted: true, wake: 'requested' as const })),
     onWakeUnavailable: vi.fn(async () => {}),
     contractAnswer: async (input: unknown) => {

@@ -1083,7 +1083,6 @@ export class SessionRepository {
     if (this.sessions.get(session.sessionId) !== session) return
     session.terminal.detachAll()
     this.sessions.delete(session.sessionId)
-    this.state.evictSession(session.sessionId)
     this.forget(session.sessionId)
   }
 
@@ -1158,7 +1157,6 @@ export class SessionRepository {
     const bound = await this.store.observationCheckpoints.boundOf(ids)
 
     // Shared draft documents hydrate here; viewer rows remain lazy per principal.
-    await this.state.loadFromStore()
     bootStage('sessions draft hydration', recoveryStarted)
     const rowsStarted = performance.now()
     const offers = await this.store.sessions.offersOf(ids)

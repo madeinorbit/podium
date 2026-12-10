@@ -481,7 +481,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return false
     },
     holdsWork: (sessionId) =>
-      bag.state.holdsWork(sessionId) ||
       bag.repository.replayingTranscript(sessionId) ||
       // A run in flight keeps nothing in memory (POD-7680): its command row is the state, and
       // the hand-over and the settle load the session again.
@@ -834,8 +833,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     prepareSend: (writer, sessionId, attribution, kind, origin) =>
       life.prepareInboxSend(writer, sessionId, attribution, kind, origin),
     ownerOf: async (sessionId) => (await ownership.sessionOwner(sessionId))?.owner,
-    setSessionDraft: (input) => life.state.setDraft(input),
-    draftText: (sessionId) => bag.state.draftText(sessionId),
+    clearDraftIfText: (input) => life.state.clearDraftIfText(input),
+    restoreDraftIfEmpty: (input) => life.state.restoreDraftIfEmpty(input),
     enqueueWithWake: async (row, principal) => {
       // Rehearsal queues only: no authorization, command or forward pass.
       if (process.env.PODIUM_REHEARSAL === '1')

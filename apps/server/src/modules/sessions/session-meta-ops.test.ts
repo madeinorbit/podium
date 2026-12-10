@@ -81,7 +81,6 @@ async function fixture() {
     failMessagesToRemovedSessions: vi.fn(async () => {}),
     sessionTeardown: { tryAutoArchiveStoppedObserved: vi.fn() },
     state: {
-      prepareStoredDrafts: vi.fn(async () => vi.fn()),
       setSnooze: vi.fn(),
       clearSnooze: vi.fn(),
       markRead: vi.fn(),

@@ -67,7 +67,6 @@ export interface SessionMetaOpsPorts {
     | 'setConcertmaster'
     | 'setArchived'
     | 'clearAllSnoozes'
-    | 'prepareStoredDrafts'
   >
   store: SessionStore
   toPtyInput: MachinesService['toPtyInput']
@@ -611,9 +610,6 @@ export class SessionMetaOps {
     const offers = await this.ports.store.sessions.offersOf(
       restored.map(({ session }) => session.sessionId),
     )
-    const installDrafts = await this.ports.state.prepareStoredDrafts(
-      restored.map(({ session }) => session.sessionId),
-    )
     const installs: Awaited<ReturnType<SessionRepository['prepareStoredSessionInstall']>>[] = []
     for (const { session } of restored)
       installs.push(await this.ports.repository.prepareStoredSessionInstall(session, offers))
@@ -624,7 +620,6 @@ export class SessionMetaOps {
         for (const install of installs) await install.write(scope)
       },
       apply: (changes, ledgerCursor) => {
-        installDrafts()
         for (const install of installs) install.apply()
         this.ports.repository.publishSessionProjection(changes, ledgerCursor)
       },

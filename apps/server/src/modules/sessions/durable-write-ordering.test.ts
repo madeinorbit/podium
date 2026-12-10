@@ -10,7 +10,6 @@ import { HandoffTransfer, type HandoffTransferPorts } from './handoff/transfer'
 import { type MachineReconcilerPorts, SessionMachineReconciler } from './machine-reconciler'
 import { Session } from './session'
 import { SessionClientPlane, type SessionClientPlanePorts } from './session-client-plane'
-import { type SessionStatePorts, SessionStateService } from './session-state/service'
 import { SessionTeardown, type SessionTeardownPorts } from './session-teardown'
 
 /**
@@ -347,60 +346,5 @@ describe('async session port boundaries', () => {
     await pending
     expect(f.events).toEqual(['park', 'commit'])
     expect(f.session.status).toBe('hibernated')
-  })
-
-  // The DRAFT flip has no session commit of its own since POD-8045: the draft
-  // row's write decides it. What still suspends an edit is the read of its
-  // session's owner; a clear queued behind an older edit held there must not
-  // overtake it.
-  it('a draft clear cannot overtake an older edit held on its owner read', async () => {
-    const persisted: string[] = []
-    const held = deferred()
-    const entered = deferred()
-    let ownerReads = 0
-    const state = new SessionStateService({
-      store: {
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        sessions: {
-          setDraftDoc: async (_id: string, doc: { text: string }) => {
-            persisted.push(doc.text)
-            return { listedAt: undefined, changed: false }
-          },
-          draftDocOf: async () => undefined,
-        },
-      },
-      // The draft row is written as a change-log commit (POD-6920); this fake
-      // runs the write and appends nothing.
-      liveWriter: {
-        commit: async ({ write }: { write: () => Promise<unknown> }) => ({
-          result: await write(),
-          changes: [],
-        }),
-      },
-      getSession: () => undefined,
-      // The draft's audience is its session's readers (POD-7561).
-      sessionOwner: async () => {
-        ownerReads += 1
-        if (ownerReads === 1) {
-          entered.resolve()
-          await held.promise
-        }
-        return { owner: firstAdminMemberId() }
-      },
-      broadcastToClients() {},
-      broadcastSessions() {},
-    } as unknown as SessionStatePorts)
-    const sessionId = asSessionId('draft-ordering')
-    try {
-      const older = state.setDraft({ sessionId, text: 'older' })
-      await entered.promise
-      const clear = state.setDraft({ sessionId, text: '' })
-      held.resolve()
-      await Promise.all([older, clear])
-      expect(await state.draftText(sessionId)).toBe('')
-      expect(persisted.at(-1)).toBe('')
-    } finally {
-      state.removeSession(sessionId)
-    }
   })
 })

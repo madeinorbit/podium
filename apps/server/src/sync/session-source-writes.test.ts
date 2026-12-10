@@ -480,7 +480,6 @@ describe('the draft row changes the session record only when its listed time mov
     try {
       const cursor = await f.ledger.cursor()
       await state.setDraft({ sessionId: id, text: 'hello' })
-      await vi.waitFor(() => expect(broadcasts).toBe(1), { timeout: 5_000 })
       const appeared = await f.changes(cursor)
       expect(appeared).toHaveLength(1)
       const listedAt = recordDraftTime(appeared[0])
@@ -499,7 +498,7 @@ describe('the draft row changes the session record only when its listed time mov
 
       // The clear is the other flip.
       await state.setDraft({ sessionId: id, text: '' })
-      expect(broadcasts).toBe(2)
+      expect(broadcasts).toBe(0)
       const cleared = await f.changes(afterAppear)
       expect(cleared).toHaveLength(1)
       expect(recordDraftTime(cleared[0])).toBeUndefined()
