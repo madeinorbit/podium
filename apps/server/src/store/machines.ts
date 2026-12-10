@@ -618,11 +618,16 @@ const setHarnessDescriptorsOf = prepared((db, t) =>
 )
 
 /** Scan diagnostics are saved per machine and read through any server process. */
-const scanDiagnostics = preparedFamily((db, t, one: boolean) =>
+const scanDiagnostics = preparedFamily((db, t, scope: 'machine' | 'all') =>
   db
     .select({ diagnostics: t.machines.conversationScanDiagnostics })
     .from(t.machines)
-    .where(inWorkspace(t.machines, one ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined))
+    .where(
+      inWorkspace(
+        t.machines,
+        scope === 'machine' ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined,
+      ),
+    )
     .prepare(),
 )
 const setScanDiagnostics = prepared((db, t) =>
@@ -1233,7 +1238,7 @@ export class MachinesRepository {
   }
 
   async conversationScanDiagnostics(id?: MachineId): Promise<ConversationDiagnosticWire[]> {
-    const rows = await scanDiagnostics(this.db, id !== undefined).all(
+    const rows = await scanDiagnostics(this.db, id === undefined ? 'all' : 'machine').all(
       id === undefined ? {} : { id },
     )
     return rows.flatMap((row) =>

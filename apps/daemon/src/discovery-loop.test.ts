@@ -5,7 +5,11 @@ import type { ConversationDiscoveryWire } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConversationDeltaWire } from './active-refresh'
 import { daemonDatabaseIdentity, machineReportsOf } from './db'
-import { ConversationPages } from './discovery-jobs'
+import {
+  type ConversationPageInput,
+  ConversationPages,
+  type IndexRefreshJobInput,
+} from './discovery-jobs'
 import { createDiscoveryLoop } from './discovery-loop'
 import {
   fakeReportServerState,
@@ -44,15 +48,30 @@ function harness(dir = mkdtempSync(join(tmpdir(), 'found-conversations-'))) {
   const disk = new Map<string, ConversationDiscoveryWire>()
   const deltas: ConversationDeltaWire[] = []
   const pages = new ConversationPages()
-  const calls: { kind: string; input: any }[] = []
+  const calls: {
+    kind: string
+    input: IndexRefreshJobInput & Partial<ConversationPageInput>
+    stored: number
+  }[] = []
   const worker = {
-    runJob: vi.fn(async (kind: string, input: any) => {
-      calls.push({ kind, input })
-      if (kind === 'indexPage') return pages.next(input)
-      if (input.full)
-        return pages.first('snapshot', { ...empty(), changed: [...disk.values()] }, input.pageSize)
-      return deltas.shift() ?? empty()
-    }),
+    runJob: vi.fn(
+      async (kind: string, input: IndexRefreshJobInput & Partial<ConversationPageInput>) => {
+        calls.push({
+          kind,
+          input,
+          stored: reports.store.pending(20_000).filter((r) => r.type === 'foundConversation')
+            .length,
+        })
+        if (kind === 'indexPage') return pages.next(input as ConversationPageInput)
+        if (input.full)
+          return pages.first(
+            'snapshot',
+            { ...empty(), changed: [...disk.values()] },
+            input.pageSize ?? 250,
+          )
+        return deltas.shift() ?? empty()
+      },
+    ),
   } as unknown as DiscoveryWorkerClient
   const loop = createDiscoveryLoop({
     reports,
@@ -61,8 +80,8 @@ function harness(dir = mkdtempSync(join(tmpdir(), 'found-conversations-'))) {
     intervalMs: 15_000,
   })
   stops.push(() => loop.stop())
-  const pending = () => reports.store.pending(20_000).filter((r) => r.kind === 'foundConversation')
-  return { dir, dbReports, reports, disk, deltas, calls, loop, pending }
+  const pending = () => reports.store.pending(20_000).filter((r) => r.type === 'foundConversation')
+  return { dir, dbReports, reports, disk, deltas, calls, loop, pending, worker }
 }
 const tick = async (ms = 0) => {
   await vi.advanceTimersByTimeAsync(ms)
@@ -176,6 +195,13 @@ describe('saved found conversations', () => {
     expect(reconnected.sent).toContainEqual(
       expect.objectContaining({ type: 'foundConversation', id: 'old', removed: true }),
     )
+    const serverRows = new Set<string>()
+    for (const frame of [...l.sent, ...reconnected.sent]) {
+      if (frame.type !== 'foundConversation' || !('id' in frame)) continue
+      if ('removed' in frame) serverRows.delete(frame.id)
+      else serverRows.add(frame.id)
+    }
+    expect([...serverRows]).toEqual(['new'])
     expect(h.calls.every((c) => !c.input.full)).toBe(true)
     expect(h.pending()).toEqual([])
     reconnected.sender.close()
@@ -242,6 +268,8 @@ describe('saved found conversations', () => {
       'indexPage',
     ])
     expect(h.calls.map((c) => c.input.pageSize)).toEqual([250, 250, 250, 250, 250])
+    expect(h.calls.map((c) => c.stored)).toEqual([0, 250, 500, 750, 1000])
+    expect(() => h.reports.kinds.foundConversation.values()).toThrow()
     expect(h.pending().at(-1)?.mark).toBe('restated')
     expect(h.pending()).toHaveLength(1002)
   })
@@ -266,6 +294,38 @@ describe('saved found conversations', () => {
     await tick(1_000)
     expect(h.calls.length - before).toBe(1)
     expect(h.pending()).toHaveLength(1)
+    const issuedBefore = h.reports.store.position().issued
+    const passesBefore = h.calls.length
+    for (let append = 0; append < 100; append++) {
+      h.loop.markConversationDirty('/transcripts/a.jsonl')
+      h.deltas.splice(0, h.deltas.length, {
+        ...empty(),
+        changed: [conversation('a', `append ${append}`)],
+      })
+      await tick(600)
+    }
+    await tick(1_000)
+    expect(h.reports.store.position().issued - issuedBefore).toBeLessThanOrEqual(
+      h.calls.length - passesBefore,
+    )
+    expect(h.pending()).toHaveLength(1)
+  })
+
+  it('a failed epoch scan reports its diagnostic without a restated mark, then retries safely', async () => {
+    vi.useFakeTimers()
+    const h = harness()
+    vi.spyOn(h.worker, 'runJob').mockRejectedValueOnce(new Error('worker scan failed'))
+    h.reports.store.resume(1, 0, ['foundConversation', 'conversationScanDiagnostics'])
+    await h.reports.store.restatePaged()
+    expect(h.pending()).toEqual([])
+    expect(h.reports.kinds.conversationScanDiagnostics.values()).toEqual([
+      { diagnostics: [{ severity: 'error', message: 'worker scan failed' }] },
+    ])
+    h.disk.set('kept', conversation('kept'))
+    await h.reports.store.restatePaged()
+    expect(h.pending()).toHaveLength(2)
+    expect(h.pending().at(-1)?.mark).toBe('restated')
+    expect(h.reports.kinds.conversationScanDiagnostics.values()).toEqual([{ diagnostics: [] }])
   })
 
   it('stores diagnostics only when changed and reports an empty list once clean', async () => {
@@ -288,6 +348,8 @@ describe('saved found conversations', () => {
 
   it('a long title and path remain below the per-value wire limit', () => {
     const value = { ...conversation('long', 't'.repeat(16_384)), path: `/${'p'.repeat(4095)}` }
-    expect(new TextEncoder().encode(JSON.stringify(value)).length).toBeLessThan(64 * 1024)
+    const bytes = new TextEncoder().encode(JSON.stringify(value)).length
+    console.info('found conversation long-title/path fixture bytes:', bytes)
+    expect(bytes).toBeLessThan(64 * 1024)
   })
 })

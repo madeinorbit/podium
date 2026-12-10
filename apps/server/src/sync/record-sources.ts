@@ -518,6 +518,8 @@ const MACHINE_ROW_READS = {
       machines.logLevelRevision,
       // The served descriptors (POD-8005) are on no record: served on request.
       machines.harnessDescriptors,
+      // Conversation scan diagnostics are saved off the synced record (POD-8013).
+      machines.conversationScanDiagnostics,
     ],
   },
   derived: [
@@ -707,7 +709,9 @@ export const RECORD_SOURCES: RecordSources = {
     // Not its activity stamps: the index keeps them, the record does not
     // carry them (POD-6768).
     byId(conversations, conversations.id, {
-      reads: { allBut: [conversations.updatedAt, conversations.messageCount] },
+      reads: {
+        allBut: [conversations.updatedAt, conversations.messageCount, conversations.reportEpoch],
+      },
     }),
     // The record carries the Podium id of the segment the conversation is
     // (same machine, native id = conversation id).

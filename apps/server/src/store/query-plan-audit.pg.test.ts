@@ -1071,10 +1071,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     { off: KEY_LOOKUPS, reads: 'conversations_pk', reason: JSON_BATCH },
   ],
   [
-    'apps/server/src/store/conversations/index.ts:deleteMachineConversations',
-    { off: KEY_LOOKUPS, reads: 'conversations_pk', reason: JSON_BATCH },
-  ],
-  [
     'apps/server/src/store/conversations/registry.ts:adoptParents',
     { off: KEY_LOOKUPS, reads: 'conversation_identities_pk', reason: JSON_BATCH },
   ],

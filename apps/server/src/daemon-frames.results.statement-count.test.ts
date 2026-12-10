@@ -255,7 +255,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       seq: size,
       now: Date.now(),
       later: [],
-      ports: { memory: f.reg.modules.memory } as MachineReportPorts,
+      ports: { memory: f.reg.modules.memory } as unknown as MachineReportPorts,
     })
   const scan = (rescan: boolean) =>
     pin(

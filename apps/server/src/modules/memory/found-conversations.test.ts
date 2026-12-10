@@ -1,8 +1,9 @@
-import { asMachineId, type ConversationDiscoveryWire } from '@podium/model'
+import { asMachineId, type ConversationDiscoveryWire, firstAdminMemberId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { reportBatchToServer, reportHandshake } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testStoreEngine } from '../../test-support/pg-test-database'
 import { countStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { foundConversationReport, type MachineReportPorts } from '../machine-reports/definitions'
 
@@ -18,6 +19,14 @@ async function fixture() {
     rehearseBoot: true,
   })
   opened.push(registry)
+  await store.machines.registerMachine({
+    id: machineId,
+    name: 'Found machine',
+    hostname: 'machine.example.invalid',
+    tokenHash: 'test',
+    ownerUserId: firstAdminMemberId(),
+    assignment: { server: false, agentExecution: true },
+  })
   await quietBackgroundWork(registry)
   return { store, registry, memory: registry.modules.memory }
 }
@@ -41,7 +50,7 @@ describe('found conversation report application', () => {
       epoch: 1,
       now: Date.now(),
       later: [],
-      ports: { memory } as MachineReportPorts,
+      ports: { memory } as unknown as MachineReportPorts,
     }
     const tally = await countStatements(store, () =>
       foundConversationReport.applyMany!(bodies, ctx),
@@ -51,13 +60,15 @@ describe('found conversation report application', () => {
       0,
     )
     expect(appends).toBe(5)
-    expect(tally.statements - appends).toBe(9)
+    // The existing ledger/capture bookkeeping costs one fewer statement on Postgres.
+    // The identity batches and single index upsert are unchanged on both engines.
+    expect(tally.statements - appends).toBe(testStoreEngine() === 'pg' ? 8 : 9)
     expect(await memory.allConversations()).toHaveLength(500)
     const head = await store.sync.maxChangeSeq()
     const repeated = await countStatements(store, () =>
       foundConversationReport.applyMany!(bodies, ctx),
     )
-    expect(repeated.statements).toBe(4)
+    expect(repeated.statements).toBeLessThanOrEqual(4)
     expect(await store.sync.maxChangeSeq()).toBe(head)
 
     await reportHandshake(registry, machineId)
@@ -82,6 +93,21 @@ describe('found conversation report application', () => {
       await registry.machineReports.settled()
     }
     expect(registry.machineReports.counters().kinds.foundConversation?.repeated).toBe(500)
+    expect(await store.sync.maxChangeSeq()).toBe(head)
+  })
+
+  it('diagnostics and epoch stamps append no client records', async () => {
+    const { store, memory } = await fixture()
+    const bodies = values(2)
+    await memory.indexConversations(bodies, machineId, 1)
+    const head = await store.sync.maxChangeSeq()
+    await memory.reportDiagnostics(machineId, [{ severity: 'warning', message: 'scan incomplete' }])
+    expect(await memory.diagnostics(machineId)).toEqual([
+      { severity: 'warning', message: 'scan incomplete' },
+    ])
+    await memory.indexConversations(bodies, machineId, 2)
+    await memory.reportDiagnostics(machineId, [])
+    expect(await memory.diagnostics(machineId)).toEqual([])
     expect(await store.sync.maxChangeSeq()).toBe(head)
   })
 

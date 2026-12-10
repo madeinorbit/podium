@@ -161,11 +161,10 @@ describe('POD-7022 — conversations and search are a workspace’s', () => {
       ])
       await stores.a.conversations.index.deleteUnrestated(scope, MACHINE, 2)
       expect(
-        await stores.a.conversations.index.records([nat(1), nat(2), 'another-machine']),
-      ).toEqual([
-        expect.objectContaining({ id: nat(1) }),
-        expect.objectContaining({ id: 'another-machine' }),
-      ])
+        (await stores.a.conversations.index.records([nat(1), nat(2), 'another-machine']))
+          .map((row) => row.id)
+          .sort(),
+      ).toEqual([nat(1), 'another-machine'].sort())
       expect(await rowsOf(stores.b, 'b')).toEqual(before)
     })
 

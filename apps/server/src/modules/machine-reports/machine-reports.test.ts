@@ -542,6 +542,8 @@ describe('ownership over the whole registry (6)', () => {
     expect(
       production.names().filter((name) => production.get(name)?.subject === 'machine'),
     ).toEqual([
+      'conversationScanDiagnostics',
+      'foundConversation',
       'gitRefTip',
       'machineCommandResult',
       'machineCommandStarted',

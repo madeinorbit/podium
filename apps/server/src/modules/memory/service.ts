@@ -144,7 +144,7 @@ export class MemoryService {
     // number of statements, whatever the size of the report.
     // One commit for the identities, segments and rows (POD-6920): the
     // registry's writes join it, so each conversation the scan changed is
-    // appended once, and the ones the scan no longer lists leave with it.
+    // appended once. Removals and the saved-through number join the outer report transaction.
     await this.deps.ledger.commit({
       write: async (scope) => {
         const registry = this.deps.store.conversations.registry

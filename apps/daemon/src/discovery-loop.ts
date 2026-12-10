@@ -48,15 +48,17 @@ export function createDiscoveryLoop(opts: {
     if (published.has(delta)) return
     published.add(delta)
     const diagnostics = opts.reports.kinds.conversationScanDiagnostics
-    const hasDiagnostics = delta.diagnostics.length > 0 || diagnostics.values().length > 0
-    if (delta.changed.length === 0 && delta.removed.length === 0 && !hasDiagnostics) return
+    const diagnosticsChanged =
+      JSON.stringify(diagnostics.values()[0]?.diagnostics ?? []) !==
+      JSON.stringify(delta.diagnostics)
+    if (delta.changed.length === 0 && delta.removed.length === 0 && !diagnosticsChanged) return
     countWorker()
     timeTask(`publishConv(${delta.changed.length})`, () =>
       opts.reports.store.reports.transaction(() => {
         for (const conversation of delta.changed)
           opts.reports.kinds.foundConversation.set(conversation)
         for (const id of delta.removed) opts.reports.kinds.foundConversation.remove(id, { id })
-        if (hasDiagnostics) diagnostics.set({ diagnostics: delta.diagnostics })
+        if (diagnosticsChanged) diagnostics.set({ diagnostics: delta.diagnostics })
       }),
     )
   }
@@ -91,32 +93,43 @@ export function createDiscoveryLoop(opts: {
   })
 
   // A new epoch reads one page per worker call, never the whole set on this thread.
+  const failedScan = (err: unknown): ConversationDeltaWire => ({
+    changed: [],
+    removed: [],
+    diagnostics: [{ severity: 'error', message: err instanceof Error ? err.message : String(err) }],
+  })
+
   opts.reports.setFoundConversationSource(async function* () {
-    let page = (await opts.workerClient.runJob(
-      'indexRefresh',
-      {
-        ...input(),
-        full: true,
-        pageSize: 250,
-      },
-      undefined,
-      false,
-    )) as ConversationPageWire
-    // A full scan may also discover removals and changed diagnostics. Its values are stored
-    // by the paged report mechanism; publishing them here would store each one twice.
-    publishConversations({ changed: [], removed: page.removed, diagnostics: page.diagnostics })
-    while (true) {
-      yield page.changed
-      if (!page.next) break
-      page = (await opts.workerClient.runJob(
-        'indexPage',
+    try {
+      let page = (await opts.workerClient.runJob(
+        'indexRefresh',
         {
-          ...page.next,
+          ...input(),
+          full: true,
           pageSize: 250,
         },
         undefined,
         false,
       )) as ConversationPageWire
+      // A full scan may also discover removals and changed diagnostics. Its values are stored
+      // by the paged report mechanism; publishing them here would store each one twice.
+      publishConversations({ changed: [], removed: page.removed, diagnostics: page.diagnostics })
+      while (true) {
+        yield page.changed
+        if (!page.next) break
+        page = (await opts.workerClient.runJob(
+          'indexPage',
+          {
+            ...page.next,
+            pageSize: 250,
+          },
+          undefined,
+          false,
+        )) as ConversationPageWire
+      }
+    } catch (err) {
+      publishConversations(failedScan(err))
+      throw err
     }
   })
 
@@ -126,13 +139,7 @@ export function createDiscoveryLoop(opts: {
       try {
         return (await opts.workerClient.runJob('indexRefresh', input())) as ConversationDeltaWire
       } catch (err) {
-        return {
-          changed: [],
-          removed: [],
-          diagnostics: [
-            { severity: 'error', message: err instanceof Error ? err.message : String(err) },
-          ],
-        }
+        return failedScan(err)
       } finally {
         inFlight = undefined
       }

@@ -321,8 +321,7 @@ export const CONTROL_PLANE_CLASS = {
  * Daemon→server. PTY/agent-runtime streams are stream·live (mirroring the
  * ServerMessage classification for the same shared types — agentExit,
  * transcriptDelta); RPC replies are control·command; transcript paging/mirroring
- * is bulk; machineReports is control·entity (saved daemon facts
- * feeds the same durable conversation registry).
+ * is bulk; machineReports is control·entity (saved daemon facts, including disk discoveries).
  */
 export const DAEMON_PLANE_CLASS = {
   credentialExportResult: 'control.command',
