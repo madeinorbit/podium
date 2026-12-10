@@ -237,6 +237,7 @@ async function startSignInTerminal(
     return
   }
   const harness = parsed.data
+  const homeId = attempt.homeId
   const cwd = (await store.repos.listRepoPaths(attempt.machineId))[0] ?? '/'
   let sessionId: SessionId
   try {
@@ -254,7 +255,7 @@ async function startSignInTerminal(
             nameSource: 'agent',
             origin: { kind: 'spawn' },
             loginHarness: harness,
-            loginHome: { credentialId: attempt.credentialId, homeId: attempt.homeId },
+            loginHome: { credentialId: attempt.credentialId, homeId },
           }),
       )
     ).sessionId

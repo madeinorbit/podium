@@ -33,11 +33,14 @@ import {
   type Capability,
   firstAdminMemberId,
 } from '@podium/model'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
+import { composeWorkspaceLedger } from '../../ledger-composition'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import type { SessionStore } from '../../store'
+import { memberFacts } from '../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
-import { EventBus } from '../bus'
+import { openTestStore } from '../../test-support/open-test-store'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
 import { NativeLoginService } from '../credentials/native-login'
 import { coarselyPermitted, contractFrontDoor } from '../front-door'
@@ -341,7 +344,42 @@ describe("a member's harness sign-in touches only their own account (POD-6360)",
   const OTHER = asUserId('user:caller-other')
   const MINE = asMachineId('machine-member')
   const THEIRS = asMachineId('machine-other')
+  let store: SessionStore
 
+  beforeEach(async () => {
+    store = await openTestStore(':memory:')
+    for (const id of [MEMBER, OTHER]) {
+      await memberFacts(store).create(
+        {
+          id,
+          displayName: id,
+          role: 'member',
+          createdAt: new Date().toISOString(),
+          disabledAt: null,
+        },
+        'not-a-real-hash',
+      )
+    }
+    for (const [id, owner] of [
+      [MINE, MEMBER],
+      [THEIRS, OTHER],
+    ] as const) {
+      await store.machines.upsertMachine({
+        id,
+        name: id,
+        hostname: `${id}.invalid`,
+        tokenHash: `hash-${id}`,
+        ownerUserId: owner,
+      })
+    }
+    await store.attachChangeLog()
+  })
+
+  afterEach(async () => {
+    await store.close()
+  })
+
+  // The login terminal is written from rows (POD-8117): its session row names whom it runs as.
   function loginService() {
     const machine = (id: typeof MINE) => ({
       id,
@@ -354,15 +392,12 @@ describe("a member's harness sign-in touches only their own account (POD-6360)",
         agents: [{ kind: 'codex', installed: true, login: { state: 'out' } }],
       },
     })
-    let spawned = 0
-    const createSession = vi.fn(async () => ({ sessionId: asSessionId(`ses_login_${++spawned}`) }))
     // Each user may use only their own machine, as `codexAuthorizerFor` answers.
     const ownMachine: Record<string, typeof MINE> = { [MEMBER]: MINE, [OTHER]: THEIRS }
     const service = new NativeLoginService({
-      requestRefresh: async () => {},
-      bus: new EventBus(),
+      store,
+      ledger: composeWorkspaceLedger(store, { now: Date.now }).ledger,
       machines: { listMachines: async () => [machine(MINE), machine(THEIRS)] } as never,
-      sessions: { createSession } as never,
       authorizerFor: (owner) => (machineId) =>
         ownMachine[owner] === machineId
           ? undefined
@@ -370,23 +405,23 @@ describe("a member's harness sign-in touches only their own account (POD-6360)",
       cwdForMachine: () => '/repo',
       custodianOf: async (machineId) => (machineId === MINE ? MEMBER : OTHER),
     })
-    return { service, createSession }
+    return { service }
   }
 
   it('a member signs in on their own machine, as themselves', async () => {
-    const { service, createSession } = loginService()
-    await expect(service.start({ harness: 'codex', ownerUserId: MEMBER })).resolves.toMatchObject({
-      machineId: MINE,
-    })
-    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ ownerUserId: MEMBER }))
+    const { service } = loginService()
+    const attempt = await service.start({ harness: 'codex', ownerUserId: MEMBER })
+    expect(attempt).toMatchObject({ machineId: MINE })
+    expect((await store.sessions.getSession(attempt.sessionId))?.ownerUserId).toBe(MEMBER)
   })
 
   it("a member naming another user's machine is refused, and nothing is spawned", async () => {
-    const { service, createSession } = loginService()
+    const { service } = loginService()
     await expect(
       service.start({ harness: 'codex', machineId: THEIRS, ownerUserId: MEMBER }),
     ).rejects.toThrow('you do not have access to start login on this machine')
-    expect(createSession).not.toHaveBeenCalled()
+    expect(await store.sessions.sessionsOnMachine(THEIRS)).toEqual([])
+    expect(await store.sessions.sessionsOnMachine(MINE)).toEqual([])
   })
 
   it("a member is never handed another user's running sign-in terminal", async () => {
@@ -395,6 +430,6 @@ describe("a member's harness sign-in touches only their own account (POD-6360)",
     const mine = await service.start({ harness: 'codex', ownerUserId: MEMBER })
     expect(mine.sessionId).not.toBe(theirs.sessionId)
     expect(mine.machineId).toBe(MINE)
-    expect(service.attempt(MEMBER, 'codex')?.sessionId).toBe(mine.sessionId)
+    expect((await service.attempt(MEMBER, 'codex'))?.sessionId).toBe(mine.sessionId)
   })
 })

@@ -168,6 +168,7 @@ async function identityCase(home: boolean): Promise<EffectOnceCase<Instance>> {
           credentials: store.credentials,
           machines: store.machines,
           settingsAudit: store.settingsAudit,
+          credentialSignInAttempts: store.credentialSignInAttempts,
           transact: async (fn) => await transact(async () => await fn()),
         }),
       }

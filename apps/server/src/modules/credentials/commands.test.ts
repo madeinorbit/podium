@@ -207,7 +207,7 @@ function invoke(
     case 'signInStart':
       return caller.credentials.signInStart({ type: 'anthropic.claude-login', machineId: MACHINE })
     case 'signInCancel':
-      return caller.credentials.signInCancel({ credentialId })
+      return caller.credentials.signInCancel({ attemptId: 'signin_not-an-attempt' })
   }
 }
 
@@ -250,9 +250,9 @@ describe('acceptance 1: who may run which command', () => {
       // `add` and a ChatGPT sign-in name no credential: every person may add
       // their own. Completing an attempt nobody started is refused for all.
       // A sign-in on a machine (Task 9): MACHINE is the stranger's, so it is
-      // `machine-not-allowed` for everyone else and, for its custodian, refused
-      // because it is not connected; cancelling a sign-in nobody started is
-      // not found for all. A login or a copy with no machine of the caller's to
+      // `machine-not-allowed` for everyone else; for its custodian it is saved
+      // (a machine that is not connected ends the attempt after 30 s, POD-8117);
+      // cancelling a sign-in nobody started is not found for all. A login or a copy with no machine of the caller's to
       // run it on is refused as a precondition (POD-7617), not a server fault.
       expected:
         name === 'login' || name === 'useOnMyMachines'
@@ -263,7 +263,7 @@ describe('acceptance 1: who may run which command', () => {
               ? 'BAD_REQUEST'
               : name === 'signInStart'
                 ? who === 'no grant'
-                  ? 'BAD_REQUEST'
+                  ? 'applied'
                   : 'FORBIDDEN'
                 : name === 'signInCancel'
                   ? 'NOT_FOUND'
