@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "f4f2abea-98bc-4b56-83e8-559936bc2d70",
+  "id": "49810357-9fc2-4737-8e33-f77338623282",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -4174,6 +4174,19 @@
       "generated": null,
       "identity": null,
       "name": "deciders",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "effects"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "decided_by",
       "entityType": "columns",
       "schema": "public",
       "table": "effects"

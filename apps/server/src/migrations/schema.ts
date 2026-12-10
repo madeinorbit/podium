@@ -3385,6 +3385,12 @@ export const effects = sqliteTable(
      * copied in by the migration) routes it to its creator.
      */
     deciders: text(),
+    /**
+     * The member who decided a gated record (POD-8076): an admin may decide for another person,
+     * so the decider is not always the record's person. An approved operation on a machine runs
+     * on their behalf. NULL: undecided, or decided before the column.
+     */
+    decidedBy: text('decided_by').$type<UserId>(),
     startedAt: integer('started_at'),
     finishedAt: integer('finished_at'),
     createdBy: text('created_by').$type<UserId>(),

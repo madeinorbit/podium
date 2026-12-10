@@ -1,0 +1,1 @@
+ALTER TABLE `effects` ADD `decided_by` text;

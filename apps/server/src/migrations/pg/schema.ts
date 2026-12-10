@@ -860,6 +860,7 @@ export const effects = pgTable(
     stage: textC('stage').$type<SqliteRow<'effects'>['stage']>(),
     decision: textC('decision').$type<SqliteRow<'effects'>['decision']>(),
     deciders: textC('deciders').$type<SqliteRow<'effects'>['deciders']>(),
+    decidedBy: textC('decided_by').$type<SqliteRow<'effects'>['decidedBy']>(),
     startedAt: int8('started_at').$type<SqliteRow<'effects'>['startedAt']>(),
     finishedAt: int8('finished_at').$type<SqliteRow<'effects'>['finishedAt']>(),
     createdBy: textC('created_by').$type<SqliteRow<'effects'>['createdBy']>(),

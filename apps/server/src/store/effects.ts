@@ -73,6 +73,8 @@ export interface EffectRow {
   readonly decision: EffectStoredDecision | undefined
   /** Who a gated record is routed to; `undefined`: its creator (POD-6674). */
   readonly deciders: readonly UserId[] | undefined
+  /** The member who decided a gated record (POD-8076); `undefined` while undecided. */
+  readonly decidedBy: UserId | undefined
   readonly startedAt: number | undefined
   readonly finishedAt: number | undefined
   readonly createdBy: UserId | null
@@ -147,6 +149,7 @@ export function rowToEffect(r: EffectSelect): EffectRow {
         ? (r.decision as EffectStoredDecision)
         : undefined,
     deciders: decidersOf(r.deciders),
+    decidedBy: orUndefined(r.decidedBy),
     startedAt: orUndefined(r.startedAt),
     finishedAt: orUndefined(r.finishedAt),
     createdBy: r.createdBy,
@@ -440,30 +443,49 @@ const cancelPendingEffect = prepared((db, t) =>
 )
 
 /**
- * A person's decision on a gated record (POD-6674): once, against the revision
- * it was shown. `approve` leaves it `pending` for the trigger to claim; `deny`
- * ends it `cancelled` in the same write. Zero rows: decided already, ended, or
- * moved since (a stale revision).
+ * How a decision moves its record: `approve` leaves it `pending` for the trigger to claim;
+ * `approve-start` (an operation a machine command runs, POD-8076) starts it in the same write,
+ * `running` at the stage `executing`, so no effect runner claims it; `deny` ends it `cancelled`.
  */
-const decideEffect = preparedFamily((db, t, decision: EffectDecision) =>
+export type EffectDecisionMove = 'approve' | 'approve-start' | 'deny'
+
+/**
+ * A person's decision on a gated record (POD-6674): once, against the revision
+ * it was shown, with who decided (POD-8076). Zero rows: decided already, ended,
+ * or moved since (a stale revision).
+ */
+const decideEffect = preparedFamily((db, t, move: EffectDecisionMove) =>
   captureWrite(
     db
       .update(t.effects)
       .set(
-        decision === 'approve'
+        move === 'approve'
           ? {
               decision: 'approve',
+              decidedBy: P('decidedBy'),
               updatedAt: P('now'),
               revision: sql`${t.effects.revision} + 1`,
             }
-          : {
-              decision: 'deny',
-              status: 'cancelled',
-              stage: null,
-              finishedAt: P('now'),
-              updatedAt: P('now'),
-              revision: sql`${t.effects.revision} + 1`,
-            },
+          : move === 'approve-start'
+            ? {
+                decision: 'approve',
+                decidedBy: P('decidedBy'),
+                status: 'running',
+                stage: 'executing',
+                attempts: sql`${t.effects.attempts} + 1`,
+                startedAt: P('now'),
+                updatedAt: P('now'),
+                revision: sql`${t.effects.revision} + 1`,
+              }
+            : {
+                decision: 'deny',
+                decidedBy: P('decidedBy'),
+                status: 'cancelled',
+                stage: null,
+                finishedAt: P('now'),
+                updatedAt: P('now'),
+                revision: sql`${t.effects.revision} + 1`,
+              },
       )
       .where(
         inWorkspace(
@@ -1120,18 +1142,19 @@ export class EffectsRepository {
   }
 
   /**
-   * A person's decision on a gated record, made against `revision` (POD-6674).
-   * `undefined`: not awaiting a decision any more, or moved since.
+   * A person's decision on a gated record, made against `revision` (POD-6674), by `decidedBy`
+   * (POD-8076). `undefined`: not awaiting a decision any more, or moved since.
    */
   async decide(
     _scope: WriteScope,
     id: string,
-    decision: EffectDecision,
+    move: EffectDecisionMove,
     revision: number,
     now: number,
+    decidedBy: UserId | null,
   ): Promise<EffectRow | undefined> {
     return await this.one(
-      async () => await decideEffect(this.db, decision).all({ id, revision, now }),
+      async () => await decideEffect(this.db, move).all({ id, revision, now, decidedBy }),
     )
   }
 

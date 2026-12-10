@@ -323,7 +323,7 @@ describe('the effects repository reads and writes only its own workspace', () =>
       expect(await fx.claim(scope, O(3), NOW_MS)).toBeUndefined()
       expect(await fx.settle(scope, O(4), 'succeeded', {}, NOW_MS)).toBeUndefined()
       expect(await fx.setStage(scope, O(4), 'stage', NOW_MS)).toBeUndefined()
-      expect(await fx.decide(scope, O(2), 'approve', 1, NOW_MS)).toBeUndefined()
+      expect(await fx.decide(scope, O(2), 'approve', 1, NOW_MS, null)).toBeUndefined()
       expect(await fx.requestCancel(scope, O(4), NOW_MS)).toBeUndefined()
       expect(await fx.tombstone(scope, O(5), NOW_MS)).toBeUndefined()
       // The sweeps, which no id narrows, take this workspace's rows only: the shared ids'

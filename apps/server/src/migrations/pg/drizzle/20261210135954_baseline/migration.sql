@@ -363,6 +363,7 @@ CREATE TABLE "effects" (
 	"stage" text COLLATE "C",
 	"decision" text COLLATE "C",
 	"deciders" text COLLATE "C",
+	"decided_by" text COLLATE "C",
 	"started_at" bigint,
 	"finished_at" bigint,
 	"created_by" text COLLATE "C",
