@@ -109,14 +109,14 @@ describe('declared pool mission', () => {
       issue('cycle-a', { parentId: 'cycle-b' }),
       issue('cycle-b', { parentId: 'cycle-a' }),
       issue('spin', {
-        startedBySession: 'headless',
+        startedBySession: 'child-sender',
         deps: [{ id: 'root', type: 'discovered-from' }],
       }),
       issue('grafted-child', { parentId: 'spin' }),
       issue('cold-spin', { startedBySession: 'archived-sender', archived: true }),
       issue('next-spin', { startedBySession: 'cold-sender', deletedAt: STAMP }),
       issue('departed', {
-        startedBySession: 'headless',
+        startedBySession: 'child-sender',
         stage: 'planning',
         deps: [{ id: 'absent', type: 'discovered-from' }],
       }),
