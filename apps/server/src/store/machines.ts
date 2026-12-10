@@ -26,7 +26,7 @@ import type { PeerBuild } from '@podium/protocol'
 import { DaemonLogLevelSettingValue } from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 import type { LedgerWriter } from '@podium/sync'
-import { and, asc, eq, gt, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { machines } from '../migrations/schema'
 import type {
   StoreTables,
@@ -887,6 +887,22 @@ const deleteMachineOf = prepared((db, t) =>
   ).prepare(),
 )
 
+const deleteCheckoutScanNumbers = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.workspaceMeta)
+      .where(
+        inWorkspace(
+          t.workspaceMeta,
+          or(
+            eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'startedKey')),
+            eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'appliedKey')),
+          ),
+        ),
+      ),
+  ).prepare(),
+)
+
 const touchMachineOf = prepared((db, t) =>
   captureWrite(
     db
@@ -1613,10 +1629,16 @@ export class MachinesRepository {
 
   async deleteMachine(id: string): Promise<void> {
     await this.machineRecordWrites.compare(async () => {
-      await this.committed.write(
-        async () => await deleteMachineOf(this.db).all({ id: id as MachineId }),
-        'delete',
-      )
+      await this.createOrJoinTransaction(async () => {
+        await this.committed.write(
+          async () => await deleteMachineOf(this.db).all({ id: id as MachineId }),
+          'delete',
+        )
+        await deleteCheckoutScanNumbers(this.db).run({
+          startedKey: `checkouts.scan.${id}.started`,
+          appliedKey: `checkouts.scan.${id}.applied`,
+        })
+      })
     })
   }
 

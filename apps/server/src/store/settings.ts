@@ -378,6 +378,26 @@ export class SettingsRepository {
     await this.writeMeta(APPLIED_MEMBERSHIP_VERSION_KEY, String(version))
   }
 
+  /** Allocate only when asking a machine, under the workspace's write lock. */
+  async beginCheckoutScan(machineId: MachineId): Promise<number> {
+    return await this.createOrJoinTransaction(async () => {
+      const key = `checkouts.scan.${machineId}.started`
+      const row = await workspaceValue(this.db).get({ key })
+      const number = Number(row?.value ?? 0) + 1
+      await this.writeMeta(key, String(number))
+      return number
+    })
+  }
+
+  /** Called inside the reconcile write transaction, before any scan writes. */
+  async applyCheckoutScan(machineId: MachineId, number: number): Promise<boolean> {
+    const key = `checkouts.scan.${machineId}.applied`
+    const row = await workspaceValue(this.db).get({ key })
+    if (number <= Number(row?.value ?? 0)) return false
+    await this.writeMeta(key, String(number))
+    return true
+  }
+
   /** Import receipt: prevents replay and permits retirement of the source storage. */
   async legacyIdentityLinksImported(): Promise<boolean> {
     return (await legacyLinksReceipt(this.db).get())?.value === '1'

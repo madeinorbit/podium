@@ -19,6 +19,7 @@ export interface CheckoutsDeps {
   readonly store: {
     readonly checkouts: SessionStore['checkouts']
     readonly repos: Pick<SessionStore['repos'], 'listRepos' | 'updateRepoOrigin'>
+    readonly settings: Pick<SessionStore['settings'], 'beginCheckoutScan' | 'applyCheckoutScan'>
     transact: SessionStore['transact']
   }
   /** Ask the machine's daemon for these roots and their worktrees. */
@@ -170,7 +171,8 @@ export function checkoutDiff(
 }
 
 export class CheckoutsService {
-  /** One scan per machine at a time; a request during one runs once after it. */
+  /** Coalescing only: requests in this process share one follow-up per machine.
+   * Stored scan numbers order writes between processes. */
   private readonly running = new Map<MachineId, Promise<GitDiscoveryDiagnosticWire[]>>()
   private readonly trailing = new Map<MachineId, Promise<GitDiscoveryDiagnosticWire[]>>()
 
@@ -222,23 +224,23 @@ export class CheckoutsService {
   }
 
   private async scanOnce(machineId: MachineId): Promise<GitDiscoveryDiagnosticWire[]> {
-    let registered = await this.registeredOn(machineId)
-    const result =
-      registered.length === 0 || !this.deps.online(machineId)
-        ? { repositories: [], diagnostics: [] }
-        : await this.deps.scan(
-            machineId,
-            registered.map((root) => root.path),
-          )
-    // A recorded origin can move a root's repo id: the rows carry the new one.
-    if (await this.recordOrigins(machineId, registered, result.repositories)) {
-      registered = await this.registeredOn(machineId)
+    const registered = await this.registeredOn(machineId)
+    if (registered.length === 0 || !this.deps.online(machineId)) {
+      await this.reconcile(machineId)
+      return []
     }
-    await this.reconcile(
-      machineId,
-      registered,
-      checkoutsFromScan(machineId, registered, result.repositories),
-    )
+    const roots = registered.map((root) => root.path)
+    const number = await this.deps.store.settings.beginCheckoutScan(machineId)
+    const result = await this.deps.scan(machineId, roots)
+    const outcome = await this.reconcile(machineId, { number, roots, ...result })
+    if (outcome === 'dropped') {
+      log.debug('checkout scan dropped after a newer scan was applied', { machineId, number })
+      // Start numbers do not order the machine's looks; ask once more after a drop.
+      // The full cure is a machine sequence number. During link hand-over this
+      // process can lose its link, skip the follow-up as offline, and leave the
+      // newer look missing until the machine's next scan.
+      this.rescanSoon(machineId)
+    }
     return result.diagnostics
   }
 
@@ -272,25 +274,37 @@ export class CheckoutsService {
 
   /** The registrations moved (a repo added or removed): write the roots without scanning. */
   async registrationsChanged(machineId: MachineId): Promise<void> {
-    await this.reconcile(machineId, await this.registeredOn(machineId), {
-      rows: [],
-      reported: new Set(),
-    })
+    await this.reconcile(machineId)
   }
 
   private async reconcile(
     machineId: MachineId,
-    registered: readonly Registered[],
-    scanned: { rows: readonly CheckoutRow[]; reported: ReadonlySet<string> },
-  ): Promise<void> {
-    await this.deps.store.transact(async () => {
+    scan?: {
+      number: number
+      roots: readonly string[]
+      repositories: readonly GitRepositoryWire[]
+    },
+  ): Promise<'applied' | 'dropped'> {
+    return await this.deps.store.transact(async () => {
+      if (scan && !(await this.deps.store.settings.applyCheckoutScan(machineId, scan.number)))
+        return 'dropped'
+      let registered = await this.registeredOn(machineId)
+      const asked = new Set(scan?.roots.map(machinePathKey))
+      const askedRoots = () => registered.filter((root) => asked.has(machinePathKey(root.path)))
+      // Only an accepted scan records origins, in this same transaction. An
+      // origin can move a root's repo id: build checkout rows from the new one.
+      if (scan && (await this.recordOrigins(machineId, askedRoots(), scan.repositories))) {
+        registered = await this.registeredOn(machineId)
+      }
+      const scanned = checkoutsFromScan(machineId, askedRoots(), scan?.repositories ?? [])
       const stored = await this.deps.store.checkouts.ofMachine(machineId)
       const { upserts, removes } = checkoutDiff(machineId, registered, stored, scanned)
-      if (upserts.length === 0 && removes.length === 0) return
+      if (upserts.length === 0 && removes.length === 0) return 'applied'
       // The Authority appends the checkout records the rows reach (POD-6920).
       await this.deps.writer().commit({
         write: async () => await this.deps.store.checkouts.apply(upserts, removes, this.deps.now()),
       })
+      return 'applied'
     })
   }
 
