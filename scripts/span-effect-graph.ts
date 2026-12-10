@@ -1546,6 +1546,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the machine-command half of a revocation (POD-7688), called inside the revoking transaction. The composition root binds it to `MachineCommandService.onMachineDeleted` (relay.ts): two UPDATEs that end the machine's commands, on the store connection and in the same unit of work, then the kind's ended handlers, which run in that transaction by contract and are classified as `CommandEndedHandler` below. The service forgets its in-memory link to the machine through `afterCommit`, so a revocation that rolls back still hands commands over; nothing is sent to the daemon from here.",
   },
+  'apps/server/src/modules/machines/revoke.ts#<module>.onRevoked': {
+    kind: 'contained',
+    why: "The shared machine revocation's hook (POD-8116) ends machine-command rows in the revoking transaction: the serving process calls MachinesDeps.onMachineRevoked, classified above, and the uninstall job calls endCommandsOfDeletedMachine on the same store. Ended handlers run in that unit of work; transport cleanup waits for commit, so rollback leaves no outside effect.",
+  },
+  'apps/server/src/modules/machines/revoke.ts#<module>.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock for the machine revocation audit timestamp; it writes nothing and publishes nothing.',
+  },
   'apps/server/src/hub/pairing.ts#PairingManager.now': {
     kind: 'contained',
     why: "the pairing manager's clock (`Date.now` unless a test injects one), read by `mint` for the code's creation and expiry times and its rate-limit window. It returns a number and touches nothing.",
