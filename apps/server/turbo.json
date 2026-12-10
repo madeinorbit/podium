@@ -2047,6 +2047,7 @@
         "src/modules/members/access-follow-up.test.ts",
         "src/modules/members/access-follow-up.ts",
         "src/modules/memory/conversation-list-fold.test.ts",
+        "src/modules/memory/found-conversations.test.ts",
         "src/modules/memory/lake.test.ts",
         "src/modules/memory/lake.ts",
         "src/modules/memory/search.predicates.test.ts",

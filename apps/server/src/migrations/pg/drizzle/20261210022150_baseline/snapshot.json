@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "6d29689b-3da5-4c53-8bb1-287d4b653f26",
+  "id": "d4ede8ae-0664-4df9-878c-deaba30e79e1",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -3573,6 +3573,19 @@
       "generated": null,
       "identity": null,
       "name": "message_count",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "conversations"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "report_epoch",
       "entityType": "columns",
       "schema": "public",
       "table": "conversations"
@@ -9606,6 +9619,19 @@
       "generated": null,
       "identity": null,
       "name": "harness_descriptors",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machines"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "conversation_scan_diagnostics",
       "entityType": "columns",
       "schema": "public",
       "table": "machines"
@@ -21074,6 +21100,41 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "conversation_segments"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "machine_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "report_epoch",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_conversations_machine_epoch",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "conversations"
     },
     {
       "nameExplicit": true,

@@ -39,6 +39,7 @@ import { createJobKinds } from './modules/jobs/kinds'
 import { defineAttentionPushJob } from './modules/notify/attention-push-job'
 import { memberFacts } from './store/fixtures/test-support'
 import { runJobNow } from './test-support/jobs'
+import { reportFoundConversations } from './test-support/machine-reports'
 import { testStoreRecords } from './test-support/record-writer'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -1661,8 +1662,7 @@ describe('SessionRegistry', () => {
       sessionId,
       resume: { kind: 'codex-thread', value: 'conv-1' },
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-1', agentKind: 'codex', providerId: 'codex-jsonl' }],
       diagnostics: [],
     })
@@ -1898,8 +1898,7 @@ describe('SessionRegistry', () => {
     await attachCurrent(reg, c.send)
     c.sent.length = 0
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-2', agentKind: 'claude-code', providerId: 'claude-code-jsonl' }],
       diagnostics: [],
     })
@@ -1921,7 +1920,7 @@ describe('SessionRegistry', () => {
       )
   })
 
-  it('conversationsChanged updates the latest conversation snapshot and broadcasts it', async () => {
+  it('a found conversation report updates the latest conversation snapshot and broadcasts it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
@@ -1938,8 +1937,7 @@ describe('SessionRegistry', () => {
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(reg, reg.sessionStore.hostMachine!.id, {
       conversations: [{ id: 'conv-3', agentKind: 'codex', providerId: 'codex-jsonl' }],
       diagnostics: [],
     })

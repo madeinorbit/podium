@@ -11,6 +11,7 @@ import { CommittedRows } from './committed-rows'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import {
+  ConversationDiagnosticWire,
   Inventory,
   type MachineComponent,
   MachineHarnessVersion,
@@ -616,6 +617,29 @@ const setHarnessDescriptorsOf = prepared((db, t) =>
   ).prepare(),
 )
 
+/** Scan diagnostics are saved per machine and read through any server process. */
+const scanDiagnostics = preparedFamily((db, t, one: boolean) =>
+  db
+    .select({ diagnostics: t.machines.conversationScanDiagnostics })
+    .from(t.machines)
+    .where(inWorkspace(t.machines, one ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined))
+    .prepare(),
+)
+const setScanDiagnostics = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({ conversationScanDiagnostics: sql.placeholder('diagnostics') })
+      .where(
+        and(
+          liveMachineById(t),
+          sql`CAST(${t.machines.conversationScanDiagnostics} AS text) IS DISTINCT FROM CAST(${sql.placeholder('diagnostics')} AS text)`,
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
 const setBuildOf = prepared((db, t) =>
   captureWrite(
     db
@@ -831,6 +855,7 @@ const replaceRevokedEnrollment = prepared((db, t) =>
         inventoryJson: null,
         harnessVersionsJson: null,
         harnessDescriptors: null,
+        conversationScanDiagnostics: null,
         serviceReportJson: null,
         appVersion: null,
         wireSchemaDigest: null,
@@ -1203,6 +1228,27 @@ export class MachinesRepository {
     await this.committed.write(
       async () =>
         await setHarnessDescriptorsOf(this.db).all({ id, harnessDescriptors: descriptorsJson }),
+      'upsert',
+    )
+  }
+
+  async conversationScanDiagnostics(id?: MachineId): Promise<ConversationDiagnosticWire[]> {
+    const rows = await scanDiagnostics(this.db, id !== undefined).all(
+      id === undefined ? {} : { id },
+    )
+    return rows.flatMap((row) =>
+      row.diagnostics ? ConversationDiagnosticWire.array().parse(JSON.parse(row.diagnostics)) : [],
+    )
+  }
+
+  /** The diagnostics column is outside the synced record and changes no client feed. */
+  async setConversationScanDiagnostics(
+    id: MachineId,
+    diagnostics: ConversationDiagnosticWire[],
+  ): Promise<void> {
+    await this.committed.write(
+      async () =>
+        await setScanDiagnostics(this.db).all({ id, diagnostics: JSON.stringify(diagnostics) }),
       'upsert',
     )
   }

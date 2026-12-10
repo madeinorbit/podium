@@ -511,6 +511,7 @@ describe('ownership over the whole registry (6)', () => {
         const definition = production.get(name)!
         return {
           ...definition,
+          applyMany: undefined,
           apply: async () => {
             applied.push(name)
           },

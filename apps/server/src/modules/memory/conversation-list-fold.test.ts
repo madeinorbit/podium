@@ -16,7 +16,7 @@ import type { WriteContexts } from '../../write-contexts'
  *
  * WHAT THESE TESTS ASSERT ON. `allConversations()` — the accessor the wire
  * actually serves — read AFTER the rollback and with nothing in between that
- * re-reads the database. A fixture that called `onDiscovery` again, or
+ * re-reads the database. A fixture that called `indexConversations` again, or
  * reconciled, would repopulate the list from durable truth and report a pass
  * for a projection that was wrong the whole time.
  *
@@ -68,11 +68,11 @@ describe('the memory conversation list waits for the outermost commit (POD-3366)
 
     await expect(
       store.transact(async () => {
-        await memory.onDiscovery(machine, [conversation('c-rolled-back', 'draft')], [])
+        await memory.indexConversations([conversation('c-rolled-back', 'draft')], machine, 1)
         // The savepoint has been released and the list is already installed
         // today. Read it here, inside the window the bug lived in: the staged
         // layer must show it to its own writer…
-        expect(idsOf((await memory.allConversations()))).toContain('c-rolled-back')
+        expect(idsOf(await memory.allConversations())).toContain('c-rolled-back')
         throw new Error('enclosing span failed')
       }),
     ).rejects.toThrow('enclosing span failed')
@@ -81,22 +81,22 @@ describe('the memory conversation list waits for the outermost commit (POD-3366)
     expect((await store.conversations.index.search({})).map((row) => row.id)).not.toContain(
       'c-rolled-back',
     )
-    expect(idsOf((await memory.allConversations()))).not.toContain('c-rolled-back')
+    expect(idsOf(await memory.allConversations())).not.toContain('c-rolled-back')
   })
 
   it('keeps a discovery whose enclosing span commits (site 9)', async () => {
     const { store, memory } = await build()
 
     await store.transact(async () => {
-      await memory.onDiscovery(machine, [conversation('c-kept', 'draft')], [])
+      await memory.indexConversations([conversation('c-kept', 'draft')], machine, 1)
     })
 
-    expect(idsOf((await memory.allConversations()))).toContain('c-kept')
+    expect(idsOf(await memory.allConversations())).toContain('c-kept')
   })
 
   it('does not serve a meta edit the enclosing span rolled back (site 10)', async () => {
     const { store, memory, writer } = await build()
-    await memory.onDiscovery(machine, [conversation('c-meta', 'original')], [])
+    await memory.indexConversations([conversation('c-meta', 'original')], machine, 1)
 
     await expect(
       store.transact(async () => {
@@ -117,7 +117,7 @@ describe('the memory conversation list waits for the outermost commit (POD-3366)
     // the first edit set would be silently dropped from the value that finally
     // commits. The read-through staged layer is what keeps that honest.
     const { store, memory, writer } = await build()
-    await memory.onDiscovery(machine, [conversation('c-two', 'original')], [])
+    await memory.indexConversations([conversation('c-two', 'original')], machine, 1)
 
     await store.transact(async () => {
       await memory.setConversationMeta(writer(), SYSTEM_READER, { id: 'c-two', name: 'renamed' })

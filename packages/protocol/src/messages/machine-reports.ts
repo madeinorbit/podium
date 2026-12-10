@@ -25,7 +25,7 @@
  * of its body and its largest body. The daemon declares how it stores each kind; the server
  * defines what the report is about and how it is saved.
  */
-import { Inventory } from '@podium/model'
+import { ConversationDiagnosticWire, ConversationDiscoveryWire, Inventory } from '@podium/model'
 import { z } from 'zod'
 import { GitRefTipReport } from './git-watch'
 import {
@@ -366,6 +366,19 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: MachineModelsReport,
     maxBytes: MACHINE_MODELS_REPORT_MAX_BYTES,
+  }),
+  /** One conversation found on the machine's disk; the worker owns the current set. */
+  foundConversation: machineReportKind({
+    kind: 'foundConversation',
+    form: 'value',
+    body: ConversationDiscoveryWire,
+    removal: z.object({ id: z.string() }),
+  }),
+  /** The last scan's diagnostics, cleared by a clean scan. */
+  conversationScanDiagnostics: machineReportKind({
+    kind: 'conversationScanDiagnostics',
+    form: 'value',
+    body: z.object({ diagnostics: z.array(ConversationDiagnosticWire) }),
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

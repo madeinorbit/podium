@@ -3,62 +3,6 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
-      "schema": "ConversationsChangedMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "conversationsChanged",
-        "conversations": [],
-        "diagnostics": []
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"conversationsChanged\",\"conversations\":[],\"diagnostics\":[]}"
-    },
-    {
-      "schema": "ConversationsChangedMessage",
-      "variant": "full",
-      "wire": {
-        "type": "conversationsChanged",
-        "conversations": [
-          {
-            "id": "conversations[0].id",
-            "podiumId": "conversations[0].podiumId",
-            "agentKind": "claude-code",
-            "title": "conversations[0].title",
-            "name": "conversations[0].name",
-            "summary": "conversations[0].summary",
-            "projectPath": "conversations[0].projectPath",
-            "parentConversationId": "conversations[0].parentConversationId",
-            "createdAt": "conversations[0].createdAt",
-            "updatedAt": "conversations[0].updatedAt",
-            "messageCount": 1,
-            "resume": {
-              "kind": "conversations[0].resume.kind",
-              "value": "conversations[0].resume.value"
-            },
-            "providerId": "conversations[0].providerId",
-            "path": "conversations[0].path",
-            "sizeBytes": 1
-          }
-        ],
-        "diagnostics": [
-          {
-            "severity": "warning",
-            "providerId": "diagnostics[0].providerId",
-            "root": "diagnostics[0].root",
-            "path": "diagnostics[0].path",
-            "message": "diagnostics[0].message"
-          }
-        ],
-        "removed": ["removed[0]"]
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"conversationsChanged\",\"conversations\":[{\"id\":\"conversations[0].id\",\"podiumId\":\"conversations[0].podiumId\",\"agentKind\":\"claude-code\",\"title\":\"conversations[0].title\",\"name\":\"conversations[0].name\",\"summary\":\"conversations[0].summary\",\"projectPath\":\"conversations[0].projectPath\",\"parentConversationId\":\"conversations[0].parentConversationId\",\"createdAt\":\"conversations[0].createdAt\",\"updatedAt\":\"conversations[0].updatedAt\",\"messageCount\":1,\"resume\":{\"kind\":\"conversations[0].resume.kind\",\"value\":\"conversations[0].resume.value\"},\"providerId\":\"conversations[0].providerId\",\"path\":\"conversations[0].path\",\"sizeBytes\":1}],\"diagnostics\":[{\"severity\":\"warning\",\"providerId\":\"diagnostics[0].providerId\",\"root\":\"diagnostics[0].root\",\"path\":\"diagnostics[0].path\",\"message\":\"diagnostics[0].message\"}],\"removed\":[\"removed[0]\"]}"
-    },
-    {
       "schema": "DirOp",
       "variant": "minimal",
       "wire": "createFolder",

@@ -12,11 +12,13 @@
  * an approval's execution, a kill receipt, a headless turn, an open-URL
  * answer) are pinned one by one.
  */
-import type { IssueId, MachineId, SessionId } from '@podium/model'
+import type { ConversationDiscoveryWire, IssueId, MachineId, SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { DAEMON_FRAME_PORTS } from './gateway/daemon-frame-routing'
 import { DaemonRequestBroker, type DaemonRequestKind } from './modules/daemon-request'
+import type { MachineReportPorts } from './modules/machine-reports/definitions'
+import { foundConversationReport } from './modules/machine-reports/definitions'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { decideApproval, fileApproval } from './test-support/approvals'
@@ -246,25 +248,24 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       messageCount: i,
     }))
 
+  const applyConversations = (f: Fixture, size: number) =>
+    foundConversationReport.applyMany!(conversations(size) as ConversationDiscoveryWire[], {
+      machineId: f.host,
+      epoch: 1,
+      seq: size,
+      now: Date.now(),
+      later: [],
+      ports: { memory: f.reg.modules.memory } as MachineReportPorts,
+    })
   const scan = (rescan: boolean) =>
     pin(
-      `conversationsChanged (${rescan ? 'known' : 'new'} conversations)`,
+      `foundConversation (${rescan ? 'known' : 'new'} conversations)`,
       async (size) => {
         const f = await fixture(size)
-        if (rescan)
-          await route(f, {
-            type: 'conversationsChanged',
-            conversations: conversations(size),
-            diagnostics: [],
-          })
+        if (rescan) await applyConversations(f, size)
         return f
       },
-      async (f, size) =>
-        await route(f, {
-          type: 'conversationsChanged',
-          conversations: conversations(size),
-          diagnostics: [],
-        }),
+      applyConversations,
       async (f, size) => {
         expect(
           await f.store.conversations.registry.podiumIds(
@@ -277,7 +278,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   // Discovery has fixed work apart from the 100-row change-log INSERT chunks.
   // There is no per-record copy-table write (POD-6228 is superseded).
-  it('conversationsChanged that discovers as many new conversations as the size', async () => {
+  it('foundConversation that discovers as many new conversations as the size', async () => {
     const counts = await measureAtSizes(scan(false))
     const matching = (tally: StatementTally, pattern: RegExp) =>
       [...tally.byQuery].reduce((n, [key, count]) => (pattern.test(key) ? n + count : n), 0)
@@ -294,7 +295,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   // A report of conversations the server knows writes nothing: every row is
   // unchanged, so no change is appended either.
-  it('conversationsChanged that reports as many known conversations as the size', async () => {
+  it('foundConversation that reports as many known conversations as the size', async () => {
     // POD-6920: derived change capture (no build before the write; one drain
     // after it, the registry's writes inside the same commit): 6 -> 4.
     await expectConstantStatements(scan(true), 4)
@@ -303,8 +304,16 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
   // The same discovery path, on the frame a daemon's watcher sends whenever its
   // corpus changes; it re-offers every conversation it holds.
 
-  it('conversationsChanged pin is armed', async () => {
-    await expectArmed(scan(true), 5, plantPerSession)
+  it('foundConversation pin is armed', async () => {
+    await expectArmed(scan(true), 5, (f) => {
+      const memory = f.reg.modules.memory
+      const original = memory.indexConversations.bind(memory)
+      const spy = vi.spyOn(memory, 'indexConversations').mockImplementation(async (...args) => {
+        for (const id of f.ids) await f.store.sessions.getSession(id)
+        return await original(...args)
+      })
+      return () => spy.mockRestore()
+    })
   })
 
   interface Approval extends Fixture {

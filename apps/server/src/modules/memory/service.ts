@@ -12,6 +12,7 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { ConversationPageCursor } from '../../store/conversations/index'
+import { followUpAfterCommit } from '../../store/executor/executor'
 import type { DaemonRequestPort } from '../daemon-request'
 import { type LakeReadSession, TranscriptLake, type TranscriptLakeStorage } from './lake'
 import { MemorySearchService } from './search'
@@ -58,7 +59,6 @@ export interface MemoryServiceDeps {
  * transcript index, subagent evidence repair, and visibility-scoped omni-search.
  */
 export class MemoryService {
-  private latestDiagnostics: ConversationDiagnosticWire[] = []
   private readonly visibility: MemoryVisibilityPolicy
   private readonly searcher: MemorySearchService
   private readonly lake: TranscriptLake
@@ -106,24 +106,37 @@ export class MemoryService {
     return rows
   }
 
-  diagnostics(): ConversationDiagnosticWire[] {
-    return this.latestDiagnostics
+  async diagnostics(machineId?: MachineId): Promise<ConversationDiagnosticWire[]> {
+    return await this.deps.store.machines.conversationScanDiagnostics(machineId)
   }
 
-  async onDiscovery(
+  async reportDiagnostics(
     machineId: MachineId,
-    conversations: ConversationDiscoveryWire[],
     diagnostics: ConversationDiagnosticWire[],
-    removed: string[] = [],
   ): Promise<void> {
-    await this.indexConversations(conversations, machineId, removed)
-    this.latestDiagnostics = diagnostics
+    await this.deps.store.machines.setConversationScanDiagnostics(machineId, diagnostics)
   }
 
-  private async indexConversations(
-    conversations: ConversationDiscoveryWire[],
+  async removeFoundConversation(machineId: MachineId, id: string): Promise<void> {
+    await this.deps.ledger.commit({
+      write: async (scope) => {
+        await this.deps.store.conversations.index.delete(scope, machineId, [id])
+      },
+    })
+  }
+
+  async foundConversationsRestated(machineId: MachineId, epoch: number): Promise<void> {
+    await this.deps.ledger.commit({
+      write: async (scope) => {
+        await this.deps.store.conversations.index.deleteUnrestated(scope, machineId, epoch)
+      },
+    })
+  }
+
+  async indexConversations(
+    conversations: readonly ConversationDiscoveryWire[],
     machineId: MachineId,
-    removed: string[],
+    epoch: number,
   ): Promise<void> {
     // Three batches, in the order the parent links need [POD-6227]: the
     // top-level conversations, then any parent a child names that the report
@@ -183,6 +196,7 @@ export class MemoryService {
             agentKind: conversation.agentKind,
             providerId: conversation.providerId,
             machineId,
+            reportEpoch: epoch,
             ...(conversation.title !== undefined ? { title: conversation.title } : {}),
             ...(conversation.projectPath !== undefined
               ? { projectPath: conversation.projectPath }
@@ -200,10 +214,9 @@ export class MemoryService {
               : {}),
           })),
         )
-        await this.deps.store.conversations.index.delete(scope, machineId, removed)
       },
     })
-    await this.triggerLakeSweep(machineId)
+    await followUpAfterCommit(() => this.triggerLakeSweep(machineId), 'conversation lake sweep')
   }
 
   async searchConversations(

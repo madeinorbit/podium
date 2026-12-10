@@ -321,7 +321,7 @@ export const CONTROL_PLANE_CLASS = {
  * Daemon→server. PTY/agent-runtime streams are stream·live (mirroring the
  * ServerMessage classification for the same shared types — agentExit,
  * transcriptDelta); RPC replies are control·command; transcript paging/mirroring
- * is bulk; conversationsChanged is control·entity (the daemon's discovery push
+ * is bulk; machineReports is control·entity (saved daemon facts
  * feeds the same durable conversation registry).
  */
 export const DAEMON_PLANE_CLASS = {
@@ -384,7 +384,6 @@ export const DAEMON_PLANE_CLASS = {
   // same stream as agentState, not a durable fact about the session. The model, mode and
   // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  conversationsChanged: 'control.entity',
   dirOpResult: 'control.command',
   githubCliResult: 'control.command',
   transcriptMirrorResult: 'bulk.bulk',

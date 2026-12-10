@@ -7,6 +7,7 @@ import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protoc
 import type { GitRefWatch } from '../issues/git-ref-watch'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { MachinesService } from '../machines/service'
+import type { MemoryService } from '../memory/service'
 import type { ReportAfterCommit } from '../sessions/daemon-lifecycle'
 import type { SessionMachineReports } from '../sessions/lifecycle'
 import {
@@ -18,6 +19,13 @@ import {
 
 /** The features of one workspace the kinds apply through. */
 export interface MachineReportPorts {
+  readonly memory: Pick<
+    MemoryService,
+    | 'indexConversations'
+    | 'removeFoundConversation'
+    | 'foundConversationsRestated'
+    | 'reportDiagnostics'
+  >
   readonly sessions: SessionMachineReports
   readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
   /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
@@ -230,6 +238,20 @@ export const machineModelsReport = define({
   apply: (body, ctx) => ctx.ports.machines.applyModelsReport(ctx.machineId, body),
 })
 
+export const foundConversationReport = define({
+  kind: K.foundConversation,
+  subject: 'machine',
+  applyMany: (bodies, ctx) => ctx.ports.memory.indexConversations(bodies, ctx.machineId, ctx.epoch),
+  remove: (body, ctx) => ctx.ports.memory.removeFoundConversation(ctx.machineId, body.id),
+  restated: (ctx) => ctx.ports.memory.foundConversationsRestated(ctx.machineId, ctx.epoch),
+})
+
+export const conversationScanDiagnosticsReport = define({
+  kind: K.conversationScanDiagnostics,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.memory.reportDiagnostics(ctx.machineId, body.diagnostics),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -253,5 +275,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     machineHarnessVersionReport,
     machineDiagnosticReport,
     machineModelsReport,
+    foundConversationReport,
+    conversationScanDiagnosticsReport,
   ])
 }

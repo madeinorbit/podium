@@ -652,6 +652,10 @@ export const conversations = pgTable(
     createdAt: isoTimestamp('created_at').$type<SqliteRow<'conversations'>['createdAt']>(),
     updatedAt: isoTimestamp('updated_at').$type<SqliteRow<'conversations'>['updatedAt']>(),
     messageCount: int8('message_count').$type<SqliteRow<'conversations'>['messageCount']>(),
+    reportEpoch: int8('report_epoch')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'conversations'>['reportEpoch']>(),
     machineId: textC('machine_id').notNull().$type<SqliteRow<'conversations'>['machineId']>(),
     parentConversationId:
       textC('parent_conversation_id').$type<SqliteRow<'conversations'>['parentConversationId']>(),
@@ -659,6 +663,11 @@ export const conversations = pgTable(
   },
   (table) => [
     primaryKey({ name: 'conversations_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_conversations_machine_epoch').on(
+      table.workspaceId,
+      table.machineId,
+      table.reportEpoch,
+    ),
     index('idx_conversations_project_path').on(table.workspaceId, table.projectPath),
     index('idx_conversations_updated_at').on(table.workspaceId, table.updatedAt),
     index('idx_conversations_created_at').on(
@@ -941,8 +950,6 @@ export const effects = pgTable(
       .on(table.workspaceId, table.kind, table.createdAt)
       .where(sql`decision = 'awaiting'`),
     index('idx_effects_unpublished').on(table.workspaceId, table.revision).where(sql`revision = 0`),
-    // A machine's command-backed records, newest first (POD-8015): `podium command list
-    // --machine`. Only those records have a machine, so the index holds no other.
     index('idx_effects_machine')
       .on(table.workspaceId, table.machineId, table.createdAt)
       .where(sql`machine_id IS NOT NULL`),
@@ -1737,6 +1744,20 @@ export const machineCommands = pgTable(
   ],
 )
 
+export const machineLinks = pgTable(
+  'machine_links',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineLinks'>['machineId']>(),
+    holder: textC('holder').notNull().$type<SqliteRow<'machineLinks'>['holder']>(),
+    address: textC('address').notNull().$type<SqliteRow<'machineLinks'>['address']>(),
+    attachedAt: int8('attached_at').notNull().$type<SqliteRow<'machineLinks'>['attachedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineLinks'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_links_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
 export const machineNudges = pgTable(
   'machine_nudges',
   {
@@ -1751,20 +1772,6 @@ export const machineNudges = pgTable(
       name: 'machine_nudges_pk',
       columns: [table.workspaceId, table.machineId, table.topic],
     }),
-  ],
-)
-
-export const machineLinks = pgTable(
-  'machine_links',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineLinks'>['machineId']>(),
-    holder: textC('holder').notNull().$type<SqliteRow<'machineLinks'>['holder']>(),
-    address: textC('address').notNull().$type<SqliteRow<'machineLinks'>['address']>(),
-    attachedAt: int8('attached_at').notNull().$type<SqliteRow<'machineLinks'>['attachedAt']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineLinks'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'machine_links_pk', columns: [table.workspaceId, table.machineId] }),
   ],
 )
 
@@ -1889,6 +1896,9 @@ export const machines = pgTable(
       jsonText('harness_versions_json').$type<SqliteRow<'machines'>['harnessVersionsJson']>(),
     harnessDescriptors:
       jsonText('harness_descriptors').$type<SqliteRow<'machines'>['harnessDescriptors']>(),
+    conversationScanDiagnostics: jsonText('conversation_scan_diagnostics').$type<
+      SqliteRow<'machines'>['conversationScanDiagnostics']
+    >(),
     podiumManaged: boolean('podium_managed')
       .notNull()
       .default(true)

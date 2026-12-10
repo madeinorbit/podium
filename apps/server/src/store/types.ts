@@ -731,6 +731,7 @@ export interface Subscription {
 
 /** One row of the conversation index (camelCase mirror of `conversations`). */
 export interface ConversationIndexRow {
+  reportEpoch?: number
   id: string
   agentKind: string
   providerId: string

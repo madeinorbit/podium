@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportFoundConversations } from './test-support/machine-reports'
 import { relayFeed } from './test-support/relay-feed'
 
 // Registry wiring at the observation seams (docs/spec/conversation-registry.md):
@@ -71,13 +72,12 @@ describe('SessionRegistry conversation registry', () => {
     relayFeed(registry).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     inbox.length = 0
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, 'm1', {
       conversations: [conv('parent-1'), conv('sub-1', { parentConversationId: 'parent-1' })],
       diagnostics: [],
     })
     // Serving is coalesced onto the microtask boundary (POD-1203); this is the
-    // deterministic seam. Without it the last `conversationsChanged` in the inbox
+    // deterministic seam. Without it the last conversation report in the inbox
     // is still the one the ATTACH produced, before the scan committed anything.
     await relayFeed(registry).flush()
     await expect
@@ -104,8 +104,7 @@ describe('SessionRegistry conversation registry', () => {
     expect(sub?.podiumId).not.toBe(parent?.podiumId)
 
     // Re-scan: identities are stable, not re-minted.
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, 'm1', {
       conversations: [conv('parent-1')],
       diagnostics: [],
     })
@@ -140,8 +139,7 @@ describe('SessionRegistry conversation registry', () => {
       resume: { kind: 'claude-session', value: 'native-x' },
     })
     // A discovery scan recorded where the file actually lives (original bucket).
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, registry.sessionStore.hostMachine!.id, {
       conversations: [
         conv('native-x', { path: '/home/u/.claude/projects/-original-spot/native-x.jsonl' }),
       ],

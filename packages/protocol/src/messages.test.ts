@@ -599,7 +599,11 @@ describe('DaemonMessage (daemon -> server)', () => {
       ackRequested: true,
     },
     { type: 'spawnError', sessionId: asSessionId('s1'), message: 'enoent' },
-    { type: 'conversationsChanged', conversations: [conversation], diagnostics: [] },
+    {
+      type: 'machineReports',
+      epoch: 1,
+      items: [{ seq: 1, kind: 'foundConversation', body: conversation }],
+    },
     {
       type: 'machineQueryAnswer',
       id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',

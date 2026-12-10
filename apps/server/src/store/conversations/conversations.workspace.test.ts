@@ -149,6 +149,26 @@ describe('POD-7022 — conversations and search are a workspace’s', () => {
       onlyOwn(like, 'a')
     })
 
+    it('epoch pruning reaches only this workspace and machine', async () => {
+      const before = await rowsOf(stores.b, 'b')
+      await stores.a.conversations.index.upsert(scope, [conversation('a', 1, { reportEpoch: 2 })])
+      await stores.a.conversations.index.upsert(scope, [
+        conversation('a', 4, {
+          id: 'another-machine',
+          machineId: asMachineId('other'),
+          reportEpoch: 1,
+        }),
+      ])
+      await stores.a.conversations.index.deleteUnrestated(scope, MACHINE, 2)
+      expect(
+        await stores.a.conversations.index.records([nat(1), nat(2), 'another-machine']),
+      ).toEqual([
+        expect.objectContaining({ id: nat(1) }),
+        expect.objectContaining({ id: 'another-machine' }),
+      ])
+      expect(await rowsOf(stores.b, 'b')).toEqual(before)
+    })
+
     it('an upsert, a delete and a meta write in A leave B unchanged', async () => {
       const { index } = stores.a.conversations
       // Conversations only B holds.

@@ -457,6 +457,7 @@ export async function createDaemonHostRuntime(args: {
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725). */
   machineReports?: MachineReportSender
+  discoveryReports?: import('./db').DaemonReports
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
   /**
@@ -932,16 +933,19 @@ export async function createDaemonHostRuntime(args: {
         commandEnv: settledCommandEnv,
       }),
   })
-  const discoveryLoop = createDiscoveryLoop({
-    workerClient,
-    send,
-    homeDir,
-    // Every Podium home is scanned too (§10): its directory is that harness's root.
-    extraRoots: () => homeDiscoveryRoots(homes.list()),
-    cachePath: opts.discovery?.cachePath,
-    background: opts.discovery?.background ?? true,
-    intervalMs: opts.discovery?.scanIntervalMs ?? DEFAULT_DISCOVERY_SCAN_INTERVAL_MS,
-  })
+  const discoveryLoop = args.discoveryReports
+    ? createDiscoveryLoop({
+        workerClient,
+        reports: args.discoveryReports,
+        homeDir,
+        // Every Podium home is scanned too (§10): its directory is that harness's root.
+        extraRoots: () => homeDiscoveryRoots(homes.list()),
+        cachePath: opts.discovery?.cachePath,
+        background: opts.discovery?.background ?? true,
+        intervalMs: opts.discovery?.scanIntervalMs ?? DEFAULT_DISCOVERY_SCAN_INTERVAL_MS,
+      })
+    : undefined
+  discoveryLoop?.start()
   const gates = createReattachGates()
   // A native Claude login emits a terminal success line before its credential
   // store is necessarily observable by any portable file detector. Keep the
@@ -966,7 +970,7 @@ export async function createDaemonHostRuntime(args: {
     accountFor: (kind) =>
       harnessAccount(kind, credentialHome, harnessRuntime?.settled()?.commandEnvironment.env ?? {}),
     transcriptRoot: join(identityStateDir, 'transcripts'),
-    onTranscriptDirty: (path) => discoveryLoop.markConversationDirty(path),
+    onTranscriptDirty: (path) => discoveryLoop?.markConversationDirty(path),
     cwdTracker: sessionCwdTracker,
     // Commits and touched files reach the server only on the driver's runtime event stream.
     onGitActivity: (activity) => terminalRuntime?.observe(activity),
@@ -2575,7 +2579,6 @@ export async function createDaemonHostRuntime(args: {
   const startConnectedServices = (): void => {
     if (!kickedOff) {
       kickedOff = true
-      discoveryLoop.start()
       scopeMonitor.start()
       uploadsGcTimer = setInterval(
         () => void sweepUploads(portableStateFence),
@@ -2610,7 +2613,7 @@ export async function createDaemonHostRuntime(args: {
     logForwarding.dispose()
     await ingest.close()
     await agentRelay.close()
-    discoveryLoop.stop()
+    discoveryLoop?.stop()
     scopeMonitor.dispose()
     metricsSampling.close()
     hibernation?.close()

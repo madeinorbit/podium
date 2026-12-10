@@ -84,8 +84,7 @@ describe('stored observations (POD-6765)', () => {
       ).toBe(false)
       expect(await store.sync.maxChangeSeq()).toBe(afterGit)
 
-      await registry.modules.memory.onDiscovery(
-        machine,
+      await registry.modules.memory.indexConversations(
         [
           ConversationDiscoveryWire.parse({
             id: 'native-1',
@@ -100,7 +99,8 @@ describe('stored observations (POD-6765)', () => {
             updatedAt: AT,
           }),
         ],
-        [],
+        machine,
+        1,
       )
       await registry.modules.memory.setConversationMeta(
         registry.issues.reports.store.serverWriter,

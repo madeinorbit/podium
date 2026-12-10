@@ -154,13 +154,6 @@ const DISPATCH: Dispatcher = {
   },
 
   // ---- conversations: discovery is per-machine ----
-  conversationsChanged: (ports, principal, msg) =>
-    ports.conversations.onDiscovery(
-      principal.machine,
-      msg.conversations,
-      msg.diagnostics,
-      msg.removed,
-    ),
   transcriptMirrorResult: (ports, principal, msg) =>
     ports.conversations.onTranscriptMirrorResult(principal.machine, msg),
   // ---- RPC replies: ONE correlator, and it is told WHO answered ----

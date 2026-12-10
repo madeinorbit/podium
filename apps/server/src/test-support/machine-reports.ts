@@ -6,7 +6,11 @@
  * For tests that hand a server a report and look at what it did. A test of the mechanism itself
  * (numbers, epochs, refusals) sends the frames by hand.
  */
-import type { MachineId } from '@podium/model'
+import type {
+  ConversationDiagnosticWire,
+  ConversationDiscoveryWire,
+  MachineId,
+} from '@podium/model'
 import type {
   ControlMessage,
   DaemonMessage,
@@ -97,12 +101,17 @@ export async function reportAnyToServer(
 export async function reportBatchToServer(
   registry: SessionRegistry,
   machineId: MachineId | string,
-  reports: readonly { readonly kind: MachineReportKindName; readonly body: unknown }[],
+  reports: readonly {
+    readonly kind: MachineReportKindName
+    readonly body: unknown
+    readonly removed?: true
+    readonly restated?: true
+  }[],
 ): Promise<void> {
   const link = await linkOf(registry, machineId)
   const items = reports.map((report) => {
     link.seq += 1
-    return { seq: link.seq, kind: report.kind, body: report.body }
+    return { ...report, seq: link.seq }
   })
   await registry.gateway.routeDaemonFrame(machineId as MachineId, {
     type: 'machineReports',
@@ -188,14 +197,20 @@ export function daemonReportHistory(databaseId: string) {
     },
     /** Send reports in one batch with the next numbers, and wait until the server saved them. */
     async send(
-      items: ReadonlyArray<{ kind: string; body: unknown }>,
+      items: ReadonlyArray<{ kind: string; body?: unknown; removed?: true; restated?: true }>,
     ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
       const numbered = items.map((item) => ({ seq: ++issued, ...item }))
       return await this.sendNumbered(numbered)
     },
     /** Send a batch with numbers of the test's choosing (a repeat, or a gap). */
     async sendNumbered(
-      items: ReadonlyArray<{ seq: number; kind: string; body: unknown }>,
+      items: ReadonlyArray<{
+        seq: number
+        kind: string
+        body?: unknown
+        removed?: true
+        restated?: true
+      }>,
     ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
       const top = Math.max(...items.map((item) => item.seq))
       issued = Math.max(issued, top)
@@ -282,4 +297,25 @@ export async function reportInventoryOverSocket(
   }
   await reports.attach(socketReportLink(socket))
   await reports.send(inventoryValueItems(inventory))
+}
+
+/** Disk-discovery input as individual saved values and removals, in one report batch. */
+export async function reportFoundConversations(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  input: {
+    conversations: readonly ConversationDiscoveryWire[]
+    diagnostics: ConversationDiagnosticWire[]
+    removed?: string[]
+  },
+): Promise<void> {
+  await reportBatchToServer(registry, machineId, [
+    ...input.conversations.map((body) => ({ kind: 'foundConversation' as const, body })),
+    ...(input.removed ?? []).map((id) => ({
+      kind: 'foundConversation' as const,
+      body: { id },
+      removed: true as const,
+    })),
+    { kind: 'conversationScanDiagnostics', body: { diagnostics: input.diagnostics } },
+  ])
 }

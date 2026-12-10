@@ -227,7 +227,7 @@ function fakeDeltaWorkerClient(delta: ConversationDelta): DiscoveryWorkerClient 
 
 /**
  * Like fakeDeltaWorkerClient but RECORDS the `full` flag of every `indexRefresh`
- * input, so a test can assert the connect-time + on-demand scans request a full
+ * input, so a test can assert the epoch restatement requests a full
  * snapshot (`full: true`) while the periodic loop forwards only the delta (`full`
  * falsy). Returns the recorder array alongside the client.
  */
@@ -2929,8 +2929,8 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
 })
 
 describe('daemon conversation discovery', () => {
-  it('background quick scan pushes the worker delta as conversationsChanged', async () => {
-    // The periodic scan runs on the worker and emits a delta; conversationsChanged
+  it('background quick scan stores changed and removed conversation reports', async () => {
+    // The periodic scan runs on the worker and emits a delta; reports
     // now carries `conversations`=changed + `removed`. A fake worker client supplies
     // the delta (Node vitest can't spawn the real `.ts` worker that owns discovery.db).
     const changed: ConversationSummaryWire[] = [
@@ -2969,30 +2969,23 @@ describe('daemon conversation discovery', () => {
     try {
       const start = Date.now()
       while (
-        !received.some(
-          (m) =>
-            m.type === 'conversationsChanged' &&
-            m.conversations.some((conversation) => conversation.id === 'sess-bg'),
-        )
+        !received.some((m) => m.type === 'foundConversation' && 'id' in m && m.id === 'sess-bg')
       ) {
-        if (Date.now() - start > 5000) throw new Error('conversationsChanged timed out')
+        if (Date.now() - start > 5000) throw new Error('conversation report timed out')
         await new Promise((r) => setTimeout(r, 20))
       }
-      const delta = received.find(
-        (m): m is Extract<DaemonMessage, { type: 'conversationsChanged' }> =>
-          m.type === 'conversationsChanged',
+      expect(received).toContainEqual(
+        expect.objectContaining({ type: 'foundConversation', id: 'sess-old', removed: true }),
       )
-      // The broadcast carries the delta — changed in `conversations`, pruned ids in `removed`.
-      expect(delta?.removed).toEqual(['sess-old'])
     } finally {
       await daemon.close()
       await new Promise<void>((r) => wss.close(() => r()))
     }
   })
 
-  it('an all-empty worker delta produces NO conversationsChanged broadcast', async () => {
+  it('an all-empty worker delta produces no conversation value report', async () => {
     // The common case every 15s: nothing moved. An empty delta must not fan a
-    // pointless conversationsChanged frame out to every client.
+    // pointless conversation report out to every client.
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3022,19 +3015,16 @@ describe('daemon conversation discovery', () => {
     try {
       // Let several scan ticks fire (interval 20ms); each returns an empty delta.
       await new Promise((r) => setTimeout(r, 200))
-      expect(received.some((m) => m.type === 'conversationsChanged')).toBe(false)
+      expect(received.some((m) => m.type === 'foundConversation' && 'id' in m)).toBe(false)
     } finally {
       await daemon.close()
       await new Promise<void>((r) => wss.close(() => r()))
     }
   })
 
-  it('connect-time kickoff requests a FULL snapshot; periodic ticks request a delta', async () => {
-    // Regression guard for the cold-server-index bug: the connect-time scan MUST
-    // request a full snapshot (full: true) so a fresh/reset server index gets
-    // repopulated even off a warm discovery cache. The periodic loop must keep
-    // requesting deltas (full falsy) so it doesn't re-broadcast the whole list every
-    // tick. We record the `full` flag of each indexRefresh job to prove both.
+  it('only epoch restatement requests a full snapshot; background ticks request deltas', async () => {
+    // A cold server gets one paged restatement from the report handshake. Ordinary startup
+    // and periodic scans ask only for a delta; reconnecting in that epoch owes no full scan.
     const changed: ConversationSummaryWire[] = [
       {
         id: 'sess-full',
@@ -3075,13 +3065,10 @@ describe('daemon conversation discovery', () => {
     await connected
 
     try {
-      // Wait for the connect-time scan to land its full-list conversationsChanged.
+      // Wait for the connect-time scan to land its paged conversation reports.
       const start = Date.now()
       while (
-        !received.some(
-          (m) =>
-            m.type === 'conversationsChanged' && m.conversations.some((c) => c.id === 'sess-full'),
-        )
+        !received.some((m) => m.type === 'foundConversation' && 'id' in m && m.id === 'sess-full')
       ) {
         if (Date.now() - start > 5000) throw new Error('connect-time snapshot timed out')
         await new Promise((r) => setTimeout(r, 20))
@@ -3093,11 +3080,11 @@ describe('daemon conversation discovery', () => {
       await new Promise<void>((r) => wss.close(() => r()))
     }
 
-    // The very first indexRefresh (connect-time) requested a full snapshot.
-    expect(fullFlags[0]).toBe(true)
+    // Only the new report epoch requested a full snapshot.
+    expect(fullFlags.filter(Boolean)).toHaveLength(1)
     // Periodic ticks that followed requested deltas (full falsy), never another full.
     expect(fullFlags.length).toBeGreaterThan(1)
-    expect(fullFlags.slice(1).every((f) => !f)).toBe(true)
+    expect(fullFlags.filter((f) => !f).length).toBeGreaterThan(1)
   })
 })
 

@@ -1,4 +1,3 @@
-import { ConversationDiagnosticWire, ConversationDiscoveryWire } from '@podium/model'
 import { z } from 'zod'
 
 // The conversation projection and the per-machine repo/worktree/directory wires
@@ -7,16 +6,6 @@ import { z } from 'zod'
 // (docs/multi-user-readiness.md §3.1.1/§3.1.4). What stays here is the FRAMES:
 // discovery scans and the constrained repo-op vocabulary. Directory browsing is
 // the `dir.browse` machine query (`machine-queries.ts`, POD-8022).
-
-// Daemon -> server only: file evidence never goes on the client sync feed.
-export const ConversationsChangedMessage = z.object({
-  type: z.literal('conversationsChanged'),
-  conversations: z.array(ConversationDiscoveryWire),
-  diagnostics: z.array(ConversationDiagnosticWire),
-  // Conversation ids pruned this pass. Optional for back-compat: producers that
-  // don't yet emit a delta (and older parsers) stay valid without it.
-  removed: z.array(z.string()).optional(),
-})
 
 // ---- Daemon <-> server: the picker's ONE write path (POD-1295) ----
 // A machine with nothing on its disk yet had no route through "Find a

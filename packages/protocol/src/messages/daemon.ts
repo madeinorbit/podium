@@ -7,7 +7,7 @@ import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
-import { ConversationsChangedMessage, DirOpResultMessage, RepoOpResultMessage } from './discovery'
+import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
 import {
   DirListResultMessage,
   FileAssetResultMessage,
@@ -150,7 +150,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ReattachFailedMessage,
   SessionKillResultMessage,
   AgentContextMessage,
-  ConversationsChangedMessage,
   DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,

@@ -93,7 +93,6 @@ export const DAEMON_FRAME_PORTS = {
   hostMetrics: ['hosts', 'machines'],
 
   // ---- conversation-owned ----
-  conversationsChanged: ['conversations'],
   transcriptMirrorResult: ['conversations'],
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
@@ -240,7 +239,6 @@ export const MACHINE_SCOPE_CARRIER = {
   // The key names a machine-produced topic; the port checks it against THIS machine.
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
-  conversationsChanged: 'principal',
   dirOpResult: 'request-correlated',
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',

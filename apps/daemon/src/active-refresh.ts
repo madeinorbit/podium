@@ -13,7 +13,7 @@ export type ActiveRefreshDeps = {
    * this to `workerClient.runJob('indexRefresh', { paths, ...homeDir/cachePath })`.
    */
   runPathsRefresh: (paths: string[]) => Promise<ConversationDeltaWire>
-  /** Publish the resulting `conversationsChanged` delta to clients. */
+  /** Store the resulting conversation delta as reports. */
   publish: (delta: ConversationDeltaWire) => void
   /** Loud on failure — active refresh must never fail silently. */
   onError: (err: unknown) => void
@@ -38,11 +38,9 @@ export type ActiveRefresh = {
  * the UNION of dirty paths.
  *
  * On coalescing vs. the worker client: `DiscoveryWorkerClient` coalesces in-flight
- * jobs by KIND only, and the periodic delta, the full snapshot, and this paths-flush
- * all share kind `'indexRefresh'`. So a paths-flush requested while another
- * indexRefresh is already in flight resolves to THAT job's result, which may be a
- * superset of the dirty files (a periodic/full result already includes any moved
- * file — its mtime moved → cache miss → it lands in `changed`/the full list).
+ * jobs by KIND only, and the periodic delta and this paths-flush share kind
+ * 'indexRefresh'. A paths-flush while a periodic scan runs resolves to that scan's result.
+ * Epoch snapshots use a separate, uncoalesced request and page their result from the worker.
  * Publishing that superset is still correct (an upsert), and the index is eventually
  * consistent — the next dirty tick re-flushes anything the coalesced result missed.
  * We deliberately do NOT de-coalesce: no test demonstrates a real correctness gap,
@@ -61,7 +59,7 @@ export function createActiveRefresh(deps: ActiveRefreshDeps): ActiveRefresh {
     void deps
       .runPathsRefresh(paths)
       .then((delta) => {
-        if (delta.changed.length || delta.removed.length) deps.publish(delta)
+        deps.publish(delta)
       })
       .catch((err) => deps.onError(err))
   }

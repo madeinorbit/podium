@@ -5973,6 +5973,7 @@ export class SessionRegistry {
         sessions: sessionsSvc.machineReports,
         machineCommands: this.machineCommands,
         gitRefs: this.gitRefWatch,
+        memory,
         machines,
       },
       sessions: sessionsSvc.machineReports,

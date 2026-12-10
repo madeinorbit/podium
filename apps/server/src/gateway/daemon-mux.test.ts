@@ -97,36 +97,6 @@ const sampleFrame = (type: DaemonMessage['type']): DaemonMessage =>
 const PRINCIPAL: MachinePrincipal = inProcessMachinePrincipal(asMachineId('m1'))
 
 describe('the routing table', () => {
-  it('awaits scan discovery completion', async () => {
-    const { ports } = fakePorts()
-    let release!: () => void
-    const discovery = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const onDiscovery = vi.fn(() => discovery)
-    ports.conversations = { ...ports.conversations, onDiscovery }
-    const frame = sampleFrame('conversationsChanged') as Extract<
-      DaemonMessage,
-      { type: 'conversationsChanged' }
-    >
-    let completed = false
-    const routed = muxWith(ports)
-      .routeDaemonFrame(PRINCIPAL, frame)
-      .then(() => {
-        completed = true
-      })
-    expect(onDiscovery).toHaveBeenCalledWith(
-      PRINCIPAL.machine,
-      frame.conversations,
-      frame.diagnostics,
-      frame.removed,
-    )
-    await Promise.resolve()
-    expect(completed).toBe(false)
-    release()
-    await routed
-    expect(completed).toBe(true)
-  })
 
   it('names an owning port for EVERY frame in the ADR 7 daemon inventory', () => {
     // The compile-time `satisfies` proves the table is total over the union; this
@@ -387,7 +357,6 @@ describe('machine scope and the writer class', () => {
     const machineAdjacent = [
       'updateStatus',
       'hostMetrics',
-      'conversationsChanged',
       'machineQueryAnswer',
       'githubCliResult',
       'repoOpResult',

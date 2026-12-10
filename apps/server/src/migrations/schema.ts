@@ -1022,6 +1022,7 @@ export const conversations = sqliteTable(
     createdAt: text('created_at'),
     updatedAt: text('updated_at'),
     messageCount: integer('message_count'),
+    reportEpoch: integer('report_epoch').notNull().default(0),
     machineId: text('machine_id').$type<MachineId>().notNull(),
     /** UNBRANDED: the parent's NATIVE id, same id space as `id` above — the
      *  carve-out `ConversationSummaryWire.parentConversationId` already makes. */
@@ -1030,6 +1031,11 @@ export const conversations = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id], name: 'conversations_pk' }),
+    index('idx_conversations_machine_epoch').on(
+      table.workspaceId,
+      table.machineId,
+      table.reportEpoch,
+    ),
     index('idx_conversations_project_path').on(table.workspaceId, table.projectPath),
     index('idx_conversations_updated_at').on(table.workspaceId, table.updatedAt),
     // Recent conversations by their creation time, and their history pages
@@ -1074,6 +1080,8 @@ export const machines = sqliteTable(
      * synced record.
      */
     harnessDescriptors: text('harness_descriptors'),
+    /** Last conversation scan diagnostics; outside the synced machine record. */
+    conversationScanDiagnostics: text('conversation_scan_diagnostics'),
     /** Pairing mode: managed hosts may receive copied native credentials. */ podiumManaged:
       integer('podium_managed', { mode: 'boolean' }).default(sql`1`).notNull(),
     /**

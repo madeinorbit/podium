@@ -12,6 +12,8 @@
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
  * The machine command result's report takes the command's row with it once the server saved it.
+ * `foundConversation` reads the worker-owned disk index in pages, with removals (POD-8013);
+ * `conversationScanDiagnostics` keeps the last scan diagnostics in the generic table.
  * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
  * (its source aside) stores nothing.
  * `gitRefTip` (POD-7677) keeps its current values in the generic table, one per watched ref.
@@ -57,7 +59,15 @@ import type { ReportStore } from './reports'
 const MACHINE_VALUE_KEY = 'machine'
 
 /** The declared kinds, each the function its store calls. */
+export type FoundConversationPages = () => AsyncIterable<
+  readonly MachineReportBody<'foundConversation'>[]
+>
+
 export interface DaemonReportKinds {
+  readonly foundConversation: ReportValue<MachineReportBody<'foundConversation'>, { id: string }>
+  readonly conversationScanDiagnostics: ReportValue<
+    MachineReportBody<'conversationScanDiagnostics'>
+  >
   readonly sessionAgentState: ReportValue<MachineReportBody<'sessionAgentState'>>
   readonly sessionObserverIdentity: ReportValue<MachineReportBody<'sessionObserverIdentity'>>
   readonly sessionProviderRebound: ReportEvent<MachineReportBody<'sessionProviderRebound'>>
@@ -84,6 +94,8 @@ export interface DaemonReportKinds {
 export interface DaemonReports {
   readonly store: MachineReportStore
   readonly kinds: DaemonReportKinds
+  /** Bound to the discovery worker before the report sender connects. */
+  setFoundConversationSource(pages: FoundConversationPages): void
 }
 
 const byDatabase = new WeakMap<DaemonDatabase, DaemonReports>()
@@ -107,7 +119,17 @@ export function machineReportsOf(reports: ReportStore): DaemonReports {
   let found = byDatabase.get(reports.db)
   if (!found) {
     const store = openMachineReportStore(reports.db, reports)
-    found = { store, kinds: declareDaemonReportKinds(reports.db, store) }
+    let pages: FoundConversationPages | undefined
+    found = {
+      store,
+      kinds: declareDaemonReportKinds(reports.db, store, () => {
+        if (!pages) throw new Error('conversation discovery source is not bound')
+        return pages()
+      }),
+      setFoundConversationSource(source) {
+        pages = source
+      },
+    }
     byDatabase.set(reports.db, found)
   }
   return found
@@ -117,6 +139,7 @@ export function machineReportsOf(reports: ReportStore): DaemonReports {
 function declareDaemonReportKinds(
   db: DaemonDatabase,
   store: MachineReportStore,
+  conversationPages: FoundConversationPages,
 ): DaemonReportKinds {
   const { sql } = connectionOf(db)
   const agentStates = sql.prepare('SELECT session_id, state FROM session_agent_state')
@@ -132,6 +155,13 @@ function declareDaemonReportKinds(
   )
   const kinds = MACHINE_REPORT_KINDS
   return {
+    foundConversation: store.value(kinds.foundConversation, {
+      key: (body) => body.id,
+      source: { pages: conversationPages },
+    }),
+    conversationScanDiagnostics: store.value(kinds.conversationScanDiagnostics, {
+      key: () => MACHINE_VALUE_KEY,
+    }),
     sessionAgentState: store.value(kinds.sessionAgentState, {
       key: (body) => body.sessionId,
       source: {

@@ -285,6 +285,7 @@ CREATE TABLE "conversations" (
 	"created_at" timestamp(3) with time zone,
 	"updated_at" timestamp(3) with time zone,
 	"message_count" bigint,
+	"report_epoch" bigint DEFAULT 0 NOT NULL,
 	"machine_id" text COLLATE "C" NOT NULL,
 	"parent_conversation_id" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
@@ -938,6 +939,7 @@ CREATE TABLE "machines" (
 	"inventory_json" json,
 	"harness_versions_json" json,
 	"harness_descriptors" json,
+	"conversation_scan_diagnostics" json,
 	"podium_managed" boolean DEFAULT true NOT NULL,
 	"update_channel" text COLLATE "C" DEFAULT 'stable' NOT NULL,
 	"update_channel_override" text COLLATE "C",
@@ -2188,6 +2190,7 @@ CREATE INDEX "idx_conversation_incarnations_active" ON "conversation_segment_inc
 CREATE INDEX "conversation_segment_incarnations_native" ON "conversation_segment_incarnations" ("workspace_id","machine_id","native_id","sequence");--> statement-breakpoint
 CREATE INDEX "conversation_segments_podium" ON "conversation_segments" ("workspace_id","podium_id","seq_in_conv");--> statement-breakpoint
 CREATE INDEX "conversation_segments_path" ON "conversation_segments" ("workspace_id","path");--> statement-breakpoint
+CREATE INDEX "idx_conversations_machine_epoch" ON "conversations" ("workspace_id","machine_id","report_epoch");--> statement-breakpoint
 CREATE INDEX "idx_conversations_project_path" ON "conversations" ("workspace_id","project_path");--> statement-breakpoint
 CREATE INDEX "idx_conversations_updated_at" ON "conversations" ("workspace_id","updated_at");--> statement-breakpoint
 CREATE INDEX "idx_conversations_created_at" ON "conversations" ("workspace_id",coalesce("created_at", '-infinity'::timestamptz),"id");--> statement-breakpoint

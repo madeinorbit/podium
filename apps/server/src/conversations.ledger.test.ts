@@ -14,6 +14,7 @@ import type { MemoryReaderView } from './modules/memory/service'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { feedDelta } from './test-support/feed-delta'
+import { reportFoundConversations } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { relayFeed } from './test-support/relay-feed'
@@ -93,8 +94,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
       machineId?: string
     } = {},
   ): Promise<void> {
-    await registry.gateway.routeDaemonFrame(opts.machineId ?? 'm1', {
-      type: 'conversationsChanged',
+    await reportFoundConversations(registry, opts.machineId ?? 'm1', {
       conversations,
       diagnostics: opts.diagnostics ?? [],
       ...(opts.removed ? { removed: opts.removed } : {}),

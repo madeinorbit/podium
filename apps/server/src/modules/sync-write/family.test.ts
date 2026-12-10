@@ -1,4 +1,5 @@
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportFoundConversations } from '../../test-support/machine-reports'
 /**
  * THE SYNC FAMILY BUILDER AND ITS FIRST FAMILIES (POD-6412, plan Task 16).
  *
@@ -121,8 +122,7 @@ describe('the sync families on the entry point', () => {
   it('conversations.setMeta writes the conversation row with provenance', async () => {
     const o = await makeOracle()
     const machineId = o.store.hostMachine!.id
-    await o.reg.gateway.routeDaemonFrame(machineId, {
-      type: 'conversationsChanged',
+    await reportFoundConversations(o.reg, machineId, {
       conversations: [{ id: 'conv-6412', agentKind: 'claude-code', providerId: 'p' } as never],
       diagnostics: [],
     })

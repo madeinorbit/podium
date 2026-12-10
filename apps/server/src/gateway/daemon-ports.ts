@@ -20,13 +20,7 @@
  * from a machine other than the one the request was sent to (POD-1175).
  */
 
-import type {
-  ConversationDiagnosticWire,
-  ConversationDiscoveryWire,
-  MachineId,
-  SessionId,
-  WorkspaceId,
-} from '@podium/model'
+import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type { DaemonPtyInputBatch, DaemonPtyOutputBatch, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, SessionsDaemonFrame } from './daemon-frame-routing'
@@ -124,12 +118,6 @@ export interface HostsDaemonPort {
 /** CONVERSATIONS. Discovery is per-machine; the mirror read is request-correlated
  *  and settles through the same correlator, so it takes the answering machine. */
 export interface ConversationsDaemonPort {
-  onDiscovery(
-    machineId: MachineId,
-    conversations: ConversationDiscoveryWire[],
-    diagnostics: ConversationDiagnosticWire[],
-    removed?: string[],
-  ): void | Promise<void>
   onTranscriptMirrorResult(machineId: MachineId, msg: DaemonFrame<'transcriptMirrorResult'>): void
   triggerLakeSweep(machineId: MachineId): void
 }

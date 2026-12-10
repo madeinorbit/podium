@@ -70,13 +70,9 @@ describe('metadata oplog e2e (live server)', () => {
     expect(client.inbox.filter((m) => m.type === 'feedResume')).toHaveLength(1)
     expect(
       client.inbox.filter((m) =>
-        [
-          'feedBootstrap',
-          'issuesChanged',
-          'conversationsChanged',
-          'automationsChanged',
-          'automationRunsChanged',
-        ].includes(m.type),
+        ['feedBootstrap', 'issuesChanged', 'automationsChanged', 'automationRunsChanged'].includes(
+          m.type,
+        ),
       ),
     ).toEqual([])
   })

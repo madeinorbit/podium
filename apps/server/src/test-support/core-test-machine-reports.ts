@@ -25,6 +25,8 @@ export type CoreMachineReportsOp =
   | { op: 'items'; machineId: string }
   | { op: 'diagnostics'; machineId: string }
   | { op: 'diagnosticRepo'; machineId: string }
+  | { op: 'foundRows'; machineId: string }
+  | { op: 'scanDiagnostics'; machineId: string }
 
 export function coreTestMachineReports(registry: SessionRegistry) {
   const store = registry.sessionStore
@@ -48,6 +50,8 @@ export function coreTestMachineReports(registry: SessionRegistry) {
   return async (op: CoreMachineReportsOp): Promise<unknown> => {
     const machineId = asMachineId(op.machineId)
     answer = undefined
+    if (op.op === 'foundRows') return await registry.modules.memory.allConversations()
+    if (op.op === 'scanDiagnostics') return await registry.modules.memory.diagnostics(machineId)
     if (op.op === 'diagnosticRepo') {
       await store.repos.addRepo('/repo', machineId)
       return true

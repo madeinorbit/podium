@@ -973,22 +973,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.conversationsChanged',
-    schema: DaemonMessage,
-    value: {
-      type: 'conversationsChanged',
-      conversations: [
-        {
-          ...CONVERSATION_SUMMARY_FULL,
-          path: '/home/u/.claude/projects/x/native-1.jsonl',
-          sizeBytes: 999,
-        },
-      ],
-      diagnostics: [],
-      removed: [],
-    },
-  },
-  {
     // A folder listing now travels as the answer to a `dir.browse` machine query (POD-8022).
     name: 'frame.machineQueryAnswer',
     schema: DaemonMessage,
