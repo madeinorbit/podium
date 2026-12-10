@@ -709,7 +709,7 @@
         "src/migrations/customer-upgrade-fixture.test.ts",
         "src/migrations/dead-sync-feed.test.ts",
         "src/migrations/drizzle-manifest.generated.ts",
-        "src/migrations/drizzle/20261210064003_remove-chat-bridge/upgrade-fixture.json",
+        "src/migrations/drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json",
         "src/migrations/drop-legacy-message-status.test.ts",
         "src/migrations/drop-server-terminal-proof.test.ts",
         "src/migrations/first-flights.test.ts",
