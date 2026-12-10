@@ -1325,6 +1325,22 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The repository-root source write handed to its comparison wrapper; its body is supplied and analysed at the call site.',
   },
+  'apps/server/src/modules/checkouts/service.ts#CheckoutsDeps.commitRepoWrite': {
+    kind: 'contained',
+    why: 'The checkout origin write joins the reconciliation transaction through IssueService.commitRepoWrite and its Ledger writer; the supplied write is analysed at its call site and subscriber delivery waits for the outermost commit.',
+  },
+  'apps/server/src/store/repos.ts#RepoWrite.RepoWrite': {
+    kind: 'opaque',
+    why: 'The repository supplies its own prepared SQL write factories in this file; their bodies are analysed where declared and their statements use the enclosing workspace transaction.',
+  },
+  'apps/server/src/store/repos.ts#RepoReturningWrite.RepoReturningWrite': {
+    kind: 'opaque',
+    why: 'The repository supplies its own prepared SQL write factories with returning rows in this file; their bodies are analysed where declared and their statements use the enclosing workspace transaction.',
+  },
+  'apps/server/src/store/repos.ts#ReposRepository.assignRepoIdToIssuesUnder': {
+    kind: 'contained',
+    why: 'The store injects IssuesRepository.assignRepoIdToIssuesUnder, which reads and updates issue identity through the same workspace handle and write funnel; it contacts no machine, provider or file store.',
+  },
   'apps/server/src/store/conversations/registry.ts#ConversationRegistryRepository.sessionRecordWrite':
     {
       kind: 'opaque',
