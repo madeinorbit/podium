@@ -109,6 +109,9 @@ export const MACHINE_COMMAND_KINDS = [
   'peek.clean',
   'home.ensure',
   'session.remove',
+  'branch.tips',
+  'branch.export',
+  'branch.import',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -950,3 +953,148 @@ export const PeekCleanCommandResult = z.object({
   truncated: z.literal(true).optional(),
 })
 export type PeekCleanCommandResult = z.infer<typeof PeekCleanCommandResult>
+
+/**
+ * BRINGING AN ISSUE'S BRANCH TO ANOTHER MACHINE (POD-8071): three commands in a row, each created
+ * by the end of the one before it. The subject is the SOURCE machine, a repository path there and
+ * a commit, never a repository id (a checkout with no origin has none). No branch of the target is
+ * created or moved: what arrives is objects, and the run that follows starts from the commit id.
+ *
+ * - `branch.tips` on the TARGET (reads only). Round 1 names `candidates` (ref names: the parent
+ *   branch and the issue's branch): the tips it has for them and up to
+ *   {@link BRANCH_TIPS_ANCESTORS} ancestors of each, at most {@link BRANCH_TIPS_MAX} ids. Round 2
+ *   names `ask` (the source's own tips): the ones it has.
+ * - `branch.export` on the SOURCE (reads only): the commits of `commit` the target lacks, cut
+ *   against the part of `basis` the source has, as a git pack written as the command file
+ *   `bundle`. `empty`: every wanted commit is in the basis, and no file is written. Round 1 with
+ *   no basis commit left fails `no-common-base` with the source's own tips; round 2 with none left
+ *   packs the whole history. Larger than {@link BRANCH_BUNDLE_MAX_BYTES}: `too-large`.
+ * - `branch.import` on the TARGET: the objects of the file `bundle` into the repository (no ref is
+ *   created or moved); `tip` must then exist.
+ *
+ * Each daemon handler ends itself after its own limit (`timed-out`): tips
+ * {@link BRANCH_TIPS_LIMIT_MS}, export and import {@link BRANCH_TRANSFER_LIMIT_MS}.
+ */
+/** How many ancestors of each candidate `branch.tips` and a round-1 `no-common-base` list. */
+export const BRANCH_TIPS_ANCESTORS = 200
+/** The most commit ids one tips list holds (a result stays well under 64 KB). */
+export const BRANCH_TIPS_MAX = 1000
+/** The daemon's own limit for one `branch.tips`. */
+export const BRANCH_TIPS_LIMIT_MS = 60_000
+/** The daemon's own limit for one `branch.export` and one `branch.import`. */
+export const BRANCH_TRANSFER_LIMIT_MS = 15 * 60_000
+/** The largest pack a transfer carries. */
+export const BRANCH_BUNDLE_MAX_BYTES = 64 * 1024 * 1024
+/** The command file that carries the pack from the export to the import. */
+export const BRANCH_BUNDLE_FILE = 'bundle'
+
+/**
+ * Why a leg failed, as the daemon names it. `repo-busy` and `git-locked` are POD-8176's;
+ * `timed-out` is the handler's own limit; `missing-commit` is a `commit` the source cannot
+ * resolve, or a `tip` the import did not make exist.
+ */
+export const BRANCH_TRANSFER_REASONS = [
+  'no-common-base',
+  'too-large',
+  'timed-out',
+  'repo-busy',
+  'git-locked',
+  'missing-repository',
+  'missing-commit',
+  'tips-failed',
+  'export-failed',
+  'import-failed',
+] as const
+export type BranchTransferReason = (typeof BRANCH_TRANSFER_REASONS)[number]
+
+const BranchSha = PeekSha
+/** A ref name on the source, or a commit id (the daemon refuses one that reads as an option). */
+const BranchRev = z.string().min(1).max(512)
+const BranchPath = z.string().min(1).max(4096)
+
+/**
+ * WHAT A TRANSFER IS FOR, carried in every leg's body so each end handler finds it in the command
+ * that ended (the ids are derived: no table). Never a secret. Daemons ignore it.
+ */
+export const BranchTransferFacts = z.object({
+  /** `<session id>:<run number>`: one transfer of one run. */
+  id: z.string().min(1).max(600),
+  for: z.enum(['start', 'resume']),
+  sessionId: z.string().min(1).max(512),
+  issueId: z.string().min(1).max(256),
+  sourceMachineId: z.string().min(1).max(256),
+  sourceRepoPath: BranchPath,
+  targetMachineId: z.string().min(1).max(256),
+  /** The repository's path on the target (absent until a clone named it). */
+  targetRepoPath: BranchPath.optional(),
+  /** What the target needs: a commit id, or a ref name the export resolves on the source. */
+  commit: BranchRev,
+  /** Ref names both sides may share: the parent branch and the issue's branch. */
+  candidates: z.array(BranchRev).min(1).max(8),
+  /** A resume: the run that failed `missing-branch`, whose start the next run repeats. */
+  retryOf: z.string().min(1).max(600).optional(),
+  /** Each leg must reach its machine by then (a person's start); absent: it waits. */
+  startByMs: z.number().int().positive().optional(),
+})
+export type BranchTransferFacts = z.infer<typeof BranchTransferFacts>
+
+export const BranchTipsCommandBody = z.union([
+  z.object({
+    round: z.literal(1),
+    repoPath: BranchPath,
+    candidates: z.array(BranchRev).min(1).max(8),
+    transfer: BranchTransferFacts,
+  }),
+  z.object({
+    round: z.literal(2),
+    repoPath: BranchPath,
+    ask: z.array(BranchSha).max(BRANCH_TIPS_MAX),
+    transfer: BranchTransferFacts,
+  }),
+])
+export type BranchTipsCommandBody = z.infer<typeof BranchTipsCommandBody>
+export const BranchTipsCommandResult = z.object({
+  have: z.array(BranchSha).max(BRANCH_TIPS_MAX),
+})
+export type BranchTipsCommandResult = z.infer<typeof BranchTipsCommandResult>
+
+export const BranchExportCommandBody = z.object({
+  round: z.union([z.literal(1), z.literal(2)]),
+  repoPath: BranchPath,
+  commit: BranchRev,
+  basis: z.array(BranchSha).max(BRANCH_TIPS_MAX),
+  /** The ref names whose tips a round-1 `no-common-base` answers. */
+  candidates: z.array(BranchRev).min(1).max(8),
+  transfer: BranchTransferFacts,
+})
+export type BranchExportCommandBody = z.infer<typeof BranchExportCommandBody>
+/**
+ * What the export made: `tip`, the commit id `commit` resolved to; `empty`, nothing to carry (no
+ * file). A round-1 `no-common-base` failure carries `tips`, the source's own tips and ancestors.
+ */
+export const BranchExportCommandResult = z.object({
+  tip: BranchSha,
+  empty: z.boolean(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+})
+export type BranchExportCommandResult = z.infer<typeof BranchExportCommandResult>
+export const BranchExportFailure = z.object({
+  tips: z.array(BranchSha).max(BRANCH_TIPS_MAX).optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  error: z.string().max(2000).optional(),
+  lockFile: z.string().max(4096).optional(),
+})
+export type BranchExportFailure = z.infer<typeof BranchExportFailure>
+
+export const BranchImportCommandBody = z.object({
+  repoPath: BranchPath,
+  tip: BranchSha,
+  transfer: BranchTransferFacts,
+})
+export type BranchImportCommandBody = z.infer<typeof BranchImportCommandBody>
+export const BranchImportCommandResult = z.object({
+  tip: BranchSha,
+  /** The commit was there already: the file was not read. */
+  existed: z.boolean().optional(),
+})
+export type BranchImportCommandResult = z.infer<typeof BranchImportCommandResult>

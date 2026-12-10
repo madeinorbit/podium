@@ -184,6 +184,11 @@ export const SessionRunWish = z.object({
   replace: z.literal(true).optional(),
   /** What the start wrote to its issue, for the end of its work folder (POD-8068). */
   issueWorktree: IssueWorktreeWrite.optional(),
+  /**
+   * This run follows a branch transfer (POD-8071): a `missing-branch` end is final, and no second
+   * transfer is started for it. The loop guard: at most one transfer per start.
+   */
+  afterTransfer: z.literal(true).optional(),
 })
 export type SessionRunWish = z.infer<typeof SessionRunWish>
 

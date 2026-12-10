@@ -107,7 +107,7 @@ class LimitReached extends Error {
  * the command `timed-out`, the cancel `cancelled`. A git step that is under way finishes in the
  * background (it holds the repository lock until then); its effect is one a later run finds.
  */
-async function bounded(
+export async function bounded(
   context: CommandRunContext,
   limit: AbortSignal,
   work: (signal: AbortSignal) => Promise<CommandRunOutcome>,
