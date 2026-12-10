@@ -40,6 +40,7 @@ import { appRouter } from './router'
 import { memberFacts } from './store/fixtures/test-support'
 import { issueRowFixture } from './test-support/issue-row'
 import { seedRows } from './test-support/seed-rows'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 const { startServer } = await import('./server')
 const { SessionRegistry } = await import('./relay')
@@ -275,7 +276,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             })
             resident.issueId = issueId
             resident.status = 'hibernated'
-            await store.sessions.upsertSession(scope, resident.toRow())
+            await seedSessionRow(store, scope, resident.toRow())
           })
           const send = (message: import('@podium/protocol/daemon').ControlMessage) => {
             if (message.type !== 'machineQuery' || message.kind !== 'file.search') return
