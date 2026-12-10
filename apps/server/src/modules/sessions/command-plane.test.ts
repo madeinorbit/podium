@@ -445,7 +445,10 @@ describe('held chat uploads (POD-2148)', () => {
     expect(await o.reg.modules.pendingUploads.meta(ref.id)).not.toHaveProperty('claimed')
   })
 
-  it('a send claims its uploads after their row write commits, then queues one file-bearing message', async () => {
+  it.each([
+    'sendText',
+    'resumeAndSend',
+  ] as const)('a send claims its uploads after their row write commits (%s)', async (proc) => {
     const o = await makeOracle()
     await provisionHost(o)
     const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
@@ -471,8 +474,10 @@ describe('held chat uploads (POD-2148)', () => {
     }
 
     // Through the router, whose capability carries the sender's attribution.
-    const first = await o.call.sessions.sendText(send)
-    const again = await o.call.sessions.sendText(send)
+    const started = performance.now()
+    const first = await o.call.sessions[proc](send)
+    console.info(`${proc} uploaded-file send ms: ${(performance.now() - started).toFixed(1)}`)
+    const again = await o.call.sessions[proc](send)
 
     expect(first).toMatchObject({ ok: true })
     expect(again).toMatchObject({ ok: true })

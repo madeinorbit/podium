@@ -698,9 +698,10 @@ const INTERRUPTED_SEND: SubstrateOutcome = {
 export async function prepareSendUploads(
   ctx: SessionCommandCtx,
   input: { sessionId: SessionId; attachments?: readonly RuntimeAttachmentRef[] },
+  proc: string,
 ): Promise<string | undefined> {
   if (!input.attachments?.some((attachment) => attachment.path === undefined)) return
-  const target = await ctx.target(input.sessionId, 'sessions.sendText')
+  const target = await ctx.target(input.sessionId, proc)
   // The handler preserves its existing refusal for these targets and claims nothing.
   if (
     !target ||

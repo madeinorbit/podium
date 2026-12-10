@@ -230,6 +230,12 @@ then deletes the source. Its final checkpoint saves the panel entry and clears `
 together. Requests begin every file in one write and wait once, outside any enclosing write,
 for at most 20 seconds. They subscribe to the existing workspace job wake-up; move commits
 publish that signal too, because a release's final row write creates no client record.
+Synced sends select this prerequisite only for held uploads. The entry first checks the
+receipt in its normal locked write; a replay skips the prerequisite. A fresh file send leaves
+that empty unit, commits the claim's row/job write, waits outside every write, then re-enters
+the receipt/message transaction. Inside that transaction the claim seam accepts only the
+completed row/panel state and never waits. A timeout queues no message and records no receipt,
+so the same send id can retry. No residency ownership changes here.
 There is no polling loop. A healthy send adds the worker wake-up and completion signal
 latency; a send or launch with files needs a background worker. Delivery reads return
 `moving` to the existing retry path. A claiming file is kept during draft compensation;

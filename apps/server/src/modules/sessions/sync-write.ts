@@ -290,7 +290,7 @@ function registerPlaneCommand(
                 overrideFor(ctx.confirmed),
                 ctx.ledger,
               )
-              const refusal = await prepareSendUploads(plane, input)
+              const refusal = await prepareSendUploads(plane, input, name)
               return refusal === undefined
                 ? undefined
                 : { result: { ok: false, reason: refusal, disposition: 'dead_letter' } }
