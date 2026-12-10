@@ -1,6 +1,12 @@
 /** Machine commands on the daemon (POD-7688): the kinds a feature registers, and the runner. */
 export {
+  CommandFileClient,
+  CommandFileReadError,
+  type CommandFileReader,
+} from './command-files'
+export {
   type CommandBodySchema,
+  type CommandFileReadOptions,
   type CommandCheckOutcome,
   type CommandKindDefinition,
   type CommandKinds,
@@ -9,9 +15,13 @@ export {
   type CommandRunOutcome,
   createCommandKinds,
   machineCommandKinds,
+  NO_COMMAND_FILES,
   registerCommandKind,
 } from './kinds'
 export {
   MachineCommandRunner,
   type MachineCommandRunnerDeps,
 } from './runner'
+
+// Kinds that need no part of the daemon register at module load (POD-8060: saving a file).
+import './file-write'

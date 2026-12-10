@@ -29,11 +29,19 @@ import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
   MACHINE_COMMAND_UNKNOWN_KIND,
   type MachineCommandCancelMessage,
+  type MachineCommandFileDataMessage,
   type MachineCommandMessage,
   type MachineCommandsResumeMessage,
 } from '@podium/protocol/daemon'
+import { open } from 'node:fs/promises'
 import type { HeldMachineCommand, MachineCommandEnd, MachineCommandStore } from '../db'
-import type { CommandKindDefinition, CommandKinds, CommandRunContext } from './kinds'
+import type { CommandFileClient } from './command-files'
+import {
+  type CommandKindDefinition,
+  type CommandKinds,
+  type CommandRunContext,
+  NO_COMMAND_FILES,
+} from './kinds'
 
 const log = createLogger('daemon:machine-commands')
 
@@ -48,6 +56,8 @@ export interface MachineCommandRunnerDeps {
   readonly send: (message: DaemonMessage) => void
   /** The link is up and the server accepted {@link CAP_MACHINE_COMMANDS_V1}. */
   readonly linked: () => boolean
+  /** Reads a running command's files from the server (POD-8060). */
+  readonly files?: CommandFileClient
 }
 
 interface ActiveRun {
@@ -69,10 +79,16 @@ export class MachineCommandRunner {
     this.pump()
   }
 
-  /** The link is up: state the mark. */
+  /** The link is up: state the mark, and ask again for the file chunks the link lost. */
   linkUp(): void {
     if (this.closed || !this.deps.linked()) return
     this.sendMark()
+    this.deps.files?.linkUp()
+  }
+
+  /** A chunk of a running command's file, or the server's refusal (POD-8060). */
+  onFileData(message: MachineCommandFileDataMessage): void {
+    this.deps.files?.answer(message)
   }
 
   onCommand(message: MachineCommandMessage): void {
@@ -218,6 +234,7 @@ export class MachineCommandRunner {
       partition: command.partition,
       signal,
       repeated: command.state === 'running',
+      ...this.fileReads(command.id, signal),
     }
     if (command.state === 'running') {
       await this.recover(command, kind, body, context)
@@ -244,6 +261,28 @@ export class MachineCommandRunner {
     }
     if (!this.deps.store.start(command.id)) return
     await this.run(command.id, kind, body, context)
+  }
+
+  /** A command's file reads, through the daemon's one file client. */
+  private fileReads(
+    commandId: string,
+    signal: AbortSignal,
+  ): Pick<CommandRunContext, 'readFile' | 'readFileTo'> {
+    const files = this.deps.files
+    if (files === undefined) return NO_COMMAND_FILES
+    const either = (other: AbortSignal | undefined): AbortSignal =>
+      other === undefined ? signal : AbortSignal.any([signal, other])
+    return {
+      readFile: async (name, opts) => await files.read(commandId, name, either(opts?.signal)),
+      readFileTo: async (name, path, opts) => {
+        const handle = await open(path, 'w')
+        try {
+          return await files.readTo(commandId, name, handle, either(opts?.signal))
+        } finally {
+          await handle.close()
+        }
+      },
+    }
   }
 
   /** A command found `running` at the start: what its kind says to do. */

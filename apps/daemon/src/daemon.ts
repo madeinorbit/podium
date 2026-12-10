@@ -28,7 +28,12 @@ import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
-import { createCommandKinds, MachineCommandRunner, machineCommandKinds } from './machine-commands'
+import {
+  CommandFileClient,
+  createCommandKinds,
+  MachineCommandRunner,
+  machineCommandKinds,
+} from './machine-commands'
 import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
@@ -226,6 +231,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     databaseId,
     send: (message) => connection?.send(message),
     linked: () => connection?.acceptsMachineCommands() ?? false,
+    // A running command's files, read from the server over the link (POD-8060).
+    files: new CommandFileClient({ send: (message) => connection?.send(message) }),
   })
   // THE AGENT STATE THE DAEMON OWNS (POD-7682): one state per session, kept in the daemon
   // database with its machine report in one transaction.

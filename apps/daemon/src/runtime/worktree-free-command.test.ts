@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorktreeFreeCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { CommandRunContext } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
 import { worktreeFreeCommand } from './worktree-free-command'
 
 const GIT_ENV = {
@@ -34,6 +34,7 @@ function context(opts: { aborted?: boolean } = {}): CommandRunContext {
     partition: 'worktree:x',
     signal: controller.signal,
     repeated: false,
+    ...NO_COMMAND_FILES,
   }
 }
 

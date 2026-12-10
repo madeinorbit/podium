@@ -20,6 +20,28 @@ export interface CommandRunContext {
    * earlier run may have done part of the work.
    */
   readonly repeated: boolean
+  /**
+   * The command's file `name` (POD-8060), read from the server over the link while it runs. It
+   * rejects when the signal aborts or the server refuses (`command-ended`, `no-such-file`, ...).
+   */
+  readFile(name: string, opts?: CommandFileReadOptions): Promise<Uint8Array>
+  /** The command's file `name`, written to `path` (created or replaced); its size. */
+  readFileTo(name: string, path: string, opts?: CommandFileReadOptions): Promise<number>
+}
+
+export interface CommandFileReadOptions {
+  /** Stops the read too (the kind's own time limit); the command's signal always does. */
+  readonly signal?: AbortSignal
+}
+
+/** The file reads of a context with no link to read through (a test of a kind with no files). */
+export const NO_COMMAND_FILES: Pick<CommandRunContext, 'readFile' | 'readFileTo'> = {
+  readFile: async (name) => {
+    throw new Error(`this command cannot read its file '${name}' here`)
+  },
+  readFileTo: async (name) => {
+    throw new Error(`this command cannot read its file '${name}' here`)
+  },
 }
 
 /**

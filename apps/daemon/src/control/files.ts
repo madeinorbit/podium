@@ -9,7 +9,6 @@ import {
   listDirSandboxed,
   readAssetSandboxed,
   readFileSandboxed,
-  writeFileSandboxed,
 } from '../file-access'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { uploadFilePath } from '../upload'
@@ -121,28 +120,10 @@ async function handleImageUpload(
  *  hanging until its 10s timeout (audit P0-1) — reply with an error result. */
 export const fileHandlers: Pick<
   ControlHandlers,
-  'fileWriteRequest' | 'dirListRequest' | 'imageUploadRequest'
+  'dirListRequest' | 'imageUploadRequest'
 > = {
   imageUploadRequest: (ctx, msg) => {
     void handleImageUpload(ctx, msg)
-  },
-  fileWriteRequest: (ctx, msg) => {
-    void writeFileSandboxed({
-      cwd: msg.cwd,
-      path: msg.path,
-      content: msg.content,
-      ...(msg.baseHash ? { baseHash: msg.baseHash } : {}),
-      ...(msg.repoRoot !== undefined ? { repoRoot: msg.repoRoot } : {}),
-    })
-      .then((r) => ctx.send({ type: 'fileWriteResult', requestId: msg.requestId, ...r }))
-      .catch((err) =>
-        ctx.send({
-          type: 'fileWriteResult',
-          requestId: msg.requestId,
-          ok: false,
-          error: String(err),
-        }),
-      )
   },
   dirListRequest: (ctx, msg) => {
     void listDirSandboxed({

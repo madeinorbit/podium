@@ -10,12 +10,19 @@ import {
   unlink,
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import type { FileReadAnswer, FileWriteResultMessage } from '@podium/protocol'
+import type { FileReadAnswer } from '@podium/protocol'
 
 import { FILE_READ_MAX_BYTES } from '@podium/protocol'
 
 type ReadResult = FileReadAnswer
-type WriteResult = Omit<FileWriteResultMessage, 'type' | 'requestId'>
+/** A sandboxed write: written with the new base, a conflict with the file's base, or why not. */
+export interface WriteResult {
+  ok: boolean
+  /** `"<mtimeMs>:<size>"` after the write, or of the file found on a conflict. */
+  baseHash?: string
+  conflict?: boolean
+  error?: string
+}
 
 /** True when `child` is `parent` or nested under it (no `..` escape). Both args
  *  must already be realpath-resolved by the caller. A name that merely starts
@@ -31,7 +38,7 @@ function isBinary(buf: Buffer): boolean {
   return false
 }
 
-const sig = (s: { mtimeMs: number; size: number }): string => `${s.mtimeMs}:${s.size}`
+export const sig = (s: { mtimeMs: number; size: number }): string => `${s.mtimeMs}:${s.size}`
 
 /**
  * THE SANDBOX ROOT, realpath-resolved, or the refusal (POD-7501).
@@ -318,7 +325,8 @@ export async function readAssetSandboxed(opts: {
 export async function writeFileSandboxed(opts: {
   cwd: string
   path: string
-  content: string
+  /** Text is written as UTF-8; bytes as they are. */
+  content: string | Uint8Array
   baseHash?: string
   repoRoot?: string
 }): Promise<WriteResult> {
@@ -380,9 +388,11 @@ export async function writeFileSandboxed(opts: {
       if (!existed) await unlink(at).catch(() => {})
       return { ok: false, error: 'refusing to write inside .git' }
     }
-    if (baseHash && existed && sig(st) !== baseHash) return { ok: false, conflict: true }
+    if (baseHash && existed && sig(st) !== baseHash) {
+      return { ok: false, conflict: true, baseHash: sig(st) }
+    }
     await fh.truncate(0)
-    await fh.writeFile(content, 'utf8')
+    await fh.writeFile(content)
     return { ok: true, baseHash: sig(await fh.stat()) }
   } catch {
     return { ok: false, error: 'write error' }

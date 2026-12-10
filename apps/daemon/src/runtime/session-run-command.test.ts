@@ -14,7 +14,7 @@ import type {
 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import type { HeldOutcome } from '../held-sessions'
-import type { CommandRunContext } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
 import type { SpawnControl } from '../session-observers'
 import {
   makeWorkFolder,
@@ -75,6 +75,7 @@ function context(over: Partial<CommandRunContext> = {}): CommandRunContext {
     partition: `session:${SID}`,
     signal: new AbortController().signal,
     repeated: false,
+    ...NO_COMMAND_FILES,
     ...over,
   }
 }

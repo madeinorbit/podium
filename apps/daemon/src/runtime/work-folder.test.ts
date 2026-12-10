@@ -19,7 +19,7 @@ import type { IssueId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REPO_LOCK_WAIT_MS, repoLockKey, repoLockWaiting, withRepoLockKey } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
-import type { CommandRunContext } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
 import { localRepoOp } from '../repo-op-exec'
 import { makeWorkFolder } from './session-run-command'
 import { ensureWorkFolder, type WorkFolderPlan } from './work-folder'
@@ -390,6 +390,7 @@ describe('worktree.free takes the repository lock', () => {
     partition: 'worktree:x',
     signal: new AbortController().signal,
     repeated: false,
+    ...NO_COMMAND_FILES,
   })
 
   it('a free and a work-folder step of one repository never overlap (slow fake git)', async () => {

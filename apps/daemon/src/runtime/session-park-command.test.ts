@@ -8,7 +8,7 @@
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { SessionParkCommandBody } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import type { CommandRunContext } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
 import { type SessionParkCommandDeps, sessionParkCommand } from './session-park-command'
 
 const SESSION = 'session-park-command' as SessionId
@@ -22,6 +22,7 @@ function context(opts: { aborted?: boolean; repeated?: boolean } = {}): CommandR
     partition: `session:${SESSION}`,
     signal: controller.signal,
     repeated: opts.repeated ?? false,
+    ...NO_COMMAND_FILES,
   }
 }
 
