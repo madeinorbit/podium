@@ -308,7 +308,7 @@ export class RepoRegistry {
     const checkouts = this.sessionReg.modules.checkouts
     await checkouts.registrationsChanged(machineId)
     afterCommit(async () => {
-      await this.sessionReg.modules.machineSettings.changed(
+      await this.sessionReg.modules.machineSettings?.changed(
         'machine',
         machineId,
         REGISTERED_REPOSITORIES_SETTING_KEY,
@@ -317,7 +317,7 @@ export class RepoRegistry {
   }
 
   /**
-   * Scan every machine this caller may use and bring its checkout records up
+   * Ask every machine this caller may use and bring its checkout records up
    * to date (POD-6644): the explicit "look again" a person asks for after
    * changing repositories outside Podium. The checkouts themselves reach the
    * apps as reported records; this answers only failures to request a refresh. Machine scan

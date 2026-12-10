@@ -48,7 +48,9 @@ export function createRepositoryCheckoutWatch(deps: {
   scan?: (roots: string[]) => Promise<{ repositories: GitRepositoryWire[] }>
   intervalMs?: number
 }): RepositoryCheckoutWatch {
-  const scan = deps.scan ?? ((roots) => scanRepos({}, roots, { includeHome: false, maxDepth: 0 }))
+  const scan =
+    deps.scan ??
+    ((roots) => scanRepos({ homeDir: undefined }, roots, { includeHome: false, maxDepth: 0 }))
   let timer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<boolean> | undefined
   let again = false

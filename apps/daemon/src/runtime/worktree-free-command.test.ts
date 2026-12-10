@@ -81,13 +81,25 @@ const free = (
 describe('the worktree.free kind on the daemon', () => {
   it('removes a clean linked worktree and keeps its branch', async () => {
     const path = linked('clean')
-    const outcome = await free().run(body(path, 'issue/clean'), context())
+    let looks = 0
+    const kind = worktreeFreeCommand({
+      heldFolders: () => [],
+      runOpen: () => false,
+      checkoutsChanged: async () => {
+        expect(existsSync(path)).toBe(false)
+        looks++
+      },
+    })
+    const outcome = await kind.run(body(path, 'issue/clean'), context())
     expect(outcome).toEqual({
       state: 'succeeded',
       result: { outcome: 'freed', branch: 'issue/clean' },
     })
     expect(existsSync(path)).toBe(false)
     expect(git(repo, 'branch', '--list', 'issue/clean')).toContain('issue/clean')
+    expect(looks).toBe(1)
+    await kind.run(body(path, 'issue/clean'), context())
+    expect(looks).toBe(1)
   })
 
   it('takes the branch git lists when the issue records none', async () => {

@@ -136,7 +136,10 @@ export function worktreeFreeCommand(
     if (inUse(body.worktreePath)) return succeeded({ outcome: 'in-use' })
     try {
       const outcome = await withRepoLock(body.repoPath, () => free(body, context), deps.lock)
-      if ((outcome.result as WorktreeFreeCommandResult | undefined)?.outcome === 'freed') {
+      if (
+        outcome.state === 'succeeded' &&
+        (outcome.result as WorktreeFreeCommandResult | undefined)?.outcome === 'freed'
+      ) {
         await deps.checkoutsChanged?.()
       }
       return outcome

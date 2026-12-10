@@ -261,7 +261,9 @@ describe('the fleet writes are on the sync write entry point', () => {
     const originUrl = 'https://example.test/team/project.git'
     const asked: boolean[] = []
     const delivered: boolean[] = []
-    vi.spyOn(o.reg.modules.machineSettings, 'changed').mockImplementation(async () => {
+    const machineSettings = o.reg.modules.machineSettings
+    if (!machineSettings) throw new Error('machine settings not composed')
+    vi.spyOn(machineSettings, 'changed').mockImplementation(async () => {
       delivered.push(spanOpen())
       return 'sent'
     })

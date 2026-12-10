@@ -144,6 +144,56 @@ it('a separately registered linked worktree stays under its reported main reposi
   expect(rows.find((row) => row.path === ROOT)).toMatchObject({ root: ROOT, kind: 'repository' })
 })
 
+it('a standalone registered worktree reports its root and all the other checkouts', async () => {
+  const w = await world()
+  await w.service.applyReport(M, {
+    path: ROOT,
+    kind: 'worktree',
+    branch: 'feature',
+    worktrees: [
+      { path: '/primary', branch: 'main' },
+      { path: WT, branch: 'other' },
+    ],
+  })
+  expect((await w.store.checkouts.ofMachine(M)).map((row) => row.path).sort()).toEqual(
+    [ROOT, '/primary', WT].sort(),
+  )
+})
+
+it('unregistering the main root keeps the known checkouts under a registered linked root', async () => {
+  const w = await world()
+  await seedRows(w.store, () => w.store.repos.addRepo(WT, M, scanned([]).originUrl))
+  await w.service.applyReport(
+    M,
+    scanned([
+      { path: WT, branch: 'feature' },
+      { path: '/sibling', branch: 'other' },
+    ]),
+  )
+  await seedRows(w.store, () => w.store.repos.removeRepo(ROOT, M))
+  await w.service.registrationsChanged(M)
+  const rows = await w.store.checkouts.ofMachine(M)
+  expect(rows.map((row) => [row.path, row.root]).sort()).toEqual(
+    [
+      [ROOT, WT],
+      [WT, WT],
+      ['/sibling', WT],
+    ].sort(),
+  )
+  const writes = vi.spyOn(w.store.checkouts, 'apply')
+  await w.service.applyReport(M, {
+    path: WT,
+    kind: 'worktree',
+    branch: 'feature',
+    originUrl: scanned([]).originUrl,
+    worktrees: [
+      { path: ROOT, branch: 'main' },
+      { path: '/sibling', branch: 'other' },
+    ],
+  })
+  expect(writes).not.toHaveBeenCalled()
+})
+
 it('a moved origin and checkout rows commit or roll back together', async () => {
   const w = await world()
   const moved = { ...scanned([{ path: WT }]), originUrl: 'https://example.test/moved.git' }

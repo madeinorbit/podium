@@ -35,6 +35,7 @@ import { alias } from 'drizzle-orm/sqlite-core'
 import { deriveRepoId, isPathFallbackRepoId } from '../repo-id'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
+import { spanOpen } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -50,10 +51,6 @@ const log = createLogger('server:store')
 /** The comparison form of a repository path; shared with the daemon (POD-7674). */
 export { normalizeRepoPath }
 
-/**
- * Session places by cwd key range, per machine: `bounded` entries read
- * `from <= cwd < to`, `open` entries read `cwd >= from`.
- */
 const registeredRepositoriesRevision = prepared((db, t) =>
   db
     .select({ value: t.workspaceMeta.value })
@@ -72,6 +69,10 @@ const raiseRegisteredRepositoriesRevision = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * Session places by cwd key range, per machine: `bounded` entries read
+ * `from <= cwd < to`, `open` entries read `cwd >= from`.
+ */
 export interface RepoPlaces {
   readonly bounded: readonly (readonly [MachineId, string, string])[]
   readonly open: readonly (readonly [MachineId, string])[]
@@ -407,7 +408,9 @@ export class ReposRepository {
   }> {
     // A second writer's commit drops the held read here, before it is served (POD-7704).
     this.checkForeignCommit()
-    if (this.cached) return this.cached
+    // A transaction reads its own current rows and must not cache uncommitted values.
+    const inSpan = spanOpen()
+    if (!inSpan && this.cached) return this.cached
     // INSERTION ORDER IS THE CONTRACT (see registryRows).
     const rows = await registryRows(this.db).all()
     const prefixRows = await registryPrefixes(this.db).all()
@@ -417,8 +420,9 @@ export class ReposRepository {
         r.defaultParentBranch ? [[r.repoId, r.defaultParentBranch] as const] : [],
       ),
     )
-    this.cached = { rows, prefixes, baseBranches }
-    return this.cached
+    const registry = { rows, prefixes, baseBranches }
+    if (!inSpan) this.cached = registry
+    return registry
   }
 
   /** Full repo rows including machineId, originUrl, repoId and prefix (#474). */
@@ -670,10 +674,6 @@ export class ReposRepository {
     })
   }
 
-  // No path validation here by design — RepoRegistry (the caller) rejects empty/non-absolute paths.
-  // Origins come only from the caller's machine-side evidence. Without one, use a
-  // path-fallback id until a scan reports the origin (updateRepoOrigin upgrades it).
-  // An explicit `prefix` overrides derivation (validated + uniqueness-checked, #474).
   async registeredRevision(machineId: MachineId): Promise<number> {
     return Number(
       (
@@ -684,6 +684,10 @@ export class ReposRepository {
     )
   }
 
+  // No path validation here by design — RepoRegistry (the caller) rejects empty/non-absolute paths.
+  // Origins come only from the caller's machine-side evidence. Without one, use a
+  // path-fallback id until a scan reports the origin (updateRepoOrigin upgrades it).
+  // An explicit `prefix` overrides derivation (validated + uniqueness-checked, #474).
   async addRepo(
     path: string,
     machineId: MachineId,
@@ -878,9 +882,6 @@ export class ReposRepository {
         targetPath = normalizedPath
       } else {
         await deleteRow(this.db).run({ machineId, path: row.path })
-        await raiseRegisteredRepositoriesRevision(this.db).run({
-          key: `registered-repositories.${machineId}`,
-        })
         targetPath = normalizedPath
       }
     }

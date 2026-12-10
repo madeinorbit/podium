@@ -128,10 +128,36 @@ export function checkoutDiff(
   const storedByKey = new Map(stored.map((row) => [machinePathKey(row.path), row]))
   const desired = new Map(scanned.rows.map((row) => [machinePathKey(row.path), row]))
   const registeredKeys = new Set(registered.map((root) => machinePathKey(root.path)))
+  // If a main root is unregistered while one of its linked worktrees stays registered,
+  // retain the known topology under that root. Its unchanged daemon value need not be sent again.
+  const retainedRoots = new Map<string, Registered>()
+  for (const root of [...registered].sort((a, b) => a.path.localeCompare(b.path))) {
+    const held = storedByKey.get(machinePathKey(root.path))
+    if (held && !registeredKeys.has(machinePathKey(held.root))) {
+      const old = machinePathKey(held.root)
+      if (!retainedRoots.has(old)) retainedRoots.set(old, root)
+    }
+  }
+  for (const row of stored) {
+    const owner = retainedRoots.get(machinePathKey(row.root))
+    if (!owner || scanned.reported.has(machinePathKey(owner.path))) continue
+    const key = machinePathKey(row.path)
+    if (desired.has(key)) continue
+    const root = key === machinePathKey(owner.path)
+    desired.set(key, {
+      ...row,
+      root: owner.path,
+      repoId: owner.repoId,
+      kind: root ? row.kind : 'worktree',
+      originUrl: root ? owner.originUrl : null,
+      locked: root ? false : row.locked,
+      prunable: root ? false : row.prunable,
+    })
+  }
   // A registered root the scan did not report still exists as a registration.
   for (const root of registered) {
     const key = machinePathKey(root.path)
-    if (scanned.reported.has(key) || storedByKey.has(key)) continue
+    if (scanned.reported.has(key) || desired.has(key) || storedByKey.has(key)) continue
     desired.set(key, {
       machineId,
       path: root.path,
@@ -242,20 +268,21 @@ export class CheckoutsService {
       // A separately registered linked worktree remains under the main root that reported it.
       if (report && !('missing' in report) && report.kind === 'worktree') {
         const held = stored.find((row) => machinePathKey(row.path) === key)
-        scanned.rows = scanned.rows.filter((row) => machinePathKey(row.path) === key)
         if (
           held &&
           machinePathKey(held.root) !== key &&
           registered.some((root) => machinePathKey(root.path) === machinePathKey(held.root))
         ) {
-          scanned.rows = scanned.rows.map((row) => ({
-            ...row,
-            root: held.root,
-            repoId: held.repoId,
-            originUrl: held.originUrl,
-            locked: held.locked,
-            prunable: held.prunable,
-          }))
+          scanned.rows = scanned.rows
+            .filter((row) => machinePathKey(row.path) === key)
+            .map((row) => ({
+              ...row,
+              root: held.root,
+              repoId: held.repoId,
+              originUrl: held.originUrl,
+              locked: held.locked,
+              prunable: held.prunable,
+            }))
         }
       }
       const { upserts, removes } = checkoutDiff(machineId, registered, stored, scanned)

@@ -1015,9 +1015,14 @@ describe('session handoff orchestration', () => {
       const { reg, sessionId } = await handoffRegistry()
       // Both machines' checkouts moved: each is scanned (POD-6644), and what
       // changed reaches every device as `checkout` records.
+      const ask = reg.modules.machineQueries.ask.bind(reg.modules.machineQueries)
       const refreshes = vi
         .spyOn(reg.modules.machineQueries, 'ask')
-        .mockResolvedValue({ changed: false } as never)
+        .mockImplementation(async (kind, machineId, request, options) =>
+          kind.kind === 'machine.refresh'
+            ? ({ changed: false } as never)
+            : await ask(kind, machineId, request, options),
+        )
       await reg.modules.issueSessionLifecycle.handoffSession(
         { sessionId, machineId: asMachineId('m2') },
         TEST_CALLER,
