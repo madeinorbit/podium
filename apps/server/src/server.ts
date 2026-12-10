@@ -120,6 +120,7 @@ import {
   startLiveInstallation,
   syncChildPlacementOf,
 } from './installation'
+import { HolderCheck } from './live/holder-check'
 import { installLiveLookup, liveOf, liveProxy, MachineRoleRequired } from './live/live-bridge'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { registerLocateProofRoute } from './locate-proof-route'
@@ -208,7 +209,12 @@ import {
   SOCKET_ENTRY_PATHS,
   workspaceOf,
 } from './workspace-edge'
-import { DEFAULT_IDLE_DROP_MS, WorkspaceHost, type WorkspaceHostCounts } from './workspace-host'
+import {
+  DEFAULT_IDLE_DROP_MS,
+  HostRefusal,
+  WorkspaceHost,
+  type WorkspaceHostCounts,
+} from './workspace-host'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
@@ -871,6 +877,15 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     perf.dropWorkspace(id)
     dropPerfPrincipalCache(id)
   })
+  // DOES ANOTHER LIVE PROCESS HOLD IT (POD-8180, design 3.2 check 2): asked before every live
+  // load, of the processes the workspace's `machine_links` rows name. Only where the process
+  // has the pipe; one per process, with its memory of holders that did not answer. Not with a
+  // test's permanent holds (`holdForTests`): those clusters run several machine processes on
+  // one workspace on purpose, and restart one while another holds its daemons.
+  const holderCheck =
+    runs.machine && machineQueryPipe && opts.holdForTests === undefined
+      ? new HolderCheck({ holder: holderId, pipe: machineQueryPipe.pipe })
+      : undefined
   // THE LIVE HOST, only with the `machine` role: a workspace's live composition holds its data
   // composition (a `'live'` hold) and builds the registry and its repos on it.
   const liveHost: WorkspaceHost<LiveComposition> | undefined = runs.machine
@@ -878,13 +893,29 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         compose: async (id) => {
           const data = await dataHost.acquire(id, 'live')
           try {
-            return await composeLive(serverProcess, data.workspace, {
+            const verdict = await holderCheck?.check(id, data.workspace.store.machineLinks)
+            const composition = await composeLive(serverProcess, data.workspace, {
               releaseData: () => data.release(),
               effect: async () => await holdFor(id, 'effect'),
               recovery: async () => await holdFor(id, 'recovery'),
             })
+            // AN UNCLEAN END (design 3.3, trigger 1): the load found rows another process left.
+            // The pass runs once, after the load, holding the workspace for its run.
+            if (verdict?.uncleanEnd)
+              void composition.registry.runRecovery().catch((err: unknown) =>
+                log.warn('the recovery pass after an unclean end failed', {
+                  workspaceId: id,
+                  err,
+                }),
+              )
+            return composition
           } catch (error) {
             data.release({ linger: false })
+            if (error instanceof HostRefusal && error.heldElsewhere)
+              log.warn('a live load was refused: another process holds the workspace', {
+                workspaceId: id,
+                ...error.heldElsewhere,
+              })
             throw error
           }
         },
@@ -927,11 +958,16 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // attaches, so the row an attach writes names an address that answers.
   if (liveHost && machineQueryPipe) {
     const lookup = liveHost
-    await machineQueryPipe.pipe.listen(async (call, signal) => {
-      const live = lookup.loaded(asWorkspaceId(call.workspaceId))
-      if (!live) return { held: false }
-      return await live.registry.modules.machineQueries.answerRelayed(call, signal)
-    })
+    await machineQueryPipe.pipe.listen(
+      async (call, signal) => {
+        const live = lookup.loaded(asWorkspaceId(call.workspaceId))
+        if (!live) return { held: false }
+        return await live.registry.modules.machineQueries.answerRelayed(call, signal)
+      },
+      // `holds` (POD-8180): this process's id, and whether the workspace is in its live host,
+      // also while it loads or drains: until its close ended it may still act on it.
+      (call) => ({ holder: holderId, loaded: lookup.present(asWorkspaceId(call.workspaceId)) }),
+    )
     started.add('machine.queryPipe')
   }
   // A STORE MARKED UNHEALTHY drains its workspace in both hosts (design point 17): the live

@@ -61,3 +61,31 @@ export class RouteNotConvertedError extends Error {
     )
   }
 }
+
+/**
+ * PROCESS-LEVEL STATE (design POD-8084 section 2.5, layer 3). One row per binding or field that
+ * lives as long as the process and is not inside a composition: where it is, what it is keyed
+ * by, and the verdict (SHARED-OK: keyed by workspace or holds nothing of one). POD-8103 brings
+ * the full list and the script that checks it; these rows were added by the tasks that made the
+ * state.
+ */
+export interface ProcessStateEntry {
+  /** The file and the binding or field. */
+  readonly where: string
+  /** What its entries are keyed by. */
+  readonly key: string
+  readonly verdict: 'SHARED-OK' | 'INSTALL'
+  /** Why the verdict holds, and its bound. */
+  readonly reason: string
+}
+
+export const PROCESS_STATE: readonly ProcessStateEntry[] = [
+  {
+    where: 'live/holder-check.ts HolderCheck.notAnswering (one HolderCheck per process, server.ts)',
+    key: '(workspace id, holder id)',
+    verdict: 'SHARED-OK',
+    reason:
+      'the time a holder of the workspace first did not answer `holds` (POD-8180); holds ' +
+      'nothing of a workspace but its id; bounded, least recently used, 1,000 entries',
+  },
+]

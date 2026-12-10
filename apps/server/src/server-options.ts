@@ -59,7 +59,9 @@ export interface StartServerOptions {
    * TESTS ONLY (NODE_ENV=test, refused otherwise): workspaces this hosted process holds for
    * its whole life, as a self-hosted server holds its one (`permanent` holds in each host the
    * process has). The Core test fixture holds the workspace it provisioned, so the cluster
-   * tests that predate loading on demand keep one workspace that is always loaded.
+   * tests that predate loading on demand keep one workspace that is always loaded. Such a
+   * process skips the check before a live load (POD-8180): those clusters run several machine
+   * processes on one workspace on purpose.
    */
   holdForTests?: readonly WorkspaceId[]
   /**

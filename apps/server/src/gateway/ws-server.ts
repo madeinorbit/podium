@@ -12,6 +12,7 @@ import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/mod
 import {
   type PeerHelloRejected,
   SIGN_IN_ENDED_CLOSE,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -35,7 +36,13 @@ export {
 import type { LiveComposition } from '../live/live-composition'
 import type { DataComposition } from '../workspace-composition'
 import { routedPath } from '../workspace-edge'
-import type { HoldReason, WorkspaceHold, WorkspaceHost } from '../workspace-host'
+import {
+  type HeldElsewhere,
+  type HoldReason,
+  HostRefusal,
+  type WorkspaceHold,
+  type WorkspaceHost,
+} from '../workspace-host'
 import { wireClientSocket } from './client-socket'
 import {
   admitClientUpgrade,
@@ -185,6 +192,8 @@ interface SocketData {
   stream?: DesktopStreamSocket
   /** A client below the minimum wire version: sent this frame, then closed. */
   outdated?: PeerHelloRejected
+  /** A client whose workspace another process holds live (POD-8180): closed at once with 4504. */
+  heldElsewhere?: HeldElsewhere
   /** The pending close of an outdated client's socket. */
   outdatedClose?: ReturnType<typeof setTimeout>
   /** The socket's hold on its workspace's data composition (POD-8102). */
@@ -210,17 +219,43 @@ const DAEMON_REFUSED_CLOSE = { code: 1008, reason: 'handshake refused' } as cons
  */
 export const OUTDATED_CLIENT_LINGER_MS = 30_000
 
-/** A host's refusal, as the upgrade answers it. */
+/** The refusals that say another process holds the workspace, by their answer (POD-8180). */
+const heldElsewhereOf = new WeakMap<Response, HeldElsewhere>()
+
+/**
+ * A host's refusal, as the upgrade answers it. Another process holding the workspace is
+ * `503 workspace_held_elsewhere` with its holder id (and `reason: 'holder_not_answering'` when
+ * its pipe only timed out); a socket path accepts the socket and closes it with 4504 instead.
+ */
 function hostRefusalResponse(error: unknown): Response {
   const code =
     error instanceof Error && 'code' in error && typeof error.code === 'string'
       ? error.code
       : 'workspace_unavailable'
   const status = code === 'workspace_not_served' ? 404 : 503
-  return new Response(JSON.stringify({ error: code }), {
-    status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-  })
+  const held = error instanceof HostRefusal ? error.heldElsewhere : undefined
+  const response = new Response(
+    JSON.stringify(
+      held === undefined
+        ? { error: code }
+        : {
+            error: code,
+            holder: held.holder,
+            ...(held.reason === 'holder_not_answering' ? { reason: held.reason } : {}),
+          },
+    ),
+    {
+      status,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    },
+  )
+  if (held !== undefined) heldElsewhereOf.set(response, held)
+  return response
+}
+
+/** The close of a socket whose workspace another process holds: 4504, with the reason. */
+function heldElsewhereClose(held: HeldElsewhere): { code: number; reason: string } {
+  return { code: WORKSPACE_HELD_ELSEWHERE_CLOSE.code, reason: held.reason }
 }
 
 async function holdIn<C>(
@@ -320,7 +355,9 @@ export function attachWebSockets(
     }
     const liveHold = await holdIn(hosts.live, data.workspaceId, 'daemon-socket')
     if (liveHold instanceof Response) {
-      socket.end(WORKSPACE_MOVED_CLOSE.code, WORKSPACE_MOVED_CLOSE.reason)
+      const held = heldElsewhereOf.get(liveHold)
+      const close = held ? heldElsewhereClose(held) : WORKSPACE_MOVED_CLOSE
+      socket.end(close.code, close.reason)
       return
     }
     if (data.closed) {
@@ -352,6 +389,12 @@ export function attachWebSockets(
     idleTimeout: 0,
     sendPings: false,
     open(native) {
+      if (native.data.heldElsewhere) {
+        // Never registered: no composition here holds it. Its only frame is the close.
+        const close = heldElsewhereClose(native.data.heldElsewhere)
+        native.close(close.code, close.reason)
+        return
+      }
       if (native.data.outdated) {
         // Never registered as a client: no listener, no heartbeat, no data. Its
         // input is ignored (`message` finds no socket). Not closed at once: a
@@ -634,7 +677,20 @@ export function attachWebSockets(
         }
         const admitted = answer.admitted
         const holds = await holdLiveFor(request, admitted.workspaceId)
-        if (holds instanceof Response) return holds
+        if (holds instanceof Response) {
+          // ANOTHER PROCESS HOLDS IT (POD-8180): a client app cannot read a refused upgrade,
+          // only the close code of an accepted socket, so the socket opens and closes with 4504.
+          // A request that is no socket upgrade reads the 503 and its body.
+          const held = heldElsewhereOf.get(holds)
+          if (held === undefined || request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+            return holds
+          return upgradeOr400(server, request, {
+            kind: 'client',
+            url: request.url,
+            workspaceId: admitted.workspaceId,
+            heldElsewhere: held,
+          })
+        }
         return upgradeOr400(server, request, {
           kind: 'client',
           url: request.url,
