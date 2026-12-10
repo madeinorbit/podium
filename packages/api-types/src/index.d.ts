@@ -6080,7 +6080,6 @@ type Output_sessions_uploadImage = ({
         reason: "busy" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
     };
 }) | ({
-    error?: string;
     path: string;
 });
 type Output_setup_channel = ({
@@ -6891,6 +6890,22 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Output_credentials_login;
             meta: unknown;
         }>;
+        "placementRemoval": TRPC.TRPCMutationProcedure<{
+            input: {
+                action: "dismiss" | "retry";
+                credentialId: string;
+                machineId: string;
+                placement: "home" | "propagated-file";
+            };
+            output: ({
+                ok: true;
+                state: "present" | "removal-pending" | "removed" | undefined;
+            }) | ({
+                ok: true;
+                state: string;
+            });
+            meta: unknown;
+        }>;
         "remove": TRPC.TRPCMutationProcedure<{
             input: {
                 credentialId: string;
@@ -6986,20 +7001,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "act": TRPC.TRPCMutationProcedure<{
             input: Input_desktop_act;
             output: _podium_protocol.DesktopActionResult;
-            meta: unknown;
-        }>;
-        "browser": TRPC.TRPCMutationProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: _podium_protocol.DesktopBrowserSummary;
-            meta: unknown;
-        }>;
-        "clearBrowser": TRPC.TRPCMutationProcedure<{
-            input: {
-                machineId: string;
-            };
-            output: _podium_protocol.DesktopBrowserSummary;
             meta: unknown;
         }>;
         "frame": TRPC.TRPCMutationProcedure<{
