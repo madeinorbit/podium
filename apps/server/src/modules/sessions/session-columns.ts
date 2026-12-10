@@ -114,6 +114,7 @@ export const SESSION_COLUMN_OWNER = {
   stoppingJson: 'both',
   startWaitsOn: 'both',
   startRunJson: 'both',
+  pendingConversationMoveJson: 'both',
   // tombstone
   deletedAt: 'tombstone',
   deletedByIssueId: 'tombstone',
@@ -187,6 +188,12 @@ export const BOTH_COLUMN_CONDITIONS: Record<
   startRunJson: {
     request: 'written with start_waits_on, in the same statement',
     machine: 'cleared with start_waits_on, in the same statement; never in the object',
+  },
+  pendingConversationMoveJson: {
+    request:
+      'the credential switch (`SessionRows.switchCredential`, with the credential): WHERE it still holds the value read in the same transaction; never in the object',
+    machine:
+      "cleared, or moved on to the account the run placed the conversation for, by a succeeded `session.run`'s end WHERE it still holds what that end read; never in the object",
   },
 }
 

@@ -519,7 +519,7 @@ export function runningSessionRuns(
       if (setup.conversation) {
         script.placements?.push(setup.conversation)
         const placed = script.place?.(setup.conversation) ?? { ok: true }
-        if (!placed.ok && body.wish.move) {
+        if (!placed.ok && setup.conversation.fromAccount !== undefined) {
           const error = placed.error ?? 'not placed'
           await report(
             command,

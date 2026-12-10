@@ -17,9 +17,14 @@
  * POD-8186 wires these to the registrations; tasks 5 to 10 of the design add methods.
  */
 
-import type { IssueId, RepoId, SessionId } from '@podium/model'
+import type { CredentialId, IssueId, RepoId, SessionId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import type { SessionRow, SessionStore } from '../../store'
+import {
+  type ConversationMove,
+  conversationMoveJson,
+  parseConversationMove,
+} from './conversation-move'
 
 /** What a row write answers when the session is not there to write. */
 export type Absent = 'absent'
@@ -29,6 +34,9 @@ export type SessionRowsStore = Pick<SessionStore, 'sessions' | 'issues' | 'repos
 
 /** The birth a ref is allocated from: the letter of an issue, or the draft number of a repo. */
 export type RefBirth = { readonly issueId: IssueId } | { readonly repoId: RepoId }
+
+/** How often a switch reads and writes again when another switch changed the move between. */
+const SWITCH_ATTEMPTS = 3
 
 /** An allocated birth ref, as saved. */
 export type AllocatedRef =
@@ -113,6 +121,43 @@ export class SessionRows {
     if (result.kind === 'updated') return ref
     // The claim holds the row until the commit: another writer cannot have taken it since.
     throw new Error(`allocateRef: the claimed row of ${id} answered ${result.kind}`)
+  }
+
+  /**
+   * A LOGIN SWITCH (POD-8118): the credential the next start runs on (a request writes it with
+   * no condition) and the conversation's move (`pending_conversation_move_json`), in ONE
+   * statement. `plan` decides the move from the one the row holds (undefined: none): a second
+   * switch before a start keeps the first `fromAccount`, the conversation is still there; null
+   * clears it (a switch back to where the conversation is). The statement runs WHERE the move is
+   * still the one `plan` read, so a switch that another process saved in between is read again,
+   * never written over.
+   */
+  async switchCredential(
+    scope: WriteScope,
+    id: SessionId,
+    input: {
+      readonly credentialId: CredentialId | null
+      readonly plan: (stored: ConversationMove | undefined) => Promise<ConversationMove | null>
+    },
+  ): Promise<{ readonly move: ConversationMove | null } | Absent> {
+    for (let attempt = 0; attempt < SWITCH_ATTEMPTS; attempt++) {
+      const row = await this.store.sessions.getSession(id)
+      if (!row || row.deletedAt) return 'absent'
+      const storedJson = row.pendingConversationMoveJson ?? null
+      const move = await input.plan(parseConversationMove(storedJson))
+      const result = await this.store.sessions.updateColumns(
+        scope,
+        id,
+        {
+          credentialId: input.credentialId,
+          pendingConversationMoveJson: move === null ? null : conversationMoveJson(move),
+        },
+        { pendingConversationMoveJson: storedJson },
+      )
+      if (result.kind === 'updated') return { move }
+      if (result.kind === 'absent') return 'absent'
+    }
+    throw new Error(`switchCredential: the move of ${id} kept changing under the switch`)
   }
 
   /** A new session's row, whole: the one write of its `creation` columns. */

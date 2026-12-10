@@ -7,7 +7,6 @@ import '../installs/control'
 import type { DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { heldSessionHandlers } from '../held-sessions/control'
-import { conversationHandlers } from '../homes/conversation'
 import { machineCommandHandlers } from '../machine-commands/control'
 import { machineQueryHandlers } from '../machine-queries/control'
 import { machineReportHandlers } from '../machine-reports/control'
@@ -41,7 +40,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...fileHandlers,
   ...execHandlers,
   ...handoffHandlers,
-  ...conversationHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
   ...serverTransferHandlers,

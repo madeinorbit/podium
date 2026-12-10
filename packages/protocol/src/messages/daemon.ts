@@ -2,7 +2,6 @@ import { ResumeRef, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
-import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopResultMessage } from './desktop'
 import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage } from './files'
@@ -132,9 +131,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  index-sampled arms stay byte-identical. */
   /** Replies to the harness-home requests (credential management §10, epic
    *  Task 8), appended at the END for index stability. */
-  /** Reply to `conversationPrepareRequest` (credential management §9, epic
-   *  Task 11), appended at the END for index stability. */
-  ConversationPrepareResultMessage,
   RuntimeContextReadResultMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only on a link that accepted `machine.settings.v1`. */

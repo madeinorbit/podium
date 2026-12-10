@@ -1,38 +1,39 @@
 /**
  * SWITCHING A SESSION TO ANOTHER CREDENTIAL (credential management §9;
- * epic plan Task 11).
+ * epic plan Task 11; rows only since POD-8118).
  *
- * `sessions.switchCredential`: resolve the new credential for the session's
- * harness and machine (a refusal changes nothing), record it on the session
- * with a `switch` event, then
+ * `sessions.switchCredential` ({@link switchSessionCredential}) reads the session's ROW, resolves
+ * the new credential for its harness and machine (a refusal changes nothing), and in ONE
+ * transaction writes the credential and the conversation's move on the row
+ * (`pending_conversation_move_json`, `conversation-move.ts`), a `switch` event, and what the
+ * session's standing asks for. It asks no machine and holds nothing in memory, so any process
+ * serves it, an api process included, and it succeeds while the machine is offline:
  *
- * - stopped or hibernated: nothing more; the next wake resolves the stored
- *   credential (`next-wake`). When the machine is connected the conversation is
- *   placed for it now; otherwise the wake places it (`placeConversation`).
- * - between turns: ONE RESTART (POD-7759 part C; ADR 15 D2, D4, D5): a
- *   `session.run` command whose wish says `replace` and carries the move (the
- *   account the conversation leaves, the model provider to record). The daemon
- *   stops the process, places the conversation for the target home and account
- *   (POD-6893 §3: the one file, Codex without the old account's reasoning) and
- *   starts it again on the credential the row names, and reports one result.
- *   The answer is `resume` as soon as the command exists; nothing here waits for
- *   the process.
- * - in a turn: `wait` asks for the same at the turn's end (credential health's
- *   wait, in memory); `interrupt` stops the turn first. Nothing is dropped
- *   without one of the two having been chosen.
- * - where the restart does not come to a running session (the conversation
- *   cannot be placed, the new process does not come up, the restart was refused):
- *   when it ends, a new session on the same issue opens with a handoff summary
- *   and the old one stops (`handoff`, {@link CredentialSwitcher.restartEnded}).
+ * - stopped or hibernated: nothing more; the next wake places the conversation for the new
+ *   login (`next-wake`).
+ * - between turns: ONE RESTART (POD-7759 part C; ADR 15 D2, D4, D5), a `session.run` command
+ *   whose wish says `replace`, created in the same transaction. Its hand-over reads the move from
+ *   the row; the daemon stops the process, places the conversation for the target home and
+ *   account (POD-6893 §3: the one file, Codex without the old account's reasoning) and starts it
+ *   again on the credential the row names, and reports one result (`resume`).
+ * - in a turn: the machine process restarts it at the turn's end, from the row
+ *   (`CredentialHealth.onTurnBoundary` reads the saved move); `interrupt` also stops the turn
+ *   with a `session.interrupt` command in the same transaction (`waitingForTurnEnd`).
  *
- * The same restart serves a renewal and a plan token's replacement, with no move:
- * its failure is logged, and nothing hands off.
+ * The run's end clears the move once a run placed it; until then every start places it again.
+ *
+ * In the machine process, {@link CredentialSwitcher} keeps what follows a restart: where the
+ * restart does not come to a running session (the conversation cannot be placed, the new process
+ * does not come up, the restart was refused), a new session on the same issue opens with a
+ * handoff summary and the old one stops (`handoff`, {@link CredentialSwitcher.restartEnded}). The
+ * same restart serves a renewal and a plan token's replacement, with no move: its failure is
+ * logged, and nothing hands off.
  *
  * The secret is never read here: the daemon's start material delivers it.
  */
 
+import { randomUUID } from 'node:crypto'
 import type { SessionSwitchCredentialInput, SessionSwitchCredentialOutput } from '@podium/commands'
-import { codexModelProviderChange } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
@@ -43,30 +44,32 @@ import type {
   SessionId,
   UserId,
 } from '@podium/model'
-import {
-  CAP_CONVERSATION_PREPARE,
-  type ConversationPrepareRequestMessage,
-  type ConversationPrepareResultMessage,
-  DEFAULT_HOME_ID,
-  HOME_HARNESSES,
-} from '@podium/protocol'
-import type { SessionRunMove } from '@podium/protocol/daemon'
+import { DEFAULT_HOME_ID, HOME_HARNESSES } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
+import { driverFamilyForId } from '../../harness-manifest'
+import { asSystemWrite } from '../../plain-command-scope'
+import type { SessionRow, SessionStore } from '../../store'
 import { type AccessDeps, resolveSessionAccess } from '../credentials/access'
 import { recordCredentialEvent } from '../credentials/events'
-import type { RestartAnswer, SessionStanding } from '../credentials/health'
+import { type RestartAnswer, type SessionStanding, standingOf } from '../credentials/health'
 import { credentialRefusedError } from '../credentials/refusal-error'
+import { MachineCommandRefusedError } from '../machine-commands'
+import {
+  accountOf,
+  type ConversationMove,
+  parseConversationMove,
+  planConversationMove,
+} from './conversation-move'
+import { createInterruptCommand } from './interrupt-command'
+import { runCommandId } from './run-command'
+import { createRunCommand } from './run-request'
+import type { SessionWriter } from './session-lifecycle-types'
+import { SessionRows } from './session-rows'
 import type { RestartEnd } from './session-run'
 
 const log = createLogger('server:credential-switch')
 
-/** The account name of the harness's own login on the wire. */
-const NO_CREDENTIAL = 'none'
-
-const accountOf = (credentialId: CredentialId | null | undefined): string =>
-  credentialId ?? NO_CREDENTIAL
-
-/** What a switch reads of a session. */
+/** What a hand-off reads of a session. */
 export interface SwitchSession {
   sessionId: SessionId
   agentKind: AgentKind
@@ -81,56 +84,6 @@ export interface SwitchSession {
   title?: string
 }
 
-export interface ConversationPlacementPort {
-  daemonSupports(machineId: MachineId, capability: string): boolean
-  conversationPrepare(
-    input: Omit<ConversationPrepareRequestMessage, 'type' | 'requestId'>,
-    machineId: MachineId,
-  ): Promise<Omit<ConversationPrepareResultMessage, 'type' | 'requestId'>>
-}
-
-export type Placement =
-  | { kind: 'skipped' }
-  | { kind: 'placed'; placed: string; droppedReasoning: boolean }
-  | { kind: 'failed'; error: string }
-
-/**
- * Put the session's conversation where a resume in `toHomeId` on `account`
- * finds it. Skipped for a harness that keeps no conversation in a home, a
- * session with nothing to resume, and a daemon that does not offer it.
- */
-export async function placeConversation(
-  port: ConversationPlacementPort,
-  session: Pick<SwitchSession, 'sessionId' | 'agentKind' | 'machineId' | 'cwd' | 'resume'>,
-  to: { credentialId: CredentialId | null; homeId: string; delivery?: 'env' | 'home' },
-  fromCredentialId?: CredentialId | null,
-  modelProvider?: string,
-): Promise<Placement> {
-  if (!(HOME_HARNESSES as readonly string[]).includes(session.agentKind)) return { kind: 'skipped' }
-  if (!session.resume) return { kind: 'skipped' }
-  if (!port.daemonSupports(session.machineId, CAP_CONVERSATION_PREPARE)) return { kind: 'skipped' }
-  const result = await port.conversationPrepare(
-    {
-      sessionId: session.sessionId,
-      agentKind: session.agentKind,
-      cwd: session.cwd,
-      resume: session.resume,
-      toHomeId: to.homeId,
-      ...(to.delivery !== undefined ? { toDelivery: to.delivery } : {}),
-      account: accountOf(to.credentialId),
-      ...(fromCredentialId !== undefined ? { fromAccount: accountOf(fromCredentialId) } : {}),
-      ...(modelProvider !== undefined ? { modelProvider } : {}),
-    },
-    session.machineId,
-  )
-  if (!result.ok) return { kind: 'failed', error: result.error ?? 'the machine could not place it' }
-  return {
-    kind: 'placed',
-    placed: result.placed ?? 'in-place',
-    droppedReasoning: result.droppedReasoning === true,
-  }
-}
-
 // Keep the existing public helper at the server entrypoint; the vendor format lives in its adapter.
 export { codexModelProvider } from '@podium/harness/metadata'
 
@@ -139,38 +92,164 @@ export const homeIdOfDelivery = (
   delivery: { kind: 'env' } | { kind: 'home'; homeId: string } | undefined,
 ): string => (delivery?.kind === 'home' ? delivery.homeId : DEFAULT_HOME_ID)
 
-/** What the switch asks of the session lifecycle. Bound in relay.ts. */
-export interface CredentialSwitchSessionPort {
-  read(sessionId: SessionId): Promise<SwitchSession | undefined>
-  standing(sessionId: SessionId): Promise<SessionStanding>
-  /** Store the credential on the session's record. */
-  record(sessionId: SessionId, credentialId: CredentialId | null): Promise<void>
-  /**
-   * THE RESTART (POD-7759): one `session.run` command with `replace` (and a switch's move),
-   * created in one transaction. `ok` once it exists; its end comes to {@link
-   * CredentialSwitcher.restartEnded}.
-   */
-  restart(sessionId: SessionId, move?: SessionRunMove): Promise<{ ok: boolean; reason?: string }>
-  interrupt(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
-  stop(sessionId: SessionId): Promise<void>
-  /** The latest user and agent messages, oldest first. */
-  transcriptTail(sessionId: SessionId, limit: number): Promise<{ role: string; text: string }[]>
-  /** A new session continuing `from` on `credentialId`, with `prompt` as its first turn. */
-  startHandoff(input: {
-    from: SwitchSession
-    credentialId: CredentialId | null
-    prompt: string
-  }): Promise<SessionId>
+/** The driver a session row asks for, as a launch reads it (`Session.lifecycleDriverRequest`). */
+function driverRequestOf(row: SessionRow): string | undefined {
+  if (row.requestedDriverId) return row.requestedDriverId
+  if (row.selectedDriverId && driverFamilyForId(row.selectedDriverId) === 'server') {
+    return row.selectedDriverId
+  }
+  return undefined
 }
 
-export interface CredentialSwitchDeps {
-  store: AccessDeps
-  sessions: CredentialSwitchSessionPort
-  /** Credential health's scheduler (`CredentialHealth.restartAtTurnBoundary`): it calls
-   *  {@link CredentialSwitcher.restartWithResume} now, answering what it said, or at the turn's
-   *  end, answering nothing. */
-  restarts: { restartAtTurnBoundary(sessionId: SessionId): Promise<RestartAnswer | undefined> }
-  placement: ConversationPlacementPort
+async function recordSwitch(
+  store: AccessDeps,
+  i: {
+    sessionId: SessionId
+    machineId: MachineId
+    actorUserId: UserId
+    /** The account the session left (`none`: the harness's own login). */
+    from: string
+    to: CredentialId | null
+    when: 'now' | 'turn-end' | 'next-wake' | 'handoff'
+    handoffSessionId?: SessionId
+  },
+): Promise<void> {
+  await recordCredentialEvent(store, {
+    kind: 'switch',
+    credentialId: i.to,
+    actorUserId: i.actorUserId,
+    sessionId: i.sessionId,
+    machineId: i.machineId,
+    detail: `from ${i.from} to ${accountOf(i.to)} (${i.when}${
+      i.handoffSessionId ? `: continued in ${i.handoffSessionId}` : ''
+    })`,
+  })
+}
+
+const refused = (message: string): TRPCError =>
+  new TRPCError({ code: 'PRECONDITION_FAILED', message })
+
+/** What the switch request needs: rows and a writer, nothing of a live session. */
+export interface SwitchRequestDeps {
+  readonly store: SessionStore
+  /** The writer of the session's columns (the change log entry with them). */
+  readonly writer: SessionWriter
+}
+
+/**
+ * THE SWITCH, ROWS ONLY (POD-8118). Every read is of a row and every write is in one
+ * transaction: the credential and the move (`SessionRows.switchCredential`), the `switch`
+ * event, and the restart or the stop of the turn the standing asks for. A switch while another
+ * waits for a start keeps the first `fromAccount` (the conversation is still where the first
+ * login left it) and the provider it records is the one from that account to the new login; a
+ * switch back to that account clears the move.
+ */
+export async function switchSessionCredential(
+  deps: SwitchRequestDeps,
+  input: SessionSwitchCredentialInput,
+  actorUserId: UserId,
+): Promise<SessionSwitchCredentialOutput> {
+  const { store } = deps
+  const read = await store.sessions.getSession(input.sessionId)
+  if (!read || read.deletedAt)
+    throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
+  if (read.agentKind === 'shell') throw refused('A shell session runs on no credential.')
+  const driverId = driverRequestOf(read)
+  const harness = read.agentKind as AgentKind
+  const plan = await resolveSessionAccess(store, {
+    harness,
+    ...(driverId ? { driverId } : {}),
+    credentialId: input.credentialId,
+    actingUserId: read.ownerUserId as UserId,
+    machineId: read.machineId,
+    sessionId: read.id,
+  })
+  if (!plan.ok) throw credentialRefusedError(plan.refusal, plan.message)
+  const to = plan.credentialId
+  // Only a harness that keeps its conversation in a home has one to move, and only a session
+  // with a conversation to resume.
+  const moves =
+    (HOME_HARNESSES as readonly string[]).includes(read.agentKind) && read.resumeValue !== null
+  const rows = new SessionRows(store)
+  // The switch's writes are the server's own inside the `sessions.switchCredential` command.
+  const committed = await asSystemWrite(
+    async () =>
+      await deps.writer.commit({
+        write: async (scope): Promise<SessionSwitchCredentialOutput> => {
+          // The row as it is in this transaction decides: its credential and its standing.
+          const row = await store.sessions.getSession(read.id)
+          if (!row || row.deletedAt)
+            throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
+          const from = (row.credentialId ?? null) as CredentialId | null
+          const standing: SessionStanding = standingOf(row)
+          // Already on it: nothing to record and nothing to restart.
+          if (to === from) {
+            return { continuedAs: standing === 'not-running' ? 'next-wake' : 'resume' } as const
+          }
+          const saved = await rows.switchCredential(scope, row.id, {
+            credentialId: to,
+            plan: async (stored): Promise<ConversationMove | null> => {
+              if (!moves) return null
+              // From the account the conversation is still under (a switch saved earlier and not
+              // yet placed keeps its account); back where it is, nothing to move.
+              return await planConversationMove(
+                store,
+                harness,
+                stored?.fromAccount ?? accountOf(from),
+                to,
+              )
+            },
+          })
+          if (saved === 'absent')
+            throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
+          await recordSwitch(store, {
+            sessionId: row.id,
+            machineId: row.machineId,
+            actorUserId,
+            from: accountOf(from),
+            to,
+            when:
+              standing === 'not-running'
+                ? 'next-wake'
+                : standing === 'in-turn'
+                  ? 'turn-end'
+                  : 'now',
+          })
+          if (standing === 'not-running') return { continuedAs: 'next-wake' } as const
+          if (standing === 'in-turn') {
+            // The machine process restarts it at the turn's end, from the row.
+            if (input.whenBusy === 'interrupt') {
+              await createInterruptCommand(store, {
+                sessionId: row.id,
+                machineId: row.machineId,
+                onBehalfOf: actorUserId,
+              })
+            }
+            return { continuedAs: 'resume', waitingForTurnEnd: true } as const
+          }
+          // Between turns: the restart, in this transaction. A machine that takes no more work
+          // now leaves the switch saved: the turn's end or the next start places it.
+          try {
+            await createRunCommand(store, {
+              id: runCommandId.fresh(row.id, randomUUID()),
+              sessionId: row.id,
+              machineId: row.machineId,
+              cwd: row.cwd,
+              wish: { origin: 'request', replace: true },
+            })
+          } catch (error) {
+            if (!(error instanceof MachineCommandRefusedError)) throw error
+            log.warn('a switched session’s restart was refused; the next start places it', {
+              sessionId: row.id,
+              reason: error.refusal,
+            })
+            return { continuedAs: 'resume', waitingForTurnEnd: true } as const
+          }
+          return { continuedAs: 'resume' } as const
+        },
+      }),
+  )
+  return committed.result
 }
 
 /** The transcript items a handoff summary carries. */
@@ -198,118 +277,61 @@ export function handoffPrompt(
   ].join('\n')
 }
 
-const refused = (message: string): TRPCError =>
-  new TRPCError({ code: 'PRECONDITION_FAILED', message })
+/** What the restart's follow-ups ask of the session lifecycle, in the machine process. Bound in relay.ts. */
+export interface CredentialSwitchSessionPort {
+  read(sessionId: SessionId): Promise<SwitchSession | undefined>
+  standing(sessionId: SessionId): Promise<SessionStanding>
+  /**
+   * THE RESTART (POD-7759): one `session.run` command with `replace`, created in one
+   * transaction; its hand-over reads a saved switch from the row. `ok` once it exists; its end
+   * comes to {@link CredentialSwitcher.restartEnded}.
+   */
+  restart(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
+  stop(sessionId: SessionId): Promise<void>
+  /** The latest user and agent messages, oldest first. */
+  transcriptTail(sessionId: SessionId, limit: number): Promise<{ role: string; text: string }[]>
+  /** A new session continuing `from` on `credentialId`, with `prompt` as its first turn. */
+  startHandoff(input: {
+    from: SwitchSession
+    credentialId: CredentialId | null
+    prompt: string
+  }): Promise<SessionId>
+}
+
+export interface CredentialSwitchDeps extends SwitchRequestDeps {
+  sessions: CredentialSwitchSessionPort
+  /** Credential health's scheduler (`CredentialHealth.restartAtTurnBoundary`): it calls
+   *  {@link CredentialSwitcher.restartWithResume} now, or at the turn's end. */
+  restarts: { restartAtTurnBoundary(sessionId: SessionId): Promise<RestartAnswer | undefined> }
+}
 
 export class CredentialSwitcher {
-  /**
-   * Switches whose restart waits for the turn's end (credential health's wait, in memory): the
-   * move the restart carries. Gone once the restart command exists; an `in-turn` end puts it
-   * back from the command.
-   */
-  private readonly moves = new Map<SessionId, SessionRunMove>()
-
   constructor(private readonly deps: CredentialSwitchDeps) {}
 
-  /** Whether a switch is waiting for this session's restart. */
-  waiting(sessionId: SessionId): boolean {
-    return this.moves.has(sessionId)
-  }
-
+  /** The switch request: rows only ({@link switchSessionCredential}). */
   async switchCredential(
     input: SessionSwitchCredentialInput,
     actorUserId: UserId,
   ): Promise<SessionSwitchCredentialOutput> {
-    const session = await this.deps.sessions.read(input.sessionId)
-    if (!session) throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
-    if (session.agentKind === 'shell') throw refused('A shell session runs on no credential.')
-    const plan = await resolveSessionAccess(this.deps.store, {
-      harness: session.agentKind,
-      ...(session.driverId ? { driverId: session.driverId } : {}),
-      credentialId: input.credentialId,
-      actingUserId: session.ownerUserId,
-      machineId: session.machineId,
-      sessionId: session.sessionId,
-    })
-    if (!plan.ok) throw credentialRefusedError(plan.refusal, plan.message)
-    const from = session.credentialId
-    const to = plan.credentialId
-    const standing = await this.deps.sessions.standing(session.sessionId)
-    // Already on it: nothing to record and nothing to restart.
-    if (to === from) return { continuedAs: standing === 'not-running' ? 'next-wake' : 'resume' }
-    await this.deps.sessions.record(session.sessionId, to)
-    await this.event(session.sessionId, session.machineId, actorUserId, {
-      from: accountOf(from),
-      to,
-      when: standing === 'not-running' ? 'next-wake' : standing === 'in-turn' ? 'turn-end' : 'now',
-    })
-    const modelProvider = await this.providerChange(session.agentKind, from, to)
-
-    if (standing === 'not-running') {
-      // Placed now while the machine is here; otherwise the wake places it.
-      await placeConversation(
-        this.deps.placement,
-        session,
-        {
-          credentialId: to,
-          homeId: homeIdOfDelivery(plan.delivery),
-          ...(plan.delivery ? { delivery: plan.delivery.kind } : {}),
-        },
-        from,
-        modelProvider,
-      ).catch((err: unknown) => {
-        log.warn('placing a stopped session’s conversation failed; the wake retries', {
-          sessionId: session.sessionId,
-          err,
-        })
-      })
-      return { continuedAs: 'next-wake' }
-    }
-    this.moves.set(session.sessionId, {
-      fromAccount: accountOf(from),
-      ...(modelProvider !== undefined ? { modelProvider } : {}),
-      by: actorUserId,
-    })
-    if (standing === 'in-turn' && input.whenBusy === 'interrupt') {
-      const stopped = await this.deps.sessions.interrupt(session.sessionId)
-      if (!stopped.ok) {
-        log.warn('could not stop the turn for a switch; it waits for the turn end', {
-          sessionId: session.sessionId,
-          reason: stopped.reason,
-        })
-      }
-    }
-    // ONE RESTART PATH (credential health, epic Tasks 13 and 15): it runs the
-    // restart now between turns, or at the turn's end, through
-    // `restartWithResume` below. Nothing here waits for the process.
-    const answer = await this.deps.restarts.restartAtTurnBoundary(session.sessionId)
-    if (answer?.handoffSessionId) {
-      return { continuedAs: 'handoff', handoffSessionId: answer.handoffSessionId }
-    }
-    if (answer?.ok) return { continuedAs: 'resume' }
-    return { continuedAs: 'resume', waitingForTurnEnd: true }
+    return await switchSessionCredential(this.deps, input, actorUserId)
   }
 
   /**
    * THE RESTART WITH RESUME (`CredentialSessionPort.restartWithResume`), for a renewal, a plan
-   * token's replacement and a switch alike: one `session.run` command with `replace`, which the
-   * daemon runs from stop to start on the credential the row names; for a switch it carries the
-   * move. `ok` once the command exists. A switch whose restart is refused outright hands off;
-   * `ok: false` with the session in a turn makes the caller wait for the turn's end and ask again.
+   * token's replacement and a switch saved on the row alike: one `session.run` command with
+   * `replace`, which the daemon runs from stop to start on the credential the row names. `ok`
+   * once the command exists. A switched session whose restart is refused outright while it is
+   * between turns hands off; `ok: false` otherwise makes the caller ask again later.
    */
   async restartWithResume(sessionId: SessionId): Promise<RestartAnswer> {
-    const move = this.moves.get(sessionId)
-    const asked = await this.deps.sessions.restart(sessionId, move)
-    if (asked.ok) {
-      // The move travels in the command now; its end brings it back if it must wait again.
-      this.moves.delete(sessionId)
-      return { ok: true }
-    }
-    if (!move || (await this.deps.sessions.standing(sessionId)) === 'in-turn') return asked
-    this.moves.delete(sessionId)
+    const asked = await this.deps.sessions.restart(sessionId)
+    if (asked.ok) return { ok: true }
+    const movedFrom = await this.pendingMoveFrom(sessionId)
+    if (movedFrom === undefined) return asked
+    if ((await this.deps.sessions.standing(sessionId)) !== 'between-turns') return asked
     const handoffSessionId = await this.handoff(
       sessionId,
-      move,
+      movedFrom,
       asked.reason ?? 'it could not be restarted',
     )
     return { ok: true, ...(handoffSessionId ? { handoffSessionId } : {}) }
@@ -320,7 +342,7 @@ export class CredentialSwitcher {
    * process that heard the end, from the stored command alone:
    *
    * - succeeded: nothing; the `switch` event was written when the switch was asked.
-   * - `in-turn` (nothing touched): asked again at that turn's end, with the same move.
+   * - `in-turn` (nothing touched): asked again at that turn's end; a switch stays on the row.
    * - a renewal's failure: logged, as before; no hand-off.
    * - a switch's failure: a hand-off with the daemon's reason, unless a newer wish cancelled the
    *   restart (that wish decides; the row names the new credential for the next start) or the
@@ -330,11 +352,13 @@ export class CredentialSwitcher {
     const { sessionId } = ended
     if (ended.failure === undefined) return
     if (ended.inTurn) {
-      if (ended.move) this.moves.set(sessionId, ended.move)
       await this.deps.restarts.restartAtTurnBoundary(sessionId)
       return
     }
-    if (!ended.move) {
+    // The plan the run carried, or (a restart refused before its plan was made) the switch the
+    // row still holds: a failed end keeps it.
+    const movedFrom = ended.movedFrom ?? (await this.pendingMoveFrom(sessionId))
+    if (movedFrom === undefined) {
       log.warn('session did not restart after its credential was renewed', {
         sessionId,
         reason: ended.failure,
@@ -346,21 +370,14 @@ export class CredentialSwitcher {
       return
     }
     if (!ended.oldStopped && (await this.deps.sessions.read(sessionId))?.status !== 'live') return
-    await this.handoff(sessionId, ended.move, ended.failure)
+    await this.handoff(sessionId, movedFrom, ended.failure)
   }
 
-  /** The provider a Codex thread must record, when the switch changes it. */
-  private async providerChange(
-    harness: AgentKind,
-    from: CredentialId | null,
-    to: CredentialId | null,
-  ): Promise<string | undefined> {
-    const typeOf = async (id: CredentialId | null) =>
-      id ? (await this.deps.store.credentials.get(id))?.type : undefined
-    return await codexModelProviderChange(harness, async () => ({
-      from: await typeOf(from),
-      to: await typeOf(to),
-    }))
+  /** The account a switch saved on the row moves the conversation from, if one is saved. */
+  private async pendingMoveFrom(sessionId: SessionId): Promise<string | undefined> {
+    const row = await this.deps.store.sessions.getSession(sessionId)
+    if (!row || row.deletedAt || !row.pendingConversationMoveJson) return undefined
+    return parseConversationMove(row.pendingConversationMoveJson)?.fromAccount
   }
 
   /**
@@ -370,7 +387,7 @@ export class CredentialSwitcher {
    */
   private async handoff(
     sessionId: SessionId,
-    move: SessionRunMove,
+    fromAccount: string,
     reason: string,
   ): Promise<SessionId | undefined> {
     const session = await this.deps.sessions.read(sessionId)
@@ -383,8 +400,11 @@ export class CredentialSwitcher {
       prompt: handoffPrompt(session, tail, reason),
     })
     await this.deps.sessions.stop(sessionId)
-    await this.event(sessionId, session.machineId, move.by ?? session.ownerUserId, {
-      from: move.fromAccount,
+    await recordSwitch(this.deps.store, {
+      sessionId,
+      machineId: session.machineId,
+      actorUserId: session.ownerUserId,
+      from: fromAccount,
       to,
       when: 'handoff',
       handoffSessionId,
@@ -395,29 +415,5 @@ export class CredentialSwitcher {
       reason,
     })
     return handoffSessionId
-  }
-
-  private async event(
-    sessionId: SessionId,
-    machineId: MachineId,
-    actorUserId: UserId,
-    i: {
-      /** The account the session left (`none`: the harness's own login). */
-      from: string
-      to: CredentialId | null
-      when: 'now' | 'turn-end' | 'next-wake' | 'handoff'
-      handoffSessionId?: SessionId
-    },
-  ): Promise<void> {
-    await recordCredentialEvent(this.deps.store, {
-      kind: 'switch',
-      credentialId: i.to,
-      actorUserId,
-      sessionId,
-      machineId,
-      detail: `from ${i.from} to ${accountOf(i.to)} (${i.when}${
-        i.handoffSessionId ? `: continued in ${i.handoffSessionId}` : ''
-      })`,
-    })
   }
 }

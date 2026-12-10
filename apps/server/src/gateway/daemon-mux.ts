@@ -177,7 +177,6 @@ const DISPATCH: Dispatcher = {
   oauthLoopbackResult: toRpc,
   oauthLoopbackCallback: toRpc,
   desktopResult: toRpc,
-  conversationPrepareResult: toRpc,
 
   serverTransferResult: toRpc,
   serverEndpointResult: toRpc,

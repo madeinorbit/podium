@@ -95,6 +95,7 @@ function fakeSessions(on: Record<string, SessionId[]> = {}) {
       restarted.push(id)
       return { ok: true }
     },
+    conversationMovePending: async () => false,
     inputReleased: (sessionId) => {
       released.push(sessionId)
     },

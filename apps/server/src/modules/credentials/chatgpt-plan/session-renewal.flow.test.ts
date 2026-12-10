@@ -169,6 +169,7 @@ async function world() {
         await start(id)
         return { ok: true }
       },
+      conversationMovePending: async () => false,
       accessOf: async () => ({ ok: true }),
       inputReleased: () => {},
     },

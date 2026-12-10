@@ -169,7 +169,6 @@ export const CONTROL_PLANE_CLASS = {
   oauthLoopbackRequest: 'control.command',
   oauthLoopbackCancel: 'control.command',
   desktopRequest: 'control.command',
-  conversationPrepareRequest: 'control.command',
   repoOpRequest: 'control.command',
   // Handoff family (ADR 7 D7): bulk MECHANICS on the chunk frames, command
   // CLASS throughout — one correlated export/import state machine.
@@ -290,7 +289,6 @@ export const DAEMON_PLANE_CLASS = {
   oauthLoopbackResult: 'control.command',
   oauthLoopbackCallback: 'control.command',
   desktopResult: 'control.command',
-  conversationPrepareResult: 'control.command',
   repoOpResult: 'control.command',
   handoffExportResult: 'control.command',
   handoffChunkReadResult: 'control.command',

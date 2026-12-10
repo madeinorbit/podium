@@ -130,6 +130,21 @@ export const NO_NOTICES: CredentialNoticePort = {
 /** Where a session stands for a restart or stop that must not cut a turn. */
 export type SessionStanding = 'in-turn' | 'between-turns' | 'not-running'
 
+/**
+ * A session's standing from its facts (its row, or the resident copy's): parked or ended is
+ * `not-running`, a start in flight or a working turn `in-turn`, otherwise `between-turns`.
+ */
+export function standingOf(session: {
+  readonly status: string
+  readonly agentState?: { readonly phase?: string } | null
+}): SessionStanding {
+  if (session.status === 'hibernated' || session.status === 'exited') return 'not-running'
+  if (session.status === 'starting') return 'in-turn'
+  const phase = session.agentState?.phase
+  if (phase === 'ended') return 'not-running'
+  return phase === 'working' || phase === 'compacting' ? 'in-turn' : 'between-turns'
+}
+
 /** What this module asks of the running sessions. Bound by the composition root. */
 export interface CredentialSessionPort {
   /**
@@ -143,6 +158,11 @@ export interface CredentialSessionPort {
    * restart command (POD-7759). `ok` once it is asked for; its end is the run's.
    */
   restartWithResume(sessionId: SessionId): Promise<RestartAnswer>
+  /**
+   * Whether the session's row holds a login switch its next start places (POD-8118): read from
+   * the row, so a switch any process saved restarts the session at its turn's end.
+   */
+  conversationMovePending(sessionId: SessionId): Promise<boolean>
   /**
    * Judge a running session's credential again for its owner and machine, as a
    * launch would: no secret is read and nothing is delivered. A refusal is
@@ -161,6 +181,7 @@ export const NO_SESSIONS: CredentialSessionPort = {
   liveSessionIds: async () => [],
   standing: async () => 'not-running',
   restartWithResume: async () => ({ ok: false, reason: 'no session runtime' }),
+  conversationMovePending: async () => false,
   accessOf: async () => ({ ok: true }),
   inputReleased: () => {},
 }
@@ -773,9 +794,30 @@ export class CredentialHealth {
       else await this.run(sessionId)
       return
     }
-    if (credentialId === null) return
-    const record = await this.store.credentials.get(credentialId)
-    if (record?.status === 'revoked') await this.saveStop(sessionId, record.id, 'revoked', 'now')
+    if (credentialId !== null) {
+      const record = await this.store.credentials.get(credentialId)
+      if (record?.status === 'revoked') {
+        await this.saveStop(sessionId, record.id, 'revoked', 'now')
+        return
+      }
+    }
+    // A LOGIN SWITCH SAVED ON THE ROW (POD-8118) waits for this boundary too, whichever process
+    // saved it: the switch of a session in a turn asks for no restart of its own. Nothing is
+    // kept here: a restart that cannot be asked for now is asked at the next boundary, which
+    // reads the row again.
+    if (!this.stopWaits(sessionId) && (await this.sessions.conversationMovePending(sessionId))) {
+      try {
+        const restarted = await this.sessions.restartWithResume(sessionId)
+        if (!restarted.ok) {
+          log.info('a switched session was not restarted at its turn end', {
+            sessionId,
+            reason: restarted.reason,
+          })
+        }
+      } catch (err) {
+        log.warn('credential follow-up on a session failed', { err, sessionId, kind: 'switch' })
+      }
+    }
   }
 
   /**

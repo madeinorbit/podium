@@ -424,6 +424,16 @@ export const sessions = sqliteTable(
      * a person's text (a start that waits queues its first prompt as a message). Additive.
      */
     startRunJson: text('start_run_json'),
+    /**
+     * A CREDENTIAL SWITCH THE NEXT START PLACES (POD-8118): `{ fromAccount, toAccount,
+     * modelProvider? }`: the account the conversation is still under, the one it moves to, and
+     * the model provider it must record for the login the row names now. Written with the
+     * credential by the switch request (`SessionRows.switchCredential`); a succeeded
+     * `session.run`'s end clears it, or moves it on, WHERE it still holds what that end read. Its
+     * text is compared whole, so it is `text` on Postgres too (`json` has no `=`). NULL: nothing
+     * to move. Additive.
+     */
+    pendingConversationMoveJson: text('pending_conversation_move_json'),
     ...workspaceColumn(),
   },
   (table) => [

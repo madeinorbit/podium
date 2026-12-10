@@ -14,8 +14,6 @@ import type {
 import { asMachineId, machinePathsEqual, resolveMachinePath } from '@podium/model'
 import type {
   AccessField,
-  ConversationPrepareRequestMessage,
-  ConversationPrepareResultMessage,
   DesktopAction,
   DesktopActionResult,
   DesktopResultMessage,
@@ -235,9 +233,6 @@ const HANDOFF_BINDING_FINALIZE =
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
-// A conversation placed for another credential's home (§9), on a daemon that
-// offered conversation.prepare.v1.
-const CONVERSATION_PREPARE = daemonRequestKind<Payload<ConversationPrepareResultMessage>>('cp')
 const SERVER_TRANSFER = daemonRequestKind<Payload<ServerTransferResultMessage>>('st')
 const SERVER_ENDPOINT = daemonRequestKind<Payload<ServerEndpointResultMessage>>('sm')
 // AGENT RUNTIME CONTRACT (POD-1761 W3). Five correlated verbs against a flagged
@@ -320,8 +315,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
-  conversationPrepareResult: (broker, machineId, msg) =>
-    void broker.settle(CONVERSATION_PREPARE, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_STAGE_ATTACHMENT, msg.requestId, machineId, payloadOf(msg)),
   runtimeSendResult: (broker, machineId, msg) =>
@@ -813,23 +806,6 @@ export class DaemonRpcService {
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
     }
-  }
-
-  /**
-   * Put a session's conversation where a resume in `toHomeId` finds it
-   * (credential management §9). Generous: a Codex rollout can be large.
-   */
-  async conversationPrepare(
-    input: Omit<ConversationPrepareRequestMessage, 'type' | 'requestId'>,
-    machineId: MachineId,
-  ): Promise<Payload<ConversationPrepareResultMessage>> {
-    return await this.request(
-      CONVERSATION_PREPARE,
-      60_000,
-      () => ({ ok: false, error: 'The machine did not answer in time.' }),
-      (requestId) => ({ type: 'conversationPrepareRequest', requestId, ...input }),
-      machineId,
-    )
   }
 
   async handoffExport(

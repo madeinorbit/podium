@@ -27,9 +27,14 @@ describe('the session column owners', () => {
   })
 
   it('give every request and both column a field the follower installs', () => {
-    // The columns a resident Session caches: the lifecycle columns are one field. The open stop
-    // and the waiting start (POD-8115) are never in the object.
-    const notCached = new Set(['stoppingJson', 'startWaitsOn', 'startRunJson'])
+    // The columns a resident Session caches: the lifecycle columns are one field. The open stop,
+    // the waiting start (POD-8115) and a saved login switch (POD-8118) are never in the object.
+    const notCached = new Set([
+      'stoppingJson',
+      'startWaitsOn',
+      'startRunJson',
+      'pendingConversationMoveJson',
+    ])
     const cached = [...columnsOwnedBy('request'), ...columnsOwnedBy('both')].filter(
       (column) => !notCached.has(column),
     )

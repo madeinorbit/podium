@@ -31,8 +31,8 @@
  * `in-turn`, touching nothing: the server waits for the turn's end and asks again. Otherwise the
  * old process is stopped as a park stops it (let go of the held session, so its exit is not
  * reported as the session's end, then end the process); none running is nothing to stop. A
- * switch's conversation (`wish.move`) must be placed: a failure ends the command. Every result
- * from the stop on says `oldStopped: true`.
+ * switched session's conversation (a plan that names `fromAccount`, POD-8118) must be placed: a
+ * failure ends the command. Every result from the stop on says `oldStopped: true`.
  *
  * A cancel before the process start ends the command `cancelled`; after it, the start's outcome
  * is reported (the newer wish acts on the session the start leaves). A restart honours a cancel
@@ -58,7 +58,7 @@ import {
   type SessionStartMaterialMessage,
 } from '@podium/protocol/daemon'
 import type { HeldOutcome } from '../held-sessions'
-import type { ConversationPrepared, ConversationPrepareRequest } from '../homes/conversation'
+import type { ConversationPrepared, ConversationRequest } from '../homes/conversation'
 import type {
   CommandCheckOutcome,
   CommandKindDefinition,
@@ -87,7 +87,7 @@ export interface SessionRunCommandDeps {
   ensureWorkFolder?(plan: WorkFolderPlan): Promise<WorkFolderOutcome>
   /** Place a conversation for a resume in another home. */
   placeConversation(
-    request: ConversationPrepareRequest & { sessionId: SessionId },
+    request: ConversationRequest & { sessionId: SessionId },
   ): Promise<ConversationPrepared>
   /** The server call for the start material; answered after a reconnect if the link drops. */
   startMaterial(
@@ -363,8 +363,9 @@ export async function runSessionRun(
     )
     if (placed.ok) {
       result.conversation = { placed: placed.placed, droppedReasoning: placed.droppedReasoning }
-    } else if (body.wish.move) {
-      // A SWITCH'S CONVERSATION MUST BE PLACED (POD-7759): the server hands off instead.
+    } else if (body.wish.replace && setup.conversation.fromAccount !== undefined) {
+      // A SWITCHED SESSION'S RESTART MUST PLACE ITS CONVERSATION (POD-7759, POD-8118): the server
+      // hands off instead. A wake goes on, as a plain resume does.
       result.conversation = { error: placed.error.slice(0, 500) }
       return failedAt(
         'conversation',

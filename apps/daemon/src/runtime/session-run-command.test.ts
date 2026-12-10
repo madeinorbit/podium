@@ -339,7 +339,7 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts).toEqual([])
   })
 
-  it('a conversation that cannot be placed is reported, and the start goes on', async () => {
+  it('a conversation that cannot be placed is reported, and the start goes on (a switched session’s wake too)', async () => {
     const f = fake()
     f.deps.placeConversation = async () => ({ ok: false, error: 'no such conversation' })
     const outcome = await runSessionRun(
@@ -351,6 +351,8 @@ describe('the session.run kind, on the daemon', () => {
           resume: { kind: 'codex-thread', value: 'thread-1' },
           toHomeId: 'default',
           account: 'none',
+          // A switch saved on the stopped session (POD-8118): a wake still goes on.
+          fromAccount: 'cred-a',
         },
       }),
       context(),
@@ -438,12 +440,11 @@ describe('the session.run kind, on the daemon', () => {
 const RESTART_ID = `session-run:${SID}:restart-1`
 function restartBody(
   over: Partial<NonNullable<SessionRunCommandBody['setup']>> = {},
-  move?: NonNullable<SessionRunCommandBody['wish']['move']>,
 ): SessionRunCommandBody {
   const base = body({ priorStatus: 'live', ...over })
   return {
     ...base,
-    wish: { origin: 'request', replace: true, ...(move ? { move } : {}) },
+    wish: { origin: 'request', replace: true },
     setup: {
       ...base.setup!,
       spawn: {
@@ -463,7 +464,6 @@ const SWITCH_CONVERSATION = {
   fromAccount: 'cred-a',
   modelProvider: 'podium_chatgpt_plan',
 }
-const MOVE = { fromAccount: 'cred-a', modelProvider: 'podium_chatgpt_plan' }
 
 /** The old process: held, running, alive. */
 function oldProcess(f: Fake): void {
@@ -477,7 +477,7 @@ describe('a restart (POD-7759), on the daemon', () => {
     oldProcess(f)
     const outcome = await runSessionRun(
       f.deps,
-      restartBody({ conversation: SWITCH_CONVERSATION }, MOVE),
+      restartBody({ conversation: SWITCH_CONVERSATION }),
       context({ commandId: RESTART_ID }),
     )
     // 2: the placement got the account the conversation leaves and the provider to record.
@@ -504,7 +504,7 @@ describe('a restart (POD-7759), on the daemon', () => {
     const f = fake()
     oldProcess(f)
     f.turn = true
-    expect(await runSessionRun(f.deps, restartBody({}, MOVE), context())).toEqual({
+    expect(await runSessionRun(f.deps, restartBody(), context())).toEqual({
       state: 'failed',
       reason: 'in-turn',
       result: { oldStopped: false, step: 'stop' },
@@ -519,7 +519,7 @@ describe('a restart (POD-7759), on the daemon', () => {
     f.deps.placeConversation = async () => ({ ok: false, error: 'not-found' })
     const outcome = await runSessionRun(
       f.deps,
-      restartBody({ conversation: SWITCH_CONVERSATION }, MOVE),
+      restartBody({ conversation: SWITCH_CONVERSATION }),
       context(),
     )
     expect(outcome).toEqual({

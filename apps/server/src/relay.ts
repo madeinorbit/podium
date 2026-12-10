@@ -147,6 +147,7 @@ import {
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
+  standingOf,
 } from './modules/credentials/health'
 import {
   NATIVE_LOGIN_REPORT_NUDGE,
@@ -3021,13 +3022,7 @@ export class SessionRegistry {
         // sole-admin trace, fixed in the view by POD-7597.)
         standing: async (sessionId) => {
           const session = await sessionsSvc.readSessionFactsById(sessionId)
-          if (!session || session.status === 'hibernated' || session.status === 'exited') {
-            return 'not-running'
-          }
-          if (session.status === 'starting') return 'in-turn'
-          const phase = session.agentState?.phase
-          if (phase === 'ended') return 'not-running'
-          return phase === 'working' || phase === 'compacting' ? 'in-turn' : 'between-turns'
+          return session ? standingOf(session) : 'not-running'
         },
         // Stop the harness between turns and start it again under the same
         // session with its conversation resumed; the start material resolves the
@@ -3040,6 +3035,13 @@ export class SessionRegistry {
         // server's (`asSystemWrite`, below).
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
+        // A login switch saved on the row by any process (POD-8118): read from the row.
+        conversationMovePending: async (sessionId) => {
+          const row = await this.store.sessions.getSession(sessionId)
+          return (
+            row !== undefined && !row.deletedAt && row.pendingConversationMoveJson !== undefined
+          )
+        },
         // Judged as a launch is, from the durable row: no secret is read
         // (POD-7591). The credential and driver are the ones a revival reads.
         accessOf: async (sessionId) => {
@@ -3112,10 +3114,10 @@ export class SessionRegistry {
         }
       },
     })
-    // SWITCHING A SESSION TO ANOTHER CREDENTIAL (§9, epic Task 11). The
-    // switch's own session writes run inside the `sessions.switchCredential`
-    // plain command, so each is the server's write (`asSystemWrite`), as the
-    // credential health restarts above are.
+    // SWITCHING A SESSION TO ANOTHER CREDENTIAL (§9, epic Task 11). The switch itself is rows
+    // only (POD-8118); what follows a restart (a hand-off) runs here, in the machine process.
+    // Each session write is the server's (`asSystemWrite`), as the credential health restarts
+    // above are.
     const switchView = (session: Session): SwitchSession => {
       const driverId = session.lifecycleDriverRequest()
       return {
@@ -3134,51 +3136,26 @@ export class SessionRegistry {
     }
     const credentialSwitch = new CredentialSwitcher({
       store: this.store,
+      writer: writes.system('sessions.lifecycle'),
       restarts: credentialHealth,
-      placement: {
-        daemonSupports: (machineId, cap) => machines.daemonSupports(machineId, cap),
-        conversationPrepare: async (request, machineId) =>
-          await rpc.conversationPrepare(request, machineId),
-      },
       sessions: {
         read: async (sessionId) =>
           await sessionsSvc.residency.withSession(sessionId, 'sessions.switchCredential', (s) =>
             s ? switchView(s) : undefined,
           ),
         standing: async (sessionId) => await credentialHealth.sessions.standing(sessionId),
-        record: async (sessionId, credentialId) =>
-          await asSystemWrite(
-            async () =>
-              await sessionsSvc.residency.withSession(
-                sessionId,
-                'sessions.switchCredential',
-                async (session) => {
-                  if (!session) return
-                  await sessionsSvc.repository.write(
-                    writes.system('sessions.lifecycle'),
-                    session,
-                    (draft) => {
-                      draft.credentialId = credentialId ?? undefined
-                    },
-                  )
-                },
-              ),
-          ),
         // THE RESTART (POD-7759): one `session.run` command whose daemon stops the old process
         // and starts the new one; nothing here parks it or waits for it.
-        restart: async (sessionId, move) =>
+        restart: async (sessionId) =>
           await asSystemWrite(async () => {
             const asked = await issueSessionLifecycle.resurrectSession({
               sessionId,
               replace: true,
-              ...(move ? { move } : {}),
             })
             return asked.ok && asked.requested
               ? { ok: true }
               : { ok: false, reason: asked.reason ?? 'the restart was not asked for' }
           }),
-        interrupt: async (sessionId) =>
-          await asSystemWrite(async () => await sessionsSvc.interruptTurn({ sessionId })),
         stop: async (sessionId) => {
           await asSystemWrite(async () => await issueSessionLifecycle.stopSession({ sessionId }))
         },

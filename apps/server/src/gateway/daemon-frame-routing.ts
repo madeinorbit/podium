@@ -109,7 +109,6 @@ export const DAEMON_FRAME_PORTS = {
   oauthLoopbackResult: ['rpc'],
   oauthLoopbackCallback: ['rpc'],
   desktopResult: ['rpc'],
-  conversationPrepareResult: ['rpc'],
   serverTransferResult: ['rpc'],
   serverEndpointResult: ['rpc'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3). Six runtime request flows; their

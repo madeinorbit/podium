@@ -210,7 +210,14 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /** The `both` columns written together, each group in its own conditioned statement. */
-type BothGroup = 'placement' | 'handoff' | 'credential' | 'ref' | 'stopping' | 'startWait'
+type BothGroup =
+  | 'placement'
+  | 'handoff'
+  | 'credential'
+  | 'ref'
+  | 'stopping'
+  | 'startWait'
+  | 'conversationMove'
 const BOTH_GROUP: Record<BothColumn, BothGroup> = {
   machineId: 'placement',
   cwd: 'placement',
@@ -222,6 +229,7 @@ const BOTH_GROUP: Record<BothColumn, BothGroup> = {
   stoppingJson: 'stopping',
   startWaitsOn: 'startWait',
   startRunJson: 'startWait',
+  pendingConversationMoveJson: 'conversationMove',
 }
 const BOTH_GROUP_COLUMNS: Record<BothGroup, SessionsColumn[]> = {
   placement: ['machineId', 'cwd'],
@@ -230,6 +238,8 @@ const BOTH_GROUP_COLUMNS: Record<BothGroup, SessionsColumn[]> = {
   ref: ['refIssueId', 'refLetter', 'refDraft'],
   stopping: ['stoppingJson'],
   startWait: ['startWaitsOn', 'startRunJson'],
+  // Never in the object (POD-8118): the switch request and the run's end write it.
+  conversationMove: ['pendingConversationMoveJson'],
 }
 /** Each group's condition, from the row the committed baseline describes (`session-columns.ts`). */
 const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionColumnCondition> = {
@@ -240,6 +250,7 @@ const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionCo
   stopping: () => ({}),
   // Never in the object (POD-8115): only the start's own statements write the pair.
   startWait: (prev) => ({ startWaitsOn: prev.startWaitsOn }),
+  conversationMove: () => ({}),
 }
 
 export class SessionRepository {

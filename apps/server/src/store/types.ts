@@ -207,6 +207,10 @@ export interface SessionRow {
   /** The `session.run` body (JSON) the waiting start creates when that command ends (POD-8115).
    *  Never a person's text; never sent to a client app. */
   startRunJson?: string | null
+  /** A credential switch the next start places (POD-8118), from
+   *  `sessions.pending_conversation_move_json`: the stored JSON text, compared whole by the run's
+   *  end. Written by the switch and the run's end only, never by the session object. Absent = none. */
+  pendingConversationMoveJson?: string
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host

@@ -1,0 +1,73 @@
+/**
+ * CREATING A `session.run` COMMAND, ROWS ONLY (POD-7680, POD-8118).
+ *
+ * The one transaction every run request makes: a park still waiting on the server is cancelled,
+ * a closed issue's worktree free in the session's folder is cancelled, an open run of the session
+ * is answered instead of a second, and otherwise the command is created. It reads and writes
+ * rows only, so any process can call it: the machine process's {@link SessionRun.request} and an
+ * api process's credential switch (a restart) alike.
+ */
+import type { MachineId, SessionId, UserId } from '@podium/model'
+import { SessionRunCommandBody, type SessionRunWish } from '@podium/protocol/daemon'
+import type { SessionStore } from '../../store'
+import { cancelWorktreeFrees } from '../issues/worktree-free-command'
+import { createMachineCommand, type MachineCommandView, viewOfRow } from '../machine-commands'
+import { cancelOpenParks } from './park-command'
+import { SESSION_RUN_KIND, sessionPartition } from './run-command'
+
+/** Whether a stored run body is a restart's (POD-7759). */
+export const isRestartBody = (body: unknown): boolean => {
+  const parsed = SessionRunCommandBody.safeParse(body)
+  return parsed.success && parsed.data.wish.replace === true
+}
+
+export interface RunCommandInput {
+  readonly id: string
+  readonly sessionId: SessionId
+  readonly machineId: MachineId
+  /** The session's folder: a closed issue's worktree free there is cancelled. */
+  readonly cwd: string
+  readonly wish: SessionRunWish
+  /** The person the run is for; the hand-over re-checks their use of the machine. */
+  readonly onBehalfOf?: UserId
+}
+
+/**
+ * Create the run in one transaction (the caller's, or one of its own). An open run of the
+ * session is answered with `created: false`; a restart joins only an open restart. A refusal of
+ * the command module (`MachineCommandRefusedError`) is thrown to the caller.
+ */
+export async function createRunCommand(
+  store: SessionStore,
+  input: RunCommandInput,
+): Promise<{ command: MachineCommandView; created: boolean }> {
+  const restart = input.wish.replace === true
+  return await store.transact(async () => {
+    const open = await store.machineCommands.openOfKindInPartition(
+      sessionPartition(input.sessionId),
+      SESSION_RUN_KIND,
+    )
+    // A WAKE CANCELS THE PARK (POD-7756): a park still waiting on the server is never sent
+    // after the run is asked for.
+    await cancelOpenParks(store, { sessionId: input.sessionId, machineId: input.machineId })
+    // A WAKE CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), in the same
+    // transaction: one still waiting on the server is never sent after the run is asked for,
+    // and one the machine holds skips while this run has not ended there.
+    await cancelWorktreeFrees(store, input.machineId, input.cwd)
+    // A restart joins only an open restart: another open run (one only reporting the live
+    // process) runs first in the session's partition, and the restart after it.
+    if (open && open.id !== input.id && (!restart || isRestartBody(viewOfRow(open).body))) {
+      return { command: viewOfRow(open), created: false }
+    }
+    return await createMachineCommand(store, {
+      id: input.id,
+      machineId: input.machineId,
+      kind: SESSION_RUN_KIND,
+      partition: sessionPartition(input.sessionId),
+      body: { sessionId: input.sessionId, wish: input.wish } satisfies SessionRunCommandBody,
+      // The person who asked, whose use of the machine the hand-over checks again. A run with
+      // no person behind it (a queued message, a handoff, the server's own) checks nobody's.
+      ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
+    })
+  })
+}

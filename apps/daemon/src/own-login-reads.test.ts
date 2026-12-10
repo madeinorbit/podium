@@ -30,7 +30,7 @@ import { codexAuthPathFor, resolveCodexDaemonAuth } from './control/codex'
 import { execHandlers } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management'
-import { conversationHandlers } from './homes/conversation'
+import { placeConversationHere } from './homes/conversation'
 import { ownLoginInPodiumHome, snapshotHomeFacts } from './homes/own-login'
 import { homeQuotaReader } from './homes/probes'
 import { HomeRegistry } from './homes/registry'
@@ -397,17 +397,15 @@ describe('a conversation moved to or from the default account (gap 3)', () => {
     snapshot: ResolvedHarnessInventory,
     to: { toHomeId: string; account: string; fromAccount: string },
   ) {
-    const { ctx, sent } = daemonCtx(snapshot)
-    conversationHandlers.conversationPrepareRequest(ctx, {
-      type: 'conversationPrepareRequest',
-      requestId: 'c',
+    const { ctx } = daemonCtx(snapshot)
+    // Step b of a `session.run` (POD-8118): the run's plan, placed on this machine.
+    return await placeConversationHere(ctx, {
       sessionId: 's-conv',
       agentKind: 'codex',
       cwd: CWD,
       resume: { kind: 'codex-thread', value: THREAD },
       ...to,
-    } as never)
-    return await waitFor(sent, 'conversationPrepareResult')
+    })
   }
   const exists = (path: string) =>
     stat(path).then(

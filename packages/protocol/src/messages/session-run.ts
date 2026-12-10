@@ -27,11 +27,14 @@
  * row existed) and no former status (the row was `starting` from its creation).
  *
  * A RESTART IS THE SAME COMMAND (POD-7759 part C): the wish says `replace` (a process may run for
- * this session: stop it first), and for a credential switch it carries the move (the account
- * the conversation leaves, the model provider to record). The daemon refuses a restart while a
- * turn runs (`in-turn`, nothing touched), stops the old process as for a park, and goes on with
- * the steps above; a switch's conversation that cannot be placed ends the command. The result
- * says whether the old process was stopped (`oldStopped`).
+ * this session: stop it first). The daemon refuses a restart while a turn runs (`in-turn`,
+ * nothing touched), stops the old process as for a park, and goes on with the steps above. The
+ * result says whether the old process was stopped (`oldStopped`).
+ *
+ * A CREDENTIAL SWITCH saved on the session (POD-8118) is read at the hand-over: the conversation
+ * plan then names the account the conversation leaves (`fromAccount`) and the model provider to
+ * record. A restart whose plan names `fromAccount` must place it: a placement that fails ends
+ * the command, where a plain resume goes on.
  *
  * The partition is the session (`session:<id>`), as `session.interrupt` spells it.
  */
@@ -41,10 +44,9 @@ import {
   IssueIdField,
   ResumeRef,
   SessionIdField,
-  UserIdField,
 } from '@podium/model'
 import { z } from 'zod'
-import { ConversationPlacement, ConversationPrepareRequestMessage } from './conversation'
+import { ConversationPlacement, ConversationPlan } from './conversation'
 import { AccessField } from './session-access'
 import {
   AgentInstruction,
@@ -162,21 +164,6 @@ export const SessionRunFirstStart = z.object({
 })
 export type SessionRunFirstStart = z.infer<typeof SessionRunFirstStart>
 
-/**
- * A CREDENTIAL SWITCH's move of the conversation (POD-7759), fixed when the restart is created.
- * Its presence means the conversation MUST be placed in the new credential's home: a placement
- * that fails ends the command `failed`, where a plain resume goes on.
- */
-export const SessionRunMove = z.object({
-  /** The account the conversation leaves (`none`: the harness's own login). */
-  fromAccount: z.string().min(1).max(256),
-  /** The model provider the conversation must record, when the switch changes it (Codex). */
-  modelProvider: z.string().min(1).max(256).optional(),
-  /** The person who asked for the switch, named by its events (a hand-off's included). */
-  by: UserIdField.optional(),
-})
-export type SessionRunMove = z.infer<typeof SessionRunMove>
-
 /** The reason a restart ends with when the daemon finds a turn running: nothing was touched. */
 export const SESSION_RUN_IN_TURN = 'in-turn'
 
@@ -195,8 +182,6 @@ export const SessionRunWish = z.object({
   firstStart: SessionRunFirstStart.optional(),
   /** A restart (POD-7759): a process may run for this session; stop it first. */
   replace: z.literal(true).optional(),
-  /** A restart for a credential switch (POD-7759): the conversation's move. */
-  move: SessionRunMove.optional(),
   /** What the start wrote to its issue, for the end of its work folder (POD-8068). */
   issueWorktree: IssueWorktreeWrite.optional(),
 })
@@ -246,12 +231,8 @@ export const SessionRunWorkFolderPlan = z.object({
 })
 export type SessionRunWorkFolderPlan = z.infer<typeof SessionRunWorkFolderPlan>
 
-/** Where the conversation goes before the resume; `cwd` is the work folder's. */
-export const SessionRunConversationPlan = ConversationPrepareRequestMessage.omit({
-  type: true,
-  requestId: true,
-  cwd: true,
-})
+/** Where the conversation goes before the resume; the folder is the work folder's. */
+export const SessionRunConversationPlan = ConversationPlan
 export type SessionRunConversationPlan = z.infer<typeof SessionRunConversationPlan>
 
 /** The part of the body the server adds once, when it hands the command over. */

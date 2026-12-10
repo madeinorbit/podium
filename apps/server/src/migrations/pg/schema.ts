@@ -3328,6 +3328,9 @@ export const sessions = pgTable(
     stoppingJson: jsonText('stopping_json').$type<SqliteRow<'sessions'>['stoppingJson']>(),
     startWaitsOn: textC('start_waits_on').$type<SqliteRow<'sessions'>['startWaitsOn']>(),
     startRunJson: jsonText('start_run_json').$type<SqliteRow<'sessions'>['startRunJson']>(),
+    pendingConversationMoveJson: textC('pending_conversation_move_json').$type<
+      SqliteRow<'sessions'>['pendingConversationMoveJson']
+    >(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [

@@ -23,6 +23,11 @@
  *   table of `issue-worktree-end.ts`.
  * - A run that left the session not running: a closed issue's worktree may be unused now, so
  *   "free if unused" is asked in this transaction.
+ * - A LOGIN SWITCH the run placed (POD-8118, `conversation-move.ts`): a succeeded run clears
+ *   `pending_conversation_move_json` WHERE it still holds the move that run's conversation plan
+ *   carried; a switch saved during the run stays for the next start, moved on to the account
+ *   the run placed the conversation for. Every other end keeps it: the next start places it
+ *   again.
  *
  * `absent` and `condition-failed` are outcomes: the row moved on, and is left as it is. Nothing
  * here throws for an expected case (POD-8058 rule 3b).
@@ -56,6 +61,12 @@ import {
   workFolderFailureSentence,
 } from '../issues/issue-worktree-end'
 import type { CommandEndedContext, MachineCommandView } from '../machine-commands'
+import {
+  conversationMoveJson,
+  credentialOfAccount,
+  parseConversationMove,
+  planConversationMove,
+} from './conversation-move'
 import { runFailureText } from './run-failure-text'
 
 const log = createLogger('server:session-run-end')
@@ -288,6 +299,7 @@ async function writeEnd(
     })
   }
   if (!row || row.deletedAt) return false
+  await settlePlacedMove(store, scope, row, command, body)
   const end = await sessionEnd(store, { row, command, body, result, failure, now })
   let status = row.status
   if (end.columns) {
@@ -316,6 +328,50 @@ async function writeEnd(
     await freeWorktreesAfterSessionGone(store, { machineId: command.machineId, cwd: row.cwd })
   }
   return end.startFailed === true && status === 'exited'
+}
+
+/**
+ * A succeeded run placed the login switch its plan carried (POD-8118). The column, WHERE it
+ * still holds what this end read:
+ * - the move the run carried: cleared;
+ * - a switch saved during the run, from the same account: the conversation is now under the
+ *   account the run placed it for, so the switch moves on from there (cleared when that is
+ *   where it goes);
+ * - anything else (no move, a row moved to another machine): left as it is.
+ */
+async function settlePlacedMove(
+  store: SessionStore,
+  scope: WriteScope,
+  row: SessionRow,
+  command: MachineCommandView,
+  body: SessionRunCommandBody,
+): Promise<void> {
+  if (command.state !== 'succeeded') return
+  const plan = body.setup?.conversation
+  if (plan?.fromAccount === undefined) return
+  const stored = row.pendingConversationMoveJson
+  const saved = parseConversationMove(stored)
+  if (stored === undefined || saved === undefined || saved.fromAccount !== plan.fromAccount) return
+  const carried = conversationMoveJson({
+    fromAccount: plan.fromAccount,
+    toAccount: plan.account,
+    ...(plan.modelProvider !== undefined ? { modelProvider: plan.modelProvider } : {}),
+  })
+  const next =
+    stored === carried
+      ? null
+      : await planConversationMove(
+          store,
+          plan.agentKind,
+          plan.account,
+          credentialOfAccount(saved.toAccount),
+        )
+  await store.sessions.updateColumns(
+    scope,
+    row.id,
+    { pendingConversationMoveJson: next === null ? null : conversationMoveJson(next) },
+    { pendingConversationMoveJson: stored, machineId: command.machineId },
+  )
 }
 
 /**

@@ -25,11 +25,15 @@
  *
  * A RESTART (POD-7759 part C) is the same command for a `live` session, asked for by the
  * credential switch and by credential health (a renewal, a plan token's replacement): the wish
- * says `replace`, and for a switch carries the move. Its hand-over writes the row `starting` with
+ * says `replace`. Its hand-over writes the row `starting` with
  * the former status `live`; the daemon stops the old process and starts the new one on the
  * credential the row names. Its end: `in-turn` puts the row back `live` and asks again at the
  * turn's end; a failure after the old process stopped parks the row `hibernated`; one before
  * puts it back `live`. What follows (a hand-off for a switch) is {@link SessionRunReactions.restartEnded}.
+ *
+ * A LOGIN SWITCH SAVED ON THE SESSION (POD-8118, `conversation-move.ts`) is read from the row at
+ * every hand-over: a wake, or a restart, places the conversation from the account it is still
+ * under, with the model provider the new login records. The run's end clears it.
  *
  * Nothing here holds a timer or keeps a run in memory: the command row is the state.
  */
@@ -53,7 +57,6 @@ import {
   SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
   type SessionRunCommandResult,
-  type SessionRunMove,
   type SessionRunOrigin,
   type SessionRunSetup,
   type SessionRunWish,
@@ -66,21 +69,16 @@ import { afterCommit } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
-import { cancelWorktreeFrees } from '../issues/worktree-free-command'
-import {
-  createMachineCommand,
-  type MachineCommandView,
-  PrepareRefusal,
-  viewOfRow,
-} from '../machine-commands'
+import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
 import type { MachinesService } from '../machines/service'
+import { parseConversationMove } from './conversation-move'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionObserverIdentity } from './observer-identity'
-import { cancelOpenParks } from './park-command'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
+import { createRunCommand } from './run-request'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { homeIdOfDelivery } from './switch-credential'
@@ -130,8 +128,6 @@ export interface RunRequest {
    * on the credential its row names. Joins only an open restart, never another run.
    */
   readonly replace?: true
-  /** A restart for a credential switch: the conversation's move (it must be placed). */
-  readonly move?: SessionRunMove
 }
 
 export interface SessionRunPorts {
@@ -203,7 +199,11 @@ export interface SessionRunReactions {
 export interface RestartEnd {
   readonly sessionId: SessionId
   readonly command: MachineCommandView
-  readonly move: SessionRunMove | undefined
+  /**
+   * A switched session's restart (POD-8118): the account its conversation left, as the run's
+   * conversation plan carried it from the row. Undefined for a renewal.
+   */
+  readonly movedFrom: string | undefined
   readonly result: SessionRunCommandResult
   /** The daemon found a turn running and touched nothing. */
   readonly inTurn: boolean
@@ -223,12 +223,6 @@ interface RowColumns {
 
 const parked = (status: Session['status']): boolean =>
   status === 'hibernated' || status === 'exited'
-
-/** Whether a stored run body is a restart's (POD-7759). */
-const isRestart = (body: unknown): boolean => {
-  const parsed = SessionRunCommandBody.safeParse(body)
-  return parsed.success && parsed.data.wish.replace === true
-}
 
 import type { SessionRunEnded } from './run-end'
 
@@ -338,7 +332,6 @@ export class SessionRun {
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
       ...(restart ? { replace: true as const } : {}),
-      ...(restart && input.move ? { move: input.move } : {}),
     }
     const id =
       input.revision !== undefined
@@ -346,35 +339,13 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
-    const store = this.ports.store
-    const outcome = await store.transact(async () => {
-      const open = await store.machineCommands.openOfKindInPartition(
-        sessionPartition(session.sessionId),
-        SESSION_RUN_KIND,
-      )
-      // A WAKE CANCELS THE PARK (POD-7756): a park still waiting on the server is never sent
-      // after the run is asked for.
-      await cancelOpenParks(store, { sessionId: session.sessionId, machineId: session.machineId })
-      // A WAKE CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), in the same
-      // transaction: one still waiting on the server is never sent after the run is asked for,
-      // and one the machine holds skips while this run has not ended there.
-      await cancelWorktreeFrees(store, session.machineId, session.cwd)
-      // A restart joins only an open restart: another open run (one only reporting the live
-      // process) runs first in the session's partition, and the restart after it.
-      if (open && open.id !== id && (!restart || isRestart(viewOfRow(open).body))) {
-        return { command: viewOfRow(open), created: false }
-      }
-      return await createMachineCommand(store, {
-        id,
-        machineId: session.machineId,
-        kind: SESSION_RUN_KIND,
-        partition: sessionPartition(session.sessionId),
-        body: { sessionId: session.sessionId, wish } satisfies SessionRunCommandBody,
-        // The person who asked, whose use of the machine the hand-over checks again. A wake
-        // with no person behind it (a queued message, a handoff, the server's own) checks
-        // nobody's, as before.
-        ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
-      })
+    const outcome = await createRunCommand(this.ports.store, {
+      id,
+      sessionId: session.sessionId,
+      machineId: session.machineId,
+      cwd: session.cwd,
+      wish,
+      ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
     })
     if (!outcome.created && explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
     afterCommit(() => this.ports.broadcastSessions(), 'session-run.requested')
@@ -461,6 +432,9 @@ export class SessionRun {
       cwd: row.cwd,
       credentialId: (row.credentialId ?? null) as CredentialId | null,
     }
+    // A LOGIN SWITCH SAVED ON THE SESSION (POD-8118), as the row holds it now: a switch made
+    // after the run was asked for is placed by it too.
+    const move = parseConversationMove(row.pendingConversationMoveJson)
     return await this.withSession(sessionId, 'session-run.hand-over', async (session) => {
       if (!session) throw new PrepareRefusal('unknown session')
       if (fresh.machineId !== command.machineId) {
@@ -541,14 +515,14 @@ export class SessionRun {
           issueWorktree = { issueId: issue.id, before: columns, wrote: columns }
         }
       }
-      // THE CONVERSATION WHERE THIS RESUME LOOKS (credential management §9): a session
-      // switched while it was stopped wakes in its new credential's home. A restart moves it only
-      // for a switch (its move: the account it leaves, the provider to record); a renewal's
-      // conversation stays where it is.
+      // THE CONVERSATION WHERE THIS RESUME LOOKS (credential management §9): a session wakes
+      // in its credential's home. A login switch saved on the row (POD-8118) adds the account
+      // the conversation is still under and the provider the new login records, for a wake and
+      // a restart alike; a restart without one (a renewal) leaves the conversation where it is.
       const conversation: SessionRunSetup['conversation'] =
         session.resume &&
         (HOME_HARNESSES as readonly string[]).includes(session.agentKind) &&
-        (!wish.replace || wish.move)
+        (!wish.replace || move)
           ? {
               sessionId,
               agentKind: session.agentKind,
@@ -556,8 +530,8 @@ export class SessionRun {
               toHomeId: credential.homeId ?? homeIdOfDelivery(undefined),
               ...(credential.delivery ? { toDelivery: credential.delivery } : {}),
               account: credential.credentialId ?? NO_CREDENTIAL,
-              ...(wish.move ? { fromAccount: wish.move.fromAccount } : {}),
-              ...(wish.move?.modelProvider ? { modelProvider: wish.move.modelProvider } : {}),
+              ...(move ? { fromAccount: move.fromAccount } : {}),
+              ...(move?.modelProvider ? { modelProvider: move.modelProvider } : {}),
             }
           : undefined
       const observationLease = await this.ports.observerIdentity.fence(session)
@@ -861,7 +835,7 @@ export class SessionRun {
         .restartEnded({
           sessionId,
           command,
-          move: wish.move,
+          movedFrom: body.setup?.conversation?.fromAccount,
           result,
           inTurn: command.state === 'failed' && command.reason === SESSION_RUN_IN_TURN,
           oldStopped: result.oldStopped === true,

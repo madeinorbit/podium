@@ -4,8 +4,9 @@
  *
  * A harness keeps a conversation as a file under its configuration directory,
  * and every Podium home is such a directory. Before a session resumes on a
- * credential, the server asks this daemon to make sure the conversation is in
- * the home it resumes in (`conversationPrepareRequest`):
+ * credential, this daemon makes sure the conversation is in the home it
+ * resumes in, as step b of the session's `session.run` command (the plan the
+ * server adds at the hand-over, `SessionRunConversationPlan`):
  *
  * - The newest copy in any home of the harness is the conversation. The default
  *   directory counts as a home (`default`).
@@ -50,14 +51,14 @@ import {
 import { createLogger } from '@podium/logger'
 import {
   type ConversationPlacement,
-  type ConversationPrepareRequestMessage,
+  type ConversationPlan,
   DEFAULT_HOME_ID,
   HomeHarness,
   parsePodiumHomeId,
   podiumHomeId,
 } from '@podium/protocol'
 import type { MachineHomeFacts } from '../control/access'
-import type { ControlHandlers, DaemonContext } from '../control/context'
+import type { DaemonContext } from '../control/context'
 import { managementHomeFacts, resolveManagementAccount } from '../harness-management'
 import { ownLoginInPodiumHome } from './own-login'
 import { type HarnessHome, isPodiumHome } from './registry'
@@ -67,17 +68,11 @@ const log = createLogger('daemon:conversation')
 /** The harness's own login: the account a `none` switch runs on. */
 export const NO_CREDENTIAL = 'none'
 
-export type ConversationPrepareRequest = Pick<
-  ConversationPrepareRequestMessage,
-  | 'agentKind'
-  | 'cwd'
-  | 'resume'
-  | 'toHomeId'
-  | 'toDelivery'
-  | 'account'
-  | 'fromAccount'
-  | 'modelProvider'
->
+/** What a placement needs: the run's plan without its session, and the work folder. */
+export type ConversationRequest = Pick<
+  ConversationPlan,
+  'agentKind' | 'resume' | 'toHomeId' | 'toDelivery' | 'account' | 'fromAccount' | 'modelProvider'
+> & { cwd: string }
 
 export interface ConversationDeps {
   /** The account HOME and machine env the harness's roots resolve from. */
@@ -97,10 +92,7 @@ export interface ConversationDeps {
  * the Podium home for a passed-in credential on Podium's side (§4.3), or for
  * the machine's own login where that is the Podium home's (§4.2).
  */
-export function placementHomeId(
-  deps: ConversationDeps,
-  request: ConversationPrepareRequest,
-): string {
+export function placementHomeId(deps: ConversationDeps, request: ConversationRequest): string {
   if (request.toHomeId !== DEFAULT_HOME_ID || !deps.machine) return request.toHomeId
   const harness = HomeHarness.safeParse(request.agentKind)
   if (!harness.success) return request.toHomeId
@@ -148,7 +140,7 @@ function rootsFor(kind: string, deps: ConversationDeps): HomeRoot[] {
 /** Put the conversation where a resume in `toHomeId` on `account` finds it. */
 export async function prepareConversation(
   deps: ConversationDeps,
-  request: ConversationPrepareRequest,
+  request: ConversationRequest,
 ): Promise<ConversationPrepared> {
   const manifest = manifestFor(request.agentKind)
   const transcript: HarnessConversationFile | undefined = manifest
@@ -277,12 +269,12 @@ async function carryRecords(
 }
 
 /**
- * Place a conversation on this machine for a resume in `request.toHomeId`: the control frame's
- * answer, and step b of a `session.run` command (POD-7680), which asks no server for it.
+ * Place a conversation on this machine for a resume in `request.toHomeId`: step b of a
+ * `session.run` command (POD-7680), which asks no server for it.
  */
 export async function placeConversationHere(
   ctx: DaemonContext,
-  request: ConversationPrepareRequest & { sessionId: string },
+  request: ConversationRequest & { sessionId: string },
 ): Promise<ConversationPrepared> {
   const account = await resolveManagementAccount(ctx)
   if (!account) return { ok: false, error: 'this machine has no account home' }
@@ -306,27 +298,4 @@ export async function placeConversationHere(
     })
   }
   return result
-}
-
-export const conversationHandlers: Pick<ControlHandlers, 'conversationPrepareRequest'> = {
-  conversationPrepareRequest: (ctx, msg) => {
-    void (async () => {
-      const reply = (result: ConversationPrepared): void => {
-        ctx.send({
-          type: 'conversationPrepareResult',
-          requestId: msg.requestId,
-          ok: result.ok,
-          ...(result.ok
-            ? { placed: result.placed, droppedReasoning: result.droppedReasoning }
-            : { error: result.error }),
-        })
-      }
-      try {
-        const result = await placeConversationHere(ctx, msg)
-        reply(result)
-      } catch (error) {
-        reply({ ok: false, error: error instanceof Error ? error.message : String(error) })
-      }
-    })()
-  },
 }
