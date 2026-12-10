@@ -74,7 +74,6 @@ applied by hand, and because a reviewer meeting them should not "fix" them.
 | `IssueStore.persistManyWith` — `issues/service/core.ts:970` | appends events with `announce: false` inside the span, `announceEvent(id)` after it. The original of row 1. |
 | `SessionKillService.killSession` — `sessions/session-kill.ts:129` | span body is two repository writes; the runtime teardown, the projection publish and the `session.exited` emit are all after the commit, with a comment saying why. |
 | `IssueSessionLifecycle.deleteIssue` / `restoreIssue` — `issue-session-lifecycle.ts:196, 232` | `write`/`changes` are plan callbacks that only write; `apply`, `broadcastSessions` and `publish` follow the commit. |
-| `ShippingService.claimDurableTrain`, `claimAttempt`, `transition`, `commitEffect…` — `shipping/service.ts:1799, 2320, 2350, 2470, 2861` | `write` is one repository call, `changes` is `projectionSpecs()`; the lease bookkeeping and every `audit(…)` are after. |
 | `MessagesService` reply write — `messages/service.ts:1078` | span is `addMessage` plus `markAcked`; every `emitTransition` is after. |
 | `SessionRepository.persist` — `sessions/repository.ts:337` | span is `additionalWrite()` plus `upsertSession`; `view.wire` is a pure projection. |
 | `Replica` multi-region apply — `packages/sync/src/replica/replica.ts:559` | already registers through the span's own protocol: `span.onCommit(adoptBatched)`, with a comment stating the rule this issue is applying server-side. |

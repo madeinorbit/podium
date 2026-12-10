@@ -131,7 +131,7 @@ it('removes old chat storage and credentials while preserving each workspace’s
         machine_id: 'machine',
       })
     }
-    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, boundary + 1))
 
     const tableNames = (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]

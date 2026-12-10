@@ -83,9 +83,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `apps/server/src/store/messages.ts` | MessagesRepository | `listPendingSenders` | 342 | — |
 | `apps/server/src/store/read-watermarks.ts` | ReadWatermarksRepository | `getRecapWatermark` | 20 | — |
 | `apps/server/src/store/read-watermarks.ts` | ReadWatermarksRepository | `setRecapWatermark` | 27 | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdForOrder` | 540 | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdsForOrders` | 547 | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `isolateTrainFailure` | 1332 | — |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `costedSessionIds` | 191 | — |
 <!-- /census:never-executed -->
 
@@ -101,9 +98,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `MessagesRepository.listPendingSenders` | **none** — the declaration is the only occurrence in the tree |
 | `ReadWatermarksRepository.getRecapWatermark` | `apps/server/src/modules/sessions/deterministic-status.test.ts`, `apps/server/src/modules/sessions/read-toolkit.test.ts` +1 |
 | `ReadWatermarksRepository.setRecapWatermark` | `apps/server/src/modules/sessions/deterministic-status.test.ts`, `apps/server/src/modules/sessions/read-toolkit.test.ts` +1 |
-| `ShippingRepository.issueIdForOrder` | `apps/server/src/feed-visibility.ts` |
-| `ShippingRepository.issueIdsForOrders` | `apps/server/src/feed-visibility.ts` |
-| `ShippingRepository.isolateTrainFailure` | `apps/server/src/modules/shipping/service.ts` |
 | `TranscriptCostsRepository.costedSessionIds` | **none** — the declaration is the only occurrence in the tree |
 <!-- /census:no-caller -->
 
@@ -115,7 +109,6 @@ Converting a member with no caller and no test would be work spent on nothing. T
 <!-- census:per-repository -->
 | Repository file | Public methods | Never executed | Executed, never named |
 | --- | ---: | ---: | ---: |
-| `apps/server/src/store/shipping.ts` | 50 | 3 | 15 |
 | `apps/server/src/store/issues.ts` | 42 | 1 | 10 |
 | `apps/server/src/store/messages.ts` | 40 | 1 | 21 |
 | `apps/server/src/store/sessions.ts` | 39 | 0 | 8 |
@@ -545,56 +538,6 @@ Every method in these files is reached only through a caller. There is no test t
 | `apps/server/src/store/settings.ts` | SettingsRepository | `preferenceFor` | 178 | yes | `apps/server/src/store/user-preferences.test.ts` | `apps/server/src/store/user-preferences.test.ts` |
 | `apps/server/src/store/settings.ts` | SettingsRepository | `getModelCatalog` | 189 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary | `apps/server/src/relay.model-catalog.test.ts` |
 | `apps/server/src/store/settings.ts` | SettingsRepository | `setModelCatalog` | 221 | yes | server:services, server:boundary | `apps/server/src/issues.test.ts`, `apps/server/src/modules/sessions/model-validation-wiring.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `shippingEvidence` | 360 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `shippingEvidenceForSource` | 371 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `recordShippingEvidence` | 385 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `repairCandidatesForAttempt` | 421 | yes | server:services | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `rootIntegrationReceipt` | 481 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/issues.test.ts`, `apps/server/src/store-issues.test.ts` +1 |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `recordRootIntegrationReceipt` | 501 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/issues.test.ts`, `apps/server/src/modules/shipping/service.test.ts` +2 |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `getOrder` | 522 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` +1 |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `activeOrderForIssue` | 527 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `listOrders` | 534 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts`, `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdForOrder` | 540 | **no** | — | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdsForOrders` | 547 | **no** | — | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `createOrder` | 564 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `createOrReturnActiveOrder` | 658 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `transitionOrder` | 678 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `getAttempt` | 717 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `createAttempt` | 722 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `latestAttemptForOrder` | 772 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `listAttempts` | 779 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `claimTrain` | 785 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` +1 |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `trainManifestForAttempt` | 1121 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `activeTrainForOrder` | 1234 | yes | server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `activeTrainsForLane` | 1277 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `releaseTrain` | 1300 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `isolateTrainFailure` | 1332 | **no** | — | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `recordNativeStackEdge` | 1477 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `hasNativeStackEdge` | 1545 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `claimAttempt` | 1562 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `hasAttemptCustody` | 1614 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `assertEffectDispatchCustody` | 1634 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `commitEffectResult` | 1671 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `commitCancellationHold` | 1783 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `commitCustodyHold` | 1838 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `finishAttempt` | 1871 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `cancelAttemptAndOrder` | 1929 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `requestCancellation` | 2016 | yes | server:services | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `hasCancellationIntent` | 2042 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `appendStep` | 2047 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `stepById` | 2117 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `stepsForAttempt` | 2122 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `latestStepForEffect` | 2130 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `openHoldForOrder` | 2146 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `listHolds` | 2153 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `raiseHold` | 2159 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store-issues.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `resolveHold` | 2252 | yes | server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `receiptForOrder` | 2312 | yes | server:services, server:boundary | `apps/server/src/modules/shipping/service.test.ts`, `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `listReceipts` | 2319 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `recordEffectEnvelope` | 2325 | yes | server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `completeCoveredOrder` | 2405 | yes | server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `completeVerifiedTrain` | 2548 | yes | server:services | — |
-| `apps/server/src/store/shipping.ts` | ShippingRepository | `completeVerifiedOrder` | 2578 | yes | server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `subscribe` | 34 | yes | `apps/server/src/migrations/change-provenance-upgrade.test.ts`, `apps/server/src/migrations/convergence.test.ts`, `apps/server/src/migrations/integrity.test.ts` +12 more — also server:services, server:boundary, server:normalized-wire | — |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `wrote` | 41 | yes | `apps/server/src/store/repos-read-cost.test.ts` | `apps/server/src/store/repos-read-cost.test.ts` |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `record` | 115 | yes | server:services | `apps/server/src/modules/cost/service.test.ts` |

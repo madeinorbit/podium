@@ -1,0 +1,79 @@
+{
+  "role": "shipwright",
+  "flags": ["shipping", "shipwright"],
+  "stages": ["shipping", "verifying"],
+  "kinds": ["shipOrder", "shipLane"],
+  "commands": ["issues.ship", "issues.cancelShip", "issues.resolveShipHold", "issues.deliveryReceipt"],
+  "effectKind": "issue.ship",
+  "jobKind": "shipping.recover",
+  "systemCaller": "system:shipping:worker:order:attempt:1",
+  "eventKinds": ["shipping.order_state_changed", "issue.shipping_enqueued", "issue.shipped", "issue.ship_hold_raised"],
+  "historical": {
+    "singletons": ["ship_recovery_revision"],
+    "last": ["ship_train_manifests", "ship_train_members", "ship_train_active_claims"],
+    "unseedable": ["ship_orders", "ship_train_active_claims"],
+    "edgeKey": "ship_order_stack_edges.lower_order_id",
+    "custodyTable": "ship_orders",
+    "constantValues": {
+      "delivery_receipts.validation_result": "passed",
+      "ship_orders.state": "queued",
+      "ship_orders.hold_code": null,
+      "ship_steps.state": "planned",
+      "ship_steps.started_at": null,
+      "ship_steps.finished_at": null,
+      "ship_steps.outcome": null,
+      "ship_train_manifests.version": 1,
+      "ship_train_manifests.repair_round": 0,
+      "ship_train_manifests.member_count": 1,
+      "ship_train_manifests.released_at": null,
+      "ship_train_manifests.release_reason": null,
+      "ship_train_members.ordinal": 0
+    }
+  },
+  "tables": {
+    "ship_orders": [
+      { "id": "order-1", "issue_id": "legacy-1", "repo_id": "repo", "repo_path": "/project", "machine_id": "machine", "target_branch": "main", "destination": "local:main", "approved_base_sha": "base", "approved_head_sha": "head-1", "requested_by_actor_kind": "user", "requested_by_actor_id": "member", "requested_by_on_behalf_of": "member", "requested_at": "2026-12-10T00:00:00.000Z", "policy_id": "default", "close_mode": "after-destination", "state": "queued", "state_changed_at": "2026-12-10T00:00:00.000Z" },
+      { "id": "order-2", "issue_id": "legacy-2", "repo_id": "repo", "repo_path": "/project", "machine_id": "machine", "target_branch": "main", "destination": "local:main", "approved_base_sha": "base", "approved_head_sha": "head-2", "requested_by_actor_kind": "user", "requested_by_actor_id": "member", "requested_by_on_behalf_of": "member", "requested_at": "2026-12-10T00:00:00.000Z", "policy_id": "default", "close_mode": "after-destination", "state": "queued", "state_changed_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_attempts": [
+      { "id": "attempt", "order_id": "order-1", "expected_source_base_sha": "base", "approved_head_sha": "head-1", "expected_target_sha": "target", "machine_id": "machine", "lease_generation": 1, "started_at": "2026-12-10T00:00:00.000Z", "submitted_head_sha": "head-1" }
+    ],
+    "ship_evidence": [
+      { "ref": "evidence", "custody_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "source_ref": "source", "content": "retired-evidence-canary", "materialized_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_holds": [
+      { "id": "hold", "order_id": "order-1", "generation": 1, "reason_code": "validation-failed", "headline": "Retired hold", "detail": "retired-hold-canary", "actions": "[\"retry\"]", "raised_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_lane_revisions": [
+      { "lane_key": "lane", "revision": 1, "updated_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_order_stack_edges": [
+      { "upper_order_id": "order-2", "lower_order_id": "order-1", "upper_approved_head_sha": "head-2", "lower_approved_head_sha": "head-1", "recorded_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_recovery_revision": [{ "id": 1, "revision": 7 }],
+    "ship_recovery_work": [
+      { "key": "recovery", "kind": "daemon-ack", "order_id": "order-1", "payload": "{\"retired\":true}" }
+    ],
+    "ship_repair_candidates": [
+      { "order_id": "order-1", "attempt_id": "attempt", "generation": 1, "sequence": 1, "round": 1, "context_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "repair_ref": "repair", "candidate_head_sha": "candidate", "result_token": "token", "recorded_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_steps": [
+      { "id": "step", "order_id": "order-1", "attempt_id": "attempt", "effect_key": "effect", "idempotency_key": "step", "generation": 1, "input_fence": "{}", "kind": "compose", "state": "planned", "summary": "retired-step-canary", "recorded_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_train_manifests": [
+      { "id": "train", "version": 1, "subset_id": "subset", "repair_round": 0, "canonical_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "canonical_json": "{}", "repo_id": "repo", "repo_path": "/project", "machine_id": "machine", "lane_key": "lane", "lane_revision": 1, "target_branch": "main", "expected_target_sha": "target", "destination": "local:main", "policy_id": "default", "validation_profile": "{}", "validation_profile_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "member_count": 1, "leader_order_id": "order-1", "leader_attempt_id": "attempt", "leader_generation": 1, "created_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "ship_train_members": [
+      { "train_id": "train", "ordinal": 0, "issue_id": "legacy-1", "order_id": "order-1", "attempt_id": "attempt", "generation": 1, "machine_id": "machine", "source_branch": "issue/1", "approved_base_sha": "base", "approved_head_sha": "head-1", "delivery_depends_on": "[]" }
+    ],
+    "ship_train_active_claims": [
+      { "train_id": "train", "order_id": "order-1", "attempt_id": "attempt", "generation": 1 }
+    ],
+    "ship_effect_envelopes": [
+      { "effect_key": "effect", "train_id": "train", "attempt_id": "attempt", "request_digest": "digest", "request_json": "{}", "result_json": "{}", "recorded_at": "2026-12-10T00:00:00.000Z" }
+    ],
+    "delivery_receipts": [
+      { "id": "receipt", "order_id": "order-1", "approved_base_sha": "base", "approved_head_sha": "head-1", "result_commit_sha": "landed", "tested_integration_sha": "tested", "landed_ref_sha": "landed", "destination_sha": "landed", "validation_profile_id": "default", "validation_result": "passed", "destination": "local:main", "completed_at": "2026-12-10T00:00:00.000Z" }
+    ]
+  }
+}

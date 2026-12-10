@@ -347,24 +347,6 @@ CREATE TABLE "credentials" (
 	CONSTRAINT "credentials_status" CHECK (status IN ('ok', 'attention', 'revoked'))
 );
 --> statement-breakpoint
-CREATE TABLE "delivery_receipts" (
-	"id" text COLLATE "C",
-	"order_id" text COLLATE "C" NOT NULL,
-	"approved_base_sha" text COLLATE "C" NOT NULL,
-	"approved_head_sha" text COLLATE "C" NOT NULL,
-	"result_commit_sha" text COLLATE "C" NOT NULL,
-	"tested_integration_sha" text COLLATE "C" NOT NULL,
-	"landed_ref_sha" text COLLATE "C" NOT NULL,
-	"destination_sha" text COLLATE "C" NOT NULL,
-	"validation_profile_id" text COLLATE "C" NOT NULL,
-	"validation_result" text COLLATE "C" NOT NULL,
-	"destination" text COLLATE "C" NOT NULL,
-	"completed_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "delivery_receipts_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "delivery_receipts_validation_result_check" CHECK (validation_result = 'passed')
-);
---> statement-breakpoint
 CREATE TABLE "effects" (
 	"id" text COLLATE "C",
 	"kind" text COLLATE "C" NOT NULL,
@@ -764,7 +746,7 @@ CREATE TABLE "issues" (
 	"started_by_session" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "issues_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "issues_check_1" CHECK (stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'shipping', 'verifying', 'done')),
+	CONSTRAINT "issues_check_1" CHECK (stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'done')),
 	CONSTRAINT "issues_check_2" CHECK (priority BETWEEN 0 AND 4),
 	CONSTRAINT "issues_check_3" CHECK (type IN ('task', 'phase', 'decision'))
 );
@@ -1560,261 +1542,6 @@ CREATE TABLE "settings_audit_events" (
 	CONSTRAINT "settings_audit_events_system_has_no_human" CHECK (actor_kind <> 'system' OR on_behalf_of IS NULL)
 );
 --> statement-breakpoint
-CREATE TABLE "ship_attempts" (
-	"id" text COLLATE "C",
-	"order_id" text COLLATE "C" NOT NULL,
-	"expected_source_base_sha" text COLLATE "C" NOT NULL,
-	"approved_head_sha" text COLLATE "C" NOT NULL,
-	"expected_target_sha" text COLLATE "C" NOT NULL,
-	"machine_id" text COLLATE "C" NOT NULL,
-	"lease_generation" bigint NOT NULL,
-	"started_at" timestamp(3) with time zone NOT NULL,
-	"finished_at" timestamp(3) with time zone,
-	"outcome" text COLLATE "C",
-	"submitted_head_sha" text COLLATE "C" NOT NULL,
-	"tested_integration_sha" text COLLATE "C",
-	"landed_ref_sha" text COLLATE "C",
-	"destination_sha" text COLLATE "C",
-	"validation_profile_id" text COLLATE "C",
-	"validation_result" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_attempts_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "idx_ship_attempts_id_order" UNIQUE("workspace_id","id","order_id"),
-	CONSTRAINT "ship_attempts_generation_check" CHECK (lease_generation >= 0),
-	CONSTRAINT "ship_attempts_terminal_pair_check" CHECK ((finished_at IS NULL AND outcome IS NULL) OR (finished_at IS NOT NULL AND outcome IS NOT NULL)),
-	CONSTRAINT "ship_attempts_outcome_check" CHECK (outcome IS NULL OR outcome IN ('succeeded', 'failed', 'cancelled')),
-	CONSTRAINT "ship_attempts_validation_pair_check" CHECK ((validation_profile_id IS NULL AND validation_result IS NULL) OR (validation_profile_id IS NOT NULL AND validation_result IS NOT NULL)),
-	CONSTRAINT "ship_attempts_validation_result_check" CHECK (validation_result IS NULL OR validation_result IN ('passed', 'failed'))
-);
---> statement-breakpoint
-CREATE TABLE "ship_effect_envelopes" (
-	"effect_key" text COLLATE "C",
-	"train_id" text COLLATE "C" NOT NULL,
-	"attempt_id" text COLLATE "C" NOT NULL,
-	"request_digest" text COLLATE "C" NOT NULL,
-	"request_json" json NOT NULL,
-	"result_json" json NOT NULL,
-	"recorded_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_effect_envelopes_pk" PRIMARY KEY("workspace_id","effect_key")
-);
---> statement-breakpoint
-CREATE TABLE "ship_evidence" (
-	"ref" text COLLATE "C",
-	"custody_digest" text COLLATE "C" NOT NULL,
-	"content_digest" text COLLATE "C" NOT NULL,
-	"source_ref" text COLLATE "C" NOT NULL,
-	"content" text COLLATE "C" NOT NULL,
-	"materialized_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_evidence_pk" PRIMARY KEY("workspace_id","ref"),
-	CONSTRAINT "ship_evidence_custody_digest_check" CHECK (length(custody_digest) = 64 AND translate(custody_digest, '0123456789abcdef', '') = ''),
-	CONSTRAINT "ship_evidence_content_digest_check" CHECK (length(content_digest) = 64 AND translate(content_digest, '0123456789abcdef', '') = '')
-);
---> statement-breakpoint
-CREATE TABLE "ship_holds" (
-	"id" text COLLATE "C",
-	"order_id" text COLLATE "C" NOT NULL,
-	"generation" bigint NOT NULL,
-	"reason_code" text COLLATE "C" NOT NULL,
-	"headline" text COLLATE "C" NOT NULL,
-	"detail" text COLLATE "C" NOT NULL,
-	"evidence_refs" text COLLATE "C" DEFAULT '[]' NOT NULL,
-	"actions" json DEFAULT '[]' NOT NULL,
-	"raised_at" timestamp(3) with time zone NOT NULL,
-	"resolved_at" timestamp(3) with time zone,
-	"resolution" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_holds_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "ship_holds_generation_check" CHECK (generation > 0),
-	CONSTRAINT "ship_holds_resolution_pair_check" CHECK ((resolved_at IS NULL AND resolution IS NULL) OR (resolved_at IS NOT NULL AND resolution IS NOT NULL))
-);
---> statement-breakpoint
-CREATE TABLE "ship_lane_revisions" (
-	"lane_key" text COLLATE "C",
-	"revision" bigint NOT NULL,
-	"updated_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_lane_revisions_pk" PRIMARY KEY("workspace_id","lane_key")
-);
---> statement-breakpoint
-CREATE TABLE "ship_order_stack_edges" (
-	"upper_order_id" text COLLATE "C",
-	"lower_order_id" text COLLATE "C",
-	"upper_approved_head_sha" text COLLATE "C" NOT NULL,
-	"lower_approved_head_sha" text COLLATE "C" NOT NULL,
-	"recorded_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_order_stack_edges_pk" PRIMARY KEY("workspace_id","upper_order_id","lower_order_id"),
-	CONSTRAINT "ship_order_stack_edges_distinct_check" CHECK (upper_order_id <> lower_order_id)
-);
---> statement-breakpoint
-CREATE TABLE "ship_orders" (
-	"id" text COLLATE "C",
-	"issue_id" text COLLATE "C" NOT NULL,
-	"repo_id" text COLLATE "C" NOT NULL,
-	"repo_path" text COLLATE "C",
-	"machine_id" text COLLATE "C",
-	"target_branch" text COLLATE "C" NOT NULL,
-	"destination" text COLLATE "C" NOT NULL,
-	"approved_base_sha" text COLLATE "C" NOT NULL,
-	"approved_head_sha" text COLLATE "C" NOT NULL,
-	"descendant_manifest" json DEFAULT '[]' NOT NULL,
-	"delivery_depends_on" json DEFAULT '[]' NOT NULL,
-	"evidence_manifest_ref" text COLLATE "C",
-	"current_integration_receipt" json,
-	"provider_ref" text COLLATE "C",
-	"requested_by_actor_kind" text COLLATE "C" NOT NULL,
-	"requested_by_actor_id" text COLLATE "C" NOT NULL,
-	"requested_by_on_behalf_of" text COLLATE "C",
-	"requested_at" timestamp(3) with time zone NOT NULL,
-	"policy_id" text COLLATE "C" NOT NULL,
-	"validation_profile" json,
-	"validation_profile_digest" text COLLATE "C",
-	"close_mode" text COLLATE "C" NOT NULL,
-	"state" text COLLATE "C" NOT NULL,
-	"state_changed_at" timestamp(3) with time zone NOT NULL,
-	"hold_code" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_orders_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "idx_ship_orders_id_issue" UNIQUE("workspace_id","id","issue_id"),
-	CONSTRAINT "ship_orders_state_check" CHECK (state IN ('queued', 'preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying', 'shipped', 'held', 'cancelled')),
-	CONSTRAINT "ship_orders_close_mode_check" CHECK (close_mode IN ('after-destination', 'leave-open')),
-	CONSTRAINT "ship_orders_hold_code_check" CHECK ((state = 'held' AND hold_code IS NOT NULL) OR (state <> 'held' AND hold_code IS NULL)),
-	CONSTRAINT "ship_orders_requested_by_actor_kind_check" CHECK (requested_by_actor_kind IN ('user', 'agent', 'machine', 'system')),
-	CONSTRAINT "ship_orders_requested_by_system_has_no_human_check" CHECK (requested_by_actor_kind <> 'system' OR requested_by_on_behalf_of IS NULL)
-);
---> statement-breakpoint
-CREATE TABLE "ship_recovery_revision" (
-	"id" bigint,
-	"revision" bigint DEFAULT 0 NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_recovery_revision_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "ship_recovery_revision_singleton" CHECK (id = 1)
-);
---> statement-breakpoint
-CREATE TABLE "ship_recovery_work" (
-	"key" text COLLATE "C",
-	"kind" text COLLATE "C" NOT NULL,
-	"order_id" text COLLATE "C" NOT NULL,
-	"payload" json NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_recovery_work_pk" PRIMARY KEY("workspace_id","key"),
-	CONSTRAINT "ship_recovery_work_kind_check" CHECK (kind IN ('daemon-ack', 'repair-ack', 'descendants'))
-);
---> statement-breakpoint
-CREATE TABLE "ship_repair_candidates" (
-	"order_id" text COLLATE "C" NOT NULL,
-	"attempt_id" text COLLATE "C",
-	"generation" bigint NOT NULL,
-	"sequence" bigint,
-	"round" bigint NOT NULL,
-	"context_digest" text COLLATE "C" NOT NULL,
-	"repair_ref" text COLLATE "C" NOT NULL,
-	"candidate_head_sha" text COLLATE "C" NOT NULL,
-	"result_token" text COLLATE "C" NOT NULL,
-	"recorded_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_repair_candidates_pk" PRIMARY KEY("workspace_id","attempt_id","sequence"),
-	CONSTRAINT "ship_repair_candidates_generation_check" CHECK (generation > 0),
-	CONSTRAINT "ship_repair_candidates_sequence_check" CHECK (sequence > 0 AND round = sequence),
-	CONSTRAINT "ship_repair_candidates_context_check" CHECK (length(context_digest) = 64 AND translate(context_digest, '0123456789abcdef', '') = '')
-);
---> statement-breakpoint
-CREATE TABLE "ship_steps" (
-	"id" text COLLATE "C",
-	"order_id" text COLLATE "C" NOT NULL,
-	"attempt_id" text COLLATE "C" NOT NULL,
-	"effect_key" text COLLATE "C" NOT NULL,
-	"idempotency_key" text COLLATE "C" NOT NULL,
-	"generation" bigint NOT NULL,
-	"input_fence" json NOT NULL,
-	"kind" text COLLATE "C" NOT NULL,
-	"state" text COLLATE "C" NOT NULL,
-	"outcome" text COLLATE "C",
-	"summary" text COLLATE "C" NOT NULL,
-	"artifact_ref" text COLLATE "C",
-	"recorded_at" timestamp(3) with time zone NOT NULL,
-	"started_at" timestamp(3) with time zone,
-	"finished_at" timestamp(3) with time zone,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_steps_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "ship_steps_generation_check" CHECK (generation >= 0),
-	CONSTRAINT "ship_steps_state_check" CHECK (state IN ('planned', 'running', 'succeeded', 'failed', 'cancelled')),
-	CONSTRAINT "ship_steps_lifecycle_check" CHECK ((state = 'planned' AND started_at IS NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state = 'running' AND started_at IS NOT NULL AND finished_at IS NULL AND outcome IS NULL)
-          OR (state IN ('succeeded', 'failed', 'cancelled') AND started_at IS NOT NULL AND finished_at IS NOT NULL AND outcome IS NOT NULL))
-);
---> statement-breakpoint
-CREATE TABLE "ship_train_active_claims" (
-	"train_id" text COLLATE "C",
-	"order_id" text COLLATE "C",
-	"attempt_id" text COLLATE "C" NOT NULL,
-	"generation" bigint NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_train_active_claims_pk" PRIMARY KEY("workspace_id","train_id","order_id"),
-	CONSTRAINT "ship_train_active_claims_generation_check" CHECK (generation > 0)
-);
---> statement-breakpoint
-CREATE TABLE "ship_train_manifests" (
-	"id" text COLLATE "C",
-	"version" bigint NOT NULL,
-	"subset_id" text COLLATE "C" NOT NULL,
-	"repair_round" bigint NOT NULL,
-	"canonical_digest" text COLLATE "C" NOT NULL,
-	"canonical_json" json NOT NULL,
-	"repo_id" text COLLATE "C" NOT NULL,
-	"repo_path" text COLLATE "C" NOT NULL,
-	"machine_id" text COLLATE "C" NOT NULL,
-	"lane_key" text COLLATE "C" NOT NULL,
-	"lane_revision" bigint NOT NULL,
-	"target_branch" text COLLATE "C" NOT NULL,
-	"expected_target_sha" text COLLATE "C" NOT NULL,
-	"destination" text COLLATE "C" NOT NULL,
-	"provider_ref" json,
-	"policy_id" text COLLATE "C" NOT NULL,
-	"validation_profile" json NOT NULL,
-	"validation_profile_digest" text COLLATE "C" NOT NULL,
-	"member_count" bigint NOT NULL,
-	"leader_order_id" text COLLATE "C" NOT NULL,
-	"leader_attempt_id" text COLLATE "C" NOT NULL,
-	"leader_generation" bigint NOT NULL,
-	"created_at" timestamp(3) with time zone NOT NULL,
-	"released_at" timestamp(3) with time zone,
-	"release_reason" text COLLATE "C",
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_train_manifests_pk" PRIMARY KEY("workspace_id","id"),
-	CONSTRAINT "ship_train_manifests_version_check" CHECK (version = 1),
-	CONSTRAINT "ship_train_manifests_repair_round_check" CHECK (repair_round = 0),
-	CONSTRAINT "ship_train_manifests_generation_check" CHECK (leader_generation > 0),
-	CONSTRAINT "ship_train_manifests_lane_revision_check" CHECK (lane_revision > 0),
-	CONSTRAINT "ship_train_manifests_member_count_check" CHECK (member_count > 0),
-	CONSTRAINT "ship_train_manifests_release_pair_check" CHECK ((released_at IS NULL AND release_reason IS NULL) OR (released_at IS NOT NULL AND release_reason IS NOT NULL))
-);
---> statement-breakpoint
-CREATE TABLE "ship_train_members" (
-	"train_id" text COLLATE "C",
-	"ordinal" bigint,
-	"issue_id" text COLLATE "C" NOT NULL,
-	"order_id" text COLLATE "C" NOT NULL,
-	"attempt_id" text COLLATE "C" NOT NULL,
-	"generation" bigint NOT NULL,
-	"machine_id" text COLLATE "C" NOT NULL,
-	"source_branch" text COLLATE "C" NOT NULL,
-	"approved_base_sha" text COLLATE "C" NOT NULL,
-	"approved_head_sha" text COLLATE "C" NOT NULL,
-	"delivery_depends_on" json NOT NULL,
-	"released_at" timestamp(3) with time zone,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "ship_train_members_pk" PRIMARY KEY("workspace_id","train_id","ordinal"),
-	CONSTRAINT "idx_ship_train_members_order" UNIQUE("workspace_id","train_id","order_id"),
-	CONSTRAINT "idx_ship_train_members_issue" UNIQUE("workspace_id","train_id","issue_id"),
-	CONSTRAINT "idx_ship_train_members_attempt" UNIQUE("workspace_id","train_id","attempt_id"),
-	CONSTRAINT "idx_ship_train_members_source" UNIQUE("workspace_id","train_id","source_branch"),
-	CONSTRAINT "ship_train_members_ordinal_check" CHECK (ordinal >= 0),
-	CONSTRAINT "ship_train_members_generation_check" CHECK (generation > 0)
-);
---> statement-breakpoint
 CREATE TABLE "snoozes" (
 	"user_id" text COLLATE "C",
 	"session_id" text COLLATE "C",
@@ -2160,7 +1887,6 @@ CREATE INDEX "idx_credentials_identity" ON "credentials" ("workspace_id","owner_
 CREATE UNIQUE INDEX "credentials_legacy_id" ON "credentials" ("workspace_id","legacy_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "credentials_owner_legacy_key" ON "credentials" ("workspace_id","owner_user_id","legacy_key");--> statement-breakpoint
 CREATE INDEX "idx_credentials_expiry" ON "credentials" ("workspace_id","expires_at") WHERE "expires_at" IS NOT NULL;--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_delivery_receipts_order" ON "delivery_receipts" ("workspace_id","order_id");--> statement-breakpoint
 CREATE INDEX "idx_effects_status_deadline" ON "effects" ("workspace_id","status","deadline_at" NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "idx_effects_status_finished" ON "effects" ("workspace_id","status","finished_at");--> statement-breakpoint
 CREATE INDEX "idx_effects_tombstones" ON "effects" ("workspace_id","deleted_at") WHERE "deleted_at" IS NOT NULL;--> statement-breakpoint
@@ -2296,34 +2022,6 @@ CREATE INDEX "idx_sessions_stopping" ON "sessions" ("workspace_id") WHERE "stopp
 CREATE INDEX "settings_audit_events_command" ON "settings_audit_events" ("workspace_id","command","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_person" ON "settings_audit_events" ("workspace_id","on_behalf_of","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_result" ON "settings_audit_events" ("workspace_id","outcome","id");--> statement-breakpoint
-CREATE INDEX "idx_ship_attempts_order" ON "ship_attempts" ("workspace_id","order_id","started_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_effect_envelopes_attempt_effect" ON "ship_effect_envelopes" ("workspace_id","attempt_id","effect_key");--> statement-breakpoint
-CREATE INDEX "idx_ship_evidence_source" ON "ship_evidence" ("workspace_id","custody_digest","source_ref");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_holds_order_generation" ON "ship_holds" ("workspace_id","order_id","generation");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_holds_one_open_order" ON "ship_holds" ("workspace_id","order_id") WHERE resolved_at IS NULL;--> statement-breakpoint
-CREATE INDEX "idx_ship_order_stack_edges_lower" ON "ship_order_stack_edges" ("workspace_id","lower_order_id");--> statement-breakpoint
-CREATE INDEX "idx_ship_orders_issue" ON "ship_orders" ("workspace_id","issue_id");--> statement-breakpoint
-CREATE INDEX "idx_ship_orders_repo_state_id" ON "ship_orders" ("workspace_id","repo_id","state","id");--> statement-breakpoint
-CREATE INDEX "idx_ship_orders_predecessors" ON "ship_orders" ("workspace_id","repo_id","state","state_changed_at","id");--> statement-breakpoint
-CREATE INDEX "idx_ship_orders_recovery" ON "ship_orders" ("workspace_id","requested_at","id") WHERE state IN ('preflight', 'composing', 'validating', 'repairing', 'landing', 'publishing', 'verifying');--> statement-breakpoint
-CREATE INDEX "idx_ship_orders_lane" ON "ship_orders" ("workspace_id","repo_id","destination","requested_at","id");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_orders_one_active_issue" ON "ship_orders" ("workspace_id","issue_id") WHERE state NOT IN ('shipped', 'cancelled');--> statement-breakpoint
-CREATE INDEX "idx_ship_recovery_work_kind_key" ON "ship_recovery_work" ("workspace_id","kind","key");--> statement-breakpoint
-CREATE INDEX "idx_ship_recovery_work_order" ON "ship_recovery_work" ("workspace_id","order_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_repair_candidates_ref" ON "ship_repair_candidates" ("workspace_id","repair_ref");--> statement-breakpoint
-CREATE INDEX "idx_ship_repair_candidates_order" ON "ship_repair_candidates" ("workspace_id","order_id");--> statement-breakpoint
-CREATE INDEX "idx_ship_steps_order" ON "ship_steps" ("workspace_id","order_id","recorded_at");--> statement-breakpoint
-CREATE INDEX "idx_ship_steps_effect" ON "ship_steps" ("workspace_id","attempt_id","effect_key","recorded_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_steps_attempt_idempotency" ON "ship_steps" ("workspace_id","attempt_id","idempotency_key");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_train_active_claims_order" ON "ship_train_active_claims" ("workspace_id","order_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_train_active_claims_attempt" ON "ship_train_active_claims" ("workspace_id","attempt_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_train_manifests_subset" ON "ship_train_manifests" ("workspace_id","subset_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_train_manifests_digest" ON "ship_train_manifests" ("workspace_id","canonical_digest");--> statement-breakpoint
-CREATE INDEX "idx_ship_train_manifests_open_lane" ON "ship_train_manifests" ("workspace_id","lane_key","created_at","id") WHERE "released_at" IS NULL;--> statement-breakpoint
-CREATE INDEX "idx_ship_train_manifests_leader" ON "ship_train_manifests" ("workspace_id","leader_order_id","leader_attempt_id","leader_generation","released_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "idx_ship_train_members_attempt_global" ON "ship_train_members" ("workspace_id","attempt_id");--> statement-breakpoint
-CREATE INDEX "idx_ship_train_members_issue_ref" ON "ship_train_members" ("workspace_id","issue_id");--> statement-breakpoint
-CREATE INDEX "idx_ship_train_members_live_custody" ON "ship_train_members" ("workspace_id","order_id","attempt_id","generation","released_at");--> statement-breakpoint
 CREATE INDEX "idx_snoozes_session" ON "snoozes" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_subscriber_event" ON "subscriptions" ("workspace_id","subscriber_id","source_kind","event");--> statement-breakpoint
 CREATE INDEX "idx_subscriptions_match" ON "subscriptions" ("workspace_id","event","source_kind","source_ref");--> statement-breakpoint
@@ -2351,7 +2049,6 @@ ALTER TABLE "automation_runs" ADD CONSTRAINT "fk_automation_runs_automation_id_a
 ALTER TABLE "credential_machines" ADD CONSTRAINT "fk_credential_machines_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_placements" ADD CONSTRAINT "fk_credential_placements_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "credential_secrets" ADD CONSTRAINT "fk_credential_secrets_credential_id_credentials_id_fk" FOREIGN KEY ("workspace_id","credential_id") REFERENCES "credentials"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "delivery_receipts" ADD CONSTRAINT "fk_delivery_receipts_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "identity_membership" ADD CONSTRAINT "identity_membership_account_id_user_id_fkey" FOREIGN KEY ("account_id") REFERENCES "user"("id") ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE "identity_one_time_code" ADD CONSTRAINT "identity_one_time_code_account_id_user_id_fkey" FOREIGN KEY ("account_id") REFERENCES "user"("id") ON DELETE CASCADE;--> statement-breakpoint
@@ -2373,30 +2070,6 @@ ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_superseded_by_issues_id_fk" FOREI
 ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_duplicate_of_issues_id_fk" FOREIGN KEY ("workspace_id","duplicate_of") REFERENCES "issues"("workspace_id","id") ON DELETE SET NULL ("duplicate_of");--> statement-breakpoint
 ALTER TABLE "root_integration_receipts" ADD CONSTRAINT "fk_root_integration_receipts_root_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","root_issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "session_observation_rebinds" ADD CONSTRAINT "session_observation_rebinds_session_id_fk" FOREIGN KEY ("workspace_id","session_id") REFERENCES "session_observation_checkpoints"("workspace_id","session_id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "ship_attempts" ADD CONSTRAINT "fk_ship_attempts_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_effect_envelopes" ADD CONSTRAINT "fk_ship_effect_envelopes_train_id_ship_train_manifests_id_fk" FOREIGN KEY ("workspace_id","train_id") REFERENCES "ship_train_manifests"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_effect_envelopes" ADD CONSTRAINT "fk_ship_effect_envelopes_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_holds" ADD CONSTRAINT "fk_ship_holds_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_order_stack_edges" ADD CONSTRAINT "fk_ship_order_stack_edges_upper_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","upper_order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_order_stack_edges" ADD CONSTRAINT "fk_ship_order_stack_edges_lower_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","lower_order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_orders" ADD CONSTRAINT "fk_ship_orders_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_recovery_work" ADD CONSTRAINT "fk_ship_recovery_work_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_repair_candidates" ADD CONSTRAINT "fk_ship_repair_candidates_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_repair_candidates" ADD CONSTRAINT "fk_ship_repair_candidates_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_repair_candidates" ADD CONSTRAINT "fk_ship_repair_candidates_attempt_order" FOREIGN KEY ("workspace_id","attempt_id","order_id") REFERENCES "ship_attempts"("workspace_id","id","order_id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_steps" ADD CONSTRAINT "fk_ship_steps_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_steps" ADD CONSTRAINT "fk_ship_steps_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_active_claims" ADD CONSTRAINT "fk_ship_train_active_claims_train_id_ship_train_manifests_id_fk" FOREIGN KEY ("workspace_id","train_id") REFERENCES "ship_train_manifests"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_active_claims" ADD CONSTRAINT "fk_ship_train_active_claims_member_order" FOREIGN KEY ("workspace_id","train_id","order_id") REFERENCES "ship_train_members"("workspace_id","train_id","order_id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_active_claims" ADD CONSTRAINT "fk_ship_train_active_claims_member_attempt" FOREIGN KEY ("workspace_id","train_id","attempt_id") REFERENCES "ship_train_members"("workspace_id","train_id","attempt_id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_manifests" ADD CONSTRAINT "fk_ship_train_manifests_leader_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","leader_order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_manifests" ADD CONSTRAINT "fk_ship_train_manifests_leader_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","leader_attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_train_id_ship_train_manifests_id_fk" FOREIGN KEY ("workspace_id","train_id") REFERENCES "ship_train_manifests"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_attempt_order" FOREIGN KEY ("workspace_id","attempt_id","order_id") REFERENCES "ship_attempts"("workspace_id","id","order_id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "ship_train_members" ADD CONSTRAINT "fk_ship_train_members_order_issue" FOREIGN KEY ("workspace_id","order_id","issue_id") REFERENCES "ship_orders"("workspace_id","id","issue_id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "sync_capture" ADD CONSTRAINT "fk_sync_capture_undrained_sync_capture_guard_id_fk" FOREIGN KEY ("undrained") REFERENCES "sync_capture_guard"("id") DEFERRABLE INITIALLY DEFERRED;--> statement-breakpoint
 ALTER TABLE "workflow_bindings" ADD CONSTRAINT "fk_workflow_bindings_revision_id_workflow_revisions_id_fk" FOREIGN KEY ("workspace_id","revision_id") REFERENCES "workflow_revisions"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "workflow_revisions" ADD CONSTRAINT "fk_workflow_revisions_workflow_id_workflows_id_fk" FOREIGN KEY ("workspace_id","workflow_id") REFERENCES "workflows"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint

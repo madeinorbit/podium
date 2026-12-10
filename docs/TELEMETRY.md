@@ -98,7 +98,7 @@ install shows up the day it happens; after that, one a day.
 | `machines` | `1` \| `2-5` \| `6-20` \| `20+` | **Bucketed**, same reason. |
 | `sessions` | counts, keyed by harness | How many sessions you started, per agent kind (`claude-code`, `codex`, `grok`, `opencode`, `cursor`, `pi`, `antigravity`, `shell`). Counts only. |
 | `features` | booleans, keyed by feature | Whether you used `issues` — never what you used it on. |
-| `labs` | flag ids | The Settings → Labs flags that are on, by id: `workflows`, `automations`, `git-panel`, `messages-panel`, `command-palette`, `session-handoff`, `shipping`, `concertmaster`, `runtime-drivers`, `podium-development`, `shipwright`. Only whether each is on — never a setting. It lets reports from Podium's own development and test installs, which have `podium-development` on, be told apart from everyone else's. |
+| `labs` | flag ids | The Settings → Labs flags that are on, by id: `workflows`, `automations`, `git-panel`, `messages-panel`, `command-palette`, `session-handoff`, `concertmaster`, `runtime-drivers`, `podium-development`. Only whether each is on — never a setting. It lets reports from Podium's own development and test installs, which have `podium-development` on, be told apart from everyone else's. |
 | `githubStar` | counts, keyed by surface | Only in a report where the star card did something. `shown` and `clicked`, each keyed by `finished_task` or `new_prompt`. Whether you actually starred is not known and not sent. |
 
 ### `crash` — rate-limited, one per distinct crash

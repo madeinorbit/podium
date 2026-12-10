@@ -52,7 +52,6 @@ import sessionCwd from './session-cwd.json' with { type: 'json' }
 import sessionFacts from './session-facts.json' with { type: 'json' }
 import sessionRun from './session-run.json' with { type: 'json' }
 import sessionTitle from './session-title.json' with { type: 'json' }
-import shipping from './shipping.json' with { type: 'json' }
 import sync from './sync.json' with { type: 'json' }
 import terminal from './terminal.json' with { type: 'json' }
 import topics from './topics.json' with { type: 'json' }
@@ -114,7 +113,6 @@ export const GOLDEN: Record<string, unknown> = {
   'session-facts': sessionFacts,
   'session-run': sessionRun,
   'session-title': sessionTitle,
-  shipping: shipping,
   sync: sync,
   terminal: terminal,
   topics: topics,

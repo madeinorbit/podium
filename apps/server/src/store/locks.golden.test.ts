@@ -143,7 +143,7 @@ it('replaces every lease column on a second acquire of the same lock', async () 
     const taken = lock({
       holderSessionId: s2,
       holderIssueId: null,
-      holderLabel: 'the shipper',
+      holderLabel: 'the worker',
       note: null,
       acquiredAt: '2026-09-01T00:05:00.000Z',
       expiresAt: '2026-09-01T00:15:00.000Z',

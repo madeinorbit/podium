@@ -11,7 +11,7 @@
  * THE FIXTURE. Row n of every table holds `v<n>` in each text column and n in each integer
  * column, so every foreign key finds its parent (`issue_comments.issue_id = 'v1'` is
  * `issues.id = 'v1'`) without a hand-written graph. A column a CHECK holds to a list takes a
- * value from that list; the rest of what the shipping checks and guard triggers require is in
+ * value from that list; the rest of what historical checks and guard triggers require is in
  * {@link OVERRIDES}. Rowids are planted out of insertion order, and every AUTOINCREMENT counter
  * stands above its table's newest id, so a rebuild that renumbered either would be seen.
  */
@@ -27,6 +27,7 @@ import * as syncPgSchema from '../../../../packages/sync/src/adapters/pg/schema'
 import { INSTALL_TABLES } from '../store/workspace-manifest'
 import { captureLogs } from '../test-support/capture-logs'
 import { retainedSnapshotPaths } from './backup'
+import removedDeliveryStorage from './drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 import { newerDatabaseMessage } from './ledger-guards'
@@ -51,7 +52,7 @@ const AUTOINCREMENT = [
 ]
 
 /** Tables that may hold one row only; the chain may have written it already. */
-const SINGLETONS = new Set(['feed_identity', 'ship_recovery_revision'])
+const SINGLETONS = new Set(['feed_identity', ...removedDeliveryStorage.historical.singletons])
 
 /** Written by the migrator or SQLite, compared on their own terms. */
 const SKIPPED = new Set(['__drizzle_migrations', 'sqlite_sequence', 'sqlite_stat1'])
@@ -65,33 +66,19 @@ const ALWAYS_EMPTY = new Set(['sync_capture', 'sync_capture_guard'])
 const hex = (n: number) => n.toString(16).padStart(2, '0').repeat(32)
 
 /**
- * What the generic rule cannot guess: the shipping checks (lifecycle pairs, digests, the one
- * train shape the claim guard accepts), and the machine credential. `null` leaves a column
- * empty. Everything else follows the generic rule.
+ * Values historical CHECK constraints and insert guards require, plus the machine credential.
+ * Retired table details live with their removal migration fixture.
  */
 const OVERRIDES: Record<string, (n: number) => string | number | null> = {
-  'delivery_receipts.validation_result': () => 'passed',
+  ...Object.fromEntries(Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [key, () => value])),
+  [removedDeliveryStorage.historical.edgeKey]: (n) => `v${3 - n}`,
   'machines.credential_kind': () => 'bearer-hash',
   'machines.public_key': () => null,
-  'ship_orders.state': () => 'queued',
-  'ship_orders.hold_code': () => null,
-  'ship_order_stack_edges.lower_order_id': (n) => `v${3 - n}`,
-  'ship_steps.state': () => 'planned',
-  'ship_steps.started_at': () => null,
-  'ship_steps.finished_at': () => null,
-  'ship_steps.outcome': () => null,
-  'ship_train_manifests.version': () => 1,
-  'ship_train_manifests.repair_round': () => 0,
-  'ship_train_manifests.member_count': () => 1,
-  'ship_train_manifests.released_at': () => null,
-  'ship_train_manifests.release_reason': () => null,
-  // The train's one member is its leader at ordinal 0 (the final-leader and claim guards).
-  'ship_train_members.ordinal': () => 0,
   'feed_identity.singleton': () => 1,
 }
 
 /** Tables whose insert guards read other tables: planted after those, in this order. */
-const LAST = ['ship_train_manifests', 'ship_train_members', 'ship_train_active_claims']
+const LAST = removedDeliveryStorage.historical.last
 
 type Row = Record<string, unknown>
 
@@ -449,7 +436,7 @@ describe('POD-7024 — the workspace keys migration', () => {
     db.close()
   })
 
-  it('keeps every shipping guard refusing what it refused, and recreates every trigger', () => {
+  it('keeps historical guards refusing what they refused, and recreates every trigger', () => {
     const { path, db } = plantedDatabase()
     const names = triggerNames(db)
     const before = probeTriggers(db)
@@ -467,37 +454,6 @@ describe('POD-7024 — the workspace keys migration', () => {
     expect(
       refused.filter((outcome) => /immutable|append-only/.test(outcome)).length,
     ).toBeGreaterThan(20)
-    db.close()
-  })
-
-  it('holds every guard lookup to the workspace of the row that fired it', () => {
-    const { path, db } = plantedDatabase()
-    const member = db
-      .prepare('SELECT * FROM ship_train_members ORDER BY rowid LIMIT 1')
-      .get() as Row
-    // Train v1 has an active claim in the self-hosted workspace, so its members are sealed.
-    const claimed = db
-      .prepare("SELECT 1 AS one FROM ship_train_active_claims WHERE train_id = 'v1'")
-      .get()
-    expect(claimed).toEqual({ one: 1 })
-    const intoOther = () =>
-      insert(db, 'ship_train_members', {
-        ...member,
-        workspace_id: 'other',
-        train_id: 'v1',
-        ordinal: 0,
-      })
-    // Before the keys, the guard read every workspace's claims.
-    db.exec('SAVEPOINT before_keys')
-    expect(intoOther).toThrow(/sealed after active claim/)
-    db.exec('ROLLBACK TO before_keys')
-    db.exec('RELEASE before_keys')
-    upgrade(db, path)
-    // After them, another workspace's train v1 is its own: no claim there, nothing sealed. (The
-    // composite foreign keys refuse a member of a train that workspace lacks; off, the guard
-    // alone is what speaks.)
-    db.exec('PRAGMA foreign_keys = OFF')
-    expect(intoOther).not.toThrow()
     db.close()
   })
 

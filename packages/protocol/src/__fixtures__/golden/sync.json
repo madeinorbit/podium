@@ -1146,84 +1146,13 @@
       "variant": "full/arm4",
       "wire": {
         "seq": 5,
-        "entity": "shipOrder",
-        "id": "id",
-        "op": "remove",
-        "value": {
-          "id": "value.id",
-          "issueId": "value.issueId",
-          "repoId": "value.repoId",
-          "targetBranch": "value.targetBranch",
-          "destination": "value.destination",
-          "state": "repairing",
-          "humanState": "shipped",
-          "activity": "repairing",
-          "queuedAt": "value.queuedAt",
-          "stateChangedAt": "value.stateChangedAt",
-          "queueRank": 5,
-          "train": {
-            "id": "value.train.id",
-            "index": 5,
-            "size": 5
-          },
-          "waitEstimate": {
-            "lowerBoundMs": 5,
-            "upperBoundMs": 5,
-            "sampleSize": 5,
-            "basis": "lane-history"
-          },
-          "hold": {
-            "id": "value.hold.id",
-            "generation": 5,
-            "reasonCode": "policy:fixture-hold",
-            "headline": "value.hold.headline",
-            "actions": ["policy:fixture-action"]
-          },
-          "receiptId": "value.receiptId"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"seq\":5,\"entity\":\"shipOrder\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"issueId\":\"value.issueId\",\"repoId\":\"value.repoId\",\"targetBranch\":\"value.targetBranch\",\"destination\":\"value.destination\",\"state\":\"repairing\",\"humanState\":\"shipped\",\"activity\":\"repairing\",\"queuedAt\":\"value.queuedAt\",\"stateChangedAt\":\"value.stateChangedAt\",\"queueRank\":5,\"train\":{\"id\":\"value.train.id\",\"index\":5,\"size\":5},\"waitEstimate\":{\"lowerBoundMs\":5,\"upperBoundMs\":5,\"sampleSize\":5,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"value.hold.id\",\"generation\":5,\"reasonCode\":\"policy:fixture-hold\",\"headline\":\"value.hold.headline\",\"actions\":[\"policy:fixture-action\"]},\"receiptId\":\"value.receiptId\"}}"
-    },
-    {
-      "schema": "MetadataChange",
-      "variant": "full/arm5",
-      "wire": {
-        "seq": 6,
-        "entity": "shipLane",
-        "id": "id",
-        "op": "remove",
-        "value": {
-          "id": "value.id",
-          "repoId": "value.repoId",
-          "destination": "value.destination",
-          "trains": [
-            {
-              "orderIds": ["value.trains[0].orderIds[0]"]
-            }
-          ],
-          "blockedOrderIds": ["value.blockedOrderIds[0]"]
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"seq\":6,\"entity\":\"shipLane\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"repoId\":\"value.repoId\",\"destination\":\"value.destination\",\"trains\":[{\"orderIds\":[\"value.trains[0].orderIds[0]\"]}],\"blockedOrderIds\":[\"value.blockedOrderIds[0]\"]}}"
-    },
-    {
-      "schema": "MetadataChange",
-      "variant": "full/arm6",
-      "wire": {
-        "seq": 7,
         "entity": "conversation",
         "id": "id",
         "op": "remove",
         "value": {
           "id": "value.id",
           "podiumId": "value.podiumId",
-          "agentKind": "antigravity",
+          "agentKind": "cursor",
           "title": "value.title",
           "name": "value.name",
           "summary": "value.summary",
@@ -1240,13 +1169,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":7,\"entity\":\"conversation\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"podiumId\":\"value.podiumId\",\"agentKind\":\"antigravity\",\"title\":\"value.title\",\"name\":\"value.name\",\"summary\":\"value.summary\",\"projectPath\":\"value.projectPath\",\"parentConversationId\":\"value.parentConversationId\",\"createdAt\":\"value.createdAt\",\"resume\":{\"kind\":\"value.resume.kind\",\"value\":\"value.resume.value\"},\"providerId\":\"value.providerId\"}}"
+      "encoded": "{\"seq\":5,\"entity\":\"conversation\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"podiumId\":\"value.podiumId\",\"agentKind\":\"cursor\",\"title\":\"value.title\",\"name\":\"value.name\",\"summary\":\"value.summary\",\"projectPath\":\"value.projectPath\",\"parentConversationId\":\"value.parentConversationId\",\"createdAt\":\"value.createdAt\",\"resume\":{\"kind\":\"value.resume.kind\",\"value\":\"value.resume.value\"},\"providerId\":\"value.providerId\"}}"
     },
     {
       "schema": "MetadataChange",
-      "variant": "full/arm7",
+      "variant": "full/arm5",
       "wire": {
-        "seq": 8,
+        "seq": 6,
         "entity": "automation",
         "id": "id",
         "op": "remove",
@@ -1272,7 +1201,50 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":8,\"entity\":\"automation\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"name\":\"value.name\",\"enabled\":false,\"repoPath\":\"value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"value.cron\",\"runAt\":\"value.runAt\",\"targetSessionId\":\"value.targetSessionId\",\"agentKind\":\"value.agentKind\",\"model\":\"value.model\",\"effort\":\"value.effort\",\"prompt\":\"value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"value.nextRunAt\",\"lastRunAt\":\"value.lastRunAt\",\"createdAt\":\"value.createdAt\"}}"
+      "encoded": "{\"seq\":6,\"entity\":\"automation\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"name\":\"value.name\",\"enabled\":false,\"repoPath\":\"value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"value.cron\",\"runAt\":\"value.runAt\",\"targetSessionId\":\"value.targetSessionId\",\"agentKind\":\"value.agentKind\",\"model\":\"value.model\",\"effort\":\"value.effort\",\"prompt\":\"value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"value.nextRunAt\",\"lastRunAt\":\"value.lastRunAt\",\"createdAt\":\"value.createdAt\"}}"
+    },
+    {
+      "schema": "MetadataChange",
+      "variant": "full/arm6",
+      "wire": {
+        "seq": 7,
+        "entity": "automationRun",
+        "id": "id",
+        "op": "remove",
+        "value": {
+          "id": "value.id",
+          "automationId": "value.automationId",
+          "firedAt": "value.firedAt",
+          "sessionId": "value.sessionId",
+          "outcome": "error",
+          "detail": "value.detail"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":7,\"entity\":\"automationRun\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"id\":\"value.id\",\"automationId\":\"value.automationId\",\"firedAt\":\"value.firedAt\",\"sessionId\":\"value.sessionId\",\"outcome\":\"error\",\"detail\":\"value.detail\"}}"
+    },
+    {
+      "schema": "MetadataChange",
+      "variant": "full/arm7",
+      "wire": {
+        "seq": 8,
+        "entity": "userLayout",
+        "id": "id",
+        "op": "remove",
+        "value": {
+          "userId": "value.userId",
+          "key": "tips.enabled",
+          "value": {
+            "unknownFixture": "value.value"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":8,\"entity\":\"userLayout\",\"id\":\"id\",\"op\":\"remove\",\"value\":{\"userId\":\"value.userId\",\"key\":\"tips.enabled\",\"value\":{\"unknownFixture\":\"value.value\"}}}"
     },
     {
       "schema": "MetadataChangeLenient",
@@ -1736,140 +1708,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"userId\":\"userId\",\"sessionId\":\"sessionId\",\"readAt\":\"readAt\",\"snoozedUntil\":\"snoozedUntil\"}"
-    },
-    {
-      "schema": "ShipLaneProjection",
-      "variant": "minimal",
-      "wire": {
-        "id": "id",
-        "repoId": "repoId",
-        "destination": "destination",
-        "trains": [],
-        "blockedOrderIds": []
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"repoId\":\"repoId\",\"destination\":\"destination\",\"trains\":[],\"blockedOrderIds\":[]}"
-    },
-    {
-      "schema": "ShipLaneProjection",
-      "variant": "full",
-      "wire": {
-        "id": "id",
-        "repoId": "repoId",
-        "destination": "destination",
-        "trains": [
-          {
-            "orderIds": ["trains[0].orderIds[0]"]
-          }
-        ],
-        "blockedOrderIds": ["blockedOrderIds[0]"]
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"repoId\":\"repoId\",\"destination\":\"destination\",\"trains\":[{\"orderIds\":[\"trains[0].orderIds[0]\"]}],\"blockedOrderIds\":[\"blockedOrderIds[0]\"]}"
-    },
-    {
-      "schema": "ShipOrderProjection",
-      "variant": "minimal",
-      "wire": {
-        "id": "id",
-        "issueId": "issueId",
-        "repoId": "repoId",
-        "targetBranch": "targetBranch",
-        "destination": "destination",
-        "state": "queued",
-        "humanState": "waiting",
-        "activity": "waiting",
-        "queuedAt": "queuedAt",
-        "stateChangedAt": "stateChangedAt"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"issueId\":\"issueId\",\"repoId\":\"repoId\",\"targetBranch\":\"targetBranch\",\"destination\":\"destination\",\"state\":\"queued\",\"humanState\":\"waiting\",\"activity\":\"waiting\",\"queuedAt\":\"queuedAt\",\"stateChangedAt\":\"stateChangedAt\"}"
-    },
-    {
-      "schema": "ShipOrderProjection",
-      "variant": "full/arm0",
-      "wire": {
-        "id": "id",
-        "issueId": "issueId",
-        "repoId": "repoId",
-        "targetBranch": "targetBranch",
-        "destination": "destination",
-        "state": "queued",
-        "humanState": "waiting",
-        "activity": "waiting",
-        "queuedAt": "queuedAt",
-        "stateChangedAt": "stateChangedAt",
-        "queueRank": 1,
-        "train": {
-          "id": "train.id",
-          "index": 1,
-          "size": 1
-        },
-        "waitEstimate": {
-          "lowerBoundMs": 1,
-          "upperBoundMs": 1,
-          "sampleSize": 1,
-          "basis": "lane-history"
-        },
-        "hold": {
-          "id": "hold.id",
-          "generation": 1,
-          "reasonCode": "approval-stale",
-          "headline": "hold.headline",
-          "actions": ["retry"]
-        },
-        "receiptId": "receiptId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"issueId\":\"issueId\",\"repoId\":\"repoId\",\"targetBranch\":\"targetBranch\",\"destination\":\"destination\",\"state\":\"queued\",\"humanState\":\"waiting\",\"activity\":\"waiting\",\"queuedAt\":\"queuedAt\",\"stateChangedAt\":\"stateChangedAt\",\"queueRank\":1,\"train\":{\"id\":\"train.id\",\"index\":1,\"size\":1},\"waitEstimate\":{\"lowerBoundMs\":1,\"upperBoundMs\":1,\"sampleSize\":1,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"hold.id\",\"generation\":1,\"reasonCode\":\"approval-stale\",\"headline\":\"hold.headline\",\"actions\":[\"retry\"]},\"receiptId\":\"receiptId\"}"
-    },
-    {
-      "schema": "ShipOrderProjection",
-      "variant": "full/arm1",
-      "wire": {
-        "id": "id",
-        "issueId": "issueId",
-        "repoId": "repoId",
-        "targetBranch": "targetBranch",
-        "destination": "destination",
-        "state": "preflight",
-        "humanState": "in_progress",
-        "activity": "checking",
-        "queuedAt": "queuedAt",
-        "stateChangedAt": "stateChangedAt",
-        "queueRank": 2,
-        "train": {
-          "id": "train.id",
-          "index": 2,
-          "size": 2
-        },
-        "waitEstimate": {
-          "lowerBoundMs": 2,
-          "upperBoundMs": 2,
-          "sampleSize": 2,
-          "basis": "lane-history"
-        },
-        "hold": {
-          "id": "hold.id",
-          "generation": 2,
-          "reasonCode": "policy:fixture-hold",
-          "headline": "hold.headline",
-          "actions": ["policy:fixture-action"]
-        },
-        "receiptId": "receiptId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"issueId\":\"issueId\",\"repoId\":\"repoId\",\"targetBranch\":\"targetBranch\",\"destination\":\"destination\",\"state\":\"preflight\",\"humanState\":\"in_progress\",\"activity\":\"checking\",\"queuedAt\":\"queuedAt\",\"stateChangedAt\":\"stateChangedAt\",\"queueRank\":2,\"train\":{\"id\":\"train.id\",\"index\":2,\"size\":2},\"waitEstimate\":{\"lowerBoundMs\":2,\"upperBoundMs\":2,\"sampleSize\":2,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"hold.id\",\"generation\":2,\"reasonCode\":\"policy:fixture-hold\",\"headline\":\"hold.headline\",\"actions\":[\"policy:fixture-action\"]},\"receiptId\":\"receiptId\"}"
     },
     {
       "schema": "UnknownMetadataChange",

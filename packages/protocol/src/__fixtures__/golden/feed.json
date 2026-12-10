@@ -481,120 +481,13 @@
         "changes": [
           {
             "seq": 5,
-            "entity": "shipOrder",
-            "entityId": "changes[0].entityId",
-            "op": "evict",
-            "value": {
-              "id": "changes[0].value.id",
-              "issueId": "changes[0].value.issueId",
-              "repoId": "changes[0].value.repoId",
-              "targetBranch": "changes[0].value.targetBranch",
-              "destination": "changes[0].value.destination",
-              "state": "repairing",
-              "humanState": "shipped",
-              "activity": "repairing",
-              "queuedAt": "changes[0].value.queuedAt",
-              "stateChangedAt": "changes[0].value.stateChangedAt",
-              "queueRank": 5,
-              "train": {
-                "id": "changes[0].value.train.id",
-                "index": 5,
-                "size": 5
-              },
-              "waitEstimate": {
-                "lowerBoundMs": 5,
-                "upperBoundMs": 5,
-                "sampleSize": 5,
-                "basis": "lane-history"
-              },
-              "hold": {
-                "id": "changes[0].value.hold.id",
-                "generation": 5,
-                "reasonCode": "policy:fixture-hold",
-                "headline": "changes[0].value.hold.headline",
-                "actions": ["policy:fixture-action"]
-              },
-              "receiptId": "changes[0].value.receiptId"
-            },
-            "originId": "changes[0].originId",
-            "causationId": "changes[0].causationId",
-            "mutationId": "changes[0].mutationId"
-          }
-        ],
-        "last": true,
-        "totalRows": 5,
-        "countsByEntity": {
-          "countsByEntity.key": 5
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":5,\"seq\":5,\"minAvailableSeq\":5,\"changes\":[{\"seq\":5,\"entity\":\"shipOrder\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"issueId\":\"changes[0].value.issueId\",\"repoId\":\"changes[0].value.repoId\",\"targetBranch\":\"changes[0].value.targetBranch\",\"destination\":\"changes[0].value.destination\",\"state\":\"repairing\",\"humanState\":\"shipped\",\"activity\":\"repairing\",\"queuedAt\":\"changes[0].value.queuedAt\",\"stateChangedAt\":\"changes[0].value.stateChangedAt\",\"queueRank\":5,\"train\":{\"id\":\"changes[0].value.train.id\",\"index\":5,\"size\":5},\"waitEstimate\":{\"lowerBoundMs\":5,\"upperBoundMs\":5,\"sampleSize\":5,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"changes[0].value.hold.id\",\"generation\":5,\"reasonCode\":\"policy:fixture-hold\",\"headline\":\"changes[0].value.hold.headline\",\"actions\":[\"policy:fixture-action\"]},\"receiptId\":\"changes[0].value.receiptId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":true,\"totalRows\":5,\"countsByEntity\":{\"countsByEntity.key\":5}}"
-    },
-    {
-      "schema": "FeedBootstrapMessage",
-      "variant": "full/arm5",
-      "wire": {
-        "type": "feedBootstrap",
-        "feedId": "feedId",
-        "epoch": "epoch",
-        "fromSeq": 6,
-        "seq": 6,
-        "minAvailableSeq": 6,
-        "changes": [
-          {
-            "seq": 6,
-            "entity": "shipLane",
-            "entityId": "changes[0].entityId",
-            "op": "evict",
-            "value": {
-              "id": "changes[0].value.id",
-              "repoId": "changes[0].value.repoId",
-              "destination": "changes[0].value.destination",
-              "trains": [
-                {
-                  "orderIds": ["changes[0].value.trains[0].orderIds[0]"]
-                }
-              ],
-              "blockedOrderIds": ["changes[0].value.blockedOrderIds[0]"]
-            },
-            "originId": "changes[0].originId",
-            "causationId": "changes[0].causationId",
-            "mutationId": "changes[0].mutationId"
-          }
-        ],
-        "last": false,
-        "totalRows": 6,
-        "countsByEntity": {
-          "countsByEntity.key": 6
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":6,\"seq\":6,\"minAvailableSeq\":6,\"changes\":[{\"seq\":6,\"entity\":\"shipLane\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"repoId\":\"changes[0].value.repoId\",\"destination\":\"changes[0].value.destination\",\"trains\":[{\"orderIds\":[\"changes[0].value.trains[0].orderIds[0]\"]}],\"blockedOrderIds\":[\"changes[0].value.blockedOrderIds[0]\"]},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":6,\"countsByEntity\":{\"countsByEntity.key\":6}}"
-    },
-    {
-      "schema": "FeedBootstrapMessage",
-      "variant": "full/arm6",
-      "wire": {
-        "type": "feedBootstrap",
-        "feedId": "feedId",
-        "epoch": "epoch",
-        "fromSeq": 7,
-        "seq": 7,
-        "minAvailableSeq": 7,
-        "changes": [
-          {
-            "seq": 7,
             "entity": "conversation",
             "entityId": "changes[0].entityId",
             "op": "evict",
             "value": {
               "id": "changes[0].value.id",
               "podiumId": "changes[0].value.podiumId",
-              "agentKind": "antigravity",
+              "agentKind": "cursor",
               "title": "changes[0].value.title",
               "name": "changes[0].value.name",
               "summary": "changes[0].value.summary",
@@ -613,29 +506,29 @@
           }
         ],
         "last": true,
-        "totalRows": 7,
+        "totalRows": 5,
         "countsByEntity": {
-          "countsByEntity.key": 7
+          "countsByEntity.key": 5
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":7,\"seq\":7,\"minAvailableSeq\":7,\"changes\":[{\"seq\":7,\"entity\":\"conversation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"podiumId\":\"changes[0].value.podiumId\",\"agentKind\":\"antigravity\",\"title\":\"changes[0].value.title\",\"name\":\"changes[0].value.name\",\"summary\":\"changes[0].value.summary\",\"projectPath\":\"changes[0].value.projectPath\",\"parentConversationId\":\"changes[0].value.parentConversationId\",\"createdAt\":\"changes[0].value.createdAt\",\"resume\":{\"kind\":\"changes[0].value.resume.kind\",\"value\":\"changes[0].value.resume.value\"},\"providerId\":\"changes[0].value.providerId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":true,\"totalRows\":7,\"countsByEntity\":{\"countsByEntity.key\":7}}"
+      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":5,\"seq\":5,\"minAvailableSeq\":5,\"changes\":[{\"seq\":5,\"entity\":\"conversation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"podiumId\":\"changes[0].value.podiumId\",\"agentKind\":\"cursor\",\"title\":\"changes[0].value.title\",\"name\":\"changes[0].value.name\",\"summary\":\"changes[0].value.summary\",\"projectPath\":\"changes[0].value.projectPath\",\"parentConversationId\":\"changes[0].value.parentConversationId\",\"createdAt\":\"changes[0].value.createdAt\",\"resume\":{\"kind\":\"changes[0].value.resume.kind\",\"value\":\"changes[0].value.resume.value\"},\"providerId\":\"changes[0].value.providerId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":true,\"totalRows\":5,\"countsByEntity\":{\"countsByEntity.key\":5}}"
     },
     {
       "schema": "FeedBootstrapMessage",
-      "variant": "full/arm7",
+      "variant": "full/arm5",
       "wire": {
         "type": "feedBootstrap",
         "feedId": "feedId",
         "epoch": "epoch",
-        "fromSeq": 8,
-        "seq": 8,
-        "minAvailableSeq": 8,
+        "fromSeq": 6,
+        "seq": 6,
+        "minAvailableSeq": 6,
         "changes": [
           {
-            "seq": 8,
+            "seq": 6,
             "entity": "automation",
             "entityId": "changes[0].entityId",
             "op": "evict",
@@ -663,6 +556,88 @@
           }
         ],
         "last": false,
+        "totalRows": 6,
+        "countsByEntity": {
+          "countsByEntity.key": 6
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":6,\"seq\":6,\"minAvailableSeq\":6,\"changes\":[{\"seq\":6,\"entity\":\"automation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"name\":\"changes[0].value.name\",\"enabled\":false,\"repoPath\":\"changes[0].value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"changes[0].value.cron\",\"runAt\":\"changes[0].value.runAt\",\"targetSessionId\":\"changes[0].value.targetSessionId\",\"agentKind\":\"changes[0].value.agentKind\",\"model\":\"changes[0].value.model\",\"effort\":\"changes[0].value.effort\",\"prompt\":\"changes[0].value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"changes[0].value.nextRunAt\",\"lastRunAt\":\"changes[0].value.lastRunAt\",\"createdAt\":\"changes[0].value.createdAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":6,\"countsByEntity\":{\"countsByEntity.key\":6}}"
+    },
+    {
+      "schema": "FeedBootstrapMessage",
+      "variant": "full/arm6",
+      "wire": {
+        "type": "feedBootstrap",
+        "feedId": "feedId",
+        "epoch": "epoch",
+        "fromSeq": 7,
+        "seq": 7,
+        "minAvailableSeq": 7,
+        "changes": [
+          {
+            "seq": 7,
+            "entity": "automationRun",
+            "entityId": "changes[0].entityId",
+            "op": "evict",
+            "value": {
+              "id": "changes[0].value.id",
+              "automationId": "changes[0].value.automationId",
+              "firedAt": "changes[0].value.firedAt",
+              "sessionId": "changes[0].value.sessionId",
+              "outcome": "error",
+              "detail": "changes[0].value.detail"
+            },
+            "originId": "changes[0].originId",
+            "causationId": "changes[0].causationId",
+            "mutationId": "changes[0].mutationId"
+          }
+        ],
+        "last": true,
+        "totalRows": 7,
+        "countsByEntity": {
+          "countsByEntity.key": 7
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":7,\"seq\":7,\"minAvailableSeq\":7,\"changes\":[{\"seq\":7,\"entity\":\"automationRun\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"automationId\":\"changes[0].value.automationId\",\"firedAt\":\"changes[0].value.firedAt\",\"sessionId\":\"changes[0].value.sessionId\",\"outcome\":\"error\",\"detail\":\"changes[0].value.detail\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":true,\"totalRows\":7,\"countsByEntity\":{\"countsByEntity.key\":7}}"
+    },
+    {
+      "schema": "FeedBootstrapMessage",
+      "variant": "full/arm7",
+      "wire": {
+        "type": "feedBootstrap",
+        "feedId": "feedId",
+        "epoch": "epoch",
+        "fromSeq": 8,
+        "seq": 8,
+        "minAvailableSeq": 8,
+        "changes": [
+          {
+            "seq": 8,
+            "entity": "issueUserState",
+            "entityId": "changes[0].entityId",
+            "op": "evict",
+            "value": {
+              "userId": "changes[0].value.userId",
+              "entityId": "changes[0].value.entityId",
+              "readAt": "changes[0].value.readAt",
+              "tuckedAt": "changes[0].value.tuckedAt",
+              "joinedAt": "changes[0].value.joinedAt",
+              "joinedVia": "join",
+              "assignedAt": "changes[0].value.assignedAt",
+              "assignedBy": "changes[0].value.assignedBy"
+            },
+            "originId": "changes[0].originId",
+            "causationId": "changes[0].causationId",
+            "mutationId": "changes[0].mutationId"
+          }
+        ],
+        "last": false,
         "totalRows": 8,
         "countsByEntity": {
           "countsByEntity.key": 8
@@ -671,7 +646,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"automation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"name\":\"changes[0].value.name\",\"enabled\":false,\"repoPath\":\"changes[0].value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"changes[0].value.cron\",\"runAt\":\"changes[0].value.runAt\",\"targetSessionId\":\"changes[0].value.targetSessionId\",\"agentKind\":\"changes[0].value.agentKind\",\"model\":\"changes[0].value.model\",\"effort\":\"changes[0].value.effort\",\"prompt\":\"changes[0].value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"changes[0].value.nextRunAt\",\"lastRunAt\":\"changes[0].value.lastRunAt\",\"createdAt\":\"changes[0].value.createdAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":8,\"countsByEntity\":{\"countsByEntity.key\":8}}"
+      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":8,\"countsByEntity\":{\"countsByEntity.key\":8}}"
     },
     {
       "schema": "FeedBootstrapMessageLenient",
@@ -1602,90 +1577,13 @@
       "variant": "full/arm4",
       "wire": {
         "seq": 5,
-        "entity": "shipOrder",
-        "entityId": "entityId",
-        "op": "evict",
-        "value": {
-          "id": "value.id",
-          "issueId": "value.issueId",
-          "repoId": "value.repoId",
-          "targetBranch": "value.targetBranch",
-          "destination": "value.destination",
-          "state": "repairing",
-          "humanState": "shipped",
-          "activity": "repairing",
-          "queuedAt": "value.queuedAt",
-          "stateChangedAt": "value.stateChangedAt",
-          "queueRank": 5,
-          "train": {
-            "id": "value.train.id",
-            "index": 5,
-            "size": 5
-          },
-          "waitEstimate": {
-            "lowerBoundMs": 5,
-            "upperBoundMs": 5,
-            "sampleSize": 5,
-            "basis": "lane-history"
-          },
-          "hold": {
-            "id": "value.hold.id",
-            "generation": 5,
-            "reasonCode": "policy:fixture-hold",
-            "headline": "value.hold.headline",
-            "actions": ["policy:fixture-action"]
-          },
-          "receiptId": "value.receiptId"
-        },
-        "originId": "originId",
-        "causationId": "causationId",
-        "mutationId": "mutationId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"seq\":5,\"entity\":\"shipOrder\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"issueId\":\"value.issueId\",\"repoId\":\"value.repoId\",\"targetBranch\":\"value.targetBranch\",\"destination\":\"value.destination\",\"state\":\"repairing\",\"humanState\":\"shipped\",\"activity\":\"repairing\",\"queuedAt\":\"value.queuedAt\",\"stateChangedAt\":\"value.stateChangedAt\",\"queueRank\":5,\"train\":{\"id\":\"value.train.id\",\"index\":5,\"size\":5},\"waitEstimate\":{\"lowerBoundMs\":5,\"upperBoundMs\":5,\"sampleSize\":5,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"value.hold.id\",\"generation\":5,\"reasonCode\":\"policy:fixture-hold\",\"headline\":\"value.hold.headline\",\"actions\":[\"policy:fixture-action\"]},\"receiptId\":\"value.receiptId\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
-    },
-    {
-      "schema": "FeedChange",
-      "variant": "full/arm5",
-      "wire": {
-        "seq": 6,
-        "entity": "shipLane",
-        "entityId": "entityId",
-        "op": "evict",
-        "value": {
-          "id": "value.id",
-          "repoId": "value.repoId",
-          "destination": "value.destination",
-          "trains": [
-            {
-              "orderIds": ["value.trains[0].orderIds[0]"]
-            }
-          ],
-          "blockedOrderIds": ["value.blockedOrderIds[0]"]
-        },
-        "originId": "originId",
-        "causationId": "causationId",
-        "mutationId": "mutationId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"seq\":6,\"entity\":\"shipLane\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"repoId\":\"value.repoId\",\"destination\":\"value.destination\",\"trains\":[{\"orderIds\":[\"value.trains[0].orderIds[0]\"]}],\"blockedOrderIds\":[\"value.blockedOrderIds[0]\"]},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
-    },
-    {
-      "schema": "FeedChange",
-      "variant": "full/arm6",
-      "wire": {
-        "seq": 7,
         "entity": "conversation",
         "entityId": "entityId",
         "op": "evict",
         "value": {
           "id": "value.id",
           "podiumId": "value.podiumId",
-          "agentKind": "antigravity",
+          "agentKind": "cursor",
           "title": "value.title",
           "name": "value.name",
           "summary": "value.summary",
@@ -1705,13 +1603,13 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":7,\"entity\":\"conversation\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"podiumId\":\"value.podiumId\",\"agentKind\":\"antigravity\",\"title\":\"value.title\",\"name\":\"value.name\",\"summary\":\"value.summary\",\"projectPath\":\"value.projectPath\",\"parentConversationId\":\"value.parentConversationId\",\"createdAt\":\"value.createdAt\",\"resume\":{\"kind\":\"value.resume.kind\",\"value\":\"value.resume.value\"},\"providerId\":\"value.providerId\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
+      "encoded": "{\"seq\":5,\"entity\":\"conversation\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"podiumId\":\"value.podiumId\",\"agentKind\":\"cursor\",\"title\":\"value.title\",\"name\":\"value.name\",\"summary\":\"value.summary\",\"projectPath\":\"value.projectPath\",\"parentConversationId\":\"value.parentConversationId\",\"createdAt\":\"value.createdAt\",\"resume\":{\"kind\":\"value.resume.kind\",\"value\":\"value.resume.value\"},\"providerId\":\"value.providerId\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
     },
     {
       "schema": "FeedChange",
-      "variant": "full/arm7",
+      "variant": "full/arm5",
       "wire": {
-        "seq": 8,
+        "seq": 6,
         "entity": "automation",
         "entityId": "entityId",
         "op": "evict",
@@ -1740,7 +1638,59 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":8,\"entity\":\"automation\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"name\":\"value.name\",\"enabled\":false,\"repoPath\":\"value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"value.cron\",\"runAt\":\"value.runAt\",\"targetSessionId\":\"value.targetSessionId\",\"agentKind\":\"value.agentKind\",\"model\":\"value.model\",\"effort\":\"value.effort\",\"prompt\":\"value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"value.nextRunAt\",\"lastRunAt\":\"value.lastRunAt\",\"createdAt\":\"value.createdAt\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
+      "encoded": "{\"seq\":6,\"entity\":\"automation\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"name\":\"value.name\",\"enabled\":false,\"repoPath\":\"value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"value.cron\",\"runAt\":\"value.runAt\",\"targetSessionId\":\"value.targetSessionId\",\"agentKind\":\"value.agentKind\",\"model\":\"value.model\",\"effort\":\"value.effort\",\"prompt\":\"value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"value.nextRunAt\",\"lastRunAt\":\"value.lastRunAt\",\"createdAt\":\"value.createdAt\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
+    },
+    {
+      "schema": "FeedChange",
+      "variant": "full/arm6",
+      "wire": {
+        "seq": 7,
+        "entity": "automationRun",
+        "entityId": "entityId",
+        "op": "evict",
+        "value": {
+          "id": "value.id",
+          "automationId": "value.automationId",
+          "firedAt": "value.firedAt",
+          "sessionId": "value.sessionId",
+          "outcome": "error",
+          "detail": "value.detail"
+        },
+        "originId": "originId",
+        "causationId": "causationId",
+        "mutationId": "mutationId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":7,\"entity\":\"automationRun\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"id\":\"value.id\",\"automationId\":\"value.automationId\",\"firedAt\":\"value.firedAt\",\"sessionId\":\"value.sessionId\",\"outcome\":\"error\",\"detail\":\"value.detail\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
+    },
+    {
+      "schema": "FeedChange",
+      "variant": "full/arm7",
+      "wire": {
+        "seq": 8,
+        "entity": "issueUserState",
+        "entityId": "entityId",
+        "op": "evict",
+        "value": {
+          "userId": "value.userId",
+          "entityId": "value.entityId",
+          "readAt": "value.readAt",
+          "tuckedAt": "value.tuckedAt",
+          "joinedAt": "value.joinedAt",
+          "joinedVia": "join",
+          "assignedAt": "value.assignedAt",
+          "assignedBy": "value.assignedBy"
+        },
+        "originId": "originId",
+        "causationId": "causationId",
+        "mutationId": "mutationId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"value.userId\",\"entityId\":\"value.entityId\",\"readAt\":\"value.readAt\",\"tuckedAt\":\"value.tuckedAt\",\"joinedAt\":\"value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"value.assignedAt\",\"assignedBy\":\"value.assignedBy\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
     },
     {
       "schema": "FeedChangeLenient",
@@ -2628,112 +2578,13 @@
         "changes": [
           {
             "seq": 5,
-            "entity": "shipOrder",
-            "entityId": "changes[0].entityId",
-            "op": "evict",
-            "value": {
-              "id": "changes[0].value.id",
-              "issueId": "changes[0].value.issueId",
-              "repoId": "changes[0].value.repoId",
-              "targetBranch": "changes[0].value.targetBranch",
-              "destination": "changes[0].value.destination",
-              "state": "repairing",
-              "humanState": "shipped",
-              "activity": "repairing",
-              "queuedAt": "changes[0].value.queuedAt",
-              "stateChangedAt": "changes[0].value.stateChangedAt",
-              "queueRank": 5,
-              "train": {
-                "id": "changes[0].value.train.id",
-                "index": 5,
-                "size": 5
-              },
-              "waitEstimate": {
-                "lowerBoundMs": 5,
-                "upperBoundMs": 5,
-                "sampleSize": 5,
-                "basis": "lane-history"
-              },
-              "hold": {
-                "id": "changes[0].value.hold.id",
-                "generation": 5,
-                "reasonCode": "policy:fixture-hold",
-                "headline": "changes[0].value.hold.headline",
-                "actions": ["policy:fixture-action"]
-              },
-              "receiptId": "changes[0].value.receiptId"
-            },
-            "originId": "changes[0].originId",
-            "causationId": "changes[0].causationId",
-            "mutationId": "changes[0].mutationId"
-          }
-        ],
-        "access": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":5,\"seq\":5,\"minAvailableSeq\":5,\"changes\":[{\"seq\":5,\"entity\":\"shipOrder\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"issueId\":\"changes[0].value.issueId\",\"repoId\":\"changes[0].value.repoId\",\"targetBranch\":\"changes[0].value.targetBranch\",\"destination\":\"changes[0].value.destination\",\"state\":\"repairing\",\"humanState\":\"shipped\",\"activity\":\"repairing\",\"queuedAt\":\"changes[0].value.queuedAt\",\"stateChangedAt\":\"changes[0].value.stateChangedAt\",\"queueRank\":5,\"train\":{\"id\":\"changes[0].value.train.id\",\"index\":5,\"size\":5},\"waitEstimate\":{\"lowerBoundMs\":5,\"upperBoundMs\":5,\"sampleSize\":5,\"basis\":\"lane-history\"},\"hold\":{\"id\":\"changes[0].value.hold.id\",\"generation\":5,\"reasonCode\":\"policy:fixture-hold\",\"headline\":\"changes[0].value.hold.headline\",\"actions\":[\"policy:fixture-action\"]},\"receiptId\":\"changes[0].value.receiptId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
-    },
-    {
-      "schema": "FeedDeltaMessage",
-      "variant": "full/arm5",
-      "wire": {
-        "type": "feedDelta",
-        "feedId": "feedId",
-        "epoch": "epoch",
-        "fromSeq": 6,
-        "seq": 6,
-        "minAvailableSeq": 6,
-        "changes": [
-          {
-            "seq": 6,
-            "entity": "shipLane",
-            "entityId": "changes[0].entityId",
-            "op": "evict",
-            "value": {
-              "id": "changes[0].value.id",
-              "repoId": "changes[0].value.repoId",
-              "destination": "changes[0].value.destination",
-              "trains": [
-                {
-                  "orderIds": ["changes[0].value.trains[0].orderIds[0]"]
-                }
-              ],
-              "blockedOrderIds": ["changes[0].value.blockedOrderIds[0]"]
-            },
-            "originId": "changes[0].originId",
-            "causationId": "changes[0].causationId",
-            "mutationId": "changes[0].mutationId"
-          }
-        ],
-        "access": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":6,\"seq\":6,\"minAvailableSeq\":6,\"changes\":[{\"seq\":6,\"entity\":\"shipLane\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"repoId\":\"changes[0].value.repoId\",\"destination\":\"changes[0].value.destination\",\"trains\":[{\"orderIds\":[\"changes[0].value.trains[0].orderIds[0]\"]}],\"blockedOrderIds\":[\"changes[0].value.blockedOrderIds[0]\"]},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
-    },
-    {
-      "schema": "FeedDeltaMessage",
-      "variant": "full/arm6",
-      "wire": {
-        "type": "feedDelta",
-        "feedId": "feedId",
-        "epoch": "epoch",
-        "fromSeq": 7,
-        "seq": 7,
-        "minAvailableSeq": 7,
-        "changes": [
-          {
-            "seq": 7,
             "entity": "conversation",
             "entityId": "changes[0].entityId",
             "op": "evict",
             "value": {
               "id": "changes[0].value.id",
               "podiumId": "changes[0].value.podiumId",
-              "agentKind": "antigravity",
+              "agentKind": "cursor",
               "title": "changes[0].value.title",
               "name": "changes[0].value.name",
               "summary": "changes[0].value.summary",
@@ -2756,21 +2607,21 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":7,\"seq\":7,\"minAvailableSeq\":7,\"changes\":[{\"seq\":7,\"entity\":\"conversation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"podiumId\":\"changes[0].value.podiumId\",\"agentKind\":\"antigravity\",\"title\":\"changes[0].value.title\",\"name\":\"changes[0].value.name\",\"summary\":\"changes[0].value.summary\",\"projectPath\":\"changes[0].value.projectPath\",\"parentConversationId\":\"changes[0].value.parentConversationId\",\"createdAt\":\"changes[0].value.createdAt\",\"resume\":{\"kind\":\"changes[0].value.resume.kind\",\"value\":\"changes[0].value.resume.value\"},\"providerId\":\"changes[0].value.providerId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
+      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":5,\"seq\":5,\"minAvailableSeq\":5,\"changes\":[{\"seq\":5,\"entity\":\"conversation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"podiumId\":\"changes[0].value.podiumId\",\"agentKind\":\"cursor\",\"title\":\"changes[0].value.title\",\"name\":\"changes[0].value.name\",\"summary\":\"changes[0].value.summary\",\"projectPath\":\"changes[0].value.projectPath\",\"parentConversationId\":\"changes[0].value.parentConversationId\",\"createdAt\":\"changes[0].value.createdAt\",\"resume\":{\"kind\":\"changes[0].value.resume.kind\",\"value\":\"changes[0].value.resume.value\"},\"providerId\":\"changes[0].value.providerId\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
     },
     {
       "schema": "FeedDeltaMessage",
-      "variant": "full/arm7",
+      "variant": "full/arm5",
       "wire": {
         "type": "feedDelta",
         "feedId": "feedId",
         "epoch": "epoch",
-        "fromSeq": 8,
-        "seq": 8,
-        "minAvailableSeq": 8,
+        "fromSeq": 6,
+        "seq": 6,
+        "minAvailableSeq": 6,
         "changes": [
           {
-            "seq": 8,
+            "seq": 6,
             "entity": "automation",
             "entityId": "changes[0].entityId",
             "op": "evict",
@@ -2802,7 +2653,81 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"automation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"name\":\"changes[0].value.name\",\"enabled\":false,\"repoPath\":\"changes[0].value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"changes[0].value.cron\",\"runAt\":\"changes[0].value.runAt\",\"targetSessionId\":\"changes[0].value.targetSessionId\",\"agentKind\":\"changes[0].value.agentKind\",\"model\":\"changes[0].value.model\",\"effort\":\"changes[0].value.effort\",\"prompt\":\"changes[0].value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"changes[0].value.nextRunAt\",\"lastRunAt\":\"changes[0].value.lastRunAt\",\"createdAt\":\"changes[0].value.createdAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
+      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":6,\"seq\":6,\"minAvailableSeq\":6,\"changes\":[{\"seq\":6,\"entity\":\"automation\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"name\":\"changes[0].value.name\",\"enabled\":false,\"repoPath\":\"changes[0].value.repoPath\",\"scheduleKind\":\"once\",\"cron\":\"changes[0].value.cron\",\"runAt\":\"changes[0].value.runAt\",\"targetSessionId\":\"changes[0].value.targetSessionId\",\"agentKind\":\"changes[0].value.agentKind\",\"model\":\"changes[0].value.model\",\"effort\":\"changes[0].value.effort\",\"prompt\":\"changes[0].value.prompt\",\"sessionMode\":\"resume\",\"nextRunAt\":\"changes[0].value.nextRunAt\",\"lastRunAt\":\"changes[0].value.lastRunAt\",\"createdAt\":\"changes[0].value.createdAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
+    },
+    {
+      "schema": "FeedDeltaMessage",
+      "variant": "full/arm6",
+      "wire": {
+        "type": "feedDelta",
+        "feedId": "feedId",
+        "epoch": "epoch",
+        "fromSeq": 7,
+        "seq": 7,
+        "minAvailableSeq": 7,
+        "changes": [
+          {
+            "seq": 7,
+            "entity": "automationRun",
+            "entityId": "changes[0].entityId",
+            "op": "evict",
+            "value": {
+              "id": "changes[0].value.id",
+              "automationId": "changes[0].value.automationId",
+              "firedAt": "changes[0].value.firedAt",
+              "sessionId": "changes[0].value.sessionId",
+              "outcome": "error",
+              "detail": "changes[0].value.detail"
+            },
+            "originId": "changes[0].originId",
+            "causationId": "changes[0].causationId",
+            "mutationId": "changes[0].mutationId"
+          }
+        ],
+        "access": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":7,\"seq\":7,\"minAvailableSeq\":7,\"changes\":[{\"seq\":7,\"entity\":\"automationRun\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"id\":\"changes[0].value.id\",\"automationId\":\"changes[0].value.automationId\",\"firedAt\":\"changes[0].value.firedAt\",\"sessionId\":\"changes[0].value.sessionId\",\"outcome\":\"error\",\"detail\":\"changes[0].value.detail\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
+    },
+    {
+      "schema": "FeedDeltaMessage",
+      "variant": "full/arm7",
+      "wire": {
+        "type": "feedDelta",
+        "feedId": "feedId",
+        "epoch": "epoch",
+        "fromSeq": 8,
+        "seq": 8,
+        "minAvailableSeq": 8,
+        "changes": [
+          {
+            "seq": 8,
+            "entity": "issueUserState",
+            "entityId": "changes[0].entityId",
+            "op": "evict",
+            "value": {
+              "userId": "changes[0].value.userId",
+              "entityId": "changes[0].value.entityId",
+              "readAt": "changes[0].value.readAt",
+              "tuckedAt": "changes[0].value.tuckedAt",
+              "joinedAt": "changes[0].value.joinedAt",
+              "joinedVia": "join",
+              "assignedAt": "changes[0].value.assignedAt",
+              "assignedBy": "changes[0].value.assignedBy"
+            },
+            "originId": "changes[0].originId",
+            "causationId": "changes[0].causationId",
+            "mutationId": "changes[0].mutationId"
+          }
+        ],
+        "access": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
     },
     {
       "schema": "FeedDeltaMessageLenient",

@@ -78,7 +78,7 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
     const user = session(db, RETIRED, true, 'superagent:thread')
     session(db, 'ordinary-child', false, 'superagent:thread')
     session(db, 'ordinary', false, 'user')
-    session(db, 'shipping', true, 'system:shipping')
+    session(db, 'system-worker', true, 'system:maintenance')
     // The same id in another workspace is an ordinary session, not a deletion target.
     session(db, RETIRED, false, 'user', 'other')
     const shared = { workspace_id: 'local', owner_user_id: user, created_at: AT }
@@ -230,7 +230,7 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
     expect(removal).toBeGreaterThan(0)
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal))
     const ordinary = db
-      .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id")
+      .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id")
       .all()
     insert(db, 'changes', {
       workspace_id: 'local',
@@ -256,7 +256,7 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
       ).toEqual([])
     for (const [table, before] of preserved) expect(rows(db, table)).toEqual(before)
     expect(
-      db.prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id").all(),
+      db.prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id").all(),
     ).toEqual(ordinary)
     expect(db.prepare('SELECT id, workspace_id FROM sessions WHERE id = ?').all(RETIRED)).toEqual([
       { id: RETIRED, workspace_id: 'other' },

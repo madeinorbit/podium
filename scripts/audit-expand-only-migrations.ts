@@ -32,6 +32,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import removedChatStorage from '../apps/server/src/migrations/drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
+import removedDeliveryStorage from '../apps/server/src/migrations/drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 
 const ROOT = join(import.meta.dirname, '..')
 
@@ -525,6 +526,21 @@ APPROVED_CONTRACT_STEPS.set(
       kind: 'drop-table' as const,
       table,
     })),
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210094252_remove-shipper/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-10 (POD-8250): removes the retired delivery feature, its preferences, queued work and data. Old custody stages return to review; ordinary issue landing and its recorded SHA remain. The upgrade test seeds every retired table and preserves unrelated workspace data.',
+    admits: [
+      { kind: 'table-rebuild', table: 'issues' },
+      ...Object.keys(removedDeliveryStorage.tables).map((table) => ({
+        kind: 'drop-table' as const,
+        table,
+      })),
+    ],
   },
 )
 

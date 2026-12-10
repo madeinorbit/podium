@@ -19,7 +19,7 @@
  *
  * The synthetic rows follow `migrations/workspace-keys.test.ts`: row n holds `v<n>` in each text
  * column and n in each integer column, a column a CHECK holds to a list takes a value from it,
- * and the shipping checks take the values listed in OVERRIDES.
+ * and historical checks take the values listed in OVERRIDES.
  *
  *   bun --conditions=@podium/source scripts/server-data-bench/workspace-upgrade.ts profile <db>
  *   bun --conditions=@podium/source scripts/server-data-bench/workspace-upgrade.ts run <json>
@@ -30,6 +30,7 @@ import { loadavg, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addSink } from '@podium/logger'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
+import removedDeliveryStorage from '../../apps/server/src/migrations/drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from '../../apps/server/src/migrations/drizzle-manifest.generated'
 import { runDrizzleMigrations } from '../../apps/server/src/migrations/index'
 import { withMigrationForeignKeysDisabled } from '../../apps/server/src/migrations/store-lifecycle'
@@ -58,30 +59,18 @@ const THROUGH_M2 = DRIZZLE_MIGRATIONS.slice(0, M2 + 1)
 const SEARCH = /^(conversations|transcript)_fts/
 const SKIPPED = new Set(['__drizzle_migrations', 'sqlite_sequence', 'sqlite_stat1'])
 const ALWAYS_EMPTY = new Set(['sync_capture', 'sync_capture_guard'])
-const SINGLETONS = new Set(['feed_identity', 'ship_recovery_revision'])
+const SINGLETONS = new Set(['feed_identity', ...removedDeliveryStorage.historical.singletons])
 /** Tables whose insert guards read other tables: filled after those, in this order. */
-const LAST = ['ship_train_manifests', 'ship_train_members', 'ship_train_active_claims']
+const LAST = removedDeliveryStorage.historical.last
 
 const hex = (n: number) => (n % 256).toString(16).padStart(2, '0').repeat(32)
 
 /** What the generic rule cannot guess (as `migrations/workspace-keys.test.ts`). */
 const OVERRIDES: Record<string, (n: number) => string | number | null> = {
-  'delivery_receipts.validation_result': () => 'passed',
+  ...Object.fromEntries(Object.entries(removedDeliveryStorage.historical.constantValues).map(([key, value]) => [key, () => value])),
+  [removedDeliveryStorage.historical.edgeKey]: (n) => `v${n + 1_000_000_000}`,
   'machines.credential_kind': () => 'bearer-hash',
   'machines.public_key': () => null,
-  'ship_orders.state': () => 'queued',
-  'ship_orders.hold_code': () => null,
-  'ship_order_stack_edges.lower_order_id': (n) => `v${n + 1_000_000_000}`,
-  'ship_steps.state': () => 'planned',
-  'ship_steps.started_at': () => null,
-  'ship_steps.finished_at': () => null,
-  'ship_steps.outcome': () => null,
-  'ship_train_manifests.version': () => 1,
-  'ship_train_manifests.repair_round': () => 0,
-  'ship_train_manifests.member_count': () => 1,
-  'ship_train_manifests.released_at': () => null,
-  'ship_train_manifests.release_reason': () => null,
-  'ship_train_members.ordinal': () => 0,
   'feed_identity.singleton': () => 1,
 }
 

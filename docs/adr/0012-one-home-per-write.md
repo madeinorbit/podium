@@ -239,7 +239,6 @@ with the reason it lands where it does.
 - Conversation titles ★.
 
 Superseded 2026-12-05: feature removed.
-- Ship orders and lanes.
 - Effect records, the intent part: merge, scan, clone, interrupt, update, server move ★ (D5).
 - Chat draft checkpoint ★. **Edge:** typing changes it constantly, which looks like a condition.
   But a draft stays until you type more or send; it never goes stale by itself. So the text at

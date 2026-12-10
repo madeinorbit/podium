@@ -25,6 +25,7 @@ import { openDatabase, type SqlDatabase, type SqlParam } from '@podium/runtime/s
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TABLE_MANIFEST } from '../store/workspace-manifest'
 import removedChatStorage from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
+import removedDeliveryStorage from './drizzle/20261210094252_remove-shipper/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 
@@ -90,6 +91,7 @@ const WORKSPACE_TABLES = Object.entries(TABLE_MANIFEST)
 /** Workspace tables M1 gave the column that a later migration dropped (POD-7757). */
 const DROPPED_AFTER_M1 = [
   ...removedChatStorage.earlyTables,
+  ...Object.keys(removedDeliveryStorage.tables),
   'session_terminal_candidates',
   'superagent_threads',
   'superagent_messages',
@@ -102,8 +104,8 @@ const DROPPED_AFTER_M1 = [
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
 const RENAMED = ['changes', 'sync_feed', 'sync_kind']
 
-/** Their shipping triggers refuse a generic row; the test states it rather than skipping silently. */
-const UNSEEDABLE = ['ship_orders', 'ship_train_active_claims']
+/** Historical insert guards refuse a generic row; the fixture records the exceptions. */
+const UNSEEDABLE = removedDeliveryStorage.historical.unseedable
 
 type Row = Record<string, unknown>
 
