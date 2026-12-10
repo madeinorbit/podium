@@ -201,7 +201,8 @@ describe('a request that throws before the router', () => {
    *  before any credential is checked, with that read failing. */
   function serveUpgradeThatThrows(development: boolean | undefined) {
     const handle = attachWebSockets(
-      {} as never,
+      // No workspace is loaded: close() walks the loaded compositions (POD-8102).
+      { live: { loadedIds: () => [], loaded: () => undefined } } as never,
       {
         bindWorkspace: async () => {
           throw new Error('connect ECONNREFUSED 10.0.0.9:5432')

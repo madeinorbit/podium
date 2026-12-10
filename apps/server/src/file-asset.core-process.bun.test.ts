@@ -118,7 +118,8 @@ test.each([
     env: await pipeEnv(engine, roles),
   })
   try {
-    const { code } = await cluster.client(0).machines.pairingCode.mutate({ podiumManaged: false })
+    // An api process answers `machines.pairingCode` with 503 (POD-8102): process 1 mints it.
+    const { code } = (await cluster.session(1, { op: 'pairingCode' })) as { code: string }
     const daemon = await cluster.pairDaemon(1, code)
     const machineId = daemon.machineId
     // The pairing link closes; then the real link opens on process 1, the machine role.
@@ -139,7 +140,7 @@ test.each([
       async () => (await cluster.machineQueries(0, { op: 'link', machineId })) !== null,
       'the link row is written',
     )
-    await cluster.client(0).repos.add.mutate({ machineId, path: '/core-test' })
+    await cluster.session(1, { op: 'addRepo', machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
       row: { sessionId: 'asset-session', machineId, status: 'hibernated' },

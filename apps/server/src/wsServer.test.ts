@@ -62,12 +62,19 @@ describe('native websocket upgrade compatibility', () => {
       },
       clearInterval: () => {},
     }
-    // The upgrade is bound to the registry's workspace before anything else.
-    const registry = {
-      sessionStore: { workspaceId: SELF_HOSTED_WORKSPACE_ID },
+    // The upgrade holds the bound workspace's data and live compositions (POD-8102).
+    const hold = { workspace: {}, release: () => {} }
+    const hosts = {
+      data: { acquire: async () => hold },
+      live: {
+        acquire: async () => hold,
+        loaded: () => undefined,
+        loadedIds: () => [],
+        permanent: () => false,
+      },
     } as unknown as Parameters<typeof attachWebSockets>[0]
     const handle = attachWebSockets(
-      registry,
+      hosts,
       { bindWorkspace: async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }) },
       { timers },
     )
@@ -403,7 +410,10 @@ describe('plane liveness policy', () => {
     // No real HTTP server: `attachWebSockets` only registers an `upgrade`
     // listener, and both `WebSocketServer`s are `noServer`. So this stays in the
     // unit lane, with an injected clock and nothing to bind or tear down.
-    const unusedRegistry = {} as unknown as Parameters<typeof attachWebSockets>[0]
+    // No workspace is loaded: close() walks the loaded compositions (POD-8102).
+    const unusedRegistry = {
+      live: { loadedIds: () => [], loaded: () => undefined },
+    } as unknown as Parameters<typeof attachWebSockets>[0]
 
     it('schedules the client sweep at 15s and the daemon sweep at 10s', async () => {
       const { scheduled, timers } = fakeTimers()
