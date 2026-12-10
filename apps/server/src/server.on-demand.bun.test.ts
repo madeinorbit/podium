@@ -115,11 +115,21 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(body.process.registriesConstructed).toBe(SessionRegistry.constructed)
     })
 
-    it('answers an unknown workspace 404 workspace_not_served and opens nothing', async () => {
+    it('answers an unknown workspace 404 workspace_not_served with one read and opens nothing', async () => {
       const loads = server.hosts.data.counts().loads
-      const response = await fetch(`${origin()}/auth/status`, {
-        headers: proxied('ws_on_demand_missing'),
+      const statements: string[] = []
+      const detach = probeStatements(server.database, (observation) => {
+        statements.push(observation.key)
       })
+      let response: Response
+      try {
+        response = await fetch(`${origin()}/auth/status`, {
+          headers: proxied('ws_on_demand_missing'),
+        })
+      } finally {
+        detach()
+      }
+      expect(statements).toHaveLength(1)
       expect(response.status).toBe(404)
       expect(await response.json()).toMatchObject({ error: 'workspace_not_served' })
       expect(server.hosts.data.counts().loads).toBe(loads)
@@ -228,12 +238,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const liveLoads = server.hosts.live?.counts().loads
         const writes: string[] = []
         const detach = probeStatements(server.database, (observation) => {
-          // A raw-handle statement declares no intent; its text says whether it reads.
-          const reads =
-            observation.intent === 'read' ||
-            (observation.intent === 'undeclared' &&
-              /^\s*(SELECT|WITH|PRAGMA)\b/i.test(observation.sql))
-          if (!reads) writes.push(observation.key)
+          // A statement that changes rows, whatever lane it ran in (a store's open check reads
+          // in the write lane on SQLite).
+          const sql = observation.sql
+          const changes =
+            /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql) ||
+            (/^\s*WITH\b/i.test(sql) && /\b(INSERT|UPDATE|DELETE)\b/i.test(sql))
+          if (changes) writes.push(observation.key)
         })
         let refusals: Awaited<ReturnType<typeof refusedDials>>
         let client: Awaited<ReturnType<typeof dial>>

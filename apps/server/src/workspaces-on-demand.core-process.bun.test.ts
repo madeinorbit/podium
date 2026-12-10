@@ -889,6 +889,9 @@ test.each(
         } | null
       )?.status
     await until(async () => (await statusOf()) === 'running', 'M runs the effect')
+    // It outlives the drain's wait on its own.
+    await delay(1_500)
+    expect(await statusOf()).toBe('running')
 
     await cluster.stop(M)
     const [ended, daemonEnd] = await Promise.all([clientEnded, daemonEnded])
@@ -909,6 +912,9 @@ test.each(
     const closedAt = steps[1]?.at ?? Number.POSITIVE_INFINITY
     expect(ended.at).toBeGreaterThanOrEqual(closedAt)
     expect(daemonEnd.at).toBeGreaterThanOrEqual(closedAt)
+    console.log(
+      `[POD-8102] the effect after the drain: ${JSON.stringify(await cluster.workspace(P, { op: 'getEffect', workspaceId: A, effectId }))}`,
+    )
     expect(await statusOf()).toBe('running')
   } finally {
     await cluster.close()
