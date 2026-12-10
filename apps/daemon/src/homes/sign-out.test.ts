@@ -1,7 +1,7 @@
 // THE VENDOR'S SIGN-OUT IN A HOME (credential management §8 cleanup; epic plan
 // Task 9, acceptance 6). A fake harness stands in for the real CLIs: a script
 // that records the arguments and the directory variable it was started with.
-// No real sign-out runs here, and the server keeps the switch off.
+// No real sign-out runs here. A `home.remove` command runs none (POD-8075).
 
 import {
   chmodSync,
@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DaemonContext } from '../control/context'
-import { homeHandlers } from '../control/homes'
 import { testHarnessSnapshot } from '../test-support/harness-snapshot'
 import { HomeRegistry } from './registry'
 import { signOutOfHome } from './sign-out'
@@ -49,16 +48,6 @@ function context(homes: HomeRegistry, paths: Record<string, string>): DaemonCont
     homes,
     harnessRuntime: { current: async () => snapshot, isCurrent: () => true },
   } as unknown as DaemonContext
-}
-
-async function reply(type: 'homeRemoveResult') {
-  const start = Date.now()
-  for (;;) {
-    const frame = sent.find((candidate) => candidate.type === type)
-    if (frame) return frame
-    if (Date.now() - start > 10_000) throw new Error(`no ${type}`)
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
 }
 
 const logged = (): string => (existsSync(log) ? readFileSync(log, 'utf8') : '')
@@ -95,51 +84,5 @@ describe('signOutOfHome', () => {
     const home = (await homes.ensure(CRED, 'claude-code')).home
     const ctx = context(homes, { 'claude-code': fakeHarness('claude', 3) })
     expect(await signOutOfHome(ctx, home)).toMatchObject({ ok: false })
-  })
-})
-
-describe('homeRemoveRequest with signOut', () => {
-  it('signs out in the home, then deletes it', async () => {
-    const homes = new HomeRegistry({ root: join(root, 'homes') })
-    const home = (await homes.ensure(CRED, 'claude-code')).home
-    const ctx = context(homes, { 'claude-code': fakeHarness('claude') })
-    homeHandlers.homeRemoveRequest(ctx, {
-      type: 'homeRemoveRequest',
-      requestId: 'r1',
-      homeId: home.homeId,
-      signOut: true,
-    })
-    expect(await reply('homeRemoveResult')).toMatchObject({ ok: true, removed: true })
-    expect(logged()).toContain(`args=auth logout claude=${home.dir}`)
-    expect(existsSync(home.dir)).toBe(false)
-  })
-
-  it('without signOut deletes the home and runs nothing', async () => {
-    const homes = new HomeRegistry({ root: join(root, 'homes') })
-    const home = (await homes.ensure(CRED, 'claude-code')).home
-    const ctx = context(homes, { 'claude-code': fakeHarness('claude') })
-    homeHandlers.homeRemoveRequest(ctx, {
-      type: 'homeRemoveRequest',
-      requestId: 'r2',
-      homeId: home.homeId,
-    })
-    expect(await reply('homeRemoveResult')).toMatchObject({ ok: true, removed: true })
-    expect(logged()).toBe('')
-    expect(existsSync(home.dir)).toBe(false)
-  })
-
-  it('a failed sign-out still removes the home', async () => {
-    const homes = new HomeRegistry({ root: join(root, 'homes') })
-    const home = (await homes.ensure(CRED, 'claude-code')).home
-    const ctx = context(homes, { 'claude-code': fakeHarness('claude', 1) })
-    homeHandlers.homeRemoveRequest(ctx, {
-      type: 'homeRemoveRequest',
-      requestId: 'r3',
-      homeId: home.homeId,
-      signOut: true,
-    })
-    expect(await reply('homeRemoveResult')).toMatchObject({ ok: true, removed: true })
-    expect(logged()).toContain('args=auth logout')
-    expect(existsSync(home.dir)).toBe(false)
   })
 })

@@ -1,10 +1,11 @@
 import './codex'
 import './credentials'
+import './desktop-sign-ins'
 import './git-queries'
 // The harness reads, as machine queries (POD-8026); the actions are machine commands (POD-8074).
 import '../installs/control'
 import { createLogger } from '@podium/logger'
-import type { DesktopHomeResultMessage, DesktopResultMessage } from '@podium/protocol'
+import type { DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { heldSessionHandlers } from '../held-sessions/control'
 import { conversationHandlers } from '../homes/conversation'
@@ -90,24 +91,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
       return
     }
     void ctx.desktops.handle(msg.sessionId, msg.action, msg.cwd, msg.person).then(reply)
-  },
-  // A person's browser sign-ins on this machine (POD-7732): always answered.
-  desktopHomeRequest: (ctx, msg) => {
-    const reply = (result: Omit<DesktopHomeResultMessage, 'type' | 'requestId'>) =>
-      ctx.send({ type: 'desktopHomeResult', requestId: msg.requestId, ...result })
-    if (!ctx.desktops) {
-      reply({ ok: true, state: 'not-installed' })
-      return
-    }
-    void ctx.desktops.browser(msg.person, msg.op).then(
-      (summary) => reply({ ok: true, ...summary }),
-      (error: unknown) =>
-        reply({
-          ok: false,
-          state: 'ready',
-          error: error instanceof Error ? error.message.slice(0, 2_000) : String(error),
-        }),
-    )
   },
   // A live session's credential again after a reconnect (credential
   // management §8): memory only. A start that waited for it goes on now.
