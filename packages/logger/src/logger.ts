@@ -53,6 +53,26 @@ export interface Logger {
 let processContext: ProcessContext = {}
 
 /**
+ * WHERE A RECORD'S CALL CONTEXT COMES FROM (POD-8104). The browser-safe core cannot know what
+ * "the current call" is: a Node process answers it from an `AsyncLocalStorage`, which
+ * `@podium/logger/node` installs here (`runWithLogContext`). The root entry only holds the hook.
+ *
+ * Read once per built record, and only for a record that passed the level gate. Its fields are
+ * merged BEFORE the logger's bound fields and the call's own fields, so a call that names a
+ * field itself keeps it: a line about workspace B written while serving A says B. That is the
+ * opposite of {@link setProcessContext}, whose fields describe the process and win.
+ */
+let contextSource: (() => Fields | undefined) | undefined
+
+/**
+ * Install (or, with `undefined`, remove) the source of the call context. A process has one;
+ * `@podium/logger/node` installs it when it is loaded. {@link resetLogging} leaves it in place.
+ */
+export function setLogContextSource(source: (() => Fields | undefined) | undefined): void {
+  contextSource = source
+}
+
+/**
  * Attach the process-bound context once at boot: app version, role, platform,
  * instance. Merges, so a boot sequence can fill it in as facts become known.
  */
@@ -99,11 +119,14 @@ function makeLogger(ns: string, bound: Fields): Logger {
     // never built. This is the common case in a process that has not configured
     // logging yet, and it is the cheapest path through the package.
     if (gate === null || !meetsThreshold(level, gate)) return
+    const context = contextSource?.()
+    const own = fields ? { ...bound, ...fields } : bound
     const record = buildRecord({
       level,
       ns,
       msg,
-      fields: fields ? { ...bound, ...fields } : bound,
+      // The call context first: the logger's bound fields and the call's own fields win.
+      fields: context ? { ...context, ...own } : own,
       context: processContext,
     })
     dispatch(record, nsLevel)
