@@ -23,11 +23,7 @@
 
 import { createLogger } from '@podium/logger'
 import type { UserId, UserRole } from '@podium/model'
-import {
-  ClientPtyInputMetadata,
-  decodeBinaryEnvelope,
-  parseClientMessage,
-} from '@podium/protocol'
+import { ClientPtyInputMetadata, decodeBinaryEnvelope, parseClientMessage } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
@@ -151,7 +147,8 @@ export function wireClientSocket(
       // costs it. Parse is timed apart from routing because the two fail
       // differently: a slow parse is frame SIZE, a slow route is the handler.
       const parsed = measureTask('ws.client.parse', () => parseClientMessage(raw))
-      measureTask(`ws.client.${parsed.type}`, () =>
+      // Returned, so the socket plane counts the frame's wall time to its settle (POD-8104).
+      return measureTask(`ws.client.${parsed.type}`, () =>
         registry.clientGateway.routeClientFrame(id, parsed),
       )
     } catch (err) {

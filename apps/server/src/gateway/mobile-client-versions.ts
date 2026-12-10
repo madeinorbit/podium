@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import type { WorkspaceId } from '@podium/model'
 import type { ClientLogOrigin } from '@podium/protocol'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { runOutsideLogContext } from '../workspace-log-context'
 
 const DAY = 86_400_000
 export const MOBILE_OBSERVATION_MAX_GAP_MS = 120_000
@@ -153,7 +154,9 @@ export class MobileClientVersions {
     }
     this.persistedAt = time
     this.checkpoint()
-    this.timer = setInterval(() => this.checkpoint(), interval)
+    // The process's one interval (POD-8148), whatever call built it: outside any workspace's log
+    // context (POD-8104).
+    this.timer = runOutsideLogContext(() => setInterval(() => this.checkpoint(), interval))
     this.timer.unref?.()
   }
 

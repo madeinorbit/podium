@@ -12,6 +12,7 @@
  * `acquire` that meets a draining entry waits for the close and loads a new one.
  */
 import { createLogger } from '@podium/logger'
+import { runOutsideLogContext, runWithLogContext } from '@podium/logger/node'
 import type { WorkspaceId } from '@podium/model'
 
 const log = createLogger('server:workspace-host')
@@ -39,6 +40,18 @@ export interface WorkspaceHostCounts {
   readonly loads: number
   /** Compositions closed since the host was made (idle drops and drains). */
   readonly drops: number
+}
+
+/** One loaded workspace as the operator sees it (POD-8104): its holds and its load. */
+export interface HostedWorkspaceFigures {
+  readonly id: WorkspaceId
+  readonly state: 'loading' | 'serving' | 'draining'
+  /** The holds on it now, by reason; a reason with none is left out. */
+  readonly holds: Readonly<Partial<Record<HoldReason, number>>>
+  /** How long its load took, in ms; undefined while it loads. */
+  readonly loadMs: number | undefined
+  /** When it was loaded (epoch ms of the host's clock); undefined while it loads. */
+  readonly loadedAt: number | undefined
 }
 
 export interface WorkspaceHold<C> {
@@ -164,6 +177,10 @@ interface Entry<C extends Hosted> {
   idleTimer: unknown
   /** Set when the entry starts draining; settles when it is gone. */
   closing: Promise<void> | undefined
+  /** When the load started and how long it took (POD-8104). */
+  readonly loadStartedAt: number
+  loadMs: number | undefined
+  loadedAt: number | undefined
   /** Woken at each release, for a drain waiting on holds. */
   readonly released: Set<() => void>
 }
@@ -285,6 +302,21 @@ export class WorkspaceHost<C extends Hosted> {
     return () => this.droppedListeners.delete(listener)
   }
 
+  /** Every entry's holds by reason and its load (POD-8104: the operator's per-workspace figures). */
+  figures(): HostedWorkspaceFigures[] {
+    return [...this.entries.values()].map((entry) => {
+      const holds: Partial<Record<HoldReason, number>> = {}
+      for (const record of entry.holds) holds[record.why] = (holds[record.why] ?? 0) + 1
+      return {
+        id: entry.id,
+        state: entry.state,
+        holds,
+        loadMs: entry.loadMs,
+        loadedAt: entry.loadedAt,
+      }
+    })
+  }
+
   counts(): WorkspaceHostCounts {
     let loaded = 0
     let loading = 0
@@ -316,7 +348,9 @@ export class WorkspaceHost<C extends Hosted> {
   }
 
   private startLoad(id: WorkspaceId): void {
-    const loading = (async (): Promise<C> => {
+    // THE LOAD IS THE WORKSPACE'S WORK (POD-8104): its records, and those of every timer and
+    // subscription the composition starts, name it, whoever's call caused the load.
+    const loading = runWithLogContext({ workspaceId: id }, async (): Promise<C> => {
       let served: boolean
       try {
         served = await this.options.exists(id)
@@ -332,7 +366,7 @@ export class WorkspaceHost<C extends Hosted> {
         if (error instanceof HostRefusal && error.code === 'workspace_held_elsewhere') throw error
         throw new HostRefusal('workspace_unavailable', id, { cause: error })
       }
-    })()
+    })
     const entry: Entry<C> = {
       id,
       state: 'loading',
@@ -344,6 +378,9 @@ export class WorkspaceHost<C extends Hosted> {
       idleTimer: undefined,
       closing: undefined,
       released: new Set(),
+      loadStartedAt: this.clock.now(),
+      loadMs: undefined,
+      loadedAt: undefined,
     }
     this.entries.set(id, entry)
     // Registered before any caller awaits the load, so the entry is serving (or gone) by the
@@ -352,6 +389,8 @@ export class WorkspaceHost<C extends Hosted> {
       (composition) => {
         entry.composition = composition
         entry.state = 'serving'
+        entry.loadedAt = this.clock.now()
+        entry.loadMs = entry.loadedAt - entry.loadStartedAt
         this.loads += 1
         this.notify(this.loadedListeners, composition)
       },
@@ -405,10 +444,14 @@ export class WorkspaceHost<C extends Hosted> {
       void this.closeEntry(entry, 'idle')
       return
     }
-    entry.idleTimer = this.clock.setTimeout(() => {
-      entry.idleTimer = undefined
-      if (entry.state === 'serving' && entry.holds.size === 0) void this.closeEntry(entry, 'idle')
-    }, remaining)
+    // A host timer: created outside any workspace's log context (POD-8104), whoever released
+    // the last hold. The close it starts enters the workspace's own.
+    entry.idleTimer = runOutsideLogContext(() =>
+      this.clock.setTimeout(() => {
+        entry.idleTimer = undefined
+        if (entry.state === 'serving' && entry.holds.size === 0) void this.closeEntry(entry, 'idle')
+      }, remaining),
+    )
   }
 
   /** Wait until no hold of `entry` matches `waited`, or `ms` passed. False on the timeout. */
@@ -443,7 +486,8 @@ export class WorkspaceHost<C extends Hosted> {
     const timer = this.sleep(this.closeWaitMs)
     try {
       const outcome = await Promise.race([
-        composition.close().then(
+        // The close is the workspace's work: its records name it (POD-8104).
+        runWithLogContext({ workspaceId: entry.id }, () => composition.close()).then(
           () => 'closed' as const,
           (error: unknown) => {
             log.error('a workspace composition failed to close', {
@@ -495,7 +539,9 @@ export class WorkspaceHost<C extends Hosted> {
       // An idle composition has no hold, so no socket: there is nothing to end.
       if (reason !== 'idle') {
         try {
-          entry.composition?.endSockets?.(reason)
+          runWithLogContext({ workspaceId: entry.id }, () =>
+            entry.composition?.endSockets?.(reason),
+          )
         } catch (error) {
           log.error('ending the sockets of a workspace composition failed', {
             workspaceId: entry.id,

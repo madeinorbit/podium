@@ -59,6 +59,7 @@
 
 import { createLogger } from '@podium/logger'
 import type { UserId, WorkspaceId } from '@podium/model'
+import { bindLogContext, runOutsideLogContext } from '../workspace-log-context'
 
 const log = createLogger('server:wake-up')
 
@@ -316,8 +317,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
     return count
   }
 
-  subscribe(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+  subscribe(workspaceId: WorkspaceId, given: WakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    // Called back later from the hub's poll or transport: in the subscriber's log context.
+    const listener = bindLogContext(given)
     let subscription = this.subscriptions.get(workspaceId)
     if (subscription === undefined) {
       subscription = { listeners: new Set(), head: undefined, unpolled: new Set() }
@@ -346,8 +349,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+  subscribeMachineNudges(workspaceId: WorkspaceId, given: WakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.nudgeListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -372,11 +376,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeMemberAccess(
-    workspaceId: WorkspaceId,
-    listener: MemberAccessWakeUpListener,
-  ): () => void {
+  subscribeMemberAccess(workspaceId: WorkspaceId, given: MemberAccessWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.memberAccessListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -402,8 +404,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeVisibility(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void {
+  subscribeVisibility(workspaceId: WorkspaceId, given: MemberAccessWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.visibilityListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -429,8 +432,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeJobs(listener: JobWakeUpListener): () => void {
+  subscribeJobs(given: JobWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     this.jobListeners.add(listener)
     this.startListening()
     return () => {
@@ -449,8 +453,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void {
+  subscribeEffects(workspaceId: WorkspaceId, given: EffectWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.effectListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -476,8 +481,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
-  subscribeCredentials(workspaceId: WorkspaceId, listener: CredentialWakeUpListener): () => void {
+  subscribeCredentials(workspaceId: WorkspaceId, given: CredentialWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
+    const listener = bindLogContext(given)
     let listeners = this.credentialListeners.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
@@ -550,7 +556,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pollAgain = true
       return this.polling
     }
-    const run = (async () => {
+    // Every workspace's heads: the process's work, whoever asked for it (POD-8104).
+    const run = runOutsideLogContext(async () => {
       try {
         do {
           this.pollAgain = false
@@ -561,7 +568,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
         // that check starts a new run instead of joining a finished one.
         this.polling = undefined
       }
-    })()
+    })
     this.polling = run
     return run
   }
@@ -717,6 +724,12 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private startListening(): void {
     if (this.listening) return
     this.listening = true
+    // THE PROCESS'S LISTENER (POD-8104): started by the first subscriber, often while serving a
+    // workspace, so it and its reconnects are started outside any log context.
+    runOutsideLogContext(() => this.listen())
+  }
+
+  private listen(): void {
     this.options.transport.listen(
       (workspaceId, signal) => this.receive(workspaceId, signal),
       () => {
@@ -748,7 +761,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   private startPolling(): void {
     if (this.pollTimer !== undefined || this.pollIntervalMs === 0 || this.closed) return
-    this.pollTimer = setInterval(() => void this.poll(), this.pollIntervalMs)
+    // The poll reads every workspace's head: started outside the first subscriber's log context.
+    this.pollTimer = runOutsideLogContext(() =>
+      setInterval(() => void this.poll(), this.pollIntervalMs),
+    )
     this.pollTimer.unref?.()
   }
 
@@ -759,10 +775,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   private scheduleFlush(): void {
     if (this.closed || this.flushImmediate !== undefined || this.sending !== undefined) return
-    this.flushImmediate = setImmediate(() => {
-      this.flushImmediate = undefined
-      this.flush()
-    })
+    // The publish batch carries every workspace's signals: outside the first publisher's context.
+    this.flushImmediate = runOutsideLogContext(() =>
+      setImmediate(() => {
+        this.flushImmediate = undefined
+        this.flush()
+      }),
+    )
   }
 
   private flush(): void {

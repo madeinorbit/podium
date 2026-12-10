@@ -66,6 +66,7 @@
  */
 
 import type { encodeDaemonMessage as encodeFn } from '@podium/protocol/daemon'
+import { runOutsideLogContext } from '../workspace-log-context'
 import type { SendOutcome, SendSequenceSource } from './ordered-client-send'
 import {
   type SendSocket,
@@ -199,10 +200,14 @@ export function definePlaneLiveness(spec: {
       }
     },
     startHeartbeat(sockets, alive, timers = REAL_TIMERS, onTick) {
-      const handle = timers.setInterval(() => {
-        onTick?.()
-        sweepPlaneLiveness(sockets, alive)
-      }, policy.heartbeatIntervalMs)
+      // The plane's one heartbeat walks every workspace's sockets: it is created outside any
+      // workspace's log context (POD-8104), whatever call started the plane.
+      const handle = runOutsideLogContext(() =>
+        timers.setInterval(() => {
+          onTick?.()
+          sweepPlaneLiveness(sockets, alive)
+        }, policy.heartbeatIntervalMs),
+      )
       return { stop: () => timers.clearInterval(handle) }
     },
   }

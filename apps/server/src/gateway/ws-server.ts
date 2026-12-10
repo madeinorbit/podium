@@ -34,6 +34,7 @@ export {
 } from './native-socket'
 
 import type { LiveComposition } from '../live/live-composition'
+import { recordWorkspaceEntry } from '../workspace-activity'
 import type { DataComposition } from '../workspace-composition'
 import { routedPath } from '../workspace-edge'
 import {
@@ -43,6 +44,7 @@ import {
   type WorkspaceHold,
   type WorkspaceHost,
 } from '../workspace-host'
+import { runInWorkspaceLog } from '../workspace-log-context'
 import { wireClientSocket } from './client-socket'
 import {
   admitClientUpgrade,
@@ -69,6 +71,7 @@ import {
   NATIVE_BACKPRESSURE_LIMIT_BYTES,
   NativeGatewaySocket,
   type NativeServer,
+  type NativeServerWebSocket,
   type NativeWebSocketHandler,
 } from './native-socket'
 import {
@@ -388,108 +391,13 @@ export function attachWebSockets(
     closeOnBackpressureLimit: false,
     idleTimeout: 0,
     sendPings: false,
+    // THE SOCKET'S WORK IS ITS WORKSPACE'S (POD-8104): `open`, `message` and `close` run in its
+    // log context, and so does everything they start.
     open(native) {
-      if (native.data.heldElsewhere) {
-        // Never registered: no composition here holds it. Its only frame is the close.
-        const close = heldElsewhereClose(native.data.heldElsewhere)
-        native.close(close.code, close.reason)
-        return
-      }
-      if (native.data.outdated) {
-        // Never registered as a client: no listener, no heartbeat, no data. Its
-        // input is ignored (`message` finds no socket). Not closed at once: a
-        // proxy in front can drop the frame of a connection the origin ends in
-        // the same tick as the upgrade (see OUTDATED_CLIENT_LINGER_MS).
-        native.sendText(JSON.stringify(native.data.outdated))
-        const timer = setTimeout(
-          () => native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason),
-          deps.outdatedClientLingerMs ?? OUTDATED_CLIENT_LINGER_MS,
-        )
-        ;(timer as { unref?: () => void }).unref?.()
-        native.data.outdatedClose = timer
-        return
-      }
-      const socket = new NativeGatewaySocket(native)
-      native.data.socket = socket
-      if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
-        // `open` wires NOTHING (design point 5): the socket waits for its first frame.
-        admitting.add(socket)
-        aliveDaemons.add(socket)
-        const timer = setTimeout(() => {
-          if (native.data.admission) socket.terminate()
-        }, DAEMON_ADMISSION_TIMEOUT_MS)
-        ;(timer as { unref?: () => void }).unref?.()
-        native.data.admission = { queued: [], timer }
-        return
-      }
-      const live = native.data.liveHold?.workspace
-      if (!live) {
-        socket.terminate()
-        return
-      }
-      const sockets = live.sockets
-      sockets.clients.add(socket)
-      const admittedRole = native.data.userRole
-      let connId: string | undefined
-      // A desktop media socket (POD-7526) holds no role: its check is the stream's own,
-      // which reads none, so it is held to the heartbeat without one.
-      const streamCheck = native.data.stream !== undefined
-      if (native.data.maintain && (admittedRole !== undefined || streamCheck)) {
-        sockets.principalValidity.set(socket, {
-          maintain: native.data.maintain,
-          userId: native.data.userId,
-          role: () =>
-            (connId === undefined
-              ? undefined
-              : live.registry.clientGateway.registry.get(connId)?.principal.role) ??
-            admittedRole ??
-            'member',
-          refreshedAt: now(),
-          pending: false,
-          again: false,
-          valid: true,
-        })
-      }
-      if (native.data.credentialId) sockets.addCredential(native.data.credentialId, socket)
-      aliveClients.add(socket)
-      if (native.data.stream) {
-        native.data.stream.open(socket)
-        return
-      }
-      const id = wireClientSocket(socket, native.data.url, live.registry, {
-        userId: native.data.userId,
-        userRole: native.data.userRole,
-      })
-      connId = id
-      if (id === undefined) sockets.forget(socket, native.data.credentialId)
+      runInWorkspaceLog(native.data.workspaceId, () => openSocket(native))
     },
     message(native, message) {
-      const socket = native.data.socket
-      if (!socket) return
-      const admission = native.data.admission
-      if (admission) {
-        // The frames behind the first wait for its check, within the pre-auth bound.
-        admission.queued.push(message)
-        if (admission.queued.length > MAX_QUEUED_PREAUTH_FRAMES + 1) {
-          socket.terminate()
-          return
-        }
-        if (admission.queued.length === 1) void admitDaemon(native, socket, message)
-        return
-      }
-      // WHILE ITS COMPOSITION CLOSES a frame is dropped and not acknowledged (design 3.6).
-      if (native.data.liveHold?.workspace.sockets.closing) return
-      // THE I/O-COMPLETION SEAM [POD-1931]. Every inbound frame's handling runs
-      // synchronously under this call, and it reaches JS without passing through
-      // any scheduler — so neither the statement counters nor the patched timers
-      // could see it. Measured before this line existed: 62% of blocked event
-      // loop was own-CPU that no instrument could name, and this is the only
-      // door that much CPU can come through. Split client from daemon because
-      // they carry completely different traffic (RPC vs PTY frames) and the
-      // answer "which one" is the first thing the number has to settle.
-      measureTask(`ws.message.${native.data.kind ?? 'unknown'}`, () =>
-        socket.emit('message', message),
-      )
+      runInWorkspaceLog(native.data.workspaceId, () => receiveFrame(native, message))
     },
     drain(native) {
       native.data.socket?.emit('drain')
@@ -505,29 +413,151 @@ export function attachWebSockets(
       socket.emit('pong')
     },
     close(native) {
-      if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
-      native.data.closed = true
-      const socket = native.data.socket
-      if (!socket) {
-        releaseHolds(native.data, false)
-        return
-      }
-      const admission = native.data.admission
-      if (admission) {
-        // Closed before it was admitted: it admitted nobody, so no idle time.
-        if (admission.timer !== undefined) clearTimeout(admission.timer)
-        native.data.admission = undefined
-        admitting.delete(socket)
-        releaseHolds(native.data, false)
-        return
-      }
-      const live = native.data.liveHold?.workspace
-      const closing = live?.sockets.closing === true
-      live?.sockets.forget(socket, native.data.credentialId)
-      // A composition that closed already ran this socket's detach work: nothing to do.
-      if (!closing) socket.emit('close')
-      releaseHolds(native.data)
+      runInWorkspaceLog(native.data.workspaceId, () => closeSocket(native))
     },
+  }
+
+  function openSocket(native: NativeServerWebSocket<SocketData>): void {
+    if (native.data.heldElsewhere) {
+      // Never registered: no composition here holds it. Its only frame is the close.
+      const close = heldElsewhereClose(native.data.heldElsewhere)
+      native.close(close.code, close.reason)
+      return
+    }
+    if (native.data.outdated) {
+      // Never registered as a client: no listener, no heartbeat, no data. Its
+      // input is ignored (`message` finds no socket). Not closed at once: a
+      // proxy in front can drop the frame of a connection the origin ends in
+      // the same tick as the upgrade (see OUTDATED_CLIENT_LINGER_MS).
+      native.sendText(JSON.stringify(native.data.outdated))
+      const timer = setTimeout(
+        () => native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason),
+        deps.outdatedClientLingerMs ?? OUTDATED_CLIENT_LINGER_MS,
+      )
+      ;(timer as { unref?: () => void }).unref?.()
+      native.data.outdatedClose = timer
+      return
+    }
+    const socket = new NativeGatewaySocket(native)
+    native.data.socket = socket
+    if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
+      // `open` wires NOTHING (design point 5): the socket waits for its first frame.
+      admitting.add(socket)
+      aliveDaemons.add(socket)
+      const timer = setTimeout(() => {
+        if (native.data.admission) socket.terminate()
+      }, DAEMON_ADMISSION_TIMEOUT_MS)
+      ;(timer as { unref?: () => void }).unref?.()
+      native.data.admission = { queued: [], timer }
+      return
+    }
+    const live = native.data.liveHold?.workspace
+    if (!live) {
+      socket.terminate()
+      return
+    }
+    const sockets = live.sockets
+    sockets.clients.add(socket)
+    const admittedRole = native.data.userRole
+    let connId: string | undefined
+    // A desktop media socket (POD-7526) holds no role: its check is the stream's own,
+    // which reads none, so it is held to the heartbeat without one.
+    const streamCheck = native.data.stream !== undefined
+    if (native.data.maintain && (admittedRole !== undefined || streamCheck)) {
+      sockets.principalValidity.set(socket, {
+        maintain: native.data.maintain,
+        userId: native.data.userId,
+        role: () =>
+          (connId === undefined
+            ? undefined
+            : live.registry.clientGateway.registry.get(connId)?.principal.role) ??
+          admittedRole ??
+          'member',
+        refreshedAt: now(),
+        pending: false,
+        again: false,
+        valid: true,
+      })
+    }
+    if (native.data.credentialId) sockets.addCredential(native.data.credentialId, socket)
+    aliveClients.add(socket)
+    if (native.data.stream) {
+      native.data.stream.open(socket)
+      return
+    }
+    const id = wireClientSocket(socket, native.data.url, live.registry, {
+      userId: native.data.userId,
+      userRole: native.data.userRole,
+    })
+    connId = id
+    if (id === undefined) sockets.forget(socket, native.data.credentialId)
+  }
+
+  function receiveFrame(native: NativeServerWebSocket<SocketData>, message: string | Buffer): void {
+    const socket = native.data.socket
+    if (!socket) return
+    const admission = native.data.admission
+    if (admission) {
+      // The frames behind the first wait for its check, within the pre-auth bound.
+      admission.queued.push(message)
+      if (admission.queued.length > MAX_QUEUED_PREAUTH_FRAMES + 1) {
+        socket.terminate()
+        return
+      }
+      if (admission.queued.length === 1) void admitDaemon(native, socket, message)
+      return
+    }
+    // WHILE ITS COMPOSITION CLOSES a frame is dropped and not acknowledged (design 3.6).
+    if (native.data.liveHold?.workspace.sockets.closing) return
+    // THE I/O-COMPLETION SEAM [POD-1931]. Every inbound frame's handling runs
+    // synchronously under this call, and it reaches JS without passing through
+    // any scheduler — so neither the statement counters nor the patched timers
+    // could see it. Measured before this line existed: 62% of blocked event
+    // loop was own-CPU that no instrument could name, and this is the only
+    // door that much CPU can come through. Split client from daemon because
+    // they carry completely different traffic (RPC vs PTY frames) and the
+    // answer "which one" is the first thing the number has to settle.
+    //
+    // THE FRAME'S WALL TIME, START TO SETTLE (POD-8104): until the promise its handler
+    // returned settled, or the synchronous dispatch for a handler that returned none.
+    const workspaceId = native.data.workspaceId
+    const startedAt = performance.now()
+    const settled = measureTask(`ws.message.${native.data.kind ?? 'unknown'}`, () =>
+      socket.emit('message', message),
+    )
+    const done = () => recordWorkspaceEntry(workspaceId, 'frame', performance.now() - startedAt)
+    if (!(settled instanceof Promise)) done()
+    else
+      settled.then(done, (error: unknown) => {
+        done()
+        // Unhandled as before: the handler's own rejection is not swallowed here.
+        throw error
+      })
+  }
+
+  function closeSocket(native: NativeServerWebSocket<SocketData>): void {
+    if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
+    native.data.closed = true
+    const socket = native.data.socket
+    if (!socket) {
+      releaseHolds(native.data, false)
+      return
+    }
+    const admission = native.data.admission
+    if (admission) {
+      // Closed before it was admitted: it admitted nobody, so no idle time.
+      if (admission.timer !== undefined) clearTimeout(admission.timer)
+      native.data.admission = undefined
+      admitting.delete(socket)
+      releaseHolds(native.data, false)
+      return
+    }
+    const live = native.data.liveHold?.workspace
+    const closing = live?.sockets.closing === true
+    live?.sockets.forget(socket, native.data.credentialId)
+    // A composition that closed already ran this socket's detach work: nothing to do.
+    if (!closing) socket.emit('close')
+    releaseHolds(native.data)
   }
 
   const clientHeartbeat = CLIENT_PLANE_LIVENESS.startHeartbeat(
@@ -535,7 +565,9 @@ export function attachWebSockets(
     aliveClients,
     deps.timers,
     () => {
-      for (const live of liveCompositions()) live.sockets.maintainPrincipals()
+      // Each composition's member checks are its workspace's work (POD-8104).
+      for (const live of liveCompositions())
+        runInWorkspaceLog(live.id, () => live.sockets.maintainPrincipals())
     },
   )
   const daemonHeartbeat = DAEMON_PLANE_LIVENESS.startHeartbeat(
@@ -714,41 +746,44 @@ export function attachWebSockets(
         return binding.refused
       }
       const workspaceId = binding.workspaceId
-      const dataHold = await holdIn(hosts.data, workspaceId, 'daemon-socket')
-      auth.releaseBinding?.(request, { linger: false })
-      if (dataHold instanceof Response) return dataHold
-      const link = deps.daemonLink?.(request)
-      // Judged with the bound workspace's trusted networks as they are now, from its rows.
-      if (
-        link !== undefined &&
-        (await daemonLinkKind(
-          link,
-          async () =>
-            (
-              await dataHold.workspace.store.settings.getSettings()
-            ).daemonLink.trustedNetworks,
-        )) === 'plain'
-      ) {
-        // LEGACY(remove-after: 2027-02): accepts a plain ws daemon connection from another computer so local-network installs survive the upgrade; removing it refuses such a daemon at connect
-        const accepted = deps.acceptPlainDaemonLinks ?? ACCEPT_PLAIN_DAEMON_LINKS
-        if (!accepted) {
-          dataHold.release({ linger: false })
-          return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
-            status: 403,
-            headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
+      // The rest of the upgrade is the workspace's work: its records name it (POD-8104).
+      return await runInWorkspaceLog(workspaceId, async () => {
+        const dataHold = await holdIn(hosts.data, workspaceId, 'daemon-socket')
+        auth.releaseBinding?.(request, { linger: false })
+        if (dataHold instanceof Response) return dataHold
+        const link = deps.daemonLink?.(request)
+        // Judged with the bound workspace's trusted networks as they are now, from its rows.
+        if (
+          link !== undefined &&
+          (await daemonLinkKind(
+            link,
+            async () =>
+              (
+                await dataHold.workspace.store.settings.getSettings()
+              ).daemonLink.trustedNetworks,
+          )) === 'plain'
+        ) {
+          // LEGACY(remove-after: 2027-02): accepts a plain ws daemon connection from another computer so local-network installs survive the upgrade; removing it refuses such a daemon at connect
+          const accepted = deps.acceptPlainDaemonLinks ?? ACCEPT_PLAIN_DAEMON_LINKS
+          if (!accepted) {
+            dataHold.release({ linger: false })
+            return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
+              status: 403,
+              headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
+            })
+          }
+          log.warn('accepted a daemon connection that is not encrypted', {
+            path: pathname,
+            clientAddress: link.clientAddress,
           })
         }
-        log.warn('accepted a daemon connection that is not encrypted', {
-          path: pathname,
-          clientAddress: link.clientAddress,
+        return upgradeOr400(server, request, {
+          kind: pathname === '/machine' ? 'machine' : 'daemon',
+          url: request.url,
+          workspaceId,
+          dataHold,
+          ...(link !== undefined ? { link } : {}),
         })
-      }
-      return upgradeOr400(server, request, {
-        kind: pathname === '/machine' ? 'machine' : 'daemon',
-        url: request.url,
-        workspaceId,
-        dataHold,
-        ...(link !== undefined ? { link } : {}),
       })
     },
     recheckMember(workspaceId, userId) {

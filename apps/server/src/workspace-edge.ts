@@ -44,7 +44,9 @@ import {
 } from './identity/member-of-request'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
+import { recordWorkspaceEntry } from './workspace-activity'
 import type { WorkspaceHold } from './workspace-host'
+import { runInWorkspaceLog } from './workspace-log-context'
 
 // ---------------------------------------------------------------------------
 // The entry points
@@ -273,6 +275,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     why: "the self-hosted user's own unix socket (file permissions are its credential); it acts on the install's one workspace, and a hosted server creates none",
   },
   { transport: 'http', path: '/health', binding: 'unbound', why: 'process liveness' },
+  {
+    transport: 'http',
+    path: '/operator/',
+    binding: 'unbound',
+    why: "the deployment operator's view of this process (POD-8104): what it holds per workspace, and a drain; behind the operator token, hosted only, reached on the process's own address",
+  },
   {
     transport: 'http',
     path: '/version',
@@ -747,30 +755,60 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       release(request)
       return await respond(c, answer.refusal)
     }
-    if (!requestHolds.has(request)) return await next()
+    if (answer.kind === 'unbound') return await next()
+    // A BOUND REQUEST IS ITS WORKSPACE'S WORK (POD-8104): its records, and those of what it
+    // starts, name the workspace, and its wall time from here to its settle (the handler
+    // returned, or its streamed body ended) counts toward the workspace's requests.
+    const workspaceId = answer.workspace.id
+    const startedAt = performance.now()
+    let settled = false
+    const settle = (): void => {
+      release(request)
+      if (settled) return
+      settled = true
+      recordWorkspaceEntry(workspaceId, 'request', performance.now() - startedAt)
+    }
+    const held = requestHolds.has(request)
+    await runInWorkspaceLog(
+      workspaceId,
+      async () => await serveBound(c, next, { workspaceId, settle, held }),
+    )
+  }
+
+  /** A bound request: served, and settled when its body ended. */
+  const serveBound = async (
+    c: Context,
+    next: () => Promise<void>,
+    bound: { workspaceId: WorkspaceId; settle: () => void; held: boolean },
+  ): Promise<void> => {
+    const { workspaceId, settle } = bound
     // THE REQUEST HOLDS ITS WORKSPACE UNTIL ITS BODY ENDED (POD-8102, design 3.2): a streamed
     // body releases it when it ends or is cancelled, any other answer when the handler returned.
+    // A request without a hold (a lookup-served edge) settles when its handler returned.
     let streamed = false
     try {
       await next()
       const body = c.res?.body
-      if (body) {
+      if (body && bound.held) {
         streamed = true
-        const done = () => release(request)
+        const done = settle
         const reader = body.getReader()
-        const stream = new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            try {
-              const { done: ended, value } = await reader.read()
-              if (ended) {
-                controller.close()
-                done()
-              } else controller.enqueue(value)
-            } catch (error) {
+        const pull = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
+          try {
+            const { done: ended, value } = await reader.read()
+            if (ended) {
+              controller.close()
               done()
-              controller.error(error)
-            }
-          },
+            } else controller.enqueue(value)
+          } catch (error) {
+            done()
+            controller.error(error)
+          }
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          // The body is read on the server's turn, after the handler: in the workspace's log
+          // context still, so a body produced while it is read names it (POD-8104).
+          pull: (controller) => runInWorkspaceLog(workspaceId, () => pull(controller)),
           async cancel(reason) {
             done()
             await reader.cancel(reason)
@@ -779,7 +817,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         c.res = new Response(stream, c.res)
       }
     } finally {
-      if (!streamed) release(request)
+      if (!streamed) settle()
     }
   }
 

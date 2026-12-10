@@ -468,7 +468,8 @@ describe('WorkspaceHost: a live host over a data host', () => {
   it('knows nothing of roles, the registry or the store (its imports)', () => {
     const source = readFileSync(new URL('./workspace-host.ts', import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^import .* from '([^']+)'/gm)].map((match) => match[1])
-    expect(imports.sort()).toEqual(['@podium/logger', '@podium/model'])
+    // `@podium/logger/node`: its loads and closes run in the workspace's log context (POD-8104).
+    expect(imports.sort()).toEqual(['@podium/logger', '@podium/logger/node', '@podium/model'])
     expect(source).toMatch(/^import type \{ WorkspaceId \} from '@podium\/model'$/m)
   })
 })

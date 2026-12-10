@@ -30,6 +30,7 @@ import type { ServerProcess } from '../server-process-context'
 import { type PersistStep, runPersistenceSteps } from '../shutdown'
 import type { DataComposition } from '../workspace-composition'
 import type { DrainReason } from '../workspace-host'
+import { runInWorkspaceLog } from '../workspace-log-context'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
 const log = createLogger('server:http')
@@ -70,6 +71,16 @@ export interface LiveCompositionHolds {
 }
 
 export async function composeLive(
+  process: ServerProcess,
+  api: DataComposition,
+  holds: LiveCompositionHolds,
+): Promise<LiveComposition> {
+  // Its records, and those of every timer, loop and subscription the registry starts, name the
+  // workspace (POD-8104).
+  return await runInWorkspaceLog(api.id, async () => await composeLiveIn(process, api, holds))
+}
+
+async function composeLiveIn(
   process: ServerProcess,
   api: DataComposition,
   holds: LiveCompositionHolds,

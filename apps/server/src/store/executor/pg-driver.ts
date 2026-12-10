@@ -93,6 +93,7 @@
  * reported as a success, which is what Postgres's own `ROLLBACK` reply to it would be.
  */
 
+import { runOutsideLogContext } from '@podium/logger/node'
 import postgres from 'postgres'
 import type { PgTableSet } from './binding'
 import { currentStoreContext, rootStatementContext } from './context'
@@ -810,7 +811,10 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
   /** A pooled connection for one lease, or busy after the acquisition timeout. */
   const reserve = async (): Promise<Reserved> => {
     if (closed) throw new Error('pg driver is closed')
-    const reserving = sql.reserve() as Promise<Reserved>
+    // THE POOL IS THE PROCESS'S (POD-8104): a reservation may open a connection, whose socket
+    // and callbacks outlive the call that asked first, so the pool's queue is entered outside
+    // any workspace's log context. The caller's own continuation keeps its context.
+    const reserving = runOutsideLogContext(() => sql.reserve() as Promise<Reserved>)
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PgPoolTimeoutError(acquireTimeoutMs)), acquireTimeoutMs)

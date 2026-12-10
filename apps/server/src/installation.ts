@@ -133,6 +133,7 @@ import { reportParkedUpstreamMutations } from './upstream-retirement'
 import { servedWebIdentity, servedWebSourceDigest } from './web-bundle-stamp'
 import { desktopWebDir, phoneWebDir } from './web-dirs'
 import type { DataComposition } from './workspace-composition'
+import { runOutsideLogContext } from './workspace-log-context'
 
 // The server's own namespace: these lines were the composition root's before they moved here.
 const log = createLogger('server:http')
@@ -290,12 +291,17 @@ export class InstallationChildren {
   }): void {
     this.startBackgroundChild = () => {
       if (this.backgroundFilesPaused || this.jobsClosing) return
-      this.backgroundWorkerChild = new ChildSupervisor({
-        name: 'background worker',
-        command: options.command,
-        stopGraceMs: options.stopGraceMs,
-        ...(options.stallMs !== undefined ? { stallMs: options.stallMs } : {}),
-      })
+      // The process's child, restarted by whichever workspace's registry resumed it: its
+      // supervisor is started outside that workspace's log context (POD-8104).
+      this.backgroundWorkerChild = runOutsideLogContext(
+        () =>
+          new ChildSupervisor({
+            name: 'background worker',
+            command: options.command,
+            stopGraceMs: options.stopGraceMs,
+            ...(options.stallMs !== undefined ? { stallMs: options.stallMs } : {}),
+          }),
+      )
     }
     this.startBackgroundChild()
     this.process.started.add('worker.backgroundWorker')

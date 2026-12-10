@@ -62,6 +62,8 @@ import {
   type JobLane,
   type ParkedJobs,
 } from '../../store/jobs'
+import { recordWorkspaceEntry } from '../../workspace-activity'
+import { runInWorkspaceLog, runOutsideLogContext } from '../../workspace-log-context'
 import type { MachineQueryService } from '../machine-queries/service'
 import {
   isReactionKind,
@@ -337,8 +339,16 @@ export class JobRunner {
     }
   }
 
-  /** Start polling and listening for job wake-ups. */
+  /**
+   * Start polling and listening for job wake-ups. The scan loop is the process's, not any
+   * workspace's (POD-8104): its subscription, timers and scans run outside every log context,
+   * whoever started the runner; each run enters its job's workspace.
+   */
   start(): void {
+    runOutsideLogContext(() => this.startOutside())
+  }
+
+  private startOutside(): void {
     if (this.started || this.closing) return
     this.started = true
     this.unsubscribe = this.database.wakeUps.subscribeJobs((workspace) => {
@@ -359,17 +369,19 @@ export class JobRunner {
       this.rescan = true
       return
     }
-    this.scanning = this.scanAndRun()
-      .catch((error) => log.warn('job scan failed', { holder: this.holder, err: error }))
-      .finally(() => {
-        this.scanning = undefined
-        if (this.rescan && !this.closing) {
-          this.rescan = false
-          this.kick()
-        } else {
-          this.schedulePoll()
-        }
-      })
+    this.scanning = runOutsideLogContext(() =>
+      this.scanAndRun()
+        .catch((error) => log.warn('job scan failed', { holder: this.holder, err: error }))
+        .finally(() => {
+          this.scanning = undefined
+          if (this.rescan && !this.closing) {
+            this.rescan = false
+            this.kick()
+          } else {
+            this.schedulePoll()
+          }
+        }),
+    )
   }
 
   /** One scan now, awaited: what every poll does (tests count its statements). */
@@ -418,10 +430,12 @@ export class JobRunner {
 
   private armPoll(delay: number): void {
     if (this.pollTimer) clearTimeout(this.pollTimer)
-    this.pollTimer = setTimeout(() => {
-      this.pollTimer = undefined
-      this.kick()
-    }, delay)
+    this.pollTimer = runOutsideLogContext(() =>
+      setTimeout(() => {
+        this.pollTimer = undefined
+        this.kick()
+      }, delay),
+    )
     this.pollTimer.unref?.()
   }
 
@@ -546,7 +560,7 @@ export class JobRunner {
       // An in-process wake-up can arrive inside a reaction. Neither this run nor its
       // settlement belongs to it; a reaction job opens its own handler scope in run().
       settled: runOutsideReaction(() =>
-        this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
+        this.runLogged(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
           this.active.delete(run)
           if (held) this.activeHeld -= 1
           this.record(r)
@@ -559,6 +573,30 @@ export class JobRunner {
     this.active.add(run)
     if (held) this.activeHeld += 1
     return result
+  }
+
+  /**
+   * THE RUN IS ITS WORKSPACE'S WORK (POD-8104): its records name the job's workspace, in every
+   * lane and in the background worker, and its wall time counts toward the workspace's job
+   * runs. An install-level job (no workspace) runs outside any workspace's context. The
+   * continuation that settles it is attached outside, so the scan it kicks names none.
+   */
+  private runLogged(
+    kind: JobKind,
+    claimed: ClaimedJob,
+    hold: JobHold,
+    abort: AbortController,
+    claimRequestedAt: number,
+  ): Promise<JobRunResult> {
+    const workspace = hold.workspaceId
+    if (workspace === INSTALL_JOB_SCOPE)
+      return runOutsideLogContext(() => this.run(kind, claimed, hold, abort, claimRequestedAt))
+    return runInWorkspaceLog(workspace, () =>
+      this.run(kind, claimed, hold, abort, claimRequestedAt),
+    ).then((result) => {
+      recordWorkspaceEntry(workspace, 'job', result.elapsedMs)
+      return result
+    })
   }
 
   private async run(
@@ -845,7 +883,8 @@ export class JobRunner {
     if (this.renewTimer && this.renewEvery === every) return
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.renewEvery = every
-    this.renewTimer = setInterval(() => void this.renewHeld(), every)
+    // One tick renews every held run of this runner: outside the run that armed it (POD-8104).
+    this.renewTimer = runOutsideLogContext(() => setInterval(() => void this.renewHeld(), every))
     this.renewTimer.unref?.()
   }
 

@@ -29,6 +29,7 @@ import { issueCreator } from './modules/issues/service/creation'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
 import type { SyncDeltaPorts } from './sync/route-support'
+import { runInWorkspaceLog } from './workspace-log-context'
 
 const log = createLogger('server:workspace-composition')
 
@@ -91,6 +92,11 @@ export type DataProcess = Pick<
  * warning the store logs: it has no other process to go to.
  */
 export async function composeData(process: DataProcess, id: WorkspaceId): Promise<DataComposition> {
+  // Its records, and those of every timer and promise it starts, name the workspace (POD-8104).
+  return await runInWorkspaceLog(id, async () => await composeDataIn(process, id))
+}
+
+async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<DataComposition> {
   const store = await process.database.workspace(id)
   if (process.capabilities.mode === 'hosted' && store.vaultProblem !== undefined) {
     log.error("this process cannot open the workspace's vault key; it does not serve it", {

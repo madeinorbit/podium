@@ -191,8 +191,19 @@ export class NativeGatewaySocket implements GatewaySocket {
     return this
   }
 
-  emit(event: SocketEvent, ...args: unknown[]): void {
-    if (this.ended && event === 'message') return
-    for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]))
+  /**
+   * Call the event's listeners. A listener that returns a promise (a frame handler that awaits)
+   * makes `emit` return one that settles when they all did, so the socket plane can count a
+   * frame's wall time to its settle (POD-8104); otherwise undefined. Rejections are not caught.
+   */
+  emit(event: SocketEvent, ...args: unknown[]): Promise<unknown> | undefined {
+    if (this.ended && event === 'message') return undefined
+    const pending: Promise<unknown>[] = []
+    for (const listener of this.listeners.get(event) ?? []) {
+      const result: unknown = (listener as (...all: unknown[]) => unknown)(...args)
+      if (result instanceof Promise) pending.push(result)
+    }
+    if (pending.length === 0) return undefined
+    return pending.length === 1 ? pending[0] : Promise.all(pending)
   }
 }

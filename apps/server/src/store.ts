@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
 import { createLogger } from '@podium/logger'
+import { runOutsideLogContext } from '@podium/logger/node'
 import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
 import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
@@ -1247,7 +1248,9 @@ export class StoreDatabase {
    * covers every workspace.
    */
   async attachChangeLog(): Promise<void> {
-    this.changeLogAttached ??= this.lifecycle.attachChangeCapture()
+    // Once per database, by the first workspace that loads: the database's, so outside that
+    // workspace's log context (POD-8104).
+    this.changeLogAttached ??= runOutsideLogContext(() => this.lifecycle.attachChangeCapture())
     await this.changeLogAttached
   }
 
