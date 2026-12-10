@@ -503,7 +503,9 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           if (audience.targetKind === 'session') return maySeeSession(userId, audience.targetId)
           // A machine command's record about a machine (a save into a registered repository):
           // those who may manage the machine read it too (POD-8060).
-          if (audience.targetKind === 'machine') {
+          // Only a kind with a command status: another effect on the same machine stays its
+          // creator's.
+          if (audience.targetKind === 'machine' && commandStatusOf(audience.kind) !== undefined) {
             return prefetch.commandMachineManagers?.get(audience.targetId)?.has(userId) === true
           }
           return false

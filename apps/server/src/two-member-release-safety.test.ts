@@ -128,11 +128,13 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     // A save is a `file.write` command for the session's machine; its text is not in the body.
     const writes = async (who: 'alice' | 'bob') =>
       await registry().sessionStore.machineCommands.openOfKind(f.machines[who], 'file.write')
-    expect(await writes('bob')).toEqual([])
-    expect(await writes('alice')).toEqual([])
+    // Saves an earlier test of this file left open are not this one.
+    const earlier = new Set((await writes('bob')).map((c) => c.id))
+    const aliceBefore = await writes('alice')
     const pending = bob.files.write.mutate(input)
-    await vi.waitFor(async () => expect(await writes('bob')).toHaveLength(1))
-    const [command] = await writes('bob')
+    const mine = async () => (await writes('bob')).filter((c) => !earlier.has(c.id))
+    await vi.waitFor(async () => expect(await mine()).toHaveLength(1))
+    const [command] = await mine()
     const session = await registry().sessionStore.sessions.getSession(f.sessions.bob)
     expect(JSON.parse(command!.bodyJson)).toEqual({
       sessionId: f.sessions.bob,
@@ -140,7 +142,7 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
       path: resolveMachinePath(session!.cwd, input.path),
       size: input.content.length,
     })
-    expect(await writes('alice')).toEqual([])
+    expect(await writes('alice')).toEqual(aliceBefore)
     await endCommandAsMachine(registry().sessionStore, command!.id, {
       state: 'succeeded',
       result: { baseHash: '1:5' },
