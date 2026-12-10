@@ -7,7 +7,7 @@ import { UploadPlaceCommandBody } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PortableStateFence } from '../portable-state-fence'
 import { uploadFilePath } from '../upload'
-import type { CommandRunContext } from './kinds'
+import { type CommandRunContext, NO_COMMAND_FILES } from './kinds'
 import { uploadPlaceCommand } from './upload-place'
 
 const roots: string[] = []
@@ -29,14 +29,12 @@ async function fixture() {
   const controller = new AbortController()
   const read = vi.fn(async () => bytes)
   const context: CommandRunContext = {
+    ...NO_COMMAND_FILES,
     commandId: 'effect:eff_upload',
     partition: 'upload:shell-1',
     repeated: false,
     signal: controller.signal,
     readFile: read,
-    readFileTo: async () => {
-      throw new Error('not used')
-    },
   }
   const fence = new PortableStateFence()
   const kind = uploadPlaceCommand({ portableStateFence: fence, stateRoot: () => root })
