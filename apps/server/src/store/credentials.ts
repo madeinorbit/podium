@@ -847,7 +847,11 @@ export class CredentialsRepository {
     return this.scope
   }
 
-  /** After the outermost commit (now, outside a transaction): `id` changed. */
+  /**
+   * After the outermost commit: `id` changed. Called AFTER the method's own transaction returned,
+   * so the step registers on an enclosing transaction if there is one and otherwise runs now,
+   * after this commit: a reader woken by it in another connection sees the change.
+   */
   private announce(id: CredentialId): void {
     const changed = this.changed
     if (changed !== undefined) afterCommit(() => changed(id), 'credentials:changed-wake-up')
@@ -964,8 +968,8 @@ export class CredentialsRepository {
     await this.createOrJoinTransaction(async () => {
       await setCredentialStatus(this.db).run({ id, status, statusReason: reason, now: now() })
       if (status === 'revoked') await this.expiryChanged?.(id, null)
-      this.announce(id)
     })
+    this.announce(id)
   }
 
   /** It was shown to work at `at` (a provider accepted it). */
@@ -1060,8 +1064,8 @@ export class CredentialsRepository {
         statusReason: 'removed',
         now: now(),
       })
-      this.announce(id)
     })
+    this.announce(id)
   }
 
   /**
@@ -1075,7 +1079,7 @@ export class CredentialsRepository {
     sealed: SealedSecret,
     expectedVersion: number,
   ): Promise<number | 'conflict'> {
-    return await this.createOrJoinTransaction(async () => {
+    const stored = await this.createOrJoinTransaction(async () => {
       const newest = await newestSecret(this.db).get({ credentialId: id })
       if ((newest?.version ?? 0) !== expectedVersion) return 'conflict'
       const version = expectedVersion + 1
@@ -1088,9 +1092,10 @@ export class CredentialsRepository {
         now: now(),
       })
       await deleteOlderSecrets(this.db).run({ credentialId: id, version })
-      this.announce(id)
       return version
     })
+    if (stored !== 'conflict') this.announce(id)
+    return stored
   }
 
   async latestSecret(id: CredentialId): Promise<LatestSecret | null> {

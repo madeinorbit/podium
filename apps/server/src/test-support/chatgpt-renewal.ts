@@ -117,6 +117,29 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
   wakeUps.subscribeCredentials(store.workspaceId, (ids) => {
     for (const id of ids ?? []) inFlight.delete(id)
   })
+  // The keeper's credential reads in flight: on Postgres each is a round trip, and the clock must
+  // not step on while a woken keeper still reads.
+  let reading = 0
+  const credentials = store.credentials
+  const get = credentials.get.bind(credentials)
+  const latestSecret = credentials.latestSecret.bind(credentials)
+  credentials.get = async (id) => {
+    reading++
+    try {
+      return await get(id)
+    } finally {
+      reading--
+    }
+  }
+  credentials.latestSecret = async (id) => {
+    reading++
+    try {
+      return await latestSecret(id)
+    } finally {
+      reading--
+    }
+  }
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
   /** Let a committed write's wake-up reach the keeper, and the keeper read. */
   const settle = async () => {
     await wakeUps.settled()
@@ -124,9 +147,12 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
     while (inFlight.size > 0 && Date.now() < deadline) {
       await new Promise<void>((resolve) => setTimeout(resolve, 2))
     }
-    for (let i = 0; i < 3; i++) {
-      await localRefreshOf(store).settled()
-      await new Promise<void>((resolve) => setImmediate(resolve))
+    await localRefreshOf(store).settled()
+    // Idle: no read in flight across two turns (a read's next one starts within a turn).
+    let idleTurns = 0
+    while (idleTurns < 2 && Date.now() < deadline) {
+      await turn()
+      idleTurns = reading === 0 ? idleTurns + 1 : 0
     }
   }
   let waitingFor: CredentialId | undefined
