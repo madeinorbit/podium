@@ -353,7 +353,7 @@ export async function abandonMachineCommand(
   return await store.transact(async () => {
     const ended = await store.machineCommands.abandonSent(id, reason, now)
     if (!ended) return undefined
-    await announceEnded(store, [ended], opts.kinds)
+    await announceEnded(commandEndedContext(store), [ended], opts.kinds)
     await nudgeMachine(store, ended.machineId, MACHINE_COMMANDS_NUDGE, now)
     return viewOf(ended)
   })
