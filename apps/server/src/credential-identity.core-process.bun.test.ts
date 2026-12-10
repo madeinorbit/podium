@@ -10,6 +10,8 @@ import type { CredentialId } from '@podium/model'
 import type { BoundHomeLogin } from './modules/credentials/sign-in'
 import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
 
+const development = { PODIUM_DEVELOPMENT: '1' }
+
 for (const engine of ['sqlite', 'pg'] as const) {
   for (const scenario of ['credentials.found-login', 'credentials.home-login']) {
     test(`${engine}: ${scenario} saves one credential for fingerprint F across processes`, async () => {
@@ -17,6 +19,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
         triggerAt: [0, 1],
         machineAt: 2,
+        env: { 0: development, 1: development, 2: development },
       })
       expect(seen.triggers).toEqual(['ok', 'ok'])
       expect(seen.counts).toEqual([1, 1])

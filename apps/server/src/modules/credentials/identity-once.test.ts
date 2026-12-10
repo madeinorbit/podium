@@ -49,8 +49,8 @@ function databaseFile(): string {
   return join(directory, 'podium.db')
 }
 
-async function open(file: string, secondWriter = false): Promise<SessionStore> {
-  const store = await openTestStore(file, CREDENTIAL_IDENTITY_MACHINE, { secondWriter })
+async function open(file: string): Promise<SessionStore> {
+  const store = await openTestStore(file, CREDENTIAL_IDENTITY_MACHINE)
   stores.add(store)
   return store
 }
@@ -86,7 +86,9 @@ async function raceFixture(separate: boolean) {
   const file = databaseFile()
   const first = await open(file)
   await seed(first)
-  const second = separate ? await open(file, true) : first
+  // Repository fixtures attach no change log, so both connections use the normal
+  // opener. The production second-writer opener requires installed capture triggers.
+  const second = separate ? await open(file) : first
   const left = credentialIdentityDeps(first)
   const right = separate ? credentialIdentityDeps(second) : left
   return { first, second, left, right }

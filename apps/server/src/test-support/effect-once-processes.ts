@@ -33,6 +33,8 @@ export interface EffectOnceProcessOptions {
   readonly triggerAt?: readonly [number, number]
   /** The process the test daemon enrolls on, one with the `machine` role. Default: 0. */
   readonly machineAt?: number
+  /** More environment per process, passed through the cluster's existing override. */
+  readonly env?: Readonly<Record<number, Readonly<Record<string, string>>>>
 }
 
 /**
@@ -55,6 +57,7 @@ export async function expectEffectOnceAcrossProcesses(
     sqliteProcesses: size,
     roles,
     wakeUpPollMs: 60_000,
+    env: options.env,
   })
   try {
     const [first, second] = triggerAt
