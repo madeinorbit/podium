@@ -10,7 +10,16 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const result = await expectEffectOnceAcrossProcesses(
           engine,
           race ? 'files.upload-move-race' : 'files.upload-move-two-claims',
-          undefined,
+          async (cluster) => {
+            await cluster.kill(2)
+            await cluster.start(2)
+            expect(
+              await cluster.effectOnce(0, {
+                op: 'count',
+                scenario: race ? 'files.upload-move-race' : 'files.upload-move-two-claims',
+              }),
+            ).toBe(1)
+          },
           {
             roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
             sharedStateDirectory: true,
@@ -28,9 +37,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
           elapsedMs: number
         }[]
         if (!race) expect(answers.map((answer) => answer.claimed)).toEqual([true, true])
-        else if (answers[0]!.claimed) expect(answers[1]!.released).toBe(false)
+        else if (answers[0]?.claimed) expect(answers[1]?.released).toBe(false)
         else
-          expect(answers[0]!.refused).toBe(
+          expect(answers[0]?.refused).toBe(
             'this attachment is no longer available; attach the file again',
           )
         console.log(
