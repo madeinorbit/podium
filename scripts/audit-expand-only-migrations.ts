@@ -580,7 +580,7 @@ APPROVED_CONTRACT_STEPS.set(
 )
 
 APPROVED_CONTRACT_STEPS.set(
-  'apps/server/src/migrations/drizzle/20261210145257_drop-queued-retract-request/migration.sql',
+  'apps/server/src/migrations/drizzle/20261210184035_drop-queued-retract-request/migration.sql',
   {
     reason:
       "Coordinator decision 2026-12-10 (POD-6951, for POD-8062): a queued message's withdraw is the machine command session.retract, so the row no longer stores a pending retract request; no code reads or writes the column since this release. The message ledger's own retract column stays.",

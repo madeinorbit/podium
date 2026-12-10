@@ -2946,20 +2946,6 @@
       "schema": "RuntimeCommandMessage",
       "variant": "full/arm2",
       "wire": {
-        "type": "runtimeInterruptRequest",
-        "cancelRowId": "cancelRowId",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "RuntimeCommandMessage",
-      "variant": "full/arm3",
-      "wire": {
         "type": "runtimeAnswerRequest",
         "requestId": "requestId",
         "sessionId": "sessionId",
@@ -2981,7 +2967,7 @@
     },
     {
       "schema": "RuntimeCommandMessage",
-      "variant": "full/arm4",
+      "variant": "full/arm3",
       "wire": {
         "type": "runtimeLifecycleRequest",
         "requestId": "requestId",
@@ -2995,7 +2981,7 @@
     },
     {
       "schema": "RuntimeCommandMessage",
-      "variant": "full/arm5",
+      "variant": "full/arm4",
       "wire": {
         "type": "runtimeQueueDrainAbandonedAck",
         "reportId": "reportId"
@@ -3007,7 +2993,7 @@
     },
     {
       "schema": "RuntimeCommandMessage",
-      "variant": "full/arm6",
+      "variant": "full/arm5",
       "wire": {
         "type": "runtimeEventAck",
         "deliveryId": "deliveryId",
@@ -3021,7 +3007,7 @@
     },
     {
       "schema": "RuntimeCommandMessage",
-      "variant": "full/arm7",
+      "variant": "full/arm6",
       "wire": {
         "type": "runtimeWatch",
         "sessionId": "sessionId",
@@ -3031,6 +3017,35 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"runtimeWatch\",\"sessionId\":\"sessionId\",\"level\":\"fine\"}"
+    },
+    {
+      "schema": "RuntimeCommandMessage",
+      "variant": "full/arm7",
+      "wire": {
+        "sessionId": "sessionId",
+        "read": {
+          "timeoutMs": 8,
+          "sample": {
+            "observerGeneration": 8,
+            "turnEpoch": 8,
+            "bindingVersion": 8,
+            "contextRevision": 8,
+            "id": "read.sample.id",
+            "at": "2026-01-02T03:04:05.000Z",
+            "turnRevision": "read.sample.turnRevision",
+            "nativeSessionId": "read.sample.nativeSessionId",
+            "nativeSampleId": "read.sample.nativeSampleId"
+          },
+          "maxRows": 8,
+          "intent": "breakdown"
+        },
+        "type": "runtimeContextReadRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"read\":{\"timeoutMs\":8,\"sample\":{\"observerGeneration\":8,\"turnEpoch\":8,\"bindingVersion\":8,\"contextRevision\":8,\"id\":\"read.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"read.sample.turnRevision\",\"nativeSessionId\":\"read.sample.nativeSessionId\",\"nativeSampleId\":\"read.sample.nativeSampleId\"},\"maxRows\":8,\"intent\":\"breakdown\"},\"type\":\"runtimeContextReadRequest\",\"requestId\":\"requestId\"}"
     },
     {
       "schema": "RuntimeContextReadCancelMessage",
@@ -3695,139 +3710,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"runtimeFineEvent\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"item\",\"item\":{\"kind\":\"partial\",\"item\":{\"id\":\"event.item.item.id\",\"streamId\":\"event.item.item.streamId\",\"cursor\":\"event.item.item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"event.item.item.harnessRef[0].kind\",\"id\":\"event.item.item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"event.item.item.ts\",\"text\":\"event.item.item.text\",\"toolName\":\"event.item.item.toolName\",\"toolInput\":\"event.item.item.toolInput\",\"toolTitle\":\"event.item.item.toolTitle\",\"toolInputJson\":\"event.item.item.toolInputJson\",\"toolResult\":\"event.item.item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"event.item.item.toolEffects[0].key\"}],\"toolUseId\":\"event.item.item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"event.item.item.toolExecution.inputs[0].toolName\",\"text\":\"event.item.item.toolExecution.inputs[0].text\",\"description\":\"event.item.item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":8,\"status\":\"interrupted\",\"exitCode\":8,\"durationMs\":8,\"output\":{\"capture\":\"unknown\",\"note\":\"event.item.item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"event.item.item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"event.item.item.tags[0].label\"}],\"toolPaths\":[\"event.item.item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"tool-summary\",\"summarizes\":[\"event.item.item.summarizes[0]\"],\"compaction\":{\"trigger\":\"event.item.item.compaction.trigger\",\"preTokens\":8,\"postTokens\":8,\"idle\":false,\"notice\":\"event.item.item.compaction.notice\"},\"durationMs\":8}}}}"
-    },
-    {
-      "schema": "RuntimeDurableSendRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeDurableSendRequest",
-        "rowId": "rowId",
-        "deliveryRecovery": true,
-        "initialPrompt": true,
-        "requestId": "requestId",
-        "turnId": "turnId",
-        "sessionId": "sessionId",
-        "text": "text",
-        "origin": "human",
-        "delivery": "when-ready"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeDurableSendRequest\",\"rowId\":\"rowId\",\"deliveryRecovery\":true,\"initialPrompt\":true,\"requestId\":\"requestId\",\"turnId\":\"turnId\",\"sessionId\":\"sessionId\",\"text\":\"text\",\"origin\":\"human\",\"delivery\":\"when-ready\"}"
-    },
-    {
-      "schema": "RuntimeDurableSendRequestMessage",
-      "variant": "full/arm0",
-      "wire": {
-        "type": "runtimeDurableSendRequest",
-        "rowId": "rowId",
-        "deliveryRecovery": true,
-        "initialPrompt": true,
-        "requestId": "requestId",
-        "turnId": "turnId",
-        "sessionId": "sessionId",
-        "text": "text",
-        "origin": "human",
-        "delivery": "when-ready",
-        "attachments": [
-          {
-            "id": "attachments[0].id",
-            "path": "attachments[0].path",
-            "filename": "attachments[0].filename",
-            "mediaType": "attachments[0].mediaType",
-            "kind": "image"
-          }
-        ],
-        "allowedTools": ["allowedTools[0]"],
-        "permissionMode": "permissionMode",
-        "toolPolicy": "none",
-        "mcpConfig": "mcpConfig",
-        "resumeValue": "resumeValue",
-        "sessionUuid": "sessionUuid",
-        "accountId": "accountId",
-        "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "structuredPermissions": true,
-        "contextPrompt": "contextPrompt",
-        "systemPrompt": "systemPrompt",
-        "timeoutMs": 1,
-        "model": "model",
-        "effort": "effort",
-        "held": "durable",
-        "access": {
-          "credentialId": "access.credentialId",
-          "delivery": {
-            "kind": "env",
-            "variable": "access.delivery.variable",
-            "secret": "access.delivery.secret"
-          }
-        },
-        "posture": {
-          "mode": "supervised"
-        },
-        "deliveryJournal": "deliveryJournal"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeDurableSendRequest\",\"rowId\":\"rowId\",\"deliveryRecovery\":true,\"initialPrompt\":true,\"requestId\":\"requestId\",\"turnId\":\"turnId\",\"sessionId\":\"sessionId\",\"text\":\"text\",\"origin\":\"human\",\"delivery\":\"when-ready\",\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}],\"allowedTools\":[\"allowedTools[0]\"],\"permissionMode\":\"permissionMode\",\"toolPolicy\":\"none\",\"mcpConfig\":\"mcpConfig\",\"resumeValue\":\"resumeValue\",\"sessionUuid\":\"sessionUuid\",\"accountId\":\"accountId\",\"requestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"structuredPermissions\":true,\"contextPrompt\":\"contextPrompt\",\"systemPrompt\":\"systemPrompt\",\"timeoutMs\":1,\"model\":\"model\",\"effort\":\"effort\",\"held\":\"durable\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"env\",\"variable\":\"access.delivery.variable\",\"secret\":\"access.delivery.secret\"}},\"posture\":{\"mode\":\"supervised\"},\"deliveryJournal\":\"deliveryJournal\"}"
-    },
-    {
-      "schema": "RuntimeDurableSendRequestMessage",
-      "variant": "full/arm1",
-      "wire": {
-        "type": "runtimeDurableSendRequest",
-        "rowId": "rowId",
-        "deliveryRecovery": false,
-        "initialPrompt": false,
-        "requestId": "requestId",
-        "turnId": "turnId",
-        "sessionId": "sessionId",
-        "text": "text",
-        "origin": "controller",
-        "delivery": "queue",
-        "attachments": [
-          {
-            "id": "attachments[0].id",
-            "path": "attachments[0].path",
-            "filename": "attachments[0].filename",
-            "mediaType": "attachments[0].mediaType",
-            "kind": "file"
-          }
-        ],
-        "allowedTools": ["allowedTools[0]"],
-        "permissionMode": "permissionMode",
-        "toolPolicy": "none",
-        "mcpConfig": "mcpConfig",
-        "resumeValue": "resumeValue",
-        "sessionUuid": "sessionUuid",
-        "accountId": "accountId",
-        "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "structuredPermissions": true,
-        "contextPrompt": "contextPrompt",
-        "systemPrompt": "systemPrompt",
-        "timeoutMs": 2,
-        "model": "model",
-        "effort": "effort",
-        "held": "durable",
-        "access": {
-          "credentialId": "access.credentialId",
-          "delivery": {
-            "kind": "home",
-            "homeId": "access.delivery.homeId"
-          }
-        },
-        "posture": {
-          "mode": {
-            "native": "posture.mode.native"
-          }
-        },
-        "deliveryJournal": "deliveryJournal"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeDurableSendRequest\",\"rowId\":\"rowId\",\"deliveryRecovery\":false,\"initialPrompt\":false,\"requestId\":\"requestId\",\"turnId\":\"turnId\",\"sessionId\":\"sessionId\",\"text\":\"text\",\"origin\":\"controller\",\"delivery\":\"queue\",\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"file\"}],\"allowedTools\":[\"allowedTools[0]\"],\"permissionMode\":\"permissionMode\",\"toolPolicy\":\"none\",\"mcpConfig\":\"mcpConfig\",\"resumeValue\":\"resumeValue\",\"sessionUuid\":\"sessionUuid\",\"accountId\":\"accountId\",\"requestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"structuredPermissions\":true,\"contextPrompt\":\"contextPrompt\",\"systemPrompt\":\"systemPrompt\",\"timeoutMs\":2,\"model\":\"model\",\"effort\":\"effort\",\"held\":\"durable\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"home\",\"homeId\":\"access.delivery.homeId\"}},\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"deliveryJournal\":\"deliveryJournal\"}"
     },
     {
       "schema": "RuntimeEvent",
@@ -6870,34 +6752,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"runtimeInteractionAsked\",\"sessionId\":\"sessionId\",\"interaction\":{\"id\":\"interaction.id\",\"sessionId\":\"interaction.sessionId\",\"kind\":\"recovery\",\"payload\":{\"v\":1,\"reason\":\"unknown\",\"prompt\":\"interaction.payload.prompt\",\"offered\":[\"abandon\"]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"screen-classifier\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"escalated\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}}"
-    },
-    {
-      "schema": "RuntimeInterruptRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "runtimeInterruptRequest",
-        "cancelRowId": "cancelRowId",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "RuntimeInterruptRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "runtimeInterruptRequest",
-        "cancelRowId": "cancelRowId",
-        "requestId": "requestId",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
     },
     {
       "schema": "RuntimeLifecycleRequestMessage",

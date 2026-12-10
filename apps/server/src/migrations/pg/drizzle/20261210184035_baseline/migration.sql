@@ -1266,7 +1266,7 @@ CREATE TABLE "queued_messages" (
 	"source_message_id" text COLLATE "C",
 	"delivery" text COLLATE "C" DEFAULT 'when-ready' NOT NULL,
 	"attachments_json" json,
-	"retract_requested_at" bigint,
+	"delivery_waiting_reason" text COLLATE "C",
 	"failure_reported_at" bigint,
 	"workspace_id" text COLLATE "C",
 	"queue_order" bigint DEFAULT 0 NOT NULL,

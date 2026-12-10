@@ -778,6 +778,143 @@
       "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{\"model\":\"granted.model\",\"effort\":\"granted.effort\"}}"
     },
     {
+      "schema": "SessionDeliverCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId",
+        "origin": "human",
+        "delivery": "when-ready"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\"}"
+    },
+    {
+      "schema": "SessionDeliverCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId",
+        "origin": "human",
+        "delivery": "when-ready",
+        "recovery": true,
+        "held": "durable",
+        "initialPrompt": true,
+        "deliveryJournal": "deliveryJournal",
+        "attempts": 1,
+        "attachments": [
+          {
+            "id": "attachments[0].id",
+            "path": "attachments[0].path",
+            "filename": "attachments[0].filename",
+            "mediaType": "attachments[0].mediaType",
+            "kind": "image"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\",\"recovery\":true,\"held\":\"durable\",\"initialPrompt\":true,\"deliveryJournal\":\"deliveryJournal\",\"attempts\":1,\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}]}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "receipt": {
+          "outcome": "accepted",
+          "turnEpoch": 1,
+          "deliveredAs": "when-ready",
+          "provenBy": "protocol-ack",
+          "at": "2026-01-02T03:04:05.000Z"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"accepted\",\"turnEpoch\":1,\"deliveredAs\":\"when-ready\",\"provenBy\":\"protocol-ack\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm0",
+      "wire": {
+        "receipt": {
+          "outcome": "accepted",
+          "turnEpoch": 1,
+          "deliveredAs": "when-ready",
+          "provenBy": "protocol-ack",
+          "transcriptItem": {
+            "id": "receipt.transcriptItem.id",
+            "cursor": "receipt.transcriptItem.cursor"
+          },
+          "harnessRef": [
+            {
+              "kind": "receipt.harnessRef[0].kind",
+              "id": "receipt.harnessRef[0].id"
+            }
+          ],
+          "at": "2026-01-02T03:04:05.000Z",
+          "held": "memory"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"accepted\",\"turnEpoch\":1,\"deliveredAs\":\"when-ready\",\"provenBy\":\"protocol-ack\",\"transcriptItem\":{\"id\":\"receipt.transcriptItem.id\",\"cursor\":\"receipt.transcriptItem.cursor\"},\"harnessRef\":[{\"kind\":\"receipt.harnessRef[0].kind\",\"id\":\"receipt.harnessRef[0].id\"}],\"at\":\"2026-01-02T03:04:05.000Z\",\"held\":\"memory\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm1",
+      "wire": {
+        "receipt": {
+          "outcome": "queued",
+          "position": 2,
+          "deliveredAs": "queue",
+          "at": "2026-01-02T03:04:05.000Z"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"queued\",\"position\":2,\"deliveredAs\":\"queue\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm2",
+      "wire": {
+        "receipt": {
+          "outcome": "refused",
+          "refusal": {
+            "reason": "unsupported",
+            "detail": "receipt.refusal.detail",
+            "cause": "rejected-by-agent"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"refused\",\"refusal\":{\"reason\":\"unsupported\",\"detail\":\"receipt.refusal.detail\",\"cause\":\"rejected-by-agent\"}}}"
+    },
+    {
+      "schema": "SessionDeliverCommandResult",
+      "variant": "full/arm3",
+      "wire": {
+        "receipt": {
+          "outcome": "unverified",
+          "deliveredAs": "steer",
+          "verificationWindowMs": 4,
+          "at": "2026-01-02T03:04:05.000Z"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"receipt\":{\"outcome\":\"unverified\",\"deliveredAs\":\"steer\",\"verificationWindowMs\":4,\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+    },
+    {
       "schema": "SessionDriverRefusalResult",
       "variant": "minimal",
       "wire": {
@@ -922,6 +1059,53 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"wasRunning\":true,\"waited\":\"turn-end\"}"
+    },
+    {
+      "schema": "SessionRetractCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\"}"
+    },
+    {
+      "schema": "SessionRetractCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "rowId": "rowId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\"}"
+    },
+    {
+      "schema": "SessionRetractCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "withdrawn": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"withdrawn\":true}"
+    },
+    {
+      "schema": "SessionRetractCommandResult",
+      "variant": "full",
+      "wire": {
+        "withdrawn": true,
+        "tooLate": "typing"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"withdrawn\":true,\"tooLate\":\"typing\"}"
     },
     {
       "schema": "UploadPlaceCommandBody",
