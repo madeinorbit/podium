@@ -4,7 +4,14 @@
  * The requested machine is offline, so its launch stays active without delaying a create.
  */
 import { randomUUID } from 'node:crypto'
-import { asMachineId, asMutationId, asSessionId, asUserId, type SessionId } from '@podium/model'
+import {
+  asMachineId,
+  asMutationId,
+  asSessionId,
+  asUserId,
+  type MutationId,
+  type SessionId,
+} from '@podium/model'
 import { userCommandPrincipal } from '../command-principal'
 import { composedLedgerOf } from '../ledger-composition'
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-effect'
@@ -109,10 +116,13 @@ export async function dockLaunches(registry: SessionRegistry) {
   return found
 }
 
-export async function submitDockShell(registry: SessionRegistry): Promise<ForWorktreeResult> {
+export async function submitDockShell(
+  registry: SessionRegistry,
+  mutationId: MutationId = asMutationId(randomUUID()),
+): Promise<ForWorktreeResult> {
   const reply = await registry.modules.syncWrite.submit(
     {
-      mutationId: asMutationId(randomUUID()),
+      mutationId,
       command: 'shells.forWorktree',
       version: 1,
       input: { worktreePath: DOCK_WORKTREE, machineId: DOCK_MACHINE },

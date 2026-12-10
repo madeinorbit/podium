@@ -1,5 +1,5 @@
 /** Real dock claims: the sync-write entry, ledger, repositories and write transaction. */
-import { asUserId, type SessionId } from '@podium/model'
+import { asMutationId, asUserId, type SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
@@ -19,6 +19,7 @@ import {
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
+import { currentWriteProvenance } from '../../write-provenance'
 
 const registries: SessionRegistry[] = []
 const stores: SessionStore[] = []
@@ -143,11 +144,16 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
       return
     }
     const samples: WorkspaceWriteObservation[] = []
+    const mutationId = asMutationId('dock-claim-lock-measurement')
     const detach = workspaceWriteMetrics.probe((sample) => {
-      if (sample.workspaceId === registry.sessionStore.workspaceId) samples.push(sample)
+      if (
+        sample.workspaceId === registry.sessionStore.workspaceId &&
+        currentWriteProvenance()?.mutationId === mutationId
+      )
+        samples.push(sample)
     })
     try {
-      await submitDockShell(registry)
+      await submitDockShell(registry, mutationId)
     } finally {
       detach()
     }
