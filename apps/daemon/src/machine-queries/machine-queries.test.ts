@@ -17,6 +17,7 @@ import {
   TEST_ECHO_QUERY,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../control/codex'
 import '../control/credentials'
 import '../control/discovery'
 import '../control/files'
