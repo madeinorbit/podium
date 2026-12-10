@@ -89,9 +89,9 @@ function useNotificationPermission() {
 }
 /**
  * WHICH NOTICES REACH YOUR PHONE (POD-6881, spec §13). Every notice shows in
- * the tray; these choose which kinds are also pushed through ntfy above. A mention, a credential that needs attention, a harness
- * Podium installed that stopped updating and a server that needs an admin are
- * on by default.
+ * the tray; these choose which kinds are also pushed through ntfy above. A
+ * mention, a credential that needs attention, a harness Podium installed that
+ * stopped updating and a server that needs an admin are on by default.
  */
 const NOTICE_PUSH_ROWS = [
   {

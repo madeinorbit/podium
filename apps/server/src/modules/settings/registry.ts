@@ -59,7 +59,7 @@ export interface SettingsCommand {
 
 /**
  * The joined table, keyed by the DOTTED wire name (the fleet table's shape
- * rather than the spec table's bare one), because these four are not all the
+ * rather than the spec table's bare one), because these contracts are not all the
  * `settings` router serves and the dotted key is what the audit and the running
  * router both name.
  */
