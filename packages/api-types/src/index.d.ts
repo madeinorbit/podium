@@ -5619,7 +5619,7 @@ type Output_sessions_stop = ({
     deferredKill?: boolean;
     ok: boolean;
     reason?: string;
-    worktreeFreed?: boolean;
+    worktreeFreed?: "asked" | boolean;
 }) | ({
     ok: boolean;
     reason: string;
@@ -7256,7 +7256,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ok: boolean;
                 reason?: string | undefined;
                 stopped: string[];
-                worktreeFreed: boolean;
+                worktreeFreed: "asked" | boolean;
             };
             meta: unknown;
         }>;
