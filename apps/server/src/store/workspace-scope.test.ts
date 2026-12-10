@@ -161,9 +161,12 @@ describe('process-level state with the same ids in two workspaces', () => {
       hub.subscribeMachineNudges(WS.b, () => nudged.b++),
     ]
     try {
-      // The first poll wakes each new subscriber once; let it pass.
+      // The first poll wakes each new subscriber once; let both wakes land (on Postgres the
+      // listener connects in its own time) before counting.
+      const settle = { timeout: 10_000, interval: 20 }
       await hub.poll()
-      await vi.waitFor(() => expect(woken.b).toBeGreaterThan(0))
+      await vi.waitFor(() => expect(Math.min(woken.a, woken.b)).toBeGreaterThan(0), settle)
+      await hub.settled()
       await hub.poll()
       const before = { ...woken }
       await stores.b.transact(async () => {
@@ -174,11 +177,14 @@ describe('process-level state with the same ids in two workspaces', () => {
       })
       await hub.settled()
       await hub.poll()
-      await vi.waitFor(() => expect(woken.b).toBeGreaterThan(before.b))
+      await vi.waitFor(() => expect(woken.b).toBeGreaterThan(before.b), settle)
+      await hub.poll()
       expect(woken.a).toBe(before.a)
+      // A (re)connect nudges every listener: count from here.
+      const nudgedBefore = { ...nudged }
       hub.receive(WS.b, 'machine-nudge')
-      await vi.waitFor(() => expect(nudged.b).toBe(1))
-      expect(nudged.a).toBe(0)
+      await vi.waitFor(() => expect(nudged.b).toBe(nudgedBefore.b + 1), settle)
+      expect(nudged.a).toBe(nudgedBefore.a)
     } finally {
       for (const unsubscribe of off) unsubscribe()
     }
