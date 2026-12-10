@@ -29,7 +29,11 @@
  *   second run finds it gone), a removal that the ledger already holds.
  */
 import type { BuiltinHarnessKind } from '@podium/model'
-import { HARNESS_COMMAND_KINDS, HarnessCommandBody, type HarnessInstallAction } from '@podium/protocol'
+import {
+  HARNESS_COMMAND_KINDS,
+  HarnessCommandBody,
+  type HarnessInstallAction,
+} from '@podium/protocol'
 import type {
   CommandCheckOutcome,
   CommandKindDefinition,
@@ -67,7 +71,11 @@ interface ActionDefinition {
   readonly onRestart:
     | 'repeat'
     | 'unknown'
-    | ((installs: HarnessInstalls, harness: BuiltinHarnessKind, commandId: string) => CommandCheckOutcome)
+    | ((
+        installs: HarnessInstalls,
+        harness: BuiltinHarnessKind,
+        commandId: string,
+      ) => CommandCheckOutcome)
 }
 
 const ACTIONS: Readonly<Record<HarnessInstallAction, ActionDefinition>> = {
@@ -104,7 +112,11 @@ const ACTIONS: Readonly<Record<HarnessInstallAction, ActionDefinition>> = {
     run: (installs, harness) => installs.removeChanges(harness),
     onRestart: 'repeat',
   },
-  remove: { long: false, run: (installs, harness) => installs.remove(harness), onRestart: 'repeat' },
+  remove: {
+    long: false,
+    run: (installs, harness) => installs.remove(harness),
+    onRestart: 'repeat',
+  },
   'remove-home': {
     long: false,
     run: (installs, harness, body) => installs.removeHome(harness, body.confirmedConversations),

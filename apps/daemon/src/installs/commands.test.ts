@@ -3,7 +3,11 @@
  * action, ends itself `failed` `timed-out` past its own limit, takes a cancel only as an install,
  * and declares what a restart does with it. A remove-changes result names files, never content.
  */
-import { HARNESS_COMMAND_KINDS, HarnessCommandResult, type HarnessInstallAction } from '@podium/protocol'
+import {
+  HARNESS_COMMAND_KINDS,
+  HarnessCommandResult,
+  type HarnessInstallAction,
+} from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandKindDefinition, CommandRunContext } from '../machine-commands/kinds'
 import { createCommandKinds } from '../machine-commands/kinds'
@@ -77,8 +81,15 @@ function fakeInstalls(overrides: Partial<Record<keyof HarnessInstalls, unknown>>
   } as unknown as HarnessInstalls & Record<string, ReturnType<typeof vi.fn>>
 }
 
-const kindOf = (action: HarnessInstallAction, installs: HarnessInstalls | undefined, limits?: { long: number; short: number }) =>
-  harnessCommandKind(action, { installs: () => installs, ...(limits ? { limits } : {}) }) as CommandKindDefinition<{
+const kindOf = (
+  action: HarnessInstallAction,
+  installs: HarnessInstalls | undefined,
+  limits?: { long: number; short: number },
+) =>
+  harnessCommandKind(action, {
+    installs: () => installs,
+    ...(limits ? { limits } : {}),
+  }) as CommandKindDefinition<{
     harness: 'codex'
     confirmedConversations?: string[]
   }>
@@ -105,7 +116,10 @@ describe('harness command kinds', () => {
     const installs = fakeInstalls()
     const body = { harness: 'codex' as const, confirmedConversations: ['c1'] }
     for (const action of ACTIONS) await kindOf(action, installs).run(body, context())
-    expect(installs.install).toHaveBeenCalledWith('codex', expect.objectContaining({ commandId: 'effect:eff_1' }))
+    expect(installs.install).toHaveBeenCalledWith(
+      'codex',
+      expect.objectContaining({ commandId: 'effect:eff_1' }),
+    )
     expect(installs.check).toHaveBeenCalledWith('codex', { commandId: 'effect:eff_1' })
     expect(installs.back).toHaveBeenCalledWith('codex')
     expect(installs.setPaused).toHaveBeenNthCalledWith(1, 'codex', true)
@@ -191,7 +205,10 @@ describe('harness command kinds', () => {
           }),
       ),
     })
-    const pending = kindOf('install', installs).run({ harness: 'codex' }, context({ signal: cancel.signal }))
+    const pending = kindOf('install', installs).run(
+      { harness: 'codex' },
+      context({ signal: cancel.signal }),
+    )
     cancel.abort()
     await expect(pending).resolves.toEqual({ state: 'cancelled' })
   })
@@ -200,7 +217,11 @@ describe('harness command kinds', () => {
 describe('results hold no file content (POD-8074 rule 13)', () => {
   it('remove-changes lists each file by path and kind of edit, never its earlier content', async () => {
     const installs = new HarnessInstalls({
-      runtime: { refresh: async () => { throw new Error('not used') } },
+      runtime: {
+        refresh: async () => {
+          throw new Error('not used')
+        },
+      },
       updater: {
         checkNow: async () => [],
         goBack: async (kind) => ({ outcome: 'not-managed' as const, kind }),
@@ -215,7 +236,12 @@ describe('results hold no file content (POD-8074 rule 13)', () => {
       result: {
         outcome: 'changes-removed',
         changes: [
-          { id: 7, path: '/home/person/.codex/config.toml', kind: 'toml-array-entry', status: 'restored' },
+          {
+            id: 7,
+            path: '/home/person/.codex/config.toml',
+            kind: 'toml-array-entry',
+            status: 'restored',
+          },
           {
             id: 8,
             path: '/home/person/.codex/settings.json',
@@ -228,7 +254,9 @@ describe('results hold no file content (POD-8074 rule 13)', () => {
     })
     const text = JSON.stringify(outcome)
     for (const word of ['prior', 'contents', 'SECRET']) expect(text).not.toContain(word)
-    expect(HarnessCommandResult.safeParse((outcome as { result: unknown }).result).success).toBe(true)
+    expect(HarnessCommandResult.safeParse((outcome as { result: unknown }).result).success).toBe(
+      true,
+    )
   })
 
   it('no result shape can carry prior, contents or value', () => {

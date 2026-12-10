@@ -267,7 +267,9 @@ export class AgentSetupItem {
   }
   /** Installing on the machine, or an install's command (this opening's or an earlier one) has not ended. */
   @lazy get installing(): boolean {
-    return this.row.state === 'installing' || this.requesting || this.row.installCommand !== undefined
+    return (
+      this.row.state === 'installing' || this.requesting || this.row.installCommand !== undefined
+    )
   }
   /** Install progress from the machine (POD-7471), while installing. */
   @lazy get progress(): AgentInstallProgress | undefined {

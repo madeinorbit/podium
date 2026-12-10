@@ -30,8 +30,7 @@ const COMMON = {
 const detailOf = (result: Result): readonly string[] | undefined =>
   result.detail ? [result.detail] : undefined
 
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 function declare<Reason extends string>(
   declaration: Omit<CommandStatusDeclaration<Result, Reason | keyof typeof COMMON>, 'reasons'> & {
@@ -56,8 +55,7 @@ export const harnessInstallStatus = declare({
     'already-installing': 'This agent program is already being installed on {machine}.',
     'install-failed':
       'The release did not install. The installed release is as before. See the detail.',
-    'not-installable':
-      'The vendor has no newer release Podium can install yet. See the detail.',
+    'not-installable': 'The vendor has no newer release Podium can install yet. See the detail.',
     'check-failed': '{machine} could not reach the vendor. Try again later.',
     'install-refused': 'Podium cannot install this agent program on {machine}. See the detail.',
     'vendor-updated': 'This agent program updates itself on {machine}.',
@@ -78,8 +76,7 @@ export const harnessCheckStatus = declare({
   reasons: {
     'install-failed':
       'The update did not install. The installed release is as before. See the detail.',
-    'not-installable':
-      'The vendor has no newer release Podium can install yet. See the detail.',
+    'not-installable': 'The vendor has no newer release Podium can install yet. See the detail.',
     'check-failed': '{machine} could not reach the vendor. Try again later.',
   },
 })

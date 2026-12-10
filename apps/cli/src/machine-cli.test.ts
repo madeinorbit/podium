@@ -488,9 +488,9 @@ describe('machine installs verbs', () => {
       status: 'succeeded',
       result: { outcome: 'confirmed' },
     })
-    expect(await runMachineCli(['installs', action, 'studio', 'codex'], client, NOW, () => {})).toContain(
-      'codex: confirmed',
-    )
+    expect(
+      await runMachineCli(['installs', action, 'studio', 'codex'], client, NOW, () => {}),
+    ).toContain('codex: confirmed')
     const result = JSON.parse(
       await runMachineCli(['installs', action, 'studio', 'codex', '--json'], client, NOW, () => {}),
     )

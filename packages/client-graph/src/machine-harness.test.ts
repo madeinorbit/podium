@@ -218,7 +218,12 @@ describe('machine harness state', () => {
           mutationId: 'mut_test' as never,
           command: 'effects.create',
           version: 1,
-          input: { id, kind, target: { kind: 'machine', id: current.machine.id }, input: { harness } },
+          input: {
+            id,
+            kind,
+            target: { kind: 'machine', id: current.machine.id },
+            input: { harness },
+          },
         })
       // Another harness's install, and another kind on this one, are not this install.
       await create('eff_other', 'harness.install', 'claude-code')

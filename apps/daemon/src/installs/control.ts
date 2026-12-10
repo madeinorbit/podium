@@ -11,7 +11,9 @@ const NOT_AVAILABLE = {
 }
 
 registerQueryKind(MACHINE_QUERY_KINDS.harnessHomeInfo, async (request, ctx) =>
-  ctx.harnessInstalls ? await ctx.harnessInstalls.query('home-info', request.harness) : NOT_AVAILABLE,
+  ctx.harnessInstalls
+    ? await ctx.harnessInstalls.query('home-info', request.harness)
+    : NOT_AVAILABLE,
 )
 registerQueryKind(MACHINE_QUERY_KINDS.harnessChanges, async (request, ctx) =>
   ctx.harnessInstalls ? await ctx.harnessInstalls.query('changes', request.harness) : NOT_AVAILABLE,

@@ -512,9 +512,7 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
             detail.changes.map((change) => (
               <View key={change.id} style={styles.change}>
                 <Text style={styles.body}>{change.path}</Text>
-                <Text style={styles.caption}>
-                  {change.summary}
-                </Text>
+                <Text style={styles.caption}>{change.summary}</Text>
                 {change.status ? (
                   <Text style={styles.caption}>
                     {change.status === 'changed'

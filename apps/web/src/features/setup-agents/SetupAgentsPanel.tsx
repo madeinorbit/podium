@@ -1128,9 +1128,7 @@ const Answers = observer(function Answers({ detail }: { detail: AgentSetupDetail
             changes.map((change) => (
               <div key={change.id} className="rounded-md border border-border p-2 text-xs">
                 <p className="m-0 font-mono break-all">{change.path}</p>
-                <p className="m-0 mt-1 text-muted-foreground">
-                  {change.summary}
-                </p>
+                <p className="m-0 mt-1 text-muted-foreground">{change.summary}</p>
                 {change.status && (
                   <p className="m-0 mt-1 text-muted-foreground">
                     {change.status === 'changed'

@@ -7,7 +7,11 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findCommandInstall, removeCommandStaging, STAGING_COMMAND_FILE } from './command-install.js'
+import {
+  findCommandInstall,
+  removeCommandStaging,
+  STAGING_COMMAND_FILE,
+} from './command-install.js'
 import { InstallLedger } from './install-ledger.js'
 import { type InstallReleaseOptions, type InstallStep, installRelease } from './managed-install.js'
 import { FakeVendorHost, fakeTarget } from './managed-install.test-support.js'
@@ -80,43 +84,43 @@ describe('findCommandInstall', () => {
     ['receipt', 'staging'],
     ['rename', 'staging'],
     ['publish', 'neither'],
-  ] as const satisfies readonly (readonly [InstallStep, string])[])(
-    'a restart before %s finds %s',
-    async (step, found) => {
-      let release: () => void = () => {}
-      const held = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      let reached: () => void = () => {}
-      const atStep = new Promise<void>((resolve) => {
-        reached = resolve
-      })
-      const abort = new AbortController()
-      const pending = install({
-        commandId: COMMAND,
-        signal: abort.signal,
-        beforeStep: async (at) => {
-          if (at !== step) return
-          reached()
-          await held
-          throw new Error('stopped by the test')
-        },
-      })
-      await atStep
-      const trace = findCommandInstall(KIND, COMMAND, { harnessesDir })
-      expect(trace.published).toBeUndefined()
-      if (found === 'staging') {
-        expect(trace.staging).toHaveLength(1)
-        expect(trace.staging[0]).toMatch(/\.staging-/)
-      } else {
-        expect(trace.staging).toEqual([])
-      }
-      // Another command's restart check does not take this staging folder.
-      expect(findCommandInstall(KIND, 'effect:eff_other', { harnessesDir }).staging).toEqual([])
-      removeCommandStaging(trace)
-      expect(kindEntries().filter((name) => name.startsWith('.staging-'))).toEqual([])
-      release()
-      expect((await pending).outcome).toBe('failed')
-    },
-  )
+  ] as const satisfies readonly (readonly [
+    InstallStep,
+    string,
+  ])[])('a restart before %s finds %s', async (step, found) => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let reached: () => void = () => {}
+    const atStep = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const abort = new AbortController()
+    const pending = install({
+      commandId: COMMAND,
+      signal: abort.signal,
+      beforeStep: async (at) => {
+        if (at !== step) return
+        reached()
+        await held
+        throw new Error('stopped by the test')
+      },
+    })
+    await atStep
+    const trace = findCommandInstall(KIND, COMMAND, { harnessesDir })
+    expect(trace.published).toBeUndefined()
+    if (found === 'staging') {
+      expect(trace.staging).toHaveLength(1)
+      expect(trace.staging[0]).toMatch(/\.staging-/)
+    } else {
+      expect(trace.staging).toEqual([])
+    }
+    // Another command's restart check does not take this staging folder.
+    expect(findCommandInstall(KIND, 'effect:eff_other', { harnessesDir }).staging).toEqual([])
+    removeCommandStaging(trace)
+    expect(kindEntries().filter((name) => name.startsWith('.staging-'))).toEqual([])
+    release()
+    expect((await pending).outcome).toBe('failed')
+  })
 })

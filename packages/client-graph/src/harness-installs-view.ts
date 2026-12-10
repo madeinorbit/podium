@@ -206,7 +206,9 @@ async function ask(
   try {
     return await askMachine(
       client,
-      next === 'home-info' ? MACHINE_QUERY_KINDS.harnessHomeInfo : MACHINE_QUERY_KINDS.harnessChanges,
+      next === 'home-info'
+        ? MACHINE_QUERY_KINDS.harnessHomeInfo
+        : MACHINE_QUERY_KINDS.harnessChanges,
       row.machine.id,
       { harness: row.kind },
     )

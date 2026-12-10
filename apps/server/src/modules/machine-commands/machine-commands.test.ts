@@ -494,7 +494,11 @@ describe('the hand-over', () => {
   it('rechecks the verb a kind names: lost manage ends a manage kind, a use kind still goes (POD-8074)', async () => {
     const member = 'user-demoted' as UserId
     await create('uses', M1, { onBehalfOf: member })
-    await create('manages', M1, { onBehalfOf: member, kind: 'test.manage', partition: 'harness:m:x' })
+    await create('manages', M1, {
+      onBehalfOf: member,
+      kind: 'test.manage',
+      partition: 'harness:m:x',
+    })
     h.manage.set(member, false)
     await mark(M1, 0)
     expect(commandsSent(M1).map((c) => c.id)).toEqual(['uses'])

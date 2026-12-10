@@ -51,7 +51,6 @@ import { type BuiltinHarnessKind, isBuiltinHarnessKind } from '@podium/model'
 import { createCommandEnvironment } from '@podium/runtime/command-environment'
 import { fsyncPath } from '@podium/runtime/fsync'
 import { hostTools } from '../host-tools.js'
-import { STAGING_COMMAND_FILE, writeStagingCommandMarker } from './command-install.js'
 import {
   declaredValue,
   type HarnessCheckPorts,
@@ -68,6 +67,7 @@ import {
   harnessVersionPolicyFor,
 } from '../version-policy.js'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS } from '../version-probe.js'
+import { STAGING_COMMAND_FILE, writeStagingCommandMarker } from './command-install.js'
 import {
   InstallLedger,
   type InstallLock,

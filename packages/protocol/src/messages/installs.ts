@@ -66,7 +66,6 @@ const result = {
 export const HarnessActionResult = z.object(result)
 export type HarnessActionResult = z.infer<typeof HarnessActionResult>
 
-
 /**
  * THE HARNESS ACTIONS AS MACHINE COMMANDS (POD-8074). Each action is its own kind, so each has its
  * own restart rule on the daemon: `harness.install`, `harness.check`, `harness.back`,

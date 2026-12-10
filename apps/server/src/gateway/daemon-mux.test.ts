@@ -319,9 +319,7 @@ describe('machine scope and the writer class', () => {
     // (POD-7526); 65 with `desktopHomeResult` (POD-7732). 64 once folder browsing became the
     // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
     // own port, not the correlator.
-    expect(rpcFrames).toEqual(
-      expect.arrayContaining(['desktopResult', 'desktopHomeResult']),
-    )
+    expect(rpcFrames).toEqual(expect.arrayContaining(['desktopResult', 'desktopHomeResult']))
     // The ten harness action replies left when those actions became machine commands (POD-8074).
     expect(rpcFrames.filter((type) => type.startsWith('harness'))).toEqual([])
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.

@@ -12,10 +12,10 @@ import {
 } from '@podium/harness/browser'
 import {
   HARNESS_COMMAND_KINDS,
-  type HarnessCommandChange,
-  type HarnessCommandResult,
   HarnessAction,
   type HarnessActionResult,
+  type HarnessCommandChange,
+  type HarnessCommandResult,
   type HarnessHomeChange,
   type HarnessInstallAction,
   InstallHarness,

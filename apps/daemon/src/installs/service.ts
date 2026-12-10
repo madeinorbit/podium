@@ -28,7 +28,11 @@ import {
 } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
 import type { BuiltinHarnessKind, Inventory } from '@podium/model'
-import type { HarnessActionResult, HarnessCommandChange, HarnessCommandResult } from '@podium/protocol'
+import type {
+  HarnessActionResult,
+  HarnessCommandChange,
+  HarnessCommandResult,
+} from '@podium/protocol'
 import { HARNESS_COMMAND_CHANGES_MAX, HomeHarness, podiumHomeId } from '@podium/protocol'
 import type { DaemonHarnessRuntime } from '../harness-runtime'
 import { listHomeEditRecords, removeHomeEditRecords } from '../home-edit-service'
@@ -158,7 +162,10 @@ export class HarnessInstalls {
   // ---- the two machine queries (POD-8026) -------------------------------------------------------
 
   /** `home-info` and `changes`: read only, nothing reported. */
-  async query(action: 'home-info' | 'changes', harness: BuiltinHarnessKind): Promise<HarnessActionResult> {
+  async query(
+    action: 'home-info' | 'changes',
+    harness: BuiltinHarnessKind,
+  ): Promise<HarnessActionResult> {
     try {
       if (action === 'changes') {
         return { ok: true, changes: listHomeEditRecords(harness, this.harnessesDir) }
@@ -175,7 +182,10 @@ export class HarnessInstalls {
   // ---- the commands ----------------------------------------------------------------------------
 
   /** `harness.install`: Podium's copy of the harness, the release the vendor names now. */
-  async install(harness: BuiltinHarnessKind, run: HarnessCommandRun): Promise<HarnessCommandOutcome> {
+  async install(
+    harness: BuiltinHarnessKind,
+    run: HarnessCommandRun,
+  ): Promise<HarnessCommandOutcome> {
     if (this.installing.has(harness)) return failed('already-installing')
     const running: RunningInstall = { progress: { phase: 'download' } }
     this.installing.set(harness, running)
@@ -257,7 +267,8 @@ export class HarnessInstalls {
   /** `harness.take-settings`: fill the Podium home from the person's own folder again. */
   async takeSettings(harness: BuiltinHarnessKind): Promise<HarnessCommandOutcome> {
     try {
-      if (!readManagedInstalls(this.harnessesDir).harnesses.has(harness)) return failed('not-installed')
+      if (!readManagedInstalls(this.harnessesDir).harnesses.has(harness))
+        return failed('not-installed')
       const home = HomeHarness.safeParse(harness)
       if (!home.success || !this.options.podiumHomes) return failed('no-home')
       const result = await this.options.podiumHomes.takeMySettings(home.data)
@@ -321,7 +332,8 @@ export class HarnessInstalls {
       const home = HomeHarness.safeParse(harness)
       if (!home.success || !this.options.homes) return failed('no-home')
       if (!confirmed) return failed('unconfirmed')
-      if (readManagedInstalls(this.harnessesDir).harnesses.has(harness)) return failed('home-in-use')
+      if (readManagedInstalls(this.harnessesDir).harnesses.has(harness))
+        return failed('home-in-use')
       try {
         await removePodiumHome(this.options.homes, home.data, this.harnessesDir, [...confirmed])
       } catch (error) {

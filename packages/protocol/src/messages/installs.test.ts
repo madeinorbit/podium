@@ -52,9 +52,9 @@ describe('managed harness actions as machine commands (POD-8074)', () => {
 
   it('takes a harness and, for a home removal, the conversations shown', () => {
     expect(HarnessCommandBody.parse({ harness: 'codex' })).toEqual({ harness: 'codex' })
-    expect(
-      HarnessCommandBody.parse({ harness: 'codex', confirmedConversations: ['c-1'] }),
-    ).toEqual({ harness: 'codex', confirmedConversations: ['c-1'] })
+    expect(HarnessCommandBody.parse({ harness: 'codex', confirmedConversations: ['c-1'] })).toEqual(
+      { harness: 'codex', confirmedConversations: ['c-1'] },
+    )
     expect(HarnessCommandBody.safeParse({ harness: '../outside' }).success).toBe(false)
   })
 
