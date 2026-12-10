@@ -12,6 +12,7 @@ import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
 import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
+import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
@@ -177,4 +178,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...MUTATION_RECEIPT_SCENARIOS,
   // Distinct client writes claiming one dock shell (POD-8110).
   ...DOCK_SHELL_SCENARIOS,
+  // The same account reported by a sign-in and inventory (POD-8111).
+  ...CREDENTIAL_IDENTITY_SCENARIOS,
 }

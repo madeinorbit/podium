@@ -29,13 +29,12 @@ import {
 import { DEFAULT_HOME_ID, HOME_HARNESSES, type HomeHarness, parseHomeId } from '@podium/protocol'
 import type { SessionStore } from '../../store'
 import { recordCredentialEvent } from './events'
-import { bindHomeLogin, defaultLabel, type IdentitySerial, identityKey } from './sign-in'
+import { bindHomeLogin, defaultLabel } from './sign-in'
 
 const log = createLogger('server:credentials')
 
 export interface FoundLoginsDeps {
-  store: Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit'>
-  serial: IdentitySerial
+  store: Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit' | 'transact'>
   now: () => number
   /** A sign-in waits for a login in this home: it binds it, not this. */
   isWaitingFor(homeId: string): boolean
@@ -73,7 +72,7 @@ export async function recordFoundLogins(
       const fingerprint = own.state === 'in' ? own.identity?.fingerprint : undefined
       if (fingerprint) {
         const email = own.identity?.email
-        const id = await deps.serial.run(identityKey(custodian, type, fingerprint), async () => {
+        const id = await deps.store.transact(async () => {
           if (
             await deps.store.credentials.findByIdentity({
               ownerUserId: custodian,

@@ -2365,7 +2365,6 @@ export class SessionRegistry {
       await recordFoundLogins(
         {
           store: this.store,
-          serial: homeSignIn.serial,
           now: () => this.now(),
           isWaitingFor: (homeId) => homeSignIn.isWaitingFor(homeId),
         },

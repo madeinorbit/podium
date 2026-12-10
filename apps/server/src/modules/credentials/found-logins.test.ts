@@ -20,7 +20,6 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type FoundLoginsDeps, recordFoundLogins } from './found-logins'
 import { listCredentials } from './queries'
-import { IdentitySerial } from './sign-in'
 
 const OWNER = asUserId('user:found-owner')
 const OTHER = asUserId('user:found-other')
@@ -58,7 +57,7 @@ async function setup(): Promise<{ store: SessionStore; deps: FoundLoginsDeps }> 
   await machine(NOBODYS)
   return {
     store,
-    deps: { store, serial: new IdentitySerial(), now: Date.now, isWaitingFor: () => false },
+    deps: { store, now: Date.now, isWaitingFor: () => false },
   }
 }
 

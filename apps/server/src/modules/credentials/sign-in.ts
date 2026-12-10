@@ -101,7 +101,7 @@ export interface ReportedHomeLogin {
 }
 
 export interface HomeSignInDeps {
-  store: Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit'>
+  store: Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit' | 'transact'>
   /** The machine's connection now. */
   daemon: {
     isOnline(machineId: MachineId): boolean
@@ -152,28 +152,6 @@ interface Attempt {
   timer?: ReturnType<typeof setTimeout>
 }
 
-/**
- * One at a time per account identity: two reports of one new login create one
- * credential. In memory, per server; the database stays the record.
- */
-export class IdentitySerial {
-  private readonly tails = new Map<string, Promise<unknown>>()
-
-  async run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(key) ?? Promise.resolve()
-    const next = previous.catch(() => undefined).then(fn)
-    this.tails.set(key, next)
-    try {
-      return await next
-    } finally {
-      if (this.tails.get(key) === next) this.tails.delete(key)
-    }
-  }
-}
-
-export const identityKey = (owner: UserId, type: string, fingerprint: string): string =>
-  `${owner}\u0000${type}\u0000${fingerprint}`
-
 /** The name a credential gets when the person gave none. */
 export function defaultLabel(type: CredentialTypeId, email: string | undefined): string {
   return email ?? CREDENTIAL_TYPES[type].title
@@ -202,10 +180,11 @@ export function reportedLogin(
  * Bind a home's reported login to a credential of `ownerUserId` (the rules in
  * the header), record the home placement, and say what happened. `existing`
  * is the credential the sign-in was for, if it already exists; `newId` is the
- * id a new credential gets (the home is named for it).
+ * id a new credential gets (the home is named for it). The identity lookup and
+ * binding share one workspace write transaction, including across processes.
  */
 export async function bindHomeLogin(
-  deps: Pick<HomeSignInDeps, 'store'> & { serial: IdentitySerial; now: () => number },
+  deps: Pick<HomeSignInDeps, 'store'> & { now: () => number },
   i: {
     ownerUserId: UserId
     actorUserId: UserId
@@ -219,7 +198,7 @@ export async function bindHomeLogin(
 ): Promise<BoundHomeLogin> {
   const { store } = deps
   const { fingerprint, email } = i.login.identity
-  return await deps.serial.run(identityKey(i.ownerUserId, i.type, fingerprint), async () => {
+  return await store.transact(async () => {
     const holder = await store.credentials.findByIdentity({
       ownerUserId: i.ownerUserId,
       type: i.type,
@@ -304,7 +283,6 @@ export type BoundHomeLogin = Extract<SignInStatus, { state: 'signed-in' }> & {
 }
 
 export class HomeSignInService {
-  readonly serial = new IdentitySerial()
   private readonly attempts = new Map<CredentialId, Attempt>()
   private readonly bySession = new Map<SessionId, CredentialId>()
   private readonly now: () => number
@@ -478,7 +456,7 @@ export class HomeSignInService {
   private async succeed(attempt: Attempt, login: ReportedHomeLogin): Promise<void> {
     if (attempt.timer) clearTimeout(attempt.timer)
     const result = await bindHomeLogin(
-      { store: this.deps.store, serial: this.serial, now: this.now },
+      { store: this.deps.store, now: this.now },
       {
         ownerUserId: attempt.ownerUserId,
         actorUserId: attempt.ownerUserId,
