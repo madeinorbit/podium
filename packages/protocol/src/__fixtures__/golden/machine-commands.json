@@ -3,6 +3,56 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
+      "schema": "FileWriteCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "path": "path",
+        "size": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"path\":\"path\",\"size\":1}"
+    },
+    {
+      "schema": "FileWriteCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "repoRoot": "repoRoot",
+        "path": "path",
+        "baseHash": "baseHash",
+        "size": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"repoRoot\":\"repoRoot\",\"path\":\"path\",\"baseHash\":\"baseHash\",\"size\":1}"
+    },
+    {
+      "schema": "FileWriteCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "FileWriteCommandResult",
+      "variant": "full",
+      "wire": {
+        "baseHash": "baseHash",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"baseHash\":\"baseHash\",\"error\":\"error\"}"
+    },
+    {
       "schema": "MachineCommandCancelMessage",
       "variant": "minimal",
       "wire": {

@@ -122,67 +122,6 @@
       "encoded": "{\"ok\":true,\"path\":\"path\",\"content\":\"content\",\"baseHash\":\"baseHash\",\"tooLarge\":true,\"binary\":true,\"error\":\"error\"}"
     },
     {
-      "schema": "FileWriteRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "fileWriteRequest",
-        "requestId": "requestId",
-        "cwd": "cwd",
-        "path": "path",
-        "content": "content"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileWriteRequest\",\"requestId\":\"requestId\",\"cwd\":\"cwd\",\"path\":\"path\",\"content\":\"content\"}"
-    },
-    {
-      "schema": "FileWriteRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "fileWriteRequest",
-        "requestId": "requestId",
-        "cwd": "cwd",
-        "path": "path",
-        "content": "content",
-        "baseHash": "baseHash",
-        "repoRoot": "repoRoot"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileWriteRequest\",\"requestId\":\"requestId\",\"cwd\":\"cwd\",\"path\":\"path\",\"content\":\"content\",\"baseHash\":\"baseHash\",\"repoRoot\":\"repoRoot\"}"
-    },
-    {
-      "schema": "FileWriteResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "fileWriteResult",
-        "requestId": "requestId",
-        "ok": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileWriteResult\",\"requestId\":\"requestId\",\"ok\":true}"
-    },
-    {
-      "schema": "FileWriteResultMessage",
-      "variant": "full",
-      "wire": {
-        "type": "fileWriteResult",
-        "requestId": "requestId",
-        "ok": true,
-        "baseHash": "baseHash",
-        "conflict": true,
-        "error": "error"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileWriteResult\",\"requestId\":\"requestId\",\"ok\":true,\"baseHash\":\"baseHash\",\"conflict\":true,\"error\":\"error\"}"
-    },
-    {
       "schema": "ImageUploadRequestMessage",
       "variant": "minimal",
       "wire": {

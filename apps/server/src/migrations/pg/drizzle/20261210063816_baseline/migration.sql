@@ -826,6 +826,17 @@ CREATE TABLE "locks" (
 	CONSTRAINT "locks_pk" PRIMARY KEY("workspace_id","repo_id","name")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_command_files" (
+	"command_id" text COLLATE "C",
+	"name" text COLLATE "C",
+	"size" bigint NOT NULL,
+	"sha256" text COLLATE "C" NOT NULL,
+	"storage_key" text COLLATE "C" NOT NULL,
+	"created_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_command_files_pk" PRIMARY KEY("workspace_id","command_id","name")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_command_heads" (
 	"machine_id" text COLLATE "C",
 	"epoch" bigint DEFAULT 0 NOT NULL,
@@ -2269,6 +2280,7 @@ CREATE INDEX "idx_lock_waiters_session" ON "lock_waiters" ("workspace_id","sessi
 CREATE INDEX "idx_lock_waiters_lock" ON "lock_waiters" ("workspace_id","repo_id","name","id");--> statement-breakpoint
 CREATE INDEX "idx_locks_expires" ON "locks" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_locks_holder_session" ON "locks" ("workspace_id","holder_session_id");--> statement-breakpoint
+CREATE INDEX "idx_machine_command_files_key" ON "machine_command_files" ("workspace_id","storage_key");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_machine_commands_seq" ON "machine_commands" ("workspace_id","machine_id","seq");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("workspace_id","machine_id","state","seq");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
