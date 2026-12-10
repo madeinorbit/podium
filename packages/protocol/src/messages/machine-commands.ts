@@ -49,7 +49,7 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675);
  * `session.park` ends a session's process for a park the server stored (POD-7756);
  * `session.run` makes a parked session run again (POD-7680, `session-run.ts`);
- * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674);
+ * `worktree.free` removes an unused issue working copy and keeps its branch (POD-7674);
  * `file.write` saves a file from the editor (POD-8060);
  * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`);
  * `repo.clone` clones a repository onto the machine (POD-8082);

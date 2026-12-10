@@ -10,7 +10,7 @@
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { SessionRunCommandBody, type SessionRunWish } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
-import { cancelWorktreeFrees } from '../issues/worktree-free-command'
+import { cancelIssueWorktreeFrees, cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand, type MachineCommandView, viewOfRow } from '../machine-commands'
 import { cancelOpenParks } from './park-command'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
@@ -54,6 +54,10 @@ export async function createRunCommand(
     // transaction: one still waiting on the server is never sent after the run is asked for,
     // and one the machine holds skips while this run has not ended there.
     await cancelWorktreeFrees(store, input.machineId, input.cwd)
+    // A previous cleanup may already have removed the folder and be waiting only to delete
+    // its branch. Its repository partition has no folder, so cancel it by the session's issue.
+    const row = await store.sessions.getSession(input.sessionId)
+    if (row?.issueId) await cancelIssueWorktreeFrees(store, row.issueId)
     // A restart joins only an open restart: another open run (one only reporting the live
     // process) runs first in the session's partition, and the restart after it.
     if (open && open.id !== input.id && (!restart || isRestartBody(viewOfRow(open).body))) {

@@ -739,6 +739,8 @@ describe('stopSession', () => {
     })
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
 
+    // The machine follows the API row stop before this machine-side resume facade reads it.
+    await reg.sessionFollower.catchUp(sessionId)
     daemon.length = 0
     repoOps.length = 0
     const woke = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })

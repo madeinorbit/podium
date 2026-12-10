@@ -739,7 +739,7 @@ describe('sessions.stop relay authz', () => {
     // Self-stop must not kill inside stopSession; the gate arms kill only after
     // this agentRelayResult is sent (finalizeDeferredStopKill).
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect((await registry.sessionStore.sessions.getSession(sA))?.status).toMatch(/hibernated|exited/)
+    expect((await registry.sessionStore.sessions.getSession(asSessionId(sA)))?.status).toMatch(/hibernated|exited/)
   })
 
   /**

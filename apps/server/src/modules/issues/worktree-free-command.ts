@@ -269,7 +269,7 @@ defineCommandKind<WorktreeFreeCommandBody>({
 })
 
 /**
- * "FREE IF UNUSED": store one `worktree.free` command for a closed issue's worktree when nothing
+ * "FREE IF UNUSED": store one `worktree.free` command for an issue's worktree when nothing
  * uses it any more, read from the database. In the caller's transaction or in one of its own.
  * `machineId` is the machine to use when the issue records none (a session's, at its end).
  */
@@ -416,7 +416,21 @@ export async function cancelIssueWorktreeFrees(
 }
 
 /** Every role applies the report in the transaction ending the command. */
-onCommandEnded(WORKTREE_FREE_KIND, endWorktreeFree)
+onCommandEnded(WORKTREE_FREE_KIND, async (command, ctx) => {
+  await endWorktreeFree(command, ctx)
+  // A run can finish between the daemon's skip and this report. Ask again from the ending
+  // transaction; if the run is still open, its own end will make the same row-only check.
+  if (command.state !== 'skipped') return
+  const body = WorktreeFreeCommandBody.safeParse(command.body)
+  if (!body.success) return
+  await freeWorktreeIfUnused(ctx.store, body.data.issueId as IssueId, {
+    machineId: command.machineId,
+    forced: body.data.forced,
+    job: body.data.job,
+    actor: body.data.actor,
+    onBehalfOf: command.onBehalfOf,
+  })
+})
 
 // A stop's free intent is saved on its park command. It survives the serving process and
 // runs only after the daemon released the session. A natural park frees closed issues only.

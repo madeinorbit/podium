@@ -38,6 +38,7 @@ import {
   machineCommandKinds,
 } from '../machine-commands'
 import { stopIssueRows, stopSessionRows } from '../sessions/stop-rows'
+import { createRunCommand } from '../sessions/run-request'
 import { endWorktreeFree, endWorktreeRemove } from './worktree-command-end'
 import {
   cancelIssueWorktreeFrees,
@@ -198,7 +199,7 @@ describe('cleanup on rows', () => {
   })
   it('never expires, before or after hand-over; cancel before hand-over touches no issue fields', async () => {
     const id = await ask()
-    await expireDueCommands(store, Date.now() + 100 * 86400000)
+    await expireDueCommands(store, 100, { now: () => Date.now() + 100 * 86400000 })
     expect((await getMachineCommand(store, id))?.state).toBe('waiting')
     await cancelMachineCommand(store, id)
     expect(await row()).toMatchObject({ worktreePath: WT, branch: 'issue/test' })
@@ -211,7 +212,7 @@ describe('cleanup on rows', () => {
       bodyJson: command.bodyJson,
       now: Date.now(),
     })
-    await expireDueCommands(store, Date.now() + 100 * 86400000)
+    await expireDueCommands(store, 100, { now: () => Date.now() + 100 * 86400000 })
     expect((await getMachineCommand(store, next))?.endedAt).toBeNull()
   })
   it('a reopen cancels a waiting cleanup, and a late result only applies removed-folder facts', async () => {
@@ -235,6 +236,34 @@ describe('cleanup on rows', () => {
       worktreePath: null,
     })
     expect(await store.issues.listIssueComments(I)).toEqual([])
+  })
+  it('the worker expiry transaction ends both kinds without live services', async () => {
+    const planned = await planWorktreeRemoval(store, I, principal())
+    if ('kind' in planned) throw new Error('cleanup plan refused')
+    const before = Date.now() - 1
+    await createMachineCommand(store, { ...planned, effectId: 'eff_expire-cleanup', kind: 'issue.cleanup', startBy: before })
+    await createMachineCommand(store, {
+      effectId: 'eff_expire-free', kind: 'worktree.free', machineId: M, partition: worktreePartition(WT),
+      body: { issueId: I, repoPath: '/repo', worktreePath: WT, sessionIds: [] }, startBy: before,
+    })
+    const second = await openTestStore(location, M, { secondWriter: true })
+    extraStores.push(second)
+    const workerStore = await recordWritingStores(second.database, { now: Date.now, effectExecutors: { get: () => undefined } }).store(store.workspaceId)
+    await workerStore.transact(async () => await expireDueCommands(workerStore, 100, { now: () => Date.now() + 1000 }))
+    for (const id of ['effect:eff_expire-cleanup', 'effect:eff_expire-free']) {
+      expect((await getMachineCommand(workerStore, id))?.state).toBe('expired')
+      expect(await workerStore.effects.get(effectIdOfCommand(id)!)).toMatchObject({ status: 'failed', error: { code: 'expired' } })
+    }
+    expect(await row()).toMatchObject({ branch: 'issue/test', worktreePath: WT })
+  })
+  it('a resume cancels a waiting branch-only cleanup in its transaction', async () => {
+    await updateIssue({ worktreePath: null })
+    await session(S, { status: 'hibernated' })
+    const id = await ask()
+    expect((await getMachineCommand(store, id))?.partition).toBe(`repo:${M}:/repo`)
+    await createRunCommand(store, { id: 'resume-branch-only', sessionId: S, machineId: M, cwd: WT, wish: { origin: 'request' } })
+    expect((await getMachineCommand(store, id))?.state).toBe('cancelled')
+    expect((await getMachineCommand(store, 'resume-branch-only'))?.state).toBe('waiting')
   })
   it('refuses open issues and open handoffs, and an opening handoff cancels a waiting free', async () => {
     await updateIssue({ stage: 'in_progress', closedAt: null })
