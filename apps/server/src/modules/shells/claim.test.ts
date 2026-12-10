@@ -17,6 +17,7 @@ import {
   submitDockShell,
   watchDockResidency,
 } from '../../test-support/dock-shell-scenarios'
+import { TransactionFault } from '../../test-support/effect-once'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
@@ -116,26 +117,24 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
   it('a rollback discards the claim, launch and receipt together', async () => {
     const store = await openTestStore(':memory:', null)
     stores.push(store)
-    const data = await composeDockClaimData(store)
+    const fault = new TransactionFault()
+    const data = await composeDockClaimData(store, fault)
     await seedDockShell(data, 'fresh')
     const owner = await store.users.earliestAdmin()
     if (!owner) throw new Error('the dock claim needs its owner')
     const mutationId = asMutationId('dock-claim-rollback')
-    const abort = new Error('roll back the dock claim')
-    let rolledBack: SessionId | undefined
-    await expect(
-      store.transact(async () => {
-        rolledBack = (await submitDockShell(data, mutationId, {})).sessionId
-        throw abort
-      }),
-    ).rejects.toBe(abort)
+    fault.arm()
+    await expect(submitDockShell(data, mutationId, {})).rejects.toThrow(
+      'the process died before the commit',
+    )
+    expect(fault.fired).toBe(1)
     expect(await dockLaunches(data)).toEqual([])
     expect(await store.dockShells.get(asUserId(owner.id), DOCK_WORKTREE)).toBeUndefined()
-    // The same id executes again: the rolled-back receipt must not replay.
-    const retry = await submitDockShell(data, mutationId, {})
+    // A new composition executes the same id: the rolled-back receipt must not replay.
+    const restarted = await composeDockClaimData(store)
+    const retry = await submitDockShell(restarted, mutationId, {})
     expect(retry.created).toBe(true)
-    expect(retry.sessionId).not.toBe(rolledBack)
-    await expectClaim(data, retry.sessionId, 'fresh')
+    await expectClaim(restarted, retry.sessionId, 'fresh')
   })
 
   // Known live-path blocker, retained for the session request route conversion (POD-8156).

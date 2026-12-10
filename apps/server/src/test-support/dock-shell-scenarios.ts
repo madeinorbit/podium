@@ -15,7 +15,7 @@ import {
 } from '@podium/model'
 import { MutationLedger } from '@podium/sync'
 import { userCommandPrincipal } from '../command-principal'
-import { composedLedgerOf, ledgerFor } from '../ledger-composition'
+import { composedLedgerOf, composeWorkspaceLedger } from '../ledger-composition'
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-effect'
 import { DockShellService, type ForWorktreeResult } from '../modules/shells/service'
 import { registerShellCommands } from '../modules/shells/sync-write'
@@ -24,6 +24,7 @@ import { SyncWriteRegistry } from '../modules/sync-write/registry'
 import type { RegistryModules, SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { spanOpen } from '../store/executor/executor'
+import type { TransactionFault } from './effect-once'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
@@ -155,9 +156,13 @@ export async function submitDockShell(
  * The optional archive port is deliberately absent; the live-path regression stays in
  * claim.test.ts. No Session or daemon service can be reached through these modules.
  */
-export async function composeDockClaimData(store: SessionStore) {
+export async function composeDockClaimData(
+  store: SessionStore,
+  fault?: Pick<TransactionFault, 'wrap'>,
+) {
   await store.attachChangeLog()
-  const composition = ledgerFor(store, { now: Date.now })
+  const composition = composedLedgerOf(store) ?? composeWorkspaceLedger(store, { now: Date.now }).ledger
+  const transact = async <T>(fn: () => Promise<T>) => await store.transact(fn)
   const dockShells = new DockShellService({
     dockShells: store.dockShells,
     sessions: {
@@ -216,7 +221,7 @@ export async function composeDockClaimData(store: SessionStore) {
     registry,
     mutations: new MutationLedger(store.sync, Date.now, async (fn) => await store.transact(fn)),
     legacyFallback: () => undefined,
-    unitOfWork: async (fn) => await store.transact(fn),
+    unitOfWork: fault ? fault.wrap(transact) : transact,
     afterCommit: (step, label) => store.effect(step, label),
     spanOpen,
     writer: (id) => composition.writes.sync(id),
