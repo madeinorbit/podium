@@ -113,8 +113,28 @@ interface SavedTable {
 
 export type SavedReadingsPort = Pick<
   SavedReadingsRepository,
-  'saveSessionActivity' | 'sessionActivities' | 'saveSessionContextUse' | 'sessionContextUses'
+  | 'saveSessionActivity'
+  | 'sessionActivities'
+  | 'saveSessionContextUse'
+  | 'sessionContextUses'
+  | 'runningSessionActivities'
 >
+
+/**
+ * One running session's activity as the activity feed sends it (POD-8049): its fine activity time
+ * and busy flag, `live` as {@link SavedReadings.readSavedReading} judges the state (false: last
+ * known, or nothing saved yet), and when the database saved it.
+ */
+export interface RunningActivity {
+  readonly sessionId: SessionId
+  /** The machine the session runs on. */
+  readonly machineId: MachineId
+  readonly activityAt: string | null
+  readonly busy: boolean
+  readonly live: boolean
+  /** The database's clock at the saved row's write (epoch ms); undefined before the first. */
+  readonly savedAt: number | undefined
+}
 
 const TABLES: { readonly [K in SavedLiveTopic]: SavedTable } = {
   'session.contextUse': {
@@ -244,6 +264,30 @@ export class SavedReadings {
     return out
   }
 
+  /**
+   * The running sessions (`starting` or `live`, not deleted) with their saved activity, in one
+   * statement: all of the workspace's, or only these ids (an id that does not run is absent from
+   * the answer). Live as {@link readSavedReading} judges it; a session with nothing saved yet
+   * reads not live, not busy, with no time.
+   */
+  async readRunningActivity(sessionIds?: readonly string[]): Promise<RunningActivity[]> {
+    if (sessionIds !== undefined && sessionIds.length === 0) return []
+    const rows = await this.deps.repository.runningSessionActivities(
+      sessionIds as readonly SessionId[] | undefined,
+    )
+    return rows.map(({ sessionId, machineId, saved }) => ({
+      sessionId,
+      machineId,
+      activityAt: saved?.activityAt ?? null,
+      busy: saved?.busy ?? false,
+      live:
+        saved !== undefined &&
+        saved.machineId === machineId &&
+        this.linked(saved.machineId, saved.linkHolder),
+      savedAt: saved?.savedAt,
+    }))
+  }
+
   /** The topic producer of a saved topic. */
   producer(
     topic: SavedLiveTopic,
@@ -368,10 +412,7 @@ export class SavedReadings {
     if (recordIds.length === 0) return out
     const table = tableOf(topic)
     const rows = await table.read(this.deps.repository, recordIds)
-    const links = this.deps.links
-    const linked = (row: SavedRow): boolean =>
-      links.linkedHere(row.machineId) ||
-      (row.linkHolder !== undefined && row.linkHolder !== links.holder)
+    const linked = (row: SavedRow): boolean => this.linked(row.machineId, row.linkHolder)
     for (const [id, row] of rows) {
       const session = row.session
       if (!session || session.deleted) {
@@ -390,6 +431,16 @@ export class SavedReadings {
       })
     }
     return out
+  }
+
+  /**
+   * The reporting machine is linked now: this process holds its daemon link, or its
+   * `machine_links` row names another holder (a row naming this process trails this process's
+   * own link by a moment, so its own links decide).
+   */
+  private linked(machineId: MachineId, linkHolder: string | undefined): boolean {
+    const links = this.deps.links
+    return links.linkedHere(machineId) || (linkHolder !== undefined && linkHolder !== links.holder)
   }
 
   /** Remember what a held key reads and publish it, unless its watchers were sent the same. */

@@ -23,6 +23,7 @@ import {
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { captureLogs } from '../test-support/capture-logs'
+import type { ActivityFeed } from './activity-feed'
 import { CLIENT_FRAME_PORTS, clientPortsFor } from './client-frame-routing'
 import { ClientMux, type ClientMuxDeps } from './client-mux'
 import type { ClientFeaturePorts } from './client-ports'
@@ -66,6 +67,8 @@ const presenceStub = (): PresenceRouting =>
   ({ route: vi.fn(), setVisible: vi.fn(), disconnect: vi.fn() }) as unknown as PresenceRouting
 const topicsStub = (): TopicRouting =>
   ({ route: vi.fn(), disconnect: vi.fn() }) as unknown as TopicRouting
+const activityFeedStub = (): ActivityFeed =>
+  ({ route: vi.fn(), disconnect: vi.fn() }) as unknown as ActivityFeed
 
 async function harness(
   mobileVersions?: ClientMuxDeps['mobileVersions'],
@@ -92,6 +95,7 @@ async function harness(
     ports,
     presence: presenceStub(),
     topics: topicsStub(),
+    activityFeed: activityFeedStub(),
     bootstrap,
     ...extra,
   })
@@ -542,6 +546,7 @@ describe('the fan-out mechanism — delivery SHAPE, preserved', () => {
       },
       presence: presenceStub(),
       topics: topicsStub(),
+      activityFeed: activityFeedStub(),
       bootstrap: vi.fn(async () => {}),
     })
     const inboxes = new Map<string, ServerMessage[]>()

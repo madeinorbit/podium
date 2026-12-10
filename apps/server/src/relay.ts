@@ -99,6 +99,8 @@ import {
 import { LifecyclePort } from './composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
+import { ActivityFeed } from './gateway/activity-feed'
+import { activityFeedSources } from './gateway/activity-feed-sources'
 import { ClientMux } from './gateway/client-mux'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
@@ -1795,6 +1797,27 @@ export class SessionRegistry {
       topics.publish('machine.processes', id, value),
     )
     this.topics = topics
+    // THE ACTIVITY FEED (POD-8049): the activity time and busy flag of every running session a
+    // subscriber may see, on the same registry. Every send reads the table (one statement through
+    // the saved readings); what moves an id into a batch arrives on signals every process hears.
+    const activityFeed = new ActivityFeed({
+      subscriptions,
+      clients: clientRegistry,
+      read: async (sessionIds) => await savedReadings.readRunningActivity(sessionIds),
+      prepareVisibility: async (sessionIds) => {
+        const resolver = kernelVisibilityResolver(
+          await visibility.forBatch(
+            sessionIds.map((id) => ({ entity: 'session' as const, entityId: id })),
+          ),
+        )
+        return (principal, id) => resolver.canSee(principal, { kind: 'session', id }) === true
+      },
+      listen: activityFeedSources(this.store),
+    })
+    // This process's link to a machine went down or came back.
+    this.bus.on('machine.conditionChanged', ({ machineId }) => {
+      activityFeed.inputs.machinesChanged([machineId])
+    })
     // Every account notice a connection holds the topic for goes on it (D26).
     clientRegistry.routeAccountEvents((conn, msg) => {
       const reached = topics.emit(
@@ -5350,6 +5373,7 @@ export class SessionRegistry {
         if (subscriberIds.length === 0) return
         await presence.revalidateSubscribers(subscriberIds)
         await topics.revalidateSubscribers(subscriberIds)
+        await activityFeed.revalidateSubscribers(subscriberIds)
       },
       readLastAccessMoves: (ids) => this.store.sync.readLastAccessMoves(ids),
     })
@@ -5361,6 +5385,7 @@ export class SessionRegistry {
       ports: { sessions: sessionsSvc },
       presence,
       topics,
+      activityFeed,
       serverBuild: () => serverBuildVersion(),
       serverFeatures: () => serverFeatureFacts(),
       now: () => this.now(),

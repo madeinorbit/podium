@@ -482,6 +482,21 @@ liveReadings: {
    more duties writes the long form with the same drops (`session.activity`:
    `reportActivity` in `modules/sessions/daemon-lifecycle.ts`).
 
+7. **The activity feed (POD-8049).** One feed per workspace tells every open client app the
+   activity time and busy flag of every running session it may see, without one topic key per
+   session (`gateway/activity-feed.ts`; frames `activityFeed*` in `@podium/protocol`). Each
+   process that holds a subscriber runs batches through the topics' rate gate
+   (`gateway/rate-gate.ts`, trailing, one per second). A batch reads the named sessions, or
+   the whole running set, in ONE statement (`readRunningActivity`: `sessions` with
+   `session_activity` and `machine_links`), prepares ONE visibility batch, and sends each
+   subscriber one frame with its changed entries and explicit removals. Its inputs
+   (`gateway/activity-feed-sources.ts`) are the `saved-reading`, `machine-link`, `visibility`
+   and `member-access` signals, and local refresh `session`. A lost `saved-reading` signal is
+   healed at the transport's reconnect from `saved_at` (the database clock, never a machine's
+   `observed_at`), with a 10 s overlap. Nothing polls. Its memory is delivery state, not a
+   table copy: per subscriber the ids it was sent and owes, and per process the ids of the last
+   120 batches, for a resume. All of it goes with the last subscriber.
+
 ## Caching
 
 1. **The default is no cache.** Add a cache only after a fresh measurement shows the need. The order is: build it correct, measure, then fix.

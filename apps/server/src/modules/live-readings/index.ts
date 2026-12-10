@@ -5,6 +5,7 @@ export {
 } from './kind'
 export {
   type MachineLinks,
+  type RunningActivity,
   type SavedReading,
   SavedReadings,
   type SavedReadingsDeps,

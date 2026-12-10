@@ -12,8 +12,13 @@
  */
 
 import type { MachineId, SessionContextUseSaved, SessionId, SessionStatus } from '@podium/model'
-import { and, eq, sql } from 'drizzle-orm'
-import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import type {
+  StoreDrizzle,
+  StoreTables,
+  WorkspaceDb,
+  WorkspaceQueries,
+} from './executor/sync-drizzle'
 import {
   inListOf,
   inListSize,
@@ -167,6 +172,58 @@ const byIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/**
+ * THE RUNNING SET WITH ITS ACTIVITY (POD-8049, the activity feed): every session of the workspace
+ * that runs (`starting` or `live`, not deleted), with its saved activity when it has one and the
+ * link holder of the machine that reported it, in one statement. Driven by the session's status
+ * index; the saved row and the link row are joined by their keys. With ids, only those sessions,
+ * so an id that does not run reads no row.
+ */
+const runningColumns = (t: StoreTables) => ({
+  sessionId: t.sessions.id,
+  sessionMachineId: t.sessions.machineId,
+  busy: activity(t).busy,
+  activityAt: activity(t).activityAt,
+  observedAt: activity(t).observedAt,
+  // Aliased like the read above: `machine_id` is a column of both tables.
+  savedMachineId: sql<MachineId | null>`${activity(t).machineId}`.as('saved_machine_id'),
+  savedAt: activity(t).savedAt,
+  linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
+})
+
+const runningFrom = (db: StoreDrizzle, t: StoreTables) =>
+  db
+    .select(runningColumns(t))
+    .from(t.sessions)
+    .leftJoin(
+      activity(t),
+      and(sameWorkspace(activity(t), t.sessions), eq(activity(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
+      t.machineLinks,
+      and(
+        sameWorkspace(t.machineLinks, t.sessions),
+        eq(t.machineLinks.machineId, activity(t).machineId),
+      ),
+    )
+
+const running = (t: StoreTables) => [
+  inArray(t.sessions.status, ['starting', 'live']),
+  isNull(t.sessions.deletedAt),
+]
+
+const runningAll = prepared((db, t) =>
+  runningFrom(db, t)
+    .where(inWorkspace(t.sessions, ...running(t)))
+    .prepare(),
+)
+
+const runningByIds = preparedFamily((db, t, size: number) =>
+  runningFrom(db, t)
+    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), ...running(t)))
+    .prepare(),
+)
+
 /** The hard delete of a session takes its saved readings (`purgeSession`). */
 const deleteOfSession = prepared((db, t) =>
   db
@@ -309,6 +366,54 @@ const metadataOf = (r: Omit<ByIdsRow, keyof SavedSessionActivity>) => ({
   linkHolder: r.linkHolder ?? undefined,
 })
 
+/** One running session with its saved activity, as the activity feed reads it. */
+export interface RunningSessionActivityRow {
+  readonly sessionId: SessionId
+  /** The machine the session runs on. */
+  readonly machineId: MachineId
+  /** Its saved activity; undefined before its first report. */
+  readonly saved:
+    | {
+        readonly busy: boolean
+        readonly activityAt: string | null
+        readonly observedAt: string
+        /** The machine that reported it. */
+        readonly machineId: MachineId
+        /** The database's clock at the write, epoch milliseconds. */
+        readonly savedAt: number
+        /** The holder of the reporting machine's `machine_links` row; undefined without one. */
+        readonly linkHolder: string | undefined
+      }
+    | undefined
+}
+
+interface RunningRow {
+  readonly sessionId: SessionId
+  readonly sessionMachineId: MachineId
+  readonly busy: boolean | number | null
+  readonly activityAt: string | null
+  readonly observedAt: string | null
+  readonly savedMachineId: MachineId | null
+  readonly savedAt: number | string | null
+  readonly linkHolder: string | null
+}
+
+const runningRowOf = (r: RunningRow): RunningSessionActivityRow => ({
+  sessionId: r.sessionId,
+  machineId: r.sessionMachineId,
+  saved:
+    r.observedAt === null || r.savedMachineId === null || r.savedAt === null
+      ? undefined
+      : {
+          busy: Boolean(r.busy),
+          activityAt: r.activityAt,
+          observedAt: r.observedAt,
+          machineId: r.savedMachineId,
+          savedAt: Number(r.savedAt),
+          linkHolder: r.linkHolder ?? undefined,
+        },
+})
+
 /** The saved-readings tables of one workspace. Reached only from `modules/live-readings/`. */
 export class SavedReadingsRepository {
   private readonly db: WorkspaceDb
@@ -354,6 +459,27 @@ export class SavedReadingsRepository {
       const size = inListSize(chunk.length)
       for (const row of await byIds(this.db, size).all(inListValues(chunk, size))) {
         out.set(row.sessionId, rowOf(row))
+      }
+    }
+    return out
+  }
+
+  /**
+   * The running sessions (`starting` or `live`, not deleted) with their saved activity, in one
+   * statement: every one of the workspace, or only these ids (an id that does not run reads
+   * nothing). The activity feed's one read.
+   */
+  async runningSessionActivities(
+    sessionIds?: readonly SessionId[],
+  ): Promise<RunningSessionActivityRow[]> {
+    if (sessionIds === undefined) return (await runningAll(this.db).all()).map(runningRowOf)
+    const out: RunningSessionActivityRow[] = []
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += MAX_IDS) {
+      const chunk = unique.slice(at, at + MAX_IDS)
+      const size = inListSize(chunk.length)
+      for (const row of await runningByIds(this.db, size).all(inListValues(chunk, size))) {
+        out.push(runningRowOf(row))
       }
     }
     return out

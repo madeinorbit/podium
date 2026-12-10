@@ -502,6 +502,8 @@ export async function createTopicWorld(
   let activityReading = 0
   const savedReadings = new SavedReadings({
     repository: {
+      // The activity feed's read (POD-8049) is not part of these topics.
+      runningSessionActivities: async () => [],
       saveSessionContextUse: async (sessionId, value, observedAt, machineId) => {
         savedContext.set(sessionId, {
           sessionId,

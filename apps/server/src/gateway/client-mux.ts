@@ -48,6 +48,7 @@ import type { MobileClientVersions } from './mobile-client-versions'
 import { createLogger } from '@podium/logger'
 import type { SessionId, UserId, UserRole, WorkspaceId } from '@podium/model'
 import {
+  type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TOPICS_V1,
@@ -58,6 +59,7 @@ import {
   type TopicClientMessage,
 } from '@podium/protocol'
 import type { MemberAccessChange } from '../hot-path-ports'
+import type { ActivityFeed } from './activity-feed'
 import {
   type ClientPortId,
   clientPlaneClassFor,
@@ -108,6 +110,16 @@ const toTopics = (mux: ClientMux, conn: ClientConn, msg: TopicClientMessage): Pr
     await mux.topics.route(conn, msg)
   })
 
+/** The activity feed is subscription bookkeeping too: ordered per connection. */
+const toActivityFeed = (
+  mux: ClientMux,
+  conn: ClientConn,
+  msg: ActivityFeedClientMessage,
+): Promise<void> =>
+  mux.enqueueSessionWork(conn, async () => {
+    await mux.activityFeed.route(conn, msg)
+  })
+
 const DISPATCH: Dispatcher = {
   // ---- sessions ----
   hello: toSessions,
@@ -137,6 +149,10 @@ const DISPATCH: Dispatcher = {
   // ---- stream topics (ADR 7 Amendment 2) ----
   topicSubscribe: toTopics,
   topicUnsubscribe: toTopics,
+
+  // ---- the activity feed (POD-8049) ----
+  activityFeedSubscribe: toActivityFeed,
+  activityFeedUnsubscribe: toActivityFeed,
 
   // ---- transport: the gateway answers its own liveness echo ----
   // The server's clock rides the pong: with the round-trip the client measures,
@@ -185,6 +201,8 @@ export interface ClientMuxDeps {
   readonly workspaceId: WorkspaceId
   readonly presence: PresenceRouting
   readonly topics: TopicRouting
+  /** The activity feed of running sessions (POD-8049). */
+  readonly activityFeed: ActivityFeed
   /** Non-session bootstrap assembled after every contributing feature exists. */
   readonly bootstrap: (conn: ClientConn) => Promise<void>
   /**
@@ -229,6 +247,10 @@ export class ClientMux {
 
   get topics(): TopicRouting {
     return this.deps.topics
+  }
+
+  get activityFeed(): ActivityFeed {
+    return this.deps.activityFeed
   }
 
   /**
@@ -323,6 +345,7 @@ export class ClientMux {
     // topic keys included, without running the topic producer rule; releasing
     // the topic keys first is what stops a daemon sampler nobody watches.
     this.deps.topics.disconnect(conn)
+    this.deps.activityFeed.disconnect(conn)
     this.deps.presence.disconnect(conn)
     this.deps.registry.delete(id)
     this.enqueueSessionWork(

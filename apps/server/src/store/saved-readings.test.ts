@@ -172,6 +172,99 @@ describe('reading saved activity', () => {
   })
 })
 
+describe('reading the running set for the activity feed (POD-8049)', () => {
+  it('reads every running session in one statement, with its saved value and its machine link', async () => {
+    const store = await open()
+    const saved = await sessionRow(store, 's-run-saved')
+    const moved = await sessionRow(store, 's-run-moved', M2)
+    const unsaved = await sessionRow(store, 's-run-unsaved')
+    const stopped = await sessionRow(store, 's-run-stopped')
+    await store.savedReadings.saveSessionActivity(
+      saved,
+      { ...value(true), activityAt: at(9) },
+      at(9),
+      M1,
+    )
+    // Saved by M1, but the session runs on M2 now: not live.
+    await store.savedReadings.saveSessionActivity(moved, value(true), at(8), M1)
+    await store.savedReadings.saveSessionActivity(stopped, value(true), at(8), M1)
+    const row = (await store.sessions.getSession(stopped))!
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'exited', exitCode: 0 })
+    // Another process holds M1's link.
+    await store.machineLinks.hold(M1, 'another-process', 'unix:/other.sock', Date.parse(at(0)))
+    const readings = new SavedReadings({
+      repository: store.savedReadings,
+      links: { linkedHere: () => false, holder: 'this-process' },
+      publish: () => {},
+    })
+    const { result, statements } = await countStatements(store, () =>
+      readings.readRunningActivity(),
+    )
+    expect(statements).toBe(1)
+    const byId = new Map(result.map((entry) => [entry.sessionId, entry]))
+    expect([...byId.keys()].sort()).toEqual([moved, saved, unsaved].sort())
+    expect(byId.get(saved)).toMatchObject({
+      machineId: M1,
+      activityAt: at(9),
+      busy: true,
+      live: true,
+    })
+    expect(byId.get(saved)?.savedAt).toEqual(expect.any(Number))
+    expect(byId.get(moved)).toMatchObject({ machineId: M2, busy: true, live: false })
+    expect(byId.get(unsaved)).toMatchObject({
+      activityAt: null,
+      busy: false,
+      live: false,
+      savedAt: undefined,
+    })
+    // By ids: only those named, still one statement.
+    const named = await countStatements(store, () =>
+      readings.readRunningActivity([saved, stopped, 's-never' as SessionId]),
+    )
+    expect(named.statements).toBe(1)
+    expect(named.result.map((entry) => entry.sessionId)).toEqual([saved])
+    // The link gone, the same value reads last known.
+    await store.machineLinks.release(M1, 'another-process')
+    expect((await readings.readRunningActivity([saved]))[0]?.live).toBe(false)
+  })
+})
+
+describe('the cost of the feed’s and the sample’s reads (POD-8049, for the report)', () => {
+  it('times the running-set read over 222 sessions and the sample’s read of 50', async () => {
+    const store = await open()
+    const ids: SessionId[] = []
+    for (let n = 0; n < 222; n++) {
+      const id = await sessionRow(store, `s-cost-${n}`)
+      ids.push(id)
+      await store.savedReadings.saveSessionActivity(id, value(n % 2 === 0), at(1), M1)
+    }
+    const readings = new SavedReadings({
+      repository: store.savedReadings,
+      links: { linkedHere: () => true, holder: undefined },
+      publish: () => {},
+    })
+    const time = async (run: () => Promise<unknown>) => {
+      await run()
+      const start = performance.now()
+      for (let n = 0; n < 20; n++) await run()
+      return (performance.now() - start) / 20
+    }
+    const whole = await time(() => readings.readRunningActivity())
+    const byIds = await time(() => readings.readRunningActivity(ids.slice(0, 50)))
+    const sample = await time(() =>
+      readings.readSavedReadings('session.activity', ids.slice(0, 50)),
+    )
+    const one = await countStatements(store, () =>
+      readings.readSavedReadings('session.activity', ids.slice(0, 50)),
+    )
+    expect(one.statements).toBe(1)
+    console.log(
+      `[POD-8049] ${process.env.PODIUM_TEST_STORE_ENGINE ?? 'store'}: running set of 222 ${whole.toFixed(2)} ms, ` +
+        `50 by id ${byIds.toFixed(2)} ms, the sample's read of 50 ${sample.toFixed(2)} ms (1 statement)`,
+    )
+  })
+})
+
 describe('saved context use', () => {
   it('writes no change-log entries with capture armed; duplicate and late saves do nothing', async () => {
     const store = await open()

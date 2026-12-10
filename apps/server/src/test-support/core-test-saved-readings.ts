@@ -19,7 +19,11 @@ import {
   type MachineId,
   type SessionId,
 } from '@podium/model'
+import { type ActivityFeedServerMessage, SubscriptionRegistry } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { ActivityFeed, type ActivityFeedInputs } from '../gateway/activity-feed'
+import { activityFeedSources } from '../gateway/activity-feed-sources'
+import type { ClientConn } from '../gateway/client-registry'
 import { SavedReadings } from '../modules/live-readings'
 import { LinkRows } from '../modules/machine-queries/link-rows'
 import { readSessionContextUse } from '../modules/sessions/context-reads'
@@ -33,8 +37,25 @@ import { seedSessionRow } from './session-row-seed'
 export type CoreSavedReadingsOp =
   /** A running session of `machineId`, as a row. */
   | { op: 'session'; sessionId: string; machineId: string }
-  /** Save a value as `machineId` observed it, then name it to every process. */
-  | { op: 'save'; sessionId: string; machineId: string; busy: boolean; observedAt: string }
+  /**
+   * Save a value as `machineId` observed it, then name it to every process (`announce: false`:
+   * the signal is lost, as when the transport drops it).
+   */
+  | {
+      op: 'save'
+      sessionId: string
+      machineId: string
+      busy: boolean
+      observedAt: string
+      activityAt?: string
+      announce?: boolean
+    }
+  /** Subscribe one connection of this process to the activity feed (POD-8049); its snapshot. */
+  | { op: 'feed' }
+  /** The activity feed frames this process's connection was sent, with the time of each. */
+  | { op: 'feedFrames' }
+  /** The `saved-reading` transport reconnected here: the listener hears undefined, as it does. */
+  | { op: 'feedReconnect' }
   /** Hold the key, as a subscriber's first hold does, and answer its snapshot. */
   | { op: 'watch'; sessionId: string }
   /** The frames this process's watchers were sent, with the time each was sent. */
@@ -52,6 +73,12 @@ export interface CoreSavedReadingFrame {
   readonly state: string | undefined
   readonly observedAt: string | undefined
   readonly busy: boolean | undefined
+  /** This process's clock when the frame went out, epoch ms. */
+  readonly at: number
+}
+
+export interface CoreFeedFrame {
+  readonly frame: ActivityFeedServerMessage
   /** This process's clock when the frame went out, epoch ms. */
   readonly at: number
 }
@@ -99,6 +126,34 @@ export function coreTestSavedReadings(
     },
   })
   const producer = readings.producer('session.activity')
+  // The activity feed, as the relay builds it, over this process's store and wake-ups; one
+  // connection that may see every session.
+  const feedFrames: CoreFeedFrame[] = []
+  const conn = {
+    id: `core-feed-${holder}`,
+    principal: { kind: 'user', user: 'core-test-viewer', role: 'admin' },
+  } as unknown as ClientConn
+  let feedInputs: ActivityFeedInputs | undefined
+  const listen = activityFeedSources(store)
+  const feed = new ActivityFeed({
+    subscriptions: new SubscriptionRegistry(),
+    clients: {
+      get: (id) => (id === conn.id ? conn : undefined),
+      deliver: (_conn, msg) => {
+        feedFrames.push({ frame: msg as ActivityFeedServerMessage, at: Date.now() })
+      },
+      deliverStream: (_id, msg) => {
+        feedFrames.push({ frame: msg as ActivityFeedServerMessage, at: Date.now() })
+        return true
+      },
+    },
+    read: async (sessionIds) => await readings.readRunningActivity(sessionIds),
+    prepareVisibility: async () => () => true,
+    listen: (inputs) => {
+      feedInputs = inputs
+      return listen(inputs)
+    },
+  })
   return async (op: CoreSavedReadingsOp): Promise<unknown> => {
     switch (op.op) {
       case 'context': {
@@ -165,7 +220,7 @@ export function coreTestSavedReadings(
             lastInputAt: op.observedAt,
             lastHumanInputAt: null,
             lastOutputAt: null,
-            activityAt: null,
+            activityAt: op.activityAt ?? null,
             submittedAt: null,
             personSubmittedAt: null,
           },
@@ -173,7 +228,7 @@ export function coreTestSavedReadings(
           asMachineId(op.machineId) as MachineId,
         )
         const announcedAt = Date.now()
-        if (saved) await readings.changed('session.activity', op.sessionId)
+        if (saved && op.announce !== false) await readings.changed('session.activity', op.sessionId)
         return { saved, announcedAt }
       }
       case 'watch': {
@@ -199,6 +254,14 @@ export function coreTestSavedReadings(
         await settled()
         return { announcedAt: Date.now() }
       }
+      case 'feed':
+        await feed.route(conn, { type: 'activityFeedSubscribe' })
+        return feedFrames.at(-1)?.frame ?? null
+      case 'feedFrames':
+        return feedFrames
+      case 'feedReconnect':
+        feedInputs?.activityChanged(undefined)
+        return { announcedAt: Date.now() }
       case 'read':
         return (
           (await readings.readSavedReading('session.activity', op.sessionId as SessionId)) ?? null
