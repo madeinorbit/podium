@@ -227,12 +227,16 @@ export class CommandFileWriter {
     const component = (value: string): string =>
       encodeURIComponent(value)
         .replaceAll('.', '%2e')
-        .replace(/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i, '_$1')
+        .replace(
+          /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i,
+          (reserved) => `%${reserved.charCodeAt(0).toString(16)}${reserved.slice(1)}`,
+        )
     const encoded = component(commandId)
     return join(
       this.deps.stateDir,
       'command-files',
-      encoded.length > 200 ? sha(Buffer.from(commandId)) : encoded,
+      // `#` cannot occur in an encoded id, so a long id cannot collide with a literal hash id.
+      encoded.length > 200 ? `#${sha(Buffer.from(commandId))}` : encoded,
       component(name),
     )
   }
