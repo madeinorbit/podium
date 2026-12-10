@@ -138,6 +138,24 @@ interface PodiumEventRecord {
 }
 
 /**
+ * THE D11 CHOICES AND THEIR COPIES (POD-6301; multi-user design §2.5, §4.6).
+ *
+ * A member's "use this login on all machines I hold custody of" tick for each
+ * native login (`native_login_opt_ins`), and how the last copy of a ticked
+ * login to each machine was decided (`native_login_transfers`). Login
+ * propagation reads and writes them (`modules/machines/login-propagation.ts`).
+ * They lived beside the old managed keys until those were removed (plan Task 21).
+ *
+ * And a member's latest login in a harness's own directory (`native_login_attempts`, POD-8117):
+ * one row per (member, harness), moved on by whichever process has the fact
+ * (`modules/credentials/native-login.ts`).
+ */
+
+/** One member's D11 choices and the copies made under them. */
+/** Where a member's latest login in a harness's own directory stands (POD-8117). */
+type NativeLoginAttemptState = 'running' | 'refreshing' | 'succeeded' | 'failed';
+
+/**
  * PERSON MEMORY STORE (POD-7745, person memory design §9.1).
  *
  * `memory_facts` holds one row per fact about a person, replaced ones included
@@ -779,42 +797,14 @@ interface AgentConcurrencyHistoryResult {
 
 type ChatgptSignInVia = 'machine' | 'paste';
 
-type NativeLoginAttemptStatus = 'running' | 'refreshing' | 'succeeded' | 'failed';
-
-/**
- * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
- * way 2, §10 "Homes"; epic plan Task 9).
- *
- * The person picks a machine and a harness's login type. Podium makes a home
- * for the login on that machine and opens the vendor's own sign-in in a
- * terminal there, with the harness's directory variable pointed at the home:
- * `claude auth login` (a link, then a code pasted back) or
- * `codex login --device-auth` (a link and a one-time code). Podium never sees
- * the login: the home keeps it, and the machine's inventory reports only who
- * it is (`AgentInventory.logins`).
- *
- * The credential row is written when that report arrives, not before, so a
- * sign-in that is cancelled, fails or is abandoned leaves no credential, and
- * the home it made is removed again. A home is only ever made on a machine
- * the person holds custody of or sent the credential to (§8).
- *
- * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
- * the one the credential gets. If the person signed in as an account they
- * already hold a credential for, the home is attached to that credential; if
- * they re-signed a credential with another account and hold none for it, that
- * credential now names the account that signed in. Either way the result
- * names the account, so the switch is shown, not hidden.
- */
-
-type SignInOutcome = 
-/** A new credential for the account that signed in. */
-'new'
-/** The credential signed in again as the account it already named. */
- | 'same'
-/** The account already had a credential: the home now belongs to it. */
- | 'attached'
-/** The credential named another account; it now names the one that signed in. */
- | 'identity-changed';
+type NativeLoginAttemptStatus = NativeLoginAttemptState;
+interface NativeLoginAttempt {
+    readonly sessionId: SessionId;
+    readonly machineId: MachineId;
+    readonly machineName: string;
+    readonly status: NativeLoginAttemptStatus;
+    readonly error?: string;
+}
 
 /** What the command line app reads of one record. */
 interface CommandRecordReply {
@@ -1200,6 +1190,46 @@ type DiscoveredRepo = {
     /** Names of other machines that carry the same repo (origin match). */
     alsoOn: string[];
 };
+
+/**
+ * ADDING A SUBSCRIPTION BY SIGNING IN ON A MACHINE (credential management §6
+ * way 2, §10 "Homes"; epic plan Task 9).
+ *
+ * The person picks a machine and a harness's login type. Podium makes a home
+ * for the login on that machine and opens the vendor's own sign-in in a
+ * terminal there, with the harness's directory variable pointed at the home:
+ * `claude auth login` (a link, then a code pasted back) or
+ * `codex login --device-auth` (a link and a one-time code). Podium never sees
+ * the login: the home keeps it, and the machine's inventory reports only who
+ * it is (`AgentInventory.logins`).
+ *
+ * The credential row is written when that report arrives, not before, so a
+ * sign-in that is cancelled, fails or is abandoned leaves no credential, and
+ * the home it made is removed again. A home is only ever made on a machine
+ * the person holds custody of or sent the credential to (§8).
+ *
+ * The attempt is a saved row moved on by machine commands and the machine's
+ * reports (POD-8117, `sign-in-attempts.ts`); this module holds what every
+ * step shares: the refusal, the status a person reads, and the binding of a
+ * home's reported login to a credential.
+ *
+ * WHO SIGNED IN DECIDES (review focus 5). The identity the home reports is
+ * the one the credential gets. If the person signed in as an account they
+ * already hold a credential for, the home is attached to that credential; if
+ * they re-signed a credential with another account and hold none for it, that
+ * credential now names the account that signed in. Either way the result
+ * names the account, so the switch is shown, not hidden.
+ */
+
+type SignInOutcome = 
+/** A new credential for the account that signed in. */
+'new'
+/** The credential signed in again as the account it already named. */
+ | 'same'
+/** The account already had a credential: the home now belongs to it. */
+ | 'attached'
+/** The credential named another account; it now names the one that signed in. */
+ | 'identity-changed';
 
 /**
  * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
@@ -2196,481 +2226,6 @@ type Output_credentials_chatgptSignInStatus = ({
 }) | ({
     state: "waiting";
 });
-type Output_credentials_login = Pick<{
-    accountId?: (string & z.BRAND<"AccountId">) | undefined;
-    agentColor?: string | undefined;
-    agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
-    agentProfileId?: string | undefined;
-    agentState?: undefined | {
-        awaitingSubagents?: boolean | undefined;
-        compactingFrom?: undefined | {
-            awaitingSubagents?: boolean | undefined;
-            error?: undefined | {
-                class: string;
-                detail?: string | undefined;
-                retryable: boolean;
-            };
-            idle?: undefined | {
-                kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-                summary?: string | undefined;
-            };
-            need?: undefined | {
-                ask?: undefined | {
-                    canAlwaysAllow?: boolean | undefined;
-                    detail?: string | undefined;
-                    toolName: string;
-                };
-                interview?: undefined | {
-                    questions: {
-                        header?: string | undefined;
-                        multiSelect?: boolean | undefined;
-                        options: {
-                            description?: string | undefined;
-                            label: string;
-                            preview?: string | undefined;
-                        }[];
-                        question: string;
-                    }[];
-                };
-                kind: "permission" | "question";
-                summary?: string | undefined;
-            };
-            phase: "errored" | "idle" | "needs_user" | "working";
-        };
-        error?: undefined | {
-            class: string;
-            detail?: string | undefined;
-            retryable: boolean;
-        };
-        idle?: undefined | {
-            kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-            summary?: string | undefined;
-        };
-        nativeSubagentCount: number;
-        nativeSubagents?: undefined | {
-            id: string;
-            type?: string | undefined;
-        }[];
-        need?: undefined | {
-            ask?: undefined | {
-                canAlwaysAllow?: boolean | undefined;
-                detail?: string | undefined;
-                toolName: string;
-            };
-            interview?: undefined | {
-                questions: {
-                    header?: string | undefined;
-                    multiSelect?: boolean | undefined;
-                    options: {
-                        description?: string | undefined;
-                        label: string;
-                        preview?: string | undefined;
-                    }[];
-                    question: string;
-                }[];
-            };
-            kind: "permission" | "question";
-            summary?: string | undefined;
-        };
-        observationGap?: undefined | {
-            reason: "transcript_disabled";
-        };
-        phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
-        since: string;
-        stateSource?: "classifier" | "hook" | "poll" | undefined;
-        turnStartedAt?: string | undefined;
-        workingMsTotal?: number | undefined;
-    };
-    archived: boolean;
-    attachKinds?: ("client" | "engine")[] | undefined;
-    concertmaster?: boolean | undefined;
-    concertmasterAskCount?: number | undefined;
-    concertmasterAskedAt?: string | undefined;
-    configureFields?: string[] | undefined;
-    conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
-    createdAt: string;
-    createdBy?: undefined | {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-    };
-    credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-    credentialMismatch?: undefined | {
-        chosen: {
-            credentialId: string & z.BRAND<"CredentialId">;
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method?: "api-key" | "subscription" | "token" | "unknown" | undefined;
-        };
-        reported: {
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method: "api-key" | "subscription" | "token" | "unknown";
-        };
-    };
-    cwd: string;
-    delegation?: undefined | {
-        actor: string & z.BRAND<"AgentIdentityId">;
-        grantedScope: {
-            kind: "all";
-        } | {
-            kind: "none";
-        } | {
-            kind: "owned";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "self";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "subtree";
-            rootId: string & z.BRAND<"IssueId">;
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        parentBindingId: (string & z.BRAND<"SessionId">) | null;
-        revision: number;
-    };
-    desired?: "hibernated" | "running" | "stopped" | undefined;
-    draftUpdatedAt?: string | undefined;
-    driverFamily?: "server" | "terminal" | undefined;
-    driverId?: string | undefined;
-    effectiveAuth?: undefined | {
-        email?: string | undefined;
-        fingerprint?: string | undefined;
-        method: "api-key" | "subscription" | "token" | "unknown";
-    };
-    effort?: string | undefined;
-    exitCode?: number | undefined;
-    force?: boolean | undefined;
-    geometryState?: "absent" | "current" | "unknown" | undefined;
-    handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
-    harnessHandoff?: boolean | undefined;
-    harnessPromptModeHints?: boolean | undefined;
-    issueId?: (string & z.BRAND<"IssueId">) | undefined;
-    lastActiveAt: string;
-    launchPosture?: undefined | {
-        requestedMode: null | string;
-        unmet: {
-            reason: string;
-            requirement: "autonomy" | "podium-cli" | "podium-material" | "quiet-start" | "workspace-trust";
-        }[];
-    };
-    lifecycleFailure?: undefined | {
-        reason: string;
-        revision: number;
-    };
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    messageDraft?: string | undefined;
-    model?: string | undefined;
-    name?: string | undefined;
-    nameSource?: "agent" | "user" | undefined;
-    neverBound?: true | undefined;
-    observedEffort?: string | undefined;
-    observedMode?: string | undefined;
-    observedModel?: string | undefined;
-    observedRevision?: number | undefined;
-    offer?: null | undefined | {
-        actions: {
-            input?: boolean | undefined;
-            label: string;
-            prompt: string;
-        }[];
-        artifacts?: string[] | undefined;
-        createdAt: string;
-        message: string;
-    };
-    origin: {
-        conversationId: string;
-        kind: "resume";
-    } | {
-        kind: "spawn";
-    };
-    queuedMessageCount?: number | undefined;
-    refDraft?: number | undefined;
-    refIssueId?: (string & z.BRAND<"IssueId">) | undefined;
-    refLetter?: string | undefined;
-    refRepoId?: (string & z.BRAND<"RepoId">) | undefined;
-    refSeq?: number | undefined;
-    requestedDriverId?: string | undefined;
-    requestedEffort?: string | undefined;
-    requestedModel?: string | undefined;
-    requestsDuplicate?: number | undefined;
-    requestsUnanswered?: number | undefined;
-    resumable?: boolean | undefined;
-    resume?: undefined | {
-        kind: string;
-        value: string;
-    };
-    revision?: number | undefined;
-    sessionId: string & z.BRAND<"SessionId">;
-    spawnFailure?: string | undefined;
-    spawnedBy?: string | undefined;
-    startWait?: "cloning" | undefined;
-    status: "exited" | "hibernated" | "live" | "starting";
-    stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
-    stoppedAt?: string | undefined;
-    stopping?: undefined | {
-        by?: string | undefined;
-        for: "credential" | "member";
-        when: "at-turn-end" | "now";
-    };
-    title: string;
-    transcriptAvailable?: boolean | undefined;
-    upstreamStale?: boolean | undefined;
-    viaHub?: boolean | undefined;
-    workState?: "done" | "icebox" | "implementing" | "planning" | "testing" | undefined;
-    workflowRunId?: string | undefined;
-    workflowStepId?: string | undefined;
-}, "sessionId"> & Required<Pick<{
-    accountId?: (string & z.BRAND<"AccountId">) | undefined;
-    agentColor?: string | undefined;
-    agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
-    agentProfileId?: string | undefined;
-    agentState?: undefined | {
-        awaitingSubagents?: boolean | undefined;
-        compactingFrom?: undefined | {
-            awaitingSubagents?: boolean | undefined;
-            error?: undefined | {
-                class: string;
-                detail?: string | undefined;
-                retryable: boolean;
-            };
-            idle?: undefined | {
-                kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-                summary?: string | undefined;
-            };
-            need?: undefined | {
-                ask?: undefined | {
-                    canAlwaysAllow?: boolean | undefined;
-                    detail?: string | undefined;
-                    toolName: string;
-                };
-                interview?: undefined | {
-                    questions: {
-                        header?: string | undefined;
-                        multiSelect?: boolean | undefined;
-                        options: {
-                            description?: string | undefined;
-                            label: string;
-                            preview?: string | undefined;
-                        }[];
-                        question: string;
-                    }[];
-                };
-                kind: "permission" | "question";
-                summary?: string | undefined;
-            };
-            phase: "errored" | "idle" | "needs_user" | "working";
-        };
-        error?: undefined | {
-            class: string;
-            detail?: string | undefined;
-            retryable: boolean;
-        };
-        idle?: undefined | {
-            kind: "approval" | "done" | "interrupted" | "open_todos" | "question";
-            summary?: string | undefined;
-        };
-        nativeSubagentCount: number;
-        nativeSubagents?: undefined | {
-            id: string;
-            type?: string | undefined;
-        }[];
-        need?: undefined | {
-            ask?: undefined | {
-                canAlwaysAllow?: boolean | undefined;
-                detail?: string | undefined;
-                toolName: string;
-            };
-            interview?: undefined | {
-                questions: {
-                    header?: string | undefined;
-                    multiSelect?: boolean | undefined;
-                    options: {
-                        description?: string | undefined;
-                        label: string;
-                        preview?: string | undefined;
-                    }[];
-                    question: string;
-                }[];
-            };
-            kind: "permission" | "question";
-            summary?: string | undefined;
-        };
-        observationGap?: undefined | {
-            reason: "transcript_disabled";
-        };
-        phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
-        since: string;
-        stateSource?: "classifier" | "hook" | "poll" | undefined;
-        turnStartedAt?: string | undefined;
-        workingMsTotal?: number | undefined;
-    };
-    archived: boolean;
-    attachKinds?: ("client" | "engine")[] | undefined;
-    concertmaster?: boolean | undefined;
-    concertmasterAskCount?: number | undefined;
-    concertmasterAskedAt?: string | undefined;
-    configureFields?: string[] | undefined;
-    conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
-    createdAt: string;
-    createdBy?: undefined | {
-        actor: {
-            id: string & z.BRAND<"AgentIdentityId">;
-            kind: "agent";
-        } | {
-            id: string & z.BRAND<"MachineId">;
-            kind: "machine";
-        } | {
-            id: string & z.BRAND<"UserId">;
-            kind: "user";
-        } | {
-            job: string;
-            kind: "system";
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-    };
-    credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-    credentialMismatch?: undefined | {
-        chosen: {
-            credentialId: string & z.BRAND<"CredentialId">;
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method?: "api-key" | "subscription" | "token" | "unknown" | undefined;
-        };
-        reported: {
-            email?: string | undefined;
-            fingerprint?: string | undefined;
-            method: "api-key" | "subscription" | "token" | "unknown";
-        };
-    };
-    cwd: string;
-    delegation?: undefined | {
-        actor: string & z.BRAND<"AgentIdentityId">;
-        grantedScope: {
-            kind: "all";
-        } | {
-            kind: "none";
-        } | {
-            kind: "owned";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "self";
-            userId: string & z.BRAND<"UserId">;
-        } | {
-            kind: "subtree";
-            rootId: string & z.BRAND<"IssueId">;
-        };
-        onBehalfOf: (string & z.BRAND<"UserId">) | null;
-        parentBindingId: (string & z.BRAND<"SessionId">) | null;
-        revision: number;
-    };
-    desired?: "hibernated" | "running" | "stopped" | undefined;
-    draftUpdatedAt?: string | undefined;
-    driverFamily?: "server" | "terminal" | undefined;
-    driverId?: string | undefined;
-    effectiveAuth?: undefined | {
-        email?: string | undefined;
-        fingerprint?: string | undefined;
-        method: "api-key" | "subscription" | "token" | "unknown";
-    };
-    effort?: string | undefined;
-    exitCode?: number | undefined;
-    force?: boolean | undefined;
-    geometryState?: "absent" | "current" | "unknown" | undefined;
-    handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
-    harnessHandoff?: boolean | undefined;
-    harnessPromptModeHints?: boolean | undefined;
-    issueId?: (string & z.BRAND<"IssueId">) | undefined;
-    lastActiveAt: string;
-    launchPosture?: undefined | {
-        requestedMode: null | string;
-        unmet: {
-            reason: string;
-            requirement: "autonomy" | "podium-cli" | "podium-material" | "quiet-start" | "workspace-trust";
-        }[];
-    };
-    lifecycleFailure?: undefined | {
-        reason: string;
-        revision: number;
-    };
-    machineId?: (string & z.BRAND<"MachineId">) | undefined;
-    messageDraft?: string | undefined;
-    model?: string | undefined;
-    name?: string | undefined;
-    nameSource?: "agent" | "user" | undefined;
-    neverBound?: true | undefined;
-    observedEffort?: string | undefined;
-    observedMode?: string | undefined;
-    observedModel?: string | undefined;
-    observedRevision?: number | undefined;
-    offer?: null | undefined | {
-        actions: {
-            input?: boolean | undefined;
-            label: string;
-            prompt: string;
-        }[];
-        artifacts?: string[] | undefined;
-        createdAt: string;
-        message: string;
-    };
-    origin: {
-        conversationId: string;
-        kind: "resume";
-    } | {
-        kind: "spawn";
-    };
-    queuedMessageCount?: number | undefined;
-    refDraft?: number | undefined;
-    refIssueId?: (string & z.BRAND<"IssueId">) | undefined;
-    refLetter?: string | undefined;
-    refRepoId?: (string & z.BRAND<"RepoId">) | undefined;
-    refSeq?: number | undefined;
-    requestedDriverId?: string | undefined;
-    requestedEffort?: string | undefined;
-    requestedModel?: string | undefined;
-    requestsDuplicate?: number | undefined;
-    requestsUnanswered?: number | undefined;
-    resumable?: boolean | undefined;
-    resume?: undefined | {
-        kind: string;
-        value: string;
-    };
-    revision?: number | undefined;
-    sessionId: string & z.BRAND<"SessionId">;
-    spawnFailure?: string | undefined;
-    spawnedBy?: string | undefined;
-    startWait?: "cloning" | undefined;
-    status: "exited" | "hibernated" | "live" | "starting";
-    stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
-    stoppedAt?: string | undefined;
-    stopping?: undefined | {
-        by?: string | undefined;
-        for: "credential" | "member";
-        when: "at-turn-end" | "now";
-    };
-    title: string;
-    transcriptAvailable?: boolean | undefined;
-    upstreamStale?: boolean | undefined;
-    viaHub?: boolean | undefined;
-    workState?: "done" | "icebox" | "implementing" | "planning" | "testing" | undefined;
-    workflowRunId?: string | undefined;
-    workflowStepId?: string | undefined;
-}, "machineId">> & {
-    error?: string;
-    machineName: _podium_model.MachineProjection["name"];
-    status: NativeLoginAttemptStatus;
-};
 type Output_credentials_signInStatus = ({
     credentialId: _podium_model.CredentialId;
     email?: string;
@@ -2681,7 +2236,7 @@ type Output_credentials_signInStatus = ({
 }) | ({
     machineId: _podium_model.MachineId;
     state: "waiting";
-    terminalSessionId: _podium_model.SessionId;
+    terminalSessionId?: _podium_model.SessionId;
 }) | ({
     readonly reason: "Signing in on a machine is not available on this server.";
     readonly state: "failed";
@@ -6900,7 +6455,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "login": TRPC.TRPCMutationProcedure<{
             input: Input_credentials_login;
-            output: Output_credentials_login;
+            output: NativeLoginAttempt;
             meta: unknown;
         }>;
         "placementRemoval": TRPC.TRPCMutationProcedure<{
@@ -6965,7 +6520,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "signInCancel": TRPC.TRPCMutationProcedure<{
             input: {
-                credentialId: string;
+                attemptId: string;
             };
             output: {
                 ok: true;
@@ -6975,14 +6530,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "signInStart": TRPC.TRPCMutationProcedure<{
             input: Input_credentials_signInStart;
             output: {
-                credentialId: _podium_model.CredentialId;
-                terminalSessionId: _podium_model.SessionId;
+                readonly attemptId: string;
+                readonly credentialId: _podium_model.CredentialId;
             };
             meta: unknown;
         }>;
         "signInStatus": TRPC.TRPCQueryProcedure<{
             input: {
-                credentialId: string;
+                attemptId: string;
             };
             output: Output_credentials_signInStatus;
             meta: unknown;

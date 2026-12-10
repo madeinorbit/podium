@@ -328,6 +328,31 @@ CREATE TABLE "credential_secrets" (
 	CONSTRAINT "credential_secrets_pk" PRIMARY KEY("workspace_id","credential_id","version")
 );
 --> statement-breakpoint
+CREATE TABLE "credential_sign_in_attempts" (
+	"workspace_id" text COLLATE "C",
+	"id" text COLLATE "C",
+	"credential_id" text COLLATE "C" NOT NULL,
+	"renews" boolean NOT NULL,
+	"user_id" text COLLATE "C" NOT NULL,
+	"machine_id" text COLLATE "C" NOT NULL,
+	"credential_type" text COLLATE "C" NOT NULL,
+	"harness" text COLLATE "C" NOT NULL,
+	"label" text COLLATE "C",
+	"home_id" text COLLATE "C",
+	"home_created" boolean,
+	"session_id" text COLLATE "C",
+	"exit_code" bigint,
+	"state" text COLLATE "C" NOT NULL,
+	"reason" text COLLATE "C",
+	"outcome_json" json,
+	"expires_at" bigint NOT NULL,
+	"created_at" bigint NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"ended_at" bigint,
+	CONSTRAINT "credential_sign_in_attempts_pk" PRIMARY KEY("workspace_id","id"),
+	CONSTRAINT "credential_sign_in_attempts_state" CHECK (state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled'))
+);
+--> statement-breakpoint
 CREATE TABLE "credentials" (
 	"id" text COLLATE "C",
 	"owner_user_id" text COLLATE "C" NOT NULL,
@@ -1109,6 +1134,19 @@ CREATE TABLE "messages" (
 CREATE TABLE "meta" (
 	"key" text COLLATE "C" PRIMARY KEY,
 	"value" text COLLATE "C" NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "native_login_attempts" (
+	"workspace_id" text COLLATE "C",
+	"user_id" text COLLATE "C",
+	"harness" text COLLATE "C",
+	"machine_id" text COLLATE "C" NOT NULL,
+	"session_id" text COLLATE "C" NOT NULL,
+	"state" text COLLATE "C" NOT NULL,
+	"error" text COLLATE "C",
+	"updated_at" bigint NOT NULL,
+	CONSTRAINT "native_login_attempts_pk" PRIMARY KEY("workspace_id","user_id","harness"),
+	CONSTRAINT "native_login_attempts_state" CHECK (state IN ('running', 'refreshing', 'succeeded', 'failed'))
 );
 --> statement-breakpoint
 CREATE TABLE "native_login_opt_ins" (
@@ -1916,6 +1954,9 @@ CREATE INDEX "idx_conversations_created_at" ON "conversations" ("workspace_id",c
 CREATE INDEX "idx_conversations_top_level_updated" ON "conversations" ("workspace_id","updated_at","id") WHERE "parent_conversation_id" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_conversations_search" ON "conversations" USING gin (to_tsvector('simple', translate(coalesce("title", '') || ' ' || coalesce("name", '') || ' ' || coalesce("summary", '') || ' ' || coalesce("project_path", ''), '!"#$%&''()*+,-./:;<=>?@[\]^_`{|}~ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦĨĩĪīĬĭĮįİĲĴĵĶķĹĺĻļĽľĿŁŃńŅņŇňŊŌōŎŏŐőŒŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƁƂƄƆƇƉƊƋƎƏƐƑƓƔƖƗƘƜƝƟƠơƢƤƦƧƩƬƮƯưƱƲƳƵƷƸƼǄǅǇǈǊǋǍǎǏǐǑǒǓǔǕǗǙǛǞǠǢǤǦǧǨǩǪǫǬǮǰǱǲǴǵǶǷǸǹǺǼǾȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȜȞȟȠȢȤȦȧȨȩȪȬȮȯȰȲȳȺȻȽȾɁɃɄɅɆɈɊɌɎ', '                                aaaaaaæceeeeiiiiðnoooooøuuuuyþaaaaaaceeeeiiiinooooouuuuyyaaaaaaccccccccddđeeeeeeeeeegggggggghhħiiiiiiiiiĳjjkkllllllŀłnnnnnnŋooooooœrrrrrrssssssssttttŧuuuuuuuuuuuuwwyyyzzzzzzsɓƃƅɔƈɖɗƌǝəɛƒɠɣɩɨƙɯɲɵooƣƥʀƨʃƭʈuuʊʋƴƶʒƹƽǆǆǉǉǌǌaaiioouuǖǘǚǜǟǡǣǥggkkooǭǯjǳǳggƕƿnnǻǽǿaaaaeeeeiiiioooorrrruuuussttȝhhƞȣȥaaeeȫȭooȱyyⱥȼƚⱦɂƀʉʌɇɉɋɍɏ')));--> statement-breakpoint
 CREATE INDEX "idx_credential_placements_pending" ON "credential_placements" ("workspace_id","machine_id","credential_id","kind") WHERE "state" = 'removal-pending';--> statement-breakpoint
+CREATE UNIQUE INDEX "credential_sign_in_attempts_open" ON "credential_sign_in_attempts" ("workspace_id","credential_id") WHERE "state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report');--> statement-breakpoint
+CREATE INDEX "idx_credential_sign_in_attempts_session" ON "credential_sign_in_attempts" ("workspace_id","session_id");--> statement-breakpoint
+CREATE INDEX "idx_credential_sign_in_attempts_home" ON "credential_sign_in_attempts" ("workspace_id","machine_id","home_id");--> statement-breakpoint
 CREATE INDEX "idx_credentials_owner" ON "credentials" ("workspace_id","owner_user_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_credentials_identity" ON "credentials" ("workspace_id","owner_user_id","type","identity_fingerprint");--> statement-breakpoint
 CREATE UNIQUE INDEX "credentials_legacy_id" ON "credentials" ("workspace_id","legacy_id");--> statement-breakpoint
@@ -2005,6 +2046,8 @@ CREATE INDEX "idx_messages_delivery_order" ON "messages" ("workspace_id","delive
 CREATE INDEX "idx_messages_delivery_expiry_explicit" ON "messages" ("workspace_id","delivery_status","expires_at" NULLS FIRST,"id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivery_expiry_implicit" ON "messages" ("workspace_id","delivery_status","lifecycle","expires_at","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_messages_recipient_no_id" ON "messages" ("workspace_id","to_kind","created_at","id") WHERE "to_id" IS NULL;--> statement-breakpoint
+CREATE INDEX "idx_native_login_attempts_session" ON "native_login_attempts" ("workspace_id","session_id");--> statement-breakpoint
+CREATE INDEX "idx_native_login_attempts_machine" ON "native_login_attempts" ("workspace_id","machine_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "notices_open_dedupe" ON "notices" ("workspace_id","recipient_user_id","dedupe_key") WHERE "resolved_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_notices_dedupe_key" ON "notices" ("workspace_id","dedupe_key");--> statement-breakpoint
 CREATE INDEX "idx_notices_open" ON "notices" ("workspace_id","resolved_at","id");--> statement-breakpoint

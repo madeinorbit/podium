@@ -175,6 +175,54 @@
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
     },
     {
+      "schema": "HomeEnsureCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "attemptId": "signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72",
+        "homeId": "cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code",
+        "harness": "claude-code"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72\",\"homeId\":\"cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code\",\"harness\":\"claude-code\"}"
+    },
+    {
+      "schema": "HomeEnsureCommandBody",
+      "variant": "full",
+      "wire": {
+        "attemptId": "signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72",
+        "homeId": "cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code",
+        "harness": "claude-code"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"attemptId\":\"signin_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e72\",\"homeId\":\"cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71:claude-code\",\"harness\":\"claude-code\"}"
+    },
+    {
+      "schema": "HomeEnsureCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HomeEnsureCommandResult",
+      "variant": "full",
+      "wire": {
+        "homeId": "homeId",
+        "created": true,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\",\"created\":true,\"error\":\"error\"}"
+    },
+    {
       "schema": "HomeRemoveCommandBody",
       "variant": "minimal",
       "wire": {
