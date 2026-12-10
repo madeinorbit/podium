@@ -26,6 +26,13 @@ export interface ServerFileStorage {
    * (POD-7541). Nothing to do on a bucket.
    */
   removeLeftoverTempFiles(options?: LeftoverTempFileOptions): Promise<number>
+  /**
+   * Forget the folder object of a workspace that left the process (POD-8103). Its files stay;
+   * the next use makes a new one. A bucket keeps nothing per workspace.
+   */
+  forget(workspaceId: WorkspaceId): void
+  /** How many workspace folder objects are kept (the 300-cycle test reads it). */
+  readonly keptWorkspaces: number
 }
 
 export function createServerFileStorage(
@@ -60,6 +67,12 @@ export function createServerFileStorage(
       backend: 'local',
       // The state folder's own file roots; a hosted workspace's folder is swept by no one yet.
       removeLeftoverTempFiles: (options) => root.removeLeftoverTempFiles(options),
+      forget: (workspaceId) => {
+        others.delete(workspaceId)
+      },
+      get keptWorkspaces() {
+        return others.size
+      },
     }
   }
   const storage = new S3BlobStorage({
@@ -69,5 +82,11 @@ export function createServerFileStorage(
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
   })
-  return { storage, backend: config.backend, removeLeftoverTempFiles: async () => 0 }
+  return {
+    storage,
+    backend: config.backend,
+    removeLeftoverTempFiles: async () => 0,
+    forget: () => undefined,
+    keptWorkspaces: 0,
+  }
 }

@@ -73,11 +73,25 @@ export async function attachHostDaemon(
      * reaching `transport` as `spawn`. `false`: the test plays each run itself.
      */
     runSessionRuns?: false
+    /**
+     * Another machine than the store's host, owned by `owner`: a hosted workspace has no host
+     * machine (POD-8103's idle measurement links one daemon to a hosted workspace).
+     */
+    machine?: { readonly id: MachineId; readonly owner: UserId }
   } = {},
 ): Promise<void> {
   const store = registry.sessionStore
-  const machineId = store.hostMachine!.id
-  await assignHostMachine(store)
+  const machineId = opts.machine?.id ?? store.hostMachine!.id
+  if (opts.machine === undefined) await assignHostMachine(store)
+  else if (!(await store.machines.getMachine(machineId)))
+    await store.machines.upsertMachine({
+      id: machineId,
+      name: 'Linked',
+      hostname: 'test',
+      tokenHash: 'test',
+      ownerUserId: opts.machine.owner,
+      assignment: { server: false, agentExecution: true },
+    })
   for (const path of opts.repos ?? []) await store.repos.addRepo(path, machineId)
   const caps = opts.caps ?? [
     CAP_SESSION_ACCESS,

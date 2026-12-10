@@ -462,6 +462,11 @@ export class WorkspaceHost<C extends Hosted> {
     })
   }
 
+  /** The size of its per-workspace maps (POD-8103: the 300-cycle test reads them). */
+  sizes(): { readonly entries: number; readonly failedUntil: number } {
+    return { entries: this.entries.size, failedUntil: this.failedUntil.size }
+  }
+
   counts(): WorkspaceHostCounts {
     let loaded = 0
     let loading = 0

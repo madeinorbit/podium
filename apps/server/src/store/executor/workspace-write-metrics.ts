@@ -199,6 +199,16 @@ export class WorkspaceWriteMetrics {
     }
   }
 
+  /** Forget a workspace that left the process (POD-8103): its data composition dropped. */
+  forget(workspace: string): void {
+    this.workspaces.delete(workspace)
+  }
+
+  /** How many workspaces have figures now. */
+  get workspaceCount(): number {
+    return this.workspaces.size
+  }
+
   recordQueue(workspace: string, ms: number): void {
     this.touch(workspace, this.now()).queue.record(ms)
   }

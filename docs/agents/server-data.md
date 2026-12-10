@@ -111,6 +111,10 @@ ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation
 
 (`WHERE true` settles SQLite's parse of an upsert over a `SELECT`.) A bump that names one workspace, or no workspace, is wrong: on a hosted database it would leave the other workspaces' clients on stale records.
 
+**Process-level state is listed.** A top-level binding or `static` field in the server and in `packages/runtime`, `logger`, `model`, `sync` and `harness` that holds anything a process fills (a `new Map()`, an empty or written literal, a `let`, a call outside the pure-factory allowlist) has an entry in `apps/server/src/process-state.ts`: its key, its verdict and, when it holds workspace data, the name of its two-workspace case in `store/workspace-scope.test.ts`. `bun run lint:workspace-scope` finds a new one and refuses it until it is listed. It does not prove how an entry is keyed: the named case does.
+
+**Repairs of old installs run at the start of the install, never in a load.** A workspace load writes nothing a migration could have written, and reads no `data_migration:` receipt. The repairs that remain (`repairOldInstall` in `apps/server/src/installation.ts`) run once per start of a self-hosted install, behind their receipts. A hosted workspace was never such an install. So the data move tool (cloud-requirements R10, POD-8152) must take its source from an install that has started once on the current version: an older source can still hold data these repairs have not reached.
+
 ## Rules
 
 Each rule has the reason for it and an example from this repository.

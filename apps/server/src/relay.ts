@@ -1017,15 +1017,8 @@ export class SessionRegistry {
     stageStarted = performance.now()
     // No walk of waiting messages at start (POD-7917): every waiting row with something to try
     // has its target's delivery job in the jobs table, and the runner takes the due ones after
-    // a restart. Mail that waits for its recipient has none (POD-7974): the rows an older
-    // version kept for it, re-running every 30 minutes, go here, in one statement.
-    if (!this.recoveryOnly && !rehearseBoot) {
-      const dropped = await this.store.messages.dropIdleDeliveryJobs()
-      if (dropped.length > 0)
-        log.info('dropped the delivery jobs of mail that waits for its recipient', {
-          count: dropped.length,
-        })
-    }
+    // a restart. Mail that waits for its recipient has none (POD-7974); the rows an older
+    // version kept for it were dropped once by a migration (POD-8103).
     // A fresh install can hold model rows before its first append; a load at
     // head 0 cannot carry them (seq 0 is the cold-start cursor, ADR 2 D12).
     if (!this.recoveryOnly && !rehearseBoot) await this.store.sync.raiseEmptyHead()

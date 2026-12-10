@@ -260,6 +260,11 @@ export class PerfRegistry {
   }
 
   /** Nothing in the dropped workspace remains in the workspace or aggregate trace rings. */
+  /** How many workspaces have a partition (POD-8103: the 300-cycle test reads it). */
+  get workspaceCount(): number {
+    return this.partitions.size
+  }
+
   dropWorkspace(workspaceId: WorkspaceId): void {
     this.partitions.delete(workspaceId)
     this.clientSwitches = this.clientSwitches.filter((entry) => entry.workspaceId !== workspaceId)

@@ -356,6 +356,28 @@ export class WakeUpHub implements WorkspaceWakeUps {
     return this.options.transport.kind
   }
 
+  /**
+   * THE SIZE OF EACH OF ITS MAPS AND SETS (POD-8103): the entries of `process-state.ts` this hub
+   * holds, for the test that loads and drops 300 workspaces.
+   */
+  sizes(): Readonly<Record<string, number>> {
+    return {
+      subscriptions: this.subscriptions.size,
+      nudgeListeners: this.nudgeListeners.size,
+      memberAccessListeners: this.memberAccessListeners.size,
+      visibilityListeners: this.visibilityListeners.size,
+      effectListeners: this.effectListeners.size,
+      credentialListeners: this.credentialListeners.size,
+      pending: this.pending.size,
+      pendingNudges: this.pendingNudges.size,
+      pendingMemberAccess: this.pendingMemberAccess.size,
+      pendingVisibility: this.pendingVisibility.size,
+      pendingJobs: this.pendingJobs.size,
+      pendingEffects: this.pendingEffects.size,
+      pendingCredentials: this.pendingCredentials.size,
+    }
+  }
+
   /** How many listeners `workspaceId` has in this hub, of every kind (POD-8102 diagnostics). */
   subscriberCount(workspaceId: WorkspaceId): number {
     let count = this.subscriptions.get(workspaceId)?.listeners.size ?? 0

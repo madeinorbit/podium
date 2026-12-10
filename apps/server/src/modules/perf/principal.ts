@@ -73,6 +73,11 @@ export function dropPerfPrincipalCache(workspaceId: WorkspaceId): void {
   digestCache.delete(workspaceId)
 }
 
+/** How many workspaces have cached digests (POD-8103: the 300-cycle test reads it). */
+export function perfPrincipalCacheSize(): number {
+  return digestCache.size
+}
+
 /**
  * The perf partition key for one feed principal of one workspace.
  *

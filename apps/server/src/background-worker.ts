@@ -49,8 +49,8 @@ import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
+import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
-import type { MachineQueryService } from './modules/machine-queries/service'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import {
   STORE_SECOND_WRITER_ENV,
@@ -167,20 +167,17 @@ export async function startBackgroundWorker(
   const { stateDir } = await import('@podium/runtime/local-machine')
   const holder = randomUUID()
   const pipe = linkHolderPipeFor({ env: process.env, listens: false, stateDir: stateDir(), holder })
-  const machineQueries = new Map<WorkspaceId, MachineQueryService>()
+  // Kept per workspace by id (process-state.ts): the worker holds no daemon link, so every
+  // service relays to the link holder.
+  const machineQueries = createJobMachineQueries({
+    withoutLinks: (store) => machineQueriesWithoutLinks(store, { holder, pipe }),
+  })
   const runner = new JobRunner({
     ...options.runner,
     database,
     lane: 'worker',
     workspaceStore: stores.store,
-    machineQueries: (workspaceId, store) => {
-      let service = machineQueries.get(workspaceId)
-      if (service === undefined) {
-        service = machineQueriesWithoutLinks(store, { holder, pipe })
-        machineQueries.set(workspaceId, service)
-      }
-      return service
-    },
+    machineQueries: (workspaceId, store) => machineQueries.of(workspaceId, store),
   })
   runner.start()
   let identity: IdentityFollowing | undefined

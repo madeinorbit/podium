@@ -1387,7 +1387,8 @@ export class SessionRepository {
   }
 
   /**
-   * One-shot boot backfill (#474): name pre-upgrade historical sessions at a
+   * One-shot backfill (#474), called by `repairOldInstall` (installation.ts) at the start of an
+   * install whose receipt is missing: name pre-upgrade historical sessions at a
    * deliberate point instead of burst-allocating inside the first listSessions.
    * The candidates are read in created_at, id order so allocation is
    * deterministic (POD-6160: from the table, not the map); a parked one is
@@ -1484,12 +1485,8 @@ export class SessionRepository {
       installMs,
     })
     bootStage('sessions row recovery', rowsStarted)
-    const baselineStarted = performance.now()
-    if (!(await this.store.settings.dataMigrationComplete('session-birth-refs-v1'))) {
-      await this.backfillBirthRefs()
-      await this.store.settings.completeDataMigration('session-birth-refs-v1')
-    }
-    bootStage('sessions ref backfill', baselineStarted)
+    // The birth-ref backfill of sessions from before #474 runs once per start of an install,
+    // never in a load (`repairOldInstall`, installation.ts; POD-8103).
     const queuesStarted = performance.now()
     // Queued rows survive a restart (that's their point) and are counted from
     // the table; delivery re-arms when the daemon reattaches and the sessions

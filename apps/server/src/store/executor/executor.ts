@@ -238,6 +238,8 @@ export interface StoreDiagnostics {
   readonly workspacesWithEffects: number
   /** Workspaces marked unhealthy and not yet released (POD-8089). */
   readonly unhealthyWorkspaces: number
+  /** Workspaces holding a read lease now (POD-8093). */
+  readonly leasedWorkspaces: number
 }
 
 export interface StoreHealth {
@@ -1363,6 +1365,7 @@ export function createStoreExecutor<TClient>(
         retainedRunners: runners.size,
         workspacesWithEffects: workspaceEffects.size,
         unhealthyWorkspaces: unhealthyWorkspaces.size,
+        leasedWorkspaces: scheduler.leasedWorkspaces,
       }
     },
     async effectsSettled() {

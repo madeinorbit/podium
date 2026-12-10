@@ -719,6 +719,26 @@ function serverTransferOf(registry: LiveComposition['registry']): ServerTransfer
   return service
 }
 
+/** The receipt of the birth-ref backfill (#474) in `workspace_meta`. */
+const BIRTH_REFS_MIGRATION = 'session-birth-refs-v1'
+
+/**
+ * THE REPAIRS OF AN INSTALL FROM BEFORE A CHANGE (POD-8103): each behind its receipt, so a start
+ * after the first reads two settings and writes nothing. Exported for its test.
+ */
+export async function repairOldInstall(
+  registry: LiveComposition['registry'],
+  store: LiveComposition['data']['store'],
+): Promise<void> {
+  // LEGACY(remove-after: 2027-06): repairs installs from before memberships; removing it drops that repair
+  await registry.modules.issues.recoverLegacyMembership()
+  if (!(await store.settings.dataMigrationComplete(BIRTH_REFS_MIGRATION))) {
+    // LEGACY(remove-after: 2027-06): backfills birth refs of sessions from before them; removing it drops that repair
+    await registry.modules.sessions.repository.backfillBirthRefs()
+    await store.settings.completeDataMigration(BIRTH_REFS_MIGRATION)
+  }
+}
+
 /**
  * THE INSTALLATION'S LIVE HALF: telemetry on the bus, the dev bundle publisher and the update
  * participant on the updates service, the operations adopted from the previous process, the
@@ -743,9 +763,9 @@ export async function startLiveInstallation(
   const appVersion = process.appVersion
   const development = installation.development
   const { prepareCoordinatorUpdate, requestCoordinatorRestart } = installation
-  // OLD ISSUE MEMBERSHIP, repaired once per start and never in a workspace load (POD-8102,
-  // design point 11): it left `hydrate`, which every live load runs.
-  if (!recoveryOnly || rehearsal) await registry.modules.issues.recoverLegacyMembership()
+  // THE REPAIRS OF INSTALLS FROM BEFORE A CHANGE, run once per start and never in a workspace
+  // load (POD-8102 design point 11, POD-8103): a hosted workspace was never such an install.
+  if (!recoveryOnly || rehearsal) await repairOldInstall(registry, store)
   const telemetry = await wireInstallationTelemetry(registry, store)
   const developmentSourceRoot = development.publisherSourceRoot
   const devPublisher = await wireDevBundlePublisher({

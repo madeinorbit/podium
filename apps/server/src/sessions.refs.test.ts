@@ -7,6 +7,7 @@ import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
+import { repairOldInstall } from './installation'
 import { SessionRegistry } from './relay'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -14,6 +15,7 @@ import { rawSql } from './test-support/issue-corpus'
 import { openTestStore } from './test-support/open-test-store'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
+import { countStatements } from './test-support/statement-count'
 
 async function harness() {
   const store = await openTestStore(':memory:')
@@ -184,7 +186,7 @@ describe('session birth naming (#474)', () => {
     expect((await meta(sessionId))?.issueId).toBe(other.id)
   })
 
-  it('boot backfill names historical unnamed sessions once, deterministically', async () => {
+  it('the start of an install from before #474 names its unnamed sessions once, a load never', async () => {
     const store = await openTestStore(':memory:')
     await store.repos.addRepo('/r/podium', store.hostMachine!.id)
     const reg1 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -208,8 +210,17 @@ describe('session birth naming (#474)', () => {
       sql`DELETE FROM workspace_meta WHERE key = ${'data_migration:session-birth-refs-v1'}`,
     )
     const reg2 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    // A workspace load does not run it (POD-8103): the start of the install does.
     await reg2.modules.sessions.loadFromStore()
-    const row = (await store.sessions.loadSessions()).find((r) => r.id === a)
-    expect(row?.refDraft).not.toBeNull()
+    const refOf = async () =>
+      (await store.sessions.loadSessions()).find((r) => r.id === a)?.refDraft
+    expect(await refOf()).toBeNull()
+    await repairOldInstall(reg2, store)
+    expect(await refOf()).not.toBeNull()
+    expect(await store.settings.dataMigrationComplete('session-birth-refs-v1')).toBe(true)
+    // The next start finds both receipts and writes nothing.
+    const again = await countStatements(store, () => repairOldInstall(reg2, store))
+    expect([...again.byQuery.keys()].filter((key) => !/^\s*select/i.test(key))).toEqual([])
+    expect(again.statements).toBeLessThanOrEqual(2)
   })
 })

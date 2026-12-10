@@ -740,13 +740,16 @@ export class StoreDatabase {
     readonly releasing: number
     readonly workspacesWithEffects: number
     readonly unhealthyWorkspaces: number
+    readonly leasedWorkspaces: number
   } {
-    const { workspacesWithEffects, unhealthyWorkspaces } = this.executor.diagnostics
+    const { workspacesWithEffects, unhealthyWorkspaces, leasedWorkspaces } =
+      this.executor.diagnostics
     return {
       stores: this.workspaces.size,
       releasing: this.releasing.size,
       workspacesWithEffects,
       unhealthyWorkspaces,
+      leasedWorkspaces,
     }
   }
 

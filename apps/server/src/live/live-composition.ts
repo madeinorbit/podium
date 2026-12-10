@@ -12,6 +12,32 @@
  * the first admitted daemon link or client socket, holds the data composition with a `'live'`
  * hold for as long as it lives, and drops it after the last hold. A self-hosted server holds
  * its one workspace's for its whole life.
+ *
+ * THE WRITES A LOAD STILL MAKES (POD-8103), each a no-op when nothing changed, and why each is a
+ * load's and not a migration's or a start's:
+ *
+ * - The change-log boot prune (`prepareLedgerBoot`, below): deletes change rows past retention,
+ *   which grow while the workspace is not loaded. Time decides what goes, not a version.
+ * - Session status (`loadFromStore`, sessions/repository.ts): a session row that said `live` or
+ *   `starting` when its holder ended is written to what its daemon reports now. Runtime truth.
+ * - Queued input of a deleted session (`loadFromStore`): its queued rows and turn hop. A delete
+ *   while the workspace was loaded elsewhere can leave them.
+ * - The fleet channel and the server-move capability (`storeRecordChannel`, machines/service.ts):
+ *   what this process's install offers, into the workspace's machine record context. They follow
+ *   the process that loads the workspace, not the data.
+ * - The empty head (`raiseEmptyHead`, relay.ts `hydrate`): a workspace whose first model rows
+ *   came before its first append gets head 1, so a load can carry them.
+ * - The access moves of changes whose pass never ran (`catchUpAccessMoves`, `hydrate`): an exit
+ *   between commit and pass leaves them, at any version.
+ *
+ * And in the data load under it (`composeData`, workspace-composition.ts), on a first load only:
+ * the feed identity (`serving.identity()`, minted once by a writing process before a sync process
+ * reads it) and the identity core's own first rows (`openServerIdentity`). A workspace provisioned
+ * before its first load has neither yet.
+ *
+ * Not in a load: the repairs of installs from before a change (`repairOldInstall`,
+ * installation.ts, once per start of a self-hosted install), and the idle delivery jobs of
+ * POD-7974 (dropped once by a migration).
  */
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'

@@ -174,6 +174,8 @@ export type SchedulerState = 'open' | 'accepting' | 'draining' | 'closed'
 
 export interface Scheduler {
   readonly state: SchedulerState
+  /** How many workspaces hold a read lease now (POD-8093; the 300-cycle test reads it). */
+  readonly leasedWorkspaces: number
   /**
    * Run `body` on a lease of `lane`.
    *
@@ -761,6 +763,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   return {
     get state() {
       return state
+    },
+    get leasedWorkspaces() {
+      return leasesHeld.size
     },
     async run(lane, body, context) {
       return await runLease(lane, body, context)

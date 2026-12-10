@@ -136,6 +136,7 @@ import {
   liveGrantKeySource,
 } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
+import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { LOCAL_PIPE_SECRET_ENV, linkHolderPipeFor } from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import {
@@ -143,7 +144,7 @@ import {
   storedMachineRows,
 } from './modules/machine-queries/stored-access'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
-import { dropPerfPrincipalCache } from './modules/perf/principal'
+import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
@@ -213,6 +214,7 @@ import {
   configureWorkspaceActivity,
   countWorkspaceStatement,
   endWorkspaceActivity,
+  workspacesWithActivity,
 } from './workspace-activity'
 import { composeData, type DataComposition } from './workspace-composition'
 import {
@@ -313,6 +315,11 @@ export interface ServerHandle {
     readonly data: WorkspaceHost<DataComposition>
     readonly live?: WorkspaceHost<LiveComposition>
   }
+  /**
+   * THE SIZE OF EVERY PER-WORKSPACE ENTRY OF `process-state.ts` THIS PROCESS HOLDS (POD-8103),
+   * by `<file> <symbol>`: the test that loads and drops 300 workspaces compares them.
+   */
+  processStateSizes?(): Readonly<Record<string, number>>
   /** What this server's mode allows, derived once at boot (server-mode.ts). */
   capabilities: ServerCapabilities
   /**
@@ -1008,6 +1015,60 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     if (workspaceId !== undefined) countWorkspaceStatement(workspaceId)
   })
   dataHost.onDropped((id) => endWorkspaceActivity(id))
+  // A JOB ASKS A MACHINE (POD-8030): through the live composition this process has loaded for
+  // the job's workspace, whose service holds this process's links; otherwise through one that
+  // holds none and passes every query to the link holder. A process without the `machine` role
+  // reaches no session object for it.
+  const jobQueries = createJobMachineQueries({
+    live: (id) => liveHost?.loaded(id)?.registry.modules.machineQueries,
+    withoutLinks: (store) => machineQueriesWithoutLinks(store, serverProcess.machineQueryPipe),
+  })
+  // A WORKSPACE THAT LEAVES THE PROCESS LEAVES NOTHING (POD-8103): its write figures, its local
+  // file folder object and its jobs' link-less machine query service go with its data
+  // composition.
+  dataHost.onDropped((id) => {
+    workspaceWriteMetrics.forget(id)
+    fileStorage.forget(id)
+    jobQueries.forget(id)
+  })
+  /** Every `perWorkspace` entry of `process-state.ts`, by `<file> <symbol>` (POD-8103). */
+  const processStateSizes = (): Readonly<Record<string, number>> => {
+    const at = (file: string, symbol: string) => `apps/server/src/${file} ${symbol}`
+    const stores = database.workspaceDiagnostics
+    const wakeUps = database.wakeUps.sizes()
+    const hostSizes = [dataHost.sizes(), ...(liveHost ? [liveHost.sizes()] : [])]
+    return {
+      [at('workspace-activity.ts', 'tracked')]: workspacesWithActivity().length,
+      [at('store/executor/workspace-write-metrics.ts', 'workspaceWriteMetrics')]:
+        workspaceWriteMetrics.workspaceCount,
+      [at('modules/perf/principal.ts', 'digestCache')]: perfPrincipalCacheSize(),
+      [at('modules/perf/registry.ts', 'PerfRegistry.partitions')]: perf.workspaceCount,
+      [at('store.ts', 'StoreDatabase.workspaces')]: stores.stores,
+      [at('store.ts', 'StoreDatabase.releasing')]: stores.releasing,
+      [at('store/executor/executor.ts', 'createStoreExecutor unhealthyWorkspaces')]:
+        stores.unhealthyWorkspaces,
+      [at('store/executor/executor.ts', 'createStoreExecutor workspaceEffects')]:
+        stores.workspacesWithEffects,
+      [at('store/executor/scheduler.ts', 'createScheduler leasesHeld')]: stores.leasedWorkspaces,
+      ...Object.fromEntries(
+        Object.entries(wakeUps).map(([field, size]) => [
+          at('store/workspace-wake-up.ts', `WakeUpHub.${field}`),
+          size,
+        ]),
+      ),
+      [at('workspace-host.ts', 'WorkspaceHost.entries')]: hostSizes.reduce(
+        (sum, sizes) => sum + sizes.entries,
+        0,
+      ),
+      [at('workspace-host.ts', 'WorkspaceHost.failedUntil')]: hostSizes.reduce(
+        (sum, sizes) => sum + sizes.failedUntil,
+        0,
+      ),
+      [at('modules/machine-queries/job-queries.ts', 'createJobMachineQueries services')]:
+        jobQueries.size,
+      [at('file-storage.ts', 'createServerFileStorage others')]: fileStorage.keptWorkspaces,
+    }
+  }
   /** A work hold on a live workspace, or undefined when it is closing here. */
   const holdFor = async (
     id: WorkspaceId,
@@ -2217,21 +2278,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         now: Date.now,
       })
       const workspaceStore = jobStores.store
-      // A JOB ASKS A MACHINE (POD-8030): through the live composition this process has loaded
-      // for the job's workspace, whose service holds this process's links; otherwise through one
-      // that holds none and passes every query to the link holder. A process without the
-      // `machine` role reaches no session object for it.
-      const relayOnly = new Map<WorkspaceId, MachineQueryService>()
-      const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) => {
-        const loaded = liveHost?.loaded(workspaceId)
-        if (loaded) return loaded.registry.modules.machineQueries
-        let service = relayOnly.get(workspaceId)
-        if (service === undefined) {
-          service = machineQueriesWithoutLinks(jobStore, serverProcess.machineQueryPipe)
-          relayOnly.set(workspaceId, service)
-        }
-        return service
-      }
+      const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
+        jobQueries.of(workspaceId, jobStore)
       if (runs.machine && !machine) {
         // THE MACHINE-LINK JOBS RUN FOR THE PERMANENT WORKSPACE ONLY (design point 18; task 4
         // changes it): a process that holds none starts no runner for them.
@@ -2609,6 +2657,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         database,
         ...(machineQueryPipe ? { machineQueryPipe } : {}),
         hosts: { data: dataHost, ...(liveHost ? { live: liveHost } : {}) },
+        processStateSizes: () => processStateSizes(),
         capabilities,
         ...(installation?.signInCarryOver ? { signInCarryOver: installation.signInCarryOver } : {}),
         recoveryOnly,

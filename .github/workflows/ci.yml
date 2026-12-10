@@ -36,6 +36,8 @@ jobs:
       # The script proves its refusals before checking the production server tree.
       - name: server host access
         run: bun run lint:server-host-access
+      - name: workspace scope
+        run: bun run lint:workspace-scope
       # BLOCKING, and deliberately its own step: the lint step above is
       # continue-on-error, so a ratchet folded into `bun run lint` would report
       # green forever. The v3 rewrite may not grow the debt it is deleting

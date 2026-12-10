@@ -7,7 +7,6 @@
  * behaviour in the core-process suites.
  */
 import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } from '@podium/model'
-import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store'
 import {
@@ -26,7 +25,6 @@ import {
 import { messageTestWriter } from '../../test-support/message-writer'
 import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
-import { storeSql } from '../../test-support/store-sql'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import { JobRunner } from '../jobs/runner'
 import { type MailHarness, mailHarness } from './characterization-support'
@@ -515,61 +513,6 @@ describe('mail that waits for its recipient has no due job (POD-7974)', () => {
         expect(await h.svc.deliverTarget({ kind: 'issue', id: issue.id })).toBe('done')
       })
       expect(counted.statements).toBe(1)
-    })
-  })
-})
-
-describe('the boot cleanup of the jobs older versions kept (POD-7974)', () => {
-  it('drops idle rows of mail that waits for its recipient, in one statement', async () => {
-    await withHarness(async (h) => {
-      const later = Date.now() + DELIVERY_RECHECK_MS
-      const dueLater = async (key: string, extra: SQL = sql``) =>
-        await storeSql(h.store).run(
-          sql`UPDATE jobs SET due_at = ${later} ${extra} WHERE workspace_id = ${h.store.workspaceId} AND kind = ${DELIVERY_KIND} AND job_key = ${key}`,
-        )
-      // As an older version left them: re-checks 30 minutes ahead.
-      const idleIssue = await waiting(h, 1, false, 'idle-issue')
-      const idleSession = await parked(h, 'idle-session')
-      await dueLater(deliveryTargetKey(idleIssue))
-      await dueLater(deliveryTargetKey(idleSession))
-      // Kept: a wake row's target (a cooldown ends at a time) ...
-      h.put({ sessionId: asSessionId('waker'), status: 'hibernated' })
-      await seedMessage(h.store.messages, {
-        ...row('wake-0', asIssueId('unused'), at(0)),
-        toKind: 'session',
-        toId: 'waker',
-        lifecycle: 'wake',
-      })
-      await dueLater('session:waker')
-      // ... a row due now (a trigger's, a fresh send's safety net) ...
-      const fresh = await waiting(h, 1, false, 'fresh')
-      // ... a parked row and a held one.
-      const parkedRow = await waiting(h, 1, false, 'parked-row')
-      await dueLater(deliveryTargetKey(parkedRow), sql`, parked_at = 1`)
-      const heldRow = await waiting(h, 1, false, 'held-row')
-      await dueLater(
-        deliveryTargetKey(heldRow),
-        sql`, holder = 'another-process', hold_until = ${later}`,
-      )
-
-      let dropped: string[] = []
-      const counted = await countStatements(h.store, async () => {
-        dropped = await h.store.messages.dropIdleDeliveryJobs()
-      })
-      expect(counted.statements).toBe(1)
-      expect(dropped.sort()).toEqual(
-        [deliveryTargetKey(idleIssue), deliveryTargetKey(idleSession)].sort(),
-      )
-      expect((await deliveryJobs(h.store)).map((job) => job.key).sort()).toEqual(
-        [
-          'session:waker',
-          deliveryTargetKey(fresh),
-          deliveryTargetKey(parkedRow),
-          deliveryTargetKey(heldRow),
-        ].sort(),
-      )
-      // Run again: nothing left to drop.
-      expect(await h.store.messages.dropIdleDeliveryJobs()).toEqual([])
     })
   })
 })
