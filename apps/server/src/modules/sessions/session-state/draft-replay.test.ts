@@ -42,12 +42,12 @@ function principal(
     workspaceId: store.workspaceId,
     userId,
     clientId,
-    capability: OPERATOR,
+    capability: { ...OPERATOR, workspaceId: store.workspaceId },
     humanDirect: true,
   }
 }
 async function world() {
-  const stores = await openWorkspaceStores(['ws_draft_a', 'ws_draft_b'])
+  const stores = await openWorkspaceStores(['ws_draft_a', 'ws_draft_b'], { path: ':memory:' })
   opened = stores[0]
   const sessions: Session[] = []
   for (const store of stores) {
@@ -310,6 +310,71 @@ describe('draft rows decide edits', () => {
   })
 })
 describe('inbox draft statements', () => {
+  it('keeps the clear revision for the next edit and hides cleared rows from lists and replay', async () => {
+    const w = await world(),
+      a = w.instance()
+    await a.edit('before clear')
+    await a.edit('', 1)
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: '', rev: 2 })
+    expect(await a.store.sessions.loadDrafts()).toEqual({})
+    expect(await a.store.sessions.loadDraftDocs()).toEqual({})
+    expect(await a.store.sessions.draftTimesOf([ID])).toEqual(new Map())
+    const replay = vi.fn()
+    await w.instance().state.replayDrafts(principal(a.store), replay)
+    expect(replay).not.toHaveBeenCalled()
+    await a.edit('after clear', 2)
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: 'after clear', rev: 3 })
+    expect(a.deliverToClient).not.toHaveBeenCalled()
+  })
+  it('restores a cleared row at the next revision', async () => {
+    const w = await world(),
+      a = w.instance()
+    await a.edit('before clear')
+    await a.edit('', 1)
+    a.broadcastToClients.mockClear()
+    await a.state.restoreDraftIfEmpty({ sessionId: ID, text: 'recovered' })
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: 'recovered', rev: 3 })
+    expect(a.broadcastToClients).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'recovered', rev: 3 }),
+      expect.anything(),
+    )
+  })
+  it('refuses a stale decision across a clear and a new draft (ABA)', async () => {
+    const w = await world(),
+      a = w.instance(),
+      b = w.instance()
+    await a.edit('first')
+    const read = a.store.sessions.draftForEdit.bind(a.store.sessions)
+    vi.spyOn(a.store.sessions, 'draftForEdit').mockImplementationOnce(async (id) => {
+      const basis = await read(id)
+      await b.edit('', 1, 'phone')
+      await b.edit('new document', 2, 'phone')
+      return basis
+    })
+    await a.edit('stale decision', 1)
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: 'new document', rev: 3 })
+    expect(a.deliverToClient).toHaveBeenCalledWith(
+      'window-a',
+      expect.objectContaining({ text: 'new document', rev: 3 }),
+    )
+  })
+  it('refuses a recovery whose empty-row read raced newer typing', async () => {
+    const w = await world(),
+      a = w.instance(),
+      b = w.instance()
+    await a.edit('before clear')
+    await a.edit('', 1)
+    const read = a.store.sessions.draftForEdit.bind(a.store.sessions)
+    vi.spyOn(a.store.sessions, 'draftForEdit').mockImplementationOnce(async (id) => {
+      const basis = await read(id)
+      await b.edit('human typing', 2, 'phone')
+      return basis
+    })
+    a.broadcastToClients.mockClear()
+    await a.state.restoreDraftIfEmpty({ sessionId: ID, text: 'old recovery' })
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: 'human typing', rev: 3 })
+    expect(a.broadcastToClients).not.toHaveBeenCalled()
+  })
   it('delivery settlement cannot clear a newer human edit', async () => {
     const w = await world(),
       a = w.instance()
@@ -342,7 +407,7 @@ describe('inbox draft statements', () => {
     expect((await a.store.sessions.draftDocOf(ID))?.text).toBe('deploy now')
     a.broadcastToClients.mockClear()
     await a.state.clearDraftIfText({ sessionId: ID, text: 'deploy now' })
-    expect(await a.store.sessions.draftDocOf(ID)).toBeUndefined()
+    expect(await a.store.sessions.draftDocOf(ID)).toMatchObject({ text: '', rev: 3 })
     expect(a.broadcastToClients).toHaveBeenCalledTimes(1)
   })
   it('restore inserts into an empty composer and never replaces an existing draft', async () => {

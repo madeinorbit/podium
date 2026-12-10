@@ -178,13 +178,17 @@ No lock table, advisory lock, `FOR UPDATE` of your own or timer for this.
 
 The composer hot path uses a guarded statement (POD-8113): read the draft row and
 the database clock together outside a transaction, apply the model's arbitration,
-then update/delete with the revision just read, or insert with `ON CONFLICT DO
+then update with the revision just read, or insert with `ON CONFLICT DO
 NOTHING`. A write that changes no row reads once more and refuses with the stored
 document; it never reapplies the stale decision. Ordinary typing is one root
 write. A draft appearing, clearing, or moving its coarse `listed_at` uses the
 existing record-feed commit to drain the session record's change capture. No
 session object or draft document is held in memory. Arrival order belongs to each
 client connection's frame queue; competing connections arbitrate through the row.
+A clear keeps the empty row and its revision with `listed_at` NULL, omitted from
+lists and replay. Recovery updates that empty row at its expected revision, or
+inserts if the composer never had a row. This prevents a stale edit from matching
+a reused revision after a clear and a new draft.
 
 The mutation receipt is the first guard built this way. `MutationLedger.apply` (`packages/sync/src/mutation-ledger.ts`) reads `applied_mutations` as the first statement of the unit, then runs the body and records the receipt in it, so a client app's retry that reaches another process replays the first answer. A body that cannot run inside a write transaction (it waits for a machine or changes a session in memory) uses `applyUnfenced`, which is once per process only, until its owner task gives it a row of its own. Tests: `effect-once.ts` (twice in one process; a transaction that fails before its commit, then a new instance) and `expectEffectOnceAcrossProcesses` (`effect-once-processes.ts`; for a client request the roles `{ 0: 'api', 1: 'api', 2: 'machine,worker' }`, the trigger sent to the two `api` processes), with a scenario in `effect-once-scenarios.ts`.
 

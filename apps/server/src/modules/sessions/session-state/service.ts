@@ -702,12 +702,6 @@ export class SessionStateService {
     return (await this.ports.store.sessions.draftDocOf(sessionId))?.rev
   }
 
-  /** The current server-side composer text, used only to avoid clobbering a
-   * human edit while automatic prompt recovery restores or clears its seed. */
-  async draftText(sessionId: SessionId): Promise<string | undefined> {
-    return (await this.ports.store.sessions.draftDocOf(sessionId))?.text
-  }
-
   /**
    * A server seed or `setSessionDraft` frame uses the row's current revision.
    * A competing write between its read and statement refuses it too.
@@ -884,18 +878,16 @@ export class SessionStateService {
       write: async () =>
         await this.ports.store.sessions.clearDraftIfText(input.sessionId, input.text),
     })
-    if (result)
-      this.broadcastDraft(
-        { ...this.document(input.sessionId, result), text: '', rev: result.rev + 1 },
-        owner,
-      )
+    if (result) this.broadcastDraft(this.document(input.sessionId, result), owner)
   }
 
   async restoreDraftIfEmpty(input: { sessionId: SessionId; text: string }): Promise<void> {
     const owner = await this.ports.sessionOwner(input)
+    const stored = await this.ports.store.sessions.draftForEdit(input.sessionId)
+    if (stored.doc?.text || !input.text) return
     const { result } = await this.ports.liveWriter.commit({
       write: async () =>
-        await this.ports.store.sessions.restoreDraftIfEmpty(input.sessionId, input.text),
+        await this.ports.store.sessions.restoreDraftIfEmpty(input.sessionId, input.text, stored),
     })
     if (result) this.broadcastDraft(this.document(input.sessionId, result), owner)
   }

@@ -1656,7 +1656,7 @@ const draftTexts = prepared((db, t) =>
   db
     .select({ sessionId: t.sessionDrafts.sessionId, text: t.sessionDrafts.text })
     .from(t.sessionDrafts)
-    .where(inWorkspace(t.sessionDrafts))
+    .where(inWorkspace(t.sessionDrafts, sql`${t.sessionDrafts.text} <> ''`))
     .prepare(),
 )
 
@@ -1669,7 +1669,11 @@ const draftTimesOfIds = preparedFamily((db, t, size: number) =>
 )
 
 const allDraftRows = prepared((db, t) =>
-  db.select().from(t.sessionDrafts).where(inWorkspace(t.sessionDrafts)).prepare(),
+  db
+    .select()
+    .from(t.sessionDrafts)
+    .where(inWorkspace(t.sessionDrafts, sql`${t.sessionDrafts.text} <> ''`))
+    .prepare(),
 )
 
 /** One session's versioned draft document (POD-6160: drafts load on use). */
@@ -1688,10 +1692,9 @@ const draftRowOf = prepared((db, t) =>
 
 /** The row and database clock share one read, even for an empty composer. */
 const draftEditRow = prepared((db, t) => {
-  const clock = db.select({ now: jobDatabaseNow(db).mapWith(Number).as('now') }).as('draft_clock')
   return db
-    .select({ now: clock.now, draft: getTableColumns(t.sessionDrafts) })
-    .from(clock)
+    .select({ now: jobDatabaseNow(db).mapWith(Number), draft: getTableColumns(t.sessionDrafts) })
+    .from(sql`(SELECT 1) AS draft_clock`)
     .leftJoin(
       t.sessionDrafts,
       inWorkspace(
@@ -1710,7 +1713,7 @@ const draftValues = {
   history: sql.placeholder('history'),
 }
 
-/** No row is an empty composer. Never replace a competing insert. */
+/** A never-edited composer has no row. Never replace a competing insert. */
 const insertDraftDoc = prepared((db, t) =>
   captureWrite(
     db
@@ -1735,7 +1738,7 @@ const updateDraftDoc = prepared((db, t) =>
       .update(t.sessionDrafts)
       .set({
         ...draftValues,
-        listedAt: sql`CASE WHEN ${t.sessionDrafts.listedAt} IS NOT NULL AND ${t.sessionDrafts.listedAt} > ${sql.placeholder('listedBefore')} THEN ${t.sessionDrafts.listedAt} ELSE ${sql.placeholder('updatedAt')} END`,
+        listedAt: sql`CASE WHEN ${sql.placeholder('text')} = '' THEN NULL WHEN ${t.sessionDrafts.listedAt} IS NOT NULL AND ${t.sessionDrafts.listedAt} > ${sql.placeholder('listedBefore')} THEN ${t.sessionDrafts.listedAt} ELSE ${sql.placeholder('updatedAt')} END`,
       })
       .where(
         inWorkspace(
@@ -1748,58 +1751,49 @@ const updateDraftDoc = prepared((db, t) =>
   ).prepare(),
 )
 
-const deleteDraftRevision = prepared((db, t) =>
-  captureWrite(
+/** Delivery keeps the revision holder, clearing only the delivered text. */
+const clearDraftText = prepared((db, t) => {
+  const at =
+    dialectOf(db) === 'pg' ? sql`statement_timestamp()` : sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+  return captureWrite(
     db
-      .delete(t.sessionDrafts)
-      .where(
-        inWorkspace(
-          t.sessionDrafts,
-          eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
-          eq(t.sessionDrafts.rev, sql.placeholder('expectedRev')),
-        ),
-      )
-      .returning({ sessionId: t.sessionDrafts.sessionId }),
-  ).prepare(),
-)
-
-/** Delivery clears only the text it delivered, decided by the delete itself. */
-const deleteDraftText = prepared((db, t) =>
-  captureWrite(
-    db
-      .delete(t.sessionDrafts)
+      .update(t.sessionDrafts)
+      .set({
+        text: '',
+        listedAt: null,
+        rev: sql`${t.sessionDrafts.rev} + 1`,
+        updatedAt: at,
+        origin: 'seed',
+      })
       .where(
         inWorkspace(
           t.sessionDrafts,
           eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
           eq(t.sessionDrafts.text, sql.placeholder('text')),
+          sql`${t.sessionDrafts.text} <> ''`,
+        ),
+      )
+      .returning(),
+  ).prepare()
+})
+
+/** Recovery fills a cleared row only at the revision it read. */
+const restoreDraftText = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessionDrafts)
+      .set({ ...draftValues, listedAt: sql.placeholder('updatedAt') })
+      .where(
+        inWorkspace(
+          t.sessionDrafts,
+          eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'sessionId')),
+          eq(t.sessionDrafts.rev, sql.placeholder('expectedRev')),
+          eq(t.sessionDrafts.text, ''),
         ),
       )
       .returning(),
   ).prepare(),
 )
-
-/** Recovery fills only an empty composer. Its timestamp is the database's. */
-const restoreDraftText = prepared((db, t) => {
-  const at =
-    dialectOf(db) === 'pg' ? sql`statement_timestamp()` : sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
-  return captureWrite(
-    db
-      .insert(t.sessionDrafts)
-      .values({
-        workspaceId: WORKSPACE,
-        sessionId: sql.placeholder('sessionId'),
-        text: sql.placeholder('text'),
-        updatedAt: at,
-        listedAt: at,
-        rev: 1,
-        origin: 'seed',
-        history: '[]',
-      })
-      .onConflictDoNothing({ target: [t.sessionDrafts.workspaceId, t.sessionDrafts.sessionId] })
-      .returning(),
-  ).prepare()
-})
 
 /**
  * The raw placement facts of named sessions. `handoffInFlight` is server-only
@@ -2976,8 +2970,9 @@ export class SessionsRepository {
   // ---- versioned drafts (POD-859, Draft Sync v2) ----
   // The same `session_drafts` row, read/written with its versioning columns
   // (`rev`, `origin`, `history`) and its listed time (`listed_at`, POD-8045).
-  // {@link setDraftDoc} is the one writer of the row. `updatedAt` doubles as the
-  // doc's `editedAt`.
+  // Clears keep the revision holder (empty text and NULL listed_at); lists and
+  // replay omit it. Only removing the session deletes its revision. `updatedAt`
+  // doubles as the doc's `editedAt`.
   //
   // THESE COLUMNS ARE ASSUMED PRESENT, and until POD-3246 they were not: a
   // `PRAGMA table_info` probe degraded to the legacy shape if `rev` was missing,
@@ -3036,11 +3031,7 @@ export class SessionsRepository {
   ): Promise<DraftRowWrite | undefined> {
     const id = asSessionId(sessionId.trim())
     if (!id) return undefined
-    if (!doc.text) {
-      if (expectedRev === null) return undefined
-      const deleted = await deleteDraftRevision(this.db).all({ sessionId: id, expectedRev })
-      return deleted.length ? { listedAt: undefined, changed: true } : undefined
-    }
+    if (!doc.text && expectedRev === null) return undefined
     const values = {
       sessionId: id,
       text: doc.text,
@@ -3056,20 +3047,35 @@ export class SessionsRepository {
         : await updateDraftDoc(this.db).all({ ...values, expectedRev })
     if (!row) return undefined
     const listedAt = row.listedAt ?? undefined
-    return { listedAt, changed: listedAt === doc.updatedAt }
+    return { listedAt, changed: !doc.text || listedAt === doc.updatedAt }
   }
 
   async clearDraftIfText(sessionId: SessionId, text: string): Promise<StoredDraftDoc | undefined> {
-    const [row] = await deleteDraftText(this.db).all({ sessionId, text })
+    const [row] = await clearDraftText(this.db).all({ sessionId, text })
     return row ? storedDraftDoc(row) : undefined
   }
 
   async restoreDraftIfEmpty(
     sessionId: SessionId,
     text: string,
+    stored: DraftEditRow,
   ): Promise<StoredDraftDoc | undefined> {
     if (!text) return undefined
-    const [row] = await restoreDraftText(this.db).all({ sessionId, text })
+    if (stored.doc?.text) return undefined
+    const doc: StoredDraftDoc = {
+      text,
+      updatedAt: stored.at,
+      rev: (stored.doc?.rev ?? 0) + 1,
+      origin: 'seed',
+      history: stored.doc?.history ?? [],
+    }
+    if (!stored.doc) return (await this.compareDraftDoc(sessionId, null, doc)) ? doc : undefined
+    const [row] = await restoreDraftText(this.db).all({
+      sessionId,
+      ...doc,
+      history: JSON.stringify(doc.history),
+      expectedRev: stored.doc.rev,
+    })
     return row ? storedDraftDoc(row) : undefined
   }
 }

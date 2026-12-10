@@ -3,7 +3,7 @@ import { asSessionId } from '@podium/model'
 import { autorun } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SocketHub } from '../socket-transport/socket-hub'
-import { DraftStore, DRAFTS_UI_KEY } from './draft-store'
+import { DRAFTS_UI_KEY, DraftStore } from './draft-store'
 
 const sid = asSessionId('s1'),
   other = asSessionId('s2')
@@ -102,6 +102,16 @@ describe('DraftStore durability', () => {
     expect(f.send).not.toHaveBeenCalled()
     f.drafts.adoptRemote(sid, { text: 'phone', rev: 5 })
     expect(f.drafts.get(sid)).toBe('phone')
+    f.drafts.dispose()
+  })
+
+  it('adopts a restored draft at the revision after an acknowledged clear', () => {
+    const f = fixture()
+    f.drafts.adoptRemote(sid, { text: 'before clear', rev: 1 })
+    f.drafts.set(sid, '')
+    f.drafts.adoptRemote(sid, { text: '', rev: 2 })
+    f.drafts.adoptRemote(sid, { text: 'recovered', rev: 3 })
+    expect(f.drafts.get(sid)).toBe('recovered')
     f.drafts.dispose()
   })
 

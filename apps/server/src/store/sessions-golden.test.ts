@@ -505,7 +505,7 @@ describe('setDraftDoc', () => {
     expect(docs[asSessionId('sess-1')]?.rev).toBe(2)
   })
 
-  it('DELETES the row on empty text, so a cleared draft never lingers', async () => {
+  it('keeps only the revision holder on clear, omitting it from draft lists', async () => {
     await put({ id: 'sess-1' })
     await sessions.setDraftDoc(asSessionId('sess-1'), {
       text: 'hello',
@@ -521,7 +521,8 @@ describe('setDraftDoc', () => {
       origin: null,
       history: [],
     })
-    // Absent, not an empty-text row: the same rule `setDraft` follows.
+    expect(await sessions.draftDocOf(asSessionId('sess-1'))).toMatchObject({ text: '', rev: 2 })
+    expect(await sessions.draftTimesOf([asSessionId('sess-1')])).toEqual(new Map())
     expect(await sessions.loadDraftDocs()).toEqual({})
     expect(await sessions.loadDrafts()).toEqual({})
   })
