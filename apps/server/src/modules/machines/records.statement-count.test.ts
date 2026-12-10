@@ -288,12 +288,13 @@ describe('statement counts of the machine record writes', () => {
     })
   })
 
-  it('a scan that finds nothing new writes nothing, whatever the machine holds', async () => {
-    // POD-6934: the setup's own deliveries now run before the count (they had spilled into it): 2 -> 1.
-    await expectConstantStatements(unchangedScan, 1)
+  it('an unchanged checkout report writes nothing, whatever the machine holds', async () => {
+    // The transaction reads the registry's roots and prefixes, plus the stored checkouts.
+    // It cannot reuse the outside cache: a rolled-back or foreign write must not supply roots.
+    await expectConstantStatements(unchangedScan, 3)
   })
 
-  it('a scan that finds one new worktree writes that one, whatever the machine holds', async () => {
+  it('a checkout report with one new worktree writes that one, whatever the machine holds', async () => {
     // POD-6769: the new checkout is built before the write and after it, in
     // place of one read of the stored copy (6 -> 7).
     // POD-6920: derived change capture (no build before the write; one drain after it): checkouts.applyReport (one new worktree) 7 -> 8.
@@ -304,7 +305,8 @@ describe('statement counts of the machine record writes', () => {
     // artefact from before the store split: the delivery is not awaited by the
     // write, its grants read started one microtask after the window closed, and
     // the split's extra await on the transaction's return moved it inside (8).
-    await expectConstantStatements(oneNewWorktree, 9)
+    // POD-8014/POD-8228: two fresh registry reads inside the report's transaction, 9 -> 11.
+    await expectConstantStatements(oneNewWorktree, 11)
   })
 })
 

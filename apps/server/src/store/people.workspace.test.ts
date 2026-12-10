@@ -280,6 +280,7 @@ describe('reads answer only their own workspace', () => {
       const other = otherOf(tag)
       const repos = store.repos
       const listed = await repos.listRepos()
+      expect(await repos.registeredRevision(machine())).toBe(2)
       expect(listed.map((row) => row.path).sort()).toEqual(
         [ROOT, `${ROOT}-scratch`, only(tag).root].sort(),
       )

@@ -442,6 +442,10 @@ const peopleGroup: Group = {
     repos: {
       read: async ({ store }) => ({
         all: await store.repos.listRepos(),
+        registeredRevisions: await Promise.all([
+          store.repos.registeredRevision(people.machine()),
+          store.repos.registeredRevision(people.machine(2)),
+        ]),
         prefix: await store.repos.prefixForPath(`${people.ROOT}/src`),
         branch: await store.repos.defaultParentBranchForRepoId(people.repoIdOf()),
       }),
