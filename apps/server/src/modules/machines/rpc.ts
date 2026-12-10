@@ -83,7 +83,6 @@ import {
 import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
 import { DEPLOYMENT, perf } from '../perf/registry'
-import type { PortableStateWriteFence } from '../server-transfer/portable-fence'
 import { type HandoffStageToken, stageTokenAsFrozenWireField } from '../sessions/handoff-transfer'
 import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
@@ -197,7 +196,6 @@ interface DaemonRpcDeps {
   machineNames(ids: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
   onlineMachineIds(): MachineId[]
   getSession(sessionId: SessionId): Promise<RpcSessionView | undefined>
-  portableStateFence?: PortableStateWriteFence
   /** The registered repository roots on a machine (POD-7501). A root-addressed file
    *  or repo-op request carries the one its root is under, for the daemon's
    *  realpath check; absent, every root-addressed request is refused. */
@@ -234,7 +232,6 @@ const USAGE = daemonRequestKind<{
   sources?: UsageSourceWire[]
 }>('us')
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
-const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
@@ -317,11 +314,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       ...(msg.sampledAt === undefined ? {} : { sampledAt: msg.sampledAt }),
       buckets: msg.buckets,
       ...(msg.sources === undefined ? {} : { sources: msg.sources }),
-    }),
-  imageUploadResult: (broker, machineId, msg) =>
-    void broker.settle(IMAGE_UPLOAD, msg.requestId, machineId, {
-      path: msg.path,
-      ...(msg.error === undefined ? {} : { error: msg.error }),
     }),
   transcriptReadResult: (broker, machineId, msg) =>
     void broker.settle(TRANSCRIPT_READ, msg.requestId, machineId, {
@@ -1206,45 +1198,6 @@ export class DaemonRpcService {
       (requestId) => ({ type: 'workspaceCleanRequest', requestId, repoPath }),
       machineId,
     )
-  }
-
-  /**
-   * Route an image upload to the owning daemon. The daemon writes the decoded
-   * base64 bytes to ~/.podium/uploads/<sessionId>/<id>.<ext> and returns the
-   * absolute path. Resolves with that path so the caller can insert it into a
-   * prompt — Claude Code reads images by path.
-   */
-  async uploadImage(input: {
-    sessionId: SessionId
-    filename: string
-    mimeType: string
-    dataBase64: string
-    /** Fallback target for a session that does not exist yet (POD-1203) — the
-     *  home composer attaches before its session is spawned. Ignored whenever
-     *  the session names a machine of its own. */
-    machineId?: MachineId
-  }): Promise<{ path: string; error?: string }> {
-    // The upload is written to (and read back by) the machine that runs the session,
-    // so the returned path is valid in that session's prompt.
-    const session = await this.deps.getSession(input.sessionId)
-    const write = async () =>
-      await this.request(
-        IMAGE_UPLOAD,
-        30_000,
-        () => ({ path: '' }),
-        (requestId) => ({
-          type: 'imageUploadRequest',
-          requestId,
-          sessionId: input.sessionId,
-          filename: input.filename,
-          mimeType: input.mimeType,
-          dataBase64: input.dataBase64,
-        }),
-        session?.machineId ?? input.machineId,
-      )
-    return this.deps.portableStateFence
-      ? await this.deps.portableStateFence.runWriter(write)
-      : await write()
   }
 
   /** The recorded segment path for a session's conversation, shaped for message

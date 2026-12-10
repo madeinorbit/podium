@@ -184,7 +184,7 @@ export async function sessionCommandCtx(
       ownerOf: async (sessionId) => (await sessions.sessionOwner(sessionId))?.owner,
       issues: asyncSessionIssueAccess(issues),
     },
-    rpc: () => modules.rpc,
+    placeShellImage: async (input) => await modules.shellImageUploads.place(principal, input),
     credentialSwitch: modules.credentialSwitch,
     ownership: await ownershipSnapshotFromMachines(modules.machines),
     // THE composition root's ledger (POD-382), never a fresh one: the plane's

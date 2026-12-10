@@ -97,7 +97,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   repoOpResult: ['rpc'],
   usageResult: ['rpc'],
-  imageUploadResult: ['rpc'],
   transcriptReadResult: ['rpc'],
   dirListResult: ['rpc'],
   handoffExportResult: ['rpc'],

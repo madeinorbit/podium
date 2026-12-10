@@ -1,4 +1,3 @@
-import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
 /**
@@ -29,28 +28,6 @@ export const DirListRequestMessage = z.object({
   repoRoot: z.string().optional(),
 })
 export type DirListRequestMessage = z.infer<typeof DirListRequestMessage>
-
-// Image upload: the web client sends the base64-encoded image; the daemon
-// writes it to ~/.podium/uploads/<sessionId>/<id>.<ext> and returns the
-// absolute path so it can be pasted into an agent prompt.
-export const ImageUploadRequestMessage = z.object({
-  type: z.literal('imageUploadRequest'),
-  requestId: z.string(),
-  sessionId: SessionIdField,
-  /** Original filename — informational only; the daemon derives the path from mime + id. */
-  filename: z.string(),
-  mimeType: z.string(),
-  /** Base64-encoded file contents. Capped at 10 MiB base64 (~7.5 MiB decoded). */
-  dataBase64: z.string().max(10 * 1024 * 1024),
-})
-export const ImageUploadResultMessage = z.object({
-  type: z.literal('imageUploadResult'),
-  requestId: z.string(),
-  /** Absolute path on the daemon host where the file was written. Empty on failure. */
-  path: z.string(),
-  /** Set when the daemon failed to write the file; absent on success. */
-  error: z.string().optional(),
-})
 
 export const FileReadAnswer = z.object({
   ok: z.boolean(),

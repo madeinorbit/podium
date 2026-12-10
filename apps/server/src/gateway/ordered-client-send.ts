@@ -320,7 +320,7 @@ export class OrderedClientSend implements PlaneSink {
         kind: 'frame',
         data,
         charge: Math.max(data.length * 2, Buffer.byteLength(data)),
-        compress: shouldCompressWebSocketFrame(data, msg),
+        compress: shouldCompressWebSocketFrame(data),
         lossy,
       }
     } catch {

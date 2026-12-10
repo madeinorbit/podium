@@ -17,6 +17,7 @@ export {
 } from './define'
 export { fileWriteStatus } from './file-write'
 export { folderCreateStatus, folderRenameStatus, repoCreateStatus } from './folders'
+export { uploadPlaceStatus } from './upload-place'
 export {
   HARNESS_COMMAND_STATUSES,
   harnessBackStatus,

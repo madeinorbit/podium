@@ -40,6 +40,11 @@ const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expec
     expected: { machineId: 'machine' },
   },
   {
+    kind: 'upload.place',
+    input: { sessionId: 'shell', fileId: 'server-id', filename: 'shot.png', mimeType: 'image/png', size: 12 },
+    expected: { filename: 'shot.png', mimeType: 'image/png', size: 12 },
+  },
+  {
     kind: 'session.launch',
     input: {
       agentKind: 'codex',

@@ -68,6 +68,7 @@ export const EFFECT_PUBLISHED_INPUT = {
       baseHash: { from: 'baseHash', when: 'truthy' },
     },
   },
+  'upload.place': { fields: { filename: 'filename', mimeType: 'mimeType', size: 'size' } },
   'session.handoff': { fields: { machineId: 'machineId' } },
   // A clone (a machine command since POD-8082) shows the repository and the folder, never a user
   // part of an address (`git@`); an address with a secret is never stored.
@@ -180,6 +181,7 @@ export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) =>
 export const SERVED_EFFECT_KINDS: readonly string[] = [
   'approval',
   'file.write',
+  'upload.place',
   'folder.scan',
   'issue.addSession',
   'issue.artifactAdd',

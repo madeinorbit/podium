@@ -161,6 +161,9 @@ export function useComposerAttachments(
           dataBase64: file.dataBase64,
           ...(options.destination === 'issue' ? { pending: true as const } : {}),
         })
+        if (result && 'refusal' in result) {
+          throw new Error(result.refusal.detail ?? 'This file could not be attached.')
+        }
         if (!result || !('path' in result)) throw new Error('upload refused')
         // A held upload answers its ref with no path (POD-2148). Otherwise an
         // empty path is a refusal wearing a success shape — the daemon answers

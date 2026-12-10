@@ -75,7 +75,6 @@ import {
   machineUseDecision,
 } from '../../machine-access'
 import type { IssueSessionLifecycle } from '../issue-session-lifecycle'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachineUseResolver } from '../machines/service'
 import type { SendDisposition } from '../messages/service'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
@@ -93,6 +92,7 @@ import {
   type SessionTargetRow,
 } from './session-access'
 import type { ExplicitWake } from './session-revival'
+import type { ShellImageUploadPort } from './upload-submit'
 import type { SessionSpawnResult } from './session-start'
 import type { CredentialSwitcher } from './switch-credential'
 // ---------------------------------------------------------------------------
@@ -171,10 +171,6 @@ export type MailSendPort = (input: {
   /** What the sender has on screen, for the message context providers (POD-7777). */
   focus?: SenderFocus
 }) => Promise<unknown>
-
-/** The daemon round-trip `uploadImage` is (bytes to the session's machine, an
- *  absolute path back). A `Pick` of the real service, not a restated signature. */
-export type SessionDaemonRpc = Pick<DaemonRpcService, 'uploadImage'>
 
 /**
  * THE LIFECYCLE ROUTES AS ADAPTERS (POD-6356, plan Global Constraints).
@@ -285,8 +281,8 @@ export interface SessionCommandDeps {
    *  path; shells keep the raw transport. Taxonomy, not a flag — renamed
    *  POD-4440 from `runtimeContractActive`, which read as the deleted switch. */
   isAgentDriven(sessionId: SessionId): Promise<boolean>
-  /** The legacy daemon control leg for pre-contract and cold-start uploads. */
-  rpc(): SessionDaemonRpc
+  /** A shell upload asks for a saved command, then waits on its database record. */
+  placeShellImage: ShellImageUploadPort
   /**
    * POD-6356. Every composed server has it (`sessionCommandCtx`), and then the
    * lifecycle routes act only through the path. It is absent only in the
@@ -1253,19 +1249,7 @@ export const SESSION_COMMAND_HANDLERS = {
       if ('reason' in staged) return { refusal: staged }
       return { path: staged.path, attachment: staged }
     }
-    const result = await ctx.deps
-      .rpc()
-      .uploadImage({ ...input, ...(machineId ? { machineId } : {}) })
-    if (result.error) {
-      throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: result.error })
-    }
-    if (!result.path) {
-      throw new TRPCError({
-        code: 'TIMEOUT',
-        message: 'no daemon answered the image upload request',
-      })
-    }
-    return result
+    return await ctx.deps.placeShellImage(input)
   },
 } satisfies Record<keyof typeof sessionCommandPlane.defs, Handler>
 

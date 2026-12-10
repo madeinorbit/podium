@@ -4,10 +4,9 @@
  * `sessions.uploadImage` puts bytes where the session will read them: held on
  * the server for an agent's next message (or a task not created yet), staged on
  * a headless agent's machine, or written to the session's machine by its
- * daemon. None of those is a synced row, so the upload is a plain command: the
- * front door, then the plane's own handler with its machine `use` gate, as the
- * caller. Its route keeps its schema and its answers (`trpc.ts`); the daemon's
- * TIMEOUT and INTERNAL_SERVER_ERROR shapes are the handler's, as POD-379 pins.
+ * daemon. The plain front door keeps its routing checks. The shell arm submits
+ * `effects.create` through `asSyncCommand` as the caller, then waits on the saved
+ * `upload.place` record. Its failures are attachment refusals with a useful sentence.
  */
 
 import { sessionCommandPlane } from '@podium/commands'

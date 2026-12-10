@@ -233,7 +233,7 @@ async function ctxFor(
       issues: asyncSessionIssueAccess(modules.issues),
       ...(opts.visibility ? { visibility: opts.visibility } : {}),
     },
-    rpc: () => modules.rpc,
+    placeShellImage: async (input) => await modules.shellImageUploads.place(principal, input),
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }

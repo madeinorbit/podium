@@ -610,7 +610,7 @@ const uploadImage: CommandDef = {
   },
   conflict: 'cmd',
   decision:
-    'trpc ONLY. No relay exposure: an agent already writes files on its own machine directly, so a relayed upload would be a second, weaker way to put bytes on a machine it may not use. Bounds are the router’s verbatim; the daemon-timeout and daemon-error shapes are preserved by the handler (TIMEOUT when no daemon answers, INTERNAL_SERVER_ERROR with the daemon’s message) because POD-379 pins both.',
+    'trpc ONLY. No relay exposure: an agent writes files on its own machine directly. Shell uploads stage bytes and create an upload.place machine command; the route waits on the saved status and answers a path or an attachment refusal with detail.',
 }
 
 /**

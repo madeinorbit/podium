@@ -1,16 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { createLogger } from '@podium/logger'
 import { FILE_READ_TOO_LARGE, MACHINE_QUERY_KINDS } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { stateDir } from '@podium/runtime/config'
 import { listDirSandboxed, readAssetSandboxed, readFileSandboxed } from '../file-access'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
-import { uploadFilePath } from '../upload'
-import type { ControlHandlers, DaemonContext } from './context'
-
-const log = createLogger('daemon:files')
+import type { ControlHandlers } from './context'
 
 function fileRefusal(error: string | undefined): void {
   if (
@@ -76,51 +67,8 @@ registerQueryKind(MACHINE_QUERY_KINDS.fileList, async (request) => {
   return result
 })
 
-async function handleImageUpload(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'imageUploadRequest' }>,
-): Promise<void> {
-  // Session ownership is intentionally NOT validated here: a client may upload
-  // an image before the agent PTY is live (e.g. pre-spawn or during reconnect).
-  // Async fs: decoding+writing a multi-MB base64 image synchronously blocked the
-  // whole daemon loop for the duration of the write (audit P0-4).
-  try {
-    const filePath = await ctx.portableStateFence.run(async () => {
-      const id = randomUUID()
-      const path = uploadFilePath(stateDir(), msg.sessionId, id, msg.mimeType, msg.filename)
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, Buffer.from(msg.dataBase64, 'base64'))
-      return path
-    })
-    ctx.send({
-      type: 'imageUploadResult',
-      requestId: msg.requestId,
-      path: filePath,
-    })
-  } catch (err) {
-    // Return an empty path + error so the router can throw INTERNAL_SERVER_ERROR
-    // (a write failure, not a timeout).
-    log.warn('image upload failed', { err, requestId: msg.requestId })
-    ctx.send({
-      type: 'imageUploadResult',
-      requestId: msg.requestId,
-      path: '',
-      error: String(err),
-    })
-  }
-}
-
-/** Sandboxed file access + image uploads. The read/write/list handlers all share
- *  the must-answer posture: a reject (ENOENT race, EACCES, decode failure) would
- *  otherwise be an unhandled rejection AND leave the server's pending resolver
- *  hanging until its 10s timeout (audit P0-1) — reply with an error result. */
-export const fileHandlers: Pick<
-  ControlHandlers,
-  'dirListRequest' | 'imageUploadRequest'
-> = {
-  imageUploadRequest: (ctx, msg) => {
-    void handleImageUpload(ctx, msg)
-  },
+/** Directory listing must answer even when its sandbox or filesystem refuses it. */
+export const fileHandlers: Pick<ControlHandlers, 'dirListRequest'> = {
   dirListRequest: (ctx, msg) => {
     void listDirSandboxed({
       root: msg.root,

@@ -320,6 +320,7 @@ import {
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
+import { shellImageUploads } from './modules/sessions/upload-submit'
 import { bridgeConfigChanged, SettingsService } from './modules/settings/service'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import { SyncWriteEntry } from './modules/sync-write/entry'
@@ -677,6 +678,7 @@ export interface RegistryModules {
    * commands on `syncWrite.registry`.
    */
   syncWrite: SyncWriteEntry
+  shellImageUploads: ReturnType<typeof shellImageUploads>
   /** Server-owned dock-shell mapping (POD-4436) — per user, per worktree → shell session. */
   dockShells: DockShellService
   /** Per-user event-stream read positions (POD-1380) — same shape, monotonic merge. */
@@ -1890,7 +1892,6 @@ export class SessionRegistry {
       machineName: async (id) => await machines.machineName(id),
       machineNames: async (ids) => await machines.machineNames(ids),
       onlineMachineIds: () => machines.onlineMachineIds(),
-      portableStateFence,
       repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
       worktreeCheckouts: async (machineId) =>
         (await this.store.checkouts.ofMachine(machineId)).filter((row) => row.kind === 'worktree'),
@@ -5054,6 +5055,10 @@ export class SessionRegistry {
       settings,
       layout,
       syncWrite,
+      shellImageUploads: shellImageUploads({
+        store: this.store,
+        submit: async (principal, input) => await syncWrite.submitDetailed(input, principal, 'trpc'),
+      }),
       dockShells,
 
       headless,

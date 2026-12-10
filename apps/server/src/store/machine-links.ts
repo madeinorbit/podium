@@ -49,6 +49,14 @@ const otherHolders = prepared((db, t) =>
     .prepare(),
 )
 
+const linkedMachineIds = prepared((db, t) =>
+  db
+    .select({ machineId: links(t).machineId })
+    .from(links(t))
+    .where(inWorkspace(links(t)))
+    .prepare(),
+)
+
 const hold = prepared((db, t) =>
   db
     .insert(links(t))
@@ -106,6 +114,11 @@ export class MachineLinksRepository {
       if (!found.has(row.holder)) found.set(row.holder, row.address)
     }
     return [...found].map(([other, address]) => ({ holder: other, address }))
+  }
+
+  /** The workspace's held links in one read, for row-based fleet selection. */
+  async machineIds(): Promise<MachineId[]> {
+    return (await linkedMachineIds(this.db).all()).map((row) => row.machineId)
   }
 
   /** `holder` holds the machine's link now: insert, or replace whoever held it. */

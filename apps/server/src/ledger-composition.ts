@@ -29,6 +29,7 @@ import './modules/fleet/folder-commands'
 // An approved operation on a machine (POD-8076): its end settles the approval record wherever
 // the command ends, the background worker's expiry and an api process's withdrawal included.
 import './modules/approvals/machine-operations'
+import './modules/sessions/upload-command'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

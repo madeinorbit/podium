@@ -167,7 +167,6 @@ const DISPATCH: Dispatcher = {
   // against the machine the request was sent to (POD-1175).
   repoOpResult: toRpc,
   usageResult: toRpc,
-  imageUploadResult: toRpc,
   transcriptReadResult: toRpc,
   dirListResult: toRpc,
   handoffExportResult: toRpc,

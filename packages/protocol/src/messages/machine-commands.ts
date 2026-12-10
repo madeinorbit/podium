@@ -45,7 +45,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `repo.clone` clones a repository onto the machine (POD-8082);
  * `machine.uninstall` removes Podium from the machine (POD-8116, `uninstall.ts`);
  * `machine.update`, `machine.channel`, `machine.stop` and `machine.set-server` run an operation
- * on the machine a person approved (POD-8076).
+ * on the machine a person approved (POD-8076);
+ * `upload.place` writes a staged shell attachment (POD-8063).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -72,6 +73,7 @@ export const MACHINE_COMMAND_KINDS = [
   'machine.channel',
   'machine.stop',
   'machine.set-server',
+  'upload.place',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -316,6 +318,33 @@ export const RepoCloneCommandResult = z.object({
   detail: z.string().max(2000).optional(),
 })
 export type RepoCloneCommandResult = z.infer<typeof RepoCloneCommandResult>
+/** A shell attachment keeps the previous 10 MiB base64 limit (7.5 MiB of bytes). */
+export const UPLOAD_PLACE_MAX_BYTES = (10 * 1024 * 1024 * 3) / 4
+export const UPLOAD_PLACE_BYTES_FILE = 'bytes'
+
+/**
+ * Place a shell attachment on its machine. The bytes are a staged command file; the body
+ * contains only metadata. `fileId` is minted once by the server, so a repeated run uses the
+ * same destination. A session's uploads run in order in `upload:<session id>`.
+ */
+export const UploadPlaceCommandBody = z.object({
+  sessionId: z
+    .string()
+    .min(1)
+    .max(512)
+    .regex(/^[^/\\]+$/)
+    .refine((id) => id !== '.' && id !== '..')
+    .optional(),
+  filename: z.string().max(4096),
+  mimeType: z.string().max(256),
+  size: z.number().int().nonnegative().max(UPLOAD_PLACE_MAX_BYTES),
+  fileId: z.string().uuid(),
+})
+export type UploadPlaceCommandBody = z.infer<typeof UploadPlaceCommandBody>
+
+/** The path is ready before the client app sends the message with this attachment. */
+export const UploadPlaceCommandResult = z.object({ path: z.string().min(1).max(4096) })
+export type UploadPlaceCommandResult = z.infer<typeof UploadPlaceCommandResult>
 
 /**
  * AN OPERATION ON THE MACHINE A PERSON APPROVED (POD-8076): an agent asked for it with

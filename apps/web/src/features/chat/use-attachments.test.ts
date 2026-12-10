@@ -87,6 +87,23 @@ describe('useAttachments drag cursor (POD-1595 review)', () => {
 })
 
 describe('useAttachments', () => {
+  it('refuses an image over 7.5 MiB before reading or uploading it', async () => {
+    const file = new File(['image'], 'large.png', { type: 'image/png' })
+    Object.defineProperty(file, 'size', { value: 7.5 * 1024 * 1024 + 1 })
+    const { result } = renderHook(() => useAttachments({ sessionId, trpc }))
+    await act(async () => await result.current.processFiles([file]))
+    expect(result.current.attachments[0]).toMatchObject({ state: 'failed', error: 'The image is too large to attach (maximum 7.5 MiB).' })
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
+  it('shows the offline refusal sentence on the chip', async () => {
+    mutate.mockResolvedValueOnce({ refusal: { reason: 'unsupported', detail: 'Test machine is offline; the image was not uploaded' } })
+    const { result } = renderHook(() => useAttachments({ sessionId, trpc }))
+    await act(async () => await result.current.processFiles([new File(['image'], 'shot.png', { type: 'image/png' })]))
+    expect(result.current.attachments[0]).toMatchObject({ state: 'failed', error: 'Test machine is offline; the image was not uploaded' })
+    expect(result.current.ready().paths).toEqual([])
+  })
+
   it('holds a new task’s file on the server and readies its pathless ref (POD-2148)', async () => {
     const ref = { id: 'up-1', filename: 'shot.png', mediaType: 'image/png', kind: 'image' as const }
     mutate.mockImplementationOnce(async () => ({ path: '', attachment: ref }))

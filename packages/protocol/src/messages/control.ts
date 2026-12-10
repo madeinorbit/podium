@@ -4,7 +4,7 @@ import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './b
 import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import { RepoOpRequestMessage } from './discovery'
-import { DirListRequestMessage, ImageUploadRequestMessage } from './files'
+import { DirListRequestMessage } from './files'
 import {
   HandoffBindingFinalizeRequestMessage,
   HandoffChunkReadRequestMessage,
@@ -108,7 +108,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   HeadlessTurnAckMessage,
   UsageRequestMessage,
   UpdateGrantMessage,
-  ImageUploadRequestMessage,
   SpawnMessage,
   ReattachMessage,
   KillMessage,

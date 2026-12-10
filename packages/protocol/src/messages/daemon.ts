@@ -5,7 +5,7 @@ import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-op
 import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import { RepoOpResultMessage } from './discovery'
-import { DirListResultMessage, ImageUploadResultMessage } from './files'
+import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import {
   HandoffBindingFinalizeResultMessage,
@@ -103,7 +103,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   WorkspaceImportResultMessage,
   WorkspaceCleanResultMessage,
   UsageResultMessage,
-  ImageUploadResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,
   BindMessage,

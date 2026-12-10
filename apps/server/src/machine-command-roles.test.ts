@@ -24,6 +24,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/repos/clone-command.ts'),
   join(SRC, 'modules/fleet/folder-commands.ts'),
   join(SRC, 'modules/fleet/uninstall-command.ts'),
+  join(SRC, 'modules/sessions/upload-command.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
@@ -90,6 +91,10 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
       expect(commandStatusOf(name)?.cancel).toBe('before-start')
     }
     expect(machineCommandKinds.get('repo.create')?.status?.ended).toBeDefined()
+    const upload = machineCommandKinds.get('upload.place')
+    expect(upload?.files?.in?.bytes).toMatchObject({ maxBytes: 7.5 * 1024 * 1024, removeAt: 'command-end' })
+    expect(upload?.status?.request?.stage).toBeTypeOf('function')
+    expect(commandStatusOf('upload.place')?.title).toBe('Upload image')
   })
 
   it('loading the data composition defines repo.clone, its status, its request and its end', async () => {

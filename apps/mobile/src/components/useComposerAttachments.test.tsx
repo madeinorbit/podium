@@ -70,7 +70,7 @@ describe('composer attachment session boundary', () => {
     })
     act(() => api?.accept([picked('one.png')]))
     await waitFor(() => expect(api?.attachments[0]?.state).toBe('failed'))
-    expect(api?.attachments[0]?.error).toBe('upload refused')
+    expect(api?.attachments[0]?.error).toBe('The session is still starting.')
     expect(api?.attachments[0]?.path).toBeUndefined()
   })
 

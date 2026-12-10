@@ -104,7 +104,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   workspaceImportRequest: 'refuse',
   workspaceCleanRequest: 'refuse',
   usageRequest: 'refuse',
-  imageUploadRequest: 'refuse',
   transcriptMirrorRead: 'refuse',
   transcriptRead: 'refuse',
   dirListRequest: 'refuse',

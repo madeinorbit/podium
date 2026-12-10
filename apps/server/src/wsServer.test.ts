@@ -45,15 +45,10 @@ describe('websocket compression eligibility', () => {
     expect(shouldCompressWebSocketFrame(new Uint8Array(WS_COMPRESSION_MAX_BYTES + 1))).toBe(false)
   })
 
-  it('skips base64 image uploads', () => {
-    const bytes = 'x'.repeat(WS_COMPRESSION_MIN_BYTES)
-    expect(shouldCompressWebSocketFrame(bytes, { type: 'imageUploadRequest' })).toBe(false)
-  })
-
   it('keeps reconnect bootstraps and multi-megabyte work off the event loop', () => {
     const eligible = 'x'.repeat(WS_COMPRESSION_MAX_BYTES)
-    expect(shouldCompressWebSocketFrame(eligible, { type: 'feedDelta' })).toBe(true)
-    expect(shouldCompressWebSocketFrame(`${eligible}x`, { type: 'feedDelta' })).toBe(false)
+    expect(shouldCompressWebSocketFrame(eligible)).toBe(true)
+    expect(shouldCompressWebSocketFrame(`${eligible}x`)).toBe(false)
   })
 })
 

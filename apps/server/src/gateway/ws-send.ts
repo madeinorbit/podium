@@ -59,23 +59,16 @@ export const WS_COMPRESSION_MIN_BYTES = 1024
 export const WS_COMPRESSION_MAX_BYTES = 256 * 1024
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
-function mustStayIdentity(msg: unknown): boolean {
-  if (!msg || typeof msg !== 'object') return false
-  return (msg as { type?: unknown }).type === 'imageUploadRequest'
-}
-
 export function shouldCompressWebSocketFrame(
   bytes: string | ArrayBufferView,
-  msg?: unknown,
 ): boolean {
-  if (mustStayIdentity(msg)) return false
   const byteLength = typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.byteLength
   return byteLength >= WS_COMPRESSION_MIN_BYTES && byteLength <= WS_COMPRESSION_MAX_BYTES
 }
 
 export function safeSend(ws: SendSocket, msg: Parameters<typeof encodeFn>[0], limit: number): void {
   const bytes = encode(msg)
-  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes, msg))
+  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes))
 }
 
 /** Lossy stream send: pressure drops this frame and NEVER terminates the socket. */
@@ -87,7 +80,7 @@ export function safeSendLossy(
   if (ws.readyState !== 1 /* OPEN */ || ws.bufferedAmount > limit) return false
   try {
     const bytes = encode(msg)
-    ws.send(bytes, shouldCompressWebSocketFrame(bytes, msg))
+    ws.send(bytes, shouldCompressWebSocketFrame(bytes))
     return true
   } catch {
     return false
