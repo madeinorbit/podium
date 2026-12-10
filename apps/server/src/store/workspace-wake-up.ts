@@ -310,7 +310,6 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.memberAccessListeners,
       this.visibilityListeners,
       this.effectListeners,
-      this.notificationListeners,
       this.credentialListeners,
     ])
       count += listeners.get(workspaceId)?.size ?? 0

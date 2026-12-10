@@ -351,7 +351,12 @@ describe('composeData and composeLive on SQLite', () => {
     // end handlers get the data composition's ledger.
     process_.memberOfRequest.install(api.memberOfRequest)
     await startInstallation(process_, api)
-    machine = await composeLive(process_, api)
+    // Held for the test's whole life: no host, so no hold to release.
+    machine = await composeLive(process_, api, {
+      releaseData: () => {},
+      effect: async () => () => {},
+      recovery: async () => () => {},
+    })
     expect(commandEndedContext(machine.registry.sessionStore).ledger).toBe(api.ledger)
   })
   it('folder requests build from api rows and register from a second worker store with no live composition', async () => {

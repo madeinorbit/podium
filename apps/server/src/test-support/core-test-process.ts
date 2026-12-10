@@ -1064,12 +1064,9 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
-/** The memory refresh reads a core without a live composition answers: the store's rows. */
+/** A core without a live composition answers no memory refresh op. */
 const storeOnlyMemoryRefresh = {
   async run(op: CoreTestCommand & { type: 'memoryRefresh' }): Promise<unknown> {
-    if (op.op === 'telegramState') return (await store.telegramPoll.state()) ?? null
-    if (op.op === 'telegramNext')
-      return (await store.telegramPoll.next(op.botId, op.chatId)) ?? null
     throw new Error(
       `memory refresh ${op.op} needs a live composition, which this core does not hold`,
     )
