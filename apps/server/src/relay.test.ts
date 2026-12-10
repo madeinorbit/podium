@@ -54,7 +54,6 @@ import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { dispatchSessionCommand } from './modules/sessions/command-plane'
 import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
-import { ShippingService } from './modules/shipping/service'
 import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionRow } from './store'
@@ -105,10 +104,9 @@ it('serves after hydration while recovery passes run, then drains them before di
   })
   const passes = [
     vi.spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection').mockReturnValue(held),
-    vi.spyOn(ShippingService.prototype, 'reconcile').mockReturnValue(held),
   ]
   // 4746fde13f moved credential expiry to a worker job; only the
-  // runtime-board and shipping recovery passes remain owned by this registry.
+  // runtime-board recovery remains owned by this registry.
   const store = await openTestStore(':memory:')
   let registry: SessionRegistry | undefined
   let failure: unknown

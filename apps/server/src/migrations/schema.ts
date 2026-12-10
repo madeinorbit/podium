@@ -80,21 +80,13 @@
  *    a table rebuild on SQLite for no behaviour change. A SQL default is a
  *    database literal, the same reason `$type<>` goes after `.default(…)` above.
  *
- *  - **`mode: 'json'` is kept on exactly five columns**, the ones the corrupt-blob
- *    oracle (POD-3245) found throw today WITH THE THROW INTENDED:
- *    `ship_steps.input_fence`, `ship_train_manifests.provider_ref` and
- *    `.validation_profile`, `ship_train_members.delivery_depends_on`, and
- *    `ship_orders.validation_profile`. The other eighteen are plain `text`,
- *    because drizzle's JSON column throws on a corrupt value and their contract
- *    is to QUARANTINE it or to pass it straight through — behaviour pinned per
- *    case by the oracle, including `ship_orders.descendant_manifest` and
- *    `.current_integration_receipt` (per-row), the three passthrough columns
+ *  - JSON payloads stay plain `text`: their contract is to quarantine corrupt
+ *    values or pass them straight through, as pinned by the corrupt-blob oracle
+ *    (POD-3245). The passthrough columns include
  *    (`settings_audit_events.detail_json`/`.redacted_paths`,
  *    `podium_events.payload`), `workflow_events.payload_json` (no store reader,
- *    by design — the conversion must not add one), and `ship_holds.actions`,
- *    which throws by accident and keeps doing so until its own bug is fixed
- *    outside this epic. A converted repository reads these as `string` and parses
- *    through the quarantining helper it already uses.
+ *    by design — the conversion must not add one). A repository reads these as
+ *    `string` and parses through the quarantining helper it already uses.
  */
 
 /**
@@ -2303,7 +2295,7 @@ export const issues = sqliteTable(
       .where(sql`${table.agentProfileId} IS NOT NULL`),
     check(
       'issues_check_1',
-      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'shipping', 'verifying', 'done')`,
+      sql`stage IN ('proposed', 'backlog', 'planning', 'in_progress', 'review', 'done')`,
     ),
     check('issues_check_2', sql`priority BETWEEN 0 AND 4`),
     check('issues_check_3', sql`type IN ('task', 'phase', 'decision')`),

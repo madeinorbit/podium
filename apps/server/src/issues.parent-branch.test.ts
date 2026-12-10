@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { checkedOutBranch, defaultParentBranchFor } from './modules/issues/service/parent-branch'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import { CompatibilityShippingPolicyResolver } from './modules/shipping/policy'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
@@ -343,17 +342,6 @@ describe('landing base (POD-2065)', () => {
     expect(await instance.svc.reports.store.landingBase('/r')).toBe('dev')
     const none = await harness({ defaultParentBranch: '', refs: [] })
     expect(await none.svc.reports.store.landingBase('/r')).toBe('main')
-  })
-
-  it('hands the shipping policy the issue, so its default can be per repository', async () => {
-    const policy = new CompatibilityShippingPolicyResolver((issue) =>
-      issue.repoPath === '/r' ? 'tf.dev' : 'main',
-    )
-    const issue = { parentBranch: '', repoPath: '/r' } as IssueReport
-    expect((await policy.resolve(issue)).targetBranch).toBe('tf.dev')
-    expect((await policy.resolve({ ...issue, parentBranch: 'issue/7' })).targetBranch).toBe(
-      'issue/7',
-    )
   })
 })
 

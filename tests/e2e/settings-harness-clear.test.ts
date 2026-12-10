@@ -239,12 +239,12 @@ describe('optional instance resets through the web save and HTTP transport', () 
   }
   const instanceClears = Object.fromEntries(Object.keys(configured).map((path) => [path, null]))
   const harnesses = Object.fromEntries(
-    ['coding', 'background', 'shipwright'].map((role) => [`roles.${role}.harness`, 'codex']),
+    ['coding', 'background'].map((role) => [`roles.${role}.harness`, 'codex']),
   )
   // A role's chosen credential (credential management §9) is a personal choice
   // like its harness: absent from the defaults, so a reset clears it.
   const credentials = Object.fromEntries(
-    ['coding', 'background', 'shipwright'].map((role) => [
+    ['coding', 'background'].map((role) => [
       `roles.${role}.credentialId`,
       'cred_settings-reset',
     ]),

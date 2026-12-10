@@ -294,7 +294,7 @@ describe('the derived path sets find something', () => {
     expect(personal.length).toBeGreaterThan(0)
     expect(personal).not.toContain('sidebar.groupByRepo')
     expect(personal).toContain('roles.coding.model')
-    expect(personal).toContain('roles.shipwright.model')
+    expect(personal).toContain('roles.coding.model')
     expect(personal).toContain('autoContinue.promptDismissed')
   })
 

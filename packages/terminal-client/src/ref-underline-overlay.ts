@@ -33,7 +33,6 @@ export const REF_STATUS_ACCENT: Readonly<Record<IssueStatus, string>> = {
   // the React StageGlyph and the markdown `.ref-link` chip.
   in_progress: 'rgb(59, 130, 246)',
   review: 'rgb(14, 165, 233)',
-  shipping: 'rgb(139, 92, 246)',
   done: 'var(--success, #22c55e)',
   cancelled: 'var(--muted-foreground, #94a3b8)',
   duplicate: 'var(--muted-foreground, #94a3b8)',

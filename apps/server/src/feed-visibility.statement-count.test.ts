@@ -1,24 +1,18 @@
 /**
  * Feed scoping runs a fixed number of statements, whatever the batch size
  * [POD-6149, server-data rule 8]: the prefetch for a change batch reads each
- * table once, and a lane departure reads its member issues together. Grant
- * edges come from the grants table (POD-6155): one grouped read per resource
- * kind for a batch, one for a lane's members, never one per subject.
+ * table once. Grant edges come from the grants table (POD-6155): one
+ * grouped read per resource kind for a batch, never one per subject.
  */
 
-import { createHash } from 'node:crypto'
 import {
   asIssueId,
   asMachineId,
-  asRepoId,
-  asShipOrderId,
   asUserId,
   firstAdminMemberId,
   issueDepId,
-  type ShipOrder,
-  shipLaneId,
 } from '@podium/model'
-import type { EntityRef, VisibilityAnchorPort } from '@podium/sync'
+import type { EntityRef } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
 import { makeFeedVisibility } from './feed-visibility'
@@ -27,20 +21,8 @@ import { openTestStore } from './test-support/open-test-store'
 import { testStoreRecords } from './test-support/record-writer'
 import { expectConstantStatements, type StatementPin } from './test-support/statement-count'
 
-/** One row's edge through the batched anchor port. */
-const edgeOf = async (anchors: VisibilityAnchorPort, ref: EntityRef) =>
-  (await anchors.visibilityEdges([ref]))[0] ?? null
-
 const owner = asUserId('owner')
 const reader = asUserId('reader')
-
-const PROFILE = {
-  id: 'default',
-  argv: ['bun', 'run', 'test'],
-  cwd: 'integration-root' as const,
-  timeoutMs: 60_000,
-  resourceLocks: [] as string[],
-}
 
 const issueRow = (id: string, seq: number) => ({
   id: asIssueId(id),
@@ -52,7 +34,7 @@ const issueRow = (id: string, seq: number) => ({
   visibility: 'personal' as const,
   createdByActor: firstAdminMemberId(),
   createdByOnBehalfOf: firstAdminMemberId(),
-  stage: 'shipping',
+  stage: 'review',
   worktreePath: null,
   branch: `issue/${id}`,
   parentBranch: 'main',
@@ -90,32 +72,6 @@ const issueRow = (id: string, seq: number) => ({
   archived: false,
 })
 
-const order = (id: string, issueId: string, repo: string): ShipOrder =>
-  ({
-    id: asShipOrderId(id),
-    issueId: asIssueId(issueId),
-    descendantManifest: [],
-    repoId: asRepoId(repo),
-    repoPath: '/r',
-    machineId: asMachineId('machine-1'),
-    targetBranch: 'main',
-    destination: 'local:main',
-    approvedBaseSha: 'base',
-    approvedHeadSha: `head-${id}`,
-    deliveryDependsOn: [],
-    requestedBy: {
-      actor: { kind: 'user', id: firstAdminMemberId() },
-      onBehalfOf: firstAdminMemberId(),
-    },
-    requestedAt: '2026-08-12T10:00:00.000Z',
-    policyId: 'default',
-    validationProfile: PROFILE,
-    validationProfileDigest: createHash('sha256').update(JSON.stringify(PROFILE)).digest('hex'),
-    closeMode: 'after-destination',
-    state: 'queued',
-    stateChangedAt: '2026-08-12T10:00:00.000Z',
-  }) as ShipOrder
-
 interface Fixture {
   store: SessionStore
   policy: ReturnType<typeof makeFeedVisibility>
@@ -123,23 +79,14 @@ interface Fixture {
 }
 
 /**
- * `size` issues, each with one queued order in its own lane (`repo-i`), plus
- * `size` orders queued in ONE shared lane (`repo-shared`) whose first issue is
- * shared with the reader.
+ * Two sets of `size` issues, with the first issue in the second set
+ * explicitly shared with the reader.
  */
 async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   for (let i = 0; i < size; i++) {
     await store.issues.upsertIssue(fixtureWriteScope(), issueRow(`iss_${i}`, i + 1))
-    await store.shipping.createOrder(
-      fixtureWriteScope(),
-      order(`order-${i}`, `iss_${i}`, `repo-${i}`),
-    )
     await store.issues.upsertIssue(fixtureWriteScope(), issueRow(`shared_${i}`, size + i + 1))
-    await store.shipping.createOrder(
-      fixtureWriteScope(),
-      order(`shared-order-${i}`, `shared_${i}`, 'repo-shared'),
-    )
   }
   await store.grants.upsert({
     resourceKind: 'issue',
@@ -168,8 +115,6 @@ const batchRefs = (size: number): EntityRef[] => [
   { entity: 'issueProjection', entityId: 'shared_0' },
   ...Array.from({ length: size }, (_, i): EntityRef[] => [
     { entity: 'issueProjection', entityId: `iss_${i}` },
-    { entity: 'shipOrder', entityId: `order-${i}` },
-    { entity: 'shipLane', entityId: shipLaneId(asRepoId(`repo-${i}`), 'local:main') },
     { entity: 'session', entityId: `session-${i}` },
     { entity: 'conversation', entityId: `resume-${i}` },
     { entity: 'automation', entityId: `automation-${i}` },
@@ -198,14 +143,6 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
         async (f) => await f.policy.state.forBatch!(batchRefs(f.size)),
         (state, f) => {
           const s = state as Awaited<ReturnType<NonNullable<typeof f.policy.state.forBatch>>>
-          const lane: EntityRef = {
-            entity: 'shipLane',
-            entityId: shipLaneId(asRepoId(`repo-${f.size - 1}`), 'local:main'),
-          }
-          // Every member reads every task, and so every lane holding one (design
-          // §2.2, §4.1; POD-6288 6d0dc46741): no grant edge decides any more.
-          expect(s.mayRead(owner, lane)).toBe(true)
-          expect(s.mayRead(reader, lane)).toBe(true)
           expect(s.mayRead(owner, { entity: 'automation', entityId: 'automation-0' })).toBe(false)
           expect(s.mayRead(reader, { entity: 'issueProjection', entityId: 'shared_0' })).toBe(true)
           expect(s.mayRead(reader, { entity: 'issueProjection', entityId: 'iss_0' })).toBe(true)
@@ -224,7 +161,6 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
       { entity: 'issueProjection', entityId: 'iss_0' },
       { entity: 'issueProjection', entityId: 'iss_1' },
       { entity: 'issueProjection', entityId: 'shared_0' },
-      { entity: 'shipOrder', entityId: 'shared-order-0' },
       { entity: 'session', entityId: 'session-0' },
     ]
     await expectConstantStatements(
@@ -248,15 +184,10 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
               { entity: 'issueDescription', entityId: 'iss_0' },
               { entity: 'issueGitState', entityId: 'iss_0' },
               { entity: 'issueDep', entityId: issueDepId('iss_0', 'shared_0', 'blocked-by') },
-              { entity: 'shipOrder', entityId: 'order-0' },
-              { entity: 'shipLane', entityId: shipLaneId(asRepoId('repo-0'), 'local:main') },
               { entity: 'effect', entityId: 'eff-0' },
             ])
             expect(edges[1]).toBeNull()
-            // The departed order's lane still holds tasks, which every member
-            // reads (design §2.2; POD-6288), so nobody loses it.
             expect(edges[3]).toBeNull()
-            expect(edges[4]).toBeNull()
             // The subjects' records as the tables hold them; the issue has no
             // git observation, so that subject has no record.
             expect(values[0]).toMatchObject({ id: 'iss_0' })
@@ -285,13 +216,6 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
             actorId: owner,
             onBehalfOf: owner,
           })
-          await f.store.shipping.transitionOrder(
-            fixtureWriteScope(),
-            'shared-order-0',
-            'queued',
-            'cancelled',
-            '2026-08-12T11:00:00.000Z',
-          )
           // An effect record on every issue: the edge reads only the batch's (POD-6401).
           for (let i = 0; i < f.size; i++) {
             await f.store.effects.insert(
@@ -315,50 +239,8 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
           return f
         },
       },
-      // Shared task rows need no grant query; incoming live-effect projection
-      // adds one read.
-      // (The base ran 18, not its pinned 14: the four panel kinds' reads of
-      // POD-6778 were never pinned.)
-      // RE-PINNED 18 -> 28 FOR POD-6770: the subjects' current values are built
-      // from the model tables, one `build` per kind the subjects name (the
-      // issue and its labels, its bodies, its git state, its edges, the order
-      // with its holds and receipt, the lane's plan, the effect), where one
-      // grouped read of the stored copy answered them all.
-      // RE-PINNED 28 -> 29 FOR POD-6921: the bodies are two kinds now
-      // (`issueBrief`, `issueDescription`), each built by its own `build`, so
-      // the issue rows are read once more. Still one read per kind, at any size.
-      // Removing the unused event projection removes its two window reads: 29 -> 27.
+      // Issue bodies, dependencies and live effects use one grouped read per kind.
       27,
-    )
-  })
-
-  it('a lane departure reads the lane members together', async () => {
-    await expectConstantStatements(
-      {
-        ...pin(
-          'laneDepartureEdge',
-          async (f) =>
-            await edgeOf(f.policy.anchors, { entity: 'shipOrder', entityId: 'shared-order-0' }),
-          // The lane still holds tasks, which every member reads (design §2.2;
-          // POD-6288): the departure takes it from nobody.
-          (edge) => expect(edge).toBeNull(),
-        ),
-        setup: async (size) => {
-          const f = await fixture(size)
-          await f.store.shipping.transitionOrder(
-            fixtureWriteScope(),
-            'shared-order-0',
-            'queued',
-            'cancelled',
-            '2026-08-12T11:00:00.000Z',
-          )
-          return f
-        },
-      },
-      // 5 reads. RE-PINNED 6 -> 5 FOR POD-6341: the member issues' grants are
-      // no longer read, since every member reads every task (design §2.2,
-      // §4.1; POD-6288).
-      5,
     )
   })
 })

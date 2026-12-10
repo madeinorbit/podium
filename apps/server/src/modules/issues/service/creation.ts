@@ -60,9 +60,6 @@ export async function createIssueRow(
   prepared: { readonly parentId?: IssueId; readonly agentProfileId?: string } = {},
 ): Promise<{ row: IssueRow; wire: IssueProjection }> {
   const now = deps.now ?? (() => new Date().toISOString())
-  if ((input as { stage?: string }).stage === 'shipping') {
-    throw new IssueRefusal('shipping stage is system-owned and requires a ship order')
-  }
   // Same gate as `update` below, at the other door an issue can be homed
   // through (`podium issue create --machine`, the new-issue dialog):
   // POD-2700 §2.5 lists issue homing as an enforcement site, and refusing only

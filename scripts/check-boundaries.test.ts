@@ -1116,12 +1116,12 @@ describe('manifest-plane-leak — the browser barrel does not reach the daemon p
     // and every hand-listed assertion stayed green because none knew to grow.
     const root = plant({
       ...CLEAN,
-      'packages/protocol/src/daemon.ts': `export * from './messages/runtime'\nexport * from './messages/shipping'\n`,
-      'packages/protocol/src/messages/shipping.ts': `export const ShipEffect = 1\n`,
-      'packages/protocol/src/messages/sync.ts': `import { ShipEffect } from './shipping'\nexport const Sync = ShipEffect\n`,
+      'packages/protocol/src/daemon.ts': `export * from './messages/runtime'\nexport * from './messages/control-event'\n`,
+      'packages/protocol/src/messages/control-event.ts': `export const ControlEvent = 1\n`,
+      'packages/protocol/src/messages/sync.ts': `import { ControlEvent } from './control-event'\nexport const Sync = ControlEvent\n`,
     })
     expect(checkPlaneLeakAll(root).map((x) => x.specifier)).toEqual([
-      'packages/protocol/src/messages/shipping.ts',
+      'packages/protocol/src/messages/control-event.ts',
     ])
   })
 
@@ -1633,15 +1633,6 @@ describe('sql-raw-literal (POD-3252 rule 16)', () => {
         'const term = sql.raw(userInput)',
       ),
     ).toEqual([])
-  })
-
-  it('keeps an approved constant marker attached across formatting', () => {
-    const approved = 'apps/server/src/store/shipping.ts'
-    const marker = '// CONSTANT-IDENTIFIER STATEMENT POD-5612'
-    const call = 'const term = sql.raw(ACTIVE_SHIP_ORDER_TERM)'
-    expect(checkSqlRawLiteral(approved, `${marker}\n${call}`)).toEqual([])
-    expect(checkSqlRawLiteral(FILE, `${marker}\n${call}`)).toHaveLength(1)
-    expect(checkSqlRawLiteral(approved, `${marker}\nconst unrelated = 1\n${call}`)).toHaveLength(1)
   })
 
   it('is quiet on the REAL repository — the control', () => {

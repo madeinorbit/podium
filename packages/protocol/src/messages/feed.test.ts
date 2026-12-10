@@ -113,11 +113,11 @@ const delta = (
 })
 
 describe('the v2 change row composes the shared vocabulary', () => {
-  it('has all twenty entity arms, so the per-arm loops below are not vacuous', () => {
+  it('has all eighteen entity arms, so the per-arm loops below are not vacuous', () => {
     // The counterfactual guard POD-305 named: if `.options` stopped resolving,
-    // every loop here would iterate nothing and pass silently. Fourteen, and
+    // every loop here would iterate nothing and pass silently. Twelve, and
     // POD-6676's six synced records.
-    expect(arms).toHaveLength(20)
+    expect(arms).toHaveLength(18)
     expect(arms.map(kindOf).sort()).toEqual(Object.keys(PAYLOAD_OF_KIND).sort())
   })
 

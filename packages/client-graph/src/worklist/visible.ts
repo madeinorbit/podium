@@ -1345,8 +1345,8 @@ export interface HeldIssue extends Omit<IssueVisibility, 'unread'> {
 
 /** Not excluded (`isExcluded`): an absent flag reads as unset, as the rule reads it. */
 const NOT_EXCLUDED = { archived: { not: true }, deletedAt: { empty: true } } as const
-/** Not `proposed` and not `shipping` (system custody): stages the rule excludes. */
-const SHOWN_STAGE = { not: { in: ['proposed', 'shipping'] } } as const
+/** Not `proposed`: the stage the rule excludes. */
+const SHOWN_STAGE = { not: { in: ['proposed'] } } as const
 /** Finished (`isFinished`): done, or closed with a reason. */
 const FINISHED = [{ stage: 'done' }, { stage: SHOWN_STAGE, closedReason: { not: { empty: true } } }] as const
 
@@ -1391,7 +1391,7 @@ export const SIDEBAR_CANDIDATES = {
     // The sidebar collection's rule, the stages the worklist excludes aside.
     {
       ...NOT_EXCLUDED,
-      stage: { in: SIDEBAR_STAGES.filter((stage) => stage !== 'shipping') },
+      stage: { in: SIDEBAR_STAGES },
       closedReason: { empty: true },
     },
     ...FINISHED.map((finished) => ({ ...NOT_EXCLUDED, ...finished, audience: 'human' }) as const),

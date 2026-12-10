@@ -1482,7 +1482,6 @@ export class SessionStore {
   readonly automations: AutomationsRepository
   /** One-shot effects as data (ADR 12 D5 E2, POD-6357). */
   readonly effects: EffectsRepository
-  /** Normalized, restart-safe Shipping aggregate family. */
   /** Durable long-running operations (POD-2097) — updates now, server moves later. */
   readonly updateRecovery: UpdateRecoveryStore
   readonly operations: OperationStore

@@ -28,9 +28,6 @@ vi.mock('@podium/client-graph/shell-views', () => ({
       get active() {
         return read()
       },
-      get shipping() {
-        return read()
-      },
     }
     return {
       dock,
@@ -73,7 +70,6 @@ afterEach(() => {
 
 const live = [
   ['useShellDock', reads.useShellDock],
-  ['useShellShipping', reads.useShellShipping],
   ['useShellWindow', reads.useShellWindow],
   ['useShellApprovals', reads.useShellApprovals],
   ['useShellClose', reads.useShellClose],

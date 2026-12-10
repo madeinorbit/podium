@@ -145,7 +145,6 @@ describe('optional role harness saves stay loadable', () => {
   it.each([
     'coding',
     'background',
-    'shipwright',
   ] as const)('a JSON null clear deletes the %s harness preference rather than storing null', async (role) => {
     const path = `roles.${role}.harness`
     await service.updatePreferences(USER, { [path]: 'codex' })

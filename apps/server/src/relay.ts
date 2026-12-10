@@ -4437,7 +4437,7 @@ export class SessionRegistry {
       gitEffects: issueGitEffectPort({ modules: workflowModules.read }),
       // Relayed and MCP issue writes through the entry point (POD-6413).
       syncWrite: () => workflowModules.read().syncWrite,
-      // Start, stop, sessions, cleanup, ship, assistant as effect records (POD-6414).
+      // Start, stop, sessions, cleanup, assistant as effect records (POD-6414).
       workEffects: issueWorkEffectPort({ modules: workflowModules.read }),
       // Adding, publishing and removing artifacts as effect records (POD-6420).
       artifactEffects: issueArtifactEffectPort({
@@ -5291,11 +5291,6 @@ export class SessionRegistry {
         void sessionsSvc.finalizeDeferredStopKill(msg.sessionId).catch(() => {})
       },
     })
-    // Shipping's passes run where its machine links are (POD-7921), so every process
-    // that is not only recovering registers its triggers; a process with no link asks
-    // for no pass. Its boot recovery (`reconcile` in `hydrate`) stays the worker's.
-    if (!bootOnly) {
-    }
     // The durable queued-row pass runs in `hydrate`. Called here it
     // was never awaited, so it raced the rest of boot AND the catch below it was
     // dead -- an unawaited rejection cannot be caught by the try that started it.

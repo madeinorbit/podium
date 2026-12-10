@@ -306,7 +306,6 @@ type Role =
   | 'humanBacklog'
   | 'humanDeleted'
   | 'humanArchOpen'
-  | 'shipping'
   | 'agentDone'
   | 'agentDoneArch'
   | 'agentBacklog'
@@ -621,17 +620,6 @@ const PLAN: RoleSpec[] = [
     df: 0.2,
     coord: 0.3,
     history: 1.2,
-  },
-  // A system-owned stage the derivation skips (not seen live; kept as cover).
-  {
-    role: 'shipping',
-    audience: H,
-    stages: [['shipping', 5]],
-    roots: 5,
-    sbs: 0,
-    df: 0,
-    coord: 0,
-    history: 0,
   },
   {
     role: 'agentDone',
@@ -1230,7 +1218,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
     const hiddenTreeRoots = shuffle(
       hiddenRoots.filter((i) => {
         const m = mints[i]!
-        return m.role !== 'proposed' && m.role !== 'agentProposed' && m.role !== 'shipping'
+        return m.role !== 'proposed' && m.role !== 'agentProposed'
       }),
     )
     const missionWeights = missions.map((m, k) => [m, 1 / (k + 1) ** 0.9] as const)

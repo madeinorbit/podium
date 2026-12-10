@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { MobxPool } from './pool'
 
 // Frozen LaunchBox rule, retained as the independent pre-migration oracle.
-const begunStages = new Set(['planning', 'in_progress', 'review', 'shipping'])
+const begunStages = new Set(['planning', 'in_progress', 'review'])
 function oldWorkBegun(issue: { stage: string; worktreePath?: string }, active: number) {
   return active > 0 || Boolean(issue.worktreePath) || begunStages.has(issue.stage)
 }

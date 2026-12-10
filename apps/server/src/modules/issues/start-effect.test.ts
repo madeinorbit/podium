@@ -171,7 +171,7 @@ describe('an issue.start effect', () => {
       startEnvelope(
         mintDeviceId('eff_'),
         newIssueId(),
-        task(newSessionId(), { stage: 'shipping' }),
+        task(newSessionId(), { stage: 'unknown-stage' }),
         's-1',
       ),
     )

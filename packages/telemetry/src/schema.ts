@@ -97,11 +97,9 @@ export const TELEMETRY_LABS_FLAGS = [
   'messages-panel',
   'command-palette',
   'session-handoff',
-  'shipping',
   'concertmaster',
   'runtime-drivers',
   'podium-development',
-  'shipwright',
 ] as const
 export const TelemetryLabsFlag = z.enum(TELEMETRY_LABS_FLAGS)
 export type TelemetryLabsFlag = z.infer<typeof TelemetryLabsFlag>

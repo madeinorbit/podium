@@ -147,7 +147,7 @@ describe('declared pool mission', () => {
     const ctx = open([issue('root'), issue('other'), issue('spin', { startedBySession: 'sender', deps: [{ id: 'missing-origin', type: 'discovered-from' }] })],
       [session('sender', 'root', { status: 'hibernated', resume: { kind: 'codex-thread', value: 'same' } }),
         session('twin', 'other', { status: 'exited', resume: { kind: 'codex-thread', value: 'same' } })])
-    for (const stage of ['proposed', 'backlog', 'planning', 'in_progress', 'review', 'shipping', 'done', 'cancelled', 'backlog']) {
+    for (const stage of ['proposed', 'backlog', 'planning', 'in_progress', 'review', 'done', 'cancelled', 'backlog']) {
       ctx.patchIssue('spin', { stage })
       expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
       expect(tracked(() => ctx.view.contains('root', 'spin'))).toBe(stage === 'proposed' || stage === 'backlog')

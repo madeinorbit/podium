@@ -326,7 +326,7 @@ function fixtureSidebarSections(
   for (const model of models) {
     if (model.pinned) continue
     const fields = model as unknown as Record<string, unknown>
-    // Proposed/shipping/archived/deleted rows never reach the worklist, and
+    // Proposed/archived/deleted rows never reach the worklist, and
     // child rows nest under their mission root instead of drawing their own.
     if (isExcluded(model as unknown as Parameters<typeof isExcluded>[0])) continue
     if (fields['parentId'] != null) continue

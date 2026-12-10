@@ -70,18 +70,18 @@ const agent = (n: number, workspace: string | null = null) => ({
 const OPERATOR = { sessionId: null, issueId: null, label: 'operator', workspace: null }
 
 describe('LockService', () => {
-  it('does not let a stale shipping generation release its successor principal', async () => {
+  it('does not let a stale session release its successor principal', async () => {
     const { svc, advance } = await harness()
     const stale = {
-      sessionId: asSessionId('system:shipping:order-1:attempt-1:1'),
+      sessionId: asSessionId('worker-1'),
       issueId: asIssueId('iss_1'),
-      label: 'Shipping order-1 attempt 1',
+      label: 'Worker 1',
       workspace: null,
     }
     const successor = {
       ...stale,
-      sessionId: asSessionId('system:shipping:order-1:attempt-2:2'),
-      label: 'Shipping order-1 attempt 2',
+      sessionId: asSessionId('worker-2'),
+      label: 'Worker 2',
     }
     expect(
       await svc.acquire(stale, { repoPath: REPO, name: 'merge:main', ttlSeconds: 1 }),
@@ -100,12 +100,12 @@ describe('LockService', () => {
     )
   })
 
-  it('isolates two worker incarnations of the same attempt and generation', async () => {
+  it('isolates two worker incarnations', async () => {
     const { svc, advance } = await harness()
     const caller = (incarnation: string) => ({
-      sessionId: asSessionId(`system:shipping:${incarnation}:order-1:attempt-1:1`),
+      sessionId: asSessionId(`worker:${incarnation}`),
       issueId: asIssueId('iss_1'),
-      label: `Shipping order-1 worker ${incarnation}`,
+      label: `Worker ${incarnation}`,
       workspace: null,
     })
     const first = caller('worker-a')

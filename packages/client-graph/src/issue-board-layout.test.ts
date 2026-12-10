@@ -138,16 +138,16 @@ it('keeps filtered-parent promotion, nested rows, cycles and terminal reasons in
   const f = setup(0)
   const rows = [row('parent'), row('child', { parentId: 'parent', stage: 'planning', audience: 'agent', priority: 1 }),
     row('a', { parentId: 'b' }), row('b', { parentId: 'a' }), row('draft', { isDraftVessel: true }),
-    row('cancelled', { stage: 'done', closedReason: 'cancelled' }), row('shipping', { stage: 'shipping' })]
+    row('cancelled', { stage: 'done', closedReason: 'cancelled' })]
   f.pool.apply({ type: 'replace', rows: rows.map(value => ({ kind: 'issue' as const, id: value.id, value })) })
   try {
     const board = f.source.board(options)
-    expect(board && board !== LOADING && board.rootIds).toEqual(['cancelled', 'parent', 'shipping', 'a'])
+    expect(board && board !== LOADING && board.rootIds).toEqual(['cancelled', 'parent', 'a'])
     expect(f.source.columnIds({ stage: 'done', ordering: 'priority', filter: { stage: 'cancelled' }, showAgentTasks: false }))
       .toEqual(['cancelled'])
     const list = f.source.board({ ...options, display: { ...options.display, layout: 'list' }, expanded: ['parent', 'a', 'b'] })
     expect(list && list !== LOADING && list.view.rowGroups.find(group => group.stage === 'backlog')).toMatchObject({
-      count: 3, rows: [
+      count: 2, rows: [
         { id: 'parent', depth: 0 }, { id: 'child', depth: 1 }, { id: 'a', depth: 0 }, { id: 'b', depth: 1 },
       ],
     })
@@ -158,7 +158,7 @@ it('keeps filtered-parent promotion, nested rows, cycles and terminal reasons in
     // partition's unreached-item fallback, before that cycle's first member.
     f.pool.apply({ type: 'update', rows: [{ kind: 'issue', id: '0-child', value: row('0-child', { parentId: 'a' }) }] })
     const cycle = f.source.board(options)
-    expect(cycle && cycle !== LOADING && cycle.rootIds).toEqual(['cancelled', 'parent', 'shipping', '0-child', 'a'])
+    expect(cycle && cycle !== LOADING && cycle.rootIds).toEqual(['cancelled', 'parent', '0-child', 'a'])
   } finally { f.stop() }
 })
 

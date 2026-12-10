@@ -25,13 +25,8 @@
  *
  * The column list is DERIVED from `schema.ts` at test time, not typed out.
  *
- * WHAT [0.12] (POD-3254) THEN DID WITH IT, since it changes how to read the file:
- * the decisions in the last column below are now APPLIED in `schema.ts`. Only the
- * five whole-column THROW IS INTENDED cases are still `mode: 'json'`; the other
- * sixteen are plain `text`, so their existing readers keep the quarantine or the
- * passthrough pinned here. The assertions below therefore check two things rather
- * than one — that all 21 classified columns still exist, and that the retained
- * `mode: 'json'` set is exactly those five.
+ * Conversion decisions are applied in `schema.ts`. This oracle pins the
+ * surviving columns and their quarantine, passthrough or refusal behavior.
  *
  * ---------------------------------------------------------------------------
  * THE TABLE — observed behaviour, and the decision the conversion will apply
@@ -52,18 +47,6 @@
  * | root_integration_receipts.descendants                 | quarantine   | quarantine  | KEEP QUARANTINE at the parse step; `RootIntegrationReceipt.parse` above it is the real guard. |
  * | settings_audit_events.detail_json                     | quarantine   | passthrough | KEEP QUARANTINE — deliberately `undefined`, NOT `{}`: unreadable is a different fact from empty in an audit trail. |
  * | settings_audit_events.redacted_paths                  | quarantine   | passthrough | KEEP QUARANTINE — and note the passthrough: a non-array is cast to `string[]` with no check today. |
- * | ship_holds.actions                                    | throw        | throw       | THROW, BUT BY ACCIDENT — `jsonArray` quarantines to `[]` and `ShipHold.parse` then refuses an empty `actions` (min 1). `mode: 'json'` is acceptable because it throws either way, but [0.12] should decide whether ONE bad hold ought to make `listHolds()` unreadable. |
- * | ship_holds.evidence_refs                              | quarantine   | quarantine  | KEEP QUARANTINE — no minimum above it, so the hold still loads. |
- * | ship_orders.current_integration_receipt (stacked order)   | throw        | throw       | THROW IS INTENDED — dropping the receipt off an order that HAS descendants breaks the binding `ShipOrder.parse` exists to enforce. |
- * | ship_orders.delivery_depends_on                       | quarantine   | quarantine  | KEEP QUARANTINE — an order whose dependency list is unreadable still has to be enumerable. |
- * | ship_orders.descendant_manifest (order with no descendants)    | quarantine   | quarantine  | KEEP QUARANTINE — the order still loads. |
- * | ship_orders.descendant_manifest (stacked order)    | throw        | throw       | THROW IS INTENDED — same binding refinement, from the other side. Both cases are pinned because the column's behaviour depends on the ROW, not the column. |
- * | ship_orders.provider_ref                              | quarantine   | quarantine  | KEEP QUARANTINE — `jsonObject` drops it to absent; the order still loads. |
- * | ship_orders.validation_profile                        | throw        | throw       | THROW IS INTENDED — profile and digest must be present together, so dropping one half is refused. |
- * | ship_steps.input_fence                                | throw        | throw       | THROW IS INTENDED — a step whose fence is unreadable cannot be replayed or compared; `ShipStep.parse` refuses it. |
- * | ship_train_manifests.provider_ref                     | throw        | throw       | THROW IS INTENDED — the normalized columns are cross-checked against the canonical manifest; a mismatch is a custody failure, not a degraded read. |
- * | ship_train_manifests.validation_profile               | throw        | throw       | THROW IS INTENDED — same custody check. |
- * | ship_train_members.delivery_depends_on                | throw        | throw       | THROW IS INTENDED — same custody check, member half. |
  * | workflow_events.payload_json                          | unread       | unread      | NO READER — `listRunEvents` projects the attribution pair and deliberately not the payload. A conversion must NOT add one: a reader here is a redaction decision, not a mapping change. |
  * | workflow_revisions.steps_json                         | quarantine   | throw       | KEEP QUARANTINE for the parse; the zod throw on a wrong shape is intended and stays. |
  * | workflow_run_steps.evidence_json                      | quarantine   | throw       | KEEP QUARANTINE for the parse (`{}` then fills the schema's defaults); same split. |
@@ -84,19 +67,13 @@
  * `json` there: Postgres refuses that value at the write, so it cannot be on disk.
  */
 
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
   asIssueId,
   asMachineId,
-  asRepoId,
   asSessionId,
-  asShipHoldId,
-  asShipOrderId,
   firstAdminMemberId,
-  type ShipAttempt,
-  type ShipOrder,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { is, type SQL, sql } from 'drizzle-orm'
@@ -203,11 +180,6 @@ const observe = async (read: () => unknown): Promise<Observed> => {
 
 interface Fixture {
   readonly store: SessionStore
-  readonly orderId: string
-  readonly stackedOrderId: string
-  readonly stepId: string
-  readonly attemptId: ShipAttempt['id']
-  readonly trainId: string
   readonly runId: string
   readonly revisionId: string
   readonly sessionId: string
@@ -295,47 +267,6 @@ const issueRow = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-const VALIDATION_PROFILE = {
-  id: 'default',
-  argv: ['bun', 'run', 'test'],
-  cwd: 'integration-root',
-  timeoutMs: 60_000,
-  resourceLocks: [] as string[],
-}
-
-const shipOrderInput = (overrides: Partial<ShipOrder> = {}): ShipOrder =>
-  ({
-    id: asShipOrderId('order-1'),
-    issueId: asIssueId('iss_1'),
-    descendantManifest: [],
-    repoId: asRepoId('repo-1'),
-    repoPath: '/r',
-    machineId: asMachineId('machine-1'),
-    targetBranch: 'main',
-    destination: 'origin/main',
-    approvedBaseSha: 'approved-base',
-    approvedHeadSha: 'approved-head',
-    deliveryDependsOn: [],
-    requestedBy: {
-      actor: { kind: 'user', id: firstAdminMemberId() },
-      onBehalfOf: firstAdminMemberId(),
-    },
-    requestedAt: AT,
-    policyId: 'default',
-    // Present on every fixture order so the claimed train's lane carries one too:
-    // `ship_train_manifests.provider_ref` is a NULL column otherwise, and a NULL
-    // column cannot be corrupted into anything the oracle could observe.
-    providerRef: { provider: 'github', id: '42' },
-    validationProfile: VALIDATION_PROFILE,
-    validationProfileDigest: createHash('sha256')
-      .update(JSON.stringify(VALIDATION_PROFILE))
-      .digest('hex'),
-    closeMode: 'after-destination',
-    state: 'queued',
-    stateChangedAt: AT,
-    ...overrides,
-  }) as ShipOrder
-
 async function seed(): Promise<Fixture> {
   const store = await openTestStore(':memory:')
 
@@ -368,71 +299,10 @@ async function seed(): Promise<Fixture> {
     createdAt: AT,
   })
 
-  // --- shipping: orders, a claimed train (manifest + members + attempts +
-  //     steps), a root integration receipt and an open hold -------------------
-  await store.issues.upsertIssue(
-    fixtureWriteScope(),
-    issueRow({ id: asIssueId('iss_2'), seq: 2, branch: 'issue/2', title: 'Second' }),
-  )
-  const lower = shipOrderInput()
-  const covering = shipOrderInput({
-    id: asShipOrderId('order-2'),
-    issueId: asIssueId('iss_2'),
-    approvedHeadSha: 'covering-head',
-    deliveryDependsOn: [asShipOrderId('order-1')],
-  })
-  await store.shipping.createOrder(fixtureWriteScope(), lower)
-  await store.shipping.createOrder(fixtureWriteScope(), covering)
-  const train = await store.shipping.claimTrain(fixtureWriteScope(), {
-    leaderOrderId: covering.id,
-    startedAt: AT,
-    members: [{ orderId: lower.id }, { orderId: covering.id }],
-  })
-  const leader = train.manifest.members.at(-1)
-  if (!leader) throw new Error('fixture: claimed train has no members')
-  const steps = await store.shipping.stepsForAttempt(leader.attemptId)
-  const step = steps[0]
-  if (!step) throw new Error('fixture: claimed train wrote no ship step')
-
-  // A STACKED order — one that carries a descendant manifest and the integration
-  // receipt that binds it. Kept out of the train on purpose: the same two columns
-  // behave differently on an order with descendants and one without, and the
-  // oracle records both.
-  await store.issues.upsertIssue(
-    fixtureWriteScope(),
-    issueRow({ id: asIssueId('iss_3'), seq: 3, branch: 'issue/3', title: 'Third' }),
-  )
-  const stackedDescendants = [{ issueId: asIssueId('iss_2'), approvedHeadSha: 'covering-head' }]
-  const stacked = shipOrderInput({
-    id: asShipOrderId('order-3'),
-    issueId: asIssueId('iss_3'),
-    approvedHeadSha: 'stacked-head',
-    descendantManifest: stackedDescendants,
-    currentIntegrationReceipt: {
-      rootIssueId: asIssueId('iss_3'),
-      approvedHeadSha: 'stacked-head',
-      descendants: stackedDescendants,
-    },
-    providerRef: { provider: 'github', id: '42' },
-  })
-  await store.shipping.createOrder(fixtureWriteScope(), stacked)
-
   await store.shipping.recordRootIntegrationReceipt({
     rootIssueId: asIssueId('iss_1'),
     approvedHeadSha: 'approved-head',
     descendants: [{ issueId: asIssueId('iss_2'), approvedHeadSha: 'covering-head' }],
-  })
-
-  await store.shipping.raiseHold(fixtureWriteScope(), {
-    id: asShipHoldId('hold-1'),
-    orderId: lower.id,
-    generation: 1,
-    reasonCode: 'validation-failed',
-    headline: 'Validation needs a decision',
-    detail: 'The configured validation profile failed.',
-    evidenceRefs: ['artifact://validation/1'],
-    actions: ['retry'],
-    raisedAt: AT,
   })
 
   // --- workflows ------------------------------------------------------------
@@ -498,11 +368,6 @@ async function seed(): Promise<Fixture> {
 
   return {
     store,
-    orderId: lower.id,
-    stackedOrderId: stacked.id,
-    stepId: step.id,
-    attemptId: leader.attemptId,
-    trainId: train.manifest.id,
     runId: 'wfrun-1',
     revisionId: revision.id,
     sessionId: SESSION,
@@ -582,141 +447,6 @@ const JSON_COLUMNS: readonly OracleEntry[] = [
     wrongShapeValue: '{"a":1}',
     onInvalidJson: { kind: 'quarantine', value: [] },
     onWrongShape: { kind: 'passthrough', value: { a: 1 } },
-  },
-  {
-    table: 'ship_holds',
-    column: 'actions',
-    reader: 'shipping.openHoldForOrder().actions',
-    where: 'id = ?',
-    params: () => ['hold-1'],
-    read: async (f) => (await f.store.shipping.openHoldForOrder(f.orderId))?.actions,
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'throw', message: /at least 1 element/ },
-    onWrongShape: { kind: 'throw', message: /at least 1 element/ },
-  },
-  {
-    table: 'ship_holds',
-    column: 'evidence_refs',
-    reader: 'shipping.openHoldForOrder().evidenceRefs',
-    where: 'id = ?',
-    params: () => ['hold-1'],
-    read: async (f) => (await f.store.shipping.openHoldForOrder(f.orderId))?.evidenceRefs,
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'quarantine', value: [] },
-    onWrongShape: { kind: 'quarantine', value: [] },
-  },
-  {
-    table: 'ship_orders',
-    column: 'current_integration_receipt',
-    scenario: 'stacked order',
-    reader: 'shipping.getOrder()',
-    where: 'id = ?',
-    params: (f) => [f.stackedOrderId],
-    read: async (f) => await f.store.shipping.getOrder(f.stackedOrderId),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'throw', message: /required when descendantManifest is non-empty/ },
-    onWrongShape: { kind: 'throw', message: /required when descendantManifest is non-empty/ },
-  },
-  {
-    table: 'ship_orders',
-    column: 'delivery_depends_on',
-    reader: 'shipping.getOrder().deliveryDependsOn',
-    where: 'id = ?',
-    params: (f) => [f.orderId],
-    read: async (f) => (await f.store.shipping.getOrder(f.orderId))?.deliveryDependsOn,
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'quarantine', value: [] },
-    onWrongShape: { kind: 'quarantine', value: [] },
-  },
-  {
-    table: 'ship_orders',
-    column: 'descendant_manifest',
-    scenario: 'order with no descendants',
-    reader: 'shipping.getOrder().descendantManifest',
-    where: 'id = ?',
-    params: (f) => [f.orderId],
-    read: async (f) => (await f.store.shipping.getOrder(f.orderId))?.descendantManifest,
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'quarantine', value: [] },
-    onWrongShape: { kind: 'quarantine', value: [] },
-  },
-  {
-    table: 'ship_orders',
-    column: 'descendant_manifest',
-    scenario: 'stacked order',
-    reader: 'shipping.getOrder()',
-    where: 'id = ?',
-    params: (f) => [f.stackedOrderId],
-    read: async (f) => await f.store.shipping.getOrder(f.stackedOrderId),
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'throw', message: /must bind approvedHeadSha/ },
-    onWrongShape: { kind: 'throw', message: /must bind approvedHeadSha/ },
-  },
-  {
-    table: 'ship_orders',
-    column: 'provider_ref',
-    reader: 'shipping.getOrder().providerRef',
-    where: 'id = ?',
-    params: (f) => [f.stackedOrderId],
-    read: async (f) => (await f.store.shipping.getOrder(f.stackedOrderId))?.providerRef,
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'quarantine', value: undefined },
-    onWrongShape: { kind: 'quarantine', value: undefined },
-  },
-  {
-    table: 'ship_orders',
-    column: 'validation_profile',
-    reader: 'shipping.getOrder()',
-    where: 'id = ?',
-    params: (f) => [f.orderId],
-    read: async (f) => await f.store.shipping.getOrder(f.orderId),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'throw', message: /must be present together/ },
-    onWrongShape: { kind: 'throw', message: /must be present together/ },
-  },
-  {
-    table: 'ship_steps',
-    column: 'input_fence',
-    reader: 'shipping.stepById()',
-    where: 'id = ?',
-    params: (f) => [f.stepId],
-    read: async (f) => await f.store.shipping.stepById(f.stepId),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'throw', message: /input/i },
-    onWrongShape: { kind: 'throw', message: /input/i },
-  },
-  {
-    table: 'ship_train_manifests',
-    column: 'provider_ref',
-    reader: 'shipping.trainManifestForAttempt()',
-    where: 'id = ?',
-    params: (f) => [f.trainId],
-    read: async (f) => await f.store.shipping.trainManifestForAttempt(f.attemptId),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'throw', message: /authority mismatch/ },
-    onWrongShape: { kind: 'throw', message: /authority mismatch/ },
-  },
-  {
-    table: 'ship_train_manifests',
-    column: 'validation_profile',
-    reader: 'shipping.trainManifestForAttempt()',
-    where: 'id = ?',
-    params: (f) => [f.trainId],
-    read: async (f) => await f.store.shipping.trainManifestForAttempt(f.attemptId),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'throw', message: /authority mismatch/ },
-    onWrongShape: { kind: 'throw', message: /authority mismatch/ },
-  },
-  {
-    table: 'ship_train_members',
-    column: 'delivery_depends_on',
-    reader: 'shipping.trainManifestForAttempt()',
-    where: 'train_id = ? AND ordinal = 1',
-    params: (f) => [f.trainId],
-    read: async (f) => await f.store.shipping.trainManifestForAttempt(f.attemptId),
-    wrongShapeValue: '{"a":1}',
-    onInvalidJson: { kind: 'throw', message: /member authority mismatch/ },
-    onWrongShape: { kind: 'throw', message: /member authority mismatch/ },
   },
   {
     table: 'workflow_events',
@@ -826,23 +556,13 @@ function headerTableRows(): string[] {
  * IS the contract. Every other column in the table became plain `text` in the same
  * commit, so that its reader keeps the quarantine or the passthrough pinned here.
  *
- * WRITTEN DOWN RATHER THAN DERIVED FROM THE TABLE, and the reason is
- * `ship_orders.current_integration_receipt`: it throws in the only case pinned
- * above (a stacked order) and so a derivation over the case kinds would demand
- * `mode: 'json'` for it, but its behaviour depends on the ROW — a plain order
- * quarantines — and a column mode cannot. Spec §6 rule 4 puts it with the
- * quarantining columns for exactly that reason. A rule that is wrong for one of
- * twenty-three is not a rule; this is the decision, spelled.
+ * Retention is an explicit column-level decision: authority must refuse
+ * unreadable data, while ordinary payloads preserve their safe defaults.
  */
 // POD-3961 (3b63a01258) later added authoritative delegation. Unreadable
 // authority must refuse the row rather than silently treating it as unscoped.
 const RETAINED_JSON_COLUMNS = [
   'sessions.delegation',
-  'ship_orders.validation_profile',
-  'ship_steps.input_fence',
-  'ship_train_manifests.provider_ref',
-  'ship_train_manifests.validation_profile',
-  'ship_train_members.delivery_depends_on',
 ].sort()
 
 describe('the corrupt-blob oracle', () => {
@@ -850,12 +570,9 @@ describe('the corrupt-blob oracle', () => {
     // Derived from the entries, not typed out: the table above is what [0.12]
     // consumed, and it must not shrink silently after the fact.
     const classified = [...new Set(JSON_COLUMNS.map(key))].sort()
-    // 23 until POD-7757 dropped two of them with their tables' data:
-    // session_observation_checkpoints.checkpoint_json and session_terminal_candidates.proof_json.
-    expect(classified.length).toBe(21)
-    // Every classified column still EXISTS in schema.ts. Before [0.12] this was
-    // `columnType === 'SQLiteTextJson'` for all 23; the decisions turned
-    // eighteen of them into plain `text`, so the existence check is by name now.
+    // Retired feature tables are removed from the oracle with their data.
+    expect(classified.length).toBe(10)
+    // Every classified column still exists in schema.ts.
     expect(classified.filter((name) => !declaredColumns().includes(name))).toEqual([])
   })
 
@@ -886,9 +603,7 @@ describe('the corrupt-blob oracle', () => {
   )
 
   it('names each case exactly once', () => {
-    // A column may appear twice when two states of the same row behave
-    // differently (a stacked ship order versus a plain one); the CASE names must
-    // still be unique, or one silently shadows the other in the report.
+    // Case names must stay unique so no entry silently shadows another.
     const names = ALL_ENTRIES.map(caseName)
     expect(new Set(names).size).toBe(names.length)
   })

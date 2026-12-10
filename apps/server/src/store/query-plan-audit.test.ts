@@ -402,54 +402,8 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Sorts the steward's candidates for one poll (POD-6208): each arm seeks its index by the polled kinds and sources or by the event issues' ancestor subscribers, so the union holds only rows that can match.",
   ],
   [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLane',
-    'Sorts the queued orders of one lane, found through idx_ship_orders_lane.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLanes',
-    'Sorts the queued orders of the listed lanes, found through idx_ship_orders_lane: the queues of the lanes in one feed batch.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedDependentsOfIds',
-    'Reads only active orders, through the partial index idx_ship_orders_one_active_issue, and sorts them.',
-  ],
-  ['apps/server/src/store/shipping.ts:latestAttemptOfOrder', "Sorts one order's attempts: a few."],
-  [
-    'apps/server/src/store/shipping.ts:attemptsOfOrder',
-    "Sorts one order's attempts: a few (POD-6172).",
-  ],
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersFifo',
-    'Walks the partial index idx_ship_orders_one_active_issue (named with INDEXED BY) and sorts what it holds: the active orders only, never the shipped or cancelled history (POD-6172). The plan is asserted below.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:resumableOrdersFifo',
-    'Walks only the partial index idx_ship_orders_recovery, named with INDEXED BY: unfinished execution states, excluding queued, held, shipped and cancelled orders.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersOfLane',
-    'Sorts the active orders of one lane, found through idx_ship_orders_lane (POD-6172).',
-  ],
-  [
     'apps/server/src/store/jobs.ts:parkedByKind',
     'Walks the partial index idx_jobs_parked (named with INDEXED BY), which holds the parked job rows only: a diagnostics read of the jobs that stopped at their retry limit, never the live queue (POD-7291).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:shippedLeadersOfOpenTrains',
-    'Walks the partial index idx_ship_train_manifests_open_lane (named with INDEXED BY): the open trains only, never the released history; each leader is one primary-key probe (POD-6207). The plan is asserted below.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:activeClaimOrdersOfLane',
-    "Sorts the claims of one lane's open trains, found through idx_ship_train_manifests_open_lane.",
-  ],
-  ['apps/server/src/store/shipping.ts:stepsOfAttempt', "Sorts one attempt's steps: tens at most."],
-  [
-    'apps/server/src/store/shipping.ts:latestStepOfEffect',
-    "Sorts one attempt's steps for one effect: a few.",
-  ],
-  [
-    'apps/server/src/store/shipping.ts:envelopeProofsOfAttempt',
-    "Sorts one attempt's effect envelopes: a few.",
   ],
   [
     'apps/server/src/store/user-layout.ts:worktreesOfSessions',
@@ -653,22 +607,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/machines.ts:legacySentinelScan',
     'Whole-table read (POD-6172): boot check that no row in any table still names a retired machine sentinel; a sweep by design.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allOrders',
-    'The shipping record builders stream historical orders during client bootstrap; never at server startup. Recovery reads indexed durable debt and unfinished execution states (POD-6797).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allStackEdgesOrdered',
-    'The shipLane record builder streams stack edges during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allHolds',
-    'The shipping record builders stream hold rows during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allReceipts',
-    'The shipping record builders stream receipt rows during client bootstrap; never at server startup.',
   ],
   [
     'apps/server/src/store/transcript-costs.ts:attributedCosts',
@@ -1097,34 +1035,6 @@ describe('POD-6148 — every repository query is served by an index', () => {
         // leads with `workspace_id` (POD-7024).
         'SEARCH i EXISTS USING COVERING INDEX sqlite_autoindex_issues_1 (workspace_id=? AND id=?)',
         'USE TEMP B-TREE FOR ORDER BY',
-      ],
-    ])
-  })
-
-  it('reads the active ship orders through their partial index (POD-6172)', () => {
-    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
-    const { audited } = auditDefinitions(keyed)
-    const active = audited.filter(
-      (entry) => entry.key === 'apps/server/src/store/shipping.ts:activeOrdersFifo',
-    )
-    expect(active.map((entry) => entry.plan)).toEqual([
-      [
-        'SEARCH ship_orders USING INDEX idx_ship_orders_one_active_issue (workspace_id=?)',
-        'USE TEMP B-TREE FOR ORDER BY',
-      ],
-    ])
-  })
-
-  it('reads the open trains of shipped leaders through their partial index (POD-6207)', () => {
-    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
-    const { audited } = auditDefinitions(keyed)
-    const open = audited.filter(
-      (entry) => entry.key === 'apps/server/src/store/shipping.ts:shippedLeadersOfOpenTrains',
-    )
-    expect(open.map((entry) => entry.plan)).toEqual([
-      [
-        'SEARCH ship_train_manifests USING INDEX idx_ship_train_manifests_open_lane (workspace_id=?)',
-        'SEARCH ship_orders USING INDEX sqlite_autoindex_ship_orders_1 (workspace_id=? AND id=?)',
       ],
     ])
   })
@@ -1706,9 +1616,6 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     ['apps/server/src/store/issues.ts:worktreeOwnersOf', 2048],
     // The four persisted session statuses.
     ['apps/server/src/store/sessions.ts:liveSessionsOfStatuses', 4],
-    // The shipping destinations: at most three.
-    ['apps/server/src/store/shipping.ts:queuedOrdersOfLane', 4],
-    ['apps/server/src/store/shipping.ts:activeOrdersOfLane', 4],
     // The mail records route takes at most MAIL_RECORDS_MAX_IDS (100) items.
     ['apps/server/src/store/messages.ts:attachmentMessagesOfItems', 128],
     // PENDING_PAGES_MAX_TARGETS (256) targets a page.

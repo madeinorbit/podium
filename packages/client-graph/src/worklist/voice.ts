@@ -110,7 +110,7 @@ export function rowVoiceState(input: RowVoiceInput): RowVoiceState {
   }
   if ((issue as { blocked?: boolean }).blocked)
     return { tone: 'idle', word: 'Blocked', sub: null, fraction: 'detail' }
-  if (status === 'in_progress' || status === 'review' || status === 'shipping')
+  if (status === 'in_progress' || status === 'review')
     return {
       tone: 'active',
       word: status === 'review' ? 'In review' : capitalize(issueStatusLabel(issue).toLowerCase()),

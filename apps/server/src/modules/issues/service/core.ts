@@ -14,7 +14,6 @@ import {
   isIssueDeferred,
   isIssueStage,
   isReadyIssueStage,
-  isSystemOwnedIssueStage,
   issueOverlayOf,
   type MachineId,
   machinePathHasSuffix,
@@ -149,7 +148,6 @@ export class IssueStore {
    * {@link factsFor} instead.
    */
   async sessionsFor(row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>): Promise<SessionMeta[]> {
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) return []
     return await this.deps.listSessionsForIssue(row.worktreePath, row.id)
   }
 
@@ -157,7 +155,6 @@ export class IssueStore {
    *  visibility check and no wire fields; read from the database since
    *  POD-6160, so it answers for sessions that are not resident. */
   async factsFor(row: Pick<IssueRow, 'id' | 'worktreePath' | 'stage'>): Promise<SessionFacts[]> {
-    if (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)) return []
     return await this.deps.readSessionFactsByIssue(row.worktreePath, row.id)
   }
 

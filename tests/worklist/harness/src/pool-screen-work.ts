@@ -520,8 +520,6 @@ async function measureScreenCells(
       repos: shell.repositories(),
       approvals: pendingApprovals(pool),
       files: shell.files(),
-      lanes: shell.lanes(),
-      shipping: shell.dock.shipping,
     }))
     launchOptionViews(pool)
     add('launcher.launch', ['NewIssueDialog'], () =>

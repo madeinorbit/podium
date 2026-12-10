@@ -282,8 +282,7 @@ async function buildFixture(): Promise<Fixture> {
   }
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The host's daemon reports `/repo`, as the pin fixtures attach it: an issue is created
-  // only in a repository a machine reports. It answers the connect scan; the Shipping
-  // scheduler is stopped, so its tick never lands inside a measured window.
+  // only in a repository a machine reports. It answers the connect scan.
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { quietBackgroundWork } = await import('../apps/server/src/test-support/statement-count')
   await attachHostDaemon(

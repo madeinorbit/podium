@@ -18,7 +18,6 @@ import {
   isIssueStage,
   isLabelColorSlot,
   isReadyIssueStage,
-  isSystemOwnedIssueStage,
   issueOverlayOf,
   machinePathKey,
   type OrphanIssue,
@@ -864,10 +863,7 @@ export class IssueReportsModule {
         else omittedChildren++
       }
       omitted += omittedChildren
-      const members =
-        row.deletedAt || (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage))
-          ? []
-          : sessionsForIssue(row.worktreePath, sessionList, row.id)
+      const members = row.deletedAt ? [] : sessionsForIssue(row.worktreePath, sessionList, row.id)
       // Filled by the wiring pass after the walk — see `sessionList` above.
       const sessions: IssueTreeSession[] = []
       const built: IssueTreeNode = {

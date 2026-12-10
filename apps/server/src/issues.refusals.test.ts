@@ -138,80 +138,6 @@ describe('definitive issue refusals (POD-5429)', () => {
     expect(await registry.issues.crud.store.rowOrThrow(issue.id)).toEqual(before)
   })
 
-  it('refuses entering shipping through an ordinary update', async () => {
-    const issue = await seed()
-    await refuse(
-      'update',
-      { id: issue.id, patch: { stage: 'shipping' } },
-      'shipping stage is system-owned and cannot be changed by an issue update',
-    )
-    expect(await projection(issue.id)).toEqual(issue)
-  })
-
-  it.each([
-    'update',
-    'applySuggestion',
-    'dismissSuggestion',
-    'start',
-    'addSession',
-    'addShell',
-  ] as const)('refuses %s while shipping owns the issue', async (command) => {
-    if (['start', 'addSession', 'addShell'].includes(command)) {
-      await registry.sessionStore.machines.addMachineComponent(
-        registry.sessionStore.hostMachine!.id,
-        'daemon',
-      )
-      await attachHostDaemon(registry)
-    }
-    const issue = await seed()
-    const row = await registry.issues.crud.store.draftOrThrow(issue.id)
-    row.stage = 'shipping'
-    row.suggestedStage = 'review'
-    row.suggestedReason = 'keep this on refusal'
-    await registry.issues.crud.store.persistRow(registry.issues.crud.store.serverWriter, row)
-    const before = await registry.issues.crud.store.rowOrThrow(issue.id)
-    const messages = {
-      update: 'shipping stage is system-owned and cannot be changed by an issue update',
-      applySuggestion: 'shipping stage is system-owned and cannot apply an issue suggestion',
-      dismissSuggestion: 'shipping stage is system-owned and cannot dismiss an issue suggestion',
-      start: 'shipping stage is system-owned and cannot start issue work',
-      addSession: 'shipping stage is system-owned and cannot add a session',
-      addShell: 'shipping stage is system-owned and cannot add a session',
-    }
-    await refuse(
-      command,
-      command === 'update' ? { id: issue.id, patch: { title: 'refused' } } : { id: issue.id },
-      messages[command],
-    )
-    expect(await registry.issues.crud.store.rowOrThrow(issue.id)).toEqual(before)
-  })
-
-  it('types the internal shipping-create guard (the public create schema has no stage)', async () => {
-    await expect(
-      registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
-        repoPath: '/repo',
-        title: 'x',
-        startNow: false,
-        stage: 'shipping',
-      } as never),
-    ).rejects.toMatchObject({
-      name: 'IssueRefusal',
-      message: 'shipping stage is system-owned and requires a ship order',
-    })
-  })
-
-  it('types the internal shipping worktree guard', async () => {
-    const issue = await seed()
-    const row = await registry.issues.crud.store.draftOrThrow(issue.id)
-    row.stage = 'shipping'
-    await registry.issues.crud.store.persistRow(registry.issues.crud.store.serverWriter, row)
-    await preparationRefusal(
-      () => registry.issues.gitWorkflow.ensureWorktree(issue.id),
-      issue.id,
-      'shipping stage is system-owned and cannot create an issue worktree',
-    )
-  })
-
   it('preserves public delete and restore no-op results exactly', async () => {
     const issue = await seed()
     const report = await registry.issues.reports.get(issue.id)
@@ -355,23 +281,6 @@ describe('definitive issue refusals (POD-5429)', () => {
     )
   })
 
-  it('refuses shipping rehome before reading the destination or mutating ownership', async () => {
-    const issue = await seed()
-    const row = await registry.issues.crud.store.draftOrThrow(issue.id)
-    row.stage = 'shipping'
-    await registry.issues.crud.store.persistRow(registry.issues.crud.store.serverWriter, row)
-    await preparationRefusal(
-      () =>
-        registry.issues.gitWorkflow.rehome(registry.issues.reports.store.serverWriter, issue.id, {
-          repoPath: '/other',
-          machineId: registry.sessionStore.hostMachine!.id,
-          worktreePath: '/other/wt',
-        }),
-      issue.id,
-      'shipping stage is system-owned and cannot rehome issue work',
-    )
-  })
-
   async function engine(input: object, expectedRevision?: number) {
     const inputs: unknown[] = []
     const api = {
@@ -433,12 +342,12 @@ describe('definitive issue refusals (POD-5429)', () => {
     for (const bareError of [true, false]) {
       if (bareError)
         vi.spyOn(registry.issues.crud, 'update').mockRejectedValue(
-          new Error('shipping stage is system-owned'),
+          new Error('repository root cannot be recorded as an issue worktree'),
         )
       else vi.spyOn(registry.issues.crud, 'update').mockImplementation(original)
       const { outbox, inputs, store, advance } = await engine({
         id: issue.id,
-        patch: { stage: 'shipping' },
+        patch: { worktreePath: '/repo' },
       })
       try {
         await outbox.drain()
@@ -570,7 +479,7 @@ describe('definitive issue refusals (POD-5429)', () => {
       }
       const spies = reads.map((name) => vi.spyOn(issues, name))
       const derive = vi.spyOn(registry.issues.reports, 'get')
-      const { status } = await request('update', { id: issue.id, patch: { stage: 'shipping' } })
+      const { status } = await request('update', { id: issue.id, patch: { worktreePath: '/repo' } })
       counts.push({
         size,
         status,
@@ -612,9 +521,6 @@ it('the issue refusal audit admits only declared genuine bare-error sites', () =
       'issue ${row.id}: a reassignment must be written from a pinned draft',
     ],
     'service/crud.ts': [
-      'illegal shipping issue-stage transition',
-      'shipping batch requires an affected issue',
-      'shipping batch contains a duplicate issue',
       'terminal evidence needs the permanent artifact store.',
       'permanent issue artifact storage is unavailable',
       'prepareSoftDelete(',

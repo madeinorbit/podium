@@ -3247,12 +3247,6 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
     color-mix(in srgb, var(--neutral) calc(35 * var(--surface-line-scale, 1%)), transparent);
   color: var(--neutral);
 }
-/* Shipping attention is a durable hold, not selection tint. It wins even when
-   the panel is open; the separate grey count remains inventory, not alarm. */
-.right-rail-cell[data-attention="true"] {
-  color: var(--destructive);
-}
-
 /* Scrollable region with no visible scrollbar (sidebar work list, transcripts). */
 .scroll-none {
   scrollbar-width: none;

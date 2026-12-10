@@ -112,7 +112,6 @@ describe('compiled installed daemon build report', () => {
         installKind: 'installed',
         deliveryCaps: expect.arrayContaining([
           'update.delivery.feed',
-          'shipping.train.v2',
           'server-move.v1',
         ]),
       })

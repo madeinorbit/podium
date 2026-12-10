@@ -10,7 +10,6 @@ import { FileTreeView } from './features/files/file-tree-view'
 import { parseDiff as parseDesktopDiff } from './features/git/diff-model'
 import { DiffView } from './features/git/diff-view'
 import { NetworkSettingsView } from './features/settings/network-view'
-import { ReceiptView } from './features/shipping/receipt-view'
 import { fileMentions } from './lib/at-mention/mention-sources'
 import { ConversationSearchView } from './lib/conversation-search-view'
 import { FileMentionView } from './lib/search-views'
@@ -152,34 +151,15 @@ describe('legacy and view-owned answers on identical fixtures', () => {
     expect(next.children).toEqual({})
     expect(browser.answer).toBeUndefined()
   })
-  it('compares network and receipt payloads without making a receipt record', async () => {
+  it('keeps network settings as a view-owned answer', async () => {
     const info = { mode: 'client', serverUrl: 'https://server', publicUrl: null }
     const network = new NetworkSettingsView({
       setup: { info: { query: async () => info } },
     } as never)
     await network.refresh(true)
     expect(network.answer).toEqual(info)
-    const proof = {
-      id: 'receipt',
-      orderId: 'order',
-      approvedBaseSha: 'base',
-      approvedHeadSha: 'head',
-      resultCommitSha: 'result',
-      testedIntegrationSha: 'tested',
-      landedRefSha: 'landed',
-      destinationSha: 'destination',
-      destination: 'origin/main',
-      validationProfileId: 'profile',
-      validationResult: 'passed',
-      completedAt: '2026-10-09T00:00:00Z',
-    }
-    const receipt = new ReceiptView('order' as never, { getReceipt: async () => proof } as never)
-    await receipt.refresh()
-    expect(receipt.answer).toEqual(proof)
     network.close()
-    receipt.close()
     expect(network.answer).toBeUndefined()
-    expect(receipt.answer).toBeUndefined()
   })
   it('compares old debounced search/mention hooks with new answers', async () => {
     const rows = [

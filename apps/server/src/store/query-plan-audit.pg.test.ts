@@ -36,7 +36,7 @@ import { probeStatements, type StatementProbeHolder } from './executor/statement
  *    "C")`, `lower(col)`) is used by a query: the queries it was added for write the same
  *    expression, or the planner could not match it.
  *  - The plans the SQLite-only plan tests pin (the message readers' recipient index, the
- *    shipping dependents' active-order index) hold on Postgres too.
+ *    indexed dependent lookups) hold on Postgres too.
  *  - A planted unindexed lookup and a planted sort fail it.
  *
  * It runs on the Postgres leg (`server-store-pg`). It opens a SQLite store in memory only to
@@ -417,40 +417,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the sessions one issue deleted: a few.',
   ],
   [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLane',
-    'Sorts the queued orders of one lane, found through idx_ship_orders_lane.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedOrdersOfLanes',
-    'Sorts the queued orders of the listed lanes, found through idx_ship_orders_lane: the queues of the lanes in one feed batch.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:resumableOrdersFifo',
-    'Walks only the partial index idx_ship_orders_recovery, named with INDEXED BY: unfinished execution states, excluding queued, held, shipped and cancelled orders.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersOfLane',
-    'Sorts the active orders of one lane, found through idx_ship_orders_lane (POD-6172).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:queuedDependentsOfIds',
-    'Reads only active orders, through the partial index idx_ship_orders_one_active_issue, and sorts them.',
-  ],
-  ['apps/server/src/store/shipping.ts:latestAttemptOfOrder', "Sorts one order's attempts: a few."],
-  [
-    'apps/server/src/store/shipping.ts:activeClaimOrdersOfLane',
-    "Sorts the claims of one lane's open trains, found through idx_ship_train_manifests_open_lane.",
-  ],
-  ['apps/server/src/store/shipping.ts:stepsOfAttempt', "Sorts one attempt's steps: tens at most."],
-  [
-    'apps/server/src/store/shipping.ts:latestStepOfEffect',
-    "Sorts one attempt's steps for one effect: a few.",
-  ],
-  [
-    'apps/server/src/store/shipping.ts:envelopeProofsOfAttempt',
-    "Sorts one attempt's effect envelopes: a few.",
-  ],
-  [
     'apps/server/src/store/user-layout.ts:worktreesOfSessions',
     'Sorts the worktrees of the sessions in its argument.',
   ],
@@ -631,22 +597,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/user-preferences.ts:allPreferenceRows',
     'The userPreferences record builder streams stored preferences during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allOrders',
-    'The shipping record builders stream historical orders during client bootstrap; never at server startup. Recovery reads indexed durable debt and unfinished execution states (POD-6797).',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allStackEdgesOrdered',
-    'The shipLane record builder streams stack edges during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allHolds',
-    'The shipping record builders stream hold rows during client bootstrap; never at server startup.',
-  ],
-  [
-    'apps/server/src/store/shipping.ts:allReceipts',
-    'The shipping record builders stream receipt rows during client bootstrap; never at server startup.',
   ],
 
   [
@@ -869,26 +819,6 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         },
       ] as const,
   ),
-  [
-    'apps/server/src/store/shipping.ts:activeOrdersFifo [undefined]',
-    {
-      reshape: [`UPDATE ship_orders SET state = 'shipped' WHERE right(id, 2) <> '00'`],
-      analyze: ['ship_orders'],
-      reason:
-        'The active orders, oldest first. Shipped and cancelled orders are the history and active ones a few among them; on that shape Postgres reads the partial index of active orders, as SQLite is told to. On the seed, where every state is as common as the next, active orders are most of the table.',
-    },
-  ],
-  [
-    'apps/server/src/store/shipping.ts:shippedLeadersOfOpenTrains [undefined]',
-    {
-      reshape: [
-        `UPDATE ship_train_manifests SET released_at = now(), release_reason = 'released' WHERE right(id, 2) <> '00'`,
-      ],
-      analyze: ['ship_train_manifests'],
-      reason:
-        'The leaders of the open trains. Released trains are the history and open ones a few; on that shape Postgres reads the partial index of open trains, as SQLite is told to. On the seed half the trains are open.',
-    },
-  ],
 
   [
     'apps/server/src/store/machine-commands.ts:expireDue [undefined]',
@@ -2090,23 +2020,6 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
         /\b(offers|runtime_event_checkpoints|session_observation_checkpoints)\b/,
       )
     }
-  })
-
-  it("reads the shipping dependents through the active orders' partial index", async () => {
-    // As the SQLite test asks it (`shipping-lane-reads.test.ts`): the queued orders that
-    // depend on one issue, on a database whose orders are mostly shipped history, for the
-    // state's value itself. A generic plan cannot know the state is `queued`.
-    const entry = audited.find(
-      (each) =>
-        each.key === 'apps/server/src/store/shipping.ts:queuedDependentsOfIds' && each.shape === 1,
-    )
-    expect(entry).toBeDefined()
-    const plan = await explainShaped(admin, (entry as AuditedStatement).sql, {
-      reshape: [`UPDATE ship_orders SET state = 'shipped' WHERE right(id, 2) <> '00'`],
-      analyze: ['ship_orders'],
-      values: [WS_LITERAL, "'queued'", "'dependency'"],
-    })
-    expect(indexesInPlan(plan)).toContain('idx_ship_orders_one_active_issue')
   })
 
   it('reads in index order where SQLite does, NULL order included (POD-6992)', () => {

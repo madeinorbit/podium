@@ -5,13 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RightDock } from './RightDock'
 
 const active = { cwd: '/other/wt', machineId: 'other-machine' }
-const trpc = {
-  issues: {
-    resolveShipHold: { mutate: vi.fn() },
-    cancelShip: { mutate: vi.fn() },
-    deliveryReceipt: { query: vi.fn() },
-  },
-}
+const trpc = {}
 vi.mock('./shell-data', () => ({
   useShellActions: () => ({ trpc }),
   useShellDock: () => ({ active }),

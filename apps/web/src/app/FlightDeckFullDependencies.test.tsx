@@ -401,7 +401,7 @@ it('uses the shared word for locked versus neutral pills while keeping external 
   const f = await open([
     issue('root', null, 'a'),
     issue('external', null, 'a', { seq: 777 }),
-    ...['backlog', 'shipping', 'in_progress'].map((stage, i) =>
+    ...['backlog', 'in_progress'].map((stage, i) =>
       issue(stage, 'root', String(i), {
         stage,
         blocked: true,
@@ -413,7 +413,7 @@ it('uses the shared word for locked versus neutral pills while keeping external 
   expect(f.row('backlog').querySelector('[data-dependency-slot]')?.getAttribute('data-kind')).toBe(
     'blocked',
   )
-  for (const id of ['shipping', 'decision']) {
+  for (const id of ['decision']) {
     const pill = f.row(id).querySelector<HTMLElement>('[data-dependency-slot]')!
     expect(pill.dataset.kind).toBe('waiting')
     expect(pill.title).toContain('POD-777')

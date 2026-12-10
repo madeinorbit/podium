@@ -157,21 +157,6 @@ describe('the listed issue commands on the entry point', () => {
     })
   })
 
-  it("a shipping write the handler refuses carries the handler's message (POD-6414)", async () => {
-    const o = await makeOracle()
-    for (const [command, input] of [
-      ['issues.cancelShip', { orderId: 'ord_nope' }],
-      ['issues.resolveShipHold', { orderId: 'ord_nope', action: 'retry', expectedGeneration: 1 }],
-    ] as const) {
-      const reply = await submit(o, envelope(command, input, `mut_${command}`))
-      expect(reply.outcome, command).toBe('rejected')
-      if (reply.outcome === 'rejected') {
-        expect(reply.refusal.kind, command).toBe('target-not-found')
-        expect(reply.refusal.message, command).toBeTruthy()
-      }
-    }
-  })
-
   it('the in-process MCP surface writes through the entry point as MCP', async () => {
     const o = await makeOracle()
     const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')

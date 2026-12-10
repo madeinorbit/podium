@@ -37,7 +37,7 @@ function Row({
   onPick,
   onRowClick,
 }: {
-  stage: 'backlog' | 'in_progress' | 'shipping' | 'done'
+  stage: 'backlog' | 'in_progress' | 'done'
   closedReason?: string | null
   onPick: (value: string) => void
   onRowClick: () => void

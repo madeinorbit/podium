@@ -80,7 +80,7 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       updatedAt: ago(4),
     },
     // Exactly at the 7-day cutoff: not newer than it.
-    { id: 'i7', repoId: 'r2', seq: 2, stage: 'shipping', archived: false, updatedAt: ago(7) },
+    { id: 'i7', repoId: 'r2', seq: 2, stage: 'review', archived: false, updatedAt: ago(7) },
     {
       id: 'i8',
       repoId: 'r1',

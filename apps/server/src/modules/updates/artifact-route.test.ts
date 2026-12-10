@@ -211,7 +211,7 @@ describe('development artifact route', () => {
     const machines = [
       { id: 'source-host', deliveryCaps: ['update.delivery.feed'] },
       { id: 'careful-remote', deliveryCaps: ['update.delivery.feed'] },
-      { id: 'managed-nonconsumer', deliveryCaps: ['shipping.train.v2'] },
+      { id: 'managed-nonconsumer', deliveryCaps: ['machine.queries.v1'] },
     ]
 
     expect(

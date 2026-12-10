@@ -32,13 +32,13 @@ it('attaches the header source without untracked observable reads', () => {
     // here too: the stale row must be removed without tripping the trap.
     runInAction(() =>
       headerEntities(pool).apply([
-        { kind: 'shipOrder', id: 'stale', value: { id: 'stale' } as HeaderRows['shipOrder'] },
+        { kind: 'repository', id: 'stale', value: { id: 'stale' } as HeaderRows['repository'] },
       ]),
     )
     const stop = attachHeaderSource(pool, runtime)
     try {
       runInAction(() => {
-        expect(headerEntities(pool).get('shipOrder', 'stale')).toBeUndefined()
+        expect(headerEntities(pool).get('repository', 'stale')).toBeUndefined()
         expect(headerEntities(pool).get('window', 'window')).toBeDefined()
       })
     } finally {

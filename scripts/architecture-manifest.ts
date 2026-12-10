@@ -159,10 +159,8 @@ export function extractImports(source: string): ImportRef[] {
  * fixtures, which are test infrastructure that simply is not named .test.ts".
  * That judgement is not specific to console output, and leaving it in one rule
  * meant the same directory was test code for the logging rule and product code
- * for every other one. POD-888's shipping fixture is what walked into the gap:
- * `apps/daemon/src/shipping/fixtures/server-recovery-worker.ts` is a worker
- * script that only ever runs under `spawn` from an integration test, and it was
- * read as the daemon taking a runtime dependency on apps/server.
+ * for every other one. A daemon fixture worker that only runs under `spawn`
+ * from an integration test must not be read as a product dependency on apps/server.
  *
  * DELIBERATELY NOT the alternative, which was to declare `apps/daemon ->
  * apps/server` in {@link SAME_LAYER_ALLOWED}: that set is workspace-granular, so

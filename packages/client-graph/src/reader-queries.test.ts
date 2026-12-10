@@ -338,7 +338,6 @@ const readers: { name: string; bootOnly?: boolean; read(pool: MobxPool): unknown
     read: (pool) => ({
       working: headerView(pool).working(),
       occupancy: headerView(pool).occupancyKey(),
-      shipping: headerView(pool).shipping(),
     }),
   },
   {

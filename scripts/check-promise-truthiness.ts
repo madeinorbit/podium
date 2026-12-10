@@ -649,9 +649,8 @@ export function probe(): string[] {
 // SPREADING a value that might be a promise is a SEPARATE defect from reading
 // one as a condition, and this script does not detect it: a promise has no own
 // enumerable properties, so `{ ...resolveAsync() }` copies NOTHING from the
-// provider and the object arrives missing every required field. POD-3499 hit it
-// at `shipping/service.test.ts:535`, where a test resolver overrode one field of
-// an async provider and silently dropped `validationProfile`.
+// provider and the object arrives missing every required field. A test resolver
+// overriding one field of an async provider can silently drop all other fields.
 //
 // Only EXCESS PROPERTY CHECKING catches it, and only while the object literal is
 // still FRESH — checked directly against an annotation. So of rule 55's four

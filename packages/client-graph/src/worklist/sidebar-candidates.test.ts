@@ -115,10 +115,9 @@ describe('the declared candidates, by row', () => {
     expect(isSidebarCandidate(value({ stage: 'done', audience: 'agent', branch: 'issue/1' }))).toBe(
       true,
     )
-    // Never shown: a finished agent task, proposed, system custody, archived, deleted.
+    // Never shown: a finished agent task, proposed, archived, deleted.
     expect(isSidebarCandidate(value({ stage: 'done', audience: 'agent' }))).toBe(false)
     expect(isSidebarCandidate(value({ stage: 'proposed' }))).toBe(false)
-    expect(isSidebarCandidate(value({ stage: 'shipping' }))).toBe(false)
     expect(isSidebarCandidate(value({ archived: true }))).toBe(false)
     expect(isSidebarCandidate(value({ deletedAt: stamp }))).toBe(false)
     expect(

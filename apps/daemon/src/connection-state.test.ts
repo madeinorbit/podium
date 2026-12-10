@@ -212,7 +212,6 @@ describe('daemon connection credential state machine', () => {
       // A source daemon offers NO delivery: it has no install directory, so a
       // verified bundle is bytes it would have nowhere to put (spec §1).
       expect(hello.caps).not.toContain('update.delivery.feed')
-      expect(hello.caps).toContain('shipping.train.v2')
     } else {
       expect(hello?.caps).toEqual(expect.arrayContaining(['update.delivery.feed']))
     }
@@ -243,7 +242,6 @@ describe('daemon connection credential state machine', () => {
 
     expect(hello?.build).toBeUndefined()
     expect(hello?.caps).not.toContain('update.delivery.feed')
-    expect(hello?.caps).toContain('shipping.train.v2')
     await state.close()
   })
 

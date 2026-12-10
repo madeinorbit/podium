@@ -537,12 +537,12 @@ describe('the hand-over', () => {
     })
     await flush()
     expect(framesOf(M1)).toEqual([])
-    await h.store.machines.setMachineBuild(M1, {}, ['shipping.train.v2'], new Date().toISOString())
+    await h.store.machines.setMachineBuild(M1, {}, ['machine.queries.v1'], new Date().toISOString())
     expect(await h.service.machineSupportsCommands(M1)).toBe(false)
     await h.store.machines.setMachineBuild(
       M1,
       {},
-      ['shipping.train.v2', 'machine.commands.v1'],
+      ['machine.queries.v1', 'machine.commands.v1'],
       new Date().toISOString(),
     )
     expect(await h.service.machineSupportsCommands(M1)).toBe(true)

@@ -47,7 +47,7 @@ const QUESTIONS: Record<ReaderQuestion['kind'], ReaderQuestion> = {
     limit: 10,
     prefixes: {},
   },
-  boardIssues: { kind: 'boardIssues', priority: 4, stage: 'shipping' },
+  boardIssues: { kind: 'boardIssues', priority: 4, stage: 'review' },
 }
 
 /** The kinds whose answer is every record of the entity on the device. */

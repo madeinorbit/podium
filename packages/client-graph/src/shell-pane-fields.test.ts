@@ -306,7 +306,6 @@ function oldAnswers(pool: MobxPool, views: ReturnType<typeof shellViews>) {
     scope: value.scope,
     gitIssue: value.gitIssue?.id,
     mailIssueId: value.mailIssueId,
-    shipping: value.shipping,
   }
 }
 

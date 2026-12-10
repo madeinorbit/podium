@@ -544,7 +544,8 @@ const session: Builder = {
   },
 }
 
-/** The kinds built from the database: the stored-row kinds (POD-6765), `repo`, the audit's 24 in its order with the joined `shipLane` and `userPreferences` (POD-6769), then `session` (POD-6764), and the issue's brief and description split out of the issue record (POD-6921). */
+/** Database-backed kinds: stored rows, repositories, user preferences, sessions,
+ * and the issue's brief and description split out of its record. */
 export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   conversation,
   issueGitState,

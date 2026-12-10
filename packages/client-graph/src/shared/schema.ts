@@ -591,7 +591,7 @@ const SESSION_STATUS_RANK: Readonly<Record<string, number>> = {
   hibernated: 1,
 }
 
-/** `rows.ts:62-69`: archived, deleted, `proposed`, or system-owned (`shipping`). */
+/** `rows.ts:62-69`: archived, deleted, or `proposed`. */
 export { isExcluded as issueExcluded } from './predicates'
 
 // ---------------------------------------------------------------------------
@@ -1706,7 +1706,7 @@ const DECLARED = defineSchema({
       userId: { type: 'id', note: 'Its owner: always the principal. Also the record id.' },
       roles: {
         type: 'object',
-        note: 'Agent and model choices per role (coding, background, shipwright).',
+        note: 'Agent and model choices per role (coding, background).',
       },
       sidebar: { type: 'object', note: 'Repo sort, manual repo order, grouping.' },
       autoContinue: {

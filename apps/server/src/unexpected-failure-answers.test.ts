@@ -37,7 +37,6 @@ import { SESSION_NOT_FOUND, SessionGateRefusal } from './modules/sessions/sessio
 import { errorOfRecord } from './modules/sessions/session-handoff-effect'
 import { launchErrorOfRecord } from './modules/sessions/session-launch-effect'
 import { SettingsPatchRefused } from './modules/settings/service'
-import { ShippingAdmissionError, ShippingOrderAccessError } from './modules/shipping/service'
 import { trpcErrorRefusal } from './modules/sync-write/family'
 import { ReleaseApprovalRefusal } from './modules/updates/release-approval'
 import { UsageAttributionUnavailable } from './modules/usage-summary'
@@ -195,16 +194,6 @@ const BRANDED: ReadonlyArray<{ name: string; error: () => Error; code: TRPCError
     name: 'AgentProfileRefusal',
     error: () => new AgentProfileRefusal('a profile named x already exists'),
     code: 'BAD_REQUEST',
-  },
-  {
-    name: 'ShippingAdmissionError',
-    error: () => new ShippingAdmissionError('blocked', 'the issue is blocked'),
-    code: 'PRECONDITION_FAILED',
-  },
-  {
-    name: 'ShippingOrderAccessError',
-    error: () => new ShippingOrderAccessError(),
-    code: 'NOT_FOUND',
   },
   {
     name: 'ReleaseApprovalRefusal',

@@ -574,7 +574,7 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     store: '<machine>/working-tree-files',
     kind: 'filesystem',
     row: 'machine',
-    writeSites: ['apps/daemon/src/dir-ops.ts', 'apps/daemon/src/shipping/executor.ts'],
+    writeSites: ['apps/daemon/src/dir-ops.ts'],
   },
   {
     store: '<stateDir>/staged-attachments',
