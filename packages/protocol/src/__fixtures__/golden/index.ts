@@ -2,6 +2,7 @@
 // Static imports rather than a filesystem read: packages/protocol is a leaf
 // package with `types: []`, so the fixture suite must not touch node:fs.
 
+import activityFeed from './activity-feed.json' with { type: 'json' }
 import approvals from './approvals.json' with { type: 'json' }
 import binaryEnvelope from './binary-envelope.json' with { type: 'json' }
 import browserOpen from './browser-open.json' with { type: 'json' }
@@ -63,6 +64,7 @@ import workspace from './workspace.json' with { type: 'json' }
 
 /** Every committed golden family, keyed by family name. */
 export const GOLDEN: Record<string, unknown> = {
+  'activity-feed': activityFeed,
   approvals: approvals,
   'binary-envelope': binaryEnvelope,
   'browser-open': browserOpen,
