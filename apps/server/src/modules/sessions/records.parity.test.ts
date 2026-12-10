@@ -283,8 +283,7 @@ describe('durable session records: the database answers as the session does', ()
     const resolved = await reg.modules.sessions.records.resolve(ids)
     expect(resolved.size).toBe(ids.length)
     const parked = ids.filter((id) => !isRunningStatus(records.get(id)!.status))
-    // Only the running ones (and the headless ones, resident while their row
-    // exists) are in memory.
+    // Only the running sessions are in memory.
     expect(map.size).toBe(ids.filter((id) => isRunningStatus(records.get(id)!.status)).length)
     console.log(
       'session record parity over the corpus',

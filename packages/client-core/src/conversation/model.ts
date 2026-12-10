@@ -55,13 +55,6 @@ export interface ConversationOptions {
   connection?: TranscriptConnection
   hub?: Pick<SocketHub, 'on'>
   scheduler?: ConversationFrameSchedulerOptions
-  /**
-   * The thread's last failed turn, read off its synced record (POD-6675):
-   * status the server sets when a turn fails and clears when the next one
-   * starts. Reading this function in a reaction tracks it, so a failure on
-   * another device, or after a reload, shows without a request.
-   */
-
   /** Platform presentation workers consume the same atomic transcript change. */
   onTranscriptChange?: (change: TranscriptChange) => void
 }
@@ -195,8 +188,6 @@ export class ConversationService {
       ? this.options.readContext().latestOperatorPrompt
       : this.transcript.latestOperatorPrompt
   }
-
-  /** The record's failure, unless this view dismissed it since. */
 
   start(): Promise<void> {
     if (this.disposed) return Promise.resolve()
