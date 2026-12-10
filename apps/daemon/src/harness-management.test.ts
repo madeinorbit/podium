@@ -255,52 +255,6 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       )
       expect(sent[0]).not.toHaveProperty('sources')
     })
-
-    it('quota answers with no sessions, isolating a thrown fetcher as error', async () => {
-      const { ctx, sent } = managementOnlyCtx({
-        quotaFetcher: {
-          getAgentQuota: async () => [
-            {
-              agent: 'codex',
-              status: 'error',
-              windows: [],
-              error: 'boom',
-              fetchedAt: new Date(0).toISOString(),
-            },
-          ],
-        },
-      })
-      execHandlers.agentQuotaRequest(ctx, { type: 'agentQuotaRequest', requestId: 'q-err' })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({ type: 'agentQuotaResult', requestId: 'q-err' }),
-        ]),
-      )
-      expect((sent[0] as { agents: { status: string }[] }).agents[0]!.status).toBe('error')
-    })
-
-    it('quota history answers empty for an uninstalled harness instead of hanging', async () => {
-      const home = await mkdtemp(join(tmpdir(), 'mgmt-quota-empty-'))
-      try {
-        const { ctx, sent } = managementOnlyCtx({ homeDir: home })
-        execHandlers.quotaHistoryRequest(ctx, {
-          type: 'quotaHistoryRequest',
-          requestId: 'qh-empty',
-          sinceMs: 0,
-        })
-        await vi.waitFor(() =>
-          expect(sent).toEqual([
-            expect.objectContaining({
-              type: 'quotaHistoryResult',
-              requestId: 'qh-empty',
-              samples: [],
-            }),
-          ]),
-        )
-      } finally {
-        await rm(home, { recursive: true, force: true })
-      }
-    })
   })
 
   describe('historical closed sessions harvest without a live session', () => {

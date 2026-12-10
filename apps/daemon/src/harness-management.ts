@@ -80,6 +80,7 @@ export type HarnessManagementContext = Pick<
       | 'inventoryValues'
       | 'machineHarnessVersionReport'
       | 'machineModels'
+      | 'quotaReporting'
     >
   > & {
     /**

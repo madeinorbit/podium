@@ -209,6 +209,7 @@ import { attributeMemory, snapshotProcesses } from './memory-breakdown'
 import { OutputScheduler } from './output-scheduler'
 import { readPendingGrant, writePendingGrant } from './pending-grant'
 import { type PortableStateControl, PortableStateFence } from './portable-state-fence'
+import { MachineQuotaReporting } from './quota-reporting'
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
@@ -466,6 +467,12 @@ export async function createDaemonHostRuntime(args: {
    */
   inventoryValues?: Omit<InventoryReports, 'probed'>
   machineModelsReport?: import('./db').ReportValue<import('@podium/protocol').MachineModelsReport>
+  quotaReports?: {
+    db: import('./db').DaemonDatabase
+    inventory: import('./db').DaemonReportKinds['machineInventory']
+    reading: import('./db').DaemonReportKinds['machineQuota']
+    history: import('./db').DaemonReportKinds['machineQuotaHistory']
+  }
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
@@ -2424,6 +2431,30 @@ export async function createDaemonHostRuntime(args: {
   // THE MACHINE WATCHES ITS OWN INVENTORY from its start, link or no link (POD-8005): a look that
   // finds nothing new costs the server nothing.
   const stopInventoryRefresh = startInventoryRefresh(ctx)
+  const quotaReports = args.quotaReports
+  const quotaReporting = quotaReports
+    ? new MachineQuotaReporting({
+        ...quotaReports,
+        context: ctx,
+        hasLogin: () => {
+          const inventories = quotaReports.inventory.values()
+          return [...inventories].some((inventory) =>
+            inventory.agents.some(
+              (agent) =>
+                agent.login?.state === 'in' || agent.logins?.some((home) => home.state === 'in'),
+            ),
+          )
+        },
+        working: () =>
+          [...ctx.sessions.entries()].some(
+            ([id]) => args.agentState?.current(id)?.phase === 'working',
+          ),
+      })
+    : undefined
+  if (quotaReporting) {
+    ctx.quotaReporting = quotaReporting
+    quotaReporting.start()
+  }
   let recoveryRetry: ReturnType<typeof setTimeout> | undefined
   const retryRecovery = (epoch: number): void => {
     if (epoch !== recoveryGeneration || disposed) return
@@ -2639,6 +2670,7 @@ export async function createDaemonHostRuntime(args: {
     loopMinuteSink?.close()
     stopInventoryRefresh()
     machineModels?.close()
+    quotaReporting?.close()
     harnessUpdater?.stop()
     workerClient.stop()
     outputScheduler.stop()

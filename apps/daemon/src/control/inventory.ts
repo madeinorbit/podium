@@ -476,7 +476,8 @@ export async function refreshInventory(
   signal: AbortSignal,
 ): Promise<{ changed: boolean }> {
   signal.throwIfAborted()
-  if (!ctx.inventoryValues) throw new QueryFailure('The machine inventory reports are unavailable.')
+  if (request.what.includes('inventory') && !ctx.inventoryValues)
+    throw new QueryFailure('The machine inventory reports are unavailable.')
   let probes = refreshProbes.get(ctx)
   if (!probes) {
     probes = new Map()
@@ -499,7 +500,10 @@ export async function refreshInventory(
           : false
         if (request.what.includes('models') && !ctx.machineModels)
           throw new QueryFailure('The machine model reports are unavailable.')
-        return inventoryChanged || modelsChanged === true
+        const quotaChanged = request.what.includes('quota')
+          ? ((await ctx.quotaReporting?.sample()) ?? false)
+          : false
+        return inventoryChanged || modelsChanged === true || quotaChanged
       })(),
       abort,
       askers: 0,

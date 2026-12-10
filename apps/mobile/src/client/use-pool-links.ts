@@ -1,6 +1,6 @@
-import { machineFacts } from '@podium/client-graph/machine-facts'
 import type { IssueReferenceModel } from '@podium/client-core/values'
 import { headerView } from '@podium/client-graph/header-views'
+import { machineFacts } from '@podium/client-graph/machine-facts'
 import { mobileInboxViews } from '@podium/client-graph/mobile-inbox'
 import type { HostMetricsWire, MachineFacts } from '@podium/model'
 import type { PodiumTarget } from '@podium/protocol'
@@ -26,7 +26,7 @@ type Pool = Parameters<typeof mobileInboxViews>[0]
 const readMachines = (pool: Pool): MachineFacts[] => headerView(pool).machines().map(machineFacts)
 const readHosts = (pool: Pool) => headerView(pool).metrics()
 /** This account's quota, pushed by the server (LiveStore, POD-5798). */
-const readQuota = (pool: Pool) => pool.live?.quota
+const readQuota = (pool: Pool) => headerView(pool).quotas()
 /** This account's usage: reading it while Pulse is mounted is what holds `account.usage`. */
 const readUsage = (pool: Pool) => pool.live?.usage()
 
@@ -54,7 +54,7 @@ export function usePulseLive() {
   // health sample moves; Pulse's polling effect depends on that identity.
   const machines = useMobilePoolProjection(readMachines, EMPTY_LIVE.machines)
   const hosts = useMobilePoolProjection(readHosts, EMPTY_LIVE.hosts)
-  const quota = useMobilePoolProjection(readQuota, undefined)
+  const quota = useMobilePoolProjection(readQuota, [])
   const usage = useMobilePoolProjection(readUsage, undefined)
   return { machines, hosts, quota, usage }
 }

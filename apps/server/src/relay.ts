@@ -279,9 +279,8 @@ import { type PerfRegistry, perf } from './modules/perf/registry'
 import { MemoryPrompt } from './modules/person-memory/prompt'
 import { PersonMemoryService } from './modules/person-memory/service'
 import { memorySettingsOf } from './modules/person-memory/settings'
-import { QuotaBackfill } from './modules/quota-history/backfill'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
-import { QuotaSampler } from './modules/quota-history/service'
+import { QuotaReports } from './modules/quota-history/reports'
 
 import { registerRecordCommands } from './modules/records/register'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
@@ -528,7 +527,7 @@ interface SessionRegistryOptions {
   /**
    * Whether this process runs background work (POD-7332): the effect runner and
    * its sweep, the delivery, input, credential and file sweeps, shipping
-   * retries, the quota sampler and backfill, the git watch and the boot
+   * retries, the git watch and the boot
    * recovery passes. False in a server process without the `worker` role, whose
    * job rows wait for a process that has it. Absent: on.
    */
@@ -881,20 +880,9 @@ export class SessionRegistry {
 
   /** Steward trigger queue over the event log; polls only while settings-enabled. */
   private readonly steward: StewardService
-  /**
-   * The quota window ledger's writer (POD-1571). STARTED, unlike the two retired
-   * timers near it, and it has to be: quota is a live pull-through read that
-   * nothing polls on a schedule, so without this timer a window that elapses
-   * while no client is open leaves no record at all — and unlike a cache, that
-   * history cannot be recomputed later from anything on disk.
-   */
-  private readonly quotaSampler: QuotaSampler
   /** The `account.quota` and `account.usage` producers (POD-5798). */
   private readonly accountQuota: AccountQuotaTopic
   private readonly accountUsage: AccountUsageTopic
-  /** One-shot boot import of the quota history the harnesses wrote themselves
-   *  (POD-1571) — Codex rollouts and Grok's billing log. Claude keeps none. */
-  private readonly quotaBackfill: QuotaBackfill
   /** Durable change-log owner, retained so shutdown cancels maintenance slices. */
   readonly syncDelta: SyncDeltaPorts
   private readonly ledger: Ledger
@@ -4513,7 +4501,8 @@ export class SessionRegistry {
       headless,
       settingsFor: async (userId) => await settings.getSettingsFor(userId),
       modelCatalog: async (machineId) => await settings.getModelCatalog(machineId),
-      quota: async (machineId) => (await rpc.agentQuota(false, machineId)).agents,
+      quota: async (machineId) =>
+        (await this.store.quotaHistory.readings([machineId]))[0]?.agents ?? [],
       nativeAccountId: async (machineId, agent, requested) =>
         requested === `native:${agent}`
           ? await machines.harnessLoginAccountId(machineId, agent)
@@ -5658,6 +5647,8 @@ export class SessionRegistry {
       // against the TARGET session's issue exactly like an issue write
       // (RELAY_ALLOWED lists the exposed procedures).
       dispatch: makeAgentRelayDispatch({
+        quotaFor: async (user) =>
+          await this.store.quotaHistory.readings(await this.store.machines.custodyMachineIds(user)),
         workspaceId: this.store.workspaceId,
         approvals,
         featureStates: async () => getFeatureStates(await this.store.settings.getSettings()),
@@ -5769,24 +5760,10 @@ export class SessionRegistry {
       if (reset !== true) await sessionsSvc.inbox.onTranscriptDelta(sessionId, items)
       await messagesSvc.onTranscriptDelta(sessionId, items)
     })
-    // Reads through the same fan-out `quota.summary` serves, so the sampler adds
-    // no new path to the daemons — only a clock behind the one that exists.
-    // A recorded window belongs to the reporting machine's custodian (POD-6300).
-    const quotaOwnerOf = async (machineId: string) => await this.store.machines.custodian(machineId)
-    this.quotaSampler = new QuotaSampler(
-      this.store.quotaHistory,
-      async () => await this.modules.rpc.agentQuotaAll(),
-      { ownerOf: quotaOwnerOf },
-    )
-    if (!backgroundDisabled) this.quotaSampler.start()
-    // `account.quota` and `account.usage` (ADR 7 Amendment 2 D26, POD-5798):
-    // while anyone holds a key, a live pass every minute. Quota goes through
-    // the SAME sampler; usage is each holder's own harvest, held only while a
-    // usage reader is on screen. Holders are what start them, so they run even
-    // when the background timers are off (a holder is a person looking).
+    const quotaReports = new QuotaReports(this.store)
     this.accountQuota = new AccountQuotaTopic({
-      sample: async () => await this.quotaSampler.sampleNow(),
-      custodian: async (machineId) => await this.store.machines.custodian(machineId),
+      readQuota: (user) => quotaReports.forUser(user),
+      refresh: localRefreshOf(this.store),
       publish: (user, value) => topics.publish('account.quota', user, value),
     })
     this.accountUsage = new AccountUsageTopic({
@@ -5816,12 +5793,6 @@ export class SessionRegistry {
     })
     topicLate.quota = this.accountQuota
     topicLate.usage = this.accountUsage
-    this.quotaBackfill = new QuotaBackfill(
-      this.store.quotaHistory,
-      async (sinceMs) => await this.modules.rpc.quotaHistoryAll(sinceMs),
-      { ownerOf: quotaOwnerOf },
-    )
-    if (!backgroundDisabled) this.quotaBackfill.start()
 
     // THE GATEWAY (POD-317 / POD-389). The daemon socket mux is composed HERE,
     // over the feature ports, so no feature module owns another feature's
@@ -5974,6 +5945,7 @@ export class SessionRegistry {
         machineCommands: this.machineCommands,
         gitRefs: this.gitRefWatch,
         memory,
+        quota: quotaReports,
         machines,
       },
       sessions: sessionsSvc.machineReports,
@@ -6129,10 +6101,8 @@ export class SessionRegistry {
     // A clean stop deletes this process's rows of `machine_links` before the store closes.
     await this.machineLinkRows.stop()
     await this.machineNudges.close()
-    this.quotaSampler.dispose()
     this.accountQuota.dispose()
     this.accountUsage.dispose()
-    this.quotaBackfill.dispose()
     this.offEligibilityRefresh?.()
     this.offParkingFactsRefresh?.()
     this.accessStopHolds?.stop()

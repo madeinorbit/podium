@@ -83,6 +83,7 @@ export interface RecordReads {
     | 'personMemory'
     | 'settings'
     | 'machines'
+    | 'quotaHistory'
     | 'grants'
     | 'conversations'
     // The session record's satellites and joins (POD-6764).
@@ -166,7 +167,11 @@ async function storedAccessRows(
   if (ids.length === 0) return []
   const machineIds = ids.map(asMachineId)
   const edges = await store.grants.loadForResources('machine', machineIds)
-  const facts = await storedMachineRecordFacts(store, machineIds, { grants: edges, records })
+  const facts = await storedMachineRecordFacts(store, machineIds, {
+    grants: edges,
+    records,
+    quota: true,
+  })
   const specs = await machineRecordSpecs({
     workspaceId: store.sync.workspaceId,
     facts: async () => facts,

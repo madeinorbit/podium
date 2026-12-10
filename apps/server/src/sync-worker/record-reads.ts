@@ -35,6 +35,7 @@ import { MessagesRepository } from '../store/messages'
 import { NoticesRepository } from '../store/notices'
 import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
 import { PersonMemoryRepository } from '../store/person-memory'
+import { QuotaHistoryRepository } from '../store/quota-history'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
@@ -67,6 +68,7 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
     store: {
       issues: new IssuesRepository(q, unsupported),
       machines: new MachinesRepository(q),
+      quotaHistory: new QuotaHistoryRepository(q),
       grants: new GrantsRepository(q),
       conversations: new ConversationsRepository(q),
       sessions: new SessionsRepository(q),

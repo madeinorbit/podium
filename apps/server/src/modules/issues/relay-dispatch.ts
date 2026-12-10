@@ -40,8 +40,10 @@ import {
   asSessionId,
   isPersonCapability,
   isSpawnedBy,
+  type MachineQuotaWire,
   type SessionId,
   type SessionMeta,
+  type UserId,
   type WorkspaceId,
 } from '@podium/model'
 import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
@@ -103,6 +105,7 @@ export interface AgentRelayDispatchDeps {
   readonly lockCommands: LockCommandDispatcher
   readonly messageGate: MessageGate
   readonly modules: () => RegistryModules
+  readonly quotaFor: (user: UserId) => Promise<MachineQuotaWire[]>
   readonly readToolkit: SessionReadToolkit
   readonly sessionsSvc: SessionLifecycle
   readonly workflowCallerForCapability: (
@@ -187,6 +190,7 @@ export function makeAgentRelayDispatch(
     messageGate,
     modules,
     readToolkit,
+    quotaFor,
     sessionsSvc,
     workflowCallerForCapability,
     workflows,
@@ -243,7 +247,14 @@ export function makeAgentRelayDispatch(
       return await Promise.resolve(featureStates())
     }
     if (router === 'quota' && proc === 'summary') {
-      return await modules().rpc.agentQuotaAll()
+      const principal = await relayPrincipal()
+      const user =
+        principal.kind === 'user'
+          ? principal.user
+          : principal.kind === 'agent'
+            ? principal.onBehalfOf
+            : undefined
+      return user ? await quotaFor(user) : []
     }
     /**
      * `machines.list` for agents (POD-1386) — "what can I run on?".

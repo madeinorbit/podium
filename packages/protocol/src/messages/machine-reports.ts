@@ -32,6 +32,8 @@ import {
   MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
   MachineDiagnosticReport,
   MachineHarnessVersionReport,
+  MachineQuotaHistoryReport,
+  MachineQuotaReport,
 } from './host'
 import {
   MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
@@ -220,6 +222,16 @@ export function machineReportKind<
  * (`apps/daemon/src/db/report-kinds.ts`); a test on each side checks that it misses none.
  */
 export const MACHINE_REPORT_KINDS = {
+  machineQuota: machineReportKind({
+    kind: 'machineQuota',
+    form: 'value',
+    body: MachineQuotaReport,
+  }),
+  machineQuotaHistory: machineReportKind({
+    kind: 'machineQuotaHistory',
+    form: 'event',
+    body: MachineQuotaHistoryReport,
+  }),
   /** The session's whole agent state (POD-7682). */
   sessionAgentState: machineReportKind({
     kind: 'sessionAgentState',

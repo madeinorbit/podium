@@ -272,8 +272,8 @@ export interface TopicWorld {
   /** Pre-topics `hostMetricsChanged` broadcasts sent to clients without topics. */
   legacyBroadcasts: number
   /**
-   * The `account.quota` producer over a fake sampler (POD-5798): `quota.samples`
-   * counts fan-outs to the daemons, `quota.produce()` changes the reading and
+   * The `account.quota` producer over saved test readings (POD-5798): `quota.samples`
+   * counts saved reads, `quota.produce()` changes the reading and
    * runs one live pass.
    */
   readonly quota: {
@@ -409,12 +409,12 @@ export async function createTopicWorld(
       send: (_machine, frame) => daemon.receive(frame),
       snapshot: (id) => (kind === 'checkout.changed' ? null : latestProcesses.get(id)),
     })
-  // `account.quota` over a fake sampler: MACHINE is in USER's custody, and
+  // `account.quota` over saved test readings: MACHINE is in USER's custody, and
   // every reading names a new percentage so each pass is a new value.
   let quotaReading = 0
   let quotaSamples = 0
   const quotaTopic = new AccountQuotaTopic({
-    sample: async () => {
+    readQuota: async () => {
       quotaSamples += 1
       return [
         {
@@ -440,7 +440,6 @@ export async function createTopicWorld(
         },
       ]
     },
-    custodian: async (machineId) => (machineId === MACHINE ? USER : null),
     publish: (user, value) => topics.publish('account.quota', user, value),
   })
   // `account.usage` over a fake harvest: each read names a new scan time.

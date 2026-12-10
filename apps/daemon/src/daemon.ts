@@ -274,6 +274,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     machineReports,
     discoveryReports: machineReportsOf(reportStore),
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
+    quotaReports: {
+      db: reportStore.db,
+      inventory: machineReportsOf(reportStore).kinds.machineInventory,
+      reading: machineReportsOf(reportStore).kinds.machineQuota,
+      history: machineReportsOf(reportStore).kinds.machineQuotaHistory,
+    },
     inventoryValues: {
       inventory: machineReportsOf(reportStore).kinds.machineInventory,
       descriptors: machineReportsOf(reportStore).kinds.machineHarnessDescriptors,

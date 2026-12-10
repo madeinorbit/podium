@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d4ede8ae-0664-4df9-878c-deaba30e79e1",
+  "id": "44fe0553-2ae7-47d0-8612-10b079bc0e5b",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -381,6 +381,12 @@
     {
       "isRlsEnabled": false,
       "name": "machine_pairing_codes",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "machine_quota_readings",
       "entityType": "tables",
       "schema": "public"
     },
@@ -9141,6 +9147,58 @@
       "entityType": "columns",
       "schema": "public",
       "table": "machine_pairing_codes"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "body",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_quota_readings"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "reported_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_quota_readings"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -29643,6 +29701,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "machine_pairing_codes"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id"
+      ],
+      "nameExplicit": true,
+      "name": "machine_quota_readings_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "machine_quota_readings"
     },
     {
       "columns": [

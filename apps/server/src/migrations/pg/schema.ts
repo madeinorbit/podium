@@ -1794,6 +1794,28 @@ export const machinePairingCodes = pgTable(
   ],
 )
 
+export const machineQuotaReadings = pgTable(
+  'machine_quota_readings',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['workspaceId']>(),
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['machineId']>(),
+    body: jsonText('body').notNull().$type<SqliteRow<'machineQuotaReadings'>['body']>(),
+    reportedAt: isoTimestamp('reported_at')
+      .notNull()
+      .$type<SqliteRow<'machineQuotaReadings'>['reportedAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_quota_readings_pk',
+      columns: [table.workspaceId, table.machineId],
+    }),
+  ],
+)
+
 export const machineReportHeads = pgTable(
   'machine_report_heads',
   {

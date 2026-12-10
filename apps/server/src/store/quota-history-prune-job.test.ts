@@ -10,7 +10,7 @@ import {
   QUOTA_HISTORY_PRUNE_JOB,
   QUOTA_HISTORY_RETENTION_MS,
 } from '../modules/quota-history/prune-job-refs'
-import { QUOTA_SAMPLE_INTERVAL_MS, QuotaSampler } from '../modules/quota-history/service'
+import { QUOTA_SAMPLE_INTERVAL_MS } from '../modules/quota-history/service'
 import type { SessionStore } from '../store'
 import {
   crashBetweenEffectAndFinish,
@@ -211,19 +211,14 @@ describe('bounded retention', () => {
     ).toBeUndefined()
   })
 
-  it('leaves expiry to the worker: a sampler pass issues no delete', async () => {
+  it('leaves expiry to the worker: reading saved quota issues no delete', async () => {
     await seedQuotaWindows(store, [EXPIRED])
-    const sampler = new QuotaSampler(store.quotaHistory, async () => [])
-    try {
-      const pass = await countStatements(store, () => sampler.sampleNow())
-      expect(pass.result).toEqual([])
-      expect([...pass.byQuery.keys()].filter((query) => /\bdelete\b/i.test(query))).toEqual([])
-      expect(await store.quotaHistory.countAll()).toBe(1)
-      await run()
-      expect(await store.quotaHistory.countAll()).toBe(0)
-    } finally {
-      sampler.dispose()
-    }
+    const pass = await countStatements(store, () => store.quotaHistory.readings([]))
+    expect(pass.result).toEqual([])
+    expect([...pass.byQuery.keys()].filter((query) => /\bdelete\b/i.test(query))).toEqual([])
+    expect(await store.quotaHistory.countAll()).toBe(1)
+    await run()
+    expect(await store.quotaHistory.countAll()).toBe(0)
   })
 })
 

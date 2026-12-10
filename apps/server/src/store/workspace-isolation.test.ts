@@ -779,10 +779,16 @@ const remainingGroup: Group = {
     quotaHistory: {
       read: async ({ store }) => ({
         windows: await store.quotaHistory.list(0, remaining.SEEN),
+        readings: await store.quotaHistory.readings([remaining.COMMAND_MACHINE]),
         count: await store.quotaHistory.countAll(),
       }),
       write: async ({ store }) => {
         await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER, 500)
+        await store.quotaHistory.saveReading(
+          remaining.COMMAND_MACHINE,
+          { agents: [], sampledAt: remaining.REMARKED_AT },
+          remaining.REMARKED_AT,
+        )
       },
     },
     machinePairingCodes: {

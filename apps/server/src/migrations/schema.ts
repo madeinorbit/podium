@@ -4657,6 +4657,23 @@ export const pendingInteractions = sqliteTable(
   ],
 )
 
+/** The newest reported quota per machine; its custodian's access record projects it. */
+export const machineQuotaReadings = sqliteTable(
+  'machine_quota_readings',
+  {
+    ...workspaceColumn(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    body: text().notNull(),
+    reportedAt: text('reported_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId],
+      name: 'machine_quota_readings_pk',
+    }),
+  ],
+)
+
 /**
  * ONE ROW PER QUOTA WINDOW INSTANCE — how much of a plan window was spent before
  * it reset. The first time Podium has written a quota number to disk.
@@ -4668,8 +4685,7 @@ export const pendingInteractions = sqliteTable(
  * `DELETE`, and makes the analytic unit and the storage unit the same thing.
  *
  * THE UNIQUE KEY IS THE DEDUPE. Two machines signed into one account report the
- * SAME limits, and both write here; the server sampler and the opportunistic
- * write on `quota.summary` both fire. All of them converge on one row because
+ * SAME limits, and their accepted reports both write here. They converge on one row because
  * `(account_key, window_key, resets_at_bucket)` is unique and every write is an
  * upsert-then-fold.
  *

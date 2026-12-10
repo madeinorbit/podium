@@ -27,7 +27,7 @@ import {
   HomeEnsureRequestMessage,
   HomeRemoveRequestMessage,
 } from './homes'
-import { AgentQuotaRequestMessage, QuotaHistoryRequestMessage, UsageRequestMessage } from './host'
+import { UsageRequestMessage } from './host'
 import {
   HarnessBackRequestMessage,
   HarnessCancelInstallRequestMessage,
@@ -134,8 +134,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   WorkspaceCleanRequestMessage,
   HeadlessTurnAckMessage,
   UsageRequestMessage,
-  AgentQuotaRequestMessage,
-  QuotaHistoryRequestMessage,
   UpdateGrantMessage,
   ImageUploadRequestMessage,
   SpawnMessage,

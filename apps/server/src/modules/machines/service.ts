@@ -250,6 +250,7 @@ export type MachineRecordWriter = Pick<SyncCommandWriter, 'commit'>
 
 /** One machine's synced record facts, before any member's verdicts (POD-6644). */
 export interface MachineRecordFacts {
+  readonly quota?: import('@podium/model').MachineQuotaWire
   /** The `machine` record every member reads. */
   readonly machine: MachineProjection
   readonly revokedAt: string | null
@@ -268,6 +269,7 @@ export interface MachineRecordFacts {
     | 'harnessVersions'
     | 'inventory'
     | 'machineModels'
+    | 'machineQuota'
   >
   /** What only a member with USE reads. */
   readonly use: Pick<MachineAccessWire, 'harnessVersions' | 'inventory' | 'machineModels'>
@@ -2403,7 +2405,7 @@ export class MachinesService {
    * member's own verdicts and decides who gets which.
    */
   async recordFacts(ids?: readonly MachineId[]): Promise<MachineRecordFacts[]> {
-    return await storedMachineRecordFacts(this.deps.store, ids)
+    return await storedMachineRecordFacts(this.deps.store, ids, { quota: true })
   }
 
   /** Capture the resolved deployment input at boot and on settings publication. */

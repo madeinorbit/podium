@@ -75,14 +75,25 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
           value === undefined ? unknownReading(now()) : knownReading(value, now()),
         ),
       ),
-    quota: (value) =>
+    quota: (value) => {
+      if (!value) return
       runInAction(() =>
-        live.applyTopic(
-          'account.quota',
-          'me',
-          value ? knownReading(value, now()) : unknownReading(now()),
-        ),
-      ),
+        pool.apply({
+          type: 'update',
+          rows: value.machines.map((machine) => ({
+            kind: 'machine' as const,
+            id: machine.machineId,
+            value: {
+              id: machine.machineId,
+              name: machine.machineName,
+              loggedOutHarnesses: [],
+              use: 'granted',
+              machineQuota: machine,
+            },
+          })),
+        }),
+      )
+    },
     usage: (value) =>
       runInAction(() =>
         live.applyTopic(
@@ -121,7 +132,6 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
           live.applyTopic('session.condition', id, stale)
         for (const id of [...live.sessionTerminalStates.keys()])
           live.applyTopic('session.terminalState', id, stale)
-        live.applyTopic('account.quota', 'me', stale)
         live.applyTopic('account.usage', 'me', stale)
       }),
   }

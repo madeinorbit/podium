@@ -70,6 +70,7 @@ import {
   issuePanelTodos,
   issues,
   labels,
+  machineQuotaReadings,
   machines,
   messages,
   meta,
@@ -811,6 +812,9 @@ export const RECORD_SOURCES: RecordSources = {
     // The access rows are built from the same machine facts, which read the
     // fleet's update context.
     machineContext((_changes, reads) => accessIds('all', 'all', reads)),
+    via(machineQuotaReadings, [machineQuotaReadings.machineId], 'all', (changes, reads) =>
+      accessIds(firstKeys(changes), 'all', reads),
+    ),
   ],
   // A repo is a fold of its registrations: a change to one reaches the
   // logical repo it belongs to, before and after.

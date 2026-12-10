@@ -1,3 +1,4 @@
+import './synced-models'
 import type { MachineQuotaWire, TaskCostRowWire, UsageBucketWire } from '@podium/model'
 import { autorun } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -25,7 +26,9 @@ const buckets = [
     messages: 1,
   },
 ] satisfies UsageBucketWire[]
-const machines = [{ machineId: 'm1' }] as unknown as MachineQuotaWire[]
+const machines = [
+  { machineId: 'm1', reportedAt: '1970-01-01T00:00:02.000Z' },
+] as unknown as MachineQuotaWire[]
 const tasks = [{ issueId: 'task' }] as TaskCostRowWire[]
 
 const disposals: (() => void)[] = []
@@ -50,9 +53,8 @@ it('is cold until the first pushed values, and paints them as they arrive', () =
   let now = 1_000
   const { live, view } = open(() => now)
   expect(view.buckets).toBeNull()
-  expect(view.quota).toBeNull()
+  expect(view.quota).toEqual([])
   expect(view.usageFailed).toBe(false)
-  expect(view.quotaFailed).toBe(false)
   expect(view.usageStamp).toBeNull()
 
   live.usage({ hostname: 'h', buckets })
@@ -61,7 +63,7 @@ it('is cold until the first pushed values, and paints them as they arrive', () =
   expect(view.buckets).toBe(buckets)
   expect(view.usageAt).toBe(1_000)
   expect(view.summary.week.estCostUsd).toBeGreaterThan(0)
-  expect(view.quota).toBe(machines)
+  expect(view.quota).toEqual(machines)
   expect(view.quotaAt).toBe(2_000)
   expect(view.usageStamp).toBe(1_000)
 })
@@ -80,9 +82,8 @@ it('keeps the last values when the connection drops, and flags each reading on i
   expect(view.usageAt).toBe(1_000)
   live.lost(5_000)
   expect(view.buckets).toBe(buckets)
-  expect(view.quota).toBe(machines)
+  expect(view.quota).toEqual(machines)
   expect(view.usageFailed).toBe(true)
-  expect(view.quotaFailed).toBe(true)
   // The figures keep the clock of the value they show, not the disconnect's.
   expect(view.usageAt).toBe(1_000)
   // A stale usage value is not a new harvest: nothing to re-ask for.
@@ -107,8 +108,7 @@ it('fails usage alone when the server answers without it', () => {
   expect(view.buckets).toBeNull()
   expect(view.usageFailed).toBe(true)
   expect(view.usageStamp).toBeNull()
-  expect(view.quotaFailed).toBe(false)
-  expect(view.quota).toBe(machines)
+  expect(view.quota).toEqual(machines)
 })
 
 it('lands only the newest of overlapping cost reads and keeps the last answer on failure', async () => {
@@ -197,7 +197,6 @@ it('shows the demo figures in place of the live values', () => {
   const { view } = open()
   view.showFixture(buckets, machines)
   expect(view.buckets).toBe(buckets)
-  expect(view.quota).toBe(machines)
+  expect(view.quota).toEqual(machines)
   expect(view.usageFailed).toBe(false)
-  expect(view.quotaFailed).toBe(false)
 })

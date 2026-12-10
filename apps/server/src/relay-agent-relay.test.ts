@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 
@@ -482,34 +483,26 @@ describe('server agent relay handler (P1b)', () => {
   })
 
   it('relays the read-only multi-machine quota summary used by the panel', async () => {
-    const reply = new Promise<RelayResult>((resolve) => {
-      attachRelayDaemon(registry, machineId, (msg) => {
-        if (msg.type === 'agentQuotaRequest') {
-          registry.gateway.routeDaemonFrame(machineId, {
-            type: 'agentQuotaResult',
-            requestId: msg.requestId,
-            hostname: 'devbox',
-            agents: [
-              {
-                agent: 'codex',
-                status: 'ok',
-                account: { email: 'codex@example.com', plan: 'plus' },
-                windows: [
-                  {
-                    key: '5h',
-                    label: '5-hour',
-                    usedPercent: 37,
-                    resetsAt: '2026-07-29T18:00:00.000Z',
-                    windowMinutes: 300,
-                  },
-                ],
-                fetchedAt: '2026-07-29T16:00:00.000Z',
-              },
-            ],
-          })
-        }
-        if (msg.type === 'agentRelayResult') resolve(msg)
-      })
+    const reply = captureReply(registry, machineId)
+    await reportToServer(registry, machineId, 'machineQuota', {
+      sampledAt: '2026-07-29T16:00:00.000Z',
+      agents: [
+        {
+          agent: 'codex',
+          status: 'ok',
+          account: { email: 'codex@example.com', plan: 'plus' },
+          windows: [
+            {
+              key: '5h',
+              label: '5-hour',
+              usedPercent: 37,
+              resetsAt: '2026-07-29T18:00:00.000Z',
+              windowMinutes: 300,
+            },
+          ],
+          fetchedAt: '2026-07-29T16:00:00.000Z',
+        },
+      ],
     })
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -524,7 +517,7 @@ describe('server agent relay handler (P1b)', () => {
     expect(result.result).toEqual([
       expect.objectContaining({
         machineId,
-        hostname: 'devbox',
+        hostname: (await store.machines.getMachine(machineId))?.hostname,
         agents: [
           expect.objectContaining({
             agent: 'codex',

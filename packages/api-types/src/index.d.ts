@@ -9007,6 +9007,16 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Array<_podium_model.QuotaWindowHistoryWire>;
             meta: unknown;
         }>;
+        "refresh": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Array<{
+                changed: boolean;
+                machineId: string & z.BRAND<"MachineId">;
+            }>;
+            meta: unknown;
+        }>;
         "summary": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;

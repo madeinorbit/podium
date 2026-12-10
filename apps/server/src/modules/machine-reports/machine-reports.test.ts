@@ -552,6 +552,8 @@ describe('ownership over the whole registry (6)', () => {
       'machineHarnessVersion',
       'machineInventory',
       'machineModels',
+      'machineQuota',
+      'machineQuotaHistory',
     ])
   })
 })

@@ -299,6 +299,10 @@ export const TABLE_MANIFEST = {
     'the workspace event log; ids are synced entity ids and consumer cursors',
   ),
   queued_messages: workspace('random', 'queued input of workspace sessions'),
+  machine_quota_readings: workspace(
+    'natural',
+    'the last quota reading reported by a machine, outside the client feed',
+  ),
   quota_windows: workspace('natural', "a member's provider quota windows"),
   recap_watermarks: workspace('natural', "a reader's recap cursor on a session"),
   repo_draft_seq: workspace(

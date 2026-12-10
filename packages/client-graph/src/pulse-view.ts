@@ -4,6 +4,7 @@ import { lazy } from '@podium/mobx-helpers'
 import type { MachineQuotaWire, TaskCostRowWire, UsageBucketWire } from '@podium/model'
 import type { AccountUsagePayload } from '@podium/protocol'
 import { action, observable, observableRef, untracked } from 'mobx'
+import { headerView } from './header-views'
 import type { MobxPool } from './pool'
 import { TaskCostView } from './task-cost-view'
 
@@ -11,12 +12,9 @@ import { TaskCostView } from './task-cost-view'
  * One Pulse opening (POD-2379, POD-2385, POD-2391) on the pushed readings of
  * POD-5798.
  *
- * QUOTA AND USAGE ARE LIVE VALUES. The server pushes this account's quota on
- * `account.quota` (held for the app's life) and its usage on `account.usage`;
- * the LiveStore holds them. Reading {@link buckets} from an observer is what
- * holds `account.usage`, so the server harvests only while Pulse is on screen.
- * When the connection drops the last value stays as "last read", so each
- * reading fails on its own and never hides a healthy one.
+ * Quota comes from each machine's synced access record and carries its saved report time.
+ * Usage stays on `account.usage`: reading buckets holds that topic while Pulse is visible.
+ * A lost link leaves saved quota readable and keeps the last usage value on screen.
  *
  * TASK COSTS STAY A REQUEST (`cost.tasks` is a ranked table, not a condition).
  * The server folds their rows inside the usage harvest, before the usage value
@@ -63,10 +61,6 @@ export class PulseView {
     this.active = active
   }
 
-  private get quotaReading() {
-    return this.pool.live?.quota
-  }
-
   /** Null until this run has had a usage value (the one cold state), or when
    *  the server answered without usage. */
   @lazy get buckets(): UsageBucketWire[] | null {
@@ -109,25 +103,18 @@ export class PulseView {
     return value === null || (value !== undefined && !reading.known)
   }
 
-  /** Null until this run has had a quota value. */
-  @lazy get quota(): MachineQuotaWire[] | null {
+  /** Saved quota stays readable with the server or machine offline. */
+  @lazy get quota(): readonly MachineQuotaWire[] {
     if (this.fixture) return this.fixture.quota
-    return lastValue(this.quotaReading)?.machines ?? null
+    return headerView(this.pool).quotas()
   }
 
   @lazy get quotaAt(): number | null {
     if (this.fixture) return this.fixture.at
-    const reading = this.quotaReading
-    if (!reading) return null
-    if (reading.known) return reading.at
-    return reading.last !== undefined ? reading.since : null
-  }
-
-  /** The connection was lost; the quota on screen is the last value. */
-  @lazy get quotaFailed(): boolean {
-    if (this.fixture) return false
-    const reading = this.quotaReading
-    return reading !== undefined && !reading.known && reading.last !== undefined
+    const times = (this.quota ?? [])
+      .flatMap((machine) => (machine.reportedAt ? [Date.parse(machine.reportedAt)] : []))
+      .filter(Number.isFinite)
+    return times.length ? Math.min(...times) : null
   }
 
   /** The demo build: fixed figures instead of the live values. */

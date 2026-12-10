@@ -97,6 +97,11 @@ describe('inventory and model probes use machine queries', () => {
       request: { what: ['models'] },
       answer: { changed: true },
     },
+    {
+      kind: MACHINE_QUERY_KINDS.machineRefresh,
+      request: { what: ['quota'] },
+      answer: { changed: false },
+    },
   ]
 
   it.each(probes)('$kind.kind refuses offline at once with no command, job or write', async ({

@@ -1,4 +1,5 @@
 import type { MobxPool } from '@podium/client-graph'
+import { headerView } from '@podium/client-graph/header-views'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
 
@@ -7,11 +8,9 @@ import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
  *
  * The usage sheet's ledger (`quota.history`) and by-task costs (`cost.tasks`)
  * stay requests: they are history and a ranked table, not conditions. But
- * both change only when the server's quota pass runs, the same pass that
- * pushes `account.quota`: the sampler folds the ledger, and the usage harvest
- * folds the per-task cost rows. So each is asked for when the sheet opens and
- * again whenever a new `account.quota` value arrives. There is no timer: no
- * new value, nothing new to fetch.
+ * the ledger follows the saved quota report time on the synced machine record.
+ * It is asked for when the sheet opens and whenever that time changes.
+ * There is no timer: no new report, nothing new to fetch.
  *
  * The last answer is kept for the browser tab, so reopening the sheet paints it
  * on the first frame; the request that follows is a refresh.
@@ -36,8 +35,11 @@ export interface QuotaRefreshedRequest<T> {
 
 /** When the newest quota value arrived; changes only with a new value. */
 const quotaStamp = (pool: MobxPool): number | null => {
-  const reading = pool.live?.quota
-  return reading?.known ? reading.at : null
+  const times = headerView(pool)
+    .quotas()
+    .flatMap((reading) => (reading.reportedAt ? [Date.parse(reading.reportedAt)] : []))
+    .filter(Number.isFinite)
+  return times.length ? Math.max(...times) : null
 }
 
 export function useQuotaRefreshedRequest<T>(

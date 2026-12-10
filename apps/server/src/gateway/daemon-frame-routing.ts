@@ -100,8 +100,6 @@ export const DAEMON_FRAME_PORTS = {
   githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
   usageResult: ['rpc'],
-  agentQuotaResult: ['rpc'],
-  quotaHistoryResult: ['rpc'],
   codexCompleteResult: ['rpc'],
   imageUploadResult: ['rpc'],
   transcriptReadResult: ['rpc'],

@@ -27,7 +27,7 @@ export function quotaHelpText(): string {
     'podium quota [--json]',
     '',
     'From a managed agent session, show current plan usage limits for every harness',
-    'reported by each online Podium daemon — the same data shown in the web panel.',
+    'last reported by each Podium machine — the same data shown in the web panel.',
     '',
     '  --json    Print the exact multi-machine quota payload as JSON.',
     '  --help    Show this help.',
@@ -89,7 +89,7 @@ function renderWindow(window: QuotaWindowWire, nowMs: number): string {
 }
 
 export function renderQuota(machines: MachineQuotaWire[], nowMs = Date.now()): string {
-  if (machines.length === 0) return 'No online Podium daemons reported usage limits.'
+  if (machines.length === 0) return 'No machines have reported usage limits.'
 
   return machines
     .map((machine) => {
@@ -98,6 +98,7 @@ export function renderQuota(machines: MachineQuotaWire[], nowMs = Date.now()): s
           ? `${machine.machineName} (${machine.hostname})`
           : machine.machineName || machine.hostname || machine.machineId
       const lines = [identity]
+      if (machine.reportedAt) lines.push(`  Reported ${machine.reportedAt}`)
       if (machine.agents.length === 0) {
         lines.push('  No harness usage limits reported.')
         return lines.join('\n')

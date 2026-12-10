@@ -275,7 +275,7 @@ describe('machine scope and the writer class', () => {
     // from the merged table rather than added up from the two sides: the epic
     // contributed the five contract replies (runtimeSend/Answer/Lifecycle/
     // Snapshot/StageAttachment) and dev/mw contributed the retired artifact probe reply
-    // and `quotaHistoryResult`, and the merged table is exactly that union. The
+    // and the merged table is exactly that union. The
     // arithmetic would have given 36, because dev/mw's own ratchet was standing
     // one behind ITS table at 31 against 32 — the same silent drift the note
     // above records for `githubCliResult`, which is why this is counted off

@@ -1,41 +1,11 @@
-/**
- * `account.quota` and `account.usage` — server-produced value topics (ADR 7
- * Amendment 2 D26, POD-5798): one account's plan quota, and its token usage,
- * pushed instead of the clients' 60 s `quota.summary` and 90 s `usage.summary`
- * polls.
- *
- * WHO HOLDS WHAT. A client holds `account.quota` for as long as the app is
- * open (the header shows it). It holds `account.usage` only while a usage
- * reader is on screen (the usage sheet, the status strip's burn rate, the
- * phone's Pulse), because each usage read is a transcript harvest on a daemon.
- * With no holder of a key, its producer does nothing at all.
- *
- * WHERE THE NUMBERS COME FROM.
- * - Quota: the existing sampler (`QuotaSampler`), so there is still exactly
- *   one quota path to the daemons. With nobody holding a quota key, only the
- *   sampler's own 15-minute timer runs, as before. While one is held, a live
- *   pass runs every {@link ACCOUNT_LIVE_INTERVAL_MS}: one sampler pass (the
- *   fan-out, folded into the ledger), then each holder's custody filter.
- * - Usage: `readUsageSummary` for each holder, the same read `usage.summary`
- *   serves (and the same per-task cost fold), on the same cadence.
- * Both daemon reads are memoised on the daemon (quota for 120 s), which is
- * what bounds the cost to providers, as it bounded the polls this replaces.
- *
- * WHAT IS KEPT. Only the value last sent to each held account, so a second
- * subscriber gets a snapshot at once. That is the producer's current reading
- * (connection-like state, nothing a table holds) and it is dropped on the
- * key's last unsubscribe. A key nobody has been sent a value for yet answers
- * `unknown`, and the pass that `start` runs fills it.
- *
- * WHOSE QUOTA. A machine's plan quota belongs to its custodian (POD-6300): an
- * account is sent only the machines in its custody, as `quota.summary` does.
- */
-
+/** Saved quota publications and the separate demand-bound usage producer. */
+import { createHash } from 'node:crypto'
 import type { MachineQuotaWire, UserId } from '@podium/model'
 import type { AccountQuotaPayload, AccountUsagePayload } from '@podium/protocol'
+import type { LocalRefreshFeed } from '../local-refresh'
 
 /** The holders' cadence: the old header poll's 60 s, bounded below by the daemons' memos. */
-export const ACCOUNT_LIVE_INTERVAL_MS = 60_000
+export const ACCOUNT_USAGE_INTERVAL_MS = 60_000
 
 /**
  * The shared mechanism: accounts that hold the key, a live pass every
@@ -129,43 +99,78 @@ abstract class HeldAccountTopic<V> {
 }
 
 export interface AccountQuotaTopicDeps {
-  /** One sampler pass (fan-out + ledger fold). Undefined when the read failed. */
-  readonly sample: () => Promise<MachineQuotaWire[] | undefined>
-  /** The machine's custodian, or null when nobody looks after it. */
-  readonly custodian: (machineId: string) => Promise<UserId | null>
-  /** Hand the newest value to the topic routing. */
+  readonly readQuota: (user: UserId) => Promise<MachineQuotaWire[]>
   readonly publish: (user: UserId, value: AccountQuotaPayload) => void
-  readonly liveIntervalMs?: number
+  readonly refresh?: Pick<LocalRefreshFeed, 'on'>
 }
 
-export class AccountQuotaTopic extends HeldAccountTopic<AccountQuotaPayload> {
+/** Saved readings are never cached in this process. Only held accounts live here. */
+export class AccountQuotaTopic {
+  private readonly held = new Set<UserId>()
+  private readonly passes = new Map<UserId, number>()
+  /** Delivery fingerprints only; snapshots always re-read the database. */
+  private readonly fingerprints = new Map<UserId, string>()
+  private sequence = 0
+  private readonly stopRefresh: (() => void) | undefined
+  private disposed = false
+
   constructor(private readonly deps: AccountQuotaTopicDeps) {
-    super(deps.publish, deps.liveIntervalMs ?? ACCOUNT_LIVE_INTERVAL_MS)
+    this.stopRefresh = deps.refresh?.on(['machine', 'machineAccess'], () => this.pass())
   }
 
-  protected async read(
-    users: readonly UserId[],
-  ): Promise<ReadonlyMap<UserId, AccountQuotaPayload> | undefined> {
-    if (users.length === 0) return undefined
-    const machines = await this.deps.sample()
-    if (machines === undefined) return undefined
-    const custodians = new Map<string, Promise<UserId | null>>()
-    const owners = await Promise.all(
-      machines.map((machine) => {
-        let known = custodians.get(machine.machineId)
-        if (!known) {
-          known = this.deps.custodian(machine.machineId).catch(() => null)
-          custodians.set(machine.machineId, known)
-        }
-        return known
+  async snapshot(user: UserId): Promise<AccountQuotaPayload> {
+    const pass = ++this.sequence
+    this.passes.set(user, pass)
+    const value = { machines: await this.deps.readQuota(user) }
+    if (this.held.has(user) && this.passes.get(user) === pass)
+      this.fingerprints.set(user, this.fingerprint(value))
+    return value
+  }
+
+  start(user: UserId): void {
+    if (!this.disposed) this.held.add(user)
+  }
+  stop(user: UserId): void {
+    this.held.delete(user)
+    this.passes.delete(user)
+    this.fingerprints.delete(user)
+  }
+  get holders(): number {
+    return this.held.size
+  }
+
+  async pass(
+    users: readonly UserId[] = [...this.held],
+    changed?: readonly string[],
+  ): Promise<void> {
+    if (this.disposed) return
+    await Promise.all(
+      users.map(async (user) => {
+        if (!this.held.has(user)) return
+        const pass = ++this.sequence
+        this.passes.set(user, pass)
+        const value = { machines: await this.deps.readQuota(user) }
+        if (this.disposed || !this.held.has(user) || this.passes.get(user) !== pass) return
+        if (changed && !value.machines.some((machine) => changed.includes(machine.machineId)))
+          return
+        const fingerprint = this.fingerprint(value)
+        if (this.fingerprints.get(user) === fingerprint) return
+        this.fingerprints.set(user, fingerprint)
+        this.deps.publish(user, value)
       }),
     )
-    return new Map(
-      users.map((user) => [
-        user,
-        { machines: machines.filter((_, index) => owners[index] === user) },
-      ]),
-    )
+  }
+
+  private fingerprint(value: AccountQuotaPayload): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  }
+
+  dispose(): void {
+    this.fingerprints.clear()
+    this.disposed = true
+    this.stopRefresh?.()
+    this.held.clear()
+    this.passes.clear()
   }
 }
 
@@ -179,7 +184,7 @@ export interface AccountUsageTopicDeps {
 
 export class AccountUsageTopic extends HeldAccountTopic<AccountUsagePayload> {
   constructor(private readonly deps: AccountUsageTopicDeps) {
-    super(deps.publish, deps.liveIntervalMs ?? ACCOUNT_LIVE_INTERVAL_MS)
+    super(deps.publish, deps.liveIntervalMs ?? ACCOUNT_USAGE_INTERVAL_MS)
   }
 
   protected async read(

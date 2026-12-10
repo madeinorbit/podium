@@ -125,6 +125,10 @@ describe('stored observations (POD-6765)', () => {
         version: '0.154.0',
         probedAt: AT,
       })
+      await reportToServer(registry, machine, 'machineQuota', {
+        agents: [],
+        sampledAt: AT,
+      })
       const beforeRepeat = await store.sync.maxChangeSeq()
       await reportToServer(registry, machine, 'machineHarnessVersion', {
         harness: 'codex',
@@ -137,6 +141,7 @@ describe('stored observations (POD-6765)', () => {
       )[0]!.value
       expect(access).toMatchObject({
         hostsServer: true,
+        machineQuota: { machineId: machine, agents: [], reportedAt: expect.any(String) },
         harnessVersions: [expect.objectContaining({ version: '0.154.0', firstSeen: AT })],
       })
       expect(access).not.toHaveProperty('harnessVersions.0.lastSeen')

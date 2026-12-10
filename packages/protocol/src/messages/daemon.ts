@@ -28,12 +28,7 @@ import {
   HomeEnsureResultMessage,
   HomeRemoveResultMessage,
 } from './homes'
-import {
-  AgentQuotaResultMessage,
-  HostMetricsMessage,
-  QuotaHistoryResultMessage,
-  UsageResultMessage,
-} from './host'
+import { HostMetricsMessage, UsageResultMessage } from './host'
 import {
   HarnessBackResultMessage,
   HarnessCancelInstallResultMessage,
@@ -135,8 +130,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   WorkspaceImportResultMessage,
   WorkspaceCleanResultMessage,
   UsageResultMessage,
-  AgentQuotaResultMessage,
-  QuotaHistoryResultMessage,
   ImageUploadResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,

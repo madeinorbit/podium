@@ -13,4 +13,18 @@ async function mayProbe({ member, machineId, mayUseMachine }: MayAskInput): Prom
   }
 }
 
-defineQueryKind({ kind: MACHINE_QUERY_KINDS.machineRefresh, mayAsk: mayProbe })
+defineQueryKind({
+  kind: MACHINE_QUERY_KINDS.machineRefresh,
+  mayAsk: async (input) => {
+    await mayProbe(input)
+    if (
+      input.request.what.includes('quota') &&
+      (await input.store.machines.custodian(input.machineId)) !== input.member
+    ) {
+      throw new MachineQueryRefused(
+        'forbidden',
+        'Only the machine custodian can refresh its plan quota.',
+      )
+    }
+  },
+})

@@ -1,4 +1,3 @@
-import { lastValue } from '@podium/client-core/live'
 import type { SessionView } from '@podium/client-core/session-values'
 import { occupiedRootKey, reposToViews } from '@podium/client-core/values'
 import { keyedComputed } from '@podium/mobx-helpers'
@@ -26,8 +25,6 @@ import { isSessionWorking, LOADING } from './worklist/rollup'
 import { sidebarIssueProgress } from './worklist/sidebar'
 
 export { EMPTY_HOST_AGGREGATE, type HeaderAggregate } from './header-session'
-
-const EMPTY_QUOTAS: readonly MachineQuotaWire[] = []
 
 const sessionPresentOnTask = (session: SessionView) =>
   !session.archived && session.status !== 'exited'
@@ -394,7 +391,9 @@ function createHeaderViews(pool: MobxPool) {
   /** My fleet: the machines I may see, those with my own access row
    *  (POD-6644). A machine record alone (every member has it) is not one. */
   const fleetIds = (): readonly string[] =>
-    memo('fleetIds', () => headerIds(pool, 'machine').filter((id) => headerEntities(pool).inFleet(id)))
+    memo('fleetIds', () =>
+      headerIds(pool, 'machine').filter((id) => headerEntities(pool).inFleet(id)),
+    )
   function fleetMetrics(): HostMetricsWire[] {
     return memo('metrics', () =>
       fleetIds().flatMap((id) => {
@@ -462,8 +461,14 @@ function createHeaderViews(pool: MobxPool) {
         const machine = machineModel(id)
         return machine ? [machine] : []
       }),
-    /** This account's plan quota per machine: the LiveStore's newest reading in this run. */
-    quotas: () => lastValue(pool.live?.quota)?.machines ?? EMPTY_QUOTAS,
+    /** The custodian's saved quota, from each machine's synced access record. */
+    quotas: (): readonly MachineQuotaWire[] =>
+      memo('quotas', () =>
+        fleetIds().flatMap((id) => {
+          const reading = machineModel(id)?.machineQuota
+          return reading ? [reading] : []
+        }),
+      ),
     offlineMachines,
     history: () =>
       memo('history', () => {

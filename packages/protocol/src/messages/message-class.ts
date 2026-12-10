@@ -203,8 +203,6 @@ export const CONTROL_PLANE_CLASS = {
   agentRelayResult: 'control.command',
   headlessTurnAck: 'control.command',
   usageRequest: 'control.command',
-  agentQuotaRequest: 'control.command',
-  quotaHistoryRequest: 'control.command',
   imageUploadRequest: 'control.command',
   spawn: 'control.command',
   // A live session's access after a reconnect (credential management §8).
@@ -357,8 +355,6 @@ export const DAEMON_PLANE_CLASS = {
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
   usageResult: 'control.command',
-  agentQuotaResult: 'control.command',
-  quotaHistoryResult: 'control.command',
   imageUploadResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',

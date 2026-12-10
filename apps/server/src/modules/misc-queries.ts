@@ -6,13 +6,14 @@ import {
   type SessionId,
   type TaskCostComparisonWire,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { loadConfig } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { getFeatureStates } from '../features'
 import type { FamilyState } from './derived-family'
 import { defineQuery } from './query-table'
-import { QUOTA_HISTORY_DEFAULT_DAYS, recordQuotaSamples } from './quota-history/service'
+import { QUOTA_HISTORY_DEFAULT_DAYS } from './quota-history/service'
 import { readUsageSummary, UsageAttributionUnavailable } from './usage-summary'
 
 const q = defineQuery<FamilyState>()
@@ -120,34 +121,26 @@ async function custodyMachines(s: FamilyState): Promise<ReadonlySet<MachineId>> 
 }
 
 export const QUOTA_QUERIES = {
-  /** Per-agent plan-quota (5h/weekly % used + reset times), read live on the
-   *  daemon host from each agent's own usage endpoint. Fans out to every online
-   *  machine (each runs its agents under its own account) — one entry per
-   *  machine. Distinct from `usage`, which is transcript-harvested token-cost
-   *  analytics.
-   *
-   *  ALSO WRITES (POD-1571), and deliberately: every reading served here is
-   *  folded into the window ledger on the way out, so an open tab adds
-   *  resolution the 15-minute sampler alone would miss. It stays a `query`
-   *  because the write is a fold of what was just read — no caller input reaches
-   *  it, nothing is created, and the same fold runs whether or not anyone asks.
-   *  Best-effort: a failed fold never fails the read. */
-  summary: q(noInput, async (s) => {
-    const machines = await s.modules.rpc.agentQuotaAll()
-    await recordQuotaSamples(
-      s.store.quotaHistory,
-      machines,
-      undefined,
-      async (machineId) => await s.store.machines.custodian(machineId),
+  /** Explicit recheck: ask only the machines in the person's custody. */
+  refresh: q(noInput, async (s) => {
+    const member = asUserId(s.caller.userId)
+    return await Promise.all(
+      [...(await custodyMachines(s))].map(async (machineId) => ({
+        machineId,
+        ...(await s.modules.machineQueries.ask(
+          MACHINE_QUERY_KINDS.machineRefresh,
+          machineId,
+          { what: ['quota'] },
+          { member },
+        )),
+      })),
     )
-    // A machine's plan quota is the quota of its native logins, and those
-    // belong to the person who looks after the machine (POD-6300; design
-    // §4.6). Every reading is folded into the ledger above, but the caller is
-    // shown only the machines in its own custody: a `use` grant on someone
-    // else's machine does not make that person's plan the caller's.
-    const custody = await custodyMachines(s)
-    return machines.filter((machine) => custody.has(machine.machineId))
   }),
+  /** Last reported quota of the caller's machines, including offline machines. */
+  summary: q(
+    noInput,
+    async (s) => await s.store.quotaHistory.readings([...(await custodyMachines(s))]),
+  ),
   /** The window ledger: one entry per run of a plan window, oldest first, over
    *  the requested lookback. `peakPercent` is what a window came to before it
    *  reset — the whole point of the series. See `viewmodels/quota-history`. */

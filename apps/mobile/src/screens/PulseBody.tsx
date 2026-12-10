@@ -6,6 +6,7 @@ import {
   type ProjectCostRow,
   type ProjectCostView,
   type QuotaRowView,
+  quotaReportedAge,
   USAGE_PROVIDER_LABEL,
   type UsageModelShare,
   type UsageSummaryView,
@@ -29,6 +30,7 @@ import {
   SectionHeader,
 } from '../components/instruments'
 import { useRowPress } from '../hooks/useRowPress'
+import { useClock } from '../lib/clock-hooks'
 import { color, font, mono, sans, space } from '../theme/theme'
 import {
   attributedLabel,
@@ -400,6 +402,11 @@ function Message({ text }: { text: string }) {
   )
 }
 
+function QuotaReportTime({ stamp }: { stamp: string }) {
+  const now = useClock(60_000)
+  return <Text style={styles.rowMeta}>Reported {quotaReportedAge(stamp, now)}</Text>
+}
+
 function QuotaRowBase({ row, first }: { row: QuotaRowView; first: boolean }) {
   const readable = row.usedPercent !== null
   return (
@@ -427,6 +434,7 @@ function QuotaRowBase({ row, first }: { row: QuotaRowView; first: boolean }) {
         </Text>
         {row.resetText ? <Text style={styles.rowMeta}>{row.resetText}</Text> : null}
       </View>
+      {row.reportedAt ? <QuotaReportTime stamp={row.reportedAt} /> : null}
       {row.modelNote ? <Text style={styles.rowMeta}>{row.modelNote}</Text> : null}
       {row.credits ? <Text style={styles.rowMeta}>{row.credits}</Text> : null}
     </View>

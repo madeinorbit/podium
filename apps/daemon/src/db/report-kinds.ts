@@ -40,7 +40,9 @@
 import type { ObservedAgentState } from '@podium/harness'
 import type { AgentRuntimeState } from '@podium/model'
 import {
+  equalMachineQuota,
   gitRefTipKey,
+  MACHINE_QUOTA_MIN_GAP_MS,
   MACHINE_REPORT_KINDS,
   type MachineReportBody,
   machineDiagnosticKey,
@@ -68,6 +70,8 @@ export interface DaemonReportKinds {
   readonly conversationScanDiagnostics: ReportValue<
     MachineReportBody<'conversationScanDiagnostics'>
   >
+  readonly machineQuota: ReportValue<MachineReportBody<'machineQuota'>>
+  readonly machineQuotaHistory: ReportEvent<MachineReportBody<'machineQuotaHistory'>>
   readonly sessionAgentState: ReportValue<MachineReportBody<'sessionAgentState'>>
   readonly sessionObserverIdentity: ReportValue<MachineReportBody<'sessionObserverIdentity'>>
   readonly sessionProviderRebound: ReportEvent<MachineReportBody<'sessionProviderRebound'>>
@@ -162,6 +166,12 @@ function declareDaemonReportKinds(
     conversationScanDiagnostics: store.value(kinds.conversationScanDiagnostics, {
       key: () => MACHINE_VALUE_KEY,
     }),
+    machineQuota: store.value(kinds.machineQuota, {
+      key: () => MACHINE_VALUE_KEY,
+      equals: equalMachineQuota,
+      minGapMs: MACHINE_QUOTA_MIN_GAP_MS,
+    }),
+    machineQuotaHistory: store.event(kinds.machineQuotaHistory),
     sessionAgentState: store.value(kinds.sessionAgentState, {
       key: (body) => body.sessionId,
       source: {

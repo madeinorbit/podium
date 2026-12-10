@@ -268,13 +268,13 @@ describe('LiveStore', () => {
 })
 
 describe('LiveFeed', () => {
-  it('holds account.quota and every known machine for its lifetime, and releases them on stop', () => {
+  it('holds every known machine for its lifetime, and releases them on stop', () => {
     const { hub, machines, feed } = setup()
     machines.list = ['m1']
     feed.start()
-    expect([...hub.held.keys()].sort()).toEqual(['account.quota:me', 'machine.condition:m1'])
+    expect([...hub.held.keys()].sort()).toEqual(['machine.condition:m1'])
     machines.set(['m2'])
-    expect([...hub.held.keys()].sort()).toEqual(['account.quota:me', 'machine.condition:m2'])
+    expect([...hub.held.keys()].sort()).toEqual(['machine.condition:m2'])
     feed.stop()
     expect(hub.held.size).toBe(0)
   })

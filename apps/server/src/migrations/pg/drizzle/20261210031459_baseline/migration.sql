@@ -889,6 +889,14 @@ CREATE TABLE "machine_pairing_codes" (
 	CONSTRAINT "machine_pairing_codes_pk" PRIMARY KEY("workspace_id","code_hash")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_quota_readings" (
+	"workspace_id" text COLLATE "C",
+	"machine_id" text COLLATE "C",
+	"body" json NOT NULL,
+	"reported_at" timestamp(3) with time zone NOT NULL,
+	CONSTRAINT "machine_quota_readings_pk" PRIMARY KEY("workspace_id","machine_id")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_report_heads" (
 	"machine_id" text COLLATE "C",
 	"database_id" text COLLATE "C",

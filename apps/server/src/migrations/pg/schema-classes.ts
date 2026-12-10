@@ -47,6 +47,11 @@ export type TextColumnClass = 'timestamp' | 'json' | 'text'
 export type TableTextClasses = { readonly [K in TextColumnClass]?: string }
 
 export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
+  machine_quota_readings: {
+    text: 'workspace_id machine_id',
+    json: 'body',
+    timestamp: 'reported_at',
+  },
   member_window_presence: {
     text: 'workspace_id member_id',
     json: 'leases_json',

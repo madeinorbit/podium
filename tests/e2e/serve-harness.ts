@@ -12,6 +12,7 @@
  * this automatically (harness only — package/web/mobile builds live in browser-lane);
  * the specs connect via `?server=ws://localhost:8799`.
  */
+
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,7 +59,10 @@ import { MODEL_CATALOG_VERSION } from '../../apps/server/src/model-catalog'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
 import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
-import { applySessionAgentState } from '../../apps/server/src/test-support/machine-reports'
+import {
+  applySessionAgentState,
+  reportToServer,
+} from '../../apps/server/src/test-support/machine-reports'
 import {
   E2E_IDENTITY_FINGERPRINT,
   E2E_IDENTITY_MACHINE_ID,
@@ -400,55 +404,49 @@ let server = await startHarnessServer()
 // a health chip. Keep it deterministic (and make mixed-pool UI testable) unless
 // the explicitly opt-in real-agent lane is running.
 if (!REAL_AGENTS) {
-  server.registry.modules.rpc.agentQuotaAll = async () => {
-    const now = Date.now()
-    return [
+  const now = Date.now()
+  await reportToServer(server.registry, hostMachineId(), 'machineQuota', {
+    sampledAt: new Date(now).toISOString(),
+    agents: [
       {
-        machineId: hostMachineId(),
-        machineName: 'podium-e2e',
-        hostname: 'podium-e2e',
-        agents: [
+        agent: 'claude-code',
+        status: 'ok',
+        account: { email: 'claude@example.com', plan: 'max' },
+        windows: [
           {
-            agent: 'claude-code',
-            status: 'ok',
-            account: { email: 'claude@example.com', plan: 'max' },
-            windows: [
-              {
-                key: '5h',
-                label: '5-hour',
-                usedPercent: 3,
-                resetsAt: new Date(now + 4.6 * 60 * 60_000).toISOString(),
-                windowMinutes: 300,
-              },
-              {
-                key: 'weekly-scoped:model:fable',
-                label: 'Fable',
-                usedPercent: 98,
-                resetsAt: new Date(now + 5 * 24 * 60 * 60_000).toISOString(),
-                windowMinutes: 10080,
-              },
-            ],
-            fetchedAt: new Date(now).toISOString(),
+            key: '5h',
+            label: '5-hour',
+            usedPercent: 3,
+            resetsAt: new Date(now + 4.6 * 60 * 60_000).toISOString(),
+            windowMinutes: 300,
           },
           {
-            agent: 'codex',
-            status: 'ok',
-            account: { email: 'codex@example.com', plan: 'plus' },
-            windows: [
-              {
-                key: 'weekly',
-                label: 'Weekly',
-                usedPercent: 10,
-                resetsAt: new Date(now + 6.9 * 24 * 60 * 60_000).toISOString(),
-                windowMinutes: 10080,
-              },
-            ],
-            fetchedAt: new Date(now).toISOString(),
+            key: 'weekly-scoped:model:fable',
+            label: 'Fable',
+            usedPercent: 98,
+            resetsAt: new Date(now + 5 * 24 * 60 * 60_000).toISOString(),
+            windowMinutes: 10080,
           },
         ],
+        fetchedAt: new Date(now).toISOString(),
       },
-    ]
-  }
+      {
+        agent: 'codex',
+        status: 'ok',
+        account: { email: 'codex@example.com', plan: 'plus' },
+        windows: [
+          {
+            key: 'weekly',
+            label: 'Weekly',
+            usedPercent: 10,
+            resetsAt: new Date(now + 6.9 * 24 * 60 * 60_000).toISOString(),
+            windowMinutes: 10080,
+          },
+        ],
+        fetchedAt: new Date(now).toISOString(),
+      },
+    ],
+  })
 }
 
 /**

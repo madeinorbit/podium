@@ -35,6 +35,7 @@ export const REMARKED_AT = '2026-11-17T09:30:00.000Z'
 export const TABLES = [
   'recap_watermarks',
   'quota_windows',
+  'machine_quota_readings',
   'operations',
   'notices',
   'concertmaster_entries',
@@ -319,6 +320,12 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
       deleteAt: createdAt + 20 * 60_000,
     })
   }
+
+  await store.quotaHistory.saveReading(
+    COMMAND_MACHINE,
+    { agents: [], sampledAt: MARKED_AT },
+    MARKED_AT,
+  )
 
   // Two series: `main` with one window, `spare` with an older and a newer window.
   await store.quotaHistory.record(sample(tag), SAMPLING, null)

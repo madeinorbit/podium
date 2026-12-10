@@ -55,6 +55,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
       machineId: machineIds[0]!,
       machineName: 'Host 1',
       hostname: 'host-0',
+      reportedAt: new Date(now).toISOString(),
       agents: [
         {
           agent: 'codex',
@@ -74,6 +75,15 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
       ],
     },
   ]
+  function seedQuotaRecords() {
+    for (const [key, record] of base.records) {
+      if (record.entity !== 'machineAccess') continue
+      const value = record.value as Record<string, unknown>
+      const reading = quota.find((machine) => machine.machineId === value.machineId)
+      if (reading) base.records.set(key, { ...record, value: { ...value, machineQuota: reading } })
+    }
+  }
+  seedQuotaRecords()
   const history = {
     sampledAt: new Date(now).toISOString(),
     bucketMs: 1800000,
@@ -96,7 +106,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
   })
   Object.assign(base.api, {
     settings: { get: { query: async () => lifecycle } },
-    quota: { summary: { query: async () => quota } },
+    quota: { summary: { query: async () => quota }, refresh: { query: async () => [] } },
     sessions: { concurrencyHistory: { query: async () => history } },
     usage: {
       summary: {
@@ -230,16 +240,13 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
       // This synthetic hub is healthy. With the network feed disabled, publish
       // its condition explicitly at the same live boundary the feed owns.
       live?.setConnection({ state: 'online', pingMs: health.rttMs, since: health.since })
-      if (store)
-        runInAction(() =>
-          store.applyTopic('account.quota', 'me', knownReading({ machines: quota } as never, now)),
-        )
       applyConditions()
       publishHostMetrics(metrics)
     },
     /** Machines (records plus their live condition) and repositories (checkout records). */
     putMachinesAndRepos(input: Parameters<typeof base.putMachinesAndRepos>[0]) {
       base.putMachinesAndRepos(input)
+      seedQuotaRecords()
       if (input.machines) machineList = input.machines as typeof machines
       applyConditions()
     },

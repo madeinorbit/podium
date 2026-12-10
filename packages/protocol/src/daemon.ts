@@ -20,9 +20,13 @@ export * from './messages/fleet-logs'
 export * from './messages/git-watch'
 export * from './messages/hibernation'
 export {
+  equalMachineQuota,
   MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
+  MACHINE_QUOTA_MIN_GAP_MS,
   MachineDiagnosticReport,
   MachineHarnessVersionReport,
+  MachineQuotaHistoryReport,
+  MachineQuotaReport,
   machineDiagnosticKey,
 } from './messages/host'
 export * from './messages/machine-commands'

@@ -173,26 +173,9 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {
-    file: 'modules/quota-history/backfill.ts',
-    name: 'QuotaBackfill.start:this.timer',
-    reason: 'owned by POD-7830: boot quota backfill becomes a machine report.',
-  },
-  {
-    file: 'modules/quota-history/service.ts',
-    name: 'QuotaSampler.start:this.bootTimer',
-    reason:
-      'owned by POD-7830: quota sampling becomes a machine report; retention belongs to POD-7920.',
-  },
-  {
-    file: 'modules/quota-history/service.ts',
-    name: 'QuotaSampler.start:this.timer',
-    reason:
-      'owned by POD-7830: quota sampling becomes a machine report; retention belongs to POD-7920.',
-  },
-  {
     file: 'modules/quota-history/quota-topic.ts',
     name: 'HeldAccountTopic.start:this.timer',
-    reason: 'stays: live quota value only while this process has a subscriber.',
+    reason: 'owned by POD-7339 and POD-7327: token usage while this process has a subscriber.',
   },
   {
     file: 'modules/issues/git-ref-watch-refresh.ts',

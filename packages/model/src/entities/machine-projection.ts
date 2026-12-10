@@ -49,6 +49,7 @@ import {
   Inventory,
   MachineComponent,
   MachineHarnessVersion,
+  MachineQuotaWire,
   MachineServiceAssignment,
   MachineServiceReport,
   MachineUseDecision,
@@ -147,6 +148,8 @@ export type MachineGrantEntry = z.infer<typeof MachineGrantEntry>
  * member's own: two members read two rows.
  */
 export const MachineAccessWire = z.object({
+  /** Last reported plan quota, present only for the machine's custodian. */
+  machineQuota: MachineQuotaWire.optional(),
   userId: UserIdField,
   machineId: MachineIdField,
   // The member's verdicts (SEE)

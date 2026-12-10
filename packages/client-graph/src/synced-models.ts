@@ -249,6 +249,8 @@ const schema = {
       harnessVersions: { type: 'object', optional: true, source: machineAccess() },
       inventory: { type: 'object', optional: true, source: machineAccess() },
       machineModels: { type: 'object', optional: true, source: machineAccess() },
+      // Saved plan quota is visible only to the custodian.
+      machineQuota: { type: 'object', optional: true, source: machineAccess() },
       // Build and update authority
       updateChannel: { type: 'enum', optional: true, source: machineProjection() },
       updateChannelOverride: {

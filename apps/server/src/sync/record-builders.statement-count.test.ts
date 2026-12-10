@@ -193,7 +193,7 @@ for (const [kind, count, keys] of [
   ['conversation', 1, 'ids'],
   ['issueGitState', 1, 'ids'],
   ['machine', 3, 'machineIds'],
-  ['machineAccess', 5, 'accessIds'],
+  ['machineAccess', 6, 'accessIds'],
 ] as const) {
   it(`builds ${kind} in ${count} statements at 5 and 200 records`, async () => {
     await expectConstantStatements(

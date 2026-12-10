@@ -1,9 +1,8 @@
 import { mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname } from 'node:path'
-import { scanHostUsageSources, scanQuotaHistory, UsageScanCache } from '@podium/harness/inventory'
+import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
-import type { QuotaHistorySampleWire } from '@podium/protocol'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { githubCliClone, githubCliList, githubCliStatus } from '../github-cli'
@@ -210,61 +209,6 @@ async function runUsageScan(
   })
 }
 
-async function runAgentQuotaScan(
-  ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'agentQuotaRequest' }>,
-): Promise<void> {
-  const refresh = msg.refresh ?? false
-  // The harness's own directory first, then each Podium home's, by `homeId`.
-  const [agents, homes] = await Promise.all([
-    ctx.quotaFetcher.getAgentQuota(refresh),
-    ctx.homeQuota?.(refresh) ?? Promise.resolve([]),
-  ])
-  ctx.send({
-    type: 'agentQuotaResult',
-    requestId: msg.requestId,
-    hostname: hostname(),
-    agents: [...agents, ...homes],
-  })
-}
-
-/**
- * Recover past quota windows from harness files on this host (POD-1571).
- *
- * NOT memoised, unlike the usage scan beside it. This is a one-shot the server
- * runs at boot to seed the ledger, not a poll — and a walk of every Codex rollout
- * is expensive enough that holding its result for a caller who will not ask again
- * would be memory spent on nothing.
- */
-async function runQuotaHistoryScan(
-  ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'quotaHistoryRequest' }>,
-): Promise<void> {
-  let samples: QuotaHistorySampleWire[] = []
-  try {
-    const account = await resolveManagementAccount(ctx)
-    samples = account
-      ? await scanQuotaHistory({
-          sinceMs: msg.sinceMs,
-          machineId: ctx.machineId,
-          homeDir: account.home,
-          env: account.machineEnv,
-          ...(account.ownLoginHomes ? { homeDirs: account.ownLoginHomes } : {}),
-        })
-      : []
-  } catch {
-    // A harness we cannot read is a harness with no recoverable history, which
-    // is already the answer for Claude. An empty result says exactly that.
-    samples = []
-  }
-  ctx.send({
-    type: 'quotaHistoryResult',
-    requestId: msg.requestId,
-    hostname: hostname(),
-    samples,
-  })
-}
-
 async function runGitHubCli(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'githubCliRequest' }>,
@@ -275,23 +219,13 @@ async function runGitHubCli(
 
 export const execHandlers: Pick<
   ControlHandlers,
-  | 'repoOpRequest'
-  | 'usageRequest'
-  | 'agentQuotaRequest'
-  | 'quotaHistoryRequest'
-  | 'githubCliRequest'
+  'repoOpRequest' | 'usageRequest' | 'githubCliRequest'
 > = {
   repoOpRequest: (ctx, msg) => {
     void runRepoOp(ctx, msg)
   },
   usageRequest: (ctx, msg) => {
     void runUsageScan(ctx, msg)
-  },
-  agentQuotaRequest: (ctx, msg) => {
-    void runAgentQuotaScan(ctx, msg)
-  },
-  quotaHistoryRequest: (ctx, msg) => {
-    void runQuotaHistoryScan(ctx, msg)
   },
   githubCliRequest: (ctx, msg) => {
     void runGitHubCli(ctx, msg)

@@ -4,10 +4,8 @@
  * It owns every subscription behind the store's readings and is the only
  * writer of its topic and connection fields. Screens never see it.
  *
- * - `account.quota:<me>` and `machine.condition:<id>` for every machine the
- *   replica holds a record of (POD-6644) are held for the runtime's whole life (ADR 7 Amendment 2 D18:
- *   "the runtime root simply subscribes to machine condition and quota for its
- *   lifetime").
+ * - `machine.condition:<id>` for every machine the replica holds a record of
+ *   is held for the runtime's whole life. Quota arrives on the synced access record.
  * - `machine.metrics:<id>` is held only while a reader watches that machine's
  *   metrics (the store's demand hook), so a daemon samples only then.
  * - `account.usage:<me>` is held only while a usage reader watches
@@ -63,7 +61,7 @@ export interface LiveFeedOptions {
   readonly hub: LiveFeedHub
   readonly machines: LiveFeedMachines
   readonly live: LiveStore
-  /** The signed-in account: `account.quota:<userId>`. */
+  /** The signed-in account: `account.usage:<userId>`. */
   readonly userId: string
   readonly now?: () => number
   /** The runtime root's frame queue, shared with the connection and outbox
@@ -99,7 +97,6 @@ export class LiveFeed {
   /** All held record live parts, as `kind:id`. */
   private readonly readings = new Map<string, () => void>()
   private offs: Array<() => void> = []
-  private releaseQuota: (() => void) | undefined
   private releaseUsage: (() => void) | undefined
   private started = false
   private disposed = false
@@ -116,9 +113,6 @@ export class LiveFeed {
   start(): void {
     if (this.started || this.disposed) return
     this.started = true
-    this.releaseQuota = this.hub.subscribeTopic('account.quota', this.options.userId, {
-      onState: (state) => this.queueTopic('account.quota', this.options.userId, state),
-    })
     const machines = this.options.machines
     this.offs.push(machines.subscribe(() => this.followMachines(machines.ids())))
     this.followMachines(machines.ids())
@@ -131,8 +125,6 @@ export class LiveFeed {
     if (!this.started) return
     this.started = false
     for (const off of this.offs.splice(0)) off()
-    this.releaseQuota?.()
-    this.releaseQuota = undefined
     this.machineIds.clear()
     for (const release of this.readings.values()) release()
     this.readings.clear()

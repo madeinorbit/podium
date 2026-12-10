@@ -188,6 +188,7 @@ export interface DaemonContext {
   workerClient: DiscoveryWorkerClient
   /** Each Podium home's quota, tagged with its home id (credential management §10). */
   homeQuota?: (refresh: boolean) => Promise<import('@podium/model').AgentQuotaWire[]>
+  quotaReporting?: Pick<import('../quota-reporting').MachineQuotaReporting, 'sample'>
   /** Per-agent plan-quota reader (TTL-cached). */
   quotaFetcher: {
     getAgentQuota(refresh?: boolean): Promise<import('@podium/model').AgentQuotaWire[]>

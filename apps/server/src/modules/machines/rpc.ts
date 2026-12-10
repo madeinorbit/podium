@@ -1,12 +1,10 @@
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
-  AgentQuotaWire,
   BuiltinHarnessKind,
   HANDOFF_HARNESS_KINDS,
   IssueId,
   MachineId,
-  MachineQuotaWire,
   RepoId,
   ResumeRef,
   SessionId,
@@ -58,7 +56,6 @@ import type {
   ObservationInputOrigin,
   PortableCredentialBundle,
   PortableCredentialKind,
-  QuotaHistorySampleWire,
   RepoChangeOp,
   ServerBindHost,
   ServerEndpointResultMessage,
@@ -281,8 +278,6 @@ const USAGE = daemonRequestKind<{
   buckets: UsageBucketWire[]
   sources?: UsageSourceWire[]
 }>('us')
-const AGENT_QUOTA = daemonRequestKind<{ hostname: string; agents: AgentQuotaWire[] }>('aq')
-const QUOTA_HISTORY = daemonRequestKind<{ samples: QuotaHistorySampleWire[] }>('qh')
 /**
  * Server-side LLM over a catalog Codex login (POD-4750). The daemon's own
  * HTTPS budget is 110 s; this broker deadline sits above it at 125 s, so a
@@ -404,13 +399,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       buckets: msg.buckets,
       ...(msg.sources === undefined ? {} : { sources: msg.sources }),
     }),
-  agentQuotaResult: (broker, machineId, msg) =>
-    void broker.settle(AGENT_QUOTA, msg.requestId, machineId, {
-      hostname: msg.hostname,
-      agents: msg.agents,
-    }),
-  quotaHistoryResult: (broker, machineId, msg) =>
-    void broker.settle(QUOTA_HISTORY, msg.requestId, machineId, { samples: msg.samples }),
   codexCompleteResult: (broker, machineId, msg) =>
     void broker.settle(CODEX_COMPLETE, msg.requestId, machineId, payloadOf(msg)),
   imageUploadResult: (broker, machineId, msg) =>
@@ -786,52 +774,6 @@ export class DaemonRpcService {
     )
   }
 
-  /** Per-agent plan-quota (5h/weekly windows), read live read-only on one daemon
-   *  host. Empty agents on timeout. Distinct from `usage` (token-cost analytics).
-   *  `machineId` targets a specific machine; omitted → the default online machine. */
-  async agentQuota(
-    refresh?: boolean,
-    machineId?: MachineId,
-  ): Promise<{ hostname: string; agents: AgentQuotaWire[] }> {
-    return await this.request(
-      AGENT_QUOTA,
-      20_000,
-      () => ({ hostname: '', agents: [] }),
-      (requestId) => ({
-        type: 'agentQuotaRequest',
-        requestId,
-        ...(refresh !== undefined ? { refresh } : {}),
-      }),
-      machineId,
-    )
-  }
-
-  /**
-   * Recover past quota windows from harness files on every online host (POD-1571).
-   *
-   * A generous timeout, and deliberately: this walks every Codex session rollout
-   * on the machine — over a thousand files on a working box — where `agentQuota`
-   * beside it makes three HTTP calls. Nothing waits on it; it seeds the ledger in
-   * the background at boot, once.
-   */
-  async quotaHistoryAll(sinceMs: number): Promise<QuotaHistorySampleWire[]> {
-    const machineIds = this.deps.onlineMachineIds()
-    if (machineIds.length === 0) return []
-    const perMachine = await Promise.all(
-      machineIds.map(
-        async (machineId) =>
-          await this.request(
-            QUOTA_HISTORY,
-            120_000,
-            () => ({ samples: [] }),
-            (requestId) => ({ type: 'quotaHistoryRequest', requestId, sinceMs }),
-            machineId,
-          ),
-      ),
-    )
-    return perMachine.flatMap((r) => r.samples)
-  }
-
   /**
    * ONE SERVER-SIDE LLM TURN ON A NAMED MACHINE'S CODEX LOGIN (POD-4750).
    *
@@ -867,26 +809,6 @@ export class DaemonRpcService {
         effort: input.effort,
       }),
       machineId,
-    )
-  }
-
-  /**
-   * Fan out `agentQuota` to every online daemon and tag each reply with its
-   * machineId + machineName — the overlay groups by machine because each machine
-   * runs its agents under its own account. Empty when no daemon is online.
-   *
-   * Single-machine invariant: one online daemon → a single entry whose `agents`
-   * equal today's `agentQuota().agents`, so the one-machine overlay is unchanged.
-   */
-  async agentQuotaAll(refresh?: boolean): Promise<MachineQuotaWire[]> {
-    const machineIds = this.deps.onlineMachineIds()
-    if (machineIds.length === 0) return []
-    const names = await this.deps.machineNames(machineIds)
-    return await Promise.all(
-      machineIds.map(async (machineId) => {
-        const { hostname, agents } = await this.agentQuota(refresh, machineId)
-        return { machineId, machineName: names.get(machineId) ?? machineId, hostname, agents }
-      }),
     )
   }
 

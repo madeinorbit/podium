@@ -633,18 +633,17 @@ describe('replicated layout routing', () => {
 })
 
 describe('the LiveStore lifetime (POD-5798)', () => {
-  it('holds account.quota while started, and sign-out disposes the store and every subscription', async () => {
+  it('holds machine conditions while started, and sign-out disposes every subscription', async () => {
     const { engine, hub } = makeEngine()
     engine.start()
     await settle()
-    expect([...hub.topicHolds.keys()]).toEqual(['account.quota:operator'])
+    expect([...hub.topicHolds.keys()]).toEqual([])
     // The live feed follows the machine records (POD-6644).
     engine.replica.applySnapshot('machines', [
       { id: 'm1', name: 'm1', loggedOutHarnesses: [] },
       { id: 'm2', name: 'm2', loggedOutHarnesses: [] },
     ] as never)
     expect([...hub.topicHolds.keys()].sort()).toEqual([
-      'account.quota:operator',
       'machine.condition:m1',
       'machine.condition:m2',
     ])

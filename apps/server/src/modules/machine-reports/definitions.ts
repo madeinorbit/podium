@@ -8,6 +8,7 @@ import type { GitRefWatch } from '../issues/git-ref-watch'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { MachinesService } from '../machines/service'
 import type { MemoryService } from '../memory/service'
+import type { QuotaReports } from '../quota-history/reports'
 import type { ReportAfterCommit } from '../sessions/daemon-lifecycle'
 import type { SessionMachineReports } from '../sessions/lifecycle'
 import {
@@ -26,6 +27,7 @@ export interface MachineReportPorts {
     | 'foundConversationsRestated'
     | 'reportDiagnostics'
   >
+  readonly quota: QuotaReports
   readonly sessions: SessionMachineReports
   readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
   /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
@@ -52,6 +54,17 @@ const K = MACHINE_REPORT_KINDS
 const define = <Spec extends MachineReportKindSpec, Result>(
   definition: ReportKindDefinition<Spec, MachineReportPorts, Result>,
 ): ReportKindDefinition<Spec, MachineReportPorts, Result> => defineReportKind(definition)
+
+export const machineQuotaReport = define({
+  kind: K.machineQuota,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.quota.apply(ctx.machineId, body, ctx.now),
+})
+export const machineQuotaHistoryReport = define({
+  kind: K.machineQuotaHistory,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.quota.history(ctx.machineId, body),
+})
 
 export const sessionAgentStateReport = define({
   kind: K.sessionAgentState,
@@ -255,6 +268,8 @@ export const conversationScanDiagnosticsReport = define({
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
+    machineQuotaReport,
+    machineQuotaHistoryReport,
     sessionAgentStateReport,
     sessionObserverIdentityReport,
     sessionProviderReboundReport,

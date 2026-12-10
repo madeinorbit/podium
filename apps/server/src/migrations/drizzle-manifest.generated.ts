@@ -982,6 +982,10 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
     name: '20261210022150_found-conversation-reports',
     sql: 'ALTER TABLE `conversations` ADD `report_epoch` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE `machines` ADD `conversation_scan_diagnostics` text;--> statement-breakpoint\nCREATE INDEX `idx_conversations_machine_epoch` ON `conversations` (`workspace_id`,`machine_id`,`report_epoch`);',
   },
+  {
+    name: '20261210031459_machine-quota-readings',
+    sql: 'CREATE TABLE `machine_quota_readings` (\n\t`workspace_id` text NOT NULL,\n\t`machine_id` text NOT NULL,\n\t`body` text NOT NULL,\n\t`reported_at` text NOT NULL,\n\tCONSTRAINT `machine_quota_readings_pk` PRIMARY KEY(`workspace_id`, `machine_id`)\n);\n',
+  },
 ]
 
 /**

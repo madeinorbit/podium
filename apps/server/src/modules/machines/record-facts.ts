@@ -17,9 +17,10 @@ import { deriveVersionState } from './version-state'
 
 /** A pure read of the rows a worker can open; no daemon links or update maps. */
 export async function storedMachineRecordFacts(
-  store: Pick<SessionStore, 'machines' | 'grants' | 'settings'>,
+  store: Pick<SessionStore, 'machines' | 'grants' | 'settings' | 'quotaHistory'>,
   ids?: readonly MachineId[],
   loaded?: {
+    readonly quota?: boolean
     readonly grants?: ReadonlyMap<string, readonly GrantRow[]>
     readonly records?: readonly MachineRecord[]
     readonly models?: ReadonlyMap<MachineId, MachineModelCatalog>
@@ -42,6 +43,14 @@ export async function storedMachineRecordFacts(
   const { fleetChannel, targets, serverMoveAvailable } = await store.machines.recordContext.read()
   const modelCatalogs =
     loaded?.models ?? (await store.settings.getModelCatalogs(records.map((machine) => machine.id)))
+  const quota = new Map(
+    loaded?.quota
+      ? (await store.quotaHistory.readings(records.map((machine) => machine.id))).map((reading) => [
+          reading.machineId,
+          reading,
+        ])
+      : [],
+  )
   return records.map((m) => {
     const updateChannel = resolveMachineChannel(m.updateChannelOverride, fleetChannel)
     let target: string | undefined
@@ -69,6 +78,7 @@ export async function storedMachineRecordFacts(
     }
     return {
       machine,
+      quota: quota.get(m.id),
       revokedAt: m.revokedAt,
       supersededBy: m.supersededBy ?? null,
       see: {

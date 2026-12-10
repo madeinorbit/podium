@@ -801,16 +801,14 @@ export const AgentQuotaWire = z.object({
 })
 export type AgentQuotaWire = z.infer<typeof AgentQuotaWire>
 
-/** `USE` — one dev machine's quota, tagged with which machine it came from. The
- *  overlay groups by machine because each machine runs its agents under its own
- *  account. The daemon↔server wire (AgentQuotaRequest/Result) stays
- *  single-machine; the server fans out one request per online machine and tags
- *  each reply. */
+/** `USE` — the last quota the machine reported, available with its link down. */
 export const MachineQuotaWire = z.object({
   machineId: MachineIdField,
   machineName: z.string(),
   hostname: z.string(),
   agents: z.array(AgentQuotaWire),
+  /** When the server saved this reading. Its age stays visible while offline. */
+  reportedAt: z.string().datetime().optional(),
 })
 export type MachineQuotaWire = z.infer<typeof MachineQuotaWire>
 

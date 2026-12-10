@@ -250,7 +250,8 @@ describe('statement counts of the machine record writes', () => {
     // POD-7552 (6ac0969a11): the delivery records the grantee's access move
     // (one sync_access_moves upsert, constant at both sizes): 19 -> 20.
     // POD-8008: one batched read of saved model lists for the access records, at both sizes.
-    await expectConstantStatements(grantWrite, 21)
+    // One batched read of saved quota for the access records.
+    await expectConstantStatements(grantWrite, 22)
   })
 
   it('a member role comparison reads a fixed number of times across the fleet', async () => {
@@ -260,7 +261,8 @@ describe('statement counts of the machine record writes', () => {
     // delivery's admins, grants and three checkouts reads and the second
     // checkout_lost and checkout_reach reads: 12 -> 19.
     // POD-8008: the USE-level model lists add one batched read, independent of fleet size.
-    await expectConstantStatements(memberRole, 20)
+    // One batched read of saved quota across the affected fleet.
+    await expectConstantStatements(memberRole, 21)
   })
 
   it('a member role change batches checkout_reach writes at 5 and 200 machines', async () => {

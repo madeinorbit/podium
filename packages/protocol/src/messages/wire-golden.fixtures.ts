@@ -963,16 +963,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.agentQuotaResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'agentQuotaResult',
-      requestId: 'req-3',
-      hostname: 'ludovico',
-      agents: [AGENT_QUOTA_FULL],
-    },
-  },
-  {
     // A folder listing now travels as the answer to a `dir.browse` machine query (POD-8022).
     name: 'frame.machineQueryAnswer',
     schema: DaemonMessage,

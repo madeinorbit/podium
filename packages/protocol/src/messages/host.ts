@@ -144,17 +144,20 @@ export const UsageResultMessage = z.object({
 // plan window consumed + when it resets, read live from each agent's own usage
 // endpoint on the daemon host. Providers may add/remove scoped windows over time.
 
-export const AgentQuotaRequestMessage = z.object({
-  type: z.literal('agentQuotaRequest'),
-  requestId: z.string(),
-  refresh: z.boolean().optional(),
-})
-export const AgentQuotaResultMessage = z.object({
-  type: z.literal('agentQuotaResult'),
-  requestId: z.string(),
-  hostname: z.string(),
+/** One newest quota reading per machine, saved until the server confirms it. */
+export const MACHINE_QUOTA_MIN_GAP_MS = 5 * 60_000
+export const MachineQuotaReport = z.object({
   agents: z.array(AgentQuotaWire),
+  sampledAt: z.string().datetime(),
 })
+export type MachineQuotaReport = z.infer<typeof MachineQuotaReport>
+
+/** Fetch times describe an observation, rather than a change of quota. */
+export function equalMachineQuota(a: MachineQuotaReport, b: MachineQuotaReport): boolean {
+  const readings = (body: MachineQuotaReport) =>
+    body.agents.map(({ fetchedAt: _fetchedAt, ...reading }) => reading)
+  return JSON.stringify(readings(a)) === JSON.stringify(readings(b))
+}
 
 // ── Quota HISTORY backfill (POD-1571). Codex writes its rate-limit state into
 // every session rollout and Grok logs each billing fetch, so weeks of past
@@ -181,15 +184,7 @@ export const QuotaHistorySampleWire = z.object({
 })
 export type QuotaHistorySampleWire = z.infer<typeof QuotaHistorySampleWire>
 
-export const QuotaHistoryRequestMessage = z.object({
-  type: z.literal('quotaHistoryRequest'),
-  requestId: z.string(),
-  /** Oldest sample worth recovering, epoch ms. */
-  sinceMs: z.number(),
-})
-export const QuotaHistoryResultMessage = z.object({
-  type: z.literal('quotaHistoryResult'),
-  requestId: z.string(),
-  hostname: z.string(),
+/** Recovered history is an event: every chunk arrives once. */
+export const MachineQuotaHistoryReport = z.object({
   samples: z.array(QuotaHistorySampleWire),
 })
