@@ -21,11 +21,18 @@
  * - acceptance 8: one device sign-in with a socket in A and in B, signed out: both close;
  * - acceptance 10: B's first connection completes while A holds its write lock in an open
  *   transaction (Postgres: without waiting for A);
+ * - acceptance 12: a drain by SIGTERM closes A's composition before its sockets get 4503, and
+ *   an effect run that outlives the drain's wait stays `running`;
+ * - acceptance 13 (Postgres only): 20 workspaces with a daemon each on M; M stops and starts;
+ *   every daemon redials and its workspace is live again; none sees another's machine;
  * - acceptance 11: a failed commit application in A drains A with reason `failed` in both hosts;
  *   B keeps working; A's next connection loads it fresh;
  * - acceptance 9: M's `/version` before, during and after A is live; the store is released.
  */
 import { expect, test } from 'bun:test'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { asSessionId, type SessionId } from '@podium/model'
 import {
@@ -50,9 +57,11 @@ import { startCoreSession } from './test-support/core-session-start'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   type CoreWorkspaceHosts,
+  ON_DEMAND_DRAIN_WAIT_MS_ENV,
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
   ON_DEMAND_HYDRATE_FAILS_ENV,
   ON_DEMAND_IDLE_DROP_MS_ENV,
+  ON_DEMAND_SEQUENCE_FILE_ENV,
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
 import { fixtureInventory } from './test-support/daemon-inventory'
@@ -510,6 +519,8 @@ test.each(
     await cluster.workspace(P, { op: 'disableMember', workspaceId: A, memberId: both.memberId })
     const endedInA = await bothInA.closing
     console.log(`[POD-8102] (e) A's socket closed: ${JSON.stringify(endedInA)}`)
+    // Disabled through P: M's member recheck ends the socket (terminate, no close frame).
+    expect(endedInA.code).toBe(1006)
     await delay(500)
     expect(bothInB.closed()).toBeUndefined()
 
@@ -544,6 +555,8 @@ test.each(
     await cluster.workspace(P, { op: 'signOut', workspaceId: A, signInId: both.signInId })
     const [endA, endB] = await Promise.all([inA.closing, inB.closing])
     console.log(`[POD-8102] sign-out: A ${JSON.stringify(endA)}, B ${JSON.stringify(endB)}`)
+    // Signed out through P, which holds no socket: M's member recheck ends both (terminate).
+    expect([endA.code, endB.code]).toEqual([1006, 1006])
     expect(Date.now() - at).toBeLessThan(2_000)
   } finally {
     for (const socket of sockets) socket.terminate()
@@ -581,8 +594,9 @@ test.each(
     // live composition, which is gone).
     expect(await desktopDial(cluster, M, A, 'ses_gone')).toBe(401)
     const still = await hostsOf(cluster, M)
+    // The binding reads that A exists through its data composition, which is gone at once.
     expect(still.live?.loads).toBe(after.live?.loads)
-    expect(still.data.loads).toBe(after.data.loads)
+    expect(still.data.ids).toEqual([])
   } finally {
     await cluster.close()
   }
@@ -827,3 +841,115 @@ test.each(
     await cluster.close()
   }
 }, 120_000)
+
+test.each(
+  ENGINES,
+)('%s: SIGTERM drains A: its composition closes before its sockets get 4503; a running effect stays running (acceptance 12)', async (engine) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pod8102-drain-'))
+  const sequenceFile = join(dir, 'sequence')
+  const cluster = await split(
+    engine,
+    60_000,
+    { [P]: 'api', [M]: 'machine' },
+    { [ON_DEMAND_SEQUENCE_FILE_ENV]: sequenceFile, [ON_DEMAND_DRAIN_WAIT_MS_ENV]: '1000' },
+  )
+  try {
+    const owner = await memberIn(cluster, A, 'drain-owner')
+    const linked = await linkIn(cluster, A)
+    const daemonEnded = new Promise<{ code: number; at: number }>((resolve) =>
+      linked.socket.once('close', (code) => resolve({ code, at: Date.now() })),
+    )
+    const client = await clientIn(cluster, M, A, owner.cookie)
+    const clientEnded = client.closing.then((end) => ({ ...end, at: Date.now() }))
+    // An effect of A whose run outlives the drain's wait: its scan asks A's daemon, which
+    // does not answer.
+    const effectId = `eff_drain_${crypto.randomUUID()}`
+    await cluster.workspace(P, {
+      op: 'createScanEffect',
+      workspaceId: A,
+      machineId: linked.daemon.machineId,
+      effectId,
+    })
+    const statusOf = async () =>
+      (
+        (await cluster.workspace(P, { op: 'getEffect', workspaceId: A, effectId })) as {
+          status: string
+        } | null
+      )?.status
+    await until(async () => (await statusOf()) === 'running', 'M runs the effect')
+
+    await cluster.stop(M)
+    const [ended, daemonEnd] = await Promise.all([clientEnded, daemonEnded])
+    const steps = (await readFile(sequenceFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const [at, step, id] = line.split(' ')
+        return { at: Number(at), step, id }
+      })
+      .filter((step) => step.id === A)
+    console.log(
+      `[POD-8102] drain: ${JSON.stringify(steps)}; client ${JSON.stringify(ended)}; daemon ${JSON.stringify(daemonEnd)}`,
+    )
+    expect(steps.map((step) => step.step)).toEqual(['close-start', 'close-end', 'end-sockets'])
+    expect(ended.code).toBe(4503)
+    expect(daemonEnd.code).toBe(4503)
+    const closedAt = steps[1]?.at ?? Number.POSITIVE_INFINITY
+    expect(ended.at).toBeGreaterThanOrEqual(closedAt)
+    expect(daemonEnd.at).toBeGreaterThanOrEqual(closedAt)
+    expect(await statusOf()).toBe('running')
+  } finally {
+    await cluster.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 120_000)
+
+test("pg: 20 workspaces with a daemon each; M restarts; every daemon redials; none sees another's machine (acceptance 13)", async () => {
+  const many = Array.from({ length: 20 }, (_, index) => `ws_many_${String(index).padStart(2, '0')}`)
+  const cluster = await split(
+    'pg',
+    60_000,
+    { [P]: 'api', [M]: 'machine' },
+    {
+      [ON_DEMAND_WORKSPACES_ENV]: many.join(','),
+    },
+  )
+  const sockets: WebSocket[] = []
+  try {
+    const daemons = new Map<string, CoreTestDaemon>()
+    for (const workspaceId of many) {
+      await memberIn(cluster, workspaceId, `many-${workspaceId}`)
+      const linked = await linkIn(cluster, workspaceId)
+      sockets.push(linked.socket)
+      daemons.set(workspaceId, linked.daemon)
+    }
+    expect([...((await hostsOf(cluster, M)).live?.ids ?? [])].sort()).toEqual(many)
+
+    await cluster.stop(M)
+    await cluster.start(M)
+    expect((await hostsOf(cluster, M)).live?.ids).toEqual([])
+    const startedAt = Date.now()
+    for (const workspaceId of many) {
+      const daemon = daemons.get(workspaceId) as CoreTestDaemon
+      sockets.push(
+        await cluster.connectDaemon(M, daemon, CAPS, { [WORKSPACE_ID_HEADER]: workspaceId }),
+      )
+    }
+    console.log(`[POD-8102] 20 daemons redialled in ${Date.now() - startedAt} ms`)
+    const after = await hostsOf(cluster, M)
+    expect([...(after.live?.ids ?? [])].sort()).toEqual(many)
+    expect(Object.values(after.recoveryPasses).every((passes) => passes === 0)).toBe(true)
+    // Each workspace has its own machine's link row and none of the next one's.
+    for (const [index, workspaceId] of many.entries()) {
+      const own = daemons.get(workspaceId)?.machineId as string
+      const next = daemons.get(many[(index + 1) % many.length] as string)?.machineId as string
+      expect(
+        await cluster.workspace(P, { op: 'linkRow', workspaceId, machineId: own }),
+      ).not.toBeNull()
+      expect(await cluster.workspace(P, { op: 'linkRow', workspaceId, machineId: next })).toBeNull()
+    }
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await cluster.close()
+  }
+}, 300_000)

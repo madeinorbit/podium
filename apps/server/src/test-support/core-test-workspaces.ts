@@ -7,6 +7,7 @@
  * (`PODIUM_CORE_TEST_IDLE_DROP_MS`).
  */
 
+import { appendFileSync } from 'node:fs'
 import { asMachineId, asUserId, asWorkspaceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
@@ -55,10 +56,35 @@ export function failHydrate(workspaceId: string, count: number): void {
   }
 }
 
-/** Record every drop and drain of the process's hosts, for the `hosts` op. Call once, at start. */
-export function watchHostDrops(server: Server): void {
+/**
+ * Record every drop and drain of the process's hosts, for the `hosts` op, and, with a sequence
+ * file, each live composition's close steps in the order they ran. Call once, at start.
+ */
+export function watchHostDrops(server: Server, sequenceFile?: string): void {
   server.hosts.data.onDropped((id, reason) => dropped.push({ host: 'data', id, reason }))
   server.hosts.live?.onDropped((id, reason) => dropped.push({ host: 'live', id, reason }))
+  if (!sequenceFile) return
+  const note = (step: string, id: string) =>
+    appendFileSync(sequenceFile, `${Date.now()} ${step} ${id}\n`)
+  server.hosts.live?.onLoaded((composition) => {
+    const id = composition.data.id
+    const close = composition.close.bind(composition)
+    const endSockets = composition.endSockets.bind(composition)
+    Object.assign(composition, {
+      close: async () => {
+        note('close-start', id)
+        try {
+          await close()
+        } finally {
+          note('close-end', id)
+        }
+      },
+      endSockets: (reason: Parameters<typeof endSockets>[0]) => {
+        note('end-sockets', id)
+        endSockets(reason)
+      },
+    })
+  })
 }
 
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {

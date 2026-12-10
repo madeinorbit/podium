@@ -65,9 +65,11 @@ import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-ma
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import {
+  ON_DEMAND_DRAIN_WAIT_MS_ENV,
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
   ON_DEMAND_HYDRATE_FAILS_ENV,
   ON_DEMAND_IDLE_DROP_MS_ENV,
+  ON_DEMAND_SEQUENCE_FILE_ENV,
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
@@ -242,6 +244,7 @@ if (!storeIsSecondWriter(storeAt)) {
 }
 const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
 const failedLoadBackoffMs = Number(process.env[ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV])
+const drainWaitMs = Number(process.env[ON_DEMAND_DRAIN_WAIT_MS_ENV])
 if (onDemand !== undefined) countIntervals()
 const hydrateFails = process.env[ON_DEMAND_HYDRATE_FAILS_ENV]?.split(':')
 if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1))
@@ -258,13 +261,17 @@ const startingServer = startServer({
   ...(Number.isFinite(failedLoadBackoffMs) && failedLoadBackoffMs >= 0
     ? { failedLoadBackoffMs }
     : {}),
+  ...(Number.isFinite(drainWaitMs) && drainWaitMs >= 0 ? { drainWaitMs } : {}),
   // The fixture's own effect runner replaces the server's (core-test-effects.ts).
   ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 // Every drop and drain, with its reason, for the on-demand tests (POD-8102).
-void startingServer.then(watchHostDrops, () => undefined)
+void startingServer.then(
+  (server) => watchHostDrops(server, process.env[ON_DEMAND_SEQUENCE_FILE_ENV]),
+  () => undefined,
+)
 // Install before the boot's first worker scan can deliver a persisted push.
 const attentionPush =
   process.env.PODIUM_CORE_TEST_ATTENTION_PUSH === '1'

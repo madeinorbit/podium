@@ -14,6 +14,13 @@ export const ON_DEMAND_IDLE_DROP_MS_ENV = 'PODIUM_CORE_TEST_IDLE_DROP_MS'
 export const ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV = 'PODIUM_CORE_TEST_FAILED_LOAD_BACKOFF_MS'
 /** `<workspace id>:<count>`: the live load of that workspace fails at the end of `hydrate`. */
 export const ON_DEMAND_HYDRATE_FAILS_ENV = 'PODIUM_CORE_TEST_HYDRATE_FAILS'
+/** How long a drain waits for work holds, in ms (default the server's). */
+export const ON_DEMAND_DRAIN_WAIT_MS_ENV = 'PODIUM_CORE_TEST_DRAIN_WAIT_MS'
+/**
+ * A file the process appends its live compositions' close steps to, one line each:
+ * `<ms> <step> <workspace id>`, step `close-start`, `close-end` or `end-sockets` (acceptance 12).
+ */
+export const ON_DEMAND_SEQUENCE_FILE_ENV = 'PODIUM_CORE_TEST_SEQUENCE_FILE'
 
 export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId[] | undefined {
   const named = env[ON_DEMAND_WORKSPACES_ENV]

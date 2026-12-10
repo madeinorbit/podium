@@ -80,6 +80,11 @@ export interface StartServerOptions {
    */
   failedLoadBackoffMs?: number
   /**
+   * How long a drain waits for a workspace's work holds before it closes the composition anyway
+   * (POD-8102). Default: `DEFAULT_DRAIN_WAIT_MS`. Tests set it short.
+   */
+  drainWaitMs?: number
+  /**
    * Tests only: the ids of the members this server mints when it built its
    * own identity core, so a fixture's members have ids a test can name.
    */

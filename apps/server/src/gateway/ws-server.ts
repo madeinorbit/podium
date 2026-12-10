@@ -514,12 +514,14 @@ export function attachWebSockets(
       auth.releaseBinding?.(request, { linger: false })
       return dataHold
     }
-    auth.releaseBinding?.(request)
     const liveHold = await holdIn(hosts.live, id, 'client-socket')
     if (liveHold instanceof Response) {
+      // A live load that failed admitted nobody: nothing of it lingers (design point 13).
+      auth.releaseBinding?.(request, { linger: false })
       dataHold.release({ linger: false })
       return liveHold
     }
+    auth.releaseBinding?.(request)
     return { dataHold, liveHold }
   }
 
