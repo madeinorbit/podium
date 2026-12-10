@@ -1,4 +1,4 @@
-/** The saved per-machine model catalog; a forced live probe is a machine query. */
+/** The saved per-machine model catalog; explicit checks use machine.refresh and values arrive only as reports. */
 import { MachineIdField } from '@podium/model'
 import { z } from 'zod'
 import type { FamilyState } from '../derived-family'

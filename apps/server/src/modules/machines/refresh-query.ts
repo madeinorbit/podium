@@ -14,4 +14,3 @@ async function mayProbe({ member, machineId, mayUseMachine }: MayAskInput): Prom
 }
 
 defineQueryKind({ kind: MACHINE_QUERY_KINDS.machineRefresh, mayAsk: mayProbe })
-defineQueryKind({ kind: MACHINE_QUERY_KINDS.refreshModelCatalog, mayAsk: mayProbe })

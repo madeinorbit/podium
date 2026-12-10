@@ -236,7 +236,6 @@ describe('Telegram durable polling', () => {
         telegramPoll: store.telegramPoll,
         audit: { repo: { append: async () => {} }, now: () => at },
         generateTelegramSetupCode: () => 'PODIUM-CODE',
-        modelProbe: { list: vi.fn(async () => []) } as never,
       })
     const setup = await settings().startTelegramSetup(USER)
     await seed([raw(1, `/start ${setup.code.toLowerCase()}`)])

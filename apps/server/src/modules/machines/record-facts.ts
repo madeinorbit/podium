@@ -2,6 +2,7 @@ import { gateHarnessVersion, HARNESS_VERSION_POLICIES } from '@podium/harness/br
 import {
   AgentKind,
   type MachineId,
+  type MachineModelCatalog,
   type MachineProjection,
   type MachineServiceReport,
   resolveMachineChannel,
@@ -16,11 +17,12 @@ import { deriveVersionState } from './version-state'
 
 /** A pure read of the rows a worker can open; no daemon links or update maps. */
 export async function storedMachineRecordFacts(
-  store: Pick<SessionStore, 'machines' | 'grants'>,
+  store: Pick<SessionStore, 'machines' | 'grants' | 'settings'>,
   ids?: readonly MachineId[],
   loaded?: {
     readonly grants?: ReadonlyMap<string, readonly GrantRow[]>
     readonly records?: readonly MachineRecord[]
+    readonly models?: ReadonlyMap<MachineId, MachineModelCatalog>
   },
 ): Promise<MachineRecordFacts[]> {
   const records =
@@ -38,6 +40,8 @@ export async function storedMachineRecordFacts(
     records.map((machine) => [machine.id, custodianFromEdges(grants.get(machine.id))]),
   )
   const { fleetChannel, targets, serverMoveAvailable } = await store.machines.recordContext.read()
+  const modelCatalogs =
+    loaded?.models ?? (await store.settings.getModelCatalogs(records.map((machine) => machine.id)))
   return records.map((m) => {
     const updateChannel = resolveMachineChannel(m.updateChannelOverride, fleetChannel)
     let target: string | undefined
@@ -100,6 +104,7 @@ export async function storedMachineRecordFacts(
           }
         }),
         ...(m.inventory ? { inventory: m.inventory } : {}),
+        ...(modelCatalogs.has(m.id) ? { machineModels: modelCatalogs.get(m.id) } : {}),
       },
     }
   })

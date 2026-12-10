@@ -77,6 +77,7 @@ export interface DaemonReportKinds {
   readonly sessionCwd: ReportValue<MachineReportBody<'sessionCwd'>>
   readonly machineHarnessVersion: ReportValue<MachineReportBody<'machineHarnessVersion'>>
   readonly machineDiagnostic: ReportValue<MachineReportBody<'machineDiagnostic'>>
+  readonly machineModels: ReportValue<MachineReportBody<'machineModels'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -229,5 +230,11 @@ function declareDaemonReportKinds(
       equals: (stored, next) => stored.harness === next.harness && stored.version === next.version,
     }),
     machineDiagnostic: store.value(kinds.machineDiagnostic, { key: machineDiagnosticKey }),
+    machineModels: store.value(kinds.machineModels, {
+      key: () => MACHINE_VALUE_KEY,
+      equals: (stored, next) =>
+        JSON.stringify(stored.byAgent) === JSON.stringify(next.byAgent) &&
+        JSON.stringify(stored.byHome) === JSON.stringify(next.byHome),
+    }),
   }
 }

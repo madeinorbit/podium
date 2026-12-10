@@ -9957,12 +9957,39 @@
               "path": "inventory.tools[0].path"
             }
           ]
+        },
+        "machineModels": {
+          "byAgent": {
+            "machineModels.byAgent.key": [
+              {
+                "value": "machineModels.byAgent.machineModels.byAgent.key[0].value",
+                "label": "machineModels.byAgent.machineModels.byAgent.key[0].label",
+                "efforts": ["machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]"]
+              }
+            ]
+          },
+          "byHome": {
+            "machineModels.byHome.key": {
+              "machineModels.byHome.machineModels.byHome.key.key": [
+                {
+                  "value": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value",
+                  "label": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label",
+                  "efforts": [
+                    "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]"
+                  ]
+                }
+              ]
+            }
+          },
+          "machineId": "machineModels.machineId",
+          "fetchedAt": 1,
+          "version": 1
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"granted\",\"owned\":true,\"transferable\":true,\"unowned\":true,\"adoptable\":true,\"supersedable\":true,\"checkoutReach\":\"all\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"see\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":true,\"hostsServer\":true,\"serverMoveSupported\":true,\"services\":{\"server\":{\"policy\":\"enabled\",\"state\":\"starting\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"enabled\",\"state\":\"starting\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":true,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"systemd\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"active\"}},\"serviceAssignment\":{\"server\":true,\"agentExecution\":true},\"components\":[\"daemon\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":true}],\"inventory\":{\"os\":\"linux\",\"arch\":\"x64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"claude-code\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":1},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"in\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":1},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"in\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":1}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":1},\"currentFailed\":{\"release\":1,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"download\",\"receivedBytes\":1,\"totalBytes\":1}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":true,\"vendorUpdated\":true,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"missing\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":true,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"command\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"claude-code\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"server\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"passive\",\"detail\":\"on-demand\"},\"availability\":{\"status\":\"available\"},\"compact\":true}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":1},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]}}"
+      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"granted\",\"owned\":true,\"transferable\":true,\"unowned\":true,\"adoptable\":true,\"supersedable\":true,\"checkoutReach\":\"all\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"see\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":true,\"hostsServer\":true,\"serverMoveSupported\":true,\"services\":{\"server\":{\"policy\":\"enabled\",\"state\":\"starting\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"enabled\",\"state\":\"starting\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":true,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"systemd\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"active\"}},\"serviceAssignment\":{\"server\":true,\"agentExecution\":true},\"components\":[\"daemon\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":true}],\"inventory\":{\"os\":\"linux\",\"arch\":\"x64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"claude-code\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":1},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"in\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":1},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"in\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":1}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":1},\"currentFailed\":{\"release\":1,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"download\",\"receivedBytes\":1,\"totalBytes\":1}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":true,\"vendorUpdated\":true,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"missing\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":true,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"command\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"claude-code\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"server\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"passive\",\"detail\":\"on-demand\"},\"availability\":{\"status\":\"available\"},\"compact\":true}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":1},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]},\"machineModels\":{\"byAgent\":{\"machineModels.byAgent.key\":[{\"value\":\"machineModels.byAgent.machineModels.byAgent.key[0].value\",\"label\":\"machineModels.byAgent.machineModels.byAgent.key[0].label\",\"efforts\":[\"machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]\"]}]},\"byHome\":{\"machineModels.byHome.key\":{\"machineModels.byHome.machineModels.byHome.key.key\":[{\"value\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value\",\"label\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label\",\"efforts\":[\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]\"]}]}},\"machineId\":\"machineModels.machineId\",\"fetchedAt\":1,\"version\":1}}"
     },
     {
       "schema": "MachineAccessWire",
@@ -10163,12 +10190,39 @@
               "path": "inventory.tools[0].path"
             }
           ]
+        },
+        "machineModels": {
+          "byAgent": {
+            "machineModels.byAgent.key": [
+              {
+                "value": "machineModels.byAgent.machineModels.byAgent.key[0].value",
+                "label": "machineModels.byAgent.machineModels.byAgent.key[0].label",
+                "efforts": ["machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]"]
+              }
+            ]
+          },
+          "byHome": {
+            "machineModels.byHome.key": {
+              "machineModels.byHome.machineModels.byHome.key.key": [
+                {
+                  "value": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value",
+                  "label": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label",
+                  "efforts": [
+                    "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]"
+                  ]
+                }
+              ]
+            }
+          },
+          "machineId": "machineModels.machineId",
+          "fetchedAt": 2,
+          "version": 2
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"denied\",\"owned\":false,\"transferable\":false,\"unowned\":false,\"adoptable\":false,\"supersedable\":false,\"checkoutReach\":\"roots\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"use\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":false,\"hostsServer\":false,\"serverMoveSupported\":false,\"services\":{\"server\":{\"policy\":\"disabled\",\"state\":\"available\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"disabled\",\"state\":\"available\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":false,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"detached\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"inactive\"}},\"serviceAssignment\":{\"server\":false,\"agentExecution\":false},\"components\":[\"server\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":false}],\"inventory\":{\"os\":\"darwin\",\"arch\":\"arm64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"codex\",\"installed\":false,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":2},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"out\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":2},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"out\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":2}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":2},\"currentFailed\":{\"release\":2,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"verify\",\"receivedBytes\":2,\"totalBytes\":2}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":false,\"vendorUpdated\":false,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"damaged\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":false,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"url\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"codex\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"terminal\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"explicit\",\"detail\":\"none\"},\"availability\":{\"status\":\"unavailable\",\"reason\":{\"code\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.code\",\"message\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.message\"}},\"compact\":false}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":false,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":2},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]}}"
+      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"denied\",\"owned\":false,\"transferable\":false,\"unowned\":false,\"adoptable\":false,\"supersedable\":false,\"checkoutReach\":\"roots\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"use\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":false,\"hostsServer\":false,\"serverMoveSupported\":false,\"services\":{\"server\":{\"policy\":\"disabled\",\"state\":\"available\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"disabled\",\"state\":\"available\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":false,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"detached\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"inactive\"}},\"serviceAssignment\":{\"server\":false,\"agentExecution\":false},\"components\":[\"server\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":false}],\"inventory\":{\"os\":\"darwin\",\"arch\":\"arm64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"codex\",\"installed\":false,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":2},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"out\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":2},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"out\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":2}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":2},\"currentFailed\":{\"release\":2,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"verify\",\"receivedBytes\":2,\"totalBytes\":2}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":false,\"vendorUpdated\":false,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"damaged\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":false,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"url\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"codex\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"terminal\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"explicit\",\"detail\":\"none\"},\"availability\":{\"status\":\"unavailable\",\"reason\":{\"code\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.code\",\"message\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.message\"}},\"compact\":false}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":false,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":2},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]},\"machineModels\":{\"byAgent\":{\"machineModels.byAgent.key\":[{\"value\":\"machineModels.byAgent.machineModels.byAgent.key[0].value\",\"label\":\"machineModels.byAgent.machineModels.byAgent.key[0].label\",\"efforts\":[\"machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]\"]}]},\"byHome\":{\"machineModels.byHome.key\":{\"machineModels.byHome.machineModels.byHome.key.key\":[{\"value\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value\",\"label\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label\",\"efforts\":[\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]\"]}]}},\"machineId\":\"machineModels.machineId\",\"fetchedAt\":2,\"version\":2}}"
     },
     {
       "schema": "MachineAccessWire",
@@ -10369,12 +10423,39 @@
               "path": "inventory.tools[0].path"
             }
           ]
+        },
+        "machineModels": {
+          "byAgent": {
+            "machineModels.byAgent.key": [
+              {
+                "value": "machineModels.byAgent.machineModels.byAgent.key[0].value",
+                "label": "machineModels.byAgent.machineModels.byAgent.key[0].label",
+                "efforts": ["machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]"]
+              }
+            ]
+          },
+          "byHome": {
+            "machineModels.byHome.key": {
+              "machineModels.byHome.machineModels.byHome.key.key": [
+                {
+                  "value": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value",
+                  "label": "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label",
+                  "efforts": [
+                    "machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]"
+                  ]
+                }
+              ]
+            }
+          },
+          "machineId": "machineModels.machineId",
+          "fetchedAt": 3,
+          "version": 3
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"denied\",\"owned\":true,\"transferable\":true,\"unowned\":true,\"adoptable\":true,\"supersedable\":true,\"checkoutReach\":\"none\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"manage\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":true,\"hostsServer\":true,\"serverMoveSupported\":true,\"services\":{\"server\":{\"policy\":\"disabled\",\"state\":\"refused\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"disabled\",\"state\":\"refused\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":true,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"unmanaged\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"absent\"}},\"serviceAssignment\":{\"server\":true,\"agentExecution\":true},\"components\":[\"server\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":true}],\"inventory\":{\"os\":\"win32\",\"arch\":\"arm64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"grok\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":3},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"unknown\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":3},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"unknown\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":3}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":3},\"currentFailed\":{\"release\":3,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"setup\",\"receivedBytes\":3,\"totalBytes\":3}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":true,\"vendorUpdated\":true,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"damaged\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":true,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"url\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"grok\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"server\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"passive-and-explicit\",\"detail\":\"none\"},\"availability\":{\"status\":\"unsupported\",\"reason\":{\"code\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.code\",\"message\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.message\"}},\"compact\":true}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":3},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]}}"
+      "encoded": "{\"userId\":\"userId\",\"machineId\":\"machineId\",\"use\":\"denied\",\"owned\":true,\"transferable\":true,\"unowned\":true,\"adoptable\":true,\"supersedable\":true,\"checkoutReach\":\"none\",\"grants\":[{\"grantee\":\"grants[0].grantee\",\"verb\":\"manage\",\"grantedAt\":\"grants[0].grantedAt\",\"grantedBy\":\"grants[0].grantedBy\"}],\"hostname\":\"hostname\",\"revokedAt\":\"revokedAt\",\"supersededBy\":\"supersededBy\",\"podiumManaged\":true,\"hostsServer\":true,\"serverMoveSupported\":true,\"services\":{\"server\":{\"policy\":\"disabled\",\"state\":\"refused\",\"reason\":\"services.server.reason\"},\"agentExecution\":{\"policy\":\"disabled\",\"state\":\"refused\",\"reason\":\"services.agentExecution.reason\"},\"agentExecutionLockout\":true,\"crashOwner\":\"services.crashOwner\",\"topology\":{\"persistence\":\"unmanaged\",\"legacyUnits\":[\"services.topology.legacyUnits[0]\"],\"parentUnit\":\"absent\"}},\"serviceAssignment\":{\"server\":true,\"agentExecution\":true},\"components\":[\"server\"],\"deliveryCaps\":[\"deliveryCaps[0]\"],\"wireSchemaDigest\":\"wireSchemaDigest\",\"buildReportedAt\":\"buildReportedAt\",\"harnessVersions\":[{\"harness\":\"harnessVersions[0].harness\",\"version\":\"harnessVersions[0].version\",\"firstSeen\":\"harnessVersions[0].firstSeen\",\"verifiedThrough\":\"harnessVersions[0].verifiedThrough\",\"unverified\":true}],\"inventory\":{\"os\":\"win32\",\"arch\":\"arm64\",\"podiumVersion\":\"inventory.podiumVersion\",\"homePath\":\"inventory.homePath\",\"agents\":[{\"kind\":\"grok\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":3},\"version\":\"inventory.agents[0].version\",\"path\":\"inventory.agents[0].path\",\"login\":{\"state\":\"unknown\",\"account\":\"inventory.agents[0].login.account\",\"identity\":{\"fingerprint\":\"inventory.agents[0].login.identity.fingerprint\",\"email\":\"inventory.agents[0].login.identity.email\",\"providerAccountId\":\"inventory.agents[0].login.identity.providerAccountId\"},\"freshness\":3},\"logins\":[{\"homeId\":\"inventory.agents[0].logins[0].homeId\",\"state\":\"unknown\",\"identity\":{\"fingerprint\":\"inventory.agents[0].logins[0].identity.fingerprint\",\"email\":\"inventory.agents[0].logins[0].identity.email\",\"providerAccountId\":\"inventory.agents[0].logins[0].identity.providerAccountId\"},\"freshness\":3}],\"install\":{\"external\":{\"path\":\"inventory.agents[0].install.external.path\",\"version\":\"inventory.agents[0].install.external.version\"},\"managed\":{\"active\":{\"path\":\"inventory.agents[0].install.managed.active.path\",\"version\":\"inventory.agents[0].install.managed.active.version\",\"release\":3},\"currentFailed\":{\"release\":3,\"version\":\"inventory.agents[0].install.managed.currentFailed.version\"},\"previousVersion\":\"inventory.agents[0].install.managed.previousVersion\",\"latest\":\"inventory.agents[0].install.managed.latest\",\"lastCheckAt\":\"inventory.agents[0].install.managed.lastCheckAt\",\"installing\":{\"version\":\"inventory.agents[0].install.managed.installing.version\",\"progress\":{\"phase\":\"setup\",\"receivedBytes\":3,\"totalBytes\":3}},\"removingAt\":\"inventory.agents[0].install.managed.removingAt\",\"paused\":true,\"vendorUpdated\":true,\"lastError\":{\"at\":\"inventory.agents[0].install.managed.lastError.at\",\"message\":\"inventory.agents[0].install.managed.lastError.message\",\"version\":\"inventory.agents[0].install.managed.lastError.version\"},\"failingSince\":\"inventory.agents[0].install.managed.failingSince\"},\"ledgerRebuilt\":{\"at\":\"inventory.agents[0].install.ledgerRebuilt.at\",\"reason\":\"damaged\"}},\"missingPrerequisites\":[{\"executable\":\"inventory.agents[0].missingPrerequisites[0].executable\",\"package\":\"inventory.agents[0].missingPrerequisites[0].package\",\"neededFor\":\"passed-in-credential\",\"message\":\"inventory.agents[0].missingPrerequisites[0].message\"}],\"management\":{\"installable\":true,\"reasonCode\":\"inventory.agents[0].management.reasonCode\",\"manualInstall\":\"inventory.agents[0].management.manualInstall\",\"manualInstallKind\":\"url\",\"reason\":\"inventory.agents[0].management.reason\",\"homeVariable\":\"inventory.agents[0].management.homeVariable\",\"updateNotice\":\"inventory.agents[0].management.updateNotice\"}}],\"runtimeDrivers\":[{\"harness\":\"grok\",\"id\":\"inventory.runtimeDrivers[0].id\",\"family\":\"server\"}],\"driverCapabilities\":{\"inventory.driverCapabilities.key\":{\"context\":{\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.key\":{\"capability\":{\"summary\":\"passive-and-explicit\",\"detail\":\"none\"},\"availability\":{\"status\":\"unsupported\",\"reason\":{\"code\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.code\",\"message\":\"inventory.driverCapabilities.inventory.driverCapabilities.key.context.inventory.driverCapabilities.inventory.driverCapabilities.key.context.key.availability.reason.message\"}},\"compact\":true}}}},\"tools\":[{\"name\":\"inventory.tools[0].name\",\"installed\":true,\"probeError\":{\"reason\":\"timed-out\",\"timeoutMs\":3},\"version\":\"inventory.tools[0].version\",\"path\":\"inventory.tools[0].path\"}]},\"machineModels\":{\"byAgent\":{\"machineModels.byAgent.key\":[{\"value\":\"machineModels.byAgent.machineModels.byAgent.key[0].value\",\"label\":\"machineModels.byAgent.machineModels.byAgent.key[0].label\",\"efforts\":[\"machineModels.byAgent.machineModels.byAgent.key[0].efforts[0]\"]}]},\"byHome\":{\"machineModels.byHome.key\":{\"machineModels.byHome.machineModels.byHome.key.key\":[{\"value\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].value\",\"label\":\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].label\",\"efforts\":[\"machineModels.byHome.machineModels.byHome.key.machineModels.byHome.machineModels.byHome.key.key[0].efforts[0]\"]}]}},\"machineId\":\"machineModels.machineId\",\"fetchedAt\":3,\"version\":3}}"
     },
     {
       "schema": "MachineComponent",
@@ -10525,6 +10606,93 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "\"\""
+    },
+    {
+      "schema": "MachineModelCatalog",
+      "variant": "minimal",
+      "wire": {
+        "byAgent": {},
+        "machineId": "machineId",
+        "fetchedAt": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"byAgent\":{},\"machineId\":\"machineId\",\"fetchedAt\":1}"
+    },
+    {
+      "schema": "MachineModelCatalog",
+      "variant": "full",
+      "wire": {
+        "byAgent": {
+          "byAgent.key": [
+            {
+              "value": "byAgent.byAgent.key[0].value",
+              "label": "byAgent.byAgent.key[0].label",
+              "efforts": ["byAgent.byAgent.key[0].efforts[0]"]
+            }
+          ]
+        },
+        "byHome": {
+          "byHome.key": {
+            "byHome.byHome.key.key": [
+              {
+                "value": "byHome.byHome.key.byHome.byHome.key.key[0].value",
+                "label": "byHome.byHome.key.byHome.byHome.key.key[0].label",
+                "efforts": ["byHome.byHome.key.byHome.byHome.key.key[0].efforts[0]"]
+              }
+            ]
+          }
+        },
+        "machineId": "machineId",
+        "fetchedAt": 1,
+        "version": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"byAgent\":{\"byAgent.key\":[{\"value\":\"byAgent.byAgent.key[0].value\",\"label\":\"byAgent.byAgent.key[0].label\",\"efforts\":[\"byAgent.byAgent.key[0].efforts[0]\"]}]},\"byHome\":{\"byHome.key\":{\"byHome.byHome.key.key\":[{\"value\":\"byHome.byHome.key.byHome.byHome.key.key[0].value\",\"label\":\"byHome.byHome.key.byHome.byHome.key.key[0].label\",\"efforts\":[\"byHome.byHome.key.byHome.byHome.key.key[0].efforts[0]\"]}]}},\"machineId\":\"machineId\",\"fetchedAt\":1,\"version\":1}"
+    },
+    {
+      "schema": "MachineModelLists",
+      "variant": "minimal",
+      "wire": {
+        "byAgent": {}
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"byAgent\":{}}"
+    },
+    {
+      "schema": "MachineModelLists",
+      "variant": "full",
+      "wire": {
+        "byAgent": {
+          "byAgent.key": [
+            {
+              "value": "byAgent.byAgent.key[0].value",
+              "label": "byAgent.byAgent.key[0].label",
+              "efforts": ["byAgent.byAgent.key[0].efforts[0]"]
+            }
+          ]
+        },
+        "byHome": {
+          "byHome.key": {
+            "byHome.byHome.key.key": [
+              {
+                "value": "byHome.byHome.key.byHome.byHome.key.key[0].value",
+                "label": "byHome.byHome.key.byHome.byHome.key.key[0].label",
+                "efforts": ["byHome.byHome.key.byHome.byHome.key.key[0].efforts[0]"]
+              }
+            ]
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"byAgent\":{\"byAgent.key\":[{\"value\":\"byAgent.byAgent.key[0].value\",\"label\":\"byAgent.byAgent.key[0].label\",\"efforts\":[\"byAgent.byAgent.key[0].efforts[0]\"]}]},\"byHome\":{\"byHome.key\":{\"byHome.byHome.key.key\":[{\"value\":\"byHome.byHome.key.byHome.byHome.key.key[0].value\",\"label\":\"byHome.byHome.key.byHome.byHome.key.key[0].label\",\"efforts\":[\"byHome.byHome.key.byHome.byHome.key.key[0].efforts[0]\"]}]}}}"
     },
     {
       "schema": "MachinePresenceSource",
@@ -11814,6 +11982,31 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"id\":\"id\",\"sessionId\":\"sessionId\",\"senderUserId\":\"senderUserId\",\"body\":\"body\",\"initialPrompt\":true,\"attachments\":[{\"id\":\"attachments[0].id\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}],\"createdAt\":\"createdAt\",\"status\":\"stored\",\"reason\":\"reason\",\"transcriptItem\":{\"id\":\"transcriptItem.id\",\"cursor\":\"transcriptItem.cursor\"},\"retractRequestedAt\":\"retractRequestedAt\",\"noticeDismissedAt\":\"noticeDismissedAt\"}"
+    },
+    {
+      "schema": "ModelChoiceWire",
+      "variant": "minimal",
+      "wire": {
+        "value": "value",
+        "label": "label"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"value\":\"value\",\"label\":\"label\"}"
+    },
+    {
+      "schema": "ModelChoiceWire",
+      "variant": "full",
+      "wire": {
+        "value": "value",
+        "label": "label",
+        "efforts": ["efforts[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"value\":\"value\",\"label\":\"label\",\"efforts\":[\"efforts[0]\"]}"
     },
     {
       "schema": "MutationId",

@@ -547,6 +547,18 @@ describe('probe (injected exec — no shelling out)', () => {
     expect(byAgent.antigravity?.[0]?.value).toBe('Gemini 3.1 Pro (Low)')
   })
 
+  it('omits a failed CLI listing but preserves a successful empty listing', async () => {
+    const byAgent = await probeAllModels({
+      exec: async (argv) => {
+        if (argv[0] === 'grok') throw new Error('login unavailable')
+        return ''
+      },
+      claude: { token: null, fetchImpl: claudeFetch(200, []) },
+    })
+    expect(byAgent.grok).toBeUndefined()
+    expect(byAgent.codex).toEqual([])
+  })
+
   it('omits claude-code when the OAuth call yields nothing so the cache can retain it', async () => {
     const byAgent = await probeAllModels({
       exec: async () => '',

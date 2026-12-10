@@ -2,7 +2,7 @@
  * Claude Code's static model/effort catalog (POD-4475): the picker fallback
  * before the live probe answers. Values are what the CLI accepts
  * (`claude --help` effort ladder; `--model` aliases); the live
- * `settings.refreshModelCatalog` answer replaces them when non-empty.
+ * machineModels report replaces them when non-empty.
  */
 
 import type { HarnessCatalogData } from '../../descriptor-types.js'

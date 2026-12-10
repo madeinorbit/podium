@@ -1,27 +1,10 @@
+import { MachineModelLists, ModelChoiceWire } from '@podium/model'
 import { z } from 'zod'
 
-/**
- * Maximum age of a model list shown in a selector.
- *
- * Shared by the server SWR cache and every web/mobile client so one layer cannot
- * quietly keep a catalog "fresh" longer than another layer promises to recheck it.
- * Probing shells out to every installed harness, so five minutes keeps new models
- * prompt without turning each menu open into a process fan-out.
- */
-export const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000
+export { ModelChoiceWire }
 
 // AgentInventory / ToolInventory / Inventory live in @podium/model (POD-300),
 // inside the per-machine fact group. What stays here is the FRAMES.
-
-/** One selectable model. Mirrors `ModelChoice` in @podium/harness. */
-export const ModelChoiceWire = z.object({
-  value: z.string(),
-  label: z.string(),
-  /** Effort levels this model supports when the source reports them
-   *  authoritatively; absent = unknown (the web falls back to its agent-level list). */
-  efforts: z.array(z.string()).optional(),
-})
-export type ModelChoiceWire = z.infer<typeof ModelChoiceWire>
 
 // ── Served harness descriptor (POD-4475, spec §4.2/§4.7) ────────────────────
 // DATA, never code: label, brand, icon, catalog, login copy and the client
@@ -195,9 +178,11 @@ export const MachineHarnessDescriptorsReport = z.object({
 })
 export type MachineHarnessDescriptorsReport = z.infer<typeof MachineHarnessDescriptorsReport>
 
-/** The model lists returned by a machine probe, including its sign-in homes. */
-export const ModelCatalogProbeAnswer = z.object({
-  byAgent: z.record(z.string(), z.array(ModelChoiceWire)),
-  byHome: z.record(z.string(), z.record(z.string(), z.array(ModelChoiceWire))).optional(),
+/** Room for every harness and per-home lists; measured by the all-harness report fixture. */
+export const MACHINE_MODELS_REPORT_MAX_BYTES = 1024 * 1024
+
+/** One durable machine value. Equal lists ignore the probe's timestamp. */
+export const MachineModelsReport = MachineModelLists.extend({
+  probedAt: z.number().int().nonnegative(),
 })
-export type ModelCatalogProbeAnswer = z.infer<typeof ModelCatalogProbeAnswer>
+export type MachineModelsReport = z.infer<typeof MachineModelsReport>

@@ -2,7 +2,7 @@
 import { captureWrite } from '../sync/capture-pg'
 /**
  * Settings/meta aggregate — owns the workspace's key/value rows (`workspace_meta`):
- * the settings blob, the live model-catalog SWR cache, the membership cursor and
+ * the settings blob, the saved machine model lists, the membership cursor and
  * the workspace's upgrade receipts. (It also owned the node⇄hub sync cursor and the
  * received-state blobs until POD-309 retired the dialer that produced them.)
  *
@@ -40,7 +40,13 @@ import { captureWrite } from '../sync/capture-pg'
 
 import { randomUUID } from 'node:crypto'
 import { applySettingsPatch, changedSettingsLeaves, readSettingsLeaf } from '@podium/commands'
-import { asUserId, type MachineId, type UserId, type UserPreferencesWire } from '@podium/model'
+import {
+  asUserId,
+  type MachineId,
+  MachineModelCatalog,
+  type UserId,
+  type UserPreferencesWire,
+} from '@podium/model'
 import { normalizeSettings, type PodiumSettings } from '@podium/runtime'
 import {
   type LayeredKey,
@@ -50,7 +56,7 @@ import {
   resolveSetting,
 } from '@podium/runtime/config'
 import { TIER_DEFAULTS } from '@podium/telemetry'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import type { workspaceMeta } from '../migrations/schema'
 import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
@@ -60,7 +66,14 @@ import type {
   TransactionRunner,
   WorkspaceDb,
 } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, preparedGlobal, WORKSPACE } from './executor/sync-drizzle'
+import {
+  inWorkspace,
+  param,
+  prepared,
+  preparedFamily,
+  preparedGlobal,
+  WORKSPACE,
+} from './executor/sync-drizzle'
 import { isPersonalPreferenceKey, UserPreferencesRepository } from './user-preferences'
 
 /** What the environment and config.json say about telemetry; `undefined` = no say. */
@@ -102,6 +115,22 @@ const workspaceValue = prepared((db, t) =>
     .select({ value: t.workspaceMeta.value })
     .from(t.workspaceMeta)
     .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
+    .prepare(),
+)
+
+const modelCatalogValues = preparedFamily((db, t, size: number) =>
+  db
+    .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(
+      inWorkspace(
+        t.workspaceMeta,
+        inArray(
+          t.workspaceMeta.key,
+          Array.from({ length: size }, (_, i) => param(t.workspaceMeta.key, `key${i}`)),
+        ),
+      ),
+    )
     .prepare(),
 )
 
@@ -658,48 +687,31 @@ export class SettingsRepository {
     return own !== undefined ? own : readSettingsLeaf(await this.getSettings(), path)
   }
 
-  // ---- live model catalog (SWR cache, persisted so it survives restarts and the
-  //      first picker-open after a redeploy is instant, not a cold ~2s probe).
-  //      KEYED BY machineId: which models a harness offers is a per-machine fact
-  //      (ADR 1 Amendment 1 D13.5). The workspace key is `model_catalog:<machineId>`
-  //      so two machines never share a row. Pre-split unkeyed `model_catalog`
-  //      rows are left inert — MODEL_CATALOG_VERSION bumps discard them. ----
-  async getModelCatalog(machineId: MachineId): Promise<{
-    machineId: MachineId
-    byAgent: Record<string, Array<{ value: string; label: string; efforts?: string[] }>>
-    fetchedAt: number
-    version?: number
-  } | null> {
+  /** The machine's last model report, kept in its existing workspace key. */
+  async getModelCatalog(machineId: MachineId): Promise<MachineModelCatalog | null> {
     const row = await workspaceValue(this.db).get({ key: `model_catalog:${machineId}` })
-    if (!row) return null
-    try {
-      const parsed = JSON.parse(row.value) as {
-        machineId?: unknown
-        byAgent?: unknown
-        fetchedAt?: unknown
-        version?: unknown
-      }
-      if (!parsed || typeof parsed !== 'object' || !parsed.byAgent) return null
-      // Reject a row that does not name this machine (or any machine) — an older
-      // unkeyed snapshot must not be served as if it applied here.
-      if (parsed.machineId !== machineId) return null
-      return parsed as {
-        machineId: MachineId
-        byAgent: Record<string, Array<{ value: string; label: string; efforts?: string[] }>>
-        fetchedAt: number
-        version?: number
-      }
-    } catch {
-      return null
-    }
+    return row ? parseModelCatalog(row.value, machineId) : null
   }
 
-  async setModelCatalog(snapshot: {
-    machineId: MachineId
-    byAgent: Record<string, unknown>
-    fetchedAt: number
-    version?: number
-  }): Promise<void> {
+  /** A batch read for machine record builders; one statement for any number of machines. */
+  async getModelCatalogs(
+    machineIds: readonly MachineId[],
+  ): Promise<Map<MachineId, MachineModelCatalog>> {
+    const ids = [...new Set(machineIds)]
+    if (ids.length === 0) return new Map()
+    const rows = await modelCatalogValues(this.db, ids.length).all(
+      Object.fromEntries(ids.map((id, i) => [`key${i}`, `model_catalog:${id}`])),
+    )
+    const out = new Map<MachineId, MachineModelCatalog>()
+    for (const row of rows) {
+      const id = row.key.slice('model_catalog:'.length) as MachineId
+      const snapshot = parseModelCatalog(row.value, id)
+      if (snapshot) out.set(id, snapshot)
+    }
+    return out
+  }
+
+  async setModelCatalog(snapshot: MachineModelCatalog): Promise<void> {
     await this.writeMeta(`model_catalog:${snapshot.machineId}`, JSON.stringify(snapshot))
   }
 
@@ -709,4 +721,13 @@ export class SettingsRepository {
   // `workspace_meta` since POD-7013) are left in place rather than deleted — an operator's last-known hub state is data,
   // and ADR 5 D8 forbids silently discarding parked federation work — but nothing
   // reads them, so they are inert until POD-353 decides their fate.
+}
+
+function parseModelCatalog(text: string, machineId: MachineId): MachineModelCatalog | null {
+  try {
+    const parsed = MachineModelCatalog.safeParse(JSON.parse(text))
+    return parsed.success && parsed.data.machineId === machineId ? parsed.data : null
+  } catch {
+    return null
+  }
 }

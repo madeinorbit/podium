@@ -74,7 +74,12 @@ export type HarnessManagementContext = Pick<
   Partial<
     Pick<
       DaemonContext,
-      'homes' | 'homeQuota' | 'harnessInstalls' | 'inventoryValues' | 'machineHarnessVersionReport'
+      | 'homes'
+      | 'homeQuota'
+      | 'harnessInstalls'
+      | 'inventoryValues'
+      | 'machineHarnessVersionReport'
+      | 'machineModels'
     >
   > & {
     /**

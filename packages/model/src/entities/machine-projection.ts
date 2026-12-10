@@ -54,6 +54,7 @@ import {
   MachineUseDecision,
   UpdateChannel,
 } from './machine'
+import { MachineModelCatalog } from './machine-models'
 
 /** {@link MachineServiceReport} as a synced record carries it: no heartbeat times. */
 const SyncedServiceStatus = MachineServiceReport.shape.server.omit({ observedAt: true })
@@ -216,6 +217,8 @@ export const MachineAccessWire = z.object({
   harnessVersions: z.array(MachineHarnessVersion.omit({ lastSeen: true })).optional(),
   /** What can run there, and as whom. */
   inventory: Inventory.optional(),
+  /** The machine's last reported model lists, independent of probe age or link state. */
+  machineModels: MachineModelCatalog.optional(),
 })
 export type MachineAccessWire = z.infer<typeof MachineAccessWire>
 

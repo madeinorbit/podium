@@ -114,7 +114,6 @@ beforeEach(() => {
     audit: { repo: { append: async () => {} }, now: () => '2026-07-31T00:00:00.000Z' },
     fingerprintKey: () => FINGERPRINT_KEY,
     now: () => Date.parse('2026-07-30T12:00:00.000Z'),
-    modelProbe: { list: vi.fn(async () => []) } as never,
   })
 })
 
@@ -478,7 +477,6 @@ describe('the binding names the MINTER, never whoever redeems', () => {
       },
       fingerprintKey: () => FINGERPRINT_KEY,
       now: () => Date.parse('2026-07-30T12:00:00.000Z'),
-      modelProbe: { list: vi.fn(async () => []) } as never,
     })
     return { service, bound }
   }

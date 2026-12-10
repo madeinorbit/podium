@@ -89,6 +89,7 @@ import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../../gateway/daemon-ports'
 import type { HostMachine } from '../../host-machine'
 import type { MemberCredentials } from '../../identity/member-credentials'
+import { MODEL_CATALOG_VERSION } from '../../model-catalog'
 import { isPrivateOwner } from '../../private-resources'
 import { enrollSetupMachine, readSetupEnrollment } from '../../setup-enrollment'
 import type { MachineRecord, SessionStore } from '../../store'
@@ -266,9 +267,10 @@ export interface MachineRecordFacts {
     | 'supersedable'
     | 'harnessVersions'
     | 'inventory'
+    | 'machineModels'
   >
   /** What only a member with USE reads. */
-  readonly use: Pick<MachineAccessWire, 'harnessVersions' | 'inventory'>
+  readonly use: Pick<MachineAccessWire, 'harnessVersions' | 'inventory' | 'machineModels'>
 }
 
 /**
@@ -2575,6 +2577,20 @@ export class MachinesService {
     const next = JSON.stringify(descriptors)
     if (stored !== null && sameJsonText(stored, next)) return
     await this.deps.store.machines.setHarnessDescriptors(machineId, next)
+  }
+
+  /** Save the model snapshot in the report batch's transaction (POD-8008). */
+  async applyModelsReport(
+    machineId: MachineId,
+    report: MachineReportBody<'machineModels'>,
+  ): Promise<void> {
+    await this.deps.store.settings.setModelCatalog({
+      machineId,
+      byAgent: report.byAgent,
+      ...(report.byHome ? { byHome: report.byHome } : {}),
+      fetchedAt: report.probedAt,
+      version: MODEL_CATALOG_VERSION,
+    })
   }
 
   /** The served descriptors a machine last reported (POD-4475, POD-8005), if any. */

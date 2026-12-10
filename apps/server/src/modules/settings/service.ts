@@ -18,7 +18,7 @@ import type { LedgerWriter } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
-import { ModelCatalog, type ModelCatalogSnapshot, type ModelProbe } from '../../model-catalog'
+import { ModelCatalog, type ModelCatalogSnapshot } from '../../model-catalog'
 import type { TelegramConfig } from '../../notify'
 import type { SessionStore } from '../../store'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
@@ -180,7 +180,6 @@ type SettingsStore = Pick<
   | 'applyPreferencePatch'
   | 'preferenceRecordFor'
   | 'getModelCatalog'
-  | 'setModelCatalog'
 >
 
 /**
@@ -212,10 +211,6 @@ export interface SettingsServiceOptions {
   >
   generateTelegramSetupCode?: () => string
   now?: () => number
-  /** Live model-list probe for a named machine (grok/cursor/opencode `models`).
-   *  Injected in tests so the catalog never shells out; defaults to the real CLI
-   *  probe. Receives `machineId` so the result can never be written unkeyed. */
-  modelProbe?: ModelProbe
   /**
    * WHERE A SETTINGS COMMAND IS RECORDED (POD-421).
    *
@@ -297,9 +292,7 @@ export class SettingsService {
   private readonly fingerprintKey: () => Buffer | Promise<Buffer>
   private readonly audit: SettingsAuditPort
   private readonly preferenceWriter: PreferenceWriter | undefined
-  // SWR cache of live per-agent model lists (grok/cursor/opencode), keyed by
-  // machineId. Query-driven: nothing probes until a client asks via
-  // getModelCatalog(machineId).
+  // The machine's saved model report, read directly from the workspace database.
   private readonly modelCatalog: ModelCatalog
 
   constructor(
@@ -316,14 +309,9 @@ export class SettingsService {
     this.generateTelegramSetupCode = options.generateTelegramSetupCode ?? defaultTelegramSetupCode
     this.now = options.now ?? Date.now
     this.fingerprintKey = options.fingerprintKey ?? (() => this.secrets.fingerprintKey())
-    this.modelCatalog = new ModelCatalog(options.modelProbe, {
-      now: this.now,
-      // Persist per machine so the first picker-open after a restart/redeploy serves
-      // that machine's last-known list instantly (then refreshes), instead of a cold
-      // ~2s probe — and so two machines never share a cached catalog.
-      load: async (machineId) => await this.store.getModelCatalog(machineId),
-      save: async (snapshot) => await this.store.setModelCatalog(snapshot),
-    })
+    this.modelCatalog = new ModelCatalog(
+      async (machineId) => await this.store.getModelCatalog(machineId),
+    )
   }
 
   /**
@@ -690,9 +678,7 @@ export class SettingsService {
     return { previous, next }
   }
 
-  /** Live per-agent model lists for ONE machine (SWR — returns cached instantly,
-   *  refreshes in the background). The web merges these over its static catalog.
-   *  `machineId` is required: the catalog is a per-machine fact (ADR 1 D13.5). */
+  /** The machine's saved model list, available with or without a daemon link. */
   async getModelCatalog(machineId: MachineId): Promise<ModelCatalogSnapshot> {
     return await this.modelCatalog.get(machineId)
   }

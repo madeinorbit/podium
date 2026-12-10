@@ -119,7 +119,6 @@ import {
   machineCustodian,
   ownershipSnapshotFromMachines,
 } from './machine-access'
-import type { ModelProbe } from './model-catalog'
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
@@ -498,7 +497,6 @@ interface SessionRegistryOptions {
   portableStateFence?: PortableStateFence
   /** Live model-list probe (grok/cursor/opencode `models`). Injected in tests so the
    *  catalog never shells out; defaults to the real CLI probe. */
-  modelProbe?: ModelProbe
   /** Inbound daemon pairing codes — a HUB-role capability injected from server
    *  assembly (core never imports hub/pairing; see roles.ts). Absent = pairing
    *  disabled: mint throws, `pair` handshakes are rejected, `hello` unaffected. */
@@ -1501,7 +1499,6 @@ export class SessionRegistry {
       ...(options.generateTelegramSetupCode
         ? { generateTelegramSetupCode: options.generateTelegramSetupCode }
         : {}),
-      ...(options.modelProbe ? { modelProbe: options.modelProbe } : {}),
       now: this.now,
     })
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))

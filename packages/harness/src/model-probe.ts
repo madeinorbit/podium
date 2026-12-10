@@ -53,7 +53,7 @@ const log = createLogger('harness:model-probe')
  * Lives in @podium/harness (POD-1466) because BOTH hosts run it: the server for its
  * own machine, and each DAEMON for the machine it serves. A probe only ever reports
  * the CLIs installed on the host it executes on, so a remote machine's catalog has
- * to be built by that machine's daemon and shipped back (`settings.refreshModelCatalog` machine query).
+ * to be built by that machine's daemon and saved in its machineModels report.
  *
  * CLI probes run under each harness's ACCOUNT CONTEXT (POD-6534): the
  * installation's verified executable, with the environment the session child
@@ -240,6 +240,8 @@ export interface ProbeOptions {
    * context (not installed in this generation) is not probed.
    */
   contexts?: Partial<Record<ProbeableAgent, ProbeContext>>
+  /** Distinguish a failed listing from a successful empty one without changing how it runs. */
+  onFailure?: (kind: ProbeableAgent) => void
 }
 
 /** Enumerate one agent's models. Any failure (CLI absent, not logged in, timeout)
@@ -267,6 +269,7 @@ export async function probeAgentModels(
     try {
       return await (opts.opencode2 ?? probeOpencode2Models)(context, timeoutMs)
     } catch {
+      opts.onFailure?.(kind)
       return []
     }
   }
@@ -277,13 +280,25 @@ export async function probeAgentModels(
       ? MODEL_PROBE_CONTAINMENT[kind]
       : undefined
   if (context && isFullContext(context) && contain) {
-    const listed = await probeContained(kind, command, args, context, contain, exec, timeoutMs)
+    const listed = await probeContained(
+      kind,
+      command,
+      args,
+      context,
+      contain,
+      exec,
+      timeoutMs,
+      () => opts.onFailure?.(kind),
+    )
     if (listed !== IN_PLACE) return listed
   }
   const accountCommand = manifestFor(kind)?.environment.command
   // A CLI with native account selectors needs its complete folder scope.
   // Refuse a partial context rather than probing another account's models.
-  if (context && accountCommand && (!context.home || !context.roots)) return []
+  if (context && accountCommand && (!context.home || !context.roots)) {
+    opts.onFailure?.(kind)
+    return []
+  }
   const selection =
     context && accountCommand && context.home && context.roots
       ? accountCommand({ ...context, home: context.home, roots: context.roots })
@@ -300,6 +315,7 @@ export async function probeAgentModels(
       ),
     )
   } catch {
+    opts.onFailure?.(kind)
     return []
   }
 }
@@ -325,12 +341,14 @@ async function probeContained(
   contain: (scope: ModelProbeScope, root: string) => ModelProbeContainment,
   exec: ModelProbeExec,
   timeoutMs: number,
+  failed: () => void,
 ): Promise<ModelChoice[] | typeof IN_PLACE> {
   let root: string
   try {
     root = await mkdtemp(join(tmpdir(), `podium-models-${kind}-`))
   } catch (err) {
     log.warn('no temporary folder for the model listing; not listed', { kind, err })
+    failed()
     return []
   }
   try {
@@ -369,6 +387,7 @@ async function probeContained(
       await exec(argv, timeoutMs, Object.freeze(env), work, MODEL_PROBE_INPUT[kind]),
     )
   } catch {
+    failed()
     return []
   } finally {
     await rm(root, { recursive: true, force: true }).catch((err: unknown) => {
@@ -589,14 +608,26 @@ export async function probeAllModels(
 ): Promise<Record<string, ModelChoice[]>> {
   const claudeAccount = opts.claude?.account ?? opts.accountFor?.(claudeCodeDescriptor.kind)
   const [cli, claude] = await Promise.all([
-    Promise.all(PROBEABLE_AGENTS.map(async (k) => [k, await probeAgentModels(k, opts)] as const)),
+    Promise.all(
+      PROBEABLE_AGENTS.map(async (k) => {
+        let failed = false
+        const models = await probeAgentModels(k, {
+          ...opts,
+          onFailure: (kind) => {
+            failed = true
+            opts.onFailure?.(kind)
+          },
+        })
+        return failed ? [] : [[k, models] as const]
+      }),
+    ),
     probeClaudeModels({
       timeoutMs: opts.timeoutMs,
       ...opts.claude,
       ...(claudeAccount ? { account: claudeAccount } : {}),
     }),
   ])
-  const byAgent: Record<string, ModelChoice[]> = Object.fromEntries(cli)
+  const byAgent: Record<string, ModelChoice[]> = Object.fromEntries(cli.flat())
   // Keyed by the adapter's declared kind (POD-4737 D3), never a literal.
   if (claude.length > 0) byAgent[claudeCodeDescriptor.kind] = claude
   return byAgent

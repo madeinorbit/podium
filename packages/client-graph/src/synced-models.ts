@@ -248,6 +248,7 @@ const schema = {
       // Execution detail (present only with `use`)
       harnessVersions: { type: 'object', optional: true, source: machineAccess() },
       inventory: { type: 'object', optional: true, source: machineAccess() },
+      machineModels: { type: 'object', optional: true, source: machineAccess() },
       // Build and update authority
       updateChannel: { type: 'enum', optional: true, source: machineProjection() },
       updateChannelOverride: {

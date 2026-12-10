@@ -19,12 +19,16 @@ import {
 } from '@podium/harness'
 import { compactSupported } from '@podium/harness/driver'
 import { createLogger } from '@podium/logger'
-import { type DriverCapabilitiesWire, HarnessId, type Inventory } from '@podium/model'
+import {
+  type DriverCapabilitiesWire,
+  HarnessId,
+  type Inventory,
+  type MachineModelLists,
+} from '@podium/model'
 import type {
   BuiltinHarnessKind,
   HarnessDescriptorWire,
   MachineHarnessDescriptorsReport,
-  ModelCatalogProbeAnswer,
   QueryParsedRequest,
 } from '@podium/protocol'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
@@ -98,7 +102,7 @@ export interface InventoryReports {
    * A probe set its values, changed or not. The daemon's readiness waits for the first one after
    * a start, not for anything to be sent.
    */
-  probed?(): void
+  probed?(inventoryChanged: boolean): void
 }
 
 /** Set both values; an equal one stores nothing and is not sent. */
@@ -111,7 +115,7 @@ function setInventoryValues(
   if (!reports) return false
   const inventoryChanged = reports.inventory.set(inventory) !== undefined
   const descriptorsChanged = reports.descriptors.set({ descriptors }) !== undefined
-  reports.probed?.()
+  reports.probed?.(inventoryChanged)
   return inventoryChanged || descriptorsChanged
 }
 
@@ -455,11 +459,14 @@ export async function reportInventory(
 /** Only running explicit probes live here. Concurrent askers share the observation. */
 const refreshProbes = new WeakMap<
   HarnessManagementContext,
-  {
-    pending: Promise<boolean>
-    abort: AbortController
-    askers: number
-  }
+  Map<
+    string,
+    {
+      pending: Promise<boolean>
+      abort: AbortController
+      askers: number
+    }
+  >
 >()
 
 /** An explicit probe answers after its changed reports are stored on the machine. */
@@ -470,19 +477,34 @@ export async function refreshInventory(
 ): Promise<{ changed: boolean }> {
   signal.throwIfAborted()
   if (!ctx.inventoryValues) throw new QueryFailure('The machine inventory reports are unavailable.')
-  let probe = refreshProbes.get(ctx)
+  let probes = refreshProbes.get(ctx)
+  if (!probes) {
+    probes = new Map()
+    refreshProbes.set(ctx, probes)
+  }
+  const key = [...new Set(request.what)].sort().join(',')
+  let probe = probes.get(key)
   if (!probe) {
     const abort = new AbortController()
     probe = {
-      pending: request.what.includes('inventory')
-        ? withHarnessVersionReporting(undefined, () =>
-            probeInventory(ctx, { rebuild: true, signal: abort.signal }),
-          )
-        : Promise.resolve(false),
+      pending: (async () => {
+        const inventoryChanged = request.what.includes('inventory')
+          ? await withHarnessVersionReporting(undefined, () =>
+              probeInventory(ctx, { rebuild: true, signal: abort.signal }),
+            )
+          : false
+        abort.signal.throwIfAborted()
+        const modelsChanged = request.what.includes('models')
+          ? await ctx.machineModels?.refresh()
+          : false
+        if (request.what.includes('models') && !ctx.machineModels)
+          throw new QueryFailure('The machine model reports are unavailable.')
+        return inventoryChanged || modelsChanged === true
+      })(),
       abort,
       askers: 0,
     }
-    refreshProbes.set(ctx, probe)
+    probes.set(key, probe)
   }
   const running = probe
   running.askers += 1
@@ -500,7 +522,7 @@ export async function refreshInventory(
     running.askers -= 1
     if (running.askers === 0) {
       running.abort.abort()
-      if (refreshProbes.get(ctx) === running) refreshProbes.delete(ctx)
+      if (probes.get(key) === running) probes.delete(key)
     }
   }
 }
@@ -508,11 +530,6 @@ export async function refreshInventory(
 registerQueryKind(MACHINE_QUERY_KINDS.machineRefresh, (request, ctx) => {
   if (!ctx.refreshInventory) throw new QueryFailure('The machine inventory probe is unavailable.')
   return ctx.refreshInventory(request, ctx.signal)
-})
-
-registerQueryKind(MACHINE_QUERY_KINDS.refreshModelCatalog, (_request, ctx) => {
-  if (!ctx.refreshModelCatalog) throw new QueryFailure('The machine model probe is unavailable.')
-  return ctx.refreshModelCatalog(ctx.signal)
 })
 
 /**
@@ -558,11 +575,8 @@ export function startInventoryRefresh(
  * server used to shell out on its own process for every machineId, so a remote
  * machine's picker was served the SERVER's models (or nothing).
  *
- * Unlike inventory this is request-correlated and NOT cached here: the caching
- * (stale-while-revalidate, per machine, persisted) is the server's ModelCatalog,
- * and a second cache on this side would only make an upgrade take two refreshes
- * to show up. A failed probe is a named query failure; the server keeps its last-good
- * snapshot and the client app falls back to its static catalog.
+ * `MachineModels` calls this after the first inventory, on inventory changes,
+ * daily and on explicit checks. Lists leave the machine only as a saved report.
  *
  * THE CLAUDE AUTH IS THIS HOST'S, and that is the point rather than a shortcut:
  * the models the picker should offer for a machine are the ones an agent running
@@ -578,8 +592,7 @@ export function startInventoryRefresh(
  * operator's HOME (and an ambient CODEX_HOME) while sessions ran as the
  * account. The Claude OAuth token comes from the account's credential folder.
  *
- * The first catalog read after a start (a client opening the app) lands here,
- * so these contexts name the folders of the machine's own login: the
+ * These contexts name the folders of the machine's own login: the
  * person's own folders, or the Podium home where that login lives there
  * (POD-7496). The harness package lists them contained (POD-7390), and a
  * listing leaves those folders unchanged.
@@ -587,15 +600,15 @@ export function startInventoryRefresh(
 export function probeModelCatalog(
   ctx: HarnessManagementContext,
   signal: AbortSignal,
-): Promise<ModelCatalogProbeAnswer> {
-  // Probe-time version telemetry is a separate write, not part of this query's answer.
+): Promise<MachineModelLists> {
+  // Model discovery never writes separate version telemetry.
   return withHarnessVersionReporting(undefined, () => readModelCatalog(ctx, signal))
 }
 
 async function readModelCatalog(
   ctx: HarnessManagementContext,
   signal: AbortSignal,
-): Promise<ModelCatalogProbeAnswer> {
+): Promise<MachineModelLists> {
   signal.throwIfAborted()
   let byAgent: Awaited<ReturnType<typeof probeAllModels>> = {}
   let byHome: Awaited<ReturnType<typeof homeModelProbe>> = {}

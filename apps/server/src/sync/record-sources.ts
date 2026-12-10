@@ -93,6 +93,7 @@ import {
   workflowRunSteps,
   workflowRuns,
   workflows,
+  workspaceMeta,
 } from '../migrations/schema'
 
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
@@ -757,6 +758,20 @@ export const RECORD_SOURCES: RecordSources = {
     ),
   ],
   machineAccess: [
+    // The catalog stays in its existing workspace key; its saved value is a USE-level
+    // machine fact, published through the same access rows as inventory and versions.
+    via(
+      workspaceMeta,
+      [workspaceMeta.key],
+      [workspaceMeta.value],
+      (changes, reads) =>
+        accessIds(
+          firstKeys(changes).map((key) => key.slice('model_catalog:'.length)),
+          'all',
+          reads,
+        ),
+      { rows: `substr({row}.${workspaceMeta.key.name}, 1, 14) = 'model_catalog:'` },
+    ),
     // An access row carries what a member may see and use of the machine,
     // not its name, version or update channel (those are the machine record's).
     via(

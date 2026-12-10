@@ -93,9 +93,9 @@ describe('inventory and model probes use machine queries', () => {
       answer: { changed: false },
     },
     {
-      kind: MACHINE_QUERY_KINDS.refreshModelCatalog,
-      request: {},
-      answer: { byAgent: { codex: [{ value: 'model', label: 'Model' }] } },
+      kind: MACHINE_QUERY_KINDS.machineRefresh,
+      request: { what: ['models'] },
+      answer: { changed: true },
     },
   ]
 

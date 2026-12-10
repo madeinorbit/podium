@@ -1,4 +1,4 @@
-import { Inventory } from '@podium/model'
+import { BUILTIN_HARNESS_KINDS, Inventory } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { MACHINE_REPORT_KINDS } from '../daemon'
 
@@ -70,4 +70,26 @@ describe('inventory messages (#222)', () => {
     expect('tools' in legacy).toBe(false)
     expect(Inventory.parse(legacy).tools).toEqual([])
   })
+})
+
+it('bounds a model report with every harness, 100 models each and five sign-in homes', () => {
+  const byAgent = Object.fromEntries(
+    BUILTIN_HARNESS_KINDS.map((kind) => [
+      kind,
+      Array.from({ length: 100 }, (_, i) => ({
+        value: `${kind}/model-${i}`,
+        label: `${kind} Model ${i}`,
+        efforts: ['low', 'medium', 'high', 'max'],
+      })),
+    ]),
+  )
+  const report = {
+    byAgent,
+    byHome: Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`home-${i}`, byAgent])),
+    probedAt: 1,
+  }
+  const kind = MACHINE_REPORT_KINDS.machineModels
+  const bytes = new TextEncoder().encode(JSON.stringify(kind.body.parse(report))).byteLength
+  console.info(`all-harness machineModels fixture: ${bytes} bytes; bound ${kind.maxBytes}`)
+  expect(bytes).toBeLessThan(kind.maxBytes)
 })

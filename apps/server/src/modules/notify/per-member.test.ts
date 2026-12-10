@@ -112,7 +112,6 @@ beforeEach(async () => {
     telegramBindings: { upsert: async () => {}, removeForUser: async () => {} },
     audit: { repo: { append: async () => {} }, now: () => AT },
     now: () => Date.parse(AT),
-    modelProbe: { list: async () => [] } as never,
   })
   await settings.updatePreferences(alice, { 'notifications.ntfyTopic': 'alice-topic' })
   await settings.updatePreferences(BOB, { 'notifications.ntfyTopic': 'bob-topic' })

@@ -36,7 +36,9 @@ import {
 import {
   MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
   MACHINE_INVENTORY_REPORT_MAX_BYTES,
+  MACHINE_MODELS_REPORT_MAX_BYTES,
   MachineHarnessDescriptorsReport,
+  MachineModelsReport,
 } from './inventory'
 import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
@@ -358,6 +360,12 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: MachineDiagnosticReport,
     maxBytes: MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
+  }),
+  machineModels: machineReportKind({
+    kind: 'machineModels',
+    form: 'value',
+    body: MachineModelsReport,
+    maxBytes: MACHINE_MODELS_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

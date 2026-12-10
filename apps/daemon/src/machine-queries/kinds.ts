@@ -30,9 +30,6 @@ export interface QueryRunContext {
     request: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.machineRefresh>,
     signal: AbortSignal,
   ) => Promise<{ changed: boolean }>
-  readonly refreshModelCatalog?: (
-    signal: AbortSignal,
-  ) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.refreshModelCatalog>>
   /** Live machine services, supplied by this daemon's runner, never by the registry. */
   readonly sessions: DaemonContext['sessions']
   readonly agentRuntime?: DaemonContext['agentRuntime']

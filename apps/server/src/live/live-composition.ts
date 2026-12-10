@@ -14,7 +14,6 @@
  */
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveTranscriptLake } from '@podium/runtime/config'
 import { stateDir } from '@podium/runtime/local-machine'
 import { prepareLedgerBoot } from '@podium/sync'
@@ -129,18 +128,6 @@ export async function composeLive(
         process.config,
         globalThis.process.env,
       )) === 'on'
-  // ANNOTATED BECAUSE THE INITIALIZER REFERS TO ITSELF. `modelProbe` below closes
-  // over `registry`, so inferring the type means inferring it from an expression
-  // that already needs it. TypeScript tolerates that only while it can resolve
-  // `SessionRegistry` without walking back through this binding, and the router
-  // type graph has now grown past that point: `tsc` reports TS7022 here and
-  // TS7023/TS7006 downstream of it. Naming the type cuts the cycle at the site,
-  // which is why it does not come back the next time a procedure is added.
-  //
-  // NOTE FOR ANYONE WHO CANNOT REPRODUCE IT: the repo's `typecheck` task runs
-  // `tsgo`, which does not report this family; `tsc --noEmit` in apps/server
-  // does. That difference is why the same tree was honestly reported as both
-  // clean and broken by different readers (POD-1858, POD-1862).
   const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
     // The data composition's ledger and executor registry: the registry composes none (POD-8101).
     data: api,
@@ -209,15 +196,6 @@ export async function composeLive(
     // holding it for a step nothing will ever take (PDM-26).
     ...(process.fleetOnly ? { coordinatorExcluded: () => true } : {}),
     updateKeyRotations: () => installation.updateSigningKey.rotations,
-    // Machine probes use the ordinary query route, including a separate machine-role process.
-    modelProbe: async (machineId) =>
-      (
-        await registry.modules.machineQueries.ask(
-          MACHINE_QUERY_KINDS.refreshModelCatalog,
-          machineId,
-          {},
-        )
-      ).byAgent,
   })
   // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
   // A Sync process only reads it, and no socket of this process admits saved data any more, so

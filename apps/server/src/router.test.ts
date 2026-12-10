@@ -11,6 +11,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -34,12 +35,15 @@ async function caller() {
 }
 
 describe('appRouter', () => {
-  it('models.catalog serves the injected live catalog', async () => {
+  it('models.catalog serves the saved machine report', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, {
       instanceId: 'default',
-      modelProbe: async (_machineId) => ({ grok: [{ value: 'grok-build', label: 'grok-build' }] }),
     })
     await attachHostDaemon(registry, () => {})
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'machineModels', {
+      byAgent: { grok: [{ value: 'grok-build', label: 'grok-build' }] },
+      probedAt: 1,
+    })
     const repos = new RepoRegistry(registry, registry.sessionStore)
 
     const call = appRouter.createCaller({
@@ -48,9 +52,6 @@ describe('appRouter', () => {
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
-    await expect
-      .poll(async () => (await call.models.catalog()).byAgent.grok?.[0]?.value)
-      .toBe('grok-build')
     expect((await call.models.catalog()).byAgent.grok?.[0]?.value).toBe('grok-build')
     await registry.dispose()
   })

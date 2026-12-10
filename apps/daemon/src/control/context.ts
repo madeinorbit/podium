@@ -84,6 +84,7 @@ export interface DaemonContext {
    * reports nothing.
    */
   inventoryValues?: import('./inventory').InventoryReports
+  machineModels?: import('../machine-models').MachineModels
   /** Where per-session hook settings files are written. */
   settingsDir: string
   /** Discovery homeDir override (tests / isolated HOME); undefined = real home. */

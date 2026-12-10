@@ -240,10 +240,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
         const settings = stores[tag].settings
         return [
           tag,
-          new ModelCatalog(async () => ({}), {
-            load: async (machineId) => await settings.getModelCatalog(machineId),
-            save: async (value) => await settings.setModelCatalog(value),
-          }),
+          new ModelCatalog(async (machineId) => await settings.getModelCatalog(machineId)),
         ]
       }),
     ) as Record<Tag, ModelCatalog>
@@ -258,10 +255,8 @@ describe('the cache table of design 2.8, each row with the same key in both work
       const stored = await stores[tag].settings.getModelCatalog(MACHINE)
       expect(JSON.stringify(stored)).toContain(`${tag}-model`)
       expect(JSON.stringify(stored)).not.toContain(`${tag === 'a' ? 'b' : 'a'}-model`)
-      // Its catalog hydrates from its own store: refresh, then read.
-      catalogs[tag].get(MACHINE)
-      await catalogs[tag].refresh(MACHINE)
-      expect(JSON.stringify(catalogs[tag].get(MACHINE))).not.toContain(
+      expect(JSON.stringify(await catalogs[tag].get(MACHINE))).toContain(`${tag}-model`)
+      expect(JSON.stringify(await catalogs[tag].get(MACHINE))).not.toContain(
         `${tag === 'a' ? 'b' : 'a'}-model`,
       )
     }

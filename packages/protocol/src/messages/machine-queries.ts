@@ -37,7 +37,6 @@ import { GitProbeTargetWire } from './git-watch'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
 import { HarnessActionResult, InstallHarness } from './installs'
-import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
 import { Refusal, SessionSnapshot } from './runtime'
 
@@ -231,17 +230,9 @@ export const MACHINE_QUERY_KINDS = {
   }),
   machineRefresh: machineQueryKind({
     kind: 'machine.refresh',
-    request: z.object({ what: z.array(z.literal('inventory')).min(1) }),
+    request: z.object({ what: z.array(z.enum(['inventory', 'models'])).min(1) }),
     answer: z.object({ changed: z.boolean() }),
     maxAnswerBytes: 64,
-    timeoutMs: 130_000,
-    askedBy: ['member', 'server'],
-  }),
-  refreshModelCatalog: machineQueryKind({
-    kind: 'settings.refreshModelCatalog',
-    request: z.object({}),
-    answer: ModelCatalogProbeAnswer,
-    maxAnswerBytes: 1024 * 1024,
     timeoutMs: 130_000,
     askedBy: ['member', 'server'],
   }),

@@ -71,14 +71,10 @@ describe('declaring a machine query kind', () => {
     expect(refresh.request.safeParse({ what: ['other'] }).success).toBe(false)
     expect(refresh.answer.safeParse({ changed: true }).success).toBe(true)
     expect(refresh.answer.safeParse({ changed: 'true' }).success).toBe(false)
-    const models = MACHINE_QUERY_KINDS.refreshModelCatalog
-    expect(models.askedBy).toEqual(['member', 'server'])
-    expect(models.request.parse({})).toEqual({})
-    expect(
-      models.answer.parse({
-        byAgent: { codex: [{ value: 'model', label: 'Model', efforts: ['high'] }] },
-      }),
-    ).toEqual({ byAgent: { codex: [{ value: 'model', label: 'Model', efforts: ['high'] }] } })
+    expect(refresh.request.parse({ what: ['models'] })).toEqual({ what: ['models'] })
+    expect(refresh.request.parse({ what: ['inventory', 'models'] })).toEqual({
+      what: ['inventory', 'models'],
+    })
   })
 
   it('keeps snapshot reads server-only with the existing session fields and limit', () => {

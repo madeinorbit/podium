@@ -167,7 +167,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     ? !!machine?.online && !machineDenied
     : agentCanLaunch(readiness, { headed: true })
   const signInFirst = !shell && ready && readiness.state === 'logged-out'
-  const catalog = useModelCatalog<MobileTrpc>(machine?.id)
+  const catalog = useModelCatalog(machine?.id)
   const { served } = useHarnessDescriptors<MobileTrpc>(machine?.id)
   // Set up agents (dev/mw's phone setup sheets): install or sign in a harness
   // on the chosen machine without leaving New Task.

@@ -20,7 +20,7 @@ export const ComposerModelLabel = observer(function ComposerModelLabel({
   // SessionModel fields. Use the same row as the deck and detail readouts.
   const view = session ? (here(session.row) as unknown as SessionView | undefined) : undefined
   const agentKind = issueAgentKind(view?.agentKind)
-  const catalog = useModelCatalog<MobileTrpc>(view?.machineId ?? undefined)
+  const catalog = useModelCatalog(view?.machineId ?? undefined)
   const { served } = useHarnessDescriptors<MobileTrpc>(view?.machineId ?? undefined)
   const ink = useLiveInk(color.textDim)
   if (!view || !agentKind) return null

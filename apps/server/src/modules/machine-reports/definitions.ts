@@ -30,6 +30,7 @@ export interface MachineReportPorts {
     | 'applyHarnessDescriptorsReport'
     | 'applyHarnessVersionReport'
     | 'applyDiagnosticReport'
+    | 'applyModelsReport'
   >
 }
 
@@ -222,6 +223,13 @@ export const machineDiagnosticReport = define({
   apply: (body, ctx) => ctx.ports.machines.applyDiagnosticReport(ctx.machineId, body),
 })
 
+/** Model lists have one path: the saved snapshot in the batch transaction. */
+export const machineModelsReport = define({
+  kind: K.machineModels,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machines.applyModelsReport(ctx.machineId, body),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -244,5 +252,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionCwdReport,
     machineHarnessVersionReport,
     machineDiagnosticReport,
+    machineModelsReport,
   ])
 }

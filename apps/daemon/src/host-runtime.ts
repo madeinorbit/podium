@@ -196,6 +196,7 @@ import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
 import type { CommandKinds } from './machine-commands/kinds'
 import type { MachineCommandRunner } from './machine-commands/runner'
+import { MachineModels } from './machine-models'
 import { MachineQueryRunner, machineQueryKinds } from './machine-queries'
 import type { MachineReportSender } from './machine-reports'
 import {
@@ -463,6 +464,7 @@ export async function createDaemonHostRuntime(args: {
    * (tests): a probe reports nothing.
    */
   inventoryValues?: Omit<InventoryReports, 'probed'>
+  machineModelsReport?: import('./db').ReportValue<import('@podium/protocol').MachineModelsReport>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
@@ -579,7 +581,7 @@ export async function createDaemonHostRuntime(args: {
    * the context are both built below this line.
    */
   /** The first inventory probe after this start set its values (POD-8005). */
-  let inventoryValuesSet = () => {}
+  let inventoryValuesSet = (_changed: boolean) => {}
   /** A session process of this daemon ended: arm the binding reaper (POD-7673). */
   let agentExited = () => {}
   const frameSink = createFrameSink({
@@ -1516,7 +1518,6 @@ export async function createDaemonHostRuntime(args: {
       context: () => ({
         homeDir: ctx.homeDir,
         refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
-        refreshModelCatalog: (signal) => probeModelCatalog(ctx, signal),
         sessions: ctx.sessions,
         agentRuntime: ctx.agentRuntime,
         workerClient: ctx.workerClient,
@@ -1533,7 +1534,12 @@ export async function createDaemonHostRuntime(args: {
       : {}),
     ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
     ...(args.inventoryValues
-      ? { inventoryValues: { ...args.inventoryValues, probed: () => inventoryValuesSet() } }
+      ? {
+          inventoryValues: {
+            ...args.inventoryValues,
+            probed: (changed) => inventoryValuesSet(changed),
+          },
+        }
       : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
@@ -2400,7 +2406,17 @@ export async function createDaemonHostRuntime(args: {
   })
 
   const readiness = createRecoveryReadiness(() => pushHostMetrics())
-  inventoryValuesSet = () => readiness.inventoryValuesSet()
+  const machineModels = args.machineModelsReport
+    ? new MachineModels({
+        report: args.machineModelsReport,
+        probe: (signal) => probeModelCatalog(ctx, signal),
+      })
+    : undefined
+  if (machineModels) ctx.machineModels = machineModels
+  inventoryValuesSet = (changed) => {
+    readiness.inventoryValuesSet()
+    machineModels?.inventoryProbed(changed)
+  }
   // THE MACHINE WATCHES ITS OWN INVENTORY from its start, link or no link (POD-8005): a look that
   // finds nothing new costs the server nothing.
   const stopInventoryRefresh = startInventoryRefresh(ctx)
@@ -2619,6 +2635,7 @@ export async function createDaemonHostRuntime(args: {
     dropLoopAccounting = undefined
     loopMinuteSink?.close()
     stopInventoryRefresh()
+    machineModels?.close()
     harnessUpdater?.stop()
     workerClient.stop()
     outputScheduler.stop()
