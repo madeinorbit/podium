@@ -3,6 +3,7 @@
  * the last value across restarts, so unchanged looks store and send nothing. A timer is needed
  * for worktrees made by a person or agent outside this daemon; it runs only with named roots.
  */
+import { realpath } from 'node:fs/promises'
 import { createLogger } from '@podium/logger'
 import { type GitRepositoryWire, machinePathsEqual } from '@podium/model'
 import {
@@ -83,7 +84,11 @@ export function createRepositoryCheckoutWatch(deps: {
       if (closed) break
       let repo: GitRepositoryWire | undefined
       try {
-        repo = (await scan([path])).repositories.find((repo) => machinePathsEqual(repo.path, path))
+        // The scanner canonicalizes roots; the report's key remains the registered path.
+        const canonical = await realpath(path).catch(() => path)
+        repo = (await scan([path])).repositories.find((repo) =>
+          machinePathsEqual(repo.path, canonical),
+        )
       } catch (err) {
         log.debug('registered repository could not be read', { path, err })
       }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { GitRepositoryWire } from '@podium/model'
@@ -337,4 +337,29 @@ it('allows a busy repository with 500 worktrees and room beyond the old 64 KiB a
   )
   expect(bytes).toBeGreaterThan(64 * 1024)
   expect(bytes).toBeLessThan(REPOSITORY_CHECKOUTS_REPORT_MAX_BYTES / 2)
+})
+
+it('keeps a registered symlink as the key while matching the root the scanner resolves', async () => {
+  const root = directory()
+  const alias = join(directory(), 'registered-repo')
+  const tree = join(directory(), 'tree')
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' })
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'Person')
+  git('config', 'user.email', 'person@example.com')
+  git('commit', '--allow-empty', '-m', 'Initial')
+  git('worktree', 'add', '-b', 'feature', tree)
+  symlinkSync(root, alias, 'dir')
+  const h = harness({ realScan: true })
+  await h.roots([alias])
+  expect(h.values()).toEqual([
+    expect.objectContaining({
+      path: alias,
+      kind: 'repository',
+      worktrees: expect.arrayContaining([
+        expect.objectContaining({ path: tree, branch: 'feature' }),
+      ]),
+    }),
+  ])
+  expect(await h.watch.check()).toBe(false)
 })
