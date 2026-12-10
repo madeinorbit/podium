@@ -1,6 +1,6 @@
 import { asMachineId, asSessionId, asThreadId, type MachineId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K, type QueryAnswer } from '@podium/protocol'
-import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryService } from '../machine-queries'
 import { type HeadlessRuntimeRelay, HeadlessService } from './headless'
@@ -83,12 +83,18 @@ async function completedHeadlessTurn(service: MachineQueryService) {
       await listener?.(sessionId, {
         ...envelope,
         ev: { ev: 'started', turnEpoch: 1, origin: 'system' },
-      } as RuntimeEvent)
+      })
       await listener?.(sessionId, {
         ...envelope,
         ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' },
-      } as RuntimeEvent)
-      return { outcome: 'accepted', turnEpoch: 1 }
+      })
+      return {
+        outcome: 'accepted',
+        turnEpoch: 1,
+        deliveredAs: 'when-ready',
+        provenBy: 'protocol-ack',
+        at,
+      }
     },
     interrupt: async () => ({ ok: true }),
   }
