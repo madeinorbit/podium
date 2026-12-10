@@ -454,6 +454,42 @@ once). A self-hosted server holds its one workspace for its whole life, through 
 storage backend, the self-hosted workspace keeps its files in the state folder itself and any other
 workspace has its own folder, `workspaces/<id>/`, so one folder never holds two workspaces' files.
 
+**Limits per workspace and per process** (POD-8093), so that many workspaces in one process cannot
+starve each other. Each is a process setting read once at start; a malformed value fails the start,
+naming it. None applies to a workspace held permanently (a self-hosted server's one workspace).
+
+| Setting | Default | What it bounds |
+|---|---|---|
+| `PODIUM_WORKSPACE_LOAD_CONCURRENCY` | 4 | Live loads a `machine` process runs at once. The others wait in one queue, in the order they were asked for; a caller waits at most 15 seconds and is then answered `503 workspace_loading` with `Retry-After: 2` (a client socket is accepted and closed with 4503, so the client app redials), while its load keeps its place and stays loaded for the idle time. Long writes are not limited here: five long writes in five workspaces can hold every Postgres write slot for up to the 60-second write budget. |
+| `PODIUM_WORKSPACE_MAX_LOADED` | 500 | Live workspaces a `machine` process holds. A new one past it takes the place of an idle one (no socket, waiting for its idle time), else is refused `503 server_at_capacity`. Also the number of workspaces whose write metrics a process keeps. |
+| `PODIUM_WORKSPACE_CLIENT_SOCKETS` | 200 | Open `/client` sockets of one workspace in one process. One more is accepted and closed at once with 4429 `workspace_connection_limit`. |
+| `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Open daemon links (`/daemon`, `/machine`) of one workspace in one process. One more is closed after its first frame with 4430 `workspace_machine_limit`. |
+
+An `api` process has no load gate, no capacity and no socket limit: a workspace's data loads on the
+first request that names it, and a request that admitted nobody (answered 401, or refused by the
+workspace's member check) drops it at once. Three more limits have no setting:
+
+- **Failed admissions, hosted only.** A process counts the admissions it refused (a wrong
+  credential, an unknown pairing code or machine, a non-member) by the caller's address, and by
+  workspace and caller's address, never by workspace alone: a workspace id is no secret, and such a
+  count would let anybody lock the workspace out. Ten refusals of one key inside a minute, and every
+  new request or upgrade with that key is refused `429 admission_refused` (`Retry-After: 60`) for a
+  minute, before the workspace is loaded. The caller's address is the socket's peer, or, when the
+  peer is one of the front router's addresses named in `PODIUM_ROUTER_ADDRESSES` (comma-separated),
+  the last `x-forwarded-for` entry, which the router must overwrite. A caller that reaches the
+  process directly cannot choose its own key. Leave the router out of the setting and every caller
+  behind it shares the router's one key. The Sync process counts the same way. A self-hosted server
+  does not count: its callers often share one address.
+- **Read leases, hosted on Postgres.** One workspace's reads hold at most 3 of a process's
+  pooled read connections at once; a fourth waits up to the pool's 5-second acquisition timeout,
+  then fails as a pool timeout does. A read nested in a read of the same workspace takes none.
+- **Queued bytes.** One workspace's client sockets may hold at most a quarter of the process's
+  256 MB of queued client bytes; a reliable frame that cannot fit ends its own socket, never a
+  socket of another workspace. A self-hosted server's one workspace keeps the whole.
+
+`/version` reports a process's totals only: loads running and queued, the limits, and the loads,
+drops and refusals by code since start. Never a workspace id.
+
 **A hosted deployment must run at least one worker-only process** (`--roles worker`). With
 a role list, only a worker-only process runs the background jobs (POD-7291, below); a process
 listed `api,machine,worker` runs the janitor and the other worker loops but no job, and says so in
