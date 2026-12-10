@@ -13349,12 +13349,13 @@
         "busy": true,
         "active": true,
         "lastInputAt": null,
-        "lastOutputAt": null
+        "lastOutputAt": null,
+        "activityAt": null
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null,\"activityAt\":null}"
     },
     {
       "schema": "SessionActivityLive",
@@ -13363,12 +13364,13 @@
         "busy": true,
         "active": true,
         "lastInputAt": "lastInputAt",
-        "lastOutputAt": "lastOutputAt"
+        "lastOutputAt": "lastOutputAt",
+        "activityAt": "activityAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\"}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"activityAt\":\"activityAt\"}"
     },
     {
       "schema": "SessionActivitySaved",
@@ -13378,12 +13380,15 @@
         "active": true,
         "lastInputAt": null,
         "lastOutputAt": null,
-        "lastHumanInputAt": null
+        "activityAt": null,
+        "lastHumanInputAt": null,
+        "submittedAt": null,
+        "personSubmittedAt": null
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null,\"lastHumanInputAt\":null}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null,\"activityAt\":null,\"lastHumanInputAt\":null,\"submittedAt\":null,\"personSubmittedAt\":null}"
     },
     {
       "schema": "SessionActivitySaved",
@@ -13393,12 +13398,15 @@
         "active": true,
         "lastInputAt": "lastInputAt",
         "lastOutputAt": "lastOutputAt",
-        "lastHumanInputAt": "lastHumanInputAt"
+        "activityAt": "activityAt",
+        "lastHumanInputAt": "lastHumanInputAt",
+        "submittedAt": "submittedAt",
+        "personSubmittedAt": "personSubmittedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"lastHumanInputAt\":\"lastHumanInputAt\"}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"activityAt\":\"activityAt\",\"lastHumanInputAt\":\"lastHumanInputAt\",\"submittedAt\":\"submittedAt\",\"personSubmittedAt\":\"personSubmittedAt\"}"
     },
     {
       "schema": "SessionAggregate",

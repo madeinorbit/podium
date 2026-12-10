@@ -744,12 +744,13 @@
         "busy": true,
         "active": true,
         "lastInputAt": null,
-        "lastOutputAt": null
+        "lastOutputAt": null,
+        "activityAt": null
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":null,\"lastOutputAt\":null,\"activityAt\":null}"
     },
     {
       "schema": "SessionActivityPayload",
@@ -758,12 +759,13 @@
         "busy": true,
         "active": true,
         "lastInputAt": "lastInputAt",
-        "lastOutputAt": "lastOutputAt"
+        "lastOutputAt": "lastOutputAt",
+        "activityAt": "activityAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\"}"
+      "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"activityAt\":\"activityAt\"}"
     },
     {
       "schema": "SessionConditionPayload",

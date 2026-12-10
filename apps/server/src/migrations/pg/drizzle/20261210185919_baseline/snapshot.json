@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "b4d1ed83-e2ca-4e3a-8a5f-e7bd1d8a4187",
+  "id": "6e80cc04-9891-48d1-80fd-767548eed4be",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -13387,6 +13387,45 @@
       "generated": null,
       "identity": null,
       "name": "last_output_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_activity"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "activity_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_activity"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "submitted_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_activity"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "person_submitted_at",
       "entityType": "columns",
       "schema": "public",
       "table": "session_activity"
