@@ -52,6 +52,7 @@ import {
   type MachineId,
   machinePathsEqual,
   mintDeviceId,
+  machineRejectionMessage,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
@@ -65,7 +66,7 @@ import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
-import type { ScanReposResult } from '../machines/rpc'
+import { scanCheckouts, type ScanReposResult, type CheckoutScanUnavailable } from '../checkouts/query'
 import { NO_TARGET } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
@@ -196,6 +197,16 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
     }
   }
 
+  const scanFailure = async (result: CheckoutScanUnavailable, machineId: MachineId): Promise<EffectOutcome> => ({
+    status: 'failed',
+    error: {
+      code: result.reason === 'timeout' ? 'timeout' : 'refused',
+      message: result.reason === 'machine-offline'
+        ? machineRejectionMessage(await machines().machineName(machineId), 'offline', 'scan for repositories')
+        : result.message,
+    },
+  })
+
   const machineOf = (record: EffectRow) => asMachineId(record.target.id)
 
   effects.executors.register<FolderScanInput>({
@@ -208,11 +219,10 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
       const refused = await hostRefusal(machineId, 'scan for repositories')
       if (refused) return refused
       await ctx.stage('scanning')
-      const result = await rpc().scanRepos(
-        [ctx.input.path],
-        { includeHome: false, maxDepth: ctx.input.maxDepth ?? 6 },
-        machineId,
-      )
+      const result = await scanCheckouts(deps.modules().machineQueries, machineId, {
+        roots: [ctx.input.path], includeHome: false, maxDepth: ctx.input.maxDepth ?? 6,
+      }, { signal: ctx.signal })
+      if ('reason' in result) return await scanFailure(result, machineId)
       return { status: 'succeeded', result: boundFolderScan(result) }
     },
     recover: async () => INTERRUPTED_SCAN,
@@ -232,6 +242,7 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
         deep: ctx.input.deep,
         ...(ctx.input.atPath === undefined ? {} : { atPath: ctx.input.atPath }),
       })
+      if ('reason' in result) return await scanFailure(result, machineId)
       return { status: 'succeeded', result: boundMachineScan(result) }
     },
     recover: async () => INTERRUPTED_SCAN,
@@ -243,11 +254,10 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
    */
   const registerExistingClone = async (machineId: MachineId, input: RepoCloneInput) => {
     const destination = normalizeRepoPath(input.destination)
-    const found = await rpc().scanRepos(
-      [destination],
-      { includeHome: false, maxDepth: 0 },
-      machineId,
-    )
+    const found = await scanCheckouts(deps.modules().machineQueries, machineId, {
+      roots: [destination], includeHome: false, maxDepth: 0,
+    })
+    if ('reason' in found) return false
     const origin = canonicalizeRepoOrigin(githubOrigin(input.repository))
     const clone = found.repositories.find(
       (repo) =>

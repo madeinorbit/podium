@@ -43,6 +43,7 @@ import type { RegistryModules } from '../../relay'
 import { normalizeRepoPath } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { EffectOutcome } from '../effects/registry'
+import { scanCheckouts } from '../checkouts/query'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { NO_TARGET } from '../sync-write/registry'
 import { MACHINE_EFFECT_DEADLINE_MS } from './discovery-effects'
@@ -238,7 +239,10 @@ export function registerFolderEffects(deps: FolderEffectDeps): void {
       const path = joinMachinePath(ctx.input.parentPath, ctx.input.name)
       // A folder there may be one `git init` never reached: only a repository
       // the machine reports at that path is registered.
-      const found = await rpc().scanRepos([path], { includeHome: false, maxDepth: 0 }, machineId)
+      const found = await scanCheckouts(deps.modules().machineQueries, machineId, {
+        roots: [path], includeHome: false, maxDepth: 0,
+      }, { signal: ctx.signal })
+      if ('reason' in found) return lostTrack(path)
       const repo = found.repositories.find(
         (r) =>
           r.kind === 'repository' &&

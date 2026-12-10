@@ -385,7 +385,6 @@ describe('machine scope and the writer class', () => {
     const machineAdjacent = [
       'updateStatus',
       'hostMetrics',
-      'scanReposResult',
       'conversationsChanged',
       'machineQueryAnswer',
       'githubCliResult',

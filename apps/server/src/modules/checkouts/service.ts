@@ -12,6 +12,7 @@ import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import { type CheckoutRow, checkoutWireOf } from '../../store/checkouts'
 import { normalizeRepoPath } from '../../store/repos'
+import type { CheckoutScanResult } from './query'
 
 const log = createLogger('server:checkouts')
 
@@ -26,9 +27,7 @@ export interface CheckoutsDeps {
   scan(
     machineId: MachineId,
     roots: string[],
-  ): Promise<{ repositories: GitRepositoryWire[]; diagnostics: GitDiscoveryDiagnosticWire[] }>
-  /** Whether the machine's daemon is connected now (a scan asks it). */
-  online(machineId: MachineId): boolean
+  ): Promise<CheckoutScanResult>
   /** The server's own writer: the checkout rows are written inside its commit. */
   writer(): Pick<LedgerWriter, 'commit'>
   /**
@@ -225,13 +224,17 @@ export class CheckoutsService {
 
   private async scanOnce(machineId: MachineId): Promise<GitDiscoveryDiagnosticWire[]> {
     const registered = await this.registeredOn(machineId)
-    if (registered.length === 0 || !this.deps.online(machineId)) {
+    if (registered.length === 0) {
       await this.reconcile(machineId)
       return []
     }
     const roots = registered.map((root) => root.path)
     const number = await this.deps.store.settings.beginCheckoutScan(machineId)
     const result = await this.deps.scan(machineId, roots)
+    if ('reason' in result) {
+      await this.reconcile(machineId)
+      return result.reason === 'machine-offline' ? [] : [{ severity: 'error', path: '', message: result.message }]
+    }
     const outcome = await this.reconcile(machineId, { number, roots, ...result })
     if (outcome === 'dropped') {
       log.debug('checkout scan dropped after a newer scan was applied', { machineId, number })

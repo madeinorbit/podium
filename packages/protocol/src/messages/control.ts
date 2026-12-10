@@ -6,7 +6,7 @@ import { CodexCompleteRequestMessage } from './codex'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { CredentialExportRequestMessage, CredentialInstallRequestMessage } from './credentials'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
-import { DirOpRequestMessage, RepoOpRequestMessage, ScanReposRequestMessage } from './discovery'
+import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
 import {
   DirListRequestMessage,
   FileAssetRequestMessage,
@@ -146,7 +146,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   SessionResumeRefConflictMessage,
   TranscriptMirrorReadMessage,
   SessionPriorityMessage,
-  ScanReposRequestMessage,
   DirOpRequestMessage,
   InputMessage,
   ResizeMessage,

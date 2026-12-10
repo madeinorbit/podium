@@ -1,6 +1,8 @@
 import type { GitDiscoveryDiagnosticWire, MachineId } from '@podium/model'
 import { isAbsoluteMachinePath, isMachinePathWithinRoot, machinePathsEqual } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import { HOST_REPOS, structuralEligibility } from '@podium/model'
+import { scanCheckouts } from './modules/checkouts/query'
 import { resolveGitMachine } from './modules/git/read'
 import type { IssueWriter } from './modules/issues/service/types'
 import type { SessionRegistry } from './relay'
@@ -48,8 +50,8 @@ export function isBranchName(name: string): boolean {
  *  parameter on `list`/`add`/`remove` selects a specific machine's repos; omitting
  *  it returns/uses all machines (back-compat for callers that don't know the machine),
  *  except `add` which defaults to the registry's default machine so a single-machine
- *  install attributes the repo to its one machine. `scanReposAll()` fans out one
- *  `scanReposRequest` per online machine and stamps each returned `GitRepositoryWire`
+ *  install attributes the repo to its one machine. `rescanUsable()` asks the checkout query of each
+ *  eligible machine and stamps each returned `GitRepositoryWire`
  *  with the responding machine's id. */
 /** What a repo write commits on (ADR 12 D9). */
 export type RepoWriter = IssueWriter
@@ -113,19 +115,16 @@ export class RepoRegistry {
     await this.sessionReg.modules.machines.requireRepoHostStructure(mid, p)
     // Inspect only this root on its machine, before the insert. An offline or
     // failing daemon leaves a path-fallback id for a later checkout scan to upgrade.
-    // The structural gate above permits offline machines: don't wait for their RPC timeout.
     let originUrl: string | undefined
-    if (this.sessionReg.modules.machines.hasDaemon(mid)) {
-      try {
-        const scan = await this.sessionReg.modules.rpc.scanRepos(
-          [p],
-          { includeHome: false, maxDepth: 0 },
-          mid,
-        )
+    try {
+      const scan = await scanCheckouts(this.sessionReg.modules.machineQueries, mid, {
+        roots: [p], includeHome: false, maxDepth: 0,
+      })
+      if (!('reason' in scan)) {
         originUrl = scan.repositories.find((repo) => machinePathsEqual(repo.path, p))?.originUrl
-      } catch {
-        // Registration remains available when machine-side origin discovery fails.
       }
+    } catch {
+      // Registration remains available when machine-side origin discovery fails.
     }
     return { path: p, machineId: mid, originUrl }
   }
@@ -324,7 +323,9 @@ export class RepoRegistry {
   async rescanUsable(
     mayUse: (machineId: MachineId) => boolean,
   ): Promise<GitDiscoveryDiagnosticWire[]> {
-    const machineIds = this.sessionReg.modules.machines.onlineMachineIds().filter(mayUse)
+    const machineIds = (await this.sessionReg.modules.machines.listMachines())
+      .filter((machine) => structuralEligibility(machine, HOST_REPOS) === undefined && mayUse(machine.id))
+      .map((machine) => machine.id)
     if (machineIds.length === 0) {
       return [{ severity: 'error', path: '', message: 'no daemons online' }]
     }

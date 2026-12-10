@@ -97,7 +97,6 @@ export const DAEMON_FRAME_PORTS = {
   transcriptMirrorResult: ['conversations'],
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
-  scanReposResult: ['rpc'],
   dirOpResult: ['rpc'],
   githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
@@ -242,7 +241,6 @@ export const MACHINE_SCOPE_CARRIER = {
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
   conversationsChanged: 'principal',
-  scanReposResult: 'request-correlated',
   dirOpResult: 'request-correlated',
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',

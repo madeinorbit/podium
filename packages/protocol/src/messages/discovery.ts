@@ -1,8 +1,6 @@
 import {
   ConversationDiagnosticWire,
   ConversationDiscoveryWire,
-  GitDiscoveryDiagnosticWire,
-  GitRepositoryWire,
 } from '@podium/model'
 import { z } from 'zod'
 
@@ -21,25 +19,6 @@ export const ConversationsChangedMessage = z.object({
   // Conversation ids pruned this pass. Optional for back-compat: producers that
   // don't yet emit a delta (and older parsers) stay valid without it.
   removed: z.array(z.string()).optional(),
-})
-
-// ---- Daemon <-> server: repo/conversation discovery scans ----
-export const ScanReposRequestMessage = z.object({
-  type: z.literal('scanReposRequest'),
-  requestId: z.string(),
-  roots: z.array(z.string()),
-  // When false, $HOME is not auto-added as a scan root (so a scan stays rooted at
-  // exactly `roots`). When omitted, the daemon keeps its legacy home-inclusive default.
-  includeHome: z.boolean().optional(),
-  // Bound on how deep the walk descends from each root. 0 only inspects the roots
-  // themselves (used to enrich already-registered repos without a filesystem walk).
-  maxDepth: z.number().int().nonnegative().optional(),
-})
-export const ScanReposResultMessage = z.object({
-  type: z.literal('scanReposResult'),
-  requestId: z.string(),
-  repositories: z.array(GitRepositoryWire),
-  diagnostics: z.array(GitDiscoveryDiagnosticWire),
 })
 
 // ---- Daemon <-> server: the picker's ONE write path (POD-1295) ----

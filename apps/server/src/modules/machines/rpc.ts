@@ -3,8 +3,6 @@ import type {
   AgentKind,
   AgentQuotaWire,
   BuiltinHarnessKind,
-  GitDiscoveryDiagnosticWire,
-  GitRepositoryWire,
   HANDOFF_HARNESS_KINDS,
   IssueId,
   MachineId,
@@ -122,7 +120,7 @@ import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
 import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 
-const SCAN_TIMEOUT_MS = 10_000
+const TRANSCRIPT_READ_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
 const UNKNOWN_ROOT = 'root is not a known repository path'
@@ -146,11 +144,6 @@ const RUNTIME_SEND_TIMEOUT_MS = 12_000
 /** The other four verbs are local operations on the machine — a lease check, a
  *  keystroke, a state read — with no verification window to wait out. */
 const RUNTIME_VERB_TIMEOUT_MS = 10_000
-
-export interface ScanReposResult {
-  repositories: GitRepositoryWire[]
-  diagnostics: GitDiscoveryDiagnosticWire[]
-}
 
 /** Identity of the server-side reader requesting personal transcript content.
  * Authorization belongs at this boundary; the daemon and @podium/harness/store run
@@ -279,7 +272,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * that read a requestId back off the wire, and nothing about this refactor is a
  * reason to renumber the world.
  */
-const SCAN_REPOS = daemonRequestKind<ScanReposResult>('rr')
 const DIR_OP = daemonRequestKind<DirOpResult>('dp')
 const GITHUB_CLI = daemonRequestKind<Payload<GitHubCliResultMessage>>('gh')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
@@ -396,11 +388,6 @@ type SettledFrameType = Exclude<RpcDaemonFrameType, 'oauthLoopbackCallback'>
 const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
   runtimeContextReadResult: (broker, machineId, msg) =>
     void broker.settle(CONTEXT_READ, msg.requestId, machineId, payloadOf(msg)),
-  scanReposResult: (broker, machineId, msg) =>
-    void broker.settle(SCAN_REPOS, msg.requestId, machineId, {
-      repositories: msg.repositories,
-      diagnostics: msg.diagnostics,
-    }),
   dirOpResult: (broker, machineId, msg) =>
     void broker.settle(DIR_OP, msg.requestId, machineId, {
       ...(msg.path === undefined ? {} : { path: msg.path }),
@@ -710,29 +697,6 @@ export class DaemonRpcService {
       // The daemon can disconnect between the support check and the send.
       return undefined
     }
-  }
-
-  async scanRepos(
-    roots: string[],
-    opts: { includeHome?: boolean; maxDepth?: number } = {},
-    machineId?: MachineId,
-  ): Promise<ScanReposResult> {
-    return await this.request(
-      SCAN_REPOS,
-      SCAN_TIMEOUT_MS,
-      () => ({
-        repositories: [],
-        diagnostics: [{ severity: 'error', path: '', message: 'repos scan timed out' }],
-      }),
-      (requestId) => ({
-        type: 'scanReposRequest',
-        requestId,
-        roots,
-        ...(opts.includeHome === undefined ? {} : { includeHome: opts.includeHome }),
-        ...(opts.maxDepth === undefined ? {} : { maxDepth: opts.maxDepth }),
-      }),
-      machineId,
-    )
   }
 
   /** Create / rename ONE folder on `machineId`'s disk (POD-1295) — the write
@@ -1974,7 +1938,7 @@ export class DaemonRpcService {
       try {
         fromDaemon = await this.request<TranscriptSlice>(
           TRANSCRIPT_READ,
-          SCAN_TIMEOUT_MS,
+          TRANSCRIPT_READ_TIMEOUT_MS,
           () => ({ items: [], hasMore: false }),
           async (requestId) => ({
             type: 'transcriptRead',

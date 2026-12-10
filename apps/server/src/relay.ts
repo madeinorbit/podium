@@ -1,4 +1,5 @@
 import './modules/git/queries'
+import './modules/checkouts/query'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
@@ -125,6 +126,7 @@ import { ApprovalService } from './modules/approvals/service'
 import { automationPromptSender } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
+import { scanCheckouts } from './modules/checkouts/query'
 import { CheckoutsService } from './modules/checkouts/service'
 import { ConcertmasterAttention } from './modules/concertmaster/attention'
 import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
@@ -1775,17 +1777,14 @@ export class SessionRegistry {
         ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
       },
     )
-    const rpcLate: { rpc?: DaemonRpcService } = {}
+    const checkoutQueries = new LifecyclePort<MachineQueryService>('checkout queries')
     const checkoutWrites = new LifecyclePort<
       Pick<IssueService['reports']['store'], 'commitRepoWrite'>
     >('checkout repo writes')
     checkouts = new CheckoutsService({
       store: this.store,
-      scan: async (machineId, roots) => {
-        if (!rpcLate.rpc) return { repositories: [], diagnostics: [] }
-        return await rpcLate.rpc.scanRepos(roots, { includeHome: false, maxDepth: 0 }, machineId)
-      },
-      online: (machineId) => machines.hasDaemon(machineId),
+      scan: async (machineId, roots) =>
+        await scanCheckouts(checkoutQueries.get(), machineId, { roots, includeHome: false, maxDepth: 0 }),
       writer: () => ({
         commit: async (op) =>
           await asSystemWrite(async () => await this.writes.system('checkouts.scan').commit(op)),
@@ -1856,7 +1855,6 @@ export class SessionRegistry {
           : undefined
       },
     })
-    rpcLate.rpc = rpc
     // The member, with today's role and grants, holds `use` of the machine (ADR 3 D8). Machine
     // commands recheck it at the hand-over; a machine query kind may check it in `mayAsk`.
     const mayUseMachine = async (member: UserId, machineId: MachineId): Promise<boolean> => {
@@ -1912,6 +1910,7 @@ export class SessionRegistry {
       },
       access: { machines, mayUseMachine },
     })
+    checkoutQueries.set(machineQueries)
     // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
     // link ends here; only while this process's pipe listens (the `machine` role).
     const machineLinkRows = new LinkRows({
@@ -5622,7 +5621,7 @@ export class SessionRegistry {
         }
       },
       scanRepos: async (roots, opts, machineId) =>
-        await this.modules.rpc.scanRepos(roots, opts, machineId),
+        await scanCheckouts(this.modules.machineQueries, machineId, { roots, ...opts }),
       machineNames: async (ids) => await this.modules.machines.machineNames(ids),
       log: (message) => repoDiscoveryLog.info(message),
     })

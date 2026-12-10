@@ -46,11 +46,10 @@ function gitDiagnosticToWire(d: GitDiscoveryDiagnostic): GitDiscoveryDiagnosticW
 }
 
 async function scanRepos(
-  ctx: DaemonContext,
-  requestId: string,
+  ctx: Pick<DaemonContext, 'homeDir'>,
   roots: string[],
   opts: { includeHome?: boolean; maxDepth?: number } = {},
-): Promise<void> {
+): Promise<{ repositories: GitRepositoryWire[]; diagnostics: GitDiscoveryDiagnosticWire[] }> {
   const repositories: GitRepositoryWire[] = []
   const diagnostics: GitDiscoveryDiagnosticWire[] = []
 
@@ -79,7 +78,7 @@ async function scanRepos(
       message: err instanceof Error ? err.message : String(err),
     })
   }
-  ctx.send({ type: 'scanReposResult', requestId, repositories, diagnostics })
+  return { repositories, diagnostics }
 }
 
 /** The daemon's live home. Prefers $HOME over the snapshotted agent-home
@@ -211,6 +210,8 @@ export async function listDirectories(
  * browsing, not a daemon fault: it is answered `failed` with the sentence `listDirectories` wrote,
  * so the picker shows it.
  */
+registerQueryKind(MACHINE_QUERY_KINDS.checkoutScan, async (request, ctx) => await scanRepos(ctx, request.roots, request))
+
 registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {
   try {
     return await listDirectories(request.path, {
@@ -309,13 +310,7 @@ registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, c
   }
 })
 
-export const discoveryHandlers: Pick<ControlHandlers, 'scanReposRequest' | 'dirOpRequest'> = {
-  scanReposRequest: (ctx, msg: Extract<ControlMessage, { type: 'scanReposRequest' }>) => {
-    void scanRepos(ctx, msg.requestId, msg.roots, {
-      ...(msg.includeHome === undefined ? {} : { includeHome: msg.includeHome }),
-      ...(msg.maxDepth === undefined ? {} : { maxDepth: msg.maxDepth }),
-    })
-  },
+export const discoveryHandlers: Pick<ControlHandlers, 'dirOpRequest'> = {
   dirOpRequest: (ctx, msg: Extract<ControlMessage, { type: 'dirOpRequest' }>) => {
     void dirOp(ctx, msg.requestId, msg)
   },

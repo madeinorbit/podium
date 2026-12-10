@@ -11,7 +11,6 @@ import {
   ConversationsChangedMessage,
   DirOpResultMessage,
   RepoOpResultMessage,
-  ScanReposResultMessage,
 } from './discovery'
 import {
   DirListResultMessage,
@@ -156,7 +155,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionKillResultMessage,
   AgentContextMessage,
   ConversationsChangedMessage,
-  ScanReposResultMessage,
   DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,

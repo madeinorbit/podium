@@ -6,7 +6,7 @@ import {
   machinePathSegments,
   machinePathsEqual,
 } from '@podium/model'
-import type { ScanReposResult } from './relay'
+import type { CheckoutScanResult, CheckoutScanUnavailable, ScanReposResult } from './relay'
 import { canonicalizeRepoOrigin } from './repo-id'
 import { normalizeRepoPath } from './store'
 
@@ -137,7 +137,7 @@ export interface RepoDiscoveryDeps {
     roots: string[],
     opts: { includeHome?: boolean; maxDepth?: number },
     machineId: MachineId,
-  ): Promise<ScanReposResult>
+  ): Promise<CheckoutScanResult>
   /** Display names for many machines in one read; every asked id gets an entry. */
   machineNames(machineIds: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
   log?: (message: string) => void
@@ -231,7 +231,8 @@ export class MachineRepoDiscovery {
   async scan(
     machineId: MachineId,
     opts: { deep: boolean; atPath?: string },
-  ): Promise<MachineDiscoveryResult> {
+  ): Promise<MachineDiscoveryResult | CheckoutScanUnavailable> {
+    const { scanRepos } = this.deps
     const startedAt = this.deps.now?.() ?? Date.now()
     let rows = await this.deps.listRepos()
     const diagnostics: GitDiscoveryDiagnosticWire[] = []
@@ -249,33 +250,34 @@ export class MachineRepoDiscovery {
       }
     }
 
-    // T0 — "scan here": the folder the user is browsing, walked as deep as a folder
-    // scan (POD-855). First, so its repos anchor the origin-grouping below.
+    // T0 — the folder chosen by the caller anchors origin grouping.
     if (opts.atPath) {
-      collect(
-        await this.deps.scanRepos([opts.atPath], { includeHome: false, maxDepth: 6 }, machineId),
-      )
+      const result = await scanRepos([opts.atPath], { includeHome: false, maxDepth: 6 }, machineId)
+      if ('reason' in result) return result
+      collect(result)
     }
-
-    // T1 — exact probes of other machines' repo paths (maxDepth 0 = stat only).
+    // T1 — exact probes of repository paths known on other machines.
     const probes = probeRootsFor(machineId, rows)
     if (probes.length > 0) {
-      collect(await this.deps.scanRepos(probes, { includeHome: false, maxDepth: 0 }, machineId))
+      const result = await scanRepos(probes, { includeHome: false, maxDepth: 0 }, machineId)
+      if ('reason' in result) return result
+      collect(result)
     }
-
-    // T2 — shallow walk around everything known on this machine so far.
-    const knownOnMachine = [
+    // T2 — shallow walk around this machine's known paths.
+    const adjacent = adjacentRootsFor([
       ...rows.filter((r) => r.machineId === machineId).map((r) => r.path),
       ...Array.from(found.values(), (repo) => repo.path),
-    ]
-    const adjacent = adjacentRootsFor(knownOnMachine)
+    ])
     if (adjacent.length > 0) {
-      collect(await this.deps.scanRepos(adjacent, { includeHome: false, maxDepth: 2 }, machineId))
+      const result = await scanRepos(adjacent, { includeHome: false, maxDepth: 2 }, machineId)
+      if ('reason' in result) return result
+      collect(result)
     }
-
     // T3 — bounded home sweep, explicit scans only.
     if (opts.deep) {
-      collect(await this.deps.scanRepos([], { includeHome: true, maxDepth: 4 }, machineId))
+      const result = await scanRepos([], { includeHome: true, maxDepth: 4 }, machineId)
+      if ('reason' in result) return result
+      collect(result)
     }
 
     // Heal a moved repo BEFORE classifying (POD-1498): the stale row would otherwise
