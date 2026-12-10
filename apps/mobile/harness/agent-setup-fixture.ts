@@ -2,6 +2,11 @@
 
 import type { MachineModel } from '@podium/client-graph'
 import { type AgentSetupOptions, AgentSetupView } from '@podium/client-graph/agent-setup-view'
+import {
+  type HarnessCommandAsk,
+  HarnessCommandsFixture,
+  type HarnessFixtureAnswer,
+} from '@podium/client-graph/harness-commands-fixture'
 import { MachineHarness } from '@podium/client-graph/machine-harness'
 import {
   type AgentInventory,
@@ -11,11 +16,7 @@ import {
   type Inventory,
   type SessionId,
 } from '@podium/model'
-import {
-  CAP_HARNESS_INSTALL_CANCEL,
-  type HarnessAction,
-  type HarnessActionResult,
-} from '@podium/protocol'
+import type { HarnessAction, HarnessActionResult } from '@podium/protocol'
 import { observable, observableRef, runInAction } from 'mobx'
 
 export class SetupMachine {
@@ -25,13 +26,21 @@ export class SetupMachine {
   use = 'granted' as const
   readonly serviceAssignment = { server: false, agentExecution: true }
   readonly availability = { epoch: 'fixture', daemon: true, server: false, supervisor: true }
-  @observableRef accessor deliveryCaps: readonly string[] = [CAP_HARNESS_INSTALL_CANCEL]
   @observableRef accessor inventory: Inventory | undefined
+  /** The harness actions asked of this machine, as machine commands (POD-8074). */
+  readonly commands: HarnessCommandsFixture
+  get commandStatuses() {
+    return this.commands.commandStatuses
+  }
   readonly harnessInstalls = BUILTIN_HARNESS_KINDS.map(
     (kind) => new MachineHarness(this as unknown as MachineModel, kind),
   )
-  constructor(agents = setupAgents()) {
+  constructor(agents = setupAgents(), onAsk?: (ask: HarnessCommandAsk) => void) {
     this.inventory = { os: 'linux', arch: 'x64', tools: [], agents }
+    this.commands = new HarnessCommandsFixture({
+      online: () => this.online,
+      ...(onAsk ? { onAsk } : {}),
+    })
   }
   patch(kind: BuiltinHarnessKind, patch: Partial<AgentInventory>) {
     runInAction(() => {
@@ -107,12 +116,15 @@ export function setupFixture(
     agents?: AgentInventory[]
   } = {},
 ) {
-  const machine = new SetupMachine(options.agents)
+  /** Every ask, read or command, in order; a test answers each as the machine would. */
   const actions: {
     harness: BuiltinHarnessKind
     action: HarnessAction
-    resolve: (value: HarnessActionResult) => void
+    resolve: (value: HarnessActionResult & HarnessFixtureAnswer) => void
   }[] = []
+  const machine = new SetupMachine(options.agents, (ask) =>
+    actions.push({ harness: ask.harness, action: ask.action, resolve: ask.resolve }),
+  )
   const logins: { resolve: (value: { sessionId: SessionId }) => void }[] = []
   const saves: Partial<Record<BuiltinHarnessKind, string>>[] = []
   const client: AgentSetupOptions['client'] = {
@@ -128,11 +140,7 @@ export function setupFixture(
           ),
       },
     },
-    harnessInstalls: {
-      action: {
-        mutate: (input) => new Promise((resolve) => actions.push({ ...input, resolve })),
-      },
-    },
+    ...machine.commands.transport,
     credentials: { login: { mutate: () => new Promise((resolve) => logins.push({ resolve })) } },
   }
   const view = new AgentSetupView({

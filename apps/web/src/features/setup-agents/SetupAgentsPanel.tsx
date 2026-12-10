@@ -1127,13 +1127,9 @@ const Answers = observer(function Answers({ detail }: { detail: AgentSetupDetail
           ) : (
             changes.map((change) => (
               <div key={change.id} className="rounded-md border border-border p-2 text-xs">
-                <p className="m-0 font-mono break-all">{change.file}</p>
+                <p className="m-0 font-mono break-all">{change.path}</p>
                 <p className="m-0 mt-1 text-muted-foreground">
-                  {change.edit.kind === 'owned-file'
-                    ? 'File created by Podium'
-                    : change.edit.kind === 'hook-handlers'
-                      ? `Podium’s hooks for ${change.edit.events.length} events`
-                      : `${change.edit.path.join('.')} = ${JSON.stringify(change.edit.value)}`}
+                  {change.summary}
                 </p>
                 {change.status && (
                   <p className="m-0 mt-1 text-muted-foreground">

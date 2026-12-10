@@ -445,16 +445,29 @@ describe('machine installs verbs', () => {
     }
     expect(await runMachineCli(['installs', 'list', 'studio'], client)).toContain('your install')
   })
-  it('surfaces a failed daemon action as a CLI failure', async () => {
-    const client = {
-      ...fakeClient([studio]),
-      harnessInstalls: {
-        action: { mutate: async () => ({ ok: false, error: 'vendor unavailable' }) },
-      },
-    }
+  it('surfaces a failed machine command as a CLI failure, with the machine’s words', async () => {
+    const { client } = commandClient([studio], {
+      status: 'failed',
+      error: { code: 'check-failed', message: 'The machine could not reach the vendor.' },
+      result: { detail: 'vendor unavailable' },
+    })
     await expect(
-      runMachineCli(['installs', 'install', 'studio', 'codex', '--json'], client),
+      runMachineCli(['installs', 'install', 'studio', 'codex', '--json'], client, NOW, () => {}),
     ).rejects.toThrow('vendor unavailable')
+  })
+  it('says it waits for an offline machine, then reports how the command ended', async () => {
+    const { client } = commandClient([{ ...studio, online: false }], {
+      status: 'succeeded',
+      result: { outcome: 'installed', version: '1.2.3' },
+      firstPending: true,
+    })
+    const notes: string[] = []
+    expect(
+      await runMachineCli(['installs', 'install', 'studio', 'codex'], client, NOW, (line) =>
+        notes.push(line),
+      ),
+    ).toBe('codex: installed 1.2.3')
+    expect(notes).toEqual(['waiting for studio'])
   })
   it('lists the reported state with and without JSON', async () => {
     const client = fakeClient([studio])
@@ -470,19 +483,85 @@ describe('machine installs verbs', () => {
     'pause',
     'resume',
     'remove',
-  ] as const)('%s works with and without JSON', async (action) => {
-    const mutate = vi.fn(async () => ({ ok: true, outcome: 'confirmed' }))
-    const client = { ...fakeClient([studio]), harnessInstalls: { action: { mutate } } }
-    expect(await runMachineCli(['installs', action, 'studio', 'codex'], client)).toContain(
+  ] as const)('%s creates one machine command per harness and waits for it', async (action) => {
+    const { client, created } = commandClient([studio], {
+      status: 'succeeded',
+      result: { outcome: 'confirmed' },
+    })
+    expect(await runMachineCli(['installs', action, 'studio', 'codex'], client, NOW, () => {})).toContain(
       'codex: confirmed',
     )
     const result = JSON.parse(
-      await runMachineCli(['installs', action, 'studio', 'codex', '--json'], client),
+      await runMachineCli(['installs', action, 'studio', 'codex', '--json'], client, NOW, () => {}),
     )
     expect(result).toMatchObject({ ok: true, data: { results: [{ harness: 'codex', ok: true }] } })
-    expect(mutate).toHaveBeenCalledWith({ action, machineId: studio.id, harness: 'codex' })
+    expect(created).toHaveLength(2)
+    expect(created[0]).toMatchObject({
+      kind: `harness.${action}`,
+      target: { kind: 'machine', id: studio.id },
+      input: { harness: 'codex' },
+    })
   })
 })
+
+/** A client whose `sync.submit` creates machine commands and whose `effects.wait` ends them. */
+function commandClient(
+  machines: MachineWire[],
+  end: {
+    status: string
+    result?: unknown
+    error?: { code: string; message: string }
+    firstPending?: boolean
+  },
+) {
+  const created: { id: string; kind: string; target: unknown; input: unknown }[] = []
+  const reads = new Map<string, number>()
+  const reply = (id: string) => {
+    const read = (reads.get(id) ?? 0) + 1
+    reads.set(id, read)
+    const command = created.find((each) => each.id === id)
+    const pending = end.firstPending === true && read === 1
+    return {
+      record: {
+        id,
+        kind: command?.kind ?? 'harness.install',
+        target: command?.target,
+        cancelRequested: false,
+        createdAt: '2026-08-02T12:00:00.000Z',
+        updatedAt: '2026-08-02T12:00:00.000Z',
+        revision: read,
+        ...(pending || end.result === undefined ? {} : { result: end.result }),
+        effect: {
+          status: pending ? 'pending' : end.status,
+          ...(pending || !end.error ? {} : { error: end.error }),
+        },
+      },
+      machineOnline: machines[0]?.online,
+      machineName: machines[0]?.name,
+    }
+  }
+  const client: MachineClient = {
+    ...fakeClient(machines),
+    sync: {
+      submit: {
+        mutate: async (input) => {
+          created.push(input.input as (typeof created)[number])
+          return {
+            outcome: 'applied',
+            result: null,
+            receipt: { feedId: 'f', epoch: 'e', seq: 1 },
+            replayed: false,
+          }
+        },
+      },
+    },
+    effects: {
+      wait: { query: async (input: unknown) => reply((input as { id: string }).id) },
+      list: { query: async () => [] },
+    },
+  }
+  return { client, created }
+}
 
 it.each(['changes', 'home-info'])('%s reads through askMachine', async (action) => {
   const query = vi.fn(async () => ({
@@ -493,7 +572,7 @@ it.each(['changes', 'home-info'])('%s reads through askMachine', async (action) 
   const client = {
     ...fakeClient([studio]),
     machineQueries: { ask: { query } },
-    harnessInstalls: { action: { mutate } },
+    sync: { submit: { mutate } },
   }
   expect(await runMachineCli(['installs', action, studio.id, 'codex'], client)).toContain(
     'codex: confirmed',

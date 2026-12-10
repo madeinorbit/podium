@@ -150,7 +150,7 @@ describe('phone agent setup', () => {
     expect(screen.getAllByRole('progressbar')).toHaveLength(3)
     expect(screen.queryByRole('button', { name: 'Install 2 agents' })).toBeNull()
   })
-  it('uses the shared install step, becomes indeterminate for a new file, and cancels explicitly', () => {
+  it('uses the shared install step, becomes indeterminate for a new file, and cancels explicitly', async () => {
     const { machine, actions } = mount()
     expect(
       screen
@@ -183,20 +183,32 @@ describe('phone agent setup', () => {
         .getAttribute('aria-valuenow'),
     ).toBeNull()
     expect(actions).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel install OpenCode' }))
-    expect(actions.at(-1)?.action).toBe('cancel-install')
-  })
-  it('keeps older daemons on an indeterminate bar without offering cancel', () => {
-    const fixture = setupFixture()
-    runInAction(() => {
-      fixture.machine.deliveryCaps = []
+    // The person's install is a machine command: its record takes the cancel (POD-8074).
+    await act(async () => {
+      await machine.commands.transport.sync.submit.mutate({
+        mutationId: 'mut_fixture' as never,
+        command: 'effects.create',
+        version: 1,
+        input: {
+          id: 'eff_opencode',
+          kind: 'harness.install',
+          target: { kind: 'machine', id: machine.id },
+          input: { harness: 'opencode' },
+        },
+      })
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel install OpenCode' }))
+    await act(async () => {})
+    expect(machine.commands.cancels).toEqual(['eff_opencode'])
+  })
+  it('offers no cancel for an install this person did not ask for', () => {
+    const fixture = setupFixture()
     fixture.machine.patch('opencode', { install: { managed: { paused: false, installing: {} } } })
     render(<AgentSetupPanel view={fixture.view} onClose={() => {}} />)
     expect(screen.getAllByRole('progressbar')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Cancel install OpenCode' })).toBeNull()
   })
-  it('shows checking before inventory and refuses actions offline', () => {
+  it('shows checking before inventory, and queues an install for an offline machine', async () => {
     const { view, machine, actions } = setupFixture()
     runInAction(() => {
       machine.inventory = undefined
@@ -212,8 +224,13 @@ describe('phone agent setup', () => {
     render(<AgentSetupPanel view={offline.view} onClose={() => {}} />)
     expect(
       screen.getByRole('checkbox', { name: 'Install Codex' }).getAttribute('aria-disabled'),
-    ).toBe('true')
+    ).not.toBe('true')
     expect(actions).toEqual([])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Install Codex' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install Codex' }))
+    await act(async () => {})
+    expect(offline.actions.map((ask) => ask.action)).toEqual(['install'])
+    expect(screen.getAllByText(/Waiting for the machine/).length).toBeGreaterThan(0)
   })
   it('moves failures into Didn’t install and lets the person retry', async () => {
     const { actions } = mount()

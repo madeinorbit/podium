@@ -6,6 +6,7 @@
  */
 import type { MachineModel } from '@podium/client-graph'
 import { AgentSetupView } from '@podium/client-graph/agent-setup-view'
+import { HarnessCommandsFixture } from '@podium/client-graph/harness-commands-fixture'
 import { MachineHarness } from '@podium/client-graph/machine-harness'
 import {
   type AgentInventory,
@@ -133,11 +134,17 @@ function fleet(): AgentInventory[] {
   return [claude, antigravity, cursor, pi, codex, opencode, grok]
 }
 
+const commands = new HarnessCommandsFixture({
+  onAsk: (ask) => ask.resolve({ ok: true, outcome: 'done' }),
+})
 class FixtureMachine {
   readonly id = asMachineId('fixture-machine')
   readonly name = 'Research machine'
   readonly online = true
   readonly use = 'granted' as const
+  get commandStatuses() {
+    return commands.commandStatuses
+  }
   @observableRef accessor inventory: Inventory = {
     os: 'linux',
     arch: 'arm64',
@@ -167,9 +174,8 @@ const view = new AgentSetupView({
         }),
       },
     },
-    harnessInstalls: {
-      action: { mutate: async () => ({ ok: true, outcome: 'confirmed' }) as never },
-    },
+    // Harness actions are machine commands (POD-8074): this page's machine answers each at once.
+    ...commands.transport,
     credentials: { login: { mutate: async () => ({ sessionId: asSessionId('login') }) } },
   },
   preferences: {

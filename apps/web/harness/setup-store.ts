@@ -104,26 +104,69 @@ const trpc = {
     },
   },
   credentials: { list: { query: async () => [] } },
-  harnessInstalls: {
-    action: {
-      async mutate({ harness }: { harness: string }) {
+  // Every harness action is a machine command (POD-8074): its record shows on the machine
+  // and ends once the fixture's install has.
+  sync: {
+    submit: {
+      async mutate({ command, input }: { command: string; input: CommandCreate }) {
+        if (command !== 'effects.create' || input.kind !== 'harness.install')
+          return { outcome: 'applied', result: null, receipt, replayed: false }
+        const harness = input.input.harness
         const agent = machine.inventory.agents.find((agent) => agent.kind === harness)
         if (!agent) throw new Error('Unknown harness')
+        publishCommand(input, 'running')
         agent.install = { managed: { paused: false, installing: { version: '1.0.0' } } }
         publishMachine()
-        await new Promise((resolve) => setTimeout(resolve, 1800))
-        agent.installed = true
-        agent.install = {
-          managed: {
-            paused: false,
-            active: { path: `/state/harnesses/${harness}/1/tool`, version: '1.0.0', release: 1 },
-          },
-        }
-        publishMachine()
-        return { ok: true, outcome: 'confirmed' }
+        void (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1800))
+          agent.installed = true
+          agent.install = {
+            managed: {
+              paused: false,
+              active: { path: `/state/harnesses/${harness}/1/tool`, version: '1.0.0', release: 1 },
+            },
+          }
+          publishMachine()
+          publishCommand(input, 'succeeded', { outcome: 'installed', version: '1.0.0' })
+        })()
+        return { outcome: 'applied', result: null, receipt, replayed: false }
       },
     },
   },
+}
+interface CommandCreate {
+  readonly id: string
+  readonly kind: string
+  readonly target: { readonly kind: string; readonly id: string }
+  readonly input: { readonly harness: string }
+}
+const receipt = { feedId: 'fixture', epoch: 'fixture', seq: 0 }
+let commandRevision = 0
+function publishCommand(create: CommandCreate, status: 'running' | 'succeeded', result?: unknown) {
+  const at = new Date().toISOString()
+  pool.apply({
+    type: 'update',
+    rows: [
+      {
+        kind: 'effect',
+        id: create.id,
+        value: {
+          id: create.id,
+          kind: create.kind,
+          target: create.target,
+          input: create.input,
+          ...(result === undefined ? {} : { result }),
+          cancelRequested: false,
+          effect: { status, attempts: 1 },
+          machineId: machine.id,
+          createdBy: 'demo',
+          createdAt: at,
+          updatedAt: at,
+          revision: ++commandRevision,
+        } as never,
+      },
+    ],
+  })
 }
 export const useSettingsClient = () => ({ trpc, uiState }) as never
 export const useSettingsTrpc = () => trpc as never

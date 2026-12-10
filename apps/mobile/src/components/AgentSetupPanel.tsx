@@ -511,13 +511,9 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
           ) : (
             detail.changes.map((change) => (
               <View key={change.id} style={styles.change}>
-                <Text style={styles.body}>{change.file}</Text>
+                <Text style={styles.body}>{change.path}</Text>
                 <Text style={styles.caption}>
-                  {change.edit.kind === 'owned-file'
-                    ? 'File created by Podium'
-                    : change.edit.kind === 'hook-handlers'
-                      ? `Podium’s hooks for ${change.edit.events.length} events`
-                      : `${change.edit.path.join('.')} = ${JSON.stringify(change.edit.value)}`}
+                  {change.summary}
                 </Text>
                 {change.status ? (
                   <Text style={styles.caption}>

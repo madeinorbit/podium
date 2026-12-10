@@ -11,8 +11,13 @@ import {
   harnessInstallBlock,
 } from '@podium/harness/browser'
 import {
+  HARNESS_COMMAND_KINDS,
+  type HarnessCommandChange,
+  type HarnessCommandResult,
   HarnessAction,
   type HarnessActionResult,
+  type HarnessHomeChange,
+  type HarnessInstallAction,
   InstallHarness,
   MACHINE_QUERY_KINDS,
 } from '@podium/protocol'
@@ -37,7 +42,15 @@ import {
  * and no inventory, because the server did not send any.
  */
 
-import { makeRelayIssueClient } from '@podium/issue-client'
+import { randomUUID } from 'node:crypto'
+import {
+  type CommandRecordReply,
+  type CommandStatusClient,
+  commandText,
+  makeRelayIssueClient,
+  readCommand,
+  waitForCommand,
+} from '@podium/issue-client'
 import {
   type AgentInventory,
   type Inventory,
@@ -62,7 +75,8 @@ type Mutation = { mutate(input?: unknown): Promise<unknown> }
  */
 export interface MachineClient extends SyncSubmitTransport {
   machineQueries?: MachineQueryApi['machineQueries']
-  harnessInstalls?: { action: { mutate(input: unknown): Promise<HarnessActionResult> } }
+  /** A harness action's machine command record (POD-8074). */
+  effects?: CommandStatusClient['effects']
   machines: {
     list?: Proc
     listWithRepos: Proc
@@ -306,10 +320,75 @@ export function selectMachine(machines: MachineWire[], selector: string): Machin
   )
 }
 
+/** How long one harness action is waited for: past an install's own 30 minutes on the machine. */
+export const HARNESS_ACTION_WAIT_S = 35 * 60
+
+/** One harness's answer, from a machine query or its machine command's record. */
+interface HarnessCliResult {
+  readonly harness: string
+  readonly ok: boolean
+  readonly outcome?: string
+  readonly error?: string
+  readonly version?: string
+  readonly pendingSessions?: number
+  readonly homeExists?: boolean
+  readonly conversations?: HarnessActionResult['conversations']
+  readonly changes?: readonly (HarnessHomeChange | HarnessCommandChange)[]
+  /** The command record, to follow with `podium command show <id> --wait`. */
+  readonly commandId?: string
+}
+
+/** A command's record as this command line reports it. */
+function resultOfCommand(harness: string, reply: CommandRecordReply): HarnessCliResult {
+  const { record } = reply
+  const result = (record.result ?? {}) as HarnessCommandResult
+  const facts = {
+    harness,
+    commandId: record.id,
+    ...(result.version ? { version: result.version } : {}),
+    ...(result.pendingSessions ? { pendingSessions: result.pendingSessions } : {}),
+    ...(result.changes ? { changes: result.changes } : {}),
+  }
+  if (record.effect.status === 'succeeded')
+    return { ok: true, ...(result.outcome ? { outcome: result.outcome } : {}), ...facts }
+  const text = commandText(reply)
+  const ended = ['failed', 'cancelled', 'expired', 'unknown'].includes(record.effect.status)
+  return {
+    ok: false,
+    outcome: record.effect.error?.code ?? record.effect.status,
+    error: [
+      text.line,
+      ...(text.detail ?? []),
+      ...(ended ? [] : [`Follow it with: podium command show ${record.id} --wait`]),
+    ].join('\n'),
+    ...facts,
+  }
+}
+
+/** One of Podium's edits: a file, the kind of edit and, for a read, the key it wrote. */
+function changeLine(change: HarnessHomeChange | HarnessCommandChange): string {
+  const path = 'file' in change ? change.file : change.path
+  const edit = 'edit' in change ? change.edit : { kind: change.kind }
+  const what =
+    edit.kind === 'owned-file'
+      ? 'file created by Podium'
+      : edit.kind === 'hook-handlers'
+        ? 'events' in edit
+          ? `Podium’s hooks for ${edit.events.length} events`
+          : 'Podium’s hooks'
+        : 'path' in edit
+          ? `${edit.path.join('.')} = ${JSON.stringify(edit.value)}`
+          : edit.kind === 'json-key'
+            ? 'a setting Podium added'
+            : 'an entry Podium added'
+  return `  ${path}: ${what}${change.status ? ` · ${change.status}` : ''}${change.reason ? ` · ${change.reason}` : ''}`
+}
+
 export async function runMachineCli(
   argv: string[],
   client: MachineClient,
   nowMs = Date.now(),
+  note: (line: string) => void = (line) => console.error(line),
 ): Promise<string> {
   if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') return machineHelpText()
   const invalid = argumentError(argv)
@@ -339,14 +418,14 @@ export async function runMachineCli(
     const kinds = harness
       ? [InstallHarness.parse(harness)]
       : agents.map((agent) => InstallHarness.parse(agent.kind))
-    const results = []
+    const results: HarnessCliResult[] = []
     for (const kind of kinds) {
-      let result: HarnessActionResult
       if (action === 'changes' || action === 'home-info') {
         if (!client.machineQueries)
           throw new MachineCliError('This server cannot answer machine queries. Update Podium.')
+        let answer: HarnessActionResult
         try {
-          result = await askMachine(
+          answer = await askMachine(
             { machineQueries: client.machineQueries },
             action === 'changes'
               ? MACHINE_QUERY_KINDS.harnessChanges
@@ -359,16 +438,28 @@ export async function runMachineCli(
             throw new MachineCliError(machineQueryReasonText(error, machine.name) ?? error.message)
           throw error
         }
-      } else {
-        if (!client.harnessInstalls)
-          throw new MachineCliError('This server cannot manage harness installs. Update Podium.')
-        result = await client.harnessInstalls.action.mutate({
-          machineId: machine.id,
-          harness: kind,
-          action,
-        })
+        results.push({ harness: kind, ...answer })
+        continue
       }
-      results.push({ harness: kind, ...result })
+      // Every action is a machine command (POD-8074): one record per harness, waited for here.
+      if (!client.effects)
+        throw new MachineCliError('This server cannot follow machine commands. Update Podium.')
+      const id = `eff_${randomUUID()}`
+      await submitNow(
+        client,
+        'effects.create',
+        {
+          id,
+          kind: HARNESS_COMMAND_KINDS[action as HarnessInstallAction],
+          target: { kind: 'machine', id: machine.id },
+          input: { harness: kind },
+        },
+        { action: `${action} ${kind}` },
+      )
+      const first = await readCommand(client, id)
+      if (first.machineOnline === false && first.record.effect.status === 'pending')
+        note(`waiting for ${first.machineName ?? machine.name}`)
+      results.push(resultOfCommand(kind, await waitForCommand(client, id, HARNESS_ACTION_WAIT_S)))
     }
     const ok = results.every((result) => result.ok)
     if (!ok)
@@ -385,10 +476,9 @@ export async function runMachineCli(
         data: { machineId: machine.id, results },
       })
     return results
-      .map((result) =>
-        result.ok
-          ? `${result.harness}: ${result.outcome ?? 'Podium’s changes'}${result.version ? ` ${result.version}` : ''}${result.pendingSessions ? ` (waiting for ${result.pendingSessions} running sessions; homes kept)` : ''}${result.changes ? `\n${result.changes.map((change) => `  ${change.file}: ${change.edit.kind === 'owned-file' ? 'file created by Podium' : change.edit.kind === 'hook-handlers' ? `Podium’s hooks for ${change.edit.events.length} events` : `${change.edit.path.join('.')} = ${JSON.stringify(change.edit.value)}`}${change.status ? ` · ${change.status}` : ''}${change.reason ? ` · ${change.reason}` : ''}`).join('\n') || '  No changes recorded.'}` : ''}`
-          : `${result.harness}: ${result.error ?? result.outcome ?? 'failed'}`,
+      .map(
+        (result) =>
+          `${result.harness}: ${result.outcome ?? 'Podium’s changes'}${result.version ? ` ${result.version}` : ''}${result.pendingSessions ? ` (waiting for ${result.pendingSessions} running sessions; homes kept)` : ''}${result.changes ? `\n${result.changes.map(changeLine).join('\n') || '  No changes recorded.'}` : ''}`,
       )
       .join('\n')
   }

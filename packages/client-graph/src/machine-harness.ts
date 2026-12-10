@@ -8,8 +8,9 @@ import {
 } from '@podium/harness/browser'
 import { lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, HarnessInstallProgress } from '@podium/model'
-import { CAP_HARNESS_INSTALL_CANCEL, type HarnessAction } from '@podium/protocol'
+import { HARNESS_COMMAND_KINDS, type HarnessAction } from '@podium/protocol'
 import { compareShallow } from 'mobx'
+import type { EffectModel } from './models'
 import type { MachineModel } from './synced-models'
 
 /** A running install as the machine reports it (POD-7471). */
@@ -115,14 +116,21 @@ export class MachineHarness {
       ...(error.version !== undefined ? { version: error.version } : {}),
     }
   }
-  /** A running install can be stopped: the machine says it supports a cancel. */
-  @lazy get canCancel(): boolean {
-    return (
-      this.state === 'installing' &&
-      this.machine.online &&
-      this.machine.use === 'granted' &&
-      (this.machine.deliveryCaps?.includes(CAP_HARNESS_INSTALL_CANCEL) ?? false)
+  /**
+   * The person's install of this harness that has not ended (POD-8074): its machine command's
+   * record, waiting for the machine or running. The newest first.
+   */
+  @lazy get installCommand(): EffectModel | undefined {
+    return this.machine.commandStatuses.find(
+      (record) =>
+        record.kind === HARNESS_COMMAND_KINDS.install &&
+        record.inFlight &&
+        (record.input as { harness?: unknown } | undefined)?.harness === this.kind,
     )
+  }
+  /** That install can be stopped now: its record's own cancel rule (any time until it ends). */
+  @lazy get canCancel(): boolean {
+    return this.installCommand?.canCancel ?? false
   }
   /** Podium manages this harness but has no release that runs: a failed first install. */
   @lazy get noUsableRelease(): boolean {
@@ -151,16 +159,19 @@ export class MachineHarness {
   @lazy get updateNotice(): string | undefined {
     return this.managed ? this.inventory?.management?.updateNotice : undefined
   }
-  /** The row's actions can run. While installing only `cancel-install` can, gated by {@link canCancel}. */
+  /**
+   * The row's actions can be asked for. An action is a machine command (POD-8074): one asked
+   * while the machine is offline waits for it. A running install's cancel is {@link canCancel}.
+   */
   @lazy get canAct(): boolean {
-    return (
-      this.machine.online &&
-      this.machine.use === 'granted' &&
-      !['installing', 'removing'].includes(this.state)
-    )
+    return this.machine.use === 'granted' && !['installing', 'removing'].includes(this.state)
+  }
+  /** The two reads (`home-info`, `changes`) ask the machine itself: it must be online. */
+  @lazy get canRead(): boolean {
+    return this.canAct && this.machine.online
   }
   @lazy({ equals: compareShallow }) get actions(): readonly HarnessAction[] {
-    if (this.state === 'installing') return this.canCancel ? ['cancel-install'] : []
+    if (this.state === 'installing') return []
     if (this.state === 'removing') return []
     if (this.state === 'shared') return ['remove']
     const actions: HarnessAction[] = []
@@ -190,8 +201,6 @@ export class MachineHarness {
           : this.hasOwn
             ? 'Install for Podium'
             : 'Install'
-      case 'cancel-install':
-        return 'Cancel install'
       case 'check':
         return 'Check now'
       case 'back':
