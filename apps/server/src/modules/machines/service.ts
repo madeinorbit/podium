@@ -1576,7 +1576,11 @@ export class MachinesService {
     grant: PairingGrant,
     byAdmin = false,
   ): Promise<string> {
-    return credentials.withMachineTransition(this.enrollmentHost, id, async () => {
+    // The row and incarnation read, the decision and the code's insert are one write
+    // transaction (`machine_pairing_codes` is a workspace table): a revoke or replacement
+    // that commits first is read here; one that commits after changes the incarnation the
+    // code is bound to, and the pair refuses it.
+    return await this.deps.store.transact(async () => {
       const row = await this.deps.store.machines.getMachine(id)
       if (!row?.revokedAt)
         throw new TRPCError({
@@ -2840,7 +2844,6 @@ export class MachinesService {
     if (opts.skipRowDelete) return
     await machineTransition(
       this.enrollmentHost,
-      [id],
       async () => {
         const now = new Date().toISOString()
         await this.deps.store.transact(async () => {
@@ -2864,8 +2867,10 @@ export class MachinesService {
         })
       },
       async () => {
-        // The local refresh retires the transports after the commit, including
-        // connections held by another process. A rollback never reaches it.
+        // The local refresh of the machine rows retires the transports after the commit,
+        // in every process, the one holding the daemon's link included: this step does
+        // not. It only tells this process's listeners (the telemetry machine count); a
+        // process that dies before it loses nothing saved. A rollback never reaches it.
         if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
       },
       'machines:revoke:announce',

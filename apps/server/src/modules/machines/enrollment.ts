@@ -41,86 +41,47 @@ export interface DaemonAuthenticationOptions {
   readonly source?: 'supervisor' | 'legacy-daemon'
 }
 
-const transitions = new WeakMap<EnrollmentHost, Map<MachineId, Promise<void>>>()
-
-/** Serialize credential transitions before inspecting or consuming a one-use code. */
-export async function withMachineTransition<T>(
-  host: EnrollmentHost,
-  id: MachineId,
-  run: () => Promise<T>,
-): Promise<T> {
-  let pending = transitions.get(host)
-  if (!pending) {
-    pending = new Map()
-    transitions.set(host, pending)
-  }
-  const previous = pending.get(id) ?? Promise.resolve()
-  let release!: () => void
-  const held = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const tail = previous.then(() => held)
-  pending.set(id, tail)
-  await previous
-  try {
-    return await run()
-  } finally {
-    release()
-    if (pending.get(id) === tail) pending.delete(id)
-  }
-}
-
 /**
  * A custody transition: its database write, then the steps outside the database
- * (retiring a daemon's transports, the clients' `machinesChanged`).
+ * (`machinesChanged` on this process's bus).
  *
- * Outside a unit of work, both run under the machine's transition lock, as they
- * always did. INSIDE one (the sync write entry point, POD-6417) the lock cannot
- * be held: a daemon hello holds it while it waits for the write lane, which the
- * open unit holds, and each would wait on the other. The write is serialized by
- * the unit itself (one writer at a time), and the outside steps run after the
- * commit, under the lock, and never on a rollback (ADR 2 D10). A hello that read
- * the row before the commit has attached by the time the lock is free, so the
- * retirement after it still reaches its transports.
+ * No lock in this process's memory orders transitions of one machine: any number of
+ * server processes serve them. Each `write` reads the rows its decision rests on inside
+ * its own write transaction, which holds the workspace write lock, so of two transitions
+ * of one machine the second reads the first's commit and refuses or returns without a
+ * change (docs/agents/server-data.md, "One at a time across server processes").
+ *
+ * Outside a unit of work, `write` opens its own transaction and `outside` runs after
+ * it. INSIDE one (the sync write entry point, POD-6417) `outside` runs after the
+ * unit's commit and never on a rollback (ADR 2 D10). The outside steps change only this
+ * process's memory: a process that dies before them loses nothing saved, and every
+ * other process learns of the change from its local refresh of the machine rows.
  */
 export async function machineTransition(
   host: EnrollmentHost,
-  ids: readonly MachineId[],
   write: () => Promise<void>,
   outside: () => Promise<void>,
   label: string,
 ): Promise<void> {
-  // Stable ordering prevents opposing A→B/B→A requests from deadlocking.
-  const sorted = [...new Set(ids)].sort()
-  const locked = (run: () => Promise<void>): Promise<void> =>
-    sorted.reduceRight<() => Promise<void>>(
-      (inner, id) => () => withMachineTransition(host, id, inner),
-      run,
-    )()
   const save = () =>
     host.deps.compareMachineRecords ? host.deps.compareMachineRecords(write) : write()
   if (spanOpen()) {
     await save()
-    afterCommit(async () => await locked(outside), label)
+    afterCommit(outside, label)
     return
   }
-  await locked(async () => {
-    await save()
-    await outside()
-  })
+  await save()
+  await outside()
 }
 
+/** How the enrolment transaction of a pair ended. */
+type Enrolment = 'enrolled' | 'replaced' | 'taken' | 'minter'
+
+/**
+ * Pair or hello. Pair decides on the machine row it reads inside the enrolment
+ * transaction; hello writes no decision (see below).
+ */
 export async function authenticateDaemon(
-  host: EnrollmentHost,
-  frame: MachineAuthenticationFrame,
-  options: DaemonAuthenticationOptions = {},
-) {
-  return withMachineTransition(host, frame.machineId, () =>
-    authenticateDaemonUnlocked(host, frame, options),
-  )
-}
-
-async function authenticateDaemonUnlocked(
   host: EnrollmentHost,
   frame: MachineAuthenticationFrame,
   options: DaemonAuthenticationOptions = {},
@@ -152,6 +113,8 @@ async function authenticateDaemonUnlocked(
     // Existence check BEFORE redeem: a collision must not burn a single-use code.
     // The peer proposed this id; the directory decides, and an existing row is a
     // hard no — otherwise a valid pair code rebinds someone else's tokenHash.
+    // These early reads only spare the code: the enrolment below decides on the
+    // row it reads again inside its own transaction.
     const existing = await deps.store.machines.getMachine(frame.machineId)
     const proposedGrant = await deps.pairing.peek?.(frame.code)
     if (
@@ -178,6 +141,10 @@ async function authenticateDaemonUnlocked(
     ) {
       return { ok: false, reason: 'replacement credential has changed' }
     }
+    // The code is used up here, in its own statement, whatever follows (single use):
+    // never inside the enrolment transaction, whose rollback would give it back. A
+    // process that dies between this redeem and the enrolment commit leaves the code
+    // used and no machine row; the person mints a new code.
     const pairingGrant = await deps.pairing.redeem(frame.code)
     if (!pairingGrant) {
       return { ok: false, reason: 'invalid or expired code' }
@@ -203,7 +170,7 @@ async function authenticateDaemonUnlocked(
     }
     const now = new Date().toISOString()
     const publicKey = frame.publicKey
-    const enrolled = await deps.store.transact(async (): Promise<boolean | 'minter'> => {
+    const enrolled = await deps.store.transact(async (): Promise<Enrolment> => {
       // Re-read in the enrollment transaction: minting a code does not freeze eligibility.
       // `get` answers nothing for a disabled or removed member, and a code minted
       // before any change to the minter's authority is no longer theirs (POD-6883).
@@ -215,24 +182,32 @@ async function authenticateDaemonUnlocked(
           pairingGrant.ownerAuthzGeneration
       )
         return 'minter'
+      // The decision rests on this read, under the workspace write lock: a pair or a
+      // revoke that committed since the early check is seen here. A live row, or a
+      // retained revoked row this grant does not name, is never enrolled over; a grant
+      // that names a row which is gone enrols nothing either.
+      const current = await deps.store.machines.getMachine(frame.machineId)
+      const replacing = pairingGrant.replaceMachineId === frame.machineId
+      if (current ? !current.revokedAt || !replacing : pairingGrant.replaceMachineId !== undefined)
+        return 'taken'
       if (
-        existing &&
-        (await deps.store.machines.custodian(existing.id)) !== ownerUserId &&
+        current &&
+        (await deps.store.machines.custodian(current.id)) !== ownerUserId &&
         (pairingGrant.clientRegistration !== undefined || member.role !== 'admin')
       )
-        return false
+        return 'taken'
       const changed = await deps.store.machines.enrollMachine(
         {
           id: frame.machineId,
-          name: pairingGrant.clientRegistration && existing ? existing.name : name,
+          name: pairingGrant.clientRegistration && current ? current.name : name,
           hostname: frame.hostname,
           tokenHash: '',
           credentialKind: 'ed25519',
           publicKey,
           ownerUserId,
           podiumManaged:
-            pairingGrant.clientRegistration && existing
-              ? existing.podiumManaged
+            pairingGrant.clientRegistration && current
+              ? current.podiumManaged
               : (pairingGrant.podiumManaged ?? true),
           assignment: pairingGrant.clientRegistration
             ? { server: false, agentExecution: false }
@@ -246,25 +221,35 @@ async function authenticateDaemonUnlocked(
             requestId: frame.machineId,
           },
         },
-        existing?.revokedAt ?? undefined,
+        // Bound to the revoked row as read here and to the grant's credential
+        // incarnation: a replacement that committed in between changes nothing.
+        current?.revokedAt ?? undefined,
         pairingGrant.replaceIncarnation,
       )
-      if (changed && existing)
+      if (!changed) return 'taken'
+      if (current)
         await deps.store.settingsAudit.append({
           command: 'machines.replace',
           outcome: 'applied',
           actorKind: 'user',
           actorId: ownerUserId,
           onBehalfOf: ownerUserId,
-          detail: { machineId: frame.machineId, previousRevokedAt: existing.revokedAt },
+          detail: { machineId: frame.machineId, previousRevokedAt: current.revokedAt },
           redactedPaths: [],
           createdAt: now,
         })
-      return changed
+      return current ? 'replaced' : 'enrolled'
     })
     if (enrolled === 'minter') return { ok: false, reason: 'invalid or expired code' }
-    if (!enrolled) return { ok: false, reason: 'machine id already registered' }
-    if (existing) host.retireIncarnation(frame.machineId)
+    if (enrolled === 'taken') return { ok: false, reason: 'machine id already registered' }
+    // After the commit, in this process only, and only a second safety. A replacement
+    // is accepted only for a REVOKED row, and when that revoke committed every
+    // process's local refresh of the machine rows already retired the machine's links
+    // (MachinesService.applyMachineWrite). During a link hand-over the old link may sit
+    // on another machine process, where the refresh of the replaced row only lifts the
+    // fence: the revoke retired that link already. A process that dies before this line
+    // loses nothing saved.
+    if (enrolled === 'replaced') host.retireIncarnation(frame.machineId)
 
     return {
       ok: true,
@@ -284,6 +269,10 @@ async function authenticateDaemonUnlocked(
       )
     : await deps.store.machines.getMachineByToken(frame.machineId, frame.token)
   if (verified) {
+    // Hello writes no decision: `touchMachine` only stamps `last_seen_at`. A revoke that
+    // commits after this read is caught by the credential fence the gateway took before
+    // the handshake (MachinesService.credentialFence) or, once attached, by the local
+    // refresh that retires a revoked machine's connections in every process.
     const row = await deps.store.machines.getMachine(frame.machineId)
     if (!row || row.revokedAt || row.supersededBy) return { ok: false, reason: HELLO_DENIED_REASON }
     if (
@@ -342,7 +331,6 @@ export async function transferMachineOwnership(
   const scopeAllowed = context.manage?.(id) !== false
   await machineTransition(
     host,
-    [id],
     async () => {
       await host.deps.store.transact(async () => {
         const machine = await host.deps.store.machines.getMachine(id)
@@ -406,7 +394,6 @@ export async function adoptMachine(
     throw new TRPCError({ code: 'NOT_FOUND', message: `unknown user: ${newOwnerUserId}` })
   await machineTransition(
     host,
-    [id],
     async () => {
       await host.deps.store.transact(async () => {
         const machine = await host.deps.store.machines.getMachine(id)
@@ -439,59 +426,58 @@ export async function adoptMachine(
 }
 
 /** One admin-authorized decision for client enrollment and retained revoked identity.
- * The same transition lock and replacement incarnation fence own later redemption. */
+ * The row read, the decision and the code's insert are one write transaction; the
+ * replacement incarnation the code carries fences its later redemption. */
 export async function mintClientRegistrationCode(
   host: EnrollmentHost,
   request: { machineId: MachineId; publicKey?: string },
   actor: UserId,
 ): Promise<string> {
-  return withMachineTransition(host, request.machineId, async () => {
-    const grant = await host.deps.store.transact(async () => {
-      if ((await host.deps.store.users.roleOf(actor)) !== 'admin')
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'client registration requires a current administrator',
-        })
-      if (request.publicKey !== undefined && !parseWirePublicKey(request.publicKey))
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'invalid retained machine key' })
-      const row = await host.deps.store.machines.getMachine(request.machineId)
-      if (row?.supersededBy)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'superseded machine identities cannot be re-enrolled',
-        })
-      if (row && !row.revokedAt)
-        throw new TRPCError({
-          code: 'CONFLICT',
-          message: 'machine already registered; reconnect with its retained credential',
-        })
-      const incarnation = row
-        ? await host.deps.store.machines.credentialIncarnation(request.machineId)
-        : undefined
-      if (row && (!request.publicKey || incarnation !== request.publicKey))
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'retained machine key does not match the revoked identity',
-        })
-      if (row && (await host.deps.store.machines.custodian(request.machineId)) !== actor)
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message:
-            'automatic client registration requires the current custodian; use explicit replacement',
-        })
-      return {
-        ownerUserId: actor,
-        podiumManaged: row?.podiumManaged ?? true,
-        copyAgentCredentials: false,
-        clientRegistration: request,
-        ...(row ? { replaceMachineId: request.machineId, replaceIncarnation: incarnation } : {}),
-      }
-    })
+  return await host.deps.store.transact(async () => {
+    if ((await host.deps.store.users.roleOf(actor)) !== 'admin')
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'client registration requires a current administrator',
+      })
+    if (request.publicKey !== undefined && !parseWirePublicKey(request.publicKey))
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'invalid retained machine key' })
+    const row = await host.deps.store.machines.getMachine(request.machineId)
+    if (row?.supersededBy)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'superseded machine identities cannot be re-enrolled',
+      })
+    if (row && !row.revokedAt)
+      throw new TRPCError({
+        code: 'CONFLICT',
+        message: 'machine already registered; reconnect with its retained credential',
+      })
+    const incarnation = row
+      ? await host.deps.store.machines.credentialIncarnation(request.machineId)
+      : undefined
+    if (row && (!request.publicKey || incarnation !== request.publicKey))
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'retained machine key does not match the revoked identity',
+      })
+    if (row && (await host.deps.store.machines.custodian(request.machineId)) !== actor)
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message:
+          'automatic client registration requires the current custodian; use explicit replacement',
+      })
     if (!host.deps.pairing)
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
         message: 'inbound pairing is disabled on this server',
       })
-    return await host.deps.pairing.mint(grant)
+    // The code's row joins this transaction (`machine_pairing_codes` is a workspace table).
+    return await host.deps.pairing.mint({
+      ownerUserId: actor,
+      podiumManaged: row?.podiumManaged ?? true,
+      copyAgentCredentials: false,
+      clientRegistration: request,
+      ...(row ? { replaceMachineId: request.machineId, replaceIncarnation: incarnation } : {}),
+    })
   })
 }

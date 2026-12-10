@@ -635,7 +635,7 @@ export const machineTransferOwnershipContract = {
   cli: { summary: 'Transfer machine ownership to another user' },
   conflict: 'cmd',
   conflictRule:
-    'One machine transition and database transaction order custody, grant removal and audit together',
+    'One write transaction reads the machine under the workspace write lock and orders custody, grant removal and audit together',
 } as const satisfies FleetCommandContract<typeof machineTransferOwnershipInput>
 
 /** Adopt an explicitly unowned machine. Existing custody changes through transfer. */
@@ -703,7 +703,7 @@ export const machineSupersedeContract = {
   },
   cli: { summary: 'Supersede an old machine identity with an explicitly named replacement' },
   conflictRule:
-    'Serialize both machine transitions; retire the old credential, cancel grants and append the audit in one database transaction',
+    'One write transaction reads both machines under the workspace write lock, retires the old credential, cancels grants and appends the audit',
 } as const satisfies FleetCommandContract<typeof machineSupersedeInput>
 
 /**

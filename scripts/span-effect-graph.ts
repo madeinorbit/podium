@@ -1572,6 +1572,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the machine-command half of a revocation (POD-7688), called inside the revoking transaction. The composition root binds it to `MachineCommandService.onMachineDeleted` (relay.ts): two UPDATEs that end the machine's commands, on the store connection and in the same unit of work, then the kind's ended handlers, which run in that transaction by contract and are classified as `CommandEndedHandler` below. The service forgets its in-memory link to the machine through `afterCommit`, so a revocation that rolls back still hands commands over; nothing is sent to the daemon from here.",
   },
+  'apps/server/src/hub/pairing.ts#PairingManager.now': {
+    kind: 'contained',
+    why: "the pairing manager's clock (`Date.now` unless a test injects one), read by `mint` for the code's creation and expiry times and its rate-limit window. It returns a number and touches nothing.",
+  },
+  'apps/server/src/hub/pairing.ts#PairingManager.randomCode': {
+    kind: 'contained',
+    why: "the pairing manager's code generator (`defaultCode`: eight characters from `randomBytes`, unless a test injects one), called by `mint` before the code's row is inserted in the caller's unit. It returns a string and touches nothing; a rolled-back code was never saved and is never shown.",
+  },
+  'apps/server/src/modules/machines/service.ts#PairingCodes.mint': {
+    kind: 'contained',
+    why: "a pairing code's mint, called inside the transaction that reads the machine row it is bound to (POD-8107: `mintReplacementPairingCode`, `mintClientRegistrationCode`). The composition root injects `PairingManager` (hub/pairing.ts): its `mint` inserts the code's row into the workspace table `machine_pairing_codes` and schedules the expiry job through `createOrJoinTransaction`, so both join the caller's unit and roll back with it; the job's wake-up waits for the outer commit. The per-owner rate-limit counter it bumps is this process's memory. Nothing is sent and nobody is told until the caller returns the code.",
+  },
   'packages/protocol/src/schema-digest.ts#<module>.<anonymous>': {
     kind: 'contained',
     why: "the zod-internal thunks the digest's structural walk calls — `def.shape()` for an object's fields and `def.getter()` for a lazy schema. They are declared as anonymous function types on the casts in this module, which is why they arrive as a port member with no owner. Both return SCHEMA OBJECTS and nothing else: the digest is computed at run time from the schemas themselves and is deliberately used to tell a human that a bundle and a server were built from different protocol source, never to refuse anything. Pure computation, no observer.",

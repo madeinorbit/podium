@@ -22,9 +22,10 @@ export async function supersedeMachine(
   }
   if (id === replacementId)
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'replacement must be a different machine' })
+  // Both rows are read inside the write transaction: of a supersede and a revoke,
+  // transfer or second supersede of either machine, the later one reads the earlier commit.
   await machineTransition(
     host,
-    [id, replacementId],
     async () => {
       await host.deps.store.transact(async () => {
         const old = await host.deps.store.machines.getMachine(id)
