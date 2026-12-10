@@ -208,6 +208,19 @@ afterEach(() => {
 })
 
 describe('workspace close decisions on both live sockets', () => {
+  it.each([
+    '/client',
+    '/feed',
+  ] as const)('keeps a %s limit visible while the other socket moves', (limited) => {
+    vi.useFakeTimers()
+    const h = setup()
+    h.up()
+    h.newest(limited).closedBy(WORKSPACE_CONNECTION_LIMIT_CLOSE.code)
+    h.newest(limited === '/client' ? '/feed' : '/client').closedBy(WORKSPACE_MOVED_CLOSE.code)
+    expect(h.state()).toBe('offline')
+    expect(h.live.connection.reason).toBe('connection-limit')
+  })
+
   for (const path of ['/client', '/feed'] as const) {
     for (const cold of [true, false]) {
       it.each([

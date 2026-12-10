@@ -325,7 +325,10 @@ export class ConnectionService {
       const skewMs = hub.clockSkewMs()
       const feed = this.feedSocketValue?.health()
       const state = connectionStateOf(health, hub.connected, feed)
-      const reason = health.reason ?? feed?.reason
+      const reason =
+        health.reason === 'connection-limit' || feed?.reason === 'connection-limit'
+          ? 'connection-limit'
+          : (health.reason ?? feed?.reason)
       const previous = live.connection
       // A state the feed socket decided began when the feed socket changed.
       const feedDecided = feed !== undefined && state === 'connecting' && hub.connected
