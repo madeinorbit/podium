@@ -12,7 +12,7 @@
  *   | operation loaders and memos            | per repository instance                        |
  *   | read-scope slots                       | per owner (repository or source object)        |
  *   | committed-row and table-write listeners| per workspace store and repository instance         |
- *   | machine enrolment transitions          | keyed by host object                           |
+ *   | machine credential fence and links     | per workspace (machines service instance)      |
  *   | perf principal digests                 | (workspace, principal)                         |
  *   | update coordinator maps                | install-level, by update id                    |
  *   | kind schemas                           | code; the generations are per workspace        |
@@ -59,7 +59,6 @@ import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type MachineRowSource, ownershipFromMachinesPerPass } from '../machine-access'
 import { ModelCatalog } from '../model-catalog'
-import { type EnrollmentHost, withMachineTransition } from '../modules/machines/enrollment'
 import { perfPrincipal } from '../modules/perf/principal'
 import { PerfRegistry } from '../modules/perf/registry'
 import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
@@ -414,37 +413,10 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect(await registry('a').resolve()).toEqual({ feedId: 'feed-1', epoch: 'epoch-a-bumped' })
   })
 
-  it('machine enrolment transitions are keyed by host: one machine id in two workspaces does not wait on the other', async () => {
-    const host = (): EnrollmentHost =>
-      ({
-        deps: {},
-        hasSupervisor: () => false,
-        retireIncarnation: () => {},
-      }) as unknown as EnrollmentHost
-    const hosts = { a: host(), b: host() }
-    const order: string[] = []
-    let releaseA!: () => void
-    const heldA = new Promise<void>((resolve) => {
-      releaseA = resolve
-    })
-    const a = withMachineTransition(hosts.a, MACHINE, async () => {
-      order.push('a start')
-      await heldA
-      order.push('a end')
-    })
-    // B's transition of the same machine id runs while A's is held.
-    await withMachineTransition(hosts.b, MACHINE, async () => {
-      order.push('b')
-    })
-    // A second transition on A's host waits for A's.
-    const a2 = withMachineTransition(hosts.a, MACHINE, async () => {
-      order.push('a2')
-    })
-    expect(order).toEqual(['a start', 'b'])
-    releaseA()
-    await Promise.all([a, a2])
-    expect(order).toEqual(['a start', 'b', 'a end', 'a2'])
-  })
+  // Machine credential state (`revokedMachines`, `credentialEpochs`, `credentialConnections`)
+  // is a field of each workspace's machines service; the in-memory transition lock that was
+  // keyed by host is gone (POD-8107). `modules/machines/credential-races.test.ts` holds it: a
+  // revoke in one workspace does not close another workspace's link of the same machine id.
 
   it('perf principal digests are keyed by (workspace, principal): one member id in two workspaces is two partitions', () => {
     const alice = { kind: 'user', user: ALICE } as never

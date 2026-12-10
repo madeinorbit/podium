@@ -71,6 +71,19 @@ export type CoreMachineQueriesOp =
   | { op: 'linkSettled'; machineId: string }
   /** Every table whose rows hold `marker`, and the change-log rows of `machine_links`. */
   | { op: 'search'; marker: string }
+  /** What this process's machines service holds of the machine's credential: {@link CredentialHeld}. */
+  | { op: 'credentialHeld'; machineId: string }
+
+/**
+ * What one process's `MachinesService` holds in memory of a machine's credential (POD-8107):
+ * the connections registered for it, whether it holds the machine's link, and whether its
+ * local refresh has fenced the machine as revoked.
+ */
+export interface CredentialHeld {
+  readonly connections: number
+  readonly linked: boolean
+  readonly revoked: boolean
+}
 
 /** The link holder's row writes (repository calls) and the statements on `machine_links`. */
 export interface LinkWrites {
@@ -179,6 +192,18 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
         linked: registry.modules.machines.hasDaemon(asMachineId(op.machineId)),
         pending: rows.pending,
       }
+    }
+    if (op.op === 'credentialHeld') {
+      const machineId = asMachineId(op.machineId)
+      const machines = registry.modules.machines as unknown as {
+        credentialConnections: ReadonlyMap<string, ReadonlySet<unknown>>
+        revokedMachines: ReadonlySet<string>
+      }
+      return {
+        connections: machines.credentialConnections.get(machineId)?.size ?? 0,
+        linked: registry.modules.machines.hasDaemon(machineId),
+        revoked: machines.revokedMachines.has(machineId),
+      } satisfies CredentialHeld
     }
     return await search(registry, op.marker)
   }

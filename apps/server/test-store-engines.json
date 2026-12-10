@@ -232,6 +232,7 @@
     "apps/server/src/modules/machine-reports/machine-reports.test.ts": "Machine reports (POD-7725): numbers, epochs, refusals, parking and one transaction per batch run through a real store, which must hold on Postgres.",
     "apps/server/src/modules/machine-settings/service.test.ts": "Settings held by the daemon (POD-7689): the service reads feature values and writes machine_setting_state through a real store, which must hold on Postgres.",
     "apps/server/src/modules/machines/context-read-dispatch.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/machines/credential-races.test.ts": "Machine credential races without an in-process lock (two pairs, one code; two codes, one machine; two replacements; a hello beside a revoke) must end in the named outcomes on both store engines (POD-8107).",
     "apps/server/src/modules/machines/diagnostic-reports.test.ts": "Saved diagnostic reports and their worker jobs must create the same issues and mail on SQLite and Postgres (POD-8006).",
     "apps/server/src/modules/machines/diagnostics.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/facts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

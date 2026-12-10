@@ -2008,8 +2008,8 @@ describe('retained revocation and explicit replacement', () => {
         ok: false,
       })
       expect(codes.has(ordinary)).toBe(true)
-      const replacementCodes = await Promise.all(
-        [0, 1].map(() =>
+      const [stale, ...replacementCodes] = await Promise.all(
+        [0, 1, 2].map(() =>
           svc.mintReplacementPairingCode(MACHINE, { ownerUserId: firstAdminMemberId() }),
         ),
       )
@@ -2017,7 +2017,13 @@ describe('retained revocation and explicit replacement', () => {
         replacementCodes.map((code) => svc.authenticateDaemon({ ...frame, code })),
       )
       expect(results.filter((r) => r.ok)).toHaveLength(1)
-      expect(replacementCodes.filter((code) => codes.has(code))).toHaveLength(1)
+      // No lock orders the two (POD-8107): the loser may pass the early check and use its
+      // code up before the enrolment transaction reads the winner's row. Either way it is
+      // refused with the conditional write's answer.
+      expect(results.find((r) => !r.ok)).toEqual({
+        ok: false,
+        reason: 'machine id already registered',
+      })
       const winner = results.find((r) => r.ok)
       if (!winner?.ok || !winner.enrolledPublicKey) throw new Error('no replacement credential')
       expect(await store.machines.credentialIncarnation(MACHINE)).toBe(winner.enrolledPublicKey)
@@ -2025,12 +2031,12 @@ describe('retained revocation and explicit replacement', () => {
       expect((await store.machines.getMachine(MACHINE))?.revokedAt).toBeNull()
       await svc.revokeMachine(MACHINE)
       await settleLocalRefresh(store)
-      const unused = replacementCodes.find((code) => codes.has(code))!
-      expect(await svc.authenticateDaemon({ ...frame, code: unused })).toMatchObject({
+      if (stale === undefined) throw new Error('no stale replacement code')
+      expect(await svc.authenticateDaemon({ ...frame, code: stale })).toMatchObject({
         ok: false,
         reason: 'replacement credential has changed',
       })
-      expect(codes.has(unused)).toBe(true)
+      expect(codes.has(stale)).toBe(true)
     } finally {
       await store.close()
     }

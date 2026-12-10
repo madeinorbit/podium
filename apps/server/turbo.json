@@ -2012,6 +2012,7 @@
         "src/modules/machines/compare-at-save.test.ts",
         "src/modules/machines/condition-topic.ts",
         "src/modules/machines/context-read-dispatch.test.ts",
+        "src/modules/machines/credential-races.test.ts",
         "src/modules/machines/diagnostic-job-ref.ts",
         "src/modules/machines/diagnostic-job.ts",
         "src/modules/machines/diagnostic-reports.test.ts",
