@@ -14,9 +14,15 @@ import { join } from 'node:path'
 import { asWorkspaceId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type BlobKey, blobKey } from './key'
-import { LocalBlobStorage } from './local'
+import {
+  LOCAL_LOCK_WAIT_MS,
+  LocalBlobStorage,
+  type LocalBlobStorageOptions,
+  type LocalWriteStep,
+} from './local'
 import { bodyText, bytes, listKeys } from './testing/contract'
 import {
+  BlobBusy,
   BlobConditionFailed,
   type BlobListEntry,
   type BlobStore,
@@ -42,8 +48,13 @@ afterEach(async () => {
   await rm(stateDir, { recursive: true, force: true })
 })
 
-const localStore = (fence?: PortableStateWriteFence): BlobStore =>
-  new LocalBlobStorage({ stateDir, ...(fence ? { fence } : {}) }).forWorkspace(WORKSPACE)
+const localStore = (
+  fence?: PortableStateWriteFence,
+  options: Partial<LocalBlobStorageOptions> = {},
+): BlobStore =>
+  new LocalBlobStorage({ stateDir, ...(fence ? { fence } : {}), ...options }).forWorkspace(
+    WORKSPACE,
+  )
 
 const TEMP = '.tmp-0c0a7e4e-1a2b-4c3d-8e9f-001122334455'
 const TEMP_2 = '.tmp-ffffffff-0000-4000-8000-123456789abc'
@@ -217,18 +228,21 @@ describe('local listing pages', () => {
   })
 })
 
+/** Windows cannot fsync a directory; there `durable` is the file's own flush. */
+const DIRECTORY_SYNCS = process.platform === 'win32' ? 0 : 1
+
 describe('local puts', () => {
   it('fsyncs the file and the directory on a durable put (the default)', async () => {
     const store = localStore()
     const sync = await spyOnSync()
     await store.put(blobKey('d/x'), bytes('durable'))
-    expect(sync).toHaveBeenCalledTimes(2)
+    expect(sync).toHaveBeenCalledTimes(1 + DIRECTORY_SYNCS)
     sync.mockClear()
     await store.put(blobKey('d/y'), bytes('durable'), { durable: true })
-    expect(sync).toHaveBeenCalledTimes(2)
+    expect(sync).toHaveBeenCalledTimes(1 + DIRECTORY_SYNCS)
     sync.mockClear()
     await store.copy(blobKey('d/x'), blobKey('d/z'))
-    expect(sync).toHaveBeenCalledTimes(2)
+    expect(sync).toHaveBeenCalledTimes(1 + DIRECTORY_SYNCS)
   })
 
   it('skips every fsync on a non-durable put and still replaces atomically', async () => {
@@ -248,7 +262,7 @@ describe('local puts', () => {
     await store.put(blobKey('r/y'), bytes('y'), { durable: false })
     const sync = await spyOnSync()
     await store.delete(blobKey('r/x'))
-    expect(sync).toHaveBeenCalledTimes(1)
+    expect(sync).toHaveBeenCalledTimes(DIRECTORY_SYNCS)
     sync.mockClear()
     await store.delete(blobKey('r/y'), { durable: false })
     await store.delete(blobKey('r/never'))
@@ -352,6 +366,144 @@ describe('local puts', () => {
   })
 })
 
+/** The one lock file in `dir`, if any. */
+async function lockIn(dir: string): Promise<string | undefined> {
+  const names = await readdir(dir)
+  const lock = names.find((name) => name.startsWith('.tmp-lock-'))
+  return lock === undefined ? undefined : join(dir, lock)
+}
+
+describe('local lock file', () => {
+  it('writes ifAbsent with a link when the probe finds hard links, through the lock when not', async () => {
+    for (const hardLinks of [true, false]) {
+      const steps: LocalWriteStep[] = []
+      const store = localStore(undefined, { hardLinks, onStep: (step) => void steps.push(step) })
+      const key = blobKey(`artifacts/link-${hardLinks}/x`)
+      await store.put(key, bytes('first'), { ifAbsent: true })
+      await expect(store.put(key, bytes('second'), { ifAbsent: true })).rejects.toBeInstanceOf(
+        BlobConditionFailed,
+      )
+      expect(await bodyText(await store.get(key))).toBe('first')
+      expect(steps.includes('linked')).toBe(hardLinks)
+      expect(steps.includes('locked')).toBe(!hardLinks)
+      expect(await filesUnder(join(stateDir, `artifacts/link-${hardLinks}`))).toEqual(['x'])
+    }
+  })
+
+  it('probes this file system for hard links once, leaving nothing behind', async () => {
+    const store = localStore()
+    for (let i = 0; i < 3; i += 1) {
+      await store.put(blobKey(`artifacts/p/x${i}`), bytes('x'), { ifAbsent: true })
+    }
+    expect(await filesUnder(join(stateDir, 'artifacts/p'))).toEqual(['x0', 'x1', 'x2'])
+  })
+
+  it('takes the lock for ifMatch, an unconditional put, a copy and a delete, and removes it after', async () => {
+    const steps: LocalWriteStep[] = []
+    const store = localStore(undefined, { onStep: (step) => void steps.push(step) })
+    const put = await store.put(blobKey('artifacts/l/x'), bytes('v1'))
+    await store.put(blobKey('artifacts/l/x'), bytes('v2'), { ifMatch: put.etag }).catch(() => {})
+    await store.copy(blobKey('artifacts/l/x'), blobKey('artifacts/l/y'))
+    await store.delete(blobKey('artifacts/l/y'))
+    expect(steps.filter((step) => step === 'locked')).toHaveLength(4)
+    expect(await filesUnder(join(stateDir, 'artifacts/l'))).toEqual(['x'])
+  })
+
+  it('makes no directory for a delete of a key that is not there', async () => {
+    await localStore().delete(blobKey('artifacts/none/here/x'))
+    expect(await readdir(stateDir)).toEqual([])
+  })
+
+  it('waits for a lock younger than the stale limit, even an empty one, then reports BlobBusy', async () => {
+    expect(LOCAL_LOCK_WAIT_MS).toBe(5_000)
+    const dir = join(stateDir, 'artifacts/w')
+    const key = blobKey('artifacts/w/x')
+    // Learn the key's lock name from a put that holds it.
+    let lockPath: string | undefined
+    const v1 = await localStore(undefined, {
+      onStep: async (step) => {
+        if (step === 'locked') lockPath = await lockIn(dir)
+      },
+    }).put(key, bytes('v1'))
+    if (lockPath === undefined) throw new Error('no lock file seen')
+    const lock = lockPath
+    // A lock another process created a moment ago and has not written its token into yet.
+    await writeFile(lock, '')
+    const store = localStore(undefined, { lockWaitMs: 200 })
+    const started = Date.now()
+    await expect(store.put(key, bytes('blocked'), { ifMatch: v1.etag })).rejects.toBeInstanceOf(
+      BlobBusy,
+    )
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+    expect(await readFile(lock, 'utf8')).toBe('')
+    expect(await bodyText(await store.get(key))).toBe('v1')
+    // Once the lock is older than the stale limit it is taken over, and the put goes through.
+    await utimes(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000))
+    await store.put(key, bytes('after'), { ifMatch: v1.etag })
+    expect(await bodyText(await store.get(key))).toBe('after')
+    expect(await lockIn(dir)).toBeUndefined()
+  })
+
+  it('never removes a live lock that replaced the stale one during a take-over', async () => {
+    const dir = join(stateDir, 'artifacts/t')
+    const writer = localStore()
+    const base = await writer.put(blobKey('artifacts/t/x'), bytes('base'))
+    // Find the key's lock name, then leave a stale lock there (a crashed holder).
+    let lockPath: string | undefined
+    await localStore(undefined, {
+      onStep: async (step) => {
+        if (step === 'locked') lockPath = await lockIn(dir)
+      },
+    }).put(blobKey('artifacts/t/x'), bytes('v1'), { ifMatch: base.etag })
+    if (lockPath === undefined) throw new Error('no lock file seen')
+    const lock = lockPath
+    const etag = (await writer.head(blobKey('artifacts/t/x')))?.etag as string
+    await writeFile(lock, 'stale-token\n')
+    await utimes(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000))
+
+    // Between the taker's read of the stale token and its rename, the stale holder's
+    // lock goes and a third writer makes a fresh one with the same (empty) story.
+    let raced = false
+    const taker = localStore(undefined, {
+      lockWaitMs: 300,
+      onStep: async (step) => {
+        if (step !== 'takeover-read' || raced) return
+        raced = true
+        await rm(lock)
+        await writeFile(lock, 'stale-token\n')
+      },
+    })
+    await expect(
+      taker.put(blobKey('artifacts/t/x'), bytes('taker'), { ifMatch: etag }),
+    ).rejects.toBeInstanceOf(BlobBusy)
+    expect(raced).toBe(true)
+    // The fresh lock survives with its token, and nothing was written under it.
+    expect(await readFile(lock, 'utf8')).toBe('stale-token\n')
+    expect(Date.now() - (await stat(lock)).mtimeMs).toBeLessThan(60_000)
+    expect(await bodyText(await writer.get(blobKey('artifacts/t/x')))).toBe('v1')
+    expect((await readdir(dir)).sort()).toEqual([lock.slice(dir.length + 1), 'x'].sort())
+  })
+
+  it('keeps the same relative key of two state directories apart', async () => {
+    const other = await mkdtemp(join(tmpdir(), 'blob-store-local-b-'))
+    try {
+      const a = localStore()
+      const b = new LocalBlobStorage({ stateDir: other }).forWorkspace(asWorkspaceId('ws-b'))
+      const key = blobKey('transcripts/m/n/000001/00000000')
+      const [putA, putB] = await Promise.all([
+        a.put(key, bytes('from a'), { ifAbsent: true }),
+        b.put(key, bytes('from b'), { ifAbsent: true }),
+      ])
+      expect(putA.size).toBe(6)
+      expect(putB.size).toBe(6)
+      expect(await bodyText(await a.get(key))).toBe('from a')
+      expect(await bodyText(await b.get(key))).toBe('from b')
+    } finally {
+      await rm(other, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('local temp files', () => {
   it('removes leftover temp files under the key roots at boot, and nothing else', async () => {
     const leftovers = [
@@ -369,7 +521,7 @@ describe('local temp files', () => {
       await mkdir(join(stateDir, path, '..'), { recursive: true })
       await writeFile(join(stateDir, path), 'x')
     }
-    const storage = new LocalBlobStorage({ stateDir })
+    const storage = new LocalBlobStorage({ stateDir, tempMaxAgeMs: 0 })
     expect(await storage.removeLeftoverTempFiles()).toBe(3)
     expect(await filesUnder(stateDir)).toEqual([...kept].sort())
     expect(await storage.removeLeftoverTempFiles()).toBe(0)
@@ -381,25 +533,48 @@ describe('local temp files', () => {
     await writeFile(join(stateDir, 'artifacts', TEMP), 'x')
     await writeFile(join(stateDir, 'custom', TEMP), 'x')
     expect(
-      await new LocalBlobStorage({ stateDir, roots: ['custom'] }).removeLeftoverTempFiles(),
+      await new LocalBlobStorage({
+        stateDir,
+        roots: ['custom'],
+        tempMaxAgeMs: 0,
+      }).removeLeftoverTempFiles(),
     ).toBe(1)
     expect(await filesUnder(stateDir)).toEqual([`artifacts/${TEMP}`])
   })
 
-  it('keeps the temp file of a put that started at or after the cutoff', async () => {
-    // The server sweeps once it serves (POD-7541): its own puts may be in flight.
+  it('removes a temp file only once it is older than a day, however old this process is', async () => {
+    // Several processes share the state directory: a younger temp file may be another
+    // process's put in progress, even one that started long before this process booted.
     const crashed = join(stateDir, 'artifacts', 'a', TEMP)
     const inFlight = join(stateDir, 'transcripts', 'b', TEMP_2)
     for (const path of [crashed, inFlight]) {
       await mkdir(join(path, '..'), { recursive: true })
       await writeFile(path, 'x')
     }
-    const boot = Date.now()
-    await utimes(crashed, new Date(boot - 60_000), new Date(boot - 60_000))
-    await utimes(inFlight, new Date(boot + 1_000), new Date(boot + 1_000))
+    const hour = 60 * 60_000
+    await utimes(crashed, new Date(Date.now() - 25 * hour), new Date(Date.now() - 25 * hour))
+    await utimes(inFlight, new Date(Date.now() - 23 * hour), new Date(Date.now() - 23 * hour))
     const storage = new LocalBlobStorage({ stateDir })
-    expect(await storage.removeLeftoverTempFiles({ olderThan: boot })).toBe(1)
+    expect(await storage.removeLeftoverTempFiles()).toBe(1)
     expect(await filesUnder(stateDir)).toEqual([`transcripts/b/${TEMP_2}`])
+  })
+
+  it('removes a stale lock file through the take-over and keeps a younger one, empty or not', async () => {
+    const dir = join(stateDir, 'transcripts', 'm')
+    await mkdir(dir, { recursive: true })
+    const stale = join(dir, `.tmp-lock-${'a'.repeat(32)}`)
+    const fresh = join(dir, `.tmp-lock-${'b'.repeat(32)}`)
+    const empty = join(dir, `.tmp-lock-${'c'.repeat(32)}`)
+    await writeFile(stale, 'dead-token\n1\n')
+    await writeFile(fresh, 'live-token\n2\n')
+    await writeFile(empty, '')
+    await utimes(stale, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000))
+    const storage = new LocalBlobStorage({ stateDir })
+    expect(await storage.removeLeftoverTempFiles()).toBe(1)
+    expect(await filesUnder(stateDir)).toEqual([
+      `transcripts/m/.tmp-lock-${'b'.repeat(32)}`,
+      `transcripts/m/.tmp-lock-${'c'.repeat(32)}`,
+    ])
   })
 
   it('stops walking when its signal aborts', async () => {
@@ -440,7 +615,7 @@ describe('local transfer fence', () => {
 
   it('runs every write inside the fence and no read', async () => {
     const fence = countingFence()
-    const storage = new LocalBlobStorage({ stateDir, fence })
+    const storage = new LocalBlobStorage({ stateDir, fence, tempMaxAgeMs: 0 })
     const store = storage.forWorkspace(WORKSPACE)
     await store.put(blobKey('artifacts/f/x'), bytes('x'))
     await store.copy(blobKey('artifacts/f/x'), blobKey('artifacts/f/y'))
@@ -459,7 +634,7 @@ describe('local transfer fence', () => {
 
   it('refuses writes while the fence is held and leaves the files untouched', async () => {
     const fence = countingFence()
-    const storage = new LocalBlobStorage({ stateDir, fence })
+    const storage = new LocalBlobStorage({ stateDir, fence, tempMaxAgeMs: 0 })
     const store = storage.forWorkspace(WORKSPACE)
     await store.put(blobKey('artifacts/f/x'), bytes('before'))
     await mkdir(join(stateDir, 'transcripts'), { recursive: true })

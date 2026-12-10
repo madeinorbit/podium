@@ -14,11 +14,40 @@
  *   top-level root the key lives under (`artifacts`, `transcripts`, …), so a prefix delete
  *   leaves no empty tree behind. A put whose directory such a delete removed under it makes
  *   the directory again.
- * - **Conditional writes.** The etag is the file's inode, size and modification
- *   time; a replace always makes a new inode, so every put changes it. The
- *   condition check and the rename run under a per-key in-process mutex, which
- *   assumes one server process per state directory, as the in-process transfer
- *   fence and the sweeps already do.
+ * - **Conditional writes, between processes.** Several server processes of one
+ *   installation (api, machine, Sync, background worker; on Windows too) may
+ *   share one state directory on one host and one local file system mount. The
+ *   etag is the file's inode, size and modification time; a replace always makes
+ *   a new inode, so every put changes it.
+ *   - "Write only if absent" is one system call: `link(temp, path)` fails with
+ *     `EEXIST` when the name exists, atomically between processes. A one-time
+ *     probe per state directory finds a file system without hard links (FAT,
+ *     exFAT, some FUSE mounts); there it takes the lock file below instead.
+ *   - "Write only if unchanged", an unconditional put, a copy and a delete take
+ *     the key's LOCK FILE, `<dir>/.tmp-lock-<hash of the key's last segment>`,
+ *     made with exclusive create and holding a random token. Under it: stat,
+ *     compare, re-read the token, rename (or unlink); then re-read the token
+ *     and unlink only our own lock. A lock is waited for (20 ms steps, at most
+ *     {@link LOCAL_LOCK_WAIT_MS}, then {@link BlobBusy}). A lock older than
+ *     {@link LOCAL_LOCK_STALE_MS} by its file's mtime is a crashed holder's: it
+ *     is taken over by renaming it away and checking that the renamed file is
+ *     the one judged stale (token, inode and mtime); a live lock that took its
+ *     place is put back.
+ *   - The window that is left: a holder that stalls between its token re-read
+ *     and its rename for longer than the stale limit can rename after a new
+ *     holder took the lock over. That needs a stall of more than 60 s inside two
+ *     system calls.
+ *   - Windows (NTFS): every handle is closed before another process must rename
+ *     or unlink the file; `EPERM`, `EACCES` and `EBUSY` from a lock, a rename or
+ *     an unlink mean "busy" (a reader, a scanner, a delete-pending name) and are
+ *     waited for inside the same budget, never read as "absent" or "stale".
+ *   - The limit: hard links and exclusive create must be atomic, which local
+ *     file systems are (ext4, xfs, btrfs, APFS, NTFS) and network mounts (NFS,
+ *     SMB) may not be. Use object storage there.
+ * - **For authors.** The database cannot guard a file. Use `put(key, bytes,
+ *   { ifAbsent: true })` or `{ ifMatch: etag }` and handle
+ *   {@link BlobConditionFailed}; never "check, then write" in your own code, and
+ *   never hold a database transaction open across storage I/O.
  * - **Reads.** `get` opens the file once and streams from that descriptor, so a
  *   replace during the read cannot mix bytes. The caller must read the body to
  *   the end or cancel it; either closes the descriptor.
@@ -27,31 +56,36 @@
  *   Resumed pages reuse the active walk's sorted sibling snapshots; a fresh
  *   pass reads the directories again. File size and age are read at each yield.
  * - **Temp files** left by a crash are removed by
- *   {@link LocalBlobStorage.removeLeftoverTempFiles}, which the server runs once
- *   it serves, so they do not pile up or reach a later transfer snapshot.
+ *   {@link LocalBlobStorage.removeLeftoverTempFiles} once they are older than
+ *   {@link LOCAL_TEMP_MAX_AGE_MS}, an age no living put reaches, so another
+ *   process's put in progress keeps its file; lock files older than the stale
+ *   limit go through the take-over, never a blind unlink.
  * - **Fence.** With a {@link PortableStateWriteFence}, every write (put, copy,
  *   delete, each temp file removal) runs inside `fence.runWriter`.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { BigIntStats, Dirent } from 'node:fs'
 import {
   type FileHandle,
+  link,
   mkdir,
   open,
   readdir,
+  readFile,
   rename,
   rm,
   rmdir,
   stat,
   unlink,
 } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { WorkspaceId } from '@podium/model'
 import { bodyChunks, KeyedMutex } from './internal'
 import { type BlobKey, blobKey, isKeySegment, TEMP_PREFIX } from './key'
 import {
   type BlobBody,
+  BlobBusy,
   BlobConditionFailed,
   type BlobCopyOptions,
   type BlobDeleteOptions,
@@ -76,6 +110,18 @@ export const DEFAULT_LOCAL_BLOB_ROOTS: readonly string[] = [
 ]
 
 const TEMP_FILE = /^\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** A key's lock file: {@link TEMP_PREFIX}, so `list` skips it and the cleanup knows it. */
+const LOCK_PREFIX = `${TEMP_PREFIX}lock-`
+const LOCK_FILE = /^\.tmp-lock-[0-9a-f]{32}$/
+/** A lock file older than this (by its mtime) belongs to a crashed holder. */
+export const LOCAL_LOCK_STALE_MS = 60_000
+/** How long one write waits for a key's lock, or for a busy file on Windows, before {@link BlobBusy}. */
+export const LOCAL_LOCK_WAIT_MS = 5_000
+/** A temp file older than this is a crashed put's: no living put takes a day. */
+export const LOCAL_TEMP_MAX_AGE_MS = 24 * 60 * 60_000
+const LOCK_POLL_MS = 20
+/** Windows reports a file another handle holds (or a delete-pending name) with these. */
+const WINDOWS_BUSY = new Set(['EPERM', 'EACCES', 'EBUSY'])
 const READ_CHUNK = 64 * 1024
 const PAUSED_LIST_LIMIT = 4
 const PAUSED_LIST_IDLE_MS = 5 * 60_000
@@ -86,23 +132,22 @@ interface PausedList {
   expiry: ReturnType<typeof setTimeout>
 }
 
-/** Which leftover temp files a sweep removes, and when it stops. */
+/** When a sweep of leftover temp files stops. */
 export interface LeftoverTempFileOptions {
-  /** Epoch ms: keep a temp file modified at or after it (a put of this process). */
-  olderThan?: number
   /** Stops the walk; files already removed stay removed. */
   signal?: AbortSignal
 }
 
-/** Whether `path` was last modified before `epochMs`; a file gone meanwhile was not. */
-async function modifiedBefore(path: string, epochMs: number): Promise<boolean> {
-  try {
-    return (await stat(path)).mtimeMs < epochMs
-  } catch (error) {
-    if (isMissing(error)) return false
-    throw error
-  }
-}
+/** The named steps of a write a test can pause or crash at. */
+export type LocalWriteStep =
+  /** The temp file is complete and closed; no lock is taken yet. */
+  | 'temp-written'
+  /** The key's lock file is ours; nothing is renamed yet. */
+  | 'locked'
+  /** `link(temp, path)` placed the object; the temp name is not removed yet. */
+  | 'linked'
+  /** A take-over read the stale lock's token and has not renamed it yet. */
+  | 'takeover-read'
 
 export interface LocalBlobStorageOptions {
   /** The server's state directory; its one workspace's keys resolve under it. */
@@ -111,6 +156,25 @@ export interface LocalBlobStorageOptions {
   fence?: PortableStateWriteFence
   /** The top-level directories the boot temp cleanup walks (default {@link DEFAULT_LOCAL_BLOB_ROOTS}). */
   roots?: readonly string[]
+  /** Tests only: the stale limit of a lock file (default {@link LOCAL_LOCK_STALE_MS}). */
+  lockStaleMs?: number
+  /** Tests only: the wait for a lock (default {@link LOCAL_LOCK_WAIT_MS}). */
+  lockWaitMs?: number
+  /** Tests only: the age at which the cleanup removes a temp file (default {@link LOCAL_TEMP_MAX_AGE_MS}). */
+  tempMaxAgeMs?: number
+  /** Tests only: the hard-link probe's answer, instead of probing the file system. */
+  hardLinks?: boolean
+  /** Tests only: called at each {@link LocalWriteStep}. */
+  onStep?: (step: LocalWriteStep, key: BlobKey) => void | Promise<void>
+}
+
+/** The tuning a {@link LocalBlobStore} runs with. */
+interface LockTuning {
+  staleMs: number
+  waitMs: number
+  tempMaxAgeMs: number
+  hardLinks: boolean | undefined
+  onStep: ((step: LocalWriteStep, key: BlobKey) => void | Promise<void>) | undefined
 }
 
 interface WriteConditions {
@@ -129,6 +193,80 @@ function errorCode(error: unknown): string | undefined {
 function isMissing(error: unknown): boolean {
   const code = errorCode(error)
   return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+/**
+ * Windows only: another handle holds the file in a conflicting way, or its name
+ * is delete-pending. Wait and try again; never read it as "absent" or "stale".
+ */
+function isBusy(error: unknown): boolean {
+  return process.platform === 'win32' && WINDOWS_BUSY.has(errorCode(error) ?? '')
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function statOrUndefined(path: string): Promise<BigIntStats | undefined> {
+  try {
+    return await stat(path, { bigint: true })
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
+/** Milliseconds since the file at `path` was last modified; undefined when it is gone. */
+async function ageOf(path: string): Promise<number | undefined> {
+  const stats = await statOrUndefined(path)
+  return stats === undefined ? undefined : Date.now() - Number(stats.mtimeMs)
+}
+
+/**
+ * The token of the lock file at `path` (its first line; empty for a lock just
+ * created and not yet written), or undefined when it is gone. Opens, reads and
+ * closes at once: an open handle would block another process's rename on NTFS.
+ */
+async function readLockToken(path: string): Promise<string | undefined> {
+  try {
+    const content = await readFile(path, 'utf8')
+    return content.split('\n', 1)[0] ?? ''
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
+/**
+ * Whether this file system has hard links with an atomic "exists" refusal:
+ * two temp files, `link` onto the second must fail with `EEXIST`, `link` onto
+ * a new name must succeed. All three names are removed. Any other answer means
+ * "no hard links", and the lock file guards `ifAbsent` instead.
+ */
+async function probeHardLinks(dir: string): Promise<boolean> {
+  const [a, b, c] = [0, 1, 2].map(() => join(dir, `${TEMP_PREFIX}${randomUUID()}`)) as [
+    string,
+    string,
+    string,
+  ]
+  try {
+    await (await open(a, 'wx')).close()
+    await (await open(b, 'wx')).close()
+    try {
+      await link(a, b)
+      return false
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') return false
+    }
+    try {
+      await link(a, c)
+    } catch {
+      return false
+    }
+    return (await stat(c)).isFile()
+  } finally {
+    for (const path of [a, b, c]) await rm(path, { force: true }).catch(() => {})
+  }
 }
 
 export function localEtag(stats: BigIntStats): string {
@@ -194,7 +332,15 @@ function fileStream(handle: FileHandle, start: number, end: number): ReadableStr
 
 class LocalBlobStore implements BlobStore {
   readonly conditionalWrites = true
+  /**
+   * A queue in front of the lock file, not the guard: puts and deletes of one
+   * key in this process wait here and then take the key's lock file one after
+   * the other, instead of polling it and running into {@link BlobBusy}. What
+   * makes the result right between processes is the lock file and `link`.
+   */
   private readonly mutex = new KeyedMutex()
+  /** The hard-link probe's answer for this state directory: a fact about the file system. */
+  private hardLinkSupport: Promise<boolean> | undefined
   /**
    * At most four paged passes, keyed by prefix. Only the active traversal path
    * retains sibling names, never file metadata or completed subtrees. Abandoned
@@ -207,7 +353,10 @@ class LocalBlobStore implements BlobStore {
   constructor(
     private readonly stateDir: string,
     private readonly fence: PortableStateWriteFence | undefined,
-  ) {}
+    private readonly tuning: LockTuning,
+  ) {
+    if (tuning.hardLinks !== undefined) this.hardLinkSupport = Promise.resolve(tuning.hardLinks)
+  }
 
   async put(key: BlobKey, body: BlobBody, opts: BlobPutOptions = {}): Promise<BlobHead> {
     const valid = blobKey(key)
@@ -254,12 +403,24 @@ class LocalBlobStore implements BlobStore {
     return this.write(() =>
       this.mutex.run(valid, async () => {
         const path = this.path(valid)
-        try {
-          await unlink(path)
-        } catch (error) {
-          if (!isMissing(error)) throw error
-          return
-        }
+        const deadline = Date.now() + this.tuning.waitMs
+        // The lock, like a put's: an unlocked unlink between an `ifMatch` put's
+        // compare and its rename would let both succeed and leave the object.
+        const unlinked = await this.underLock(valid, deadline, false, async (stillOurs) => {
+          await stillOurs()
+          return await this.retryBusy(valid, deadline, async () => {
+            try {
+              await unlink(path)
+              return true
+            } catch (error) {
+              if (isMissing(error)) return false
+              throw error
+            }
+          })
+        })
+        // No directory (nothing to lock) or no file: the key is absent already.
+        if (unlinked !== true) return
+        // After the lock is gone, so the directory can be empty.
         const kept = await this.removeEmptyParents(valid)
         if (opts.durable ?? true) await fsyncDirectory(kept)
       }),
@@ -364,19 +525,24 @@ class LocalBlobStore implements BlobStore {
   }
 
   /**
-   * Remove every `.tmp-<uuid>` file under `roots`; returns how many were removed.
+   * Remove what crashed writes left under `roots`; returns how many files were
+   * removed. A `.tmp-<uuid>` file goes once it is older than the temp age limit
+   * (a day): several processes share the state directory, so a file younger than
+   * that may be another process's put in progress, however long ago this one
+   * started. A lock file goes once it is older than the stale limit, and only
+   * through the take-over: one a live holder took meanwhile is put back and not
+   * counted.
    *
    * The walk itself writes nothing, so it runs outside the fence; each removal
    * takes it. A live install's roots hold tens of thousands of directories
-   * (POD-7541), so the server runs this after it listens rather than before:
-   * `olderThan` then keeps the temp file of a put this process started (its
-   * modification time is later), and `signal` stops the walk at shutdown.
+   * (POD-7541), so the server runs this after it listens; `signal` stops the
+   * walk at shutdown.
    */
   async removeLeftoverTempFiles(
     roots: readonly string[],
     options: LeftoverTempFileOptions = {},
   ): Promise<number> {
-    const { olderThan, signal } = options
+    const { signal } = options
     let removed = 0
     const visit = async (dir: string): Promise<void> => {
       if (signal?.aborted) return
@@ -393,9 +559,15 @@ class LocalBlobStore implements BlobStore {
         if (entry.isDirectory()) {
           await visit(path)
         } else if (entry.isFile() && TEMP_FILE.test(entry.name)) {
-          if (olderThan !== undefined && !(await modifiedBefore(path, olderThan))) continue
+          const age = await ageOf(path)
+          if (age === undefined || age < this.tuning.tempMaxAgeMs) continue
           await this.write(() => rm(path, { force: true }))
           removed += 1
+        } else if (entry.isFile() && LOCK_FILE.test(entry.name)) {
+          const judged = await statOrUndefined(path)
+          if (judged === undefined || Date.now() - Number(judged.mtimeMs) < this.tuning.staleMs)
+            continue
+          if ((await this.write(() => this.takeOver(path, judged))) === 'removed') removed += 1
         }
       }
     }
@@ -417,7 +589,13 @@ class LocalBlobStore implements BlobStore {
         await rmdir(dir)
       } catch (error) {
         const code = errorCode(error)
-        if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'EBUSY' || isMissing(error)) {
+        if (
+          code === 'ENOTEMPTY' ||
+          code === 'EEXIST' ||
+          code === 'EBUSY' ||
+          isMissing(error) ||
+          isBusy(error)
+        ) {
           return dir
         }
         throw error
@@ -439,39 +617,269 @@ class LocalBlobStore implements BlobStore {
     const path = this.path(key)
     const dir = dirname(path)
     const temp = join(dir, `${TEMP_PREFIX}${randomUUID()}`)
-    let renamed = false
+    let placed = false
     try {
       let head: BlobHead
       const handle = await this.openTemp(dir, temp)
       try {
         await fill(handle)
         if (conditions.durable) await handle.sync()
-        // The rename keeps the inode and the modification time, so the
-        // descriptor's stats are the object's etag after the rename.
+        // The rename and the link keep the inode and the modification time, so
+        // the descriptor's stats are the object's etag once it is in place.
         head = headOf(await handle.stat({ bigint: true }))
+      } finally {
+        // Closed before the link or rename: on NTFS an open handle blocks them.
+        await handle.close()
+      }
+      await this.tuning.onStep?.('temp-written', key)
+      await this.mutex.run(key, async () => {
+        const deadline = Date.now() + this.tuning.waitMs
+        if (conditions.ifAbsent && (await this.hardLinks(dir))) {
+          await this.linkIfAbsent(key, temp, path, deadline)
+          placed = true
+          return
+        }
+        await this.underLock(key, deadline, true, async (stillOurs) => {
+          if (conditions.ifAbsent || conditions.ifMatch !== undefined) {
+            const current = await this.statFile(path)
+            if (conditions.ifAbsent && current !== undefined)
+              throw new BlobConditionFailed(key, 'ifAbsent')
+            if (
+              conditions.ifMatch !== undefined &&
+              (current === undefined || localEtag(current) !== conditions.ifMatch)
+            ) {
+              throw new BlobConditionFailed(key, 'ifMatch')
+            }
+          }
+          await stillOurs()
+          await this.retryBusy(key, deadline, () => rename(temp, path))
+          placed = true
+        })
+      })
+      // After the lock is released: a directory fsync is not part of the section.
+      if (conditions.durable) await fsyncDirectory(dir)
+      return head
+    } finally {
+      if (!placed) await rm(temp, { force: true })
+    }
+  }
+
+  /**
+   * "Write only if absent" in one system call: `link` refuses an existing name
+   * atomically between processes. The temp name is removed afterwards; a crash
+   * between the two leaves a complete object and a temp file the cleanup removes.
+   */
+  private async linkIfAbsent(
+    key: BlobKey,
+    temp: string,
+    path: string,
+    deadline: number,
+  ): Promise<void> {
+    try {
+      await this.retryBusy(key, deadline, () => link(temp, path))
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') throw new BlobConditionFailed(key, 'ifAbsent')
+      throw error
+    }
+    await this.tuning.onStep?.('linked', key)
+    // The object is in place; a temp name that cannot go now is a leftover for the cleanup.
+    await this.retryBusy(key, deadline, () => rm(temp, { force: true })).catch(() => {})
+  }
+
+  private hardLinks(dir: string): Promise<boolean> {
+    if (this.hardLinkSupport === undefined) {
+      const probe = probeHardLinks(dir)
+      this.hardLinkSupport = probe
+      // A probe that failed (not "no hard links": an error) is asked again next time.
+      probe.catch(() => {
+        if (this.hardLinkSupport === probe) this.hardLinkSupport = undefined
+      })
+    }
+    return this.hardLinkSupport
+  }
+
+  /**
+   * Run `section` while this process holds `key`'s lock file. `section` calls
+   * `stillOurs` right before its rename or unlink: a lock taken over by another
+   * process (ours went stale) throws {@link BlobBusy} instead. Undefined, without
+   * running `section`, when `makeDir` is false and the key's directory does not
+   * exist (a delete of a key that is not there).
+   */
+  private async underLock<T>(
+    key: BlobKey,
+    deadline: number,
+    makeDir: boolean,
+    section: (stillOurs: () => Promise<void>) => Promise<T>,
+  ): Promise<T | undefined> {
+    const lockPath = this.lockPath(key)
+    const token = await this.acquireLock(key, lockPath, deadline, makeDir)
+    if (token === undefined) return undefined
+    try {
+      await this.tuning.onStep?.('locked', key)
+      return await section(async () => {
+        const current = await this.retryBusy(key, deadline, () => readLockToken(lockPath))
+        if (current !== token) {
+          throw new BlobBusy(key, 'its lock file was taken over while this write held it')
+        }
+      })
+    } finally {
+      await this.releaseLock(key, lockPath, token)
+    }
+  }
+
+  /**
+   * Take `key`'s lock file: exclusive create, then the token, then close. A lock
+   * that exists is waited for while it is younger than the stale limit by its
+   * mtime (never by its content: a lock just created is empty) and taken over
+   * when older. Throws {@link BlobBusy} at the deadline.
+   */
+  private async acquireLock(
+    key: BlobKey,
+    lockPath: string,
+    deadline: number,
+    makeDir: boolean,
+  ): Promise<string | undefined> {
+    const token = randomUUID()
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0 && Date.now() >= deadline) {
+        throw new BlobBusy(key, `its lock file stayed held for ${this.tuning.waitMs} ms`)
+      }
+      let wait = false
+      try {
+        const handle = await open(lockPath, 'wx')
+        try {
+          // Process id and time are for a person reading the file: two containers
+          // on one volume have separate process ids, so neither judges a holder.
+          await handle.writeFile(`${token}\n${process.pid}\n${new Date().toISOString()}\n`)
+        } catch (error) {
+          await handle.close().catch(() => {})
+          await rm(lockPath, { force: true }).catch(() => {})
+          throw error
+        }
+        await handle.close()
+        return token
+      } catch (error) {
+        const code = errorCode(error)
+        if (code === 'ENOENT') {
+          if (!makeDir) return undefined
+          // A delete removed the emptied directory: make it again, as a put's temp file does.
+          await mkdir(dirname(lockPath), { recursive: true })
+        } else if (code === 'EEXIST') {
+          const judged = await statOrUndefined(lockPath)
+          if (judged !== undefined) {
+            if (Date.now() - Number(judged.mtimeMs) < this.tuning.staleMs) wait = true
+            else if ((await this.takeOver(lockPath, judged, key)) === 'live') wait = true
+          }
+        } else if (isBusy(error)) {
+          wait = true
+        } else {
+          throw error
+        }
+      }
+      if (wait) await pause(LOCK_POLL_MS)
+    }
+  }
+
+  /**
+   * Remove the lock file at `lockPath` that was judged stale (`judged`), without
+   * ever removing a live one: read its token, rename it to a unique name, and
+   * compare the renamed file with the judged one (token, inode, mtime). The same
+   * file: remove it. Another (its holder finished and a new holder made a fresh
+   * lock in between): put it back and report it live. A failure of the put-back
+   * (a newer lock took the name) leaves that holder to find its token gone.
+   */
+  private async takeOver(
+    lockPath: string,
+    judged: BigIntStats,
+    key?: BlobKey,
+  ): Promise<'removed' | 'live' | 'gone'> {
+    let token: string | undefined
+    try {
+      token = await readLockToken(lockPath)
+    } catch (error) {
+      if (isBusy(error)) return 'live'
+      throw error
+    }
+    if (token === undefined) return 'gone'
+    if (key !== undefined) await this.tuning.onStep?.('takeover-read', key)
+    const unique = join(dirname(lockPath), `${TEMP_PREFIX}${randomUUID()}`)
+    try {
+      await rename(lockPath, unique)
+    } catch (error) {
+      if (isMissing(error)) return 'gone'
+      if (isBusy(error)) return 'live'
+      throw error
+    }
+    const moved = await statOrUndefined(unique)
+    const movedToken = moved === undefined ? undefined : await readLockToken(unique).catch(() => '')
+    if (
+      moved !== undefined &&
+      movedToken === token &&
+      moved.ino === judged.ino &&
+      moved.mtimeNs === judged.mtimeNs
+    ) {
+      await rm(unique, { force: true })
+      return 'removed'
+    }
+    if (moved !== undefined) await this.putBack(unique, lockPath)
+    await rm(unique, { force: true }).catch(() => {})
+    return 'live'
+  }
+
+  /** Put a live lock moved to `unique` back at `lockPath`, unless a newer lock took the name. */
+  private async putBack(unique: string, lockPath: string): Promise<void> {
+    try {
+      await link(unique, lockPath)
+      return
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') return
+    }
+    // No hard links here: an exclusive create with the same token does the same.
+    const content = await readFile(unique).catch(() => undefined)
+    if (content === undefined) return
+    try {
+      const handle = await open(lockPath, 'wx')
+      try {
+        await handle.writeFile(content)
       } finally {
         await handle.close()
       }
-      return await this.mutex.run(key, async () => {
-        if (conditions.ifAbsent || conditions.ifMatch !== undefined) {
-          const current = await this.statFile(path)
-          if (conditions.ifAbsent && current !== undefined)
-            throw new BlobConditionFailed(key, 'ifAbsent')
-          if (
-            conditions.ifMatch !== undefined &&
-            (current === undefined || localEtag(current) !== conditions.ifMatch)
-          ) {
-            throw new BlobConditionFailed(key, 'ifMatch')
-          }
-        }
-        await rename(temp, path)
-        renamed = true
-        if (conditions.durable) await fsyncDirectory(dir)
-        return head
-      })
-    } finally {
-      if (!renamed) await rm(temp, { force: true })
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST' && !isBusy(error)) throw error
     }
+  }
+
+  /** Unlink the lock at `lockPath` if it is still ours. Never throws: a lock left behind goes stale. */
+  private async releaseLock(key: BlobKey, lockPath: string, token: string): Promise<void> {
+    const deadline = Date.now() + this.tuning.waitMs
+    try {
+      const current = await this.retryBusy(key, deadline, () => readLockToken(lockPath))
+      if (current !== token) return
+      await this.retryBusy(key, deadline, () => rm(lockPath, { force: true }))
+    } catch {
+      // Left for the stale take-over.
+    }
+  }
+
+  /** Run `op`, waiting out Windows' busy codes until `deadline`, then {@link BlobBusy}. */
+  private async retryBusy<T>(key: BlobKey, deadline: number, op: () => Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await op()
+      } catch (error) {
+        if (!isBusy(error)) throw error
+        if (Date.now() >= deadline) {
+          throw new BlobBusy(key, `a file stayed in use (${errorCode(error)})`)
+        }
+        await pause(LOCK_POLL_MS)
+      }
+    }
+  }
+
+  private lockPath(key: BlobKey): string {
+    const path = this.path(key)
+    const hash = createHash('sha256').update(basename(path)).digest('hex').slice(0, 32)
+    return join(dirname(path), `${LOCK_PREFIX}${hash}`)
   }
 
   /**
@@ -569,7 +977,13 @@ export class LocalBlobStorage implements BlobStorage {
   private workspaceId: WorkspaceId | undefined
 
   constructor(options: LocalBlobStorageOptions) {
-    this.store = new LocalBlobStore(options.stateDir, options.fence)
+    this.store = new LocalBlobStore(options.stateDir, options.fence, {
+      staleMs: options.lockStaleMs ?? LOCAL_LOCK_STALE_MS,
+      waitMs: options.lockWaitMs ?? LOCAL_LOCK_WAIT_MS,
+      tempMaxAgeMs: options.tempMaxAgeMs ?? LOCAL_TEMP_MAX_AGE_MS,
+      hardLinks: options.hardLinks,
+      onStep: options.onStep,
+    })
     this.roots = options.roots ?? DEFAULT_LOCAL_BLOB_ROOTS
   }
 
@@ -589,7 +1003,7 @@ export class LocalBlobStorage implements BlobStorage {
     return this.store
   }
 
-  /** Remove the temp files a crashed put left behind. Returns how many were removed. */
+  /** Remove the temp and lock files crashed writes left behind. Returns how many were removed. */
   removeLeftoverTempFiles(options: LeftoverTempFileOptions = {}): Promise<number> {
     return this.store.removeLeftoverTempFiles(this.roots, options)
   }

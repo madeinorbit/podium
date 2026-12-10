@@ -118,6 +118,21 @@ export class BlobConditionFailed extends Error {
   }
 }
 
+/**
+ * A write could not take its turn on `key` in time: on local disk, another
+ * process held the key's lock file (or, on Windows, kept a file of the key open)
+ * for the whole wait. Nothing was written; the caller may try the step again.
+ */
+export class BlobBusy extends Error {
+  override readonly name = 'BlobBusy'
+  constructor(
+    readonly key: BlobKey,
+    readonly reason: string,
+  ) {
+    super(`blob ${key} is busy: ${reason}`)
+  }
+}
+
 /** `copy` named a source key that does not exist. */
 export class BlobNotFound extends Error {
   override readonly name = 'BlobNotFound'

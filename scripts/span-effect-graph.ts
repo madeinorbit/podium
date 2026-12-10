@@ -721,6 +721,22 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "The write callback the local blob store hands its transfer fence. Its body is the adapter's own put, delete or copy, declared in the same file and walked there.",
   },
+  'packages/blob-store/src/local.ts#LocalBlobStore.section': {
+    kind: 'opaque',
+    why: "The work the local blob store runs while it holds a key's lock file (POD-8128): the adapter's own compare and rename or unlink, declared at the call site in local.ts and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LocalBlobStore.stillOurs': {
+    kind: 'opaque',
+    why: "The lock-file token re-read the local blob store hands its locked section (POD-8128); its body is declared in local.ts's underLock and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LocalBlobStore.op': {
+    kind: 'opaque',
+    why: "The single file call the local blob store retries while Windows reports the file busy (POD-8128); the body is the adapter's own call, declared at the call site in local.ts and walked there.",
+  },
+  'packages/blob-store/src/local.ts#LockTuning.onStep': {
+    kind: 'contained',
+    why: 'A test-only hook of the local blob store (POD-8128): the composition root never sets it, so in a server it is undefined and nothing runs.',
+  },
   'packages/blob-store/src/internal.ts#KeyedMutex.task': {
     kind: 'opaque',
     why: "The work the local blob store's per-key mutex runs; the body is the adapter's own file operation, declared at the call site in local.ts and walked there.",
