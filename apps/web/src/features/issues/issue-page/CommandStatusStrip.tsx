@@ -104,8 +104,16 @@ export function CommandStatusStripView({
             {row.tone === 'running' && (
               <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
             )}
-            <strong className="min-w-0 flex-1 font-medium sm:shrink-0 sm:flex-none sm:whitespace-nowrap">{row.title}</strong>
-            <span role="status" className={cn('order-last w-full min-w-0 break-words sm:order-none sm:w-auto sm:flex-1', TONE_CLASS[row.tone])}>
+            <strong className="min-w-0 flex-1 font-medium sm:shrink-0 sm:flex-none sm:whitespace-nowrap">
+              {row.title}
+            </strong>
+            <span
+              role="status"
+              className={cn(
+                'order-last w-full min-w-0 break-words sm:order-none sm:w-auto sm:flex-1',
+                TONE_CLASS[row.tone],
+              )}
+            >
               {row.line}
             </span>
             <span className="ml-auto flex shrink-0 gap-1">
