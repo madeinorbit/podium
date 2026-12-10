@@ -1,4 +1,4 @@
-/** Two api processes claim one dock shell; machine traffic stays on a third process. */
+/** Data-layer dock claims in two api processes; machine traffic stays on a third process. */
 import { expect, test } from 'bun:test'
 import {
   DEAD_DOCK_SESSION,
@@ -8,16 +8,33 @@ import {
 import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
 
 for (const engine of ['sqlite', 'pg'] as const) {
-  for (const state of ['fresh', 'failed-launch'] as const) {
-    test(`${engine}: ${state} dock claimed through two api processes creates once`, async () => {
+  for (const state of ['fresh', 'failed-launch', 'exited'] as const) {
+    test(`${engine}: ${state} data-layer dock claim in two api processes creates once`, async () => {
       const seen = await expectEffectOnceAcrossProcesses(
         engine,
         `shells.claim-${state}`,
-        undefined,
-        // Separate machine processes (POD-8102): the trigger runs on the live registry, which only a
-        // process with the `machine` role holds; hosted `api,machine` is not a supported shape.
+        async (cluster) => {
+          for (const index of [0, 1]) {
+            const route = cluster.route(index)
+            // Keep the production API wiring gap explicit. The data fixture does not convert it.
+            if (state === 'fresh') {
+              const response = await fetch(`${route.httpUrl}/trpc/shells.forWorktree`, {
+                method: 'POST',
+                headers: { ...route.clientHeaders, 'content-type': 'application/json' },
+                body: JSON.stringify({ worktreePath: DOCK_WORKTREE }),
+              })
+              expect(response.status).toBe(503)
+              expect(await response.text()).toContain('machine_role_required')
+            }
+            const version = (await (await fetch(`${route.httpUrl}/version`)).json()) as {
+              process: { liveHost: unknown; registriesConstructed: number }
+            }
+            expect(version.process.liveHost).toBeNull()
+            expect(version.process.registriesConstructed).toBe(0)
+          }
+        },
         {
-          roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
+          roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
           triggerAt: [0, 1],
           machineAt: 2,
         },
@@ -35,9 +52,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(answer.launches.filter((id) => id !== DEAD_DOCK_SESSION)).toEqual([sessionId])
         expect(answer.launches).toHaveLength(state === 'failed-launch' ? 2 : 1)
         expect(answer.activeLaunch).toBe(true)
-        expect(answer.openedSessions).toEqual([])
-        expect(answer.residentSessions).toEqual([])
-        expect(answer.daemonLinks).toEqual([])
+        expect(answer.liveModuleAccesses).toEqual([])
       }
     }, 180_000)
   }

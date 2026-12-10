@@ -968,6 +968,14 @@ process.on('message', (command: CoreTestCommand) => {
   const run = async (): Promise<unknown> => {
     const scenario = EFFECT_ONCE_SCENARIOS[command.scenario]
     if (!scenario) throw new Error(`no effect-once scenario '${command.scenario}'`)
+    if (scenario.data) {
+      if (command.op === 'seed') {
+        await scenario.data.seed(store, { machineId: asMachineId(command.machineId) })
+        return null
+      }
+      if (command.op === 'trigger') return (await scenario.data.trigger(store)) ?? null
+      return await scenario.data.count(store)
+    }
     if (command.op === 'seed') {
       await scenario.seed(server.registry, { machineId: asMachineId(command.machineId) })
       return null

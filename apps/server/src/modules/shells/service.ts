@@ -1,38 +1,13 @@
 /**
- * SERVER-OWNED DOCK-SHELL MAPPING (POD-4436, Phase 2 step 2 of POD-4414).
+ * One dock shell per person and worktree (normalized absolute path). Shells
+ * from the + menu are unmapped and never enter this mapping.
  *
- * "Which shell belongs to this worktree" is a server fact, not a per-device
- * browser map: per user, per worktree (normalized absolute path) → session
- * id. One dock shell per worktree (SP-75b1); tab shells from the + menu are
- * unmapped by design and never enter this mapping.
- *
- * ---------------------------------------------------------------------------
- * WHY CLAIM-BEFORE-CREATE, NOT CHECK-THEN-INSERT — AND WHAT ARBITRATES WHAT
- * ---------------------------------------------------------------------------
- * Two devices opening the same worktree at once must not create two shells.
- * `forWorktree` mints an id, claims the `(user, worktree)` row with INSERT
- * ... ON CONFLICT DO NOTHING, and only the claim winner spawns. A
- * check-then-insert passes two sequential calls and proves nothing; the
- * concurrency test races two overlapping calls with a delayed create to prove
- * the loser never spawns.
- *
- * THE IN-PROCESS MUTEX IS THE CREATION ARBITER, NOT THE PK. Both devices land
- * on one server process, and the per-(user, worktree) mutex serializes their
- * overlapping calls — that, and only that, is what makes exactly one spawn
- * here. The PK keeps the ROW single-valued, and it arbitrates fresh claims
- * only once the winner's session exists (a loser that re-reads a live row
- * attaches and never spawns). It does NOT arbitrate the in-flight window: a
- * loser that re-reads between the winner's claim and the winner's create
- * finds a row with no session, reads it as dead, and takes the replacement
- * branch — a second shell overwriting the winner's row. Disabling only the
- * mutex makes the concurrency test fail with two ids, PK intact.
- *
- * So two server processes racing one worktree are OUTSIDE this guarantee (one
- * deployment runs one server). A crash between claim and create is fine the
- * other way: the orphan row reads as dead and the next call correctly
- * replaces it. Closing the cross-process window — the loser waiting for the
- * winner's session instead of replacing — is a behaviour change, deliberately
- * not done here.
+ * The handler runs in one write transaction of the workspace. Its write lock
+ * orders concurrent calls across any number of server processes. The claim
+ * row and the session.launch record commit together, before the launch runs.
+ * A row with an active launch reads as starting, so another call attaches.
+ * If the launch ended without a session, the row reads as dead and the next
+ * call replaces it.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -92,13 +67,11 @@ export interface ForWorktreeResult {
 const MAX_ATTEMPTS = 3
 
 export class DockShellService {
-  private readonly locks = new Map<string, Promise<void>>()
-
   constructor(private readonly deps: DockShellServiceDeps) {}
 
   /**
-   * Return-or-create the dock shell for (user, worktree). Creation stays a
-   * normal shell spawn (agentKind 'shell'); only the mapping is new.
+   * Return-or-create the dock shell for (user, worktree), asking for a normal
+   * shell launch (agentKind 'shell') in the caller's write transaction.
    */
   async forWorktree(
     writer: Pick<LedgerWriter, 'commit'>,
@@ -113,76 +86,54 @@ export class DockShellService {
         message: `'${worktreePath}' is not an absolute worktree path`,
       })
     }
-    return await this.withLock(`${userId}\0${key}`, async () => {
-      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        const existing = await this.deps.dockShells.get(userId, key)
-        if (existing !== undefined) {
-          const view = await this.deps.sessions.sessionById(existing)
-          if (isLiveDockShell(view)) {
-            return { sessionId: existing, created: false }
-          }
-          // Dead, missing, or non-shell: archive best-effort, then replace.
-          if (view && !view.archived) {
-            await this.deps.sessions.archiveSession?.(writer, existing).catch(() => {})
-          }
-          const replacement = asSessionId(randomUUID())
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const existing = await this.deps.dockShells.get(userId, key)
+      if (existing !== undefined) {
+        const view = await this.deps.sessions.sessionById(existing)
+        if (isLiveDockShell(view)) {
+          return { sessionId: existing, created: false }
+        }
+        // Dead, missing, or non-shell: archive best-effort, then replace.
+        if (view && !view.archived) {
+          await this.deps.sessions.archiveSession?.(writer, existing).catch(() => {})
+        }
+        const replacement = asSessionId(randomUUID())
+        await this.deps.sessions.createShell({
+          writer,
+          sessionId: replacement,
+          cwd: key,
+          ownerUserId: userId,
+          ...(opts.machineId ? { machineId: opts.machineId } : {}),
+          ...(opts.actor ? { actor: opts.actor } : {}),
+        })
+        await this.deps.dockShells.set(userId, key, replacement, this.nowIso())
+        return { sessionId: replacement, created: true }
+      }
+      const claimed = asSessionId(randomUUID())
+      const won = await this.deps.dockShells.tryClaim(userId, key, claimed, this.nowIso())
+      if (won) {
+        try {
           await this.deps.sessions.createShell({
             writer,
-            sessionId: replacement,
+            sessionId: claimed,
             cwd: key,
             ownerUserId: userId,
             ...(opts.machineId ? { machineId: opts.machineId } : {}),
             ...(opts.actor ? { actor: opts.actor } : {}),
           })
-          await this.deps.dockShells.set(userId, key, replacement, this.nowIso())
-          return { sessionId: replacement, created: true }
+        } catch (error) {
+          await this.deps.dockShells.removeBySession(claimed).catch(() => {})
+          throw error
         }
-        const claimed = asSessionId(randomUUID())
-        const won = await this.deps.dockShells.tryClaim(userId, key, claimed, this.nowIso())
-        if (won) {
-          try {
-            await this.deps.sessions.createShell({
-              writer,
-              sessionId: claimed,
-              cwd: key,
-              ownerUserId: userId,
-              ...(opts.machineId ? { machineId: opts.machineId } : {}),
-              ...(opts.actor ? { actor: opts.actor } : {}),
-            })
-          } catch (error) {
-            await this.deps.dockShells.removeBySession(claimed).catch(() => {})
-            throw error
-          }
-          return { sessionId: claimed, created: true }
-        }
-        // Lost the claim: loop and re-read the winner's row.
+        return { sessionId: claimed, created: true }
       }
-      throw new Error(`dock shell claim for '${key}' did not settle`)
-    })
+      // Lost the claim: loop and re-read the winner's row.
+    }
+    throw new Error(`dock shell claim for '${key}' did not settle`)
   }
 
   private nowIso(): string {
     return this.deps.now?.() ?? new Date().toISOString()
-  }
-
-  /** Serialize overlapping calls for one (user, worktree) in this process. */
-  private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prior = this.locks.get(key) ?? Promise.resolve()
-    let release!: () => void
-    const current = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    this.locks.set(
-      key,
-      prior.then(() => current),
-    )
-    await prior
-    try {
-      return await fn()
-    } finally {
-      release()
-      if (this.locks.get(key) === current) this.locks.delete(key)
-    }
   }
 }
 

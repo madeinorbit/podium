@@ -9,14 +9,21 @@ import {
   asMutationId,
   asSessionId,
   asUserId,
+  type MachineId,
   type MutationId,
   type SessionId,
 } from '@podium/model'
+import { MutationLedger } from '@podium/sync'
 import { userCommandPrincipal } from '../command-principal'
-import { composedLedgerOf } from '../ledger-composition'
+import { composedLedgerOf, ledgerFor } from '../ledger-composition'
 import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-effect'
-import type { ForWorktreeResult } from '../modules/shells/service'
-import type { SessionRegistry } from '../relay'
+import { DockShellService, type ForWorktreeResult } from '../modules/shells/service'
+import { registerShellCommands } from '../modules/shells/sync-write'
+import { SyncWriteEntry } from '../modules/sync-write/entry'
+import { SyncWriteRegistry } from '../modules/sync-write/registry'
+import type { RegistryModules, SessionRegistry } from '../relay'
+import type { SessionStore } from '../store'
+import { spanOpen } from '../store/executor/executor'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
@@ -27,14 +34,17 @@ const FAILED_LAUNCH = 'eff_dock-claim-failed'
 
 export type DockSeed = 'fresh' | 'failed-launch' | 'exited'
 
-async function person(registry: SessionRegistry) {
+type DockStore = Pick<SessionRegistry, 'sessionStore'>
+type DockEntry = DockStore & { modules: Pick<RegistryModules, 'syncWrite'> }
+
+async function person(registry: DockStore) {
   const store = registry.sessionStore
   const owner = await store.users.earliestAdmin()
   if (!owner) throw new Error('the dock claim fixture needs an administrator')
   return userCommandPrincipal(store.workspaceId, asUserId(owner.id), 'admin')
 }
 
-export async function seedDockShell(registry: SessionRegistry, state: DockSeed): Promise<void> {
+export async function seedDockShell(registry: DockStore, state: DockSeed): Promise<void> {
   const store = registry.sessionStore
   const principal = await person(registry)
   const owner = principal.user
@@ -106,7 +116,7 @@ export async function seedDockShell(registry: SessionRegistry, state: DockSeed):
 }
 
 /** All launches for this worktree, including an old failed launch and orphan targets. */
-export async function dockLaunches(registry: SessionRegistry) {
+export async function dockLaunches(registry: DockStore) {
   const found = []
   for await (const page of registry.sessionStore.effects.livePages()) {
     for (const row of page) {
@@ -118,15 +128,16 @@ export async function dockLaunches(registry: SessionRegistry) {
 }
 
 export async function submitDockShell(
-  registry: SessionRegistry,
+  registry: DockEntry,
   mutationId: MutationId = asMutationId(randomUUID()),
+  options: { machineId?: MachineId } = { machineId: DOCK_MACHINE },
 ): Promise<ForWorktreeResult> {
   const reply = await registry.modules.syncWrite.submit(
     {
       mutationId,
       command: 'shells.forWorktree',
       version: 1,
-      input: { worktreePath: DOCK_WORKTREE, machineId: DOCK_MACHINE },
+      input: { worktreePath: DOCK_WORKTREE, ...options },
     },
     await person(registry),
     'trpc',
@@ -135,6 +146,81 @@ export async function submitDockShell(
     throw new Error(`the dock claim was refused: ${JSON.stringify(reply)}`)
   if (reply.replayed) throw new Error('distinct dock calls must not replay a mutation receipt')
   return reply.result as ForWorktreeResult
+}
+
+/**
+ * Test-only data composition: the real command, entry, ledger, service and repositories.
+ * Production still wires this command in the live composition. This fixture proves the
+ * database claim without treating that missing API route or resident archiving as converted.
+ * The optional archive port is deliberately absent; the live-path regression stays in
+ * claim.test.ts. No Session or daemon service can be reached through these modules.
+ */
+export async function composeDockClaimData(store: SessionStore) {
+  await store.attachChangeLog()
+  const composition = ledgerFor(store, { now: Date.now })
+  const dockShells = new DockShellService({
+    dockShells: store.dockShells,
+    sessions: {
+      sessionById: async (sessionId) => {
+        const row = await store.sessions.getSession(sessionId)
+        if (row && !row.deletedAt)
+          return { sessionId, agentKind: row.agentKind, archived: row.archived, status: row.status }
+        const launch = await store.effects.newestOnTarget(
+          SESSION_LAUNCH_KIND,
+          { kind: 'session', id: sessionId },
+          'active',
+        )
+        return launch === undefined
+          ? undefined
+          : { sessionId, agentKind: 'shell', archived: false, status: 'starting' }
+      },
+      createShell: async ({ writer, sessionId, cwd, ownerUserId, machineId, actor }) => {
+        await writer.commit({
+          write: async (scope) =>
+            await store.effects.insert(
+              scope,
+              {
+                id: `eff_${randomUUID()}`,
+                kind: SESSION_LAUNCH_KIND,
+                target: { kind: 'session', id: sessionId },
+                input: { agentKind: 'shell', cwd, machineId: machineId ?? DOCK_MACHINE },
+                deadlineAt: undefined,
+                createdBy: ownerUserId,
+                actor: actor ?? ownerUserId,
+              },
+              Date.now(),
+            ),
+        })
+        return { sessionId }
+      },
+    },
+  })
+  const liveModuleAccesses: string[] = []
+  const modules = new Proxy({ dockShells }, {
+    get(target, key) {
+      if (key === 'dockShells') return target.dockShells
+      liveModuleAccesses.push(String(key))
+      throw new Error(`the dock claim data fixture cannot use ${String(key)}`)
+    },
+  }) as RegistryModules
+  const registry = new SyncWriteRegistry()
+  registerShellCommands(registry, { modules: () => modules, roleOf: (user) => store.users.roleOf(user) })
+  const syncWrite = new SyncWriteEntry({
+    workspaceId: store.workspaceId,
+    registry,
+    mutations: new MutationLedger(store.sync, Date.now, async (fn) => await store.transact(fn)),
+    legacyFallback: () => undefined,
+    unitOfWork: async (fn) => await store.transact(fn),
+    afterCommit: (step, label) => store.effect(step, label),
+    spanOpen,
+    writer: (id) => composition.writes.sync(id),
+    receipt: async () => ({
+      feedId: 'dock-claim-fixture',
+      epoch: 'dock-claim-fixture',
+      seq: await composition.ledger.cursor(),
+    }),
+  })
+  return { sessionStore: store, modules: { syncWrite }, liveModuleAccesses }
 }
 
 /** Capture attempts as well as retained objects: even a session evicted before reply counts. */
@@ -160,12 +246,10 @@ export interface DockClaimAnswer {
   readonly mapping: Record<string, SessionId>
   readonly launches: readonly SessionId[]
   readonly activeLaunch: boolean
-  readonly openedSessions: readonly SessionId[]
-  readonly residentSessions: readonly SessionId[]
-  readonly daemonLinks: readonly string[]
+  readonly liveModuleAccesses: readonly string[]
 }
 
-async function triggerDockClaim(registry: SessionRegistry): Promise<DockClaimAnswer> {
+async function triggerDockClaim(registry: SessionRegistry) {
   const watch = watchDockResidency(registry)
   try {
     const result = await submitDockShell(registry)
@@ -189,11 +273,44 @@ async function triggerDockClaim(registry: SessionRegistry): Promise<DockClaimAns
   }
 }
 
+async function dockClaimAnswer(
+  registry: DockStore,
+  result: ForWorktreeResult,
+  liveModuleAccesses: readonly string[],
+): Promise<DockClaimAnswer> {
+  const principal = await person(registry)
+  return {
+      result,
+      mapping: await registry.sessionStore.dockShells.listForUser(principal.user),
+      launches: (await dockLaunches(registry)).map((row) => row.target.id as SessionId),
+      activeLaunch:
+        (await registry.sessionStore.effects.newestOnTarget(
+          SESSION_LAUNCH_KIND,
+          { kind: 'session', id: result.sessionId },
+          'active',
+        )) !== undefined,
+      liveModuleAccesses,
+  }
+}
+
 export const DOCK_SHELL_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> =
   Object.fromEntries(
     (['fresh', 'failed-launch', 'exited'] as const).map((state) => [
       `shells.claim-${state}`,
       {
+        data: {
+          seed: async (store: SessionStore) => await seedDockShell({ sessionStore: store }, state),
+          trigger: async (store: SessionStore) => {
+            const data = await composeDockClaimData(store)
+            // No named machine: target authorization needs only the member's role.
+            const result = await submitDockShell(data, undefined, {})
+            return await dockClaimAnswer(data, result, data.liveModuleAccesses)
+          },
+          count: async (store: SessionStore) =>
+            (await dockLaunches({ sessionStore: store })).filter(
+              (row) => row.target.id !== DEAD_DOCK_SESSION,
+            ).length,
+        },
         seed: async (registry: SessionRegistry) => await seedDockShell(registry, state),
         trigger: triggerDockClaim,
         count: async (registry: SessionRegistry) =>

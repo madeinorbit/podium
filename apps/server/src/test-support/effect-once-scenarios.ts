@@ -23,8 +23,14 @@ import { seedMessage } from './seed-message'
 import { seedSessionRow } from './session-row-seed'
 import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
-/** One guard's scenario: each step runs inside a Core process, on that process's registry. */
+/** One guard's scenario: each step runs inside a Core process. */
 export interface EffectOnceScenario {
+  /** Optional store-only steps for a process with no live composition. */
+  readonly data?: {
+    seed(store: SessionStore, input: { machineId: MachineId }): Promise<void>
+    trigger(store: SessionStore): Promise<unknown>
+    count(store: SessionStore): Promise<number>
+  }
   /** Write the rows the trigger needs. Runs in one process, before any trigger. */
   seed(registry: SessionRegistry, input: { machineId: MachineId }): Promise<void>
   /** What can do the effect. Runs in every process at once; its answer goes back to the test. */

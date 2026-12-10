@@ -11,6 +11,7 @@ import {
   DEAD_DOCK_SESSION,
   DOCK_WORKTREE,
   type DockSeed,
+  composeDockClaimData,
   dockLaunches,
   seedDockShell,
   submitDockShell,
@@ -42,7 +43,11 @@ async function open(store?: SessionStore) {
   return registry
 }
 
-async function expectClaim(registry: SessionRegistry, sessionId: SessionId, state: DockSeed) {
+async function expectClaim(
+  registry: Pick<SessionRegistry, 'sessionStore'>,
+  sessionId: SessionId,
+  state: DockSeed,
+) {
   const store = registry.sessionStore
   const owner = await store.users.earliestAdmin()
   if (!owner) throw new Error('the dock claim needs its owner')
@@ -57,6 +62,24 @@ async function expectClaim(registry: SessionRegistry, sessionId: SessionId, stat
 
 describe('dock shell claims inside the real sync-write transaction (POD-8110)', () => {
   for (const state of ['fresh', 'failed-launch', 'exited'] as const) {
+    it(`${state}: separate data compositions share the claim transaction`, async () => {
+      const store = await openTestStore(':memory:', null)
+      stores.push(store)
+      const first = await composeDockClaimData(store)
+      const second = await composeDockClaimData(store)
+      await seedDockShell(first, state)
+      const [a, b] = await Promise.all([
+        submitDockShell(first, undefined, {}),
+        submitDockShell(second, undefined, {}),
+      ])
+      expect(a.sessionId).toBe(b.sessionId)
+      expect([a.created, b.created].sort()).toEqual([false, true])
+      expect(a.sessionId).not.toBe(DEAD_DOCK_SESSION)
+      await expectClaim(first, a.sessionId, state)
+      expect(first.liveModuleAccesses).toEqual([])
+      expect(second.liveModuleAccesses).toEqual([])
+    })
+
     it(`${state}: one call creates one launch and mapping`, async () => {
       const registry = await open()
       await seedDockShell(registry, state)
@@ -90,8 +113,33 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
     })
   }
 
-  // Known blocker, left to the session-write conversion (POD-7368/POD-8153).
-  // Removing `fails` is part of that conversion: this request must never restore a Session.
+  it('a rollback discards the claim, launch and receipt together', async () => {
+    const store = await openTestStore(':memory:', null)
+    stores.push(store)
+    const data = await composeDockClaimData(store)
+    await seedDockShell(data, 'fresh')
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('the dock claim needs its owner')
+    const mutationId = asMutationId('dock-claim-rollback')
+    const abort = new Error('roll back the dock claim')
+    let rolledBack: SessionId | undefined
+    await expect(
+      store.transact(async () => {
+        rolledBack = (await submitDockShell(data, mutationId, {})).sessionId
+        throw abort
+      }),
+    ).rejects.toBe(abort)
+    expect(await dockLaunches(data)).toEqual([])
+    expect(await store.dockShells.get(asUserId(owner.id), DOCK_WORKTREE)).toBeUndefined()
+    // The same id executes again: the rolled-back receipt must not replay.
+    const retry = await submitDockShell(data, mutationId, {})
+    expect(retry.created).toBe(true)
+    expect(retry.sessionId).not.toBe(rolledBack)
+    await expectClaim(data, retry.sessionId, 'fresh')
+  })
+
+  // Known live-path blocker, retained for the session request route conversion (POD-8156).
+  // Removing `fails` belongs to that conversion: this request must never restore a Session.
   it.fails('exited-shell replacement must not open a resident session in the request', async () => {
     const registry = await open()
     await seedDockShell(registry, 'exited')
@@ -120,16 +168,25 @@ describe('dock shell claims inside the real sync-write transaction (POD-8110)', 
         actor: { system: 'setup' },
       })
     }
-    const [first, second] = await Promise.all([open(workspaceStores[0]), open(workspaceStores[1])])
+    const [first, second] = await Promise.all([
+      composeDockClaimData(workspaceStores[0]),
+      composeDockClaimData(workspaceStores[1]),
+    ])
     await seedDockShell(first, 'fresh')
     await seedDockShell(second, 'fresh')
-    const [a, b] = await Promise.all([submitDockShell(first), submitDockShell(second)])
+    const [a, b] = await Promise.all([
+      submitDockShell(first, undefined, {}),
+      submitDockShell(second, undefined, {}),
+    ])
     expect(a.created).toBe(true)
     expect(b.created).toBe(true)
     expect(a.sessionId).not.toBe(b.sessionId)
     await expectClaim(first, a.sessionId, 'fresh')
     await expectClaim(second, b.sessionId, 'fresh')
-    const again = await Promise.all([submitDockShell(first), submitDockShell(second)])
+    const again = await Promise.all([
+      submitDockShell(first, undefined, {}),
+      submitDockShell(second, undefined, {}),
+    ])
     expect(again).toEqual([
       { sessionId: a.sessionId, created: false },
       { sessionId: b.sessionId, created: false },
