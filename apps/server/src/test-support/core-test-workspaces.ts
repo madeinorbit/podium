@@ -13,7 +13,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
-import { postCommit } from '../store/executor/executor'
+import { afterCommit, postCommit } from '../store/executor/executor'
 import {
   type CoreWorkspaceHosts,
   type CoreWorkspaceOp,
@@ -169,6 +169,42 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     } finally {
       held.release()
     }
+  }
+  if (op.op === 'slowAfterCommit') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    const { store } = held.workspace
+    let report: (outcome: string) => void = () => undefined
+    const reported = new Promise<string>((resolve) => {
+      report = resolve
+    })
+    try {
+      await store.transact(async () => {
+        await store.effects.insert(
+          fixtureWriteScope(),
+          {
+            id: `eff_after_${crypto.randomUUID()}`,
+            kind: 'machine.scan',
+            target: { kind: 'machine', id: 'mac_core_test_after' },
+            input: { deep: false },
+            deadlineAt: undefined,
+            createdBy: null,
+          },
+          Date.now(),
+        )
+        afterCommit(async () => {
+          await new Promise((resolve) => setTimeout(resolve, op.ms))
+          try {
+            await store.effects.get('eff_core_test_absent')
+            report('read')
+          } catch (error) {
+            report(`failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }, 'core-test-slow')
+      })
+    } finally {
+      held.release()
+    }
+    return await reported
   }
   if (op.op === 'holdWrite') {
     const held = await server.hosts.data.acquire(id, 'request')

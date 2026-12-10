@@ -18,6 +18,8 @@
  * - acceptance 6: A's live load fails at the end of `hydrate` 20 times; every caller is refused
  *   with `workspace_unavailable`, B loads meanwhile, and no interval, wake-up listener or store
  *   of A is left;
+ * - acceptance 7: with `idleDropMs: 0`, a `/sync` page read slowly, a daemon's detach at its
+ *   close, and a slow after-commit effect each finish on an open composition;
  * - acceptance 8: one device sign-in with a socket in A and in B, signed out: both close;
  * - acceptance 10: B's first connection completes while A holds its write lock in an open
  *   transaction (Postgres: without waiting for A);
@@ -138,7 +140,7 @@ const hostsOf = async (cluster: Cluster, index: number) =>
 interface VersionTotals {
   process: {
     holderId: string
-    dataHost: { loaded: number }
+    dataHost: { loaded: number; loads: number }
     liveHost: { loaded: number } | null
     registriesConstructed: number
   }
@@ -673,7 +675,10 @@ test.each(
       expect(totals.process.registriesConstructed).toBe(0)
       expect(totals.process.liveHost).toBeNull()
     }
-    expect((await versionOf(cluster, W)).process.dataHost.loaded).toBe(0)
+    // W never loaded A: no job of A ran there, and it built no registry (the rows carry no
+    // holder mark; the command's epoch is the delivering link's, and only M holds links).
+    expect((await versionOf(cluster, W)).process.dataHost.loads).toBe(0)
+    expect(dispatched?.attempts).toBe(1)
   } finally {
     for (const socket of sockets) socket.terminate()
     await cluster.close()
@@ -953,3 +958,58 @@ test("pg: 20 workspaces with a daemon each; M restarts; every daemon redials; no
     await cluster.close()
   }
 }, 300_000)
+
+test.each(
+  ENGINES,
+)('%s: idleDropMs 0: a /sync page read slowly ends on an open composition (acceptance 7)', async (engine) => {
+  const cluster = await split(engine, 0)
+  try {
+    const owner = await memberIn(cluster, A, 'slow-page')
+    const own = cluster.routeIn(P, A, owner.cookie)
+    const response = await fetch(`${own.httpUrl}/sync/bootstrap`, { headers: own.clientHeaders })
+    expect(response.status).toBe(200)
+    // The reader waits before it reads the body: the request hold lasts until the body ends.
+    await delay(1_000)
+    const body = await response.text()
+    expect(body).toContain(owner.memberId)
+    await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)("%s: idleDropMs 0: a daemon's detach at its close finishes before A drops (acceptance 7)", async (engine) => {
+  const cluster = await split(engine, 0)
+  try {
+    await memberIn(cluster, A, 'slow-detach')
+    const linked = await linkIn(cluster, A)
+    const machineId = linked.daemon.machineId
+    expect(await cluster.workspace(M, { op: 'linkRow', workspaceId: A, machineId })).not.toBeNull()
+    linked.socket.close()
+    await until(async () => {
+      const hosts = await hostsOf(cluster, M)
+      return hosts.live?.ids.length === 0 && hosts.data.ids.length === 0
+    }, 'A drops on M at once')
+    // The detach wrote its end: no link row is left.
+    expect(await cluster.workspace(P, { op: 'linkRow', workspaceId: A, machineId })).toBeNull()
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('%s: idleDropMs 0: a slow after-commit effect reads an open store (acceptance 7)', async (engine) => {
+  const cluster = await split(engine, 0)
+  try {
+    await memberIn(cluster, A, 'slow-after-commit')
+    expect(await cluster.workspace(P, { op: 'slowAfterCommit', workspaceId: A, ms: 1_000 })).toBe(
+      'read',
+    )
+    await until(async () => (await hostsOf(cluster, P)).data.ids.length === 0, 'A drops on P')
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)

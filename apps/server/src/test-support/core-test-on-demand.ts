@@ -78,6 +78,12 @@ export type CoreWorkspaceOp =
    * (acceptance 10): answers once the row is written, while the transaction still holds.
    */
   | { op: 'holdWrite'; workspaceId: string; ms: number }
+  /**
+   * A transaction of the workspace whose after-commit effect waits `ms` and then reads the
+   * store; the op's request hold ends when the transaction returns (acceptance 7). Answers what
+   * the late read found: `read`, or the error it threw.
+   */
+  | { op: 'slowAfterCommit'; workspaceId: string; ms: number }
   /** What this process holds now. */
   | { op: 'hosts' }
 
