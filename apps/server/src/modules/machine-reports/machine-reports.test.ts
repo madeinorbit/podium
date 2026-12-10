@@ -434,6 +434,15 @@ describe('ownership over the whole registry (6)', () => {
           lastOutputAt: null,
           observedAt: '2999-01-01T00:00:00.000Z',
         }
+      case 'sessionContextUse':
+        return {
+          sessionId,
+          usedTokens: 42_000,
+          capacityTokens: 100_000,
+          percent: 42,
+          measuredAt: '2999-01-01T00:00:00.000Z',
+          observedAt: '2999-01-01T00:00:00.000Z',
+        }
       case 'sessionLastActive':
         return { sessionId, at: '2999-01-01T00:00:00.000Z' }
       case 'sessionModel':

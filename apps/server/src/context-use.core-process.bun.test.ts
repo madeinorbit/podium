@@ -51,7 +51,8 @@ test.each([
     roles: { 0: 'api', 1: 'machine' },
   })
   try {
-    const enrolled = await cluster.enrollDaemon(1)
+    const { code } = (await cluster.session(1, { op: 'pairingCode' })) as { code: string }
+    const enrolled = await cluster.pairDaemon(1, code)
     const reports = daemonReportHistory(`context-database-${enrolled.machineId}`)
     const socket = await cluster.connectDaemon(1, enrolled, [CAP_MACHINE_REPORTS_V1])
     await reports.attach(daemonOn(socket))
