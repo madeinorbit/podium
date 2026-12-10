@@ -84,8 +84,6 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
       durableLabel: 'shell-row-label',
       createdAt: '2026-12-01T00:00:00.000Z',
       lastActiveAt: '2026-12-01T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       machineId,
       archived: false,

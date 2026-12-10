@@ -3,7 +3,7 @@
  * a fake clock, the bounded memory of holders that did not answer, and its cost in statements
  * on a real store.
  */
-import { asMachineId, asWorkspaceId } from '@podium/model'
+import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
@@ -49,9 +49,11 @@ function fakeLinks(rows: { holder: string; address: string }[]) {
         if (row.holder !== holder && !seen.has(row.holder)) seen.set(row.holder, row.address)
       return [...seen].map(([other, address]) => ({ holder: other, address }))
     },
-    async releaseAll(holder: string) {
+    async releaseAll(holder: string): Promise<MachineId[]> {
       released.push(holder)
       rows.splice(0, rows.length, ...rows.filter((row) => row.holder !== holder))
+      // These rows name no machine, so no machine's row was released.
+      return []
     },
   }
 }
