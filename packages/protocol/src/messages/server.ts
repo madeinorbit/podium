@@ -1,6 +1,11 @@
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import {
+  ActivityFeedClosedMessage,
+  ActivityFeedSnapshotMessage,
+  ActivityFeedUpdateMessage,
+} from '../planes/activity-feed'
+import {
   PresenceRoomClosedMessage,
   PresenceRoomDeltaMessage,
   PresenceRoomStateMessage,
@@ -77,5 +82,8 @@ export const ServerMessage = z.discriminatedUnion('type', [
   TopicUpdateMessage,
   TopicEventMessage,
   TopicClosedMessage,
+  ActivityFeedSnapshotMessage,
+  ActivityFeedUpdateMessage,
+  ActivityFeedClosedMessage,
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

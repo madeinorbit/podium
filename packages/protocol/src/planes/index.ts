@@ -7,6 +7,7 @@
  * per-room fan-out, with durability as a parameter (Amendment 1 D13).
  */
 
+export * from './activity-feed'
 export * from './bulk-port'
 export * from './control-port'
 export * from './inventory'

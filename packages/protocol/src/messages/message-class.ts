@@ -104,6 +104,11 @@ export const SERVER_PLANE_CLASS = {
   topicUpdate: 'stream.live',
   topicEvent: 'stream.live',
   topicClosed: 'stream.live',
+  // THE ACTIVITY FEED (POD-8049): stream · live like topics. It dies with the connection and
+  // is asked again on reconnect, from its last position.
+  activityFeedSnapshot: 'stream.live',
+  activityFeedUpdate: 'stream.live',
+  activityFeedClosed: 'stream.live',
   // Operator log-level control (POD-1920). LIVE, and the classification is the
   // feature's safety property rather than a formality: a raise is scoped to the
   // connection it lands on and must NEVER be queued or replayed. Delivered to a
@@ -157,6 +162,8 @@ export const CLIENT_PLANE_CLASS = {
   presenceUpdate: 'stream.live',
   topicSubscribe: 'stream.live',
   topicUnsubscribe: 'stream.live',
+  activityFeedSubscribe: 'stream.live',
+  activityFeedUnsubscribe: 'stream.live',
 } as const satisfies Record<ClientMessage['type'], PlaneClass>
 
 /**

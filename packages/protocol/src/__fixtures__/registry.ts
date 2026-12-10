@@ -85,11 +85,14 @@ import * as update from '../messages/update'
 import * as workflows from '../messages/workflows'
 import * as workspace from '../messages/workspace'
 import * as perf from '../perf'
+import * as activityFeed from '../planes/activity-feed'
 import * as presenceRooms from '../planes/presence-rooms'
 import * as topics from '../planes/topics'
 
 /** One fixture family == one protocol module. The name is the golden filename. */
 const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, unknown>]> = [
+  // The activity feed of running sessions (POD-8049): its frames and entry.
+  ['activity-feed', activityFeed],
   ['approvals', approvals],
   ['model', model],
   ['binary-envelope', binaryEnvelope],

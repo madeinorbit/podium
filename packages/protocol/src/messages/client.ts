@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import {
+  ActivityFeedSubscribeMessage,
+  ActivityFeedUnsubscribeMessage,
+} from '../planes/activity-feed'
+import {
   PresenceSubscribeMessage,
   PresenceUnsubscribeMessage,
   PresenceUpdateMessage,
@@ -49,5 +53,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   PresenceUpdateMessage,
   TopicSubscribeMessage,
   TopicUnsubscribeMessage,
+  ActivityFeedSubscribeMessage,
+  ActivityFeedUnsubscribeMessage,
 ])
 export type ClientMessage = z.infer<typeof ClientMessage>
