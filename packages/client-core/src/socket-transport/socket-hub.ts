@@ -624,15 +624,20 @@ export class SocketHub {
   /** Dial this socket and its companion. */
   connect(): void {
     this.companion?.connect()
+    this.dialWhenAllowed()
+  }
+
+  /** All retry and lifecycle callers honor the workspace's admission cooldown. */
+  private dialWhenAllowed(): void {
+    if (Date.now() < this.retryNotBefore) {
+      this.scheduleReconnect()
+      return
+    }
     this.dial()
   }
 
   private dial(): void {
     if (this.socket !== undefined) return
-    if (Date.now() < this.retryNotBefore) {
-      this.scheduleReconnect()
-      return
-    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -849,7 +854,7 @@ export class SocketHub {
       // `debug`: one line per attempt is flight-recorder context, not something
       // an operator wants forwarded during an hour-long outage.
       log.debug('reconnecting', { afterMs: jittered })
-      this.dial()
+      this.dialWhenAllowed()
     }, jittered)
     this.reconnectDelay = nextReconnectBase(base)
     return jittered
@@ -883,7 +888,7 @@ export class SocketHub {
       this.reconnectTimer = undefined
     }
     this.reconnectDelay = RECONNECT_MIN_MS
-    this.dial()
+    this.dialWhenAllowed()
   }
 
   /** `handshakeMs`: how long the socket took to open, the link's first round trip. */
@@ -1003,7 +1008,7 @@ export class SocketHub {
   wake(): void {
     this.companion?.wake()
     if (this.socket !== undefined) this.forceClose({ cause: 'wake' })
-    this.dial()
+    this.dialWhenAllowed()
   }
 
   /**
