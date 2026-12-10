@@ -151,25 +151,6 @@ const keyNamed = prepared((db, t) =>
     .prepare(),
 )
 
-/** The rows whose command is gone (purged): the purge's one statement over this small table. */
-const deleteOrphaned = prepared((db, t) =>
-  db
-    .delete(f(t))
-    .where(
-      inWorkspace(
-        f(t),
-        sql`NOT EXISTS (SELECT 1 FROM ${t.machineCommands} WHERE ${
-          and(
-            eq(t.machineCommands.workspaceId, f(t).workspaceId),
-            eq(t.machineCommands.id, f(t).commandId),
-          ) ?? sql`1 = 1`
-        })`,
-      ),
-    )
-    .returning({ storageKey: f(t).storageKey, parts: f(t).parts })
-    .prepare(),
-)
-
 export class MachineCommandFilesRepository {
   private readonly db: WorkspaceDb
 
@@ -244,11 +225,6 @@ export class MachineCommandFilesRepository {
       for (const row of await deleteNamed(this.db).all(file)) keys.push(row)
     }
     return keys
-  }
-
-  /** Delete the rows whose command no longer exists; the storage keys they named. */
-  async deleteOrphaned(): Promise<CommandFileObjects[]> {
-    return await deleteOrphaned(this.db).all()
   }
 
   /** Of these storage keys, the ones a row still names. */

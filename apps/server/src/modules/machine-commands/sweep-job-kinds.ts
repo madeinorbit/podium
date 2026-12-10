@@ -45,9 +45,9 @@ export async function purgeEndedCommands(
 ): Promise<JobOutcome> {
   const cutoff = (deps.now ?? Date.now)() - MACHINE_COMMAND_RETENTION_MS
   const removed = await store.machineCommands.purgeEnded(cutoff, maxItems)
-  // A file row a flow never deleted goes with its command (POD-8060).
-  if (removed > 0) await purgedCommandFiles(store)
-  if (removed >= maxItems) return 'more'
+  // A file row a flow never deleted goes with its command (POD-8060), by the command's key.
+  if (removed.length > 0) await purgedCommandFiles(store, removed)
+  if (removed.length >= maxItems) return 'more'
   const oldest = await store.machineCommands.oldestEnded()
   return oldest === undefined ? 'done' : { again: { at: oldest + MACHINE_COMMAND_RETENTION_MS } }
 }

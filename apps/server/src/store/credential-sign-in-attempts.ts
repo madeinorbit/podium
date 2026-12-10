@@ -21,7 +21,7 @@
  */
 
 import type { CredentialId, MachineId, SessionId, UserId } from '@podium/model'
-import { eq, inArray, lte, sql } from 'drizzle-orm'
+import { eq, lte, sql } from 'drizzle-orm'
 import {
   inWorkspace,
   param,
@@ -110,7 +110,13 @@ const columns = (t: StoreTables) => ({
   endedAt: a(t).endedAt,
 })
 
-const isOpen = (t: StoreTables) => inArray(a(t).state, [...OPEN_SIGN_IN_STATES])
+/**
+ * The open states as literals, the predicate of the partial index `credential_sign_in_attempts_open`
+ * word for word: bound as parameters, neither SQLite nor Postgres can prove the index's predicate,
+ * and a credential's open attempt was a scan of the whole table (POD-8313).
+ */
+const OPEN_STATES_SQL = sql.raw(OPEN_SIGN_IN_STATES.map((state) => `'${state}'`).join(', '))
+const isOpen = (t: StoreTables) => sql`${a(t).state} IN (${OPEN_STATES_SQL})`
 const byId = (t: StoreTables) => eq(a(t).id, param(a(t).id, 'id'))
 
 // The partial unique index refuses a second open attempt of one credential; DO NOTHING keeps the

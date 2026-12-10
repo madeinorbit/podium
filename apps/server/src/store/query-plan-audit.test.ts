@@ -150,6 +150,14 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
   [
+    'machine_links',
+    "One row per machine with a live daemon link, deleted when the link ends (POD-8030): the fleet's size.",
+  ],
+  [
+    'machine_quota_readings',
+    "The newest reported quota per machine, replaced by its next report: the fleet's size.",
+  ],
+  [
     'git_watch_lists',
     "One list of watched refs per machine of the workspace (POD-7677): the fleet's size.",
   ],
@@ -248,8 +256,12 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
       'the workspace, in index order, and stops; no sort.',
   ],
   [
-    'apps/server/src/store/queued-input.ts:machinesWaiting',
-    "The queued input retry job's read (POD-7916): it walks queued_messages, a transient queue that holds only undelivered text, and probes each row's session by primary key. The temporary tree sorts and de-duplicates the machines of those few rows, never a session's history; LIMIT bounds what it returns.",
+    'apps/server/src/store/queued-input.ts:sessionsAwaitingDelivery',
+    "The queued input retry job's read (POD-7916, POD-8062): the running sessions joined to queued_messages, a transient queue that holds only undelivered text, through its session index, with each session's open command one probe of idx_machine_commands_partition_kind. The temporary tree de-duplicates the sessions of those few queued rows, never a session's history; LIMIT bounds what it returns.",
+  ],
+  [
+    'apps/server/src/store/machine-commands.ts:unsentInPartition',
+    "A deleted session's commands that never left the server, oldest first (POD-8066): the seek on idx_machine_commands_state_ended reads the waiting commands, the backlog hand-over empties, and the temporary tree orders the few of one partition among them. It runs once per session delete.",
   ],
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:advanceFloor', MIN_MAX_SEEK],
   [
@@ -1871,10 +1883,6 @@ describe('POD-7034 — every statement under the operator statistics', () => {
    * scan the same statement takes at 512 ids.
    */
   const OPERATOR_PLANS: ReadonlyMap<string, string> = new Map<string, string>([
-    [
-      'apps/server/src/store/queued-input.ts:machinesWaiting',
-      "The queued input retry job's read (POD-7916): on a server with one workspace every queued row is the workspace's, so the range on queued_messages_session reads the queue the job is about, a transient table of undelivered text; each row's session is found by primary key, and the temporary tree de-duplicates their machines.",
-    ],
     [
       'apps/server/src/store/sessions.ts:readAtOfUser',
       "One person's read times of every session: on a server with one member every row is theirs, so the scan reads the rows the seek on the (user_id, session_id) key would; with more members the statistics give fewer rows a person and it seeks.",

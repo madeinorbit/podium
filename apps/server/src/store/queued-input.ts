@@ -16,12 +16,20 @@
  */
 
 import type { SessionId } from '@podium/model'
-import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
-import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import { type AnyColumn, and, asc, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { dialectOf } from './executor/dialect-prepared'
+import type { StoreDrizzle, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, sameWorkspace } from './executor/sync-drizzle'
 import { OPEN_MACHINE_COMMAND_STATES } from './machine-commands'
 
 const P = (name: string) => sql.placeholder(name)
+
+/**
+ * A session's partition key, `session:<id>`. Computed text compares in byte order on Postgres
+ * only with `COLLATE "C"`, as the column does and SQLite's text does (POD-6958 design 2.3 rule 13).
+ */
+const partitionOf = (db: StoreDrizzle, id: AnyColumn): SQL =>
+  dialectOf(db) === 'pg' ? sql`('session:' || ${id}) COLLATE "C"` : sql`'session:' || ${id}`
 
 const sessionsAwaitingDelivery = prepared((db, t) =>
   db
@@ -47,7 +55,7 @@ const sessionsAwaitingDelivery = prepared((db, t) =>
         gt(t.sessions.id, param(t.sessions.id, 'after')),
         sql`NOT EXISTS (SELECT 1 FROM ${t.machineCommands} WHERE ${and(
           sameWorkspace(t.machineCommands, t.sessions),
-          eq(t.machineCommands.partitionKey, sql`'session:' || ${t.sessions.id}`),
+          eq(t.machineCommands.partitionKey, partitionOf(db, t.sessions.id)),
           eq(t.machineCommands.kind, 'session.deliver'),
           inArray(t.machineCommands.state, [...OPEN_MACHINE_COMMAND_STATES]),
         )})`,

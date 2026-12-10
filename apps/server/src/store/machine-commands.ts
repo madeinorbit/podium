@@ -786,8 +786,9 @@ export class MachineCommandsRepository {
     return (await expireDue(this.db).all({ now, limit })).map(toRow)
   }
 
-  async purgeEnded(cutoff: number, limit: number): Promise<number> {
-    return (await purgeEnded(this.db).all({ cutoff, limit })).length
+  /** Remove at most `limit` ended commands past `cutoff`; the ids removed. */
+  async purgeEnded(cutoff: number, limit: number): Promise<string[]> {
+    return (await purgeEnded(this.db).all({ cutoff, limit })).map((row) => row.id)
   }
 
   /** The earliest `start_by` among waiting commands never handed over; `undefined`: none. */

@@ -319,9 +319,12 @@ export async function commandFilesEnded(
   }
 }
 
-/** The purge removed ended commands: any file row still naming one goes too. */
-export async function purgedCommandFiles(store: SessionStore): Promise<void> {
-  deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteOrphaned())
+/** The purge removed these ended commands: any file row still naming one goes too. */
+export async function purgedCommandFiles(
+  store: SessionStore,
+  commandIds: readonly string[],
+): Promise<void> {
+  deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteOfCommands(commandIds))
 }
 
 /** The declared file `name` of `kind`, or `undefined`. */

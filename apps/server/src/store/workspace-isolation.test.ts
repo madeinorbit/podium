@@ -811,7 +811,6 @@ const remainingGroup: Group = {
         expect(await store.machineCommandFiles.deleteOfCommands([remaining.COMMAND_ID])).toEqual([
           { storageKey: `machine-command-files/${tag}-new`, parts: null },
         ])
-        expect(await store.machineCommandFiles.deleteOrphaned()).toEqual([])
         // Identical command ids and names in another workspace must see neither this
         // generation advance nor the durable flow-close fence.
         const written = {

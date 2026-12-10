@@ -124,6 +124,14 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
   [
+    'machine_links',
+    "One row per machine with a live daemon link, deleted when the link ends (POD-8030): the fleet's size.",
+  ],
+  [
+    'machine_quota_readings',
+    "The newest reported quota per machine, replaced by its next report: the fleet's size.",
+  ],
+  [
     'git_watch_lists',
     "One list of watched refs per machine of the workspace (POD-7677): the fleet's size.",
   ],
@@ -231,8 +239,24 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix returns one entry whatever the upload backlog.',
   ],
   [
-    'apps/server/src/store/queued-input.ts:machinesWaiting',
-    "The queued input retry job's read (POD-7916): it walks queued_messages_session, the index of a transient queue that holds only undelivered text, and finds each row's session by primary key; the sort de-duplicates and orders the machines of those few rows, and LIMIT bounds what it returns. Under the forced settings the plan is clean; the sorts above are the planner's choice on an empty catalogue.",
+    'apps/server/src/store/queued-input.ts:sessionsAwaitingDelivery',
+    "The queued input retry job's read (POD-7916, POD-8062): it walks queued_messages_session, the index of a transient queue that holds only undelivered text, and finds each row's session by primary key; the sort de-duplicates and orders the sessions of those few rows, and LIMIT bounds what it returns. No session history is read.",
+  ],
+  [
+    'apps/server/src/store/machine-commands.ts:unsentInPartition',
+    "A deleted session's commands that never left the server, oldest first (POD-8066): the partition's waiting commands, read through its key. Waiting is the backlog hand-over empties, so the sort orders a few rows of one session, never its history; it runs once per session delete.",
+  ],
+  [
+    'apps/server/src/store/chatgpt-sign-in-attempts.ts:earliestDeleteAt',
+    "The ChatGPT sign-in attempt expiry job's next due time (POD-7999): ORDER BY delete_at LIMIT 1 " +
+      'along idx_chatgpt_sign_in_attempts_delete (workspace_id, delete_at) reads the first entry ' +
+      'of the workspace, in index order, and stops; no sort.',
+  ],
+  [
+    'apps/server/src/store/machine-pairing-codes.ts:earliestExpiry',
+    "The machine pairing code expiry job's next due time (POD-7998): ORDER BY expires_at LIMIT 1 " +
+      'along idx_machine_pairing_codes_expiry (workspace_id, expires_at) reads the first entry of ' +
+      'the workspace, in index order, and stops; no sort.',
   ],
   [
     'apps/server/src/store/jobs.ts:parkedByKind',
@@ -909,15 +933,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
         'Which address kinds have waiting mail (POD-7917): the gate of a delivery trigger, the first waiting row of each kind. On the seed every status is as common as the next, and the generic plan ranges idx_messages_recipient_delivery by the address kind. Where handed-on mail is the history and the stored rows a few, Postgres reads the (workspace, stored) range of idx_messages_delivery_order in its order, as SQLite is told to: it stops at the first waiting row of the kind.',
     },
   ],
-  [
-    'apps/server/src/store/credentials.ts:livePlacementsOfOwner',
-    {
-      off: NESTED_LOOP_ONLY,
-      reads: 'idx_credentials_owner',
-      reason:
-        "The owner's person-configured credentials are a small table. On the analyzed fixture Postgres scans and sorts them by created_at/id before joining their placements. The proof reads that same order through idx_credentials_owner and each credential's placements through its workspace-scoped primary key; no work-history table is scanned or sorted.",
-    },
-  ],
   ...(
     [
       'automationRun.recent',
@@ -936,6 +951,7 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
   ...(
     [
       'issueProjection.byStage#sorted#stage:s',
+      'issueProjection.byStage#ids#stage:s',
       'issueProjection.byStagePriority#sorted#priority:s,stage:s',
       'issueProjection.sidebar#ids#',
     ] as const
