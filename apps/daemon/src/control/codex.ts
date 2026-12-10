@@ -244,7 +244,11 @@ export async function answerCodexTurn(
   const account = await ctx.managementAccount?.()
   const outcome: CodexCompleteOutcome = account
     ? await runCodexComplete(
-        { credentialHome: account.home, codexHome: account.ownLoginHomes?.codex, signal: ctx.signal },
+        {
+          credentialHome: account.home,
+          codexHome: account.ownLoginHomes?.codex,
+          signal: ctx.signal,
+        },
         request,
       )
     : { ok: false, error: 'Codex call refused: no account home on this machine' }

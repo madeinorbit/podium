@@ -409,7 +409,12 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
     const seen = stubFetch()
     const { ctx } = daemonCtx(w, snapshot, home)
     await answerCodexTurn(
-      { model: 'gpt-fixture', messages: [{ role: 'user', content: 'hi' }], tools: [], effort: 'low' },
+      {
+        model: 'gpt-fixture',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [],
+        effort: 'low',
+      },
       {
         signal: new AbortController().signal,
         managementAccount: async () => await resolveManagementAccount(asAny(ctx)),

@@ -32,8 +32,7 @@ export interface OnMachineDeps {
 
 export function onMachineTransport(deps: OnMachineDeps): OnMachineTransport {
   const isOnline = async (machineId: MachineId): Promise<boolean> =>
-    deps.linked?.(machineId) === true ||
-    (await deps.store.machineLinks.of(machineId)) !== undefined
+    deps.linked?.(machineId) === true || (await deps.store.machineLinks.of(machineId)) !== undefined
   return {
     listMachines: async (): Promise<readonly CodexLoginMachineSource[]> =>
       await deps.store.machines.listMachines(),

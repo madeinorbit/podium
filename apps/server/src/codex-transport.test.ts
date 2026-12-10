@@ -19,8 +19,8 @@ import {
   type MachineId,
   type UserId,
 } from '@podium/model'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MACHINE_QUERY_KINDS, type MachineQueryReason } from '@podium/protocol'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CodexLoginMachineSource, CodexTurnResult } from './codex-machine'
 import { LlmConfigError } from './llm'
 import { complete, type OnMachineTransport } from './modules/inference/complete'
@@ -326,7 +326,7 @@ describe('on-machine route: the login chosen by credential (POD-4750)', () => {
     ['link-lost', /connection to desk dropped/],
     ['timeout', /desk did not answer/],
     ['machine-too-old', /older Podium/],
-  ] as const)('a %s refusal is the route's own error: one ask, no retry', async (reason, words) => {
+  ] as const)("a %s refusal is the route's own error: one ask, no retry", async (reason, words) => {
     const records = [record('desk')]
     const s = await openWith(records)
     const id = await chatgptLogin(s)
@@ -392,7 +392,9 @@ describe('the transport over the machine query (POD-8028)', () => {
     )
     expect(counted.result.text).toBe('from z')
     expect(
-      [...counted.byQuery.keys()].filter((key) => /^\s*(insert|update|delete|replace)\b/i.test(key)),
+      [...counted.byQuery.keys()].filter((key) =>
+        /^\s*(insert|update|delete|replace)\b/i.test(key),
+      ),
     ).toEqual([])
     expect(asks).toEqual([
       {

@@ -178,10 +178,13 @@ test.each([
     // (2) The api process: the call reaches the daemon through the link holder, once.
     const marker = `codex-marker-${engine}-${Date.now()}`
     let answered: Called | undefined
-    await until(async () => {
-      answered = await call(cluster, 0, login, marker)
-      return answered.ok
-    }, `the api process gets an answer (last: ${JSON.stringify(answered)})`)
+    await until(
+      async () => {
+        answered = await call(cluster, 0, login, marker)
+        return answered.ok
+      },
+      `the api process gets an answer (last: ${JSON.stringify(answered)})`,
+    )
     expect(answered).toMatchObject({ ok: true, text: `answer:${marker}` })
     expect(prompts(machine, marker)).toBe(1)
 
@@ -192,9 +195,7 @@ test.each([
     })
     await until(
       async () =>
-        (await cluster.jobRuns(0)).some(
-          (run) => run.key === 'codex-worker=answer:from the worker',
-        ),
+        (await cluster.jobRuns(0)).some((run) => run.key === 'codex-worker=answer:from the worker'),
       'the worker job got its answer',
       30_000,
     )

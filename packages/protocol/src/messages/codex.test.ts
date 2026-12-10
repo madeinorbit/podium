@@ -39,7 +39,10 @@ describe('codex.complete (POD-8028)', () => {
     expect(kind.request.parse(request)).toEqual(request)
     const ok = { ok: true, text: 'all clean', toolCalls: [] }
     expect(kind.answer.parse(ok)).toEqual(ok)
-    const failed = { ok: false, error: 'Codex is not logged in on this machine — run `codex login`.' }
+    const failed = {
+      ok: false,
+      error: 'Codex is not logged in on this machine — run `codex login`.',
+    }
     expect(kind.answer.parse(failed)).toEqual(failed)
   })
 

@@ -97,7 +97,6 @@ const sampleFrame = (type: DaemonMessage['type']): DaemonMessage =>
 const PRINCIPAL: MachinePrincipal = inProcessMachinePrincipal(asMachineId('m1'))
 
 describe('the routing table', () => {
-
   it('names an owning port for EVERY frame in the ADR 7 daemon inventory', () => {
     // The compile-time `satisfies` proves the table is total over the union; this
     // proves it is total over the INVENTORY too, so a frame classified in ADR 7
