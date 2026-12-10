@@ -223,6 +223,8 @@ describe('durable chat upload moves', () => {
         await f.run(f.abort).catch((error) => {
           if (error !== stopped) throw error
         })
+        if (direction === 'claiming') expect(await releaseChatUploads(f.store, ISSUE)).toBe(false)
+        else await expect(f.claim()).rejects.toBeInstanceOf(IssueRefusal)
         expect((await f.store.pendingUploads.get(f.row.id))?.move).toBe(direction)
         expect(await f.places()).toBeGreaterThan(0)
         f.hook(undefined)
@@ -250,6 +252,7 @@ describe('durable chat upload moves', () => {
         const row = await f.store.database.jobs.get(f.store.workspaceId, f.kind.kind, f.row.id)
         if (!row?.holder) throw new Error('test worker holds no row')
         expect(await f.store.database.jobs.release({ ...row, holder: row.holder })).toBe(true)
+        expect(await releaseChatUploads(f.store, ISSUE)).toBe(false)
       })
       const target = { workspace: f.store.workspaceId, kind: f.kind.kind, key: f.row.id }
       expect(
