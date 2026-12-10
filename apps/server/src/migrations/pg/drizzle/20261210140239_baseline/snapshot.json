@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "49810357-9fc2-4737-8e33-f77338623282",
+  "id": "5b7932e4-8ade-4247-8d43-d1cffdb7b628",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -3667,6 +3667,32 @@
       "generated": null,
       "identity": null,
       "name": "removed_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "credential_placements"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "removal_seq",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "credential_placements"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "removal_reason",
       "entityType": "columns",
       "schema": "public",
       "table": "credential_placements"
@@ -26434,7 +26460,7 @@
       "table": "credential_placements"
     },
     {
-      "value": "state IN ('present', 'removal-pending', 'removed')",
+      "value": "state IN ('present', 'removal-pending', 'removal-failed', 'removed')",
       "name": "credential_placements_state",
       "entityType": "checks",
       "schema": "public",

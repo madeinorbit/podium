@@ -4279,6 +4279,14 @@ export const credentialPlacements = sqliteTable(
     state: text().default('present').notNull(),
     createdAt: text('created_at').notNull(),
     removedAt: text('removed_at'),
+    /**
+     * The removal's run number (POD-8075): raised in the transaction that sets
+     * `removal-pending`, which creates the removal's machine command named by it, so a
+     * placement placed again and removed again gets a new command.
+     */
+    removalSeq: integer('removal_seq').default(0).notNull(),
+    /** Why the last removal failed (`removal-failed`): the command's reason. */
+    removalReason: text('removal_reason'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -4292,12 +4300,15 @@ export const credentialPlacements = sqliteTable(
       foreignColumns: [credentials.workspaceId, credentials.id],
       onDelete: 'cascade',
     }),
-    // A machine that reconnects confirms what was waiting for it (§8 "cleanup").
+    // The removals that wait for their machine's command (§8 "cleanup", POD-8075).
     index('idx_credential_placements_pending')
       .on(table.workspaceId, table.machineId, table.credentialId, table.kind)
       .where(sql`${table.state} = 'removal-pending'`),
     check('credential_placements_kind', sql`kind IN ('home', 'propagated-file')`),
-    check('credential_placements_state', sql`state IN ('present', 'removal-pending', 'removed')`),
+    check(
+      'credential_placements_state',
+      sql`state IN ('present', 'removal-pending', 'removal-failed', 'removed')`,
+    ),
   ],
 )
 

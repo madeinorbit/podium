@@ -309,10 +309,12 @@ CREATE TABLE "credential_placements" (
 	"state" text COLLATE "C" DEFAULT 'present' NOT NULL,
 	"created_at" timestamp(3) with time zone NOT NULL,
 	"removed_at" timestamp(3) with time zone,
+	"removal_seq" bigint DEFAULT 0 NOT NULL,
+	"removal_reason" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "credential_placements_pk" PRIMARY KEY("workspace_id","credential_id","machine_id","kind"),
 	CONSTRAINT "credential_placements_kind" CHECK (kind IN ('home', 'propagated-file')),
-	CONSTRAINT "credential_placements_state" CHECK (state IN ('present', 'removal-pending', 'removed'))
+	CONSTRAINT "credential_placements_state" CHECK (state IN ('present', 'removal-pending', 'removal-failed', 'removed'))
 );
 --> statement-breakpoint
 CREATE TABLE "credential_secrets" (

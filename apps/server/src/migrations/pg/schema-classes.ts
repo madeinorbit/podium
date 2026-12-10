@@ -138,7 +138,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   credential_placements: {
     timestamp: 'created_at removed_at',
-    text: 'credential_id machine_id kind home_id state workspace_id',
+    text: 'credential_id machine_id kind home_id state removal_reason workspace_id',
   },
   credential_secrets: {
     timestamp: 'created_at',
