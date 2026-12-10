@@ -55,26 +55,46 @@ function answering(socket: WebSocket, repositories: GitRepositoryWire[] = []) {
     if (frame.type === 'machineQueryCancel') cancelled.push(frame.id)
     if (frame.type !== 'machineQuery') return
     asked.push({ id: frame.id, kind: frame.kind, request: frame.request })
-    const request = frame.request as { text?: string; wait?: number }
+    const request = frame.request as { text?: string; wait?: number; roots?: string[] }
     if (request.wait !== undefined || paused) return
     const answer: DaemonMessage = {
       type: 'machineQueryAnswer',
       id: frame.id,
       ok: true,
       answer:
-        frame.kind === 'checkout.scan'
-          ? { repositories, diagnostics: [] }
-          : frame.kind === 'git.read'
-          ? { ok: true, output: '## main' }
-          : frame.kind === 'file.read'
-            ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
-            : frame.kind === 'file.list'
-              ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
-              : frame.kind === 'dir.browse'
-                ? listing
-                : frame.kind === 'github.status'
-                  ? githubStatus
-                  : { text: request.text ?? '' },
+        frame.kind === 'host.memory-breakdown'
+          ? {
+              hostname: 'query-machine',
+              sampledAt: '2026-12-10T00:00:00.000Z',
+              supported: true,
+              memory: {
+                totalBytes: 1024,
+                availableBytes: 512,
+                swapTotalBytes: 0,
+                swapFreeBytes: 0,
+              },
+              agents: [],
+              projects: (request.roots ?? []).map((root) => ({
+                root,
+                bytes: 1,
+                processCount: 1,
+                topProcesses: [],
+              })),
+              otherBytes: 0,
+            }
+          : frame.kind === 'checkout.scan'
+            ? { repositories, diagnostics: [] }
+            : frame.kind === 'git.read'
+              ? { ok: true, output: '## main' }
+              : frame.kind === 'file.read'
+                ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
+                : frame.kind === 'file.list'
+                  ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
+                  : frame.kind === 'dir.browse'
+                    ? listing
+                    : frame.kind === 'github.status'
+                      ? githubStatus
+                      : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
   })
@@ -692,7 +712,29 @@ test.each([
       .client(0)
       .discovery.scanMachine.mutate({ machineId, deep: false, atPath: '/checkout-test' })
     expect(discovered.repos.map((r) => r.path)).toContain(repository.path)
-    expect((await facts()).roots).toEqual([repository.path, '/checkout-test/feature'])
+    await until(
+      async () =>
+        (await facts()).checkouts.some((checkout) => checkout.path === '/checkout-test/feature'),
+      'checkout query published the worktree',
+    )
+    const memory = await cluster.client(0).machineQueries.ask.query({
+      machineId,
+      kind: 'host.memory-breakdown',
+      request: { roots: ['/forged'] },
+    })
+    expect(memory.ok).toBe(true)
+    if (!memory.ok) throw new Error('memory query refused')
+    const breakdown = MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(memory.answer)
+    expect(breakdown.projects.map((project) => project.root).sort()).toEqual(
+      [repository.path, '/checkout-test/feature'].sort(),
+    )
+    expect(
+      (
+        machine.asked.findLast((query) => query.kind === 'host.memory-breakdown')?.request as {
+          roots: string[]
+        }
+      ).roots.sort(),
+    ).toEqual([repository.path, '/checkout-test/feature'].sort())
     expect(machine.asked.filter((q) => q.kind === 'checkout.scan').length).toBeGreaterThanOrEqual(4)
     // The kind is server-only; clients enter through repository commands and effects.
     expect(
@@ -713,7 +755,9 @@ test.each([
     expect(offline).toMatchObject({ ok: false, reason: 'machine-offline' })
     await cluster.client(0).repos.add.mutate({ machineId, path: '/checkout-test/offline' })
     const absent = await facts()
-    expect(absent.roots).toEqual([repository.path, '/checkout-test/offline'])
+    expect(absent.roots.sort()).toEqual(
+      [repository.path, '/checkout-test/offline', '/checkout-test/feature'].sort(),
+    )
     expect(absent.repos.find((r) => r.path === '/checkout-test/offline')).toMatchObject({
       originUrl: null,
       repoId: deriveRepoId({ machineId, path: '/checkout-test/offline' }),

@@ -146,5 +146,4 @@ describe('checkout.scan', () => {
     expect(one.sent).toEqual([])
     expect(two.sent).toEqual([])
   })
-
 })

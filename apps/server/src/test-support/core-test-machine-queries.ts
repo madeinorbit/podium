@@ -44,7 +44,13 @@ export type CoreMachineQueriesOp =
   | {
       op: 'ask'
       machineId: string
-      kind: 'dir.browse' | 'github.status' | 'test.echo' | 'test.secret' | 'git.read' | 'checkout.scan'
+      kind:
+        | 'dir.browse'
+        | 'github.status'
+        | 'test.echo'
+        | 'test.secret'
+        | 'git.read'
+        | 'checkout.scan'
       request: unknown
       /** Count the statements on `machine_links` the ask ran on this process's connection. */
       countStatements?: boolean
@@ -87,7 +93,11 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
     if (op.op === 'checkoutFacts') {
       const machineId = asMachineId(op.machineId)
-      return { roots: await memoryBreakdownRoots(store, machineId), repos: await store.repos.listRepos(machineId), checkouts: await store.checkouts.ofMachine(machineId) }
+      return {
+        roots: await memoryBreakdownRoots(store, machineId),
+        repos: await store.repos.listRepos(machineId),
+        checkouts: await store.checkouts.ofMachine(machineId),
+      }
     }
     if (op.op === 'ask') {
       const ask = async () => {

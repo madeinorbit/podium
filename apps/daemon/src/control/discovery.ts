@@ -210,7 +210,10 @@ export async function listDirectories(
  * browsing, not a daemon fault: it is answered `failed` with the sentence `listDirectories` wrote,
  * so the picker shows it.
  */
-registerQueryKind(MACHINE_QUERY_KINDS.checkoutScan, async (request, ctx) => await scanRepos(ctx, request.roots, request))
+registerQueryKind(
+  MACHINE_QUERY_KINDS.checkoutScan,
+  async (request, ctx) => await scanRepos(ctx, request.roots, request),
+)
 
 registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {
   try {
