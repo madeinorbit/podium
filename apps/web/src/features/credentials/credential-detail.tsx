@@ -32,6 +32,7 @@ import {
 import { type CredentialDeps, errorText } from './credentials-deps'
 import { MachineSend } from './machine-send'
 import { PasteForm } from './paste-form'
+import { PlacementRemovals } from './placement-removals'
 import { granteeText, ShareForm } from './share-form'
 
 function RenameForm({ view, deps }: { view: CredentialView; deps: CredentialDeps }) {
@@ -108,12 +109,14 @@ export const CredentialDetail = observer(function CredentialDetail({
   })
   const shares = view.sharedWith ?? []
 
-  // Removed, with a machine that has not confirmed yet (§8): nothing left to change.
+  // Removed, with a machine that has not confirmed yet (§8): nothing left to change but a
+  // removal that failed, which can be tried again or dismissed (POD-8075).
   if (view.status === 'revoked') {
     return (
       <Section>
         <ValueRow label="Kind" value={typeTitle(view.type)} />
         <ValueRow label="Status" value={lines.map((line) => line.text).join(' · ')} />
+        <PlacementRemovals view={view} deps={deps} />
       </Section>
     )
   }
@@ -260,6 +263,7 @@ export const CredentialDetail = observer(function CredentialDetail({
         list
       >
         <MachineSend view={view} deps={deps} />
+        <PlacementRemovals view={view} deps={deps} />
       </Section>
       <Section title="Remove">
         <Row

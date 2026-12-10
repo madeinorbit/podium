@@ -139,9 +139,6 @@ const answers: Record<string, unknown> = {
     installId: '49967f2f-f791-481f-910b-709bfa0a07e7',
   },
   'telemetry.preview.query': { version: '0.3.1', os: 'linux', machines: 0 },
-  // The Browser row (POD-7732): the viewer's sign-ins on a machine.
-  'desktop.browser.mutate': { state: 'ready', signedInSites: 4 },
-  'desktop.clearBrowser.mutate': { state: 'ready', signedInSites: 0 },
 }
 const calls: { key: string; input?: unknown }[] = []
 // Reproduce the deployed Connect's 443-only refusal in the real address flow.
@@ -171,7 +168,10 @@ function endpoint(path: string[] = []): unknown {
         return Promise.resolve(
           args[0].machineId === 'laptop'
             ? { ok: false, reason: 'machine-offline', message: 'The machine is offline.' }
-            : { ok: true, answer: { changed: false } },
+            : args[0].kind === 'desktop.sign-in-summary'
+              ? // The Browser row (POD-7732, POD-8075): the viewer's sign-ins on a machine.
+                { ok: true, answer: { state: 'ready', signedInSites: 4 } }
+              : { ok: true, answer: { changed: false } },
         )
       }
       calls.push({ key, input: args[0] })
@@ -203,8 +203,6 @@ function endpoint(path: string[] = []): unknown {
         }
         return Promise.resolve({ ok: true, enabled: input.enabled })
       }
-      if (key === 'desktop.clearBrowser.mutate')
-        answers['desktop.browser.mutate'] = answers['desktop.clearBrowser.mutate']
       if (key === 'setup.setChannel.mutate') return Promise.resolve(answers['setup.channel.query'])
       return Promise.resolve(answers[key] ?? {})
     },
