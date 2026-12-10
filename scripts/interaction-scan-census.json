@@ -30136,59 +30136,59 @@
         "exit:then:cc87d747f6f64de81ce3b77d7901f2cec77f95c74595326741fcca187505db8e"
       ],
       "origin": [
-        "5a375a0ecfee7cbfa42c258372b591b6c49adcbfa9aab950d857c120b7142198"
+        "86ca372498b6d0fdbc39966fb1b5d5cec5f67d7e5d1f762d2f2da4db3c3e40d8"
       ],
-      "fingerprint": "d6ff306c0c315068314869646b5ce274ad6912d0ae67e9402fac0d5db35c7910",
+      "fingerprint": "9eac355c3da887ab6b609aceb9468bcd854e3341a520bc0638f8f36863ada553",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2237",
       "trigger": "Independent worklist rebuild computes one task execution bucket.",
       "bound": "The addressed issue ID's declared missionSessions relation only; no issue or session catalogue enumeration.",
-      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: ae102f278b33c6d272000941b12e3c452874e6139ec88c7fa83ab81665777c70 (POD-6764: the loop reads a shell's busy from the session model's live reading instead of the row; collection demand is unchanged). POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: ae102f278b33c6d272000941b12e3c452874e6139ec88c7fa83ab81665777c70 (POD-6764: the loop reads a shell's busy from the session model's live reading instead of the row; collection demand is unchanged). POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: d6ff306c0c315068314869646b5ce274ad6912d0ae67e9402fac0d5db35c7910. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "models.test.ts compares demanded unitOwn and unitsBelow with eager parts, including a cycle; mission-full-deck.test.ts execution buckets covers archived, shell and headless sessions."
     },
     {
       "file": "packages/client-graph/src/worklist/visible.ts",
       "holder": "rollupInputsOf/missionBucket/callback/ids",
       "rule": "dynamic-question",
-      "tokens": "dec1c0f5426bda8c0c6db30a1691f1092867ed7ccf9221ad547265460b0bd42b",
+      "tokens": "017a6446bd923ca1b11165c3ce3fd87945ae5cf2d3b0183d1e5628db24f02816",
       "gate": [
         "??:4a21d5481d26ea73b863933b03dcbad7d7a237830df9f25ac2458ed385848042",
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302",
         "exit:then:cc87d747f6f64de81ce3b77d7901f2cec77f95c74595326741fcca187505db8e"
       ],
       "origin": [
-        "5a375a0ecfee7cbfa42c258372b591b6c49adcbfa9aab950d857c120b7142198"
+        "86ca372498b6d0fdbc39966fb1b5d5cec5f67d7e5d1f762d2f2da4db3c3e40d8"
       ],
-      "fingerprint": "48421616e70a8a1fdb1f4fc776899ecf23c4d4fc9107c032a4c79d58e3223748",
+      "fingerprint": "741f61864c19405ce932e8156dc158f4daae40dcc4e96684a997a0d615dd8f79",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2237",
       "trigger": "Independent worklist rebuild computes one task execution bucket.",
       "bound": "The addressed issue ID's declared missionSessions relation only; no issue or session catalogue enumeration.",
-      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild.",
+      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: 48421616e70a8a1fdb1f4fc776899ecf23c4d4fc9107c032a4c79d58e3223748. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "models.test.ts compares demanded unitOwn and unitsBelow with eager parts, including a cycle; mission-full-deck.test.ts execution buckets covers archived, shell and headless sessions."
     },
     {
       "file": "packages/client-graph/src/worklist/visible.ts",
       "holder": "rollupInputsOf/missionBucket/callback/ids",
       "rule": "spread",
-      "tokens": "2f0d33bcddab10bfa72ee558bfbc3619d280269cc4e9cc991d91ac0f93e148f1",
+      "tokens": "b3e412f00d506253112ddea5eb3f28fce8bc515e5769cd763e47b27a72172e27",
       "gate": [
         "??:4a21d5481d26ea73b863933b03dcbad7d7a237830df9f25ac2458ed385848042",
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302",
         "exit:then:cc87d747f6f64de81ce3b77d7901f2cec77f95c74595326741fcca187505db8e"
       ],
       "origin": [
-        "5a375a0ecfee7cbfa42c258372b591b6c49adcbfa9aab950d857c120b7142198"
+        "86ca372498b6d0fdbc39966fb1b5d5cec5f67d7e5d1f762d2f2da4db3c3e40d8"
       ],
-      "fingerprint": "a3258e88a97031d1aaa20b97bf572e96b7a1797ab4c8798b085cba86db0331e1",
+      "fingerprint": "067cee9ee3043126167b6596e9a3e1d3cd18ed4ff773bfe815c260b4f530386d",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2237",
       "trigger": "Independent worklist rebuild computes one task execution bucket.",
       "bound": "The addressed issue ID's declared missionSessions relation only; no issue or session catalogue enumeration.",
-      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild.",
+      "reason": "The live pool supplies the shared IssueModel.missionBucket. This fallback reads the same issue and its own attached sessions in the independent rebuild. Predecessor: a3258e88a97031d1aaa20b97bf572e96b7a1797ab4c8798b085cba86db0331e1. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "models.test.ts compares demanded unitOwn and unitsBelow with eager parts, including a cycle; mission-full-deck.test.ts execution buckets covers archived, shell and headless sessions."
     },
     {
@@ -31530,40 +31530,40 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useLayoutEffect:callback",
       "rule": "helper-consumer",
-      "tokens": "079b787f4531a09fcbd87165e0dfd329f683aa738d70e805d3c41185999e27ac",
+      "tokens": "aaf6897d8c4acfa3dfe3b97be6e10e74cc1cf386f90f6e6c1e0ab9cd6a15fb6d",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "6aff5326a747c4ab30f3da9567923d060be724b3378c4e1dca35f272e81e28a6",
+      "fingerprint": "ccfe2a5e25dd80fadb18113ff9cffe3bc6d91b81cf5565784776f54a697510b5",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5872",
       "trigger": "A provider-free screen fixture mounts or publishes its synthetic snapshot.",
       "bound": "Only the finite synthetic record arrays supplied by the mounted test fixture; this module has no production import caller.",
-      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: 6aff5326a747c4ab30f3da9567923d060be724b3378c4e1dca35f272e81e28a6. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "apps/web/src/features/chat/ChatView.test.tsx preserves all 37 original assertions; production build excludes the Vitest fixture. Exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/records/callback",
       "rule": "helper-consumer",
-      "tokens": "6d4f3045eb469cc7a3c62c6752ccb044d93241a9694c6ee32b1742a3d40f35fb",
+      "tokens": "913a31b0c21c6288b9cbf4d0671fbf722fc8ecb91861ef44a9d2cffcd1ba416f",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "d78206758e938174a3522785f51dab4787bc9dae312238f05d13f6fb41621917",
+      "fingerprint": "8cf37d29faae5ab517e0000f0166c54cd73a2711b9a39e5d1205e8578129902d",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5888",
       "trigger": "Provider-free screen fixtures load their declared synthetic records.",
       "bound": "The component suite supplies the complete synthetic snapshot; this test-only bridge seeds the real fixture pool.",
-      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: d78206758e938174a3522785f51dab4787bc9dae312238f05d13f6fb41621917. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "Focused IssuesView.bulk-close and IssuePanelView.subissue-nav component suites; this helper is test-support only."
     },
     {
@@ -35852,18 +35852,18 @@
       "file": "apps/web/src/features/chat/use-conversation.ts",
       "holder": "useConversation/conversation/useOwnedConversation:callback",
       "rule": "reader-summary",
-      "tokens": "2d35e544ddb87673da61b07bd3df8f8b2351078280368dfaaa84a13ef19832aa",
+      "tokens": "04f2f800032d404cb0d9a5d0f2507032274a009022a66b316712b567e9bc8e2d",
       "gate": [],
       "origin": [
         "b279be7dc67d756b5fbf2245dde03c772c01716513259bdacfbb0774291eb296"
       ],
-      "fingerprint": "9614f1e181f7eb71105d7f4c365edc1e29a6ef3cd2ae062ed4d1a3d766ed7dbc",
+      "fingerprint": "4be963ace7a537c2e6987ce84763c72f712b709a4a61e2fa59222caded8d40e0",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Acquire a web conversation through the shared React lifecycle hook.",
       "bound": "One session identity is acquired; initialization may restore all held sends for that session and has no new collection cap.",
-      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor bb69ab38a51cdafc4b141503d4555cd9db7ea70571815c85ec82b8dc8148578f. Predecessor: 191bf79d0ecf365eb2cb4f37bac39024044d5d2a503963571d767139832147d8. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor bb69ab38a51cdafc4b141503d4555cd9db7ea70571815c85ec82b8dc8148578f. Predecessor: 191bf79d0ecf365eb2cb4f37bac39024044d5d2a503963571d767139832147d8. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 9614f1e181f7eb71105d7f4c365edc1e29a6ef3cd2ae062ed4d1a3d766ed7dbc. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "Exact fingerprint and multiplicity remain enforced. conversation-renders.test.tsx and conversation-sends.optimistic.test.ts cover migrated observation and delivery behavior, not a new collection bound."
     },
     {
@@ -41559,20 +41559,20 @@
       "file": "packages/client-graph/src/issue-page.ts",
       "holder": "createIssuePageViews/attachedSessions",
       "rule": "reader-summary",
-      "tokens": "47a71aa99cbfd13b228e87ceaeb88f160032bb37873fb513fa4b982e065b8990",
+      "tokens": "cf856e8f3911274b365b60f4907b339999ccd953c4ce0338370372c9e10cbdb1",
       "gate": [
         "||:f58ab47fb47bd3cd4a94c1071592857da01ddc19950d44ee3ac8e9622ded2ec8"
       ],
       "origin": [
         "1f50fdc57e480e96068c8c07ed016a656e21ba698813825ba64ffb867d1db279"
       ],
-      "fingerprint": "926e13759a4752715c6dc7b4cf1005304a3848124a2db67f3ae81b037fc5ae20",
+      "fingerprint": "b90085f42f6d3922040204eec4b64938a816364826716be6e1670dc9a0fc7854",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7579",
       "trigger": "The issue page or dock reads one issue's roster or roster count.",
       "bound": "One issue's sessions, behind the held marker of session.ofIssue for that issue; counts are declared subset sizes.",
-      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result.",
+      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result. Predecessor: 926e13759a4752715c6dc7b4cf1005304a3848124a2db67f3ae81b037fc5ae20. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "issue-page-relation-reads.test.ts proves the request, the held instance and the release on close."
     },
     {
@@ -41621,36 +41621,36 @@
       "file": "packages/client-graph/src/issue-page.ts",
       "holder": "IssuePageRow/retiredCount",
       "rule": "reader-summary",
-      "tokens": "610ae1330a19843a97c6dd7ecb39e58661980806035dc7e72d07bcd47967fbcb",
+      "tokens": "4a225fa2fb9da245d938a140a0c0ffa70f1ed159bbe83858538b1fe5599e6c85",
       "gate": [],
       "origin": [
         "1f50fdc57e480e96068c8c07ed016a656e21ba698813825ba64ffb867d1db279"
       ],
-      "fingerprint": "93003f94c76999edfeb2da3d224bdec8c565bb335df292bdf813f9ec33ee3332",
+      "fingerprint": "451d0e04128d342832e55c2570d24da6872cec2ab8f48f8140a47df430f7f9d3",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7579",
       "trigger": "The issue page or dock reads one issue's roster or roster count.",
       "bound": "One issue's sessions, behind the held marker of session.ofIssue for that issue; counts are declared subset sizes.",
-      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result.",
+      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result. Predecessor: 93003f94c76999edfeb2da3d224bdec8c565bb335df292bdf813f9ec33ee3332. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "issue-page-relation-reads.test.ts proves the request, the held instance and the release on close."
     },
     {
       "file": "packages/client-graph/src/issue-page.ts",
       "holder": "IssuePageRow/rosterCount",
       "rule": "reader-summary",
-      "tokens": "610ae1330a19843a97c6dd7ecb39e58661980806035dc7e72d07bcd47967fbcb",
+      "tokens": "4a225fa2fb9da245d938a140a0c0ffa70f1ed159bbe83858538b1fe5599e6c85",
       "gate": [],
       "origin": [
         "1f50fdc57e480e96068c8c07ed016a656e21ba698813825ba64ffb867d1db279"
       ],
-      "fingerprint": "e0c88da7ac84d1be21d9d5da3d9f693cd67bf1434573d46dc71901c18a94b080",
+      "fingerprint": "26f5d937cb6012c5003c35706f171db5366b05d7f0997f13b0746a33d571401b",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7579",
       "trigger": "The issue page or dock reads one issue's roster or roster count.",
       "bound": "One issue's sessions, behind the held marker of session.ofIssue for that issue; counts are declared subset sizes.",
-      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result.",
+      "reason": "The roster answers LOADING until the issue sessions are held complete, then reads its incremental query result. Predecessor: e0c88da7ac84d1be21d9d5da3d9f693cd67bf1434573d46dc71901c18a94b080. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
       "guard": "issue-page-relation-reads.test.ts proves the request, the held instance and the release on close."
     },
     {
@@ -42290,6 +42290,174 @@
       "bound": "The caller's machine fleet only, as in the existing header fleet derivations; no session or issue collection is traversed",
       "reason": "Quota is read from the custodian-only machine access record. The header memo derives saved readings from fleet machine models; callers consume that fleet result and its report timestamps without requesting a machine scan.",
       "guard": "pulse-view.test.ts, QuotaPanel.test.tsx, UsageView.test.tsx, header-source.test.ts, header-idle-cap.test.ts, quota-machines.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "crewIds/callback",
+      "rule": "consume:filter",
+      "tokens": "6e94c804c0bf41daef742cded4b60eebfdadd6eaf8acc475a1243d38c80eb958",
+      "gate": [],
+      "origin": [
+        "546dd99ce1ab606d31f6710a47dbca869683fecc03166e80838e318efba3c279"
+      ],
+      "fingerprint": "14a4a8a10d63f21efd76ef743c89a27753d750a2cb14ff184f025e31b988fdbb",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of crewIds/callback",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "crewIds/callback",
+      "rule": "consume:map",
+      "tokens": "11a3c863b44ec7838c706a6b948bc198c7355f9427ab0a4c2fd3984d0bf277e1",
+      "gate": [],
+      "origin": [
+        "546dd99ce1ab606d31f6710a47dbca869683fecc03166e80838e318efba3c279"
+      ],
+      "fingerprint": "b3fe986b5704f0c71a5072d054b070ed8fdc94b0402353ae3d967be401750e4f",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of crewIds/callback",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "crewIds/callback",
+      "rule": "consume:sort",
+      "tokens": "4c12c35f5d7fa718cd40379a5fb9d375b75c94c9114da613e16042707e251d02",
+      "gate": [],
+      "origin": [
+        "546dd99ce1ab606d31f6710a47dbca869683fecc03166e80838e318efba3c279"
+      ],
+      "fingerprint": "f208d47686104122baeac63accd6f9e4af133250c699a4dde22b254c05165f80",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of crewIds/callback",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "MissionDeckIssueModel/ownCrewIds",
+      "rule": "reader-summary",
+      "tokens": "c33298f55ea39857904f6f8e9e26ccab77c3166402b7a069748609e02f5e3d97",
+      "gate": [],
+      "origin": [
+        "546dd99ce1ab606d31f6710a47dbca869683fecc03166e80838e318efba3c279"
+      ],
+      "fingerprint": "9b8ff09959e1737484d3cd94978b0e3eed1805ffff3e54a6aa156f6c320e0094",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of MissionDeckIssueModel/ownCrewIds",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "MissionViewReader/readPresent",
+      "rule": "loop:for-of",
+      "tokens": "42d34e1d06214697ebaffd063d04b544d80388f5a544ccd79ae5d414e3507485",
+      "gate": [],
+      "origin": [
+        "8a01fba6c295046edaccc76d6dd46333ecce0aefbafc4b5cb7ce25329013f2f2"
+      ],
+      "fingerprint": "2ede4f372b57d79b971ae0f3310b16364adb2fa9519b82b8def9e38350420ce9",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of MissionViewReader/readPresent",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/models.ts",
+      "holder": "IssueModel/live",
+      "rule": "loop:for-of",
+      "tokens": "c879fc4b6805a0d70c45feebd5c2e212fa89e4b49825631b2b18299c806125f6",
+      "gate": [],
+      "origin": [
+        "3e716b6829b86df996b72c1bdf49c411b694916290af12eebf263fc821d4106a"
+      ],
+      "fingerprint": "ce6af63998af4b918bb69bfdec87815de22251be9c523f800d76c6c0c33277bb",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of IssueModel/live",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/models.ts",
+      "holder": "IssueModel/missionWorking",
+      "rule": "loop:for-of",
+      "tokens": "11e1bd0800d42147a63477fe9710689fe416d368e58e2f459589a21c7963efa5",
+      "gate": [],
+      "origin": [
+        "de35c7b3acd1c6ed5b0a86ce5d17a5824757c71a4cf2e51a552e63f8ac9eb961"
+      ],
+      "fingerprint": "8d7d27c5ed82524baf6efb851865c2dbdf2ee374ba2e290a1f07c493eb2b43bd",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of IssueModel/missionWorking",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/shared/holding-relations.ts",
+      "holder": "holdingReadOf/read",
+      "rule": "helper-consumer",
+      "tokens": "f4c37217634d22040ae094517da8f2832173430d528b65d29cafdcaee7679b79",
+      "gate": [
+        "exit:then:ab0c9b8661fe30bca9ad4be19a72952d87b89da4845666d91252f7c2b9e8775b",
+        "then:327eea69bdb1b9c98d62a49027f8abc2c2f68c60edbdcecd1b776cdb557d4270",
+        "else:49d11d8e0ddc30607874ba5dc59723c86cb8a8d6918d0205b54b881b5574eb71"
+      ],
+      "origin": [
+        "6c83fd30b172ec59476a4695db8d38d48f3ee9aec64690f10ea2bb72a2c86b84"
+      ],
+      "fingerprint": "3d69101cba44a66c7a37a1fde8b426873228acf5f61c48ff2804a74e9708e43e",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8253",
+      "trigger": "Holding-declaration lookup for one named schema relation.",
+      "bound": "Inputs are static ModelSchema and RecordDeclaration arrays from SCHEMA and RECORDS; their cardinality follows code declarations and is independent of session history.",
+      "reason": "The canonical sessions relation exposes propagation through existing metadata helpers. recordOfEntity and incomingEdgeRead inspect static record and collection declarations.",
+      "guard": "lint:relation-reads, shared/relation-reads.test.ts and declared-schema validation cover the declaration lookup and holding contract."
+    },
+    {
+      "file": "packages/client-graph/src/shared/holding-relations.ts",
+      "holder": "holdingReadOf/record",
+      "rule": "helper-consumer",
+      "tokens": "ccd946d042c3902dc6bd86ef440c300e537f04cca1c0c26cb891c8bd2376f584",
+      "gate": [
+        "exit:then:ab0c9b8661fe30bca9ad4be19a72952d87b89da4845666d91252f7c2b9e8775b"
+      ],
+      "origin": [
+        "6c83fd30b172ec59476a4695db8d38d48f3ee9aec64690f10ea2bb72a2c86b84"
+      ],
+      "fingerprint": "875f12eb4b010b966eaa12a00eedf575a068e6951ba8f4e50d7aadbb572cce7b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-8253",
+      "trigger": "Holding-declaration lookup for one named schema relation.",
+      "bound": "Inputs are static ModelSchema and RecordDeclaration arrays from SCHEMA and RECORDS; their cardinality follows code declarations and is independent of session history.",
+      "reason": "The canonical sessions relation exposes propagation through existing metadata helpers. recordOfEntity and incomingEdgeRead inspect static record and collection declarations.",
+      "guard": "lint:relation-reads, shared/relation-reads.test.ts and declared-schema validation cover the declaration lookup and holding contract."
     }
   ]
 }
