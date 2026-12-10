@@ -17,6 +17,7 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandFileRow } from '../../store/machine-command-files'
 import { scheduleFileAudit } from '../files/cleanup-refs'
 import { COMMAND_FILES_ROOT, commandFilePartKey, deleteObjectsAfterCommit } from './command-files'
+import { viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 
 export interface CommandFileWriteDeps {
@@ -55,7 +56,11 @@ export async function answerCommandFileWrite(
   const checkCommand = async (): Promise<MachineCommandFileWriteRefusal | number> => {
     const command = await store.machineCommands.get(msg.commandId)
     if (command === undefined || command.machineId !== machineId) return 'not-yours'
-    if (command.sentAt === null || isMachineCommandEnded(command.state) || command.filesClosed)
+    if (
+      command.sentAt === null ||
+      isMachineCommandEnded(viewOf(command).state) ||
+      command.filesClosed
+    )
       return 'command-ended'
     if (command.cancelRequested) return 'cancel-requested'
     const declared = kinds.get(command.kind)?.files?.out
@@ -149,7 +154,10 @@ export async function answerCommandFileWrite(
       sha256: msg.last ? commandFileDigest(digests) : null,
       createdAt: Date.now(),
     }
-    await store.machineCommandFiles.saveWritten(written, current)
+    if (!(await store.machineCommandFiles.saveWritten(written, current))) {
+      unused()
+      return refuse('stale-generation')
+    }
     if (current !== undefined && current.storageKey !== storageKey)
       deleteObjectsAfterCommit(store, [current])
     return ok(written)

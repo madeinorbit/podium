@@ -674,6 +674,38 @@ const writeAll = async (id: string, data: Uint8Array, generation = 1) => {
 }
 
 describe('written command files', () => {
+  it('can replace a staged file with a new output generation, and refuses a stale row advance', async () => {
+    await create('writer', { bundle: await stage(bytes(4)) })
+    await mark(M1)
+    await writeAll('writer', bytes(5))
+    const row = (await h.store.machineCommandFiles.get('writer', 'bundle'))!
+    expect(row).toMatchObject({ generation: 1, parts: 1, size: 5 })
+    expect(
+      await h.store.machineCommandFiles.saveWritten(
+        { ...row, size: 9 },
+        { ...row, generation: 99 },
+      ),
+    ).toBe(false)
+    expect((await h.store.machineCommandFiles.get('writer', 'bundle'))?.size).toBe(5)
+    await settle()
+    expect(objectKeys()).toHaveLength(1)
+  })
+
+  it('sharing refuses a later command that already ended', async () => {
+    await create('writer')
+    await mark(M1)
+    await writeAll('writer', bytes(5))
+    await create('reader')
+    await mark(M1, 1)
+    await result(M1, 'reader')
+    expect(
+      await shareCommandFile(h.store, {
+        from: { commandId: 'writer', name: 'bundle' },
+        to: { commandId: 'reader', name: 'bundle' },
+      }),
+    ).toBe(false)
+  })
+
   it('20 MiB: write, share in the ending transaction, read whole with no write-side storage reads', async () => {
     await create('writer')
     await mark(M1)
@@ -702,7 +734,7 @@ describe('written command files', () => {
     await result(M1, 'writer')
     await mark(M1, 1)
     const got = await readAll(M1, 'reader', 'bundle')
-    expect(got.ok && 'bytes' in got && got.bytes).toEqual(Buffer.from(data))
+    expect(got.ok && 'bytes' in got && Buffer.compare(got.bytes, Buffer.from(data))).toBe(0)
     expect(got).toMatchObject({ sha256: digest })
     expect(h.calls.filter((call) => call === 'get')).toHaveLength(20)
     expect(objectKeys()).toHaveLength(20)
@@ -748,7 +780,7 @@ describe('written command files', () => {
       reason: 'stale-generation',
     })
     const got = await readAll(M1, 'writer', 'bundle')
-    expect(got.ok && 'bytes' in got && got.bytes).toEqual(Buffer.from(data))
+    expect(got.ok && 'bytes' in got && Buffer.compare(got.bytes, Buffer.from(data))).toBe(0)
   })
 
   it('counts bytes itself, refuses oversize or malformed parts, and keeps incomplete bytes unreadable', async () => {

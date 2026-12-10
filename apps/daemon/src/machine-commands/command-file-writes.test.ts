@@ -99,7 +99,9 @@ it('writes 20 MiB in fixed parts, persists the mark before returning, and verifi
       )
     },
   })
-  expect(await reader.read('reader', 'bundle', signal())).toEqual(bytes)
+  expect(Buffer.compare(Buffer.from(await reader.read('reader', 'bundle', signal())), bytes)).toBe(
+    0,
+  )
 })
 
 it('a restart after last acknowledgement sees its completeness mark and sends no parts', async () => {
@@ -144,7 +146,7 @@ it('a restart before acknowledgement uses a new generation for different generat
   p.hold(undefined)
   const bytes = Buffer.alloc(4 * CHUNK, 2)
   expect(await next.write('c1', 'bundle', bytes, signal())).toMatchObject({ generation: 2 })
-  expect(Buffer.concat(p.rows.get('c1/bundle')!.parts)).toEqual(bytes)
+  expect(Buffer.compare(Buffer.concat(p.rows.get('c1/bundle')!.parts), bytes)).toBe(0)
 })
 
 it('a preserved path with the same digest resumes from the server cursor after a lost answer', async () => {

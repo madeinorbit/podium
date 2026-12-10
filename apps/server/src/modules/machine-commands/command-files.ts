@@ -258,7 +258,7 @@ export async function shareCommandFile(
   const file = await store.machineCommandFiles.get(input.from.commandId, input.from.name)
   if (file === undefined || file.sha256 === null) return false
   const command = await store.machineCommands.get(input.to.commandId)
-  if (command === undefined || command.filesClosed) return false
+  if (command === undefined || command.filesClosed || command.endedAt !== null) return false
   await store.machineCommandFiles.insert(
     input.to.commandId,
     [{ ...file, name: input.to.name }],

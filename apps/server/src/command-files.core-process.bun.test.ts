@@ -152,7 +152,7 @@ for (const engine of ['sqlite', 'pg'] as const)
         expect(frame.ok).toBe(true)
         read.push(Buffer.from(frame.dataBase64 ?? '', 'base64'))
       }
-      expect(Buffer.concat(read)).toEqual(bytes)
+      expect(Buffer.compare(Buffer.concat(read), bytes)).toBe(0)
       await api.request('delete', { id: 'reader' })
       expect(await machine.request('file', { id: 'reader' })).toBeUndefined()
     } finally {

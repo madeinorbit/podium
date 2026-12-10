@@ -102,7 +102,7 @@ const saveWrittenFile = prepared((db, t) =>
       },
       setWhere: and(
         eq(f(t).generation, P('previousGeneration')),
-        eq(f(t).parts, P('previousParts')),
+        sql`COALESCE(${f(t).parts}, -1) = ${P('previousParts')}`,
       ),
     })
     .prepare(),
@@ -205,13 +205,14 @@ export class MachineCommandFilesRepository {
   async saveWritten(
     row: MachineCommandFileRow,
     previous: MachineCommandFileRow | undefined,
-  ): Promise<void> {
-    await saveWrittenFile(this.db).run({
+  ): Promise<boolean> {
+    const result = await saveWrittenFile(this.db).run({
       ...row,
       partDigests: JSON.stringify(row.partDigests),
       previousGeneration: previous?.generation ?? 0,
-      previousParts: previous?.parts ?? 0,
+      previousParts: previous?.parts ?? -1,
     })
+    return Number(result.changes) > 0
   }
 
   async close(commandIds: readonly string[]): Promise<void> {
