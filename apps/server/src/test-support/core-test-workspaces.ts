@@ -45,6 +45,24 @@ export function countIntervals(): void {
   }) as typeof clearInterval
 }
 
+let loopStallMs: number | null = null
+/**
+ * Measure the longest event-loop stall of this process from now on (POD-8180): a timer due every
+ * 100 ms, and how late each one fires.
+ */
+export function measureLoopStalls(): void {
+  loopStallMs = 0
+  const every = 100
+  let due = Date.now() + every
+  const tick = () => {
+    const now = Date.now()
+    loopStallMs = Math.max(loopStallMs ?? 0, now - due)
+    due = now + every
+    setTimeout(tick, every).unref?.()
+  }
+  setTimeout(tick, every).unref?.()
+}
+
 let hydrateFaults = 0
 /** The live loads of `workspaceId` fail at the end of `hydrate`, `count` times (acceptance 6). */
 export function failHydrate(workspaceId: string, count: number): void {
@@ -65,19 +83,24 @@ export function watchHostDrops(server: Server, sequenceFile?: string): void {
   server.hosts.data.onDropped((id, reason) => dropped.push({ host: 'data', id, reason }))
   server.hosts.live?.onDropped((id, reason) => dropped.push({ host: 'live', id, reason }))
   if (!sequenceFile) return
-  const note = (step: string, id: string) =>
-    appendFileSync(sequenceFile, `${Date.now()} ${step} ${id}\n`)
+  const note = (step: string, id: string, passes?: number) =>
+    appendFileSync(
+      sequenceFile,
+      `${Date.now()} ${step} ${id}${passes === undefined ? '' : ` ${passes}`}\n`,
+    )
   server.hosts.live?.onLoaded((composition) => {
     const id = composition.data.id
+    note('load', id)
     const close = composition.close.bind(composition)
     const endSockets = composition.endSockets.bind(composition)
+    const passes = () => composition.registry.recoveryPasses
     Object.assign(composition, {
       close: async () => {
-        note('close-start', id)
+        note('close-start', id, passes())
         try {
           await close()
         } finally {
-          note('close-end', id)
+          note('close-end', id, passes())
         }
       },
       endSockets: (reason: Parameters<typeof endSockets>[0]) => {
@@ -169,6 +192,8 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     op.op === 'createScanEffect' ||
     op.op === 'getEffect' ||
     op.op === 'linkRow' ||
+    op.op === 'availability' ||
+    op.op === 'replayDetach' ||
     op.op === 'peekPairingCode' ||
     op.op === 'sealSecret'
   ) {
@@ -199,6 +224,16 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       if (op.op === 'getEffect') return (await store.effects.get(op.effectId)) ?? null
       if (op.op === 'linkRow')
         return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
+      if (op.op === 'availability')
+        return (await store.machines.getMachine(op.machineId))?.availability ?? null
+      if (op.op === 'replayDetach') {
+        await store.machines.setAvailability(
+          op.machineId,
+          { epoch: op.epoch, server: false, daemon: false, supervisor: false },
+          { onlyInEpoch: op.epoch },
+        )
+        return (await store.machines.getMachine(op.machineId))?.availability ?? null
+      }
       await store.effects.insert(
         fixtureWriteScope(),
         {
@@ -363,5 +398,6 @@ function hostsOf(server: Server): CoreWorkspaceHosts {
     ),
     intervals: running.size,
     hydrateFaults,
+    loopStallMs,
   }
 }

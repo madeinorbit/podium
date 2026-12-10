@@ -71,11 +71,18 @@ import {
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
   ON_DEMAND_HYDRATE_FAILS_ENV,
   ON_DEMAND_IDLE_DROP_MS_ENV,
+  ON_DEMAND_LOOP_STALL_ENV,
   ON_DEMAND_SEQUENCE_FILE_ENV,
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
-import { countIntervals, failHydrate, runWorkspaceOp, watchHostDrops } from './core-test-workspaces'
+import {
+  countIntervals,
+  failHydrate,
+  measureLoopStalls,
+  runWorkspaceOp,
+  watchHostDrops,
+} from './core-test-workspaces'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -247,6 +254,7 @@ const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
 const failedLoadBackoffMs = Number(process.env[ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV])
 const drainWaitMs = Number(process.env[ON_DEMAND_DRAIN_WAIT_MS_ENV])
 if (onDemand !== undefined) countIntervals()
+if (process.env[ON_DEMAND_LOOP_STALL_ENV] === '1') measureLoopStalls()
 const hydrateFails = process.env[ON_DEMAND_HYDRATE_FAILS_ENV]?.split(':')
 if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1))
 

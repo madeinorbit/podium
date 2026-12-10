@@ -17,10 +17,14 @@ export const ON_DEMAND_HYDRATE_FAILS_ENV = 'PODIUM_CORE_TEST_HYDRATE_FAILS'
 /** How long a drain waits for work holds, in ms (default the server's). */
 export const ON_DEMAND_DRAIN_WAIT_MS_ENV = 'PODIUM_CORE_TEST_DRAIN_WAIT_MS'
 /**
- * A file the process appends its live compositions' close steps to, one line each:
- * `<ms> <step> <workspace id>`, step `close-start`, `close-end` or `end-sockets` (acceptance 12).
+ * A file the process appends its live compositions' load and close steps to, one line each:
+ * `<ms> <step> <workspace id> [<recovery passes>]`, step `load`, `close-start`, `close-end` or
+ * `end-sockets` (POD-8102 acceptance 12, POD-8180). `close-start` and `close-end` carry the
+ * recovery passes the composition ran.
  */
 export const ON_DEMAND_SEQUENCE_FILE_ENV = 'PODIUM_CORE_TEST_SEQUENCE_FILE'
+/** `1`: the process measures its longest event-loop stall, reported by the `hosts` op (POD-8180). */
+export const ON_DEMAND_LOOP_STALL_ENV = 'PODIUM_CORE_TEST_LOOP_STALL'
 
 export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId[] | undefined {
   const named = env[ON_DEMAND_WORKSPACES_ENV]
@@ -64,6 +68,13 @@ export type CoreWorkspaceOp =
   | { op: 'getEffect'; workspaceId: string; effectId: string }
   /** The machine's `machine_links` row in the workspace, or null. */
   | { op: 'linkRow'; workspaceId: string; machineId: string }
+  /** The machine's stored availability in the workspace (`epoch`, `daemon`, …), or null. */
+  | { op: 'availability'; workspaceId: string; machineId: string }
+  /**
+   * A detach write of machine availability as a registry with `epoch` makes it (POD-8180):
+   * `daemon: false`, applied only where the stored record carries `epoch`.
+   */
+  | { op: 'replayDetach'; workspaceId: string; machineId: string; epoch: string }
   /** A pairing code of the workspace's first administrator, minted by its live registry here. */
   | { op: 'pairingCode'; workspaceId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */
@@ -108,6 +119,8 @@ export interface CoreWorkspaceHosts {
   readonly intervals: number
   /** Loads whose `hydrate` the test made throw, so far. */
   readonly hydrateFaults: number
+  /** The longest event-loop stall measured, in ms; null when not measured. */
+  readonly loopStallMs: number | null
   /** Every drop and drain of this process so far, in order: which host, which workspace, why. */
   readonly dropped: readonly {
     readonly host: 'data' | 'live'

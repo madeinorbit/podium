@@ -945,7 +945,8 @@ test.each(
         const [at, step, id] = line.split(' ')
         return { at: Number(at), step, id }
       })
-      .filter((step) => step.id === A)
+      // The load notes (POD-8180) are not this point's.
+      .filter((step) => step.id === A && step.step !== 'load')
     console.log(
       `[POD-8102] drain: ${JSON.stringify(steps)}; client ${JSON.stringify(ended)}; daemon ${JSON.stringify(daemonEnd)}`,
     )

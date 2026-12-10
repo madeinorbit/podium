@@ -422,6 +422,11 @@ async function openDaemonSocket(
     headers: { ...routedHeaders(route.workspaceId), ...headers },
   })
   socket.once('open', () => socket.send(JSON.stringify(hello)))
+  // How the server closed it, for a test that reads the close code (POD-8180).
+  let closedWith = ''
+  socket.once('close', (code, reason) => {
+    closedWith = ` (${code} ${reason.toString()})`
+  })
   try {
     const frames = on(socket, 'message', { signal: AbortSignal.timeout(5000), close: ['close'] })
     for await (const [raw] of frames) {
@@ -456,7 +461,7 @@ async function openDaemonSocket(
       if (reply.action === 'established') return { socket, reply }
       throw new Error(`Daemon handshake ${JSON.stringify(reply)}`)
     }
-    throw new Error('Daemon socket closed during handshake')
+    throw new Error(`Daemon socket closed during handshake${closedWith}`)
   } catch (cause) {
     if (socket.readyState === WebSocket.CONNECTING) socket.once('error', () => {})
     socket.terminate()
