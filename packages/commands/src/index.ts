@@ -142,6 +142,7 @@ export {
   credentialsSignInCancelInput,
   credentialsSignInStartInput,
   credentialsUnshareInput,
+  signInAttemptId,
 } from './credentials/contracts'
 export {
   credentialsLoginContract,

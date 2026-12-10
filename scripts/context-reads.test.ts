@@ -230,7 +230,7 @@ describe('generic context request round trip with the reference driver', () => {
     const sent = f.requests[0]
     if (!sent) throw new Error('Expected the generic context request')
     await f.mux.routeDaemonFrame(machineId, {
-      type: 'homeEnsureResult',
+      type: 'conversationPrepareResult',
       requestId: sent.requestId,
       ok: false,
       error: 'not this family',

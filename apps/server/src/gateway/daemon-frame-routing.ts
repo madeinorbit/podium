@@ -108,7 +108,6 @@ export const DAEMON_FRAME_PORTS = {
   // the callback it relays, which goes to the listener the rpc module opened.
   oauthLoopbackResult: ['rpc'],
   oauthLoopbackCallback: ['rpc'],
-  homeEnsureResult: ['rpc'],
   desktopResult: ['rpc'],
   conversationPrepareResult: ['rpc'],
   serverTransferResult: ['rpc'],

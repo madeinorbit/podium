@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { ACCESS_CARRYING_CONTROL_TYPES, ControlMessage } from './control'
+import { ControlMessage } from './control'
 import { DaemonMessage } from './daemon'
 import {
   DEFAULT_HOME_ID,
   HOME_HARNESSES,
-  HomeEnsureRequestMessage,
-  HomeEnsureResultMessage,
   homeIdFor,
   parseHomeId,
   parsePodiumHomeId,
   podiumHomeId,
 } from './homes'
 import {
+  HomeEnsureCommandBody,
   HomeRemoveCommandBody,
   LoginRemoveCommandBody,
   MACHINE_COMMAND_KINDS,
@@ -66,29 +65,20 @@ describe('home ids', () => {
 })
 
 describe('home messages', () => {
-  it('parse as control and daemon frames', () => {
-    const ensure = {
-      type: 'homeEnsureRequest',
-      requestId: 'r1',
-      credentialId: CRED,
+  it('a home is made by the home.ensure machine command (POD-8117)', () => {
+    expect(MACHINE_COMMAND_KINDS).toContain('home.ensure')
+    const body = {
+      attemptId: 'signin_1',
+      homeId: homeIdFor(CRED, 'claude-code'),
       harness: 'claude-code',
     }
-    expect(HomeEnsureRequestMessage.parse(ensure)).toEqual(ensure)
-    expect(ControlMessage.parse(ensure)).toEqual(ensure)
-
-    const ensured = {
-      type: 'homeEnsureResult',
-      requestId: 'r1',
-      ok: true,
-      homeId: homeIdFor(CRED, 'claude-code'),
-      created: true,
-    }
-    const refused = { type: 'homeEnsureResult', requestId: 'r1', ok: false, error: 'no' }
-    expect(HomeEnsureResultMessage.parse(ensured)).toEqual(ensured)
-    expect(HomeEnsureResultMessage.parse(refused)).toEqual(refused)
-    for (const frame of [ensured, refused]) {
-      expect(DaemonMessage.parse(frame)).toEqual(frame)
-    }
+    expect(HomeEnsureCommandBody.parse(body)).toEqual(body)
+    expect(ControlMessage.safeParse({ type: 'homeEnsureRequest', requestId: 'r1' }).success).toBe(
+      false,
+    )
+    expect(
+      DaemonMessage.safeParse({ type: 'homeEnsureResult', requestId: 'r1', ok: true }).success,
+    ).toBe(false)
   })
 
   it('removals are machine commands (POD-8075)', () => {
@@ -103,28 +93,20 @@ describe('home messages', () => {
     )
   })
 
-  it('refuses a harness without homes and a hostile credential id', () => {
-    expect(() =>
-      HomeEnsureRequestMessage.parse({
-        type: 'homeEnsureRequest',
-        requestId: 'r',
-        credentialId: CRED,
+  it('refuses a harness without homes and a hostile home id', () => {
+    expect(
+      HomeEnsureCommandBody.safeParse({
+        attemptId: 'signin_1',
+        homeId: homeIdFor(CRED, 'codex'),
         harness: 'cursor',
-      }),
-    ).toThrow()
-    expect(() =>
-      HomeEnsureRequestMessage.parse({
-        type: 'homeEnsureRequest',
-        requestId: 'r',
-        credentialId: '../../etc',
+      }).success,
+    ).toBe(false)
+    expect(
+      HomeEnsureCommandBody.safeParse({
+        attemptId: 'signin_1',
+        homeId: '../../etc:codex',
         harness: 'codex',
-      }),
-    ).toThrow()
-  })
-
-  it('never carries a secret, so none is excluded from logging by type', () => {
-    for (const type of ['homeEnsureRequest']) {
-      expect(ACCESS_CARRYING_CONTROL_TYPES.has(type as never)).toBe(false)
-    }
+      }).success,
+    ).toBe(false)
   })
 })

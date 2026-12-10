@@ -116,7 +116,7 @@ describe('the command names one run of one placement (rule 3c)', () => {
     expect(placementRunOf({ id, kind: HOME_REMOVE_KIND, machineId: MACHINE })).toBeUndefined()
     expect(
       placementRunOf({
-        id: `effect:sign-in-home-remove:${OTHER_HOME}:1:${MACHINE}`,
+        id: `effect:sign-in-home-remove:signin_x:${MACHINE}`,
         kind: HOME_REMOVE_KIND,
         machineId: MACHINE,
       }),
@@ -455,15 +455,27 @@ describe('with the ledger composed and no registry (an api process, the backgrou
     const now = Date.now()
     expect(
       await requestSignInHomeRemoval(store, {
+        key: 'signin_removal',
         homeId: OTHER_HOME,
         machineId: MACHINE,
         ownerUserId: OWNER,
         now,
       }),
     ).toBe(true)
+    // The same removal asked again (a second end of the same attempt) joins the first.
+    expect(
+      await requestSignInHomeRemoval(store, {
+        key: 'signin_removal',
+        homeId: OTHER_HOME,
+        machineId: MACHINE,
+        ownerUserId: OWNER,
+        now: now + 5,
+      }),
+    ).toBe(true)
+    expect(await openRemovals(store, HOME_REMOVE_KIND)).toHaveLength(1)
     const [command] = await openRemovals(store, HOME_REMOVE_KIND)
     expect(command).toMatchObject({
-      id: `effect:sign-in-home-remove:${OTHER_HOME}:${now}:${MACHINE}`,
+      id: `effect:sign-in-home-remove:signin_removal:${MACHINE}`,
       partition: `home:${MACHINE}:${OTHER_HOME}`,
     })
     expect(await store.machineCommands.get(command?.id as string)).toMatchObject({
@@ -492,6 +504,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
     await store.machines.revokeMachine(MACHINE)
     expect(
       await requestSignInHomeRemoval(store, {
+        key: 'signin_removal-replaced',
         homeId: OTHER_HOME,
         machineId: MACHINE,
         ownerUserId: OWNER,

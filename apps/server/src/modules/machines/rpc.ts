@@ -27,8 +27,6 @@ import type {
   HandoffExportResultMessage,
   HandoffImportChunkResultMessage,
   HandoffImportResultMessage,
-  HomeEnsureResultMessage,
-  HomeHarness,
   InteractionAnswerOutcome,
   OauthLoopbackCallbackMessage,
   OauthLoopbackResultMessage,
@@ -237,9 +235,6 @@ const HANDOFF_BINDING_FINALIZE =
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
-// Harness homes (credential management §10). Removing one, and a login file propagation
-// copied, are machine commands (POD-8075).
-const HOME_ENSURE = daemonRequestKind<Payload<HomeEnsureResultMessage>>('hn')
 // A conversation placed for another credential's home (§9), on a daemon that
 // offered conversation.prepare.v1.
 const CONVERSATION_PREPARE = daemonRequestKind<Payload<ConversationPrepareResultMessage>>('cp')
@@ -325,8 +320,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
-  homeEnsureResult: (broker, machineId, msg) =>
-    void broker.settle(HOME_ENSURE, msg.requestId, machineId, payloadOf(msg)),
   conversationPrepareResult: (broker, machineId, msg) =>
     void broker.settle(CONVERSATION_PREPARE, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
@@ -820,21 +813,6 @@ export class DaemonRpcService {
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
     }
-  }
-
-  /** Make sure the home for a credential and harness exists on one daemon. */
-  async homeEnsure(
-    credentialId: string,
-    harness: HomeHarness,
-    machineId: MachineId,
-  ): Promise<Payload<HomeEnsureResultMessage>> {
-    return await this.request(
-      HOME_ENSURE,
-      15_000,
-      () => ({ ok: false, error: 'The machine did not answer in time.' }),
-      (requestId) => ({ type: 'homeEnsureRequest', requestId, credentialId, harness }),
-      machineId,
-    )
   }
 
   /**

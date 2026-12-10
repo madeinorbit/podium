@@ -12,7 +12,6 @@ import {
   HandoffImportChunkMessage,
   HandoffImportRequestMessage,
 } from './handoff'
-import { HomeEnsureRequestMessage } from './homes'
 import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
 import {
@@ -138,7 +137,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** Harness homes (credential management §10, epic Task 8). Appended at the
    *  END for index stability. Removing a home or a copied login is a machine
    *  command (POD-8075). */
-  HomeEnsureRequestMessage,
   /** Placing a conversation for another credential (credential management
    *  §9, epic Task 11). Appended at the END for index stability; sent only to
    *  a daemon that accepted `CAP_CONVERSATION_PREPARE`. */

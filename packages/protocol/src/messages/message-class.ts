@@ -168,7 +168,6 @@ export const CLIENT_PLANE_CLASS = {
 export const CONTROL_PLANE_CLASS = {
   oauthLoopbackRequest: 'control.command',
   oauthLoopbackCancel: 'control.command',
-  homeEnsureRequest: 'control.command',
   desktopRequest: 'control.command',
   conversationPrepareRequest: 'control.command',
   repoOpRequest: 'control.command',
@@ -290,7 +289,6 @@ export const CONTROL_PLANE_CLASS = {
 export const DAEMON_PLANE_CLASS = {
   oauthLoopbackResult: 'control.command',
   oauthLoopbackCallback: 'control.command',
-  homeEnsureResult: 'control.command',
   desktopResult: 'control.command',
   conversationPrepareResult: 'control.command',
   repoOpResult: 'control.command',

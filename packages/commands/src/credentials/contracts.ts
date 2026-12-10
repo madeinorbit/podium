@@ -179,8 +179,11 @@ export const credentialsSignInStartInput = z.object({
   credentialId: credentialId.optional(),
 })
 
-/** Give up a sign-in on a machine; `credentialId` is what `signInStart` returned. */
-export const credentialsSignInCancelInput = z.object({ credentialId })
+/** A sign-in attempt on a machine: the `attemptId` `signInStart` returned. */
+export const signInAttemptId = z.string().min(1).max(128)
+
+/** Give up a sign-in on a machine; `attemptId` is what `signInStart` returned. */
+export const credentialsSignInCancelInput = z.object({ attemptId: signInAttemptId })
 
 /** The address the browser ended on, pasted. It holds a one-time code. */
 export const credentialsChatgptSignInCompleteInput = z.object({
@@ -475,8 +478,9 @@ export const credentialsSignInStartContract = {
   },
   redaction: NO_SECRET,
   ownership: NO_NEW_ROWS(
-    'Opens a sign-in terminal (a session the server writes) and keeps the attempt in server ' +
-      'memory; the credential is created when the machine reports the login.',
+    'Saves a sign-in attempt row, deleted 15 minutes after it ends, and asks the machine for ' +
+      'the home; the sign-in terminal is a session the server writes, and the credential is ' +
+      'created when the machine reports the login.',
   ),
   errorConsistency: {
     callerSuppliedTargetId: true,
@@ -487,7 +491,7 @@ export const credentialsSignInStartContract = {
       'that does not exist; a machine the credential was not sent to is `machine-not-allowed`.',
   },
   conflictRule:
-    'A second start for a credential already waiting on that machine returns that attempt',
+    'A second start for a credential already waiting on that machine returns that attempt; one waiting on another machine is refused',
 } as const satisfies CommandContract<typeof credentialsSignInStartInput>
 
 export const credentialsSignInCancelContract = {

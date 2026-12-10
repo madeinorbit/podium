@@ -2,11 +2,11 @@
  * THE HOME REQUEST (credential management §8 "What Podium leaves on machines,
  * and cleanup" and §10 "Homes"; epic plan Task 8).
  *
- * The server asks for a home to exist (`homeEnsureRequest`, before a sign-in
- * or a session on a credential). Removing a home and a login file propagation
- * copied are machine commands (`home.remove`, `login.remove`, POD-8075,
- * `../machine-commands/removals.ts`), which call {@link removePropagatedLogin}
- * and the home registry here.
+ * Making a sign-in's home (`home.ensure`, POD-8117,
+ * `../machine-commands/home-ensure.ts`), removing a home and removing a login
+ * file propagation copied (`home.remove`, `login.remove`, POD-8075,
+ * `../machine-commands/removals.ts`) are machine commands, which call
+ * {@link removePropagatedLogin}, {@link republish} and the home registry.
  */
 
 import { existsSync } from 'node:fs'
@@ -23,12 +23,10 @@ import {
 import { createLogger } from '@podium/logger'
 import type { HomeHarness } from '@podium/protocol'
 import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management'
-import type { ControlHandlers, DaemonContext } from './context'
+import type { DaemonContext } from './context'
 import { reportInventory } from './inventory'
 
 const log = createLogger('daemon:homes')
-
-const NO_HOMES = 'Podium on this machine keeps no harness homes.'
 
 /** Publish the inventory again: its `logins` changed. Never fails a reply. */
 export function republish(ctx: DaemonContext): void {
@@ -36,35 +34,6 @@ export function republish(ctx: DaemonContext): void {
   void reportInventory(ctx, { rebuild: true }).catch((err: unknown) =>
     log.warn('inventory after a home change failed', { err }),
   )
-}
-
-export const homeHandlers: Pick<ControlHandlers, 'homeEnsureRequest'> = {
-  homeEnsureRequest: (ctx, msg) => {
-    void (async () => {
-      if (!ctx.homes) {
-        ctx.send({ type: 'homeEnsureResult', requestId: msg.requestId, ok: false, error: NO_HOMES })
-        return
-      }
-      try {
-        const { home, created } = await ctx.homes.ensure(msg.credentialId, msg.harness)
-        ctx.send({
-          type: 'homeEnsureResult',
-          requestId: msg.requestId,
-          ok: true,
-          homeId: home.homeId,
-          created,
-        })
-        if (created) republish(ctx)
-      } catch (error) {
-        ctx.send({
-          type: 'homeEnsureResult',
-          requestId: msg.requestId,
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    })()
-  },
 }
 
 /**

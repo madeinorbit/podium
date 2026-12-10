@@ -31,15 +31,15 @@
 import { z } from 'zod'
 import { ApprovalChannelTarget } from './approvals'
 import { DesktopBrowserSummary, DesktopPerson } from './desktop'
-import { HomeHarness } from './homes'
+import { HomeHarness, parseHomeId } from './homes'
+import { RuntimeAttachmentRef, TurnReceipt } from './runtime'
+import { ObservationInputOrigin } from './runtime-state'
 import {
   IssueWorkFolderPlan,
   IssueWorktreeWrite,
   WORK_FOLDER_FAILURE_REASONS,
   WorkFolderFailureDetail,
 } from './session-run'
-import { RuntimeAttachmentRef, TurnReceipt } from './runtime'
-import { ObservationInputOrigin } from './runtime-state'
 
 /** The daemon understands machine commands: handshake capability and build-report capability. */
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
@@ -64,7 +64,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * compacts its context now (POD-8065);
  * `worktree.ensure` makes or adopts an issue's worktree for the sessions it has (POD-8068);
  * `session.deliver` hands one queued message to the session's agent, `session.retract` pulls one
- * back before it is typed (POD-8062).
+ * back before it is typed (POD-8062);
+ * `home.ensure` makes the harness home a sign-in on the machine signs in to (POD-8117).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -104,6 +105,7 @@ export const MACHINE_COMMAND_KINDS = [
   'peek.export',
   'peek.import',
   'peek.clean',
+  'home.ensure',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -778,6 +780,35 @@ export const HomeRemoveCommandResult = z.object({
   error: z.string().max(2000).optional(),
 })
 export type HomeRemoveCommandResult = z.infer<typeof HomeRemoveCommandResult>
+
+/**
+ * THE BODY OF A `home.ensure` COMMAND (POD-8117): make sure the Podium home `homeId`
+ * (`<credentialId>:<harness>`, known when the command is created) exists, for the sign-in attempt
+ * `attemptId`. A home the daemon makes carries
+ * a marker naming the attempt, so a repeated command (a second delivery, a run again after a
+ * restart) answers `created` the same: `true` exactly when the home's marker names THIS attempt.
+ */
+export const HomeEnsureCommandBody = z.object({
+  attemptId: z.string().min(1).max(128),
+  homeId: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((homeId) => parseHomeId(homeId) !== null, 'not the id of a credential home'),
+  harness: HomeHarness,
+})
+export type HomeEnsureCommandBody = z.infer<typeof HomeEnsureCommandBody>
+
+/** How a `home.ensure` ended: the home, and whether this attempt made it; `error` when it failed. */
+export const HomeEnsureCommandResult = z.object({
+  homeId: z.string().min(1).max(512).optional(),
+  created: z.boolean().optional(),
+  error: z.string().max(2000).optional(),
+})
+export type HomeEnsureCommandResult = z.infer<typeof HomeEnsureCommandResult>
+
+/** How long a `home.ensure` may run on the daemon before it ends itself `failed` `timed-out`. */
+export const HOME_ENSURE_LIMIT_MS = 30_000
 
 /**
  * THE BODY OF A `desktop.clear-sign-ins` COMMAND (POD-8075): clear the browser sign-ins of the

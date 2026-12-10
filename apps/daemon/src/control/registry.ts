@@ -18,7 +18,6 @@ import type { ControlHandlers, DaemonContext } from './context'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
 import { handoffHandlers } from './handoff'
-import { homeHandlers } from './homes'
 import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
@@ -42,7 +41,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...fileHandlers,
   ...execHandlers,
   ...handoffHandlers,
-  ...homeHandlers,
   ...conversationHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,

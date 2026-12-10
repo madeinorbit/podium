@@ -12,10 +12,12 @@
  */
 
 import type { TransportTag } from '@podium/commands'
+import { signInAttemptId } from '@podium/commands'
 import { z } from 'zod'
 import type { CredentialsState } from './commands'
 import { listCredentials } from './list'
 import { withNativeLoginViews } from './native-login-views'
+import { signInStatus } from './sign-in-attempts'
 
 export { listCredentials }
 
@@ -42,9 +44,9 @@ export const CREDENTIAL_QUERIES = {
     state.resolveServerAi ? state.resolveServerAi().catch(() => undefined) : undefined,
   ),
   /** Where the caller's sign-in on a machine stands (§6 way 2): waiting, signed in as an account, or failed. */
-  signInStatus: query(z.object({ credentialId: z.string().min(1).max(100) }), (state, input) =>
-    state.signIn
-      ? state.signIn.status(input.credentialId, state.callerUserId)
+  signInStatus: query(z.object({ attemptId: signInAttemptId }), (state, input) =>
+    state.signInStore
+      ? signInStatus(state.signInStore, input.attemptId, state.callerUserId)
       : ({
           state: 'failed',
           reason: 'Signing in on a machine is not available on this server.',

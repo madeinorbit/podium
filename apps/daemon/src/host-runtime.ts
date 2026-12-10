@@ -196,6 +196,7 @@ import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
+import { registerHomeEnsureCommandKind } from './machine-commands/home-ensure'
 import type { CommandKinds } from './machine-commands/kinds'
 import { registerRemovalCommandKinds } from './machine-commands/removals'
 import type { MachineCommandRunner } from './machine-commands/runner'
@@ -218,7 +219,9 @@ import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
+import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
+import { sendRuntimeTurn } from './runtime/handlers'
 import { seedRuntimeHistory } from './runtime/history-seed'
 import {
   daemonRuntimeHost,
@@ -233,8 +236,6 @@ import { createClientTerminalsFor } from './runtime/opencode-attach'
 import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
-import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
-import { sendRuntimeTurn } from './runtime/handlers'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
 import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
@@ -1656,6 +1657,9 @@ export async function createDaemonHostRuntime(args: {
   // Removing a copied login, a home, and a person's browser sign-ins (POD-8075).
   if (args.machineCommandKinds)
     registerRemovalCommandKinds(args.machineCommandKinds, { context: () => ctx })
+  // Making a sign-in's home (POD-8117).
+  if (args.machineCommandKinds)
+    registerHomeEnsureCommandKind(args.machineCommandKinds, { context: () => ctx })
   // A wave that settled before the service existed: catch up on it now.
   const settledAtStart = harnessRuntime?.settled()
   if (settledAtStart?.managed && settledAtStart.managed.size > 0) {

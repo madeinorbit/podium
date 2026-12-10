@@ -328,53 +328,17 @@ export interface LoginHome {
 }
 
 export class SessionStart {
-  private readonly rows: SessionRows
+  /** The rows-only half of a start (POD-8117): {@link SessionSpawn}, with these ports. */
+  private readonly spawner: SessionSpawn
 
   constructor(private readonly ports: SessionStartPorts) {
-    this.rows = new SessionRows(ports.store)
+    this.spawner = new SessionSpawn(ports)
   }
 
-  /**
-   * Where a new row's permanent ref comes from (#474, as `SessionView.prepareRefAllocation`
-   * decides it): its issue's letters, else its repository's draft numbers when the repository
-   * has a prefix, else none. Read before the commit; allocated in it.
-   */
-  /**
-   * AN ISSUE SESSION STARTED IN THE ISSUE'S WORKTREE ADOPTS IT FIRST (POD-8068). A session spawned
-   * into an issue's recorded worktree by any caller (an agent's `podium agent spawn`, a wake that
-   * spawns, a person's new session there) gets the issue's work-folder plan without `create`: the
-   * daemon adopts the folder, or makes it from the existing branch when it is not there yet (a
-   * planned worktree still pending). Rows only; nothing is written on the issue for it, so its end
-   * changes nothing there.
-   */
-  private async adoptedWorkFolder(
-    input: { readonly issueId?: IssueId; readonly cwd: string },
-    machineId: MachineId,
-  ): Promise<IssueWorkFolderPlan | undefined> {
-    if (!input.issueId) return undefined
-    const issue = await this.ports.store.issues.getIssue(input.issueId)
-    if (!issue || issue.deletedAt || !issue.branch || !issue.worktreePath) return undefined
-    if (issue.worktreePath !== input.cwd) return undefined
-    if (issue.machineId && issue.machineId !== machineId) return undefined
-    return {
-      issueId: issue.id,
-      repoPath: issue.repoPath,
-      path: issue.worktreePath,
-      branch: issue.branch,
-    }
+  /** {@link SessionSpawn.spawn} with this start's ports. */
+  async spawn(input: SessionSpawnInput): Promise<SessionSpawnResult> {
+    return await this.spawner.spawn(input)
   }
-
-  private async refBirth(row: SessionRow, cloning?: RepoId): Promise<RefBirth | undefined> {
-    if (row.issueId && (await readIssue(this.ports.store.issues, row.issueId))) {
-      return { issueId: row.issueId }
-    }
-    // A start that waits for its repository's clone: the repository the clone registers.
-    const repoId =
-      cloning ?? (await this.ports.store.repos.resolveRepoIdForPath(row.cwd, row.machineId))
-    if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return undefined
-    return { repoId }
-  }
-
   async create(input: SessionStartInput): Promise<SessionSpawnResult> {
     let draftId: IssueId | undefined
     try {
@@ -691,6 +655,86 @@ export class SessionStart {
       })
     }
     return promptMessageId ? { ...spawned, promptMessageId } : spawned
+  }
+
+}
+
+/**
+ * WHAT A SPAWN NEEDS (POD-8117): rows and the store's own reads only. A start the server opens
+ * itself (a sign-in terminal, at the end of its `home.ensure`) builds it from a store and its
+ * ledger in any process (`server-spawn.ts`); a person's {@link SessionStart.create} adds the
+ * resolution ports of {@link SessionStartPorts}.
+ */
+export type SessionSpawnPorts = Pick<
+  SessionStartPorts,
+  | 'now'
+  | 'store'
+  | 'writer'
+  | 'durableLabelFor'
+  | 'defaultMachine'
+  | 'machineName'
+  | 'ownerMayUseMachine'
+  | 'recordIssueParticipation'
+> & {
+  launchConfig: Pick<
+    SessionLaunchConfig,
+    'modelDefaults' | 'selectCredential' | 'named' | 'requiredDriver'
+  >
+}
+
+/** What {@link SessionSpawn.spawn} takes. */
+export type SessionSpawnInput = Parameters<SessionSpawn['spawn']>[0]
+
+/**
+ * THE ROWS-ONLY HALF OF A START (POD-8068, POD-8117): the session row, its ref and its first
+ * `session.run`, in the caller's transaction. No registry and no session object: any process
+ * over the database runs it.
+ */
+export class SessionSpawn {
+  private readonly rows: SessionRows
+
+  constructor(private readonly ports: SessionSpawnPorts) {
+    this.rows = new SessionRows(ports.store)
+  }
+  /**
+   * Where a new row's permanent ref comes from (#474, as `SessionView.prepareRefAllocation`
+   * decides it): its issue's letters, else its repository's draft numbers when the repository
+   * has a prefix, else none. Read before the commit; allocated in it.
+   */
+  /**
+   * AN ISSUE SESSION STARTED IN THE ISSUE'S WORKTREE ADOPTS IT FIRST (POD-8068). A session spawned
+   * into an issue's recorded worktree by any caller (an agent's `podium agent spawn`, a wake that
+   * spawns, a person's new session there) gets the issue's work-folder plan without `create`: the
+   * daemon adopts the folder, or makes it from the existing branch when it is not there yet (a
+   * planned worktree still pending). Rows only; nothing is written on the issue for it, so its end
+   * changes nothing there.
+   */
+  private async adoptedWorkFolder(
+    input: { readonly issueId?: IssueId; readonly cwd: string },
+    machineId: MachineId,
+  ): Promise<IssueWorkFolderPlan | undefined> {
+    if (!input.issueId) return undefined
+    const issue = await this.ports.store.issues.getIssue(input.issueId)
+    if (!issue || issue.deletedAt || !issue.branch || !issue.worktreePath) return undefined
+    if (issue.worktreePath !== input.cwd) return undefined
+    if (issue.machineId && issue.machineId !== machineId) return undefined
+    return {
+      issueId: issue.id,
+      repoPath: issue.repoPath,
+      path: issue.worktreePath,
+      branch: issue.branch,
+    }
+  }
+
+  private async refBirth(row: SessionRow, cloning?: RepoId): Promise<RefBirth | undefined> {
+    if (row.issueId && (await readIssue(this.ports.store.issues, row.issueId))) {
+      return { issueId: row.issueId }
+    }
+    // A start that waits for its repository's clone: the repository the clone registers.
+    const repoId =
+      cloning ?? (await this.ports.store.repos.resolveRepoIdForPath(row.cwd, row.machineId))
+    if ((await this.ports.store.repos.prefixForRepoId(repoId)) === null) return undefined
+    return { repoId }
   }
 
   async spawn(input: {

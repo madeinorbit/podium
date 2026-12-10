@@ -23,8 +23,9 @@
  * removing it on its own.
  */
 
+import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
-import { chmod, mkdir, rm } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { harnessHomeEnv, manifestFor } from '@podium/harness'
 import {
@@ -62,6 +63,18 @@ export interface HomeRegistryOptions {
 
 const OWNER_ONLY = 0o700
 
+/** The marker file in a home a sign-in attempt made: it holds the attempt's id (POD-8117). */
+export const MADE_FOR_FILE = '.podium-made-for'
+
+/** The attempt a home's marker names, or undefined for a home without one. */
+async function madeForOf(dir: string): Promise<string | undefined> {
+  try {
+    return (await readFile(join(dir, MADE_FOR_FILE), 'utf8')).trim()
+  } catch {
+    return undefined
+  }
+}
+
 export class HomeRegistry {
   constructor(private readonly options: HomeRegistryOptions) {}
 
@@ -70,10 +83,18 @@ export class HomeRegistry {
     return this.options.root
   }
 
-  /** Make sure the home for `credentialId` and `harness` exists. */
+  /**
+   * Make sure the home for `credentialId` and `harness` exists. `created` says whether this call
+   * made it; with `madeFor` (a sign-in attempt's id, POD-8117) it says whether the home was made
+   * FOR that attempt, the same on every call: a home made here gets a marker file naming
+   * `madeFor`, written in a temporary folder that is then renamed into place, so the home never
+   * exists without its marker. A home that existed before (another attempt's, or one made before
+   * markers) answers `false`, and a repeated call for the same attempt answers `true` again.
+   */
   async ensure(
     credentialId: string,
     harness: HomeHarness,
+    madeFor?: string,
   ): Promise<{ home: HarnessHome; created: boolean }> {
     if (!(HOME_HARNESSES as readonly string[]).includes(harness)) {
       throw new Error(`${harness} keeps no login in a home Podium can make`)
@@ -81,14 +102,32 @@ export class HomeRegistry {
     // Throws for a credential id that could name a path outside `root`.
     const homeId = homeIdFor(credentialId, harness)
     const home = this.homeFor(credentialId, harness, homeId)
-    const created = !existsSync(home.dir)
-    for (const dir of [this.options.root, join(this.options.root, credentialId), home.dir]) {
+    for (const dir of [this.options.root, join(this.options.root, credentialId)]) {
       await mkdir(dir, { recursive: true, mode: OWNER_ONLY })
       // `mode` is masked by the umask and ignored for a directory that was
       // already there: set it outright.
       await chmod(dir, OWNER_ONLY)
     }
-    return { home, created }
+    if (isDirectory(home.dir)) {
+      await chmod(home.dir, OWNER_ONLY)
+      return { home, created: madeFor !== undefined && (await madeForOf(home.dir)) === madeFor }
+    }
+    // Made aside and renamed into place: the home and its marker appear together.
+    const aside = join(this.options.root, credentialId, `.${harness}.${randomUUID()}`)
+    await mkdir(aside, { mode: OWNER_ONLY })
+    await chmod(aside, OWNER_ONLY)
+    if (madeFor !== undefined) {
+      await writeFile(join(aside, MADE_FOR_FILE), madeFor, { mode: 0o600 })
+    }
+    try {
+      await rename(aside, home.dir)
+    } catch (error) {
+      await rm(aside, { recursive: true, force: true })
+      // Another call made it meanwhile: its marker decides.
+      if (!isDirectory(home.dir)) throw error
+      return { home, created: madeFor !== undefined && (await madeForOf(home.dir)) === madeFor }
+    }
+    return { home, created: true }
   }
 
   /**

@@ -58,6 +58,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_machine_id listener_id',
     json: 'returning_json outcome_json',
   },
+  credential_sign_in_attempts: {
+    text: 'workspace_id id credential_id user_id machine_id credential_type harness label home_id session_id state reason',
+    json: 'outcome_json',
+  },
   machine_pairing_codes: {
     text: 'workspace_id code_hash',
     json: 'grant_json',
@@ -308,6 +312,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   meta: {
     text: 'key value',
+  },
+  native_login_attempts: {
+    text: 'workspace_id user_id harness machine_id session_id state error',
   },
   native_login_opt_ins: {
     timestamp: 'updated_at',

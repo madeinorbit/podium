@@ -39,6 +39,9 @@ import './modules/sessions/workspace-peek'
 // ended its command; the sign-ins summary is a machine query any api process passes on.
 import './modules/credentials/removal-commands'
 import './modules/desktop/sign-ins'
+// A sign-in on a machine and its home (POD-8117): started by an api process, its `home.ensure`
+// ended by the machine's report, a cancel or the worker's expiry, wherever that is.
+import './modules/credentials/sign-in-attempts'
 // An issue's worktree made for the sessions it has (POD-8068): created by whichever process
 // starts the issue, ended by the machine's report, a cancel or the worker's expiry.
 import './modules/issues/worktree-ensure-command'

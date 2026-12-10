@@ -59,7 +59,8 @@ export type SubscriptionType = (typeof SUBSCRIPTION_KINDS)[number]['type']
 export type SignInOutcome = 'new' | 'same' | 'attached' | 'identity-changed'
 
 export type SubscriptionSignInStatus =
-  | { state: 'waiting'; machineId: string; terminalSessionId: string }
+  /** `terminalSessionId` once the machine made the home and the sign-in terminal was started. */
+  | { state: 'waiting'; machineId: string; terminalSessionId?: string }
   | {
       state: 'signed-in'
       credentialId: string
@@ -78,10 +79,10 @@ export interface SubscriptionSignInCommands {
       machineId: string
       label?: string
       credentialId?: string
-    }): Promise<{ credentialId: string; terminalSessionId: string }>
+    }): Promise<{ attemptId: string; credentialId: string }>
   }
-  signInCancel: { mutate(input: { credentialId: string }): Promise<unknown> }
-  signInStatus: { query(input: { credentialId: string }): Promise<SubscriptionSignInStatus> }
+  signInCancel: { mutate(input: { attemptId: string }): Promise<unknown> }
+  signInStatus: { query(input: { attemptId: string }): Promise<SubscriptionSignInStatus> }
 }
 
 export interface SignInMachine {
@@ -91,7 +92,8 @@ export interface SignInMachine {
 
 type Phase =
   | { kind: 'choose' }
-  | { kind: 'waiting'; credentialId: string; terminalSessionId: string }
+  /** No `terminalSessionId` while the machine makes the home for the login. */
+  | { kind: 'waiting'; attemptId: string; terminalSessionId?: string }
   | { kind: 'done'; status: Exclude<SubscriptionSignInStatus, { state: 'waiting' }> }
 
 /** The sentence that says who signed in, and what that did. */
@@ -156,19 +158,36 @@ export function AddSubscription({
     }
   }
 
+  // The sign-in terminal opens the first time the server names it: the
+  // machine makes the home for the login first.
+  const terminalShown = useRef<string | null>(null)
+  const showTerminal = (attemptId: string, terminalSessionId: string) => {
+    setPhase((now) =>
+      now.kind === 'waiting' && now.attemptId === attemptId && !now.terminalSessionId
+        ? { ...now, terminalSessionId }
+        : now,
+    )
+    if (terminalShown.current === terminalSessionId) return
+    terminalShown.current = terminalSessionId
+    openTerminal(terminalSessionId)
+  }
+
   // Ask the server where the sign-in stands. The latest calls are read
   // through a ref, so one sign-in is one poll.
-  const latest = useRef({ query: commands.signInStatus, finish })
-  latest.current = { query: commands.signInStatus, finish }
-  const waitingId = phase.kind === 'waiting' ? phase.credentialId : undefined
+  const latest = useRef({ query: commands.signInStatus, finish, showTerminal })
+  latest.current = { query: commands.signInStatus, finish, showTerminal }
+  const waitingId = phase.kind === 'waiting' ? phase.attemptId : undefined
   useEffect(() => {
     if (!waitingId) return
     let stopped = false
     const timer = setInterval(() => {
       void latest.current.query
-        .query({ credentialId: waitingId })
+        .query({ attemptId: waitingId })
         .then((status) => {
-          if (!stopped && status.state !== 'waiting') latest.current.finish(status)
+          if (stopped) return
+          if (status.state !== 'waiting') latest.current.finish(status)
+          else if (status.terminalSessionId)
+            latest.current.showTerminal(waitingId, status.terminalSessionId)
         })
         .catch(() => {})
     }, pollMs)
@@ -190,8 +209,7 @@ export function AddSubscription({
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(credentialId ? { credentialId } : {}),
       })
-      setPhase({ kind: 'waiting', ...started })
-      openTerminal(started.terminalSessionId)
+      setPhase({ kind: 'waiting', attemptId: started.attemptId })
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -203,7 +221,7 @@ export function AddSubscription({
     if (phase.kind !== 'waiting') return onDone()
     setPending(true)
     try {
-      await commands.signInCancel.mutate({ credentialId: phase.credentialId })
+      await commands.signInCancel.mutate({ attemptId: phase.attemptId })
     } catch {
       // Abandoned sign-ins end on the server by themselves.
     } finally {
@@ -264,20 +282,28 @@ export function AddSubscription({
   if (phase.kind === 'waiting') {
     return (
       <div className="settings-measure flex flex-col gap-4">
-        <p className="settings-prose" role="status">
-          Waiting for you to sign in to your {kind.title} in the terminal on {machineName}.
-        </p>
-        <p className="settings-prose">{kind.hint}</p>
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => openTerminal(phase.terminalSessionId)}
-          >
-            Open the sign-in terminal
-          </Button>
-        </div>
+        {phase.terminalSessionId ? (
+          <>
+            <p className="settings-prose" role="status">
+              Waiting for you to sign in to your {kind.title} in the terminal on {machineName}.
+            </p>
+            <p className="settings-prose">{kind.hint}</p>
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => phase.terminalSessionId && openTerminal(phase.terminalSessionId)}
+              >
+                Open the sign-in terminal
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p className="settings-prose" role="status">
+            Getting {machineName} ready for the sign-in…
+          </p>
+        )}
         <div className="flex justify-end">
           <Button type="button" variant="ghost" pending={pending} onClick={() => void cancel()}>
             Cancel sign-in

@@ -297,7 +297,6 @@ describe('machine scope and the writer class', () => {
       expect.arrayContaining([
         'oauthLoopbackResult',
         'oauthLoopbackCallback',
-        'homeEnsureResult',
         'conversationPrepareResult',
         'runtimeContextReadResult',
       ]),
@@ -325,8 +324,9 @@ describe('machine scope and the writer class', () => {
     // The shell image reply is a command report too (POD-8063).
     // 25 once the home, login and sign-in replies went (POD-8075). 24 once a model change became
     // the machine command `session.configure` (POD-8065): its reply is gone. 21 once a workspace
-    // fetch and clean became machine commands (POD-8073): their three replies are gone.
-    expect(rpcFrames.length).toBe(21)
+    // fetch and clean became machine commands (POD-8073): their three replies are gone. 20 once
+    // a sign-in's home became the machine command `home.ensure` (POD-8117).
+    expect(rpcFrames.length).toBe(20)
     expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
     expect(rpcFrames.filter((type) => type.startsWith('workspace'))).toEqual([])
     expect(rpcFrames).not.toContain('machineQueryAnswer')

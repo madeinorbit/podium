@@ -26,6 +26,7 @@ import {
 } from '@podium/commands'
 import {
   ALL_MEMBERS_GRANTEE,
+  asCredentialId,
   CREDENTIAL_TYPES,
   type CredentialId,
   type CredentialTypeId,
@@ -47,7 +48,8 @@ import type { CredentialHealth } from './health'
 import { CREDENTIAL_RESOURCE_KIND, type CredentialAccessLevel, mayUse } from './may-use'
 import { type NativeLoginState, useOnMyMachines } from './native-login-actions'
 import type { CodexServerAiMarker } from './server-ai-status'
-import { SignInRefused as HomeSignInRefused, type HomeSignInService } from './sign-in'
+import { SignInRefused as HomeSignInRefused } from './sign-in'
+import { cancelSignIn, startSignIn } from './sign-in-attempts'
 /** The store tables the credential family reaches. A SessionStore satisfies it. */
 import type { CredentialsStore } from './store-port'
 import { sealCredentialSecret, VaultLockedError } from './vault'
@@ -62,8 +64,11 @@ export interface CredentialsState {
   readonly health: CredentialHealth
   /** Sign in with ChatGPT and its keeper (Task 14). Absent: not offered here. */
   readonly chatgpt?: ChatgptPlanService
-  /** Signing in to a subscription on a machine (Task 9). Absent: not offered here. */
-  readonly signIn?: HomeSignInService
+  /**
+   * The workspace store a sign-in on a machine moves on in (POD-8117: its attempt row, its
+   * `home.ensure`, its terminal's rows). Absent: signing in on a machine is not offered here.
+   */
+  readonly signInStore?: SessionStore
   readonly native?: NativeLoginState
   readonly resolveServerAi?: () => Promise<CodexServerAiMarker | undefined>
 }
@@ -126,15 +131,15 @@ const signInRefusal = (error: unknown): never => {
   throw error
 }
 
-/** The machine sign-in module, or a refusal when this server was built without it. */
-function signInOf(state: CredentialsState): HomeSignInService {
-  if (!state.signIn) {
+/** The store a sign-in on a machine moves on in, or a refusal when it is not offered here. */
+export function signInStoreOf(state: CredentialsState): SessionStore {
+  if (!state.signInStore) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message: 'Signing in on a machine is not available on this server.',
     })
   }
-  return state.signIn
+  return state.signInStore
 }
 
 const homeSignInRefusal = (error: unknown): never => {
@@ -416,22 +421,22 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     contract: CREDENTIAL_CONTRACTS.signInStart,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      return await signInOf(state)
-        .start({
-          ownerUserId: state.callerUserId,
-          type: input.type,
-          machineId: input.machineId as MachineId,
-          ...(input.label ? { label: input.label } : {}),
-          ...(input.credentialId ? { credentialId: input.credentialId } : {}),
-        })
-        .catch(homeSignInRefusal)
+      return await startSignIn(signInStoreOf(state), {
+        ownerUserId: state.callerUserId,
+        type: input.type,
+        machineId: input.machineId as MachineId,
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.credentialId ? { credentialId: asCredentialId(input.credentialId) } : {}),
+      }).catch(homeSignInRefusal)
     }) satisfies CredentialHandler<In<'signInStart'>, unknown>,
   },
   signInCancel: {
     contract: CREDENTIAL_CONTRACTS.signInCancel,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      await signInOf(state).cancel(input.credentialId, state.callerUserId).catch(homeSignInRefusal)
+      await cancelSignIn(signInStoreOf(state), input.attemptId, state.callerUserId).catch(
+        homeSignInRefusal,
+      )
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'signInCancel'>, unknown>,
   },

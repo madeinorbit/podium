@@ -81,6 +81,10 @@ export const TABLE_MANIFEST = {
     'random',
     'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
   ),
+  credential_sign_in_attempts: workspace(
+    'random',
+    'sign-ins to an agent program on a machine, finished in any process; no secret; private server state (POD-8117)',
+  ),
   machine_pairing_codes: workspace(
     'random',
     'machine pairing codes as hashes, single use in any process; private server state (POD-7998)',
@@ -271,6 +275,10 @@ export const TABLE_MANIFEST = {
   machine_setting_state: workspace(
     'natural',
     "a setting's delivery state on a machine: sent and acted-on revisions (POD-7689)",
+  ),
+  native_login_attempts: workspace(
+    'natural',
+    "a member's latest login in a harness's own directory, finished in any process; no secret (POD-8117)",
   ),
   native_login_opt_ins: workspace('natural', 'a member opting a harness login in'),
   native_login_transfers: workspace('natural', "a member's login transfers to a machine"),

@@ -148,11 +148,19 @@ import {
   CredentialHealth,
   classifyCredentialFailure,
 } from './modules/credentials/health'
-import { NativeLoginService } from './modules/credentials/native-login'
+import {
+  NATIVE_LOGIN_REPORT_NUDGE,
+  NativeLoginService,
+  nativeLoginInventoryReported,
+  nativeLoginTerminalExited,
+} from './modules/credentials/native-login'
 import { Placements } from './modules/credentials/placements'
-import { requestSignInHomeRemoval } from './modules/credentials/removal-commands'
 import { judgeSessionAccess } from './modules/credentials/session-judgment'
-import { HomeSignInService } from './modules/credentials/sign-in'
+import {
+  SIGN_IN_REPORT_NUDGE,
+  signInInventoryReported,
+  signInTerminalExited,
+} from './modules/credentials/sign-in-attempts'
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
@@ -238,6 +246,7 @@ import {
   answerCommandFileRead,
   answerCommandFileWrite,
   cancelMachineCommand,
+  commandEndedContext,
   MachineCommandService,
 } from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
@@ -665,8 +674,6 @@ export interface RegistryModules {
   serverTransfer?: ServerTransferService
   loginPropagation: LoginPropagationService
   nativeLogin: NativeLoginService
-  /** Signing in to a subscription in a home on a machine (§6 way 2; Task 9). */
-  homeSignIn: HomeSignInService
   memory: MemoryService
   hosts: HostsService
   settings: SettingsService
@@ -2391,10 +2398,10 @@ export class SessionRegistry {
       )
     }
     const nativeLogin = new NativeLoginService({
+      store: this.store,
+      ledger: composition,
       machines,
-      requestRefresh,
-      sessions: sessionsSvc,
-      bus: this.bus,
+      now: () => this.now(),
       // The USER read is hoisted once per candidate scan (rule 18). The
       // returned machine checks read grants through NativeLoginService's
       // per-start lease, so one login answer uses one snapshot and the next
@@ -2411,60 +2418,20 @@ export class SessionRegistry {
         (await this.store.repos.listRepoPaths(machineId))[0] ?? '/',
       custodianOf: async (machineId) => await this.store.machines.custodian(machineId),
     })
-    // ADDING A SUBSCRIPTION ON A MACHINE (credential management §6 way 2;
-    // Task 9): a home on the machine and the vendor's sign-in in a terminal
-    // there. The terminal is the server's own write, as the login pane above.
-    const homeSignIn = new HomeSignInService({
-      store: this.store,
-      daemon: {
-        isOnline: (machineId) => machines.hasDaemon(machineId),
-      },
-      rpc: {
-        homeEnsure: async (credentialId, harness, machineId) =>
-          await rpc.homeEnsure(credentialId, harness, machineId),
-      },
-      removeHome: async (input) =>
-        await requestSignInHomeRemoval(this.store, { ...input, now: this.now() }),
-      terminals: {
-        open: async (i) => {
-          const cwd = (await this.store.repos.listRepoPaths(i.machineId))[0] ?? '/'
-          const spawned = await asSystemWrite(
-            async () =>
-              await sessionsSvc.createSession({
-                agentKind: 'shell',
-                loginHarness: i.harness,
-                loginHome: { credentialId: i.credentialId, homeId: i.homeId },
-                cwd,
-                title: `${i.harness} sign-in`,
-                name: `${i.harness} sign-in`,
-                machineId: i.machineId,
-                ownerUserId: i.ownerUserId,
-              }),
-          )
-          return spawned.sessionId
-        },
-        close: async (sessionId) =>
-          await asSystemWrite(
-            async () => await sessionsSvc.killSession(sessionsSvc.serverWriter, { sessionId }),
-          ),
-      },
-      requestRefresh,
-      now: () => this.now(),
-    })
+    // ADDING A SUBSCRIPTION ON A MACHINE (credential management §6 way 2; POD-8117): the
+    // attempt is a row moved on by machine commands and reports (`sign-in-attempts.ts`). This
+    // process holds the machines' links, so it hears a sign-in terminal's exit and the nudge
+    // an exit 0 writes to ask the machine for its inventory (registered with the nudges below).
     this.bus.on('session.exited', async ({ sessionId, code }) => {
-      await homeSignIn.onExit(sessionId, code)
+      await signInTerminalExited(commandEndedContext(this.store), sessionId, code, this.now())
+      await nativeLoginTerminalExited(this.store, sessionId, code, this.now())
     })
     this.bus.on('machine.metadataChanged', async ({ machineId, inventory }) => {
       if (!inventory) return
       const machine = await this.store.machines.getMachine(machineId)
-      await homeSignIn.onInventory(machineId, machine?.inventory)
       // Logins the person made on the machine become credentials (§6 way 3).
       await recordFoundLogins(
-        {
-          store: this.store,
-          now: () => this.now(),
-          isWaitingFor: (homeId) => homeSignIn.isWaitingFor(homeId),
-        },
+        { store: this.store, now: () => this.now() },
         machineId,
         machine?.inventory,
       )
@@ -5018,7 +4985,6 @@ export class SessionRegistry {
       ...(installation ? { serverTransfer: installation.serverTransfer } : {}),
       loginPropagation,
       nativeLogin,
-      homeSignIn,
       memory,
       hosts,
       settings,
@@ -5458,6 +5424,30 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
+    // A sign-in or a native login whose terminal exited 0 waits for the machine's inventory
+    // (POD-8117): asked for here, where the machine's link is, as each waiting attempt's person.
+    machineNudges.on(SIGN_IN_REPORT_NUDGE, async (machineId) => {
+      for (const attempt of await this.store.credentialSignInAttempts.waitingForReport(machineId)) {
+        await requestRefresh(machineId, attempt.userId).catch((err: unknown) => {
+          log.info('a sign-in could not ask its machine for the inventory', { machineId, err })
+        })
+      }
+    })
+    machineNudges.on(NATIVE_LOGIN_REPORT_NUDGE, async (machineId) => {
+      for (const attempt of await this.store.nativeLogins.refreshingOnMachine(machineId)) {
+        await requestRefresh(machineId, attempt.userId).catch(async (error: unknown) => {
+          await this.store.nativeLogins.moveAttempt({
+            userId: attempt.userId,
+            harness: attempt.harness,
+            sessionId: attempt.sessionId,
+            from: 'refreshing',
+            to: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+            now: this.now(),
+          })
+        })
+      }
+    })
     this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every
@@ -5501,6 +5491,17 @@ export class SessionRegistry {
         checkouts,
         machines,
         savedReadings,
+        signIns: {
+          inventoryReported: async (machineId, inventory, now) => {
+            await signInInventoryReported(
+              commandEndedContext(this.store),
+              machineId,
+              inventory,
+              now,
+            )
+            await nativeLoginInventoryReported(this.store, machineId, inventory, now)
+          },
+        },
       },
       sessions: sessionsSvc.machineReports,
       send: (machineId, message) => {

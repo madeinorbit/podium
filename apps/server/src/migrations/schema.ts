@@ -2913,6 +2913,76 @@ export const chatgptSignInAttempts = sqliteTable(
   ],
 )
 
+/**
+ * A SIGN-IN TO AN AGENT PROGRAM ON A MACHINE, AS A ROW (POD-8117; credential management §6 way 2).
+ * Its own id (`signin_<uuid>`): a sign-in again of the same credential is a new row. At most one
+ * open attempt per credential (the partial unique index). No token, code or key: the login stays
+ * in the machine's home, and the row holds only who signed in once the machine reports it.
+ */
+export const credentialSignInAttempts = sqliteTable(
+  'credential_sign_in_attempts',
+  {
+    ...workspaceColumn(),
+    /** `signin_<uuid>`. */
+    id: text().notNull(),
+    /** The credential the attempt signs in: an existing one's id, or the id a new one gets. */
+    credentialId: text('credential_id').$type<CredentialId>().notNull(),
+    /** The credential already existed when the attempt started (a sign-in again). */
+    renews: integer({ mode: 'boolean' }).notNull(),
+    userId: text('user_id').$type<UserId>().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The credential type (`CredentialTypeId`) and the harness whose home it signs in to. */
+    credentialType: text('credential_type').notNull(),
+    harness: text().notNull(),
+    /** The name the person gave a new credential. */
+    label: text(),
+    /** The home `home.ensure` made or found, and whether THIS attempt made it. */
+    homeId: text('home_id'),
+    homeCreated: integer('home_created', { mode: 'boolean' }),
+    /** The terminal that runs the vendor's sign-in, once the home exists. */
+    sessionId: text('session_id').$type<SessionId>(),
+    /** The sign-in terminal's exit code, once it exited. */
+    exitCode: integer('exit_code'),
+    state: text()
+      .$type<
+        | 'ensuring-home'
+        | 'waiting-for-person'
+        | 'waiting-for-login-report'
+        | 'succeeded'
+        | 'failed'
+        | 'expired'
+        | 'cancelled'
+      >()
+      .notNull(),
+    /** Why it ended; while it waits for the login report, the sentence its deadline ends it with. */
+    reason: text(),
+    /** The signed-in status (credential, label, email, outcome), once succeeded. */
+    outcomeJson: text('outcome_json'),
+    /** When the open attempt ends unless the login arrived: the start plus 30 minutes, or 30 s after the terminal exited 0. */
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    /** When it ended; the background worker deletes the row 15 minutes later. */
+    endedAt: integer('ended_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'credential_sign_in_attempts_pk' }),
+    uniqueIndex('credential_sign_in_attempts_open')
+      .on(table.workspaceId, table.credentialId)
+      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
+    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_credential_sign_in_attempts_home').on(
+      table.workspaceId,
+      table.machineId,
+      table.homeId,
+    ),
+    check(
+      'credential_sign_in_attempts_state',
+      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
+    ),
+  ],
+)
+
 export const workflows = sqliteTable(
   'workflows',
   {
@@ -3294,6 +3364,41 @@ export const nativeLoginTransfers = sqliteTable(
       name: 'native_login_transfers_pk',
     }),
     check('native_login_transfers_outcome', sql`outcome IN ('installed', 'preserved')`),
+  ],
+)
+
+/**
+ * A MEMBER'S LATEST LOGIN IN A HARNESS'S OWN DIRECTORY ON ONE OF THEIR MACHINES (POD-8117).
+ *
+ * One row per (member, harness), replaced by the next login: the terminal that runs the
+ * harness's login, the machine, and where it stands. Any server process moves it on: the request
+ * that starts it, the terminal's exit and the machine's inventory report
+ * (`modules/credentials/native-login.ts`). No secret: the login stays in the harness's directory.
+ */
+export const nativeLoginAttempts = sqliteTable(
+  'native_login_attempts',
+  {
+    ...workspaceColumn(),
+    userId: text('user_id').$type<UserId>().notNull(),
+    harness: text().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The terminal that runs the harness's login. */
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    state: text().$type<'running' | 'refreshing' | 'succeeded' | 'failed'>().notNull(),
+    error: text(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.userId, table.harness],
+      name: 'native_login_attempts_pk',
+    }),
+    index('idx_native_login_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_native_login_attempts_machine').on(table.workspaceId, table.machineId),
+    check(
+      'native_login_attempts_state',
+      sql`state IN ('running', 'refreshing', 'succeeded', 'failed')`,
+    ),
   ],
 )
 

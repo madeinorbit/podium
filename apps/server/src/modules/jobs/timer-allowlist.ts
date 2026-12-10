@@ -252,11 +252,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'owned by POD-7829: renew the token on the session’s machine.',
   },
   {
-    file: 'modules/credentials/sign-in.ts',
-    name: 'HomeSignInService.after:timer',
-    reason: 'owned by POD-7829: expire a sign-in running on a machine.',
-  },
-  {
     file: 'modules/connect/publisher.ts',
     name: 'ConnectPublisher.constructor:setTimeout',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',

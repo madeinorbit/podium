@@ -79,6 +79,9 @@ const CREATED_AFTER_M1 = new Set([
   'machine_pairing_codes',
   // Created already keyed by workspace: ChatGPT sign-in attempts (POD-7999).
   'chatgpt_sign_in_attempts',
+  // Created already keyed by workspace: sign-in attempts on a machine (POD-8117).
+  'credential_sign_in_attempts',
+  'native_login_attempts',
   // Created already keyed by workspace: the saved terminal activity (POD-8050).
   'session_activity',
 ])

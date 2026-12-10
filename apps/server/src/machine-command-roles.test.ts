@@ -29,6 +29,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/sessions/workspace-peek.ts'),
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
+  join(SRC, 'modules/credentials/sign-in-attempts.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
@@ -75,6 +76,12 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
       for (const module of KIND_MODULES) expect(loaded.has(module)).toBe(true)
     })
   }
+
+  it('worker: background-worker.ts loads the sign-in attempts deadline (POD-8117)', () => {
+    expect(
+      loads('background-worker.ts').has(join(SRC, 'modules/credentials/sign-in-expire-job.ts')),
+    ).toBe(true)
+  })
 
   it('worker: background-worker.ts loads the revoke after an uninstall', () => {
     expect(
@@ -141,6 +148,17 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     expect(clear?.status?.request).toBeDefined()
     expect(commandStatusOf('desktop.clear-sign-ins')?.title).toBe('Clear browser sign-ins')
     expect(machineQueryKinds.get('desktop.sign-in-summary')?.mayAsk).toBeDefined()
+  })
+
+  it('loading the data composition defines home.ensure with its end (POD-8117)', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    const kind = machineCommandKinds.get('home.ensure')
+    expect(kind).toBeDefined()
+    // The person's use of the machine is checked again at hand-over; no status record.
+    expect(kind?.recheck).toBe('use')
+    expect(kind?.status).toBeUndefined()
+    expect(machineCommandKinds.endedHandlers('home.ensure')).toHaveLength(1)
   })
 })
 

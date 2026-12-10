@@ -19,6 +19,8 @@ export async function loadServerJobKinds(): Promise<void> {
   await import('../machines/pairing-code-expiry-job')
   // ChatGPT sign-in attempts (POD-7999).
   await import('../credentials/chatgpt-plan/attempt-expiry-job')
+  // Sign-in attempts on a machine: their deadline and their deletion (POD-8117).
+  await import('../credentials/sign-in-expire-job')
   // ChatGPT sign-in renewal, one call at a time per sign-in (POD-8106).
   await import('../credentials/chatgpt-plan/renew-job')
   // Copying a ticked login to another of its owner's machines (POD-8027).

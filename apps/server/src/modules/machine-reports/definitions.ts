@@ -3,6 +3,7 @@
  * shared list (`MACHINE_REPORT_KINDS` in the protocol). Each applies through the feature that
  * owns the record; the mechanism (`service.ts`) does everything else.
  */
+import type { Inventory, MachineId } from '@podium/model'
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
 import type { CheckoutsService } from '../checkouts/service'
 import type { GitRefWatch } from '../issues/git-ref-watch'
@@ -45,6 +46,14 @@ export interface MachineReportPorts extends SavedReadingPorts {
     | 'applyDiagnosticReport'
     | 'applyModelsReport'
   >
+  /**
+   * Sign-ins on the machine (POD-8117, `credentials/sign-in-attempts.ts`): a login the report
+   * shows in an open attempt's home ends the attempt signed in, in the report's transaction.
+   * Absent: no sign-in is served here.
+   */
+  readonly signIns?: {
+    inventoryReported(machineId: MachineId, inventory: Inventory, now: number): Promise<void>
+  }
 }
 
 const runAfter = async (after: ReportAfterCommit | undefined): Promise<void> => {
@@ -218,13 +227,19 @@ export const gitRefTipReport = define({
 
 /**
  * The machine's inventory (POD-8005): saved on the machine row, and when it changed, the install
- * notices it calls for in the same transaction. After the commit, only on a change: the sign-in
+ * notices it calls for in the same transaction; a sign-in whose home it shows signed in ends
+ * signed in, in that transaction too (POD-8117). After the commit, only on a change: the sign-in
  * flows and the bus hear of it.
  */
 export const machineInventoryReport = define({
   kind: K.machineInventory,
   subject: 'machine',
-  apply: (body, ctx) => ctx.ports.machines.applyInventoryReport(ctx.machineId, body),
+  apply: async (body, ctx) => {
+    const changed = await ctx.ports.machines.applyInventoryReport(ctx.machineId, body)
+    // Every report, also an unchanged one: the one an exit 0 asked for repeats the last.
+    await ctx.ports.signIns?.inventoryReported(ctx.machineId, body, ctx.now)
+    return changed
+  },
   afterCommit: async (changed, _body, ctx) => {
     if (changed) await ctx.ports.machines.inventoryChangeCommitted(ctx.machineId)
   },

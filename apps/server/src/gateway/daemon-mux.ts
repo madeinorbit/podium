@@ -176,7 +176,6 @@ const DISPATCH: Dispatcher = {
   handoffBindingFinalizeResult: toRpc,
   oauthLoopbackResult: toRpc,
   oauthLoopbackCallback: toRpc,
-  homeEnsureResult: toRpc,
   desktopResult: toRpc,
   conversationPrepareResult: toRpc,
 

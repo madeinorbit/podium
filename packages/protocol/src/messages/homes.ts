@@ -76,25 +76,3 @@ export function parsePodiumHomeId(homeId: string): HomeHarness | null {
   const parsed = HomeHarness.safeParse(parts[1])
   return parsed.success ? parsed.data : null
 }
-
-/** Server → daemon: make sure the home for this credential and harness exists. */
-export const HomeEnsureRequestMessage = z.object({
-  type: z.literal('homeEnsureRequest'),
-  requestId: z.string(),
-  credentialId: HomeCredentialId,
-  harness: HomeHarness,
-})
-export type HomeEnsureRequestMessage = z.infer<typeof HomeEnsureRequestMessage>
-
-/** `ok` with `homeId` and `created`, or not `ok` with `error`. One object, not
- *  a union: it is itself an arm of the daemon union. */
-export const HomeEnsureResultMessage = z.object({
-  type: z.literal('homeEnsureResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  homeId: z.string().optional(),
-  /** False when the home already existed. */
-  created: z.boolean().optional(),
-  error: z.string().optional(),
-})
-export type HomeEnsureResultMessage = z.infer<typeof HomeEnsureResultMessage>

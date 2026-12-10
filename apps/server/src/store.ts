@@ -54,6 +54,7 @@ import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempt
 import { CheckoutsRepository } from './store/checkouts'
 import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
+import { CredentialSignInAttemptsRepository } from './store/credential-sign-in-attempts'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
 import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
 import { EffectsRepository } from './store/effects'
@@ -1454,6 +1455,8 @@ export class SessionStore {
   readonly machinePairingCodes: MachinePairingCodesRepository
   /** ChatGPT sign-in attempts, secrets sealed, completed once in any process (POD-7999). */
   readonly chatgptSignInAttempts: ChatgptSignInAttemptsRepository
+  /** Sign-ins to an agent program on a machine, moved on in any process (POD-8117). */
+  readonly credentialSignInAttempts: CredentialSignInAttemptsRepository
   /** One row per transcript the usage harvest has read (POD-1858) — what a task
    *  cost, after the harvest's 7-day window has rolled past the work. */
   readonly transcriptCosts: TranscriptCostsRepository
@@ -1656,6 +1659,7 @@ export class SessionStore {
       database,
       workspaceId,
     })
+    this.credentialSignInAttempts = new CredentialSignInAttemptsRepository(this.queries)
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.messages.setExpiryScheduled(async (message) => {

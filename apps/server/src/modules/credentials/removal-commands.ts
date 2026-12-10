@@ -27,9 +27,9 @@
  * credential, not by its home id: a home id can name another credential's home (§10 review
  * focus 5), and the end must find the row.
  *
- * A sign-in's own home (`sign-in.ts`), which no placement records, is removed by a `home.remove`
- * named `sign-in-home-remove:<home id>:<time>:<machine>`; its end writes no row, and its record
- * is the status on the machine.
+ * A sign-in's own home (`sign-in-attempts.ts`), which no placement records, is removed by a
+ * `home.remove` named `sign-in-home-remove:<attempt>:<machine>`; its end writes no row, and its
+ * record is the status on the machine.
  *
  * NO `recheck`: a removal must also run for a member who has just lost the machine.
  * `on_behalf_of` is the member whose login it is. WHO SEES IT: the record is about the machine.
@@ -246,14 +246,18 @@ export async function requestPlacementRemoval(
 }
 
 /**
- * REMOVE A SIGN-IN'S OWN HOME (`sign-in.ts`): a home the attempt made that no placement records
- * (a failed sign-in), or the home a new sign-in replaced. The command is created now, a row
- * write; it waits for the machine if it is away. Its end writes no row: a failure is the status
- * on the machine. A refusal is logged and answered `false`, never thrown.
+ * REMOVE A SIGN-IN'S OWN HOME (`sign-in-attempts.ts`): a home the attempt made that no placement
+ * records (a failed, cancelled or expired sign-in), or the home a new sign-in replaced. The
+ * command is created in the caller's transaction, a row write; it waits for the machine if it is
+ * away. Its record is named `sign-in-home-remove:<key>:<machine>`, where `key` names the removal
+ * of one attempt (its id, or its id with `-replaced`): the same removal asked again joins it.
+ * Its end writes no row: a failure is the status on the machine. A refusal is logged and
+ * answered `false`, never thrown.
  */
 export async function requestSignInHomeRemoval(
   store: SessionStore,
   input: {
+    readonly key: string
     readonly homeId: string
     readonly machineId: MachineId
     readonly ownerUserId: UserId
@@ -264,7 +268,7 @@ export async function requestSignInHomeRemoval(
     const made = await createMachineCommand(
       store,
       {
-        effectId: `sign-in-home-remove:${input.homeId}:${input.now}:${input.machineId}`,
+        effectId: `sign-in-home-remove:${input.key}:${input.machineId}`,
         kind: HOME_REMOVE_KIND,
         machineId: input.machineId,
         partition: homePartition(input.machineId, input.homeId),

@@ -36,7 +36,7 @@ export const CREDENTIAL_IDENTITY_REPORT = {
 } as Inventory
 
 export function credentialIdentityDeps(store: FoundLoginsDeps['store']): FoundLoginsDeps {
-  return { store, now: Date.now, isWaitingFor: () => false }
+  return { store, now: Date.now }
 }
 
 /** A machine whose custodian owns both reports. */

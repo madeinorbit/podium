@@ -64,6 +64,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   chatgpt_sign_in_attempts: pruned(
     'The deadline-driven credentials.chatgpt-attempt-expiry job deletes each attempt ten minutes after it ended or expired, at most 100 per run (POD-7999).',
   ),
+  credential_sign_in_attempts: pruned(
+    'Each attempt has its own credentials.sign-in-expire job: it ends the open attempt at its deadline and deletes the row 15 minutes after it ended (SIGN_IN_KEEP_MS, POD-8117).',
+  ),
   machine_pairing_codes: pruned(
     'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
   ),
@@ -162,6 +165,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   grant_audiences: bounded('The audiences of the grants people make by hand.'),
   accounts: bounded('Provider accounts the operator configures by hand.'),
   account_machine_sends: bounded('One row per account per machine it was sent to.'),
+  native_login_attempts: bounded(
+    'One row per person per harness, replaced by their next login (POD-8117).',
+  ),
   native_login_opt_ins: bounded('One row per person per provider.'),
   native_login_transfers: bounded(
     'One row per person, harness, credential and machine it was moved to.',

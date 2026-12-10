@@ -387,6 +387,64 @@ export const chatgptSignInAttempts = pgTable(
   ],
 )
 
+export const credentialSignInAttempts = pgTable(
+  'credential_sign_in_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['id']>(),
+    credentialId: textC('credential_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialId']>(),
+    renews: boolean('renews').notNull().$type<SqliteRow<'credentialSignInAttempts'>['renews']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'credentialSignInAttempts'>['userId']>(),
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['machineId']>(),
+    credentialType: textC('credential_type')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['credentialType']>(),
+    harness: textC('harness').notNull().$type<SqliteRow<'credentialSignInAttempts'>['harness']>(),
+    label: textC('label').$type<SqliteRow<'credentialSignInAttempts'>['label']>(),
+    homeId: textC('home_id').$type<SqliteRow<'credentialSignInAttempts'>['homeId']>(),
+    homeCreated:
+      boolean('home_created').$type<SqliteRow<'credentialSignInAttempts'>['homeCreated']>(),
+    sessionId: textC('session_id').$type<SqliteRow<'credentialSignInAttempts'>['sessionId']>(),
+    exitCode: int8('exit_code').$type<SqliteRow<'credentialSignInAttempts'>['exitCode']>(),
+    state: textC('state').notNull().$type<SqliteRow<'credentialSignInAttempts'>['state']>(),
+    reason: textC('reason').$type<SqliteRow<'credentialSignInAttempts'>['reason']>(),
+    outcomeJson:
+      jsonText('outcome_json').$type<SqliteRow<'credentialSignInAttempts'>['outcomeJson']>(),
+    expiresAt: int8('expires_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['expiresAt']>(),
+    createdAt: int8('created_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['createdAt']>(),
+    updatedAt: int8('updated_at')
+      .notNull()
+      .$type<SqliteRow<'credentialSignInAttempts'>['updatedAt']>(),
+    endedAt: int8('ended_at').$type<SqliteRow<'credentialSignInAttempts'>['endedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'credential_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('credential_sign_in_attempts_open')
+      .on(table.workspaceId, table.credentialId)
+      .where(sql`"state" IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report')`),
+    index('idx_credential_sign_in_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_credential_sign_in_attempts_home').on(
+      table.workspaceId,
+      table.machineId,
+      table.homeId,
+    ),
+    check(
+      'credential_sign_in_attempts_state',
+      sql`state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report', 'succeeded', 'failed', 'expired', 'cancelled')`,
+    ),
+  ],
+)
+
 export const checkoutLost = pgTable(
   'checkout_lost',
   {
@@ -2283,6 +2341,34 @@ export const meta = pgTable('meta', {
   key: textC('key').primaryKey().$type<SqliteRow<'meta'>['key']>(),
   value: textC('value').notNull().$type<SqliteRow<'meta'>['value']>(),
 })
+
+export const nativeLoginAttempts = pgTable(
+  'native_login_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'nativeLoginAttempts'>['workspaceId']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['userId']>(),
+    harness: textC('harness').notNull().$type<SqliteRow<'nativeLoginAttempts'>['harness']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['machineId']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'nativeLoginAttempts'>['sessionId']>(),
+    state: textC('state').notNull().$type<SqliteRow<'nativeLoginAttempts'>['state']>(),
+    error: textC('error').$type<SqliteRow<'nativeLoginAttempts'>['error']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'nativeLoginAttempts'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'native_login_attempts_pk',
+      columns: [table.workspaceId, table.userId, table.harness],
+    }),
+    index('idx_native_login_attempts_session').on(table.workspaceId, table.sessionId),
+    index('idx_native_login_attempts_machine').on(table.workspaceId, table.machineId),
+    check(
+      'native_login_attempts_state',
+      sql`state IN ('running', 'refreshing', 'succeeded', 'failed')`,
+    ),
+  ],
+)
 
 export const nativeLoginOptIns = pgTable(
   'native_login_opt_ins',

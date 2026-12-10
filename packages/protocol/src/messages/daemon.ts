@@ -14,7 +14,6 @@ import {
   HandoffImportChunkResultMessage,
   HandoffImportResultMessage,
 } from './handoff'
-import { HomeEnsureResultMessage } from './homes'
 import { HostMetricsMessage, UsageResultMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
 import {
@@ -133,7 +132,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  index-sampled arms stay byte-identical. */
   /** Replies to the harness-home requests (credential management §10, epic
    *  Task 8), appended at the END for index stability. */
-  HomeEnsureResultMessage,
   /** Reply to `conversationPrepareRequest` (credential management §9, epic
    *  Task 11), appended at the END for index stability. */
   ConversationPrepareResultMessage,
