@@ -96,6 +96,11 @@ const BACKEND_PREFIXES = [
   '/machine',
   '/hooks',
   '/mcp',
+  // Registered only in a process with the `machine` role (POD-8091): elsewhere a 404, not the shell.
+  '/desktop-stream',
+  // The installation's reachability answer and locate proof: a hosted process has neither, and
+  // answers 404 (POD-8091).
+  '/.well-known/podium',
 ]
 
 const CONTENT_TYPES: Record<string, string> = {

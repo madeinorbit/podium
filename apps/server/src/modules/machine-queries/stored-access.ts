@@ -15,8 +15,10 @@ import {
   type MachineRequirement,
   machineRejection,
 } from '@podium/model'
+import { TRPCError } from '@trpc/server'
 import { userCommandPrincipal } from '../../command-principal'
 import {
+  type AsyncMachineRowSource,
   checkMachineUse,
   checkMachineVerb,
   type MachineOwnershipIndex,
@@ -27,22 +29,45 @@ import type { MayAskInput } from './kinds'
 import type { LinkHolderPipe } from './pipe'
 import { MachineQueryService } from './service'
 
-/** The workspace's machines and their grants, as stored: one decision's ownership. */
-async function storedOwnership(store: SessionStore): Promise<MachineOwnershipIndex> {
-  return await ownershipSnapshotFromMachines({
+/**
+ * THE WORKSPACE'S MACHINES AND THEIR GRANTS, AS STORED (POD-8091): the machine rows and the grant
+ * edges an access decision reads, with no connection state. `daemonAvailable` is left out: only a
+ * system principal's check reads it (`machineVerbsFor`), and a member's `use` is a grant fact.
+ * The default machine is the first enrolled one with agent execution assigned and a link row: two
+ * reads, as `MachinesService.defaultMachine` decides it with its own sockets.
+ */
+export function storedMachineRows(
+  store: Pick<SessionStore, 'machines' | 'grants' | 'machineLinks'>,
+): AsyncMachineRowSource & { defaultMachine(): Promise<MachineId> } {
+  return {
     ownershipRows: async () =>
       (await store.machines.listMachines()).map((machine) => ({
         id: machine.id,
         name: machine.name,
         revokedAt: machine.revokedAt,
         daemonAssigned: machine.serviceAssignment.agentExecution,
-        // Read by a system principal's check only; a member's `use` is a grant fact.
-        daemonAvailable: false,
       })),
     grantsForMachine: async (machineId) => await store.grants.loadForResource('machine', machineId),
     grantsForMachines: async (machineIds) =>
       await store.grants.listForResources('machine', machineIds),
-  })
+    defaultMachine: async () => {
+      const linked = new Set<string>(await store.machineLinks.machineIds())
+      const target = (await store.machines.listMachines()).find(
+        (machine) =>
+          !machine.revokedAt && machine.serviceAssignment.agentExecution && linked.has(machine.id),
+      )
+      if (target) return target.id
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'no assigned and available daemon',
+      })
+    },
+  }
+}
+
+/** The workspace's machines and their grants, as stored: one decision's ownership. */
+async function storedOwnership(store: SessionStore): Promise<MachineOwnershipIndex> {
+  return await ownershipSnapshotFromMachines(storedMachineRows(store))
 }
 
 /** The machines a kind's `mayAsk` reads, from the stored row; presence from `machine_links`. */

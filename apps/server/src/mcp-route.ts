@@ -43,8 +43,11 @@ export function registerMcpRoute(
   app: Hono,
   provider: McpRouteProvider,
   opts?: {
-    /** The session a session tool token names (`SessionToolTokens.sessionOf`). */
-    resolveSession?: (sessionToken: string) => Promise<SessionId | undefined>
+    /**
+     * The session a session tool token names (`SessionToolTokens.sessionOf`), in the workspace
+     * the edge bound `request` to: a token of another workspace is a token no session has.
+     */
+    resolveSession?: (sessionToken: string, request: Request) => Promise<SessionId | undefined>
     /** Whether a failed tool call's text carries its cause chain
      *  ({@link CLIENT_ERROR_DIAGNOSTICS}, the default). A fault answers with a
      *  generic sentence and a log reference either way (POD-7617); on, the
@@ -71,22 +74,21 @@ export function registerMcpRoute(
     c.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'unauthorized' } }, 401)
 
   /** The caller the request's headers name, or `undefined` for none the server knows. */
-  const callerOf = async (
-    header: (name: string) => string | undefined,
-  ): Promise<McpCaller | undefined> => {
+  const callerOf = async (request: Request): Promise<McpCaller | undefined> => {
+    const header = (name: string) => request.headers.get(name) ?? undefined
     // Mounts send the session token directly, or as the auth bearer Codex transports.
     // Every spelling resolves through the stored session token hash.
     const sessionToken =
       header(MCP_SESSION_HEADER) ?? header('x-podium-mcp-token') ?? tokenOf(header('authorization'))
     if (sessionToken) {
-      const sessionId = await opts?.resolveSession?.(sessionToken)
+      const sessionId = await opts?.resolveSession?.(sessionToken, request)
       return sessionId ? { sessionId } : undefined
     }
     return undefined
   }
 
   app.post('/mcp', async (c) => {
-    const caller = await callerOf((name) => c.req.header(name))
+    const caller = await callerOf(c.req.raw)
     if (!caller) return unauthorized(c)
 
     let body: JsonRpcRequest

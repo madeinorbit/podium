@@ -329,6 +329,44 @@ for (const engine of ['sqlite', 'pg'] as const) {
       })
     })
 
+    it('is no installation: no well-known answers and no installation field on /version (POD-8091)', async () => {
+      // The locate proof's preflight answers wherever the route is registered.
+      const preflight = await fetch(`${f.origin()}/.well-known/podium/locate`, {
+        method: 'OPTIONS',
+      })
+      expect(preflight.status).toBe(404)
+      const proof = await fetch(`${f.origin()}/.well-known/podium/locate`, {
+        method: 'POST',
+        body: '{}',
+      })
+      expect(proof.status).toBe(404)
+      expect(
+        (await fetch(`${f.origin()}/.well-known/podium?challenge=${'c'.repeat(16)}`)).status,
+      ).toBe(404)
+      const loadsBefore = f.server.hosts.data.counts().loads
+      const text = await (await fetch(`${f.origin()}/version`)).text()
+      const body = JSON.parse(text) as Record<string, unknown> & {
+        components: Record<string, unknown>
+      }
+      for (const field of [
+        'installationId',
+        'installationPublicKey',
+        'stableLink',
+        'installKind',
+        'feedScoping',
+        'daemonConnected',
+        'target',
+      ]) {
+        expect(body, field).not.toHaveProperty(field)
+      }
+      expect(body.components).not.toHaveProperty('daemon')
+      expect(text).not.toContain(HOSTED_WORKSPACE)
+      // The process's own fields stay.
+      expect(body).toHaveProperty('wireVersion')
+      expect(body).toHaveProperty('process')
+      expect(f.server.hosts.data.counts().loads).toBe(loadsBefore)
+    })
+
     it('publishes no development release', async () => {
       expect(await f.caller.updates.proposal()).toBeNull()
       await expect(
@@ -350,6 +388,26 @@ describe('self-hosted server of the same shape (control)', () => {
     expect((await fetch(`${f.origin()}/setup/config`)).status).toBe(200)
     expect((await fetch(`${f.origin()}/setup/mobile`)).status).toBe(200)
     expect((await bootstrapRead(f.origin())).status).toBe(200)
+  })
+
+  it('answers its installation routes and reports its installation on /version (POD-8091)', async () => {
+    const preflight = await fetch(`${f.origin()}/.well-known/podium/locate`, { method: 'OPTIONS' })
+    expect(preflight.status).toBe(204)
+    const body = (await (await fetch(`${f.origin()}/version`)).json()) as Record<
+      string,
+      unknown
+    > & {
+      components: { daemon?: { state: string } }
+    }
+    // Field by field, the installation's part of the answer as before.
+    expect(body.installationId).toMatch(/^pdm_[A-Za-z0-9_-]{43}$/)
+    expect(body.installationPublicKey).toEqual(expect.any(String))
+    expect(body.installKind).toEqual(expect.stringMatching(/^(installed|source)$/))
+    expect(body.feedScoping).toEqual(expect.any(String))
+    expect(typeof body.daemonConnected).toBe('boolean')
+    expect(body.components.daemon).toEqual({
+      state: body.daemonConnected ? 'connected' : 'disconnected',
+    })
   })
 
   it('needs no selector, and reads none (POD-7309)', async () => {

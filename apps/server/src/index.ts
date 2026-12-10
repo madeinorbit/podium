@@ -17,6 +17,10 @@ export type { AppRouter } from './router'
 export type { ServerHandle } from './server'
 export { startServer } from './server'
 export { startServerProcess } from './server-process'
+// A plugin's route reads the parts of its request's workspace here (POD-8091): the data
+// composition the edge bound the request to, never one kept beyond it.
+export type { DataComposition } from './workspace-composition'
+export { workspaceOf } from './workspace-edge'
 
 /**
  * A background worker process (POD-7291), for a hosted root's own worker command: given the

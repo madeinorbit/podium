@@ -85,11 +85,7 @@ import { captureServerBuildVersion, serverBuildSourceDigest } from './build-vers
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
-import {
-  edgeWorkspaceBinding,
-  registerArtifactRoute,
-  workspaceArtifacts,
-} from './file-artifact-route'
+import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
 import { daemonLinkFactsOf } from './gateway/daemon-link-kind'
@@ -132,17 +128,26 @@ import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/str
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import { bindFileJobStorage } from './modules/files/job-storage'
+import { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { JobRunner } from './modules/jobs/runner'
-import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
+import {
+  LIVE_GRANT_KEYS_FILE_ENV,
+  type LiveGrantKeySource,
+  liveGrantKeySource,
+} from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
 import { LOCAL_PIPE_SECRET_ENV, linkHolderPipeFor } from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
-import { memberMachineQueriesFromStore } from './modules/machine-queries/stored-access'
+import {
+  memberMachineQueriesFromStore,
+  storedMachineRows,
+} from './modules/machine-queries/stored-access'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { dropPerfPrincipalCache } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import type { ServerPlacement } from './modules/updates/service'
 import { operatorTokenFor, registerOperatorRoutes } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
@@ -157,6 +162,7 @@ import {
 } from './readiness-boundary'
 import { registerReadinessRoute } from './readiness-route'
 import { SessionRegistry } from './relay'
+import { inferRepoFromRoots } from './repo-registry'
 import { clientAddressForRequest } from './request-scheme'
 import { compressHttpResponse } from './response-compression'
 import { resolveServerRole } from './roles'
@@ -423,12 +429,11 @@ export function registerVersionRoute(
      * would already have chosen a path, and "correct it afterwards" means the
      * wrong path ran.
      *
-     * Optional so a caller assembling a server without a feed edge (unit tests,
-     * the version-route suite) keeps working; ABSENT is reported as
-     * `device-unscoped` because that is the state of a server with no scoped feed
-     * at all, and it is also the answer the client treats as permissive — a
-     * default that had to be the other way would be a gate whose refusing arm
-     * fires on every stripped-down deployment.
+     * One of the installation's three providers (with `updateTarget` and
+     * `daemonConnected`), set by its live half (`startLiveInstallation`). A process
+     * without one, a hosted process above all, reports no `feedScoping` at all
+     * (POD-8091): the grade is a workspace's, and `/version` names none. A client
+     * reads an absent grade as `device-unscoped`, the permissive answer.
      */
     visibilityGrade?: () => string
     /**
@@ -466,7 +471,11 @@ export function registerVersionRoute(
      * server), whereas silence is not.
      */
     web?: () => ServedWebIdentity
-    /** Parent health gate + settings: is the local daemon connected? */
+    /**
+     * Parent health gate + settings: is the local daemon connected? The installation's;
+     * absent in a process without one, which then reports neither `daemonConnected`
+     * nor `components.daemon` (POD-8091).
+     */
     daemonConnected?: () => boolean
     /**
      * Where the web UI is served from, when it is not this server (PDM-26).
@@ -555,7 +564,7 @@ export function registerVersionRoute(
       web,
       mobileWeb,
     )
-    const daemonConnected = deps.daemonConnected?.() === true
+    const daemonConnected = deps.daemonConnected ? deps.daemonConnected() === true : undefined
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
     const components = {
@@ -563,7 +572,13 @@ export function registerVersionRoute(
       ...(backgroundWorker ? { backgroundWorker } : {}),
       // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
       ...(sync ? { sync } : {}),
-      daemon: { state: daemonConnected ? ('connected' as const) : ('disconnected' as const) },
+      ...(daemonConnected === undefined
+        ? {}
+        : {
+            daemon: {
+              state: daemonConnected ? ('connected' as const) : ('disconnected' as const),
+            },
+          }),
     }
     return c.json({
       wireVersion: CLIENT_WIRE_VERSION,
@@ -585,8 +600,8 @@ export function registerVersionRoute(
         : {}),
       ...(deps.appUrl?.() ? { appUrl: deps.appUrl() } : {}),
       ...(deps.stableLink?.() ? { stableLink: deps.stableLink() } : {}),
-      feedScoping: deps.visibilityGrade?.() ?? 'device-unscoped',
-      daemonConnected,
+      ...(deps.visibilityGrade ? { feedScoping: deps.visibilityGrade() } : {}),
+      ...(daemonConnected === undefined ? {} : { daemonConnected }),
       components,
       ...(target ? { target } : {}),
       ...(mobileWeb?.present ? { mobileWeb } : {}),
@@ -1099,8 +1114,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   if (!hosted && permanent?.live && !recoveryOnly && !rehearsal)
     void permanent.live.registry.runRecovery()
   /**
-   * THE PERMANENT COMPOSITIONS (design point 9): the route groups this task does not convert
-   * read them. In a process that has none they answer `503 route_not_converted`.
+   * THE PERMANENT COMPOSITIONS (design point 9): only the plugin hooks' `modules` and `bus` still
+   * read them (POD-8184, POD-8095); every route reads its request's composition (POD-8090,
+   * POD-8091). In a process that has none they answer `503 route_not_converted`.
    */
   const permanentCompositions = (): {
     readonly data: DataComposition
@@ -1109,7 +1125,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     if (!permanent) throw new RouteNotConvertedError(undefined)
     return permanent
   }
-  /** The permanent live composition, for a route group that reads the registry. */
+  /** The permanent live composition, for the plugin hooks. */
   const permanentLive = (): LiveComposition => {
     const { data, live: liveComposition } = permanentCompositions()
     if (!liveComposition) throw new MachineRoleRequired(data.id)
@@ -1198,8 +1214,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // Every route below runs behind the workspace edge (POD-7309); `/health`
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
-  // THE ROUTE GROUPS THIS TASK DOES NOT CONVERT (design point 9, process-state.ts): they serve
-  // the permanent workspace only; any other bound request is answered 503 here.
+  // THE ROUTE GROUPS NOT CONVERTED YET (design point 9, process-state.ts): they would serve the
+  // permanent workspace only, any other bound request answered 503 here. The list is empty since
+  // POD-8091; POD-8095 deletes it with this check.
   app.use('*', async (c, next) => {
     const row = routeNotConvertedOf(routedPath(c.req.raw))
     if (!row) return await next()
@@ -1253,24 +1270,30 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     })
     started.add('operator.routes')
   }
-  // The reachability answer for Podium Connect (PDM-51). After transfer recovery guards, before auth and CORS, so setup can
-  // check reachability without exposing a retired or recovering server.
-  registerWellKnownRoute(app, {
-    identity: () => installationIdentity,
-    trustedProbeKeys: () => [
-      ...PODIUM_CONNECT_PROBE_KEYS,
-      ...resolveConnectProbeKeys(loadConfig(), process.env),
-    ],
-  })
-  // The locate proof (POD-5921): a client that found this address through
-  // Connect checks it is this installation before it reconnects here. Public,
-  // wildcard-CORS, rate-limited; beside the reachability answer, before auth.
-  registerLocateProofRoute(app, {
-    identity: () => installationIdentity,
-    publicUrl: claimedPublicUrl,
-    clientAddress: (request) =>
-      clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
-  })
+  // THE INSTALLATION'S OWN ANSWERS (POD-8091): parts of the process, not of a workspace, and
+  // only where the process is an installation. A hosted process has none: it does not register
+  // them, and a request for either answers 404.
+  if (!hosted) {
+    // The reachability answer for Podium Connect (PDM-51). After transfer recovery guards, before
+    // auth and CORS, so setup can check reachability without exposing a retired or recovering
+    // server.
+    registerWellKnownRoute(app, {
+      identity: () => installationIdentity,
+      trustedProbeKeys: () => [
+        ...PODIUM_CONNECT_PROBE_KEYS,
+        ...resolveConnectProbeKeys(loadConfig(), process.env),
+      ],
+    })
+    // The locate proof (POD-5921): a client that found this address through
+    // Connect checks it is this installation before it reconnects here. Public,
+    // wildcard-CORS, rate-limited; beside the reachability answer, before auth.
+    registerLocateProofRoute(app, {
+      identity: () => installationIdentity,
+      publicUrl: claimedPublicUrl,
+      clientAddress: (request) =>
+        clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
+    })
+  }
   live?.devPublisher.registerRoute(app)
   let syncWorker: SyncWorkerClient | undefined
   let syncWorkerClosing = false
@@ -1308,13 +1331,16 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       admissionRefusalsRecorded: admissionRefusals?.totals().recorded ?? 0,
     }),
     instanceId,
-    installationId: installationIdentity.installationId,
-    installationPublicKey,
-    stableLink: () => installation?.connect.stableLink(),
+    // THE INSTALLATION'S FIELDS (POD-8091): a self-hosted server's; a hosted process is no
+    // installation and reports none of them, nor the three providers below.
+    ...(hosted
+      ? {}
+      : { installationId: installationIdentity.installationId, installationPublicKey }),
+    ...(hosted ? {} : { stableLink: () => installation?.connect.stableLink() }),
     appUrl: () => resolveAppUrl(loadConfig(), process.env),
     appVersion: () => appVersion,
     sourceDigest: serverBuildSourceDigest,
-    ...(installation
+    ...(installation && !hosted
       ? {
           installKind: () =>
             installation?.development.runningFromSource
@@ -1322,7 +1348,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               : ('installed' as const),
         }
       : {}),
-    ...(live
+    ...(live && !hosted
       ? {
           visibilityGrade: live.version.visibilityGrade,
           updateTarget: live.version.updateTarget,
@@ -1400,18 +1426,22 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     desktopStreamsByLive.set(liveComposition, transport)
     return transport ?? undefined
   }
-  app.use('/desktop-stream/*', (c, next) =>
-    isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
-  )
-  app.use('/desktop-stream/*', boundary)
-  app.use('/desktop-stream/*', (c, next) =>
-    isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
-  )
-  // The HTTP handlers are a route group this task does not convert (process-state.ts).
-  app.get('/desktop-stream/*', (c) => {
-    const transport = desktopStreamsOf(permanentLive())
-    return transport ? transport.http(c.req.raw, routedPath(c.req.raw)) : c.notFound()
-  })
+  // THE DESKTOP STREAM'S HTTP HANDLERS ARE LIVE TRAFFIC (POD-8091): registered only in a process
+  // with the `machine` role, where they serve the live composition of the request's workspace
+  // (the bridge's `machine-route` row). An `api` process does not register the path: 404.
+  if (liveHost) {
+    app.use('/desktop-stream/*', (c, next) =>
+      isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
+    )
+    app.use('/desktop-stream/*', boundary)
+    app.use('/desktop-stream/*', (c, next) =>
+      isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
+    )
+    app.get('/desktop-stream/*', (c) => {
+      const transport = desktopStreamsOf(liveOf(c.req.raw))
+      return transport ? transport.http(c.req.raw, routedPath(c.req.raw)) : c.notFound()
+    })
+  }
   /**
    * Event-loop accounting, when the level installs it (it is started further
    * down, inside the listen promise). Declared at THIS scope — above the /trpc
@@ -1596,27 +1626,42 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         onDeviceSignInEnded: api.signInEnded,
       })
     : undefined
-  // The data routes still serve the permanent workspace until POD-8091.
-  if (api) {
-    // An <img src> or a download link from another origin needs no CORS, but a
-    // fetch() of /files/asset does — and HtmlFilePanel and OpenInBrowserButton
-    // both build asset URLs from the resolved httpOrigin expecting them to be
-    // fetchable. `clientAuthGuard` already passes OPTIONS through, so the
-    // preflight reaches this middleware rather than the login gate.
-    app.use('/files/*', cors())
-    app.use('/files/*', boundary)
-    app.use('/files/*', guard)
-    // A process without the machine role holds no daemon link: its asks go to the link holder.
-    const assetQueries = machine
-      ? machine.registry.modules.machineQueries
-      : machineQueriesWithoutLinks(api.store, machineQueryPipe)
-    registerAssetRoute(app, {
+  // THE DATA ROUTES (POD-8091): each takes its workspace's parts from the request's data
+  // composition, so they serve every workspace, also in a process with only the `api` role.
+  //
+  // An <img src> or a download link from another origin needs no CORS, but a
+  // fetch() of /files/asset does — and HtmlFilePanel and OpenInBrowserButton
+  // both build asset URLs from the resolved httpOrigin expecting them to be
+  // fetchable. `clientAuthGuard` already passes OPTIONS through, so the
+  // preflight reaches this middleware rather than the login gate.
+  app.use('/files/*', cors())
+  app.use('/files/*', boundary)
+  app.use('/files/*', guard)
+  // The bytes of an asset are `file.asset` machine queries (POD-8194): over this process's own
+  // link when the workspace is live here, else passed to the link holder (POD-8030), the
+  // selection the tRPC context's `machineQueries` makes. One service per data composition.
+  const assetQueriesWithoutLinks = new WeakMap<DataComposition, MachineQueryService>()
+  const assetQueriesOf = (data: DataComposition): MachineQueryService => {
+    const linked = liveHost?.loaded(data.id)?.registry.modules.machineQueries
+    if (linked) return linked
+    let relayed = assetQueriesWithoutLinks.get(data)
+    if (relayed === undefined) {
+      relayed = machineQueriesWithoutLinks(data.store, machineQueryPipe)
+      assetQueriesWithoutLinks.set(data, relayed)
+    }
+    return relayed
+  }
+  registerAssetRoute(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
+      // The one private-resource rule, over the rows: the session's owner, and the machine rows
+      // and grant edges as stored.
       mayRead: async (request, target) => {
         const access = privateResourceAccess(
           {
             sessionOwnerUserId: async (sessionId) =>
-              (await api.store.sessions.getSession(sessionId))?.ownerUserId,
-            machines: permanentLive().registry.modules.machines,
+              (await data.store.sessions.getSession(sessionId))?.ownerUserId,
+            machines: storedMachineRows(data.store),
           },
           await principalOfRequest(request),
         )
@@ -1624,76 +1669,99 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           ? await access.ownsSession(target.sessionId)
           : await access.mayReadMachineFiles(target.machineId)
       },
+      // The registered repository roots of the machine, as `RepoRegistry.inferFromPath` reads them.
       allowsRoot: async (root, machineId) =>
-        (await permanentLive().repos.inferFromPath(root, machineId)) !== undefined,
+        inferRepoFromRoots(await data.store.repos.listRepoPaths(machineId), root) !== undefined,
       // Rows only (POD-8194): the root's machine, the session's machine and cwd, then a
-      // `file.asset` query, over this process's link or through the link holder.
-      rootMachine: async (root) => await assetRootMachine(api.store, root),
+      // `file.asset` query.
+      rootMachine: async (root) => await assetRootMachine(data.store, root),
       readSlice: async (target, offset, length, signal) =>
         await readAssetSlice(
-          { queries: assetQueries, store: api.store },
+          { queries: assetQueriesOf(data), store: data.store },
           target,
           offset,
           length,
           signal,
         ),
-    })
-    // Permanent artifact snapshots (#441) — server-local, no daemon hop.
-    if (machine) {
-      registerArtifactRoute(
-        app,
-        workspaceArtifacts(machine.id, machine.registry.modules.issueArtifacts),
-        edgeWorkspaceBinding(capabilities.mode),
-      )
     }
+  })
+  // Permanent artifact snapshots (#441): read from the request's workspace's files and upload
+  // rows, with no machine (an artifact added from a machine path is the live composition's).
+  registerArtifactRoute(
+    app,
+    (workspaceId, request) => {
+      const data = workspaceOf<DataComposition>(request)
+      return data.id === workspaceId
+        ? new IssueArtifactStore({ files: data.files, uploads: data.store.artifactUploads })
+        : undefined
+    },
+    edgeWorkspaceBinding(capabilities.mode),
+  )
 
-    // Session callers authenticate with their stored tool token. No tools are mounted yet.
-    registerMcpRoute(
-      app,
-      {
-        mcpToolSpecs: async () => [],
-        callMcpTool: async () => {
-          throw new TRPCError({
-            code: 'FORBIDDEN',
-            message: 'no Podium tools are mounted for this session',
-          })
-        },
+  // Session callers authenticate with their stored tool token, a row of the request's workspace.
+  // No tools are mounted yet.
+  registerMcpRoute(
+    app,
+    {
+      mcpToolSpecs: async () => [],
+      callMcpTool: async () => {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'no Podium tools are mounted for this session',
+        })
       },
-      {
-        resolveSession: async (token) =>
-          await permanentLive().registry.modules.sessionToolTokens.sessionOf(token),
-      },
-    )
-    // Live grants (POD-7311): a member's signed pass for what a screen shows on
-    // the live channel. Admitted like /sync/*; the keys come from configuration on
-    // hosted and from the install's secrets on self-hosted.
-    app.use('/live/*', cors())
-    app.use('/live/*', boundary)
-    app.use('/live/*', guard)
-    registerLiveGrantRoutes(app, {
+    },
+    {
+      resolveSession: async (token, request) =>
+        await new SessionToolTokens(workspaceOf<DataComposition>(request).store).sessionOf(token),
+    },
+  )
+  // Live grants (POD-7311): a member's signed pass for what a screen shows on
+  // the live channel. Admitted like /sync/*; the keys come from configuration on
+  // hosted and from the install's secrets on self-hosted.
+  app.use('/live/*', cors())
+  app.use('/live/*', boundary)
+  app.use('/live/*', guard)
+  // The keys: the configured file is the process's, read once; otherwise each workspace's own
+  // secrets, with their read cached per data composition (DATABASE_RING_TTL_MS).
+  const liveGrantKeyFile = process.env[LIVE_GRANT_KEYS_FILE_ENV]
+  const liveGrantFileKeys = liveGrantKeyFile
+    ? // With a file no workspace's secrets are read.
+      liveGrantKeySource({
+        file: liveGrantKeyFile,
+        hosted,
+        secrets: { liveGrantKeys: async () => undefined },
+      })
+    : undefined
+  const liveGrantKeysByData = new WeakMap<DataComposition, LiveGrantKeySource>()
+  const liveGrantKeysOf = (data: DataComposition): LiveGrantKeySource => {
+    if (liveGrantFileKeys) return liveGrantFileKeys
+    let keys = liveGrantKeysByData.get(data)
+    if (keys === undefined) {
+      keys = liveGrantKeySource({ hosted, secrets: data.store.secrets })
+      liveGrantKeysByData.set(data, keys)
+    }
+    return keys
+  }
+  registerLiveGrantRoutes(app, (request) => {
+    const data = workspaceOf<DataComposition>(request)
+    return {
       member: async (request) => {
         const resolution = await memberOfRequest(request)
         return resolution.kind === 'member'
           ? { principal: resolution.principal, role: resolution.role }
           : undefined
       },
-      workspaceOf: boundWorkspaceOf,
-      storeWorkspace: api.store.workspaceId,
+      workspace: data.id,
       sources: {
-        sessions: api.store.sessions,
-        // The machine rows through the registry's service: read per grant, the live bridge's.
-        get machines() {
-          return permanentLive().registry.modules.machines
-        },
-        repos: api.store.repos,
+        sessions: data.store.sessions,
+        // The machine rows and their grant edges, as stored: no connection state.
+        machines: storedMachineRows(data.store),
+        repos: data.store.repos,
       },
-      keys: liveGrantKeySource({
-        file: process.env[LIVE_GRANT_KEYS_FILE_ENV],
-        hosted: capabilities.mode === 'hosted',
-        secrets: api.store.secrets,
-      }),
-    })
-  }
+      keys: liveGrantKeysOf(data),
+    }
+  })
   /**
    * The host-local first-run bootstrap, which acts as the earliest admin
    * before anyone can sign in. Never on a server whose mode has no default

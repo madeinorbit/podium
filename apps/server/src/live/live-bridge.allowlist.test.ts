@@ -3,7 +3,7 @@
  * and 2.6). A scan of the server's own code (tests excluded):
  *
  * - every file that calls `liveOf(` has a row in `LIVE_BRIDGE_ALLOWLIST`, and every row names a
- *   file that still calls it;
+ *   file that still calls it; a debt row is POD-8105's, a `machine-route` row stays (POD-8091);
  * - `SessionRegistry.create(` is called only in `live/` (and the oracle's own harness);
  * - no socket code compares a bound workspace with `registry.sessionStore.workspaceId`;
  * - the edge's old `boundServedWorkspaceOf` and the tRPC context's "reached the registry of"
@@ -52,7 +52,18 @@ describe('the live bridge and the live layer (POD-8102)', () => {
     const rows = new Set(LIVE_BRIDGE_ALLOWLIST.map((row) => row.file))
     expect(callers.filter((file) => !rows.has(file))).toEqual([])
     expect([...rows].filter((file) => !callers.includes(file))).toEqual([])
-    for (const row of LIVE_BRIDGE_ALLOWLIST) expect(row.owner).toBe('POD-8105')
+    for (const row of LIVE_BRIDGE_ALLOWLIST) {
+      if (row.kind === 'debt') expect(row.owner).toBe('POD-8105')
+    }
+  })
+
+  it('names exactly the two kinds of row it has (POD-8091)', () => {
+    expect(
+      LIVE_BRIDGE_ALLOWLIST.map((row) => `${row.kind} ${row.file}: ${row.caller}`).sort(),
+    ).toEqual([
+      'debt server.ts: the tRPC context getters ctx.registry, ctx.repos and ctx.modules',
+      'machine-route server.ts: the /desktop-stream/* HTTP handlers',
+    ])
   })
 
   it('creates a SessionRegistry only in live/ (and in the oracle harness)', () => {

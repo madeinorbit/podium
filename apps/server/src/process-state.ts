@@ -18,16 +18,12 @@ export interface RouteNotConverted {
   readonly task: 'POD-8090' | 'POD-8091'
 }
 
-export const ROUTES_NOT_CONVERTED: readonly RouteNotConverted[] = [
-  { group: 'files', paths: ['/files/*'], task: 'POD-8091' },
-  { group: 'artifacts', paths: ['/files/artifact/*'], task: 'POD-8091' },
-  { group: 'mcp', paths: ['/mcp', '/mcp/*'], task: 'POD-8091' },
-  { group: 'live grants', paths: ['/live/*'], task: 'POD-8091' },
-  { group: 'desktop stream HTTP', paths: ['/desktop-stream/*'], task: 'POD-8091' },
-  { group: 'version providers', paths: ['/version'], task: 'POD-8091' },
-  { group: 'well-known', paths: ['/.well-known/*'], task: 'POD-8091' },
-  { group: 'locate proof', paths: ['/locate-proof'], task: 'POD-8091' },
-]
+/**
+ * Empty since POD-8090 and POD-8091 converted every group: each route takes its workspace from
+ * `workspaceOf(request)`. What still reads the permanent compositions is the plugin hooks'
+ * `modules` and `bus` (POD-8184, POD-8095), which are not routes.
+ */
+export const ROUTES_NOT_CONVERTED: readonly RouteNotConverted[] = []
 
 /** The row a path belongs to, the longest prefix first; undefined for a converted path. */
 export function routeNotConvertedOf(path: string): RouteNotConverted | undefined {

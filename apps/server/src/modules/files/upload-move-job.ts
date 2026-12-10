@@ -39,14 +39,6 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
   const artifacts = new IssueArtifactStore({
     files: storage.files.forWorkspace(store.workspaceId),
     uploads: store.artifactUploads,
-    rpc: {
-      readSlice: async () => {
-        throw new Error('upload move has no machine RPC')
-      },
-      listDir: async () => {
-        throw new Error('upload move has no machine RPC')
-      },
-    },
   })
   const same = async (row: PendingUploadRow) =>
     await ctx.checkpoint(async () => {

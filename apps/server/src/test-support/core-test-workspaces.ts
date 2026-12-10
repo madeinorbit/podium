@@ -8,6 +8,7 @@
  */
 
 import { appendFileSync } from 'node:fs'
+import { joinKey, keySegment } from '@podium/blob-store'
 import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
 import { logDir } from '@podium/runtime/run-registry'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -15,6 +16,7 @@ import type { DataEventMap } from '../data-events'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
+import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
 import { afterCommit, postCommit } from '../store/executor/executor'
@@ -132,11 +134,11 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     const held = await server.hosts.data.acquire(id, 'request')
     try {
       const { store } = held.workspace
-      const owner = await store.users.earliestAdmin()
+      const owner = op.ownerUserId ?? (await store.users.earliestAdmin())?.id
       if (!owner) throw new Error('Core fixture workspace has no administrator')
       await seedSessionRow(store, fixtureWriteScope(), {
         id: asSessionId(op.sessionId),
-        ownerUserId: asUserId(owner.id),
+        ownerUserId: asUserId(owner),
         agentKind: 'shell',
         cwd: '/core-test',
         title: op.title,
@@ -156,6 +158,26 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
         machineId: asMachineId(op.machineId),
       })
       return null
+    } finally {
+      held.release()
+    }
+  }
+  if (op.op === 'seedArtifact') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      await held.workspace.files.put(
+        joinKey('artifacts', op.issueId, op.artifactId, ...op.path.split('/').map(keySegment)),
+        new TextEncoder().encode(op.text),
+      )
+      return null
+    } finally {
+      held.release()
+    }
+  }
+  if (op.op === 'toolToken') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      return await new SessionToolTokens(held.workspace.store).tokenFor(asSessionId(op.sessionId))
     } finally {
       held.release()
     }

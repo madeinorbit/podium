@@ -133,6 +133,25 @@ describe('service chain diagnosis', () => {
     expect(result.currentUrl).toBeUndefined()
     expect(result.checks.at(-1)?.detail).toContain('server must answer')
   })
+  it('reads a hosted /version, which names no installation, without failing (POD-8091)', async () => {
+    // What a hosted process answers: the process only, no installation field or provider.
+    const hosted = {
+      wireVersion: 1,
+      minSupportedVersion: 1,
+      wireSchemaDigest: 'digest',
+      appVersion: 'dev',
+      instanceId: 'default',
+      process: { holderId: 'holder', registriesConstructed: 0, liveHost: null },
+      components: {},
+    }
+    const result = await diagnose({
+      ...green(),
+      version: async (url) => (url.endsWith('/health') ? { status: 'ok' } : hosted),
+    })
+    expect(result.serverHealthy).toBe(true)
+    expect(result.checks.find((check) => check.link === 'server')?.ok).toBe(true)
+    expect(result.checks.find((check) => check.link === 'public')?.ok).toBe(true)
+  })
   it('rejects the wrong server and an old Connect address', async () => {
     const deps = green()
     const result = await diagnose({

@@ -17,7 +17,9 @@ import type { EntryPoint } from './workspace-edge'
  * hooks), nothing speculative:
  *  - `hono`     — mount HTTP routes/middleware. Plugins register after the core
  *    routes and BEFORE the static SPA catch-alls, so plugin paths are reachable
- *    but can't shadow core surfaces.
+ *    but can't shadow core surfaces. A handler reads its request's workspace
+ *    with `workspaceOf(request)` (exported by this package, POD-8091): the data
+ *    composition the edge bound the request to, for that request only.
  *  - `modules`  — the composed service set (the same typed seam router procs
  *    use via ctx.modules).
  *  - `bus`      — the in-process event bus, for subscribing to module signals.

@@ -175,7 +175,12 @@ export interface IssueArtifactStoreOptions {
   files: BlobStore
   /** This workspace's `artifact_uploads` rows. */
   uploads: ArtifactUploadState
-  rpc: ArtifactRpc
+  /**
+   * How a snapshot reaches a machine. Absent in a store that only reads and stages (the read
+   * route of an `api` process, the upload move job): adding an artifact from a machine path
+   * refuses there.
+   */
+  rpc?: ArtifactRpc
   now?: () => number
 }
 
@@ -330,7 +335,7 @@ function parseBegin(json: string): BeginPacket {
 export class IssueArtifactStore {
   private readonly files: BlobStore
   private readonly uploads: ArtifactUploadState
-  private readonly rpc: ArtifactRpc
+  private readonly rpc: ArtifactRpc | undefined
   private readonly now: () => number
 
   constructor(options: IssueArtifactStoreOptions) {
@@ -338,6 +343,17 @@ export class IssueArtifactStore {
     this.uploads = options.uploads
     this.rpc = options.rpc
     this.now = options.now ?? Date.now
+  }
+
+  /** The machine side of a snapshot; a store built without one refuses to add from a machine. */
+  private machineRpc(): ArtifactRpc {
+    if (this.rpc === undefined) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'this server process reaches no machine to read the artifact from',
+      })
+    }
+    return this.rpc
   }
 
   /** Bounded packets let CLI files cross the agent relay without lifting its
@@ -605,6 +621,7 @@ export class IssueArtifactStore {
   async snapshot(o: ArtifactSnapshotInput): Promise<ArtifactSnapshot> {
     // MINT SITE for an ArtifactId — generated here, so the brand is applied here.
     const artifactId = o.artifactId ?? asArtifactId(randomBytes(6).toString('hex'))
+    const rpc = this.machineRpc()
     const prefix = artifactPrefix(o.issueId, artifactId)
     // A keyed id may hold what an earlier, crashed run of the same record left.
     if (o.artifactId) await this.deletePrefix(prefix)
@@ -613,7 +630,7 @@ export class IssueArtifactStore {
     try {
       // Resolve the pull plan: [absolute source path, relpath inside the bundle].
       let plan: Array<{ src: string; rel: string; sourcePath: string }>
-      const listed = await this.rpc.listDir({ ...machine, root: o.root, path: abs(o.sourcePath) })
+      const listed = await rpc.listDir({ ...machine, root: o.root, path: abs(o.sourcePath) })
       if (listed.ok) {
         plan = (await this.walkDir(o.root, o.machineId, listed.path)).map((file) => ({
           ...file,
@@ -778,12 +795,13 @@ export class IssueArtifactStore {
     dirAbs: string,
   ): Promise<Array<{ src: string; rel: string }>> {
     const machine = machineId ? { machineId } : {}
+    const rpc = this.machineRpc()
     const out: Array<{ src: string; rel: string }> = []
     const pending: string[] = ['']
     while (pending.length) {
       const relDir = pending.shift() as string
       const absDir = relDir ? joinMachinePath(dirAbs, relDir) : dirAbs
-      const r = await this.rpc.listDir({ ...machine, root, path: absDir })
+      const r = await rpc.listDir({ ...machine, root, path: absDir })
       if (!r.ok)
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -815,7 +833,7 @@ export class IssueArtifactStore {
     key: BlobKey,
     rel: string,
   ): Promise<number> {
-    const rpc = this.rpc
+    const rpc = this.machineRpc()
     let offset = 0
     let total: number | undefined
     const body = new ReadableStream<Uint8Array>({

@@ -52,13 +52,15 @@ export interface LiveGrantMember {
   readonly role: UserRole
 }
 
+/**
+ * What one request's grant reads (design POD-8084 section 1, point 1): built from the request's
+ * data composition, so every source reads the rows of the workspace the edge bound it to.
+ */
 export interface LiveGrantRouteDeps {
   /** The member the guard admitted, or undefined. */
   member(request: Request): Promise<LiveGrantMember | undefined>
-  /** The workspace the edge bound the request to. */
-  workspaceOf(request: Request): WorkspaceId
-  /** The workspace this process's store serves; a request bound elsewhere is a wiring fault. */
-  readonly storeWorkspace: WorkspaceId
+  /** The workspace the edge bound the request to: the grant's audience. */
+  readonly workspace: WorkspaceId
   readonly sources: ClientGrantSources
   readonly keys: LiveGrantKeySource
   readonly now?: () => number
@@ -85,14 +87,15 @@ export async function issueClientGrant(
   )
 }
 
-export function registerLiveGrantRoutes(app: Hono, deps: LiveGrantRouteDeps): void {
+export function registerLiveGrantRoutes(
+  app: Hono,
+  depsOf: (request: Request) => LiveGrantRouteDeps,
+): void {
   app.post('/live/grant', async (c) => {
+    const deps = depsOf(c.req.raw)
     const member = await deps.member(c.req.raw)
     if (!member) return c.json({ error: 'not signed in' }, 401)
-    const workspace = deps.workspaceOf(c.req.raw)
-    if (workspace !== deps.storeWorkspace) {
-      throw new Error(`request bound to ${workspace} reached the store of ${deps.storeWorkspace}`)
-    }
+    const workspace = deps.workspace
     let raw: unknown
     try {
       raw = await c.req.json()

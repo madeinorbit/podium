@@ -210,14 +210,13 @@ describe('POST /live/grant', () => {
 
   function appFor(opts: { member?: UserId; keys?: { ring(): Promise<LiveGrantKeyRing> } }) {
     const app = new Hono()
-    registerLiveGrantRoutes(app, {
+    registerLiveGrantRoutes(app, () => ({
       member: async () =>
         opts.member ? { principal: principalOf(opts.member), role: ROLE[opts.member]! } : undefined,
-      workspaceOf: () => WS,
-      storeWorkspace: WS,
+      workspace: WS,
       sources,
       keys: opts.keys ?? { ring: async () => ring },
-    })
+    }))
     return app
   }
 
@@ -283,13 +282,12 @@ describe('POST /live/grant', () => {
   it('answers 413, by name, when a machine has more roots than a grant holds (review F7)', async () => {
     const app = new Hono()
     const roots = Array.from({ length: 1025 }, (_, i) => ({ machineId: M_ALICE, path: `/r${i}` }))
-    registerLiveGrantRoutes(app, {
+    registerLiveGrantRoutes(app, () => ({
       member: async () => ({ principal: principalOf(ALICE), role: ROLE[ALICE]! }),
-      workspaceOf: () => WS,
-      storeWorkspace: WS,
+      workspace: WS,
       sources: { ...sources, repos: { listRepos: async () => roots } },
       keys: { ring: async () => ring },
-    })
+    }))
     const response = await post(app, { machines: [M_ALICE] })
     expect(response.status).toBe(413)
     expect(await response.json()).toEqual({ error: 'live grant too large', reason: 'roots' })

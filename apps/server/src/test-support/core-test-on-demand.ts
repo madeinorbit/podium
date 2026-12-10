@@ -101,8 +101,29 @@ export type CoreWorkspaceOp =
   | { op: 'pairingCode'; workspaceId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */
   | { op: 'createSession'; workspaceId: string; machineId: string }
-  /** Seed a session row through the data composition, including in an api-only process. */
-  | { op: 'seedSession'; workspaceId: string; sessionId: string; machineId: string; title: string }
+  /**
+   * Seed a session row through the data composition, including in an api-only process. Its owner
+   * is `ownerUserId`, or the workspace's earliest administrator.
+   */
+  | {
+      op: 'seedSession'
+      workspaceId: string
+      sessionId: string
+      machineId: string
+      title: string
+      ownerUserId?: string
+    }
+  /** One artifact member written straight to the workspace's files (POD-8091). */
+  | {
+      op: 'seedArtifact'
+      workspaceId: string
+      issueId: string
+      artifactId: string
+      path: string
+      text: string
+    }
+  /** The session's MCP tool token in the workspace, made on first use (POD-8091). */
+  | { op: 'toolToken'; workspaceId: string; sessionId: string }
   /**
    * A commit of the workspace whose application throws, in this process: the store marks the
    * workspace unhealthy (design point 17).

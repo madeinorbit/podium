@@ -47,7 +47,7 @@ function reader(overrides: Partial<AssetReader> = {}): AssetReader {
 
 const app = (overrides: Partial<AssetReader>) => {
   const hono = new Hono()
-  registerAssetRoute(hono, reader(overrides))
+  registerAssetRoute(hono, () => reader(overrides))
   return hono
 }
 

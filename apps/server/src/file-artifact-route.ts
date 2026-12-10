@@ -25,16 +25,14 @@ export interface ArtifactStreamReader {
   ): Promise<ArtifactStream | null>
 }
 
-/** The artifact store of each workspace this process serves; undefined for any other. */
-export type WorkspaceArtifacts = (workspaceId: WorkspaceId) => ArtifactStreamReader | undefined
-
-/** A process that loaded one workspace has that workspace's artifact store. */
-export function workspaceArtifacts(
-  loaded: WorkspaceId,
-  store: ArtifactStreamReader,
-): WorkspaceArtifacts {
-  return (workspaceId) => (workspaceId === loaded ? store : undefined)
-}
+/**
+ * The artifact store of the bound workspace, built for one request (the server builds it from the
+ * request's data composition, POD-8091); undefined for a workspace it has none for.
+ */
+export type WorkspaceArtifacts = (
+  workspaceId: WorkspaceId,
+  request: Request,
+) => ArtifactStreamReader | undefined
 
 /** How a request is tied to a workspace (POD-6963 design 2.7). */
 export interface RequestWorkspaceBinding {
@@ -101,7 +99,7 @@ export function registerArtifactRoute(
     if (pathWorkspace !== undefined && !binding.mayName(c, pathWorkspace)) {
       return c.text('not found', 404)
     }
-    const store = artifactsOf(binding.bound(c))
+    const store = artifactsOf(binding.bound(c), c.req.raw)
     if (!store) return c.text('not found', 404)
     // The workspace path segment is routing metadata, not part of the bundle.
     // Keeping it before the issue/artifact ids means relative browser requests

@@ -17,7 +17,6 @@ import {
   edgeWorkspaceBinding,
   registerArtifactRoute,
   type WorkspaceArtifacts,
-  workspaceArtifacts,
 } from './file-artifact-route'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -28,14 +27,14 @@ function selfHostedRoute(app: Hono, store: ArtifactStreamReader): void {
   bindRequestsTo(app, SELF_HOSTED_WORKSPACE_ID)
   registerArtifactRoute(
     app,
-    workspaceArtifacts(SELF_HOSTED_WORKSPACE_ID, store),
+    (workspaceId) => (workspaceId === SELF_HOSTED_WORKSPACE_ID ? store : undefined),
     edgeWorkspaceBinding('self-hosted'),
   )
 }
 
 const storeOver = (files: BlobStore): IssueArtifactStore =>
-  // Only reads run here: the upload rows and the daemon are never reached.
-  new IssueArtifactStore({ files, uploads: {} as never, rpc: {} as never })
+  // Only reads run here: the upload rows are never reached, and no machine is given.
+  new IssueArtifactStore({ files, uploads: {} as never })
 
 async function put(files: BlobStore, rel: string, bytes: string | Uint8Array): Promise<void> {
   const body = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes
@@ -321,12 +320,5 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     const app = appBoundTo(await twoWorkspaces(), asWorkspaceId('ws_unknown'), () => true)
     expect((await app.request(url('site/index.html'))).status).toBe(404)
     expect((await app.request(prefixed(A))).status).toBe(404)
-  })
-
-  it("gives a process's resolver no store for a workspace it did not load", () => {
-    const store = storeOver(new MemoryBlobStorage().forWorkspace(SELF_HOSTED_WORKSPACE_ID))
-    const artifactsOf = workspaceArtifacts(SELF_HOSTED_WORKSPACE_ID, store)
-    expect(artifactsOf(SELF_HOSTED_WORKSPACE_ID)).toBe(store)
-    expect(artifactsOf(B)).toBeUndefined()
   })
 })
