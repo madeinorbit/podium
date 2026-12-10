@@ -44,11 +44,6 @@
  * this hub wakes them with no member (read every member you hold) when the transport
  * (re)connects.
  *
- * NOTIFICATION CONFIGURATION (POD-7846) also stays off the client log. A bot-token
- * write publishes only the workspace id after commit, on this same transport.
- * The local refresh re-reads configuration; the existing poll wakes this listener
- * even without a moved feed head, so a dropped signal cannot strand an adapter.
- *
  * A FOURTH SIGNAL, FOR JOBS (POD-7291). A job scheduled due now (or soon) should start within
  * the wake-up latency, not at the runner's next poll. Its key is the workspace id (`''` for an
  * install-level job), but the runners listen for every workspace at once

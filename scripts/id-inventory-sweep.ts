@@ -351,8 +351,6 @@ const IDENTITY_PARTS = new Set(['resume', 'nativeId'])
 const EXTERNAL_IDS = new Set([
   'chatId',
   'chat_id',
-  'botToken',
-  'bot_token',
   'messageThreadId',
   'message_thread_id',
 ])

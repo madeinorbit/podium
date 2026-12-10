@@ -82,19 +82,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(after.networksChanged).toBe(before.networksChanged)
     })
 
-    test('a server-only bot-token change reconfigures B without a client log row', async () => {
-      const before = await read()
-      const heads = (await cluster.memoryRefresh(0, {
-        op: 'secret',
-        token: '123:rotated-test-token',
-      })) as { before: number; after: number }
-      expect(heads.after).toBe(heads.before)
-      await until(
-        read,
-        (now) => now.configured > before.configured && now.adapterStarts > before.adapterStarts,
-      )
-    })
-
     test('enabling one member on A re-arms only that member on B', async () => {
       for (const [member, sessionId] of [
         [alice, 'ses_refresh_alice'],
@@ -198,7 +185,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }, 60_000)
   })
 
-  test(`${engine}: the existing poll heals dropped network and notification-config signals`, async () => {
+  test(`${engine}: the existing poll heals dropped network signals`, async () => {
     const pollMs = 250
     const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: pollMs, roles })
     try {
@@ -209,13 +196,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await cluster.setWakeUpsDropped(1, true)
       await cluster.memoryRefresh(0, { op: 'networks', ranges: ['203.0.113.0/24'] })
       await until(read, (now) => now.networksChanged > before.networksChanged, pollMs + 1_000)
-      const configured = (await read()).configured
-      const heads = (await cluster.memoryRefresh(0, {
-        op: 'secret',
-        token: '123:polled-test-token',
-      })) as { before: number; after: number }
-      expect(heads.after).toBe(heads.before)
-      await until(read, (now) => now.configured > configured, pollMs + 1_000)
       expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
     } finally {
       await cluster.close()
