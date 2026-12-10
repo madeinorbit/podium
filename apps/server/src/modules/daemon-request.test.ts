@@ -715,11 +715,4 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     ).resolves.toMatchObject({ outcome: 'refused', refusal: { reason: 'not_running' } })
     expect(toMachine).not.toHaveBeenCalled()
   })
-
-  it('a login-file copy is refused at the send, as it always was', async () => {
-    const { rpc } = offlineRpc()
-    await expect(
-      rpc.credentialExport(['claude-code-state'], asMachineId('laptop')),
-    ).rejects.toThrow(/no daemon is connected/)
-  })
 })

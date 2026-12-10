@@ -3,8 +3,8 @@
  * daemon's registry against the declared kinds. The server is played by the test: it hands
  * frames in and reads the answers that go out.
  */
-import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
@@ -17,6 +17,7 @@ import {
   TEST_ECHO_QUERY,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../control/credentials'
 import '../control/discovery'
 import '../control/files'
 import '../control/git-queries'
@@ -352,6 +353,89 @@ describe('an idle runner', () => {
       expect(runner.inFlight).toBe(0)
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('the login copy on the daemon (POD-8027)', () => {
+  it('login.export reads the ticked account and login.install writes it, through the runner', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'login-query-'))
+    const donorHome = join(dir, 'donor')
+    const targetHome = join(dir, 'target')
+    const fingerprint = createHash('sha256').update('acct-alice').digest('hex')
+    const auth = JSON.stringify({
+      tokens: {
+        account_id: 'acct-alice',
+        access_token: 'FAKE-access',
+        refresh_token: 'FAKE-refresh',
+        expires_at: 500,
+      },
+    })
+    const runnerFor = (home: string | undefined) => {
+      const sent: MachineQueryAnswerMessage[] = []
+      const runner = new MachineQueryRunner({
+        kinds: machineQueryKinds,
+        send: (frame) => {
+          if (frame.type === 'machineQueryAnswer') sent.push(frame)
+        },
+        context: () => ({
+          homeDir: undefined,
+          sessions: {} as never,
+          workerClient: {} as never,
+          ...(home === undefined
+            ? {}
+            : {
+                credentials: () => ({
+                  homeDir: home,
+                  snapshotRuntime: async () => undefined,
+                  reportInventory: () => {},
+                }),
+              }),
+        }),
+      })
+      return async (kind: string, request: unknown) => {
+        const id = randomUUID()
+        runner.onQuery({ type: 'machineQuery', id, kind, request, timeoutMs: 10_000 })
+        await vi.waitFor(() => expect(sent.some((frame) => frame.id === id)).toBe(true))
+        return sent.find((frame) => frame.id === id)!
+      }
+    }
+    const previousCodexHome = process.env.CODEX_HOME
+    delete process.env.CODEX_HOME
+    try {
+      await mkdir(join(donorHome, '.codex'), { recursive: true })
+      await mkdir(targetHome, { recursive: true })
+      await writeFile(join(donorHome, '.codex', 'auth.json'), auth)
+      const donor = runnerFor(donorHome)
+      const exported = await donor('login.export', {
+        kinds: ['codex'],
+        expectedFingerprint: fingerprint,
+      })
+      expect(exported).toMatchObject({ ok: true, answer: { unavailable: [] } })
+      const bundles = (exported.answer as { bundles: unknown[] }).bundles
+      expect(bundles).toHaveLength(1)
+      // Another account is not exported.
+      expect(
+        await donor('login.export', { kinds: ['codex'], expectedFingerprint: 'someone-else' }),
+      ).toMatchObject({ ok: true, answer: { bundles: [], unavailable: ['codex'] } })
+
+      const target = runnerFor(targetHome)
+      expect(
+        await target('login.install', { bundles, expectedFingerprint: fingerprint }),
+      ).toMatchObject({ ok: true, answer: { installed: ['codex'], failed: [] } })
+      expect(await readFile(join(targetHome, '.codex', 'auth.json'), 'utf8')).toContain(
+        'FAKE-refresh',
+      )
+      // A daemon whose composition gives the handlers no ports answers `failed`.
+      expect(await runnerFor(undefined)('login.export', { kinds: ['codex'] })).toMatchObject({
+        ok: false,
+        reason: 'failed',
+        message: 'This daemon cannot reach its logins.',
+      })
+    } finally {
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = previousCodexHome
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

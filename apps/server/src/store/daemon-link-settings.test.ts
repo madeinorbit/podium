@@ -18,7 +18,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
-import { CAP_CREDENTIAL_IDENTITY_GUARD, CAP_SESSION_ACCESS } from '@podium/protocol'
+import {
+  CAP_CREDENTIAL_IDENTITY_GUARD,
+  CAP_MACHINE_QUERIES_V1,
+  CAP_SESSION_ACCESS,
+  MACHINE_QUERY_KINDS,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { daemonLinkFactsOf } from '../gateway/daemon-link-kind'
@@ -82,6 +87,7 @@ beforeEach(async () => {
     await registry.gateway.attachDaemon(MACHINE, peer, [
       CAP_SESSION_ACCESS,
       CAP_CREDENTIAL_IDENTITY_GUARD,
+      CAP_MACHINE_QUERIES_V1,
     ])
   }
 })
@@ -166,13 +172,12 @@ describe('a trusted-networks change written to the store', () => {
     expect(await registry('a').modules.machines.loginLinkUnsafe(MACHINE)).toBe(
       'its connection is not encrypted',
     )
-    // A login file is refused at the send itself, not only by the preflight.
+    // A login file travels only in a secret machine query, refused before it is sent (POD-8027).
     await expect(
-      registry('a').modules.machines.toMachine(MACHINE, {
-        type: 'credentialInstallRequest',
-        requestId: 'install-7484',
+      registry('a').modules.machineQueries.ask(MACHINE_QUERY_KINDS.loginInstall, MACHINE, {
         bundles: [{ kind: 'codex', contentBase64: 'RkFLRS1sb2dpbi03NDg0' }],
       }),
-    ).rejects.toThrow('not encrypted')
+    ).rejects.toMatchObject({ reason: 'unsafe-link', message: 'its connection is not encrypted' })
+    expect(received.a.some((message) => message.type === 'machineQuery')).toBe(false)
   })
 })

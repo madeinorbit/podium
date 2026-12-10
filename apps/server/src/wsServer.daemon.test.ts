@@ -75,16 +75,18 @@ describe('a dropped daemon frame that can carry a login file', () => {
     try {
       await ws.emit(
         'message',
+        // A machine query answer carries the login file of `login.export` (POD-8027).
         frame({
-          type: 'credentialExportResult',
-          requestId: 'rpc-cred-export-1',
-          bundles: [{ kind: planted, contentBase64: planted }],
-          unavailable: [],
+          type: 'machineQueryAnswer',
+          id: '00000000-0000-4000-8000-000000007043',
+          ok: false,
+          reason: planted,
+          answer: { bundles: [{ kind: 'codex', contentBase64: planted }], unavailable: [] },
         }),
       )
       const drops = logs.at('warn').filter((r) => r.msg === 'dropped a malformed frame')
       expect(drops).toEqual([
-        expect.objectContaining({ kind: 'daemon', frameType: 'credentialExportResult' }),
+        expect.objectContaining({ kind: 'daemon', frameType: 'machineQueryAnswer' }),
       ])
       expect(drops[0]).not.toHaveProperty('err')
       expect(logs.text()).not.toContain(planted)

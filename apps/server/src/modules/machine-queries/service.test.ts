@@ -19,6 +19,7 @@ import '../checkouts/query'
 import type { MachineLinkRow } from '../../store/machine-links'
 import '../files/machine-queries'
 import '../git/queries'
+import '../machines/login-queries'
 import '../machines/refresh-query'
 import '../machines/small-queries'
 import '../sessions/snapshot-query'
@@ -80,6 +81,16 @@ const SECRET_QUERY = machineQueryKind({
   secret: true,
 })
 
+/** A kind whose link must also have accepted a capability of its own (POD-8027). */
+const GUARDED_QUERY = machineQueryKind({
+  kind: 'test.guarded',
+  request: z.object({}),
+  answer: z.object({ ok: z.boolean() }),
+  timeoutMs: 1_000,
+  askedBy: ['server'],
+  secret: true,
+})
+
 function harness(
   options: {
     mayAsk?: () => void
@@ -91,6 +102,8 @@ function harness(
   const kinds = createMachineQueryKinds()
   kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: options.mayAsk ?? (() => {}), ...options.prepare })
   kinds.define({ kind: SECRET_QUERY })
+  kinds.define({ kind: GUARDED_QUERY, linkCapability: 'test.guard.v1' })
+  const offers = new Set<string>()
   const links = new Map<MachineId, object>([[LAPTOP, { name: 'first link' }]])
   const supports = new Set<MachineId>([LAPTOP])
   const sent: { machineId: MachineId; message: ControlMessage }[] = []
@@ -102,6 +115,7 @@ function harness(
     kinds,
     link: (machineId) => links.get(machineId),
     linkSupports: (machineId) => supports.has(machineId),
+    linkOffers: (machineId, capability) => supports.has(machineId) && offers.has(capability),
     send: (machineId, message) => {
       if (!links.has(machineId)) return false
       sent.push({ machineId, message })
@@ -141,6 +155,7 @@ function harness(
     lastQueryId,
     refusal,
     unsafe,
+    offers,
     linkRows,
     pipe,
   }
@@ -269,6 +284,27 @@ describe('asking a machine', () => {
     const refused = await refusal(service.ask(SECRET_QUERY, LAPTOP, {}))
     expect(refused).toMatchObject({ reason: 'unsafe-link', message: 'the link is not encrypted' })
     expect(sent).toHaveLength(0)
+  })
+
+  it("a kind's own link capability: a link without it is machine-too-old, nothing sent", async () => {
+    const { service, offers, unsafe, refusal, sent, queries, lastQueryId } = harness()
+    // Checked before the secret judgement: an old daemon is too old whatever its link.
+    unsafe.reason = 'the link is not encrypted'
+    expect((await refusal(service.ask(GUARDED_QUERY, LAPTOP, {}))).reason).toBe('machine-too-old')
+    expect(sent).toHaveLength(0)
+    offers.add('test.guard.v1')
+    expect((await refusal(service.ask(GUARDED_QUERY, LAPTOP, {}))).reason).toBe('unsafe-link')
+    expect(sent).toHaveLength(0)
+    unsafe.reason = undefined
+    const asked = service.ask(GUARDED_QUERY, LAPTOP, {})
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: lastQueryId(),
+      ok: true,
+      answer: { ok: true },
+    })
+    await expect(asked).resolves.toEqual({ ok: true })
   })
 
   it('the end of its link ends the query link-lost, at once', async () => {
