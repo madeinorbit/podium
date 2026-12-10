@@ -20,8 +20,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { workspaceWriteMetrics } from '../../store/executor/workspace-write-metrics'
 import type { PerfState } from './commands'
 import { PERF_QUERIES } from './queries'
-import { PerfRegistry } from './registry'
-import { DEPLOYMENT } from './registry'
+import { DEPLOYMENT, PerfRegistry } from './registry'
 
 const WINDOW = {
   at: 1_800_000_060_000,
@@ -75,12 +74,25 @@ const snapshotOf = (state: PerfState) => PERF_QUERIES.snapshot.run(state, {})
 describe('perf.snapshot loop section', () => {
   it('keeps every self-hosted snapshot field, including deployment timings and the process loop', () => {
     const state = stateWith({
-      loopAccounting: handleWith({ level: 'accounting', component: 'server', windows: [WINDOW], minutes: [MINUTE] }),
+      loopAccounting: handleWith({
+        level: 'accounting',
+        component: 'server',
+        windows: [WINDOW],
+        minutes: [MINUTE],
+      }),
     })
     state.perf.record('rpc', 'self-hosted.rpc', 12, DEPLOYMENT)
     state.perf.record('phase', 'self-hosted.phase', 34, DEPLOYMENT)
     const snapshot = snapshotOf(state)
-    expect(Object.keys(snapshot).sort()).toEqual(['byPrincipal', 'clientSwitches', 'loop', 'phases', 'rpc', 'sinceAt', 'workspaceWrites'])
+    expect(Object.keys(snapshot).sort()).toEqual([
+      'byPrincipal',
+      'clientSwitches',
+      'loop',
+      'phases',
+      'rpc',
+      'sinceAt',
+      'workspaceWrites',
+    ])
     expect(snapshot.rpc?.['self-hosted.rpc']?.lastMs).toBe(12)
     expect(snapshot.phases?.['self-hosted.phase']?.lastMs).toBe(34)
     expect(snapshot.loop?.server).toEqual({ windows: [WINDOW], minutes: [MINUTE] })
