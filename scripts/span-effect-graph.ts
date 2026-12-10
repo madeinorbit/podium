@@ -423,13 +423,13 @@ export type OpenerExemption = SourceSite & { readonly why: string }
 export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 224,
-    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration. Then 224: POD-8089 imports the WorkspaceId type above it.)",
+    line: 230,
+    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration. Then 224: POD-8089 imports the WorkspaceId type above it. Then 230: POD-8093 imports the WorkspaceReadLeases type above it.)",
   },
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 1201,
-    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation. Then 1201: POD-8089's per-workspace health and effect tracking above it.)",
+    line: 1210,
+    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation. Then 1201: POD-8089's per-workspace health and effect tracking above it. Then 1210: POD-8093 adds workspace read-lease configuration above it.)",
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
@@ -1283,6 +1283,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the repository's cached prepared legacy-machine backfill, run on the store's own database inside the span; rollback undoes it",
   },
+  'apps/server/src/store/issues.ts#IssuesRepository.worktreeEnd': {
+    kind: 'contained',
+    why: "the repository's cached prepared worktree-end write, run on the store's own database inside the span; rollback undoes it",
+  },
   'apps/server/src/store/messages.ts#MoveSpec.set': {
     kind: 'contained',
     why: 'builds the SET clause of a prepared message move; pure statement construction, no I/O',
@@ -1353,6 +1357,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/issues.ts#IssuesRepository.write': {
     kind: 'opaque',
     why: 'The issue source write handed to its dependent-session comparison wrapper; its body is supplied and analysed at the call site.',
+  },
+  'apps/server/src/modules/sessions/session-start.ts#SessionStart.withStart': {
+    kind: 'opaque',
+    why: "The caller's additional write inside the session start's commit; its callback body is supplied and analysed at the call site.",
   },
   'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.sessionRecordWrite': {
     kind: 'opaque',
@@ -1485,6 +1493,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.resolveMachine': {
     kind: 'contained',
     why: 'a machine-identity read',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.machineName': {
+    kind: 'contained',
+    why: 'reads the machine label through MachinesService; it writes nothing and publishes nothing',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.findRepoOnMachine': {
+    kind: 'contained',
+    why: 'looks up an existing checkout by repository identity in the workspace store; it clones nothing and contacts no machine',
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.spawnSession': {
+    kind: 'contained',
+    why: "POD-8068 creates the session row, its ref, first prompt and session.run command in the caller's transaction; the machine process hands the run to the daemon after commit, so rollback leaves no external start",
   },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.requireIssueHomeMachine': {
     kind: 'contained',
