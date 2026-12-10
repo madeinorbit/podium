@@ -11,10 +11,10 @@
  * 3. a member passes the kind's `mayAsk` (`forbidden`);
  * 4. {@link MachineQueryService.route} decides where the query goes, in two branches:
  *    - HERE, the machine's link in this process: a link that did not accept machine.queries.v1,
- *      or the kind's own `linkCapability`, is `machine-too-old`; a secret kind goes only over a link judged safe now, as a login file
- *      does (`unsafe-link`); at most {@link MACHINE_QUERY_IN_FLIGHT_PER_MACHINE} queries wait on
- *      one machine (`busy`); the frame is sent, never queued: a send that does not go is
- *      `link-lost`;
+ *      or the kind's own `linkCapability`, is `machine-too-old`; a secret kind goes only over a
+ *      link judged safe now, as a login file does (`unsafe-link`); at most
+ *      {@link MACHINE_QUERY_IN_FLIGHT_PER_MACHINE} queries wait on one machine (`busy`); the
+ *      frame is sent, never queued: a send that does not go is `link-lost`;
  *    - THERE, the relay (POD-8030; design POD-8009 section 5.3): the machine's row of
  *      `machine_links` names the server process that holds its link, and the query is passed to
  *      it over the pipe between server processes (`pipe.ts`). No row: `machine-offline`, at once.
