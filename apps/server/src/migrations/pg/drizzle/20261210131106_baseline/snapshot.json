@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0f7f413a-9a0e-4ad4-8d45-ffdc777d955d",
+  "id": "f4f2abea-98bc-4b56-83e8-559936bc2d70",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -8342,12 +8342,64 @@
     {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
       "name": "sha256",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "parts",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "chunk_bytes",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "generation",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'[]'",
+      "generated": null,
+      "identity": null,
+      "name": "part_digests",
       "entityType": "columns",
       "schema": "public",
       "table": "machine_command_files"
@@ -8660,6 +8712,19 @@
       "generated": null,
       "identity": null,
       "name": "cancel_requested",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_commands"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "files_closed",
       "entityType": "columns",
       "schema": "public",
       "table": "machine_commands"

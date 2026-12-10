@@ -1620,7 +1620,17 @@ export const machineCommandFiles = pgTable(
     commandId: textC('command_id').notNull().$type<SqliteRow<'machineCommandFiles'>['commandId']>(),
     name: textC('name').notNull().$type<SqliteRow<'machineCommandFiles'>['name']>(),
     size: int8('size').notNull().$type<SqliteRow<'machineCommandFiles'>['size']>(),
-    sha256: textC('sha256').notNull().$type<SqliteRow<'machineCommandFiles'>['sha256']>(),
+    sha256: textC('sha256').$type<SqliteRow<'machineCommandFiles'>['sha256']>(),
+    parts: int8('parts').$type<SqliteRow<'machineCommandFiles'>['parts']>(),
+    chunkBytes: int8('chunk_bytes').$type<SqliteRow<'machineCommandFiles'>['chunkBytes']>(),
+    generation: int8('generation')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandFiles'>['generation']>(),
+    partDigests: jsonText('part_digests')
+      .notNull()
+      .default(sql`'[]'`)
+      .$type<SqliteRow<'machineCommandFiles'>['partDigests']>(),
     storageKey: textC('storage_key')
       .notNull()
       .$type<SqliteRow<'machineCommandFiles'>['storageKey']>(),
@@ -1687,6 +1697,10 @@ export const machineCommands = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'machineCommands'>['cancelRequested']>(),
+    filesClosed: boolean('files_closed')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'machineCommands'>['filesClosed']>(),
     afterSeq: int8('after_seq').$type<SqliteRow<'machineCommands'>['afterSeq']>(),
     epoch: int8('epoch').$type<SqliteRow<'machineCommands'>['epoch']>(),
     createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommands'>['createdAt']>(),
