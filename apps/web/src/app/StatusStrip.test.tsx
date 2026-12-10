@@ -339,7 +339,6 @@ describe('StatusStrip token burn', () => {
       screen.getByTestId('token-burn-history').querySelectorAll('.status-strip-history-stack'),
     ).toHaveLength(12)
     expect(screen.queryByLabelText('Share api-equivalent token rate on X')).toBeNull()
-    expect(screen.queryByTestId('ship-rate-history')).toBeNull()
     expect(screen.queryByTestId('status-strip-ship')).toBeNull()
   })
 

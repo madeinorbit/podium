@@ -32,7 +32,11 @@ it('attaches the header source without untracked observable reads', () => {
     // here too: the stale row must be removed without tripping the trap.
     runInAction(() =>
       headerEntities(pool).apply([
-        { kind: 'repository', id: 'stale', value: { id: 'stale' } as HeaderRows['repository'] },
+        {
+          kind: 'repository',
+          id: 'stale',
+          value: { path: '/stale', worktrees: [] } as HeaderRows['repository'],
+        },
       ]),
     )
     const stop = attachHeaderSource(pool, runtime)

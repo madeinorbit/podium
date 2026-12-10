@@ -12,8 +12,7 @@
  *
  * The helper owns the status guard; the caller owns the row key, any extra
  * condition, the other columns the move sets, and the statement itself (so it
- * can run inside the repository's commit funnel). The ship-order store's fence
- * (`transitionOrder`) is the recipe this generalises.
+ * can run inside the repository's commit funnel).
  */
 
 import type { MoveOutcome, StateMachine } from '@podium/model'

@@ -59,7 +59,6 @@ import { PersonMemoryRepository } from '../store/person-memory'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
-import { ShippingRepository } from '../store/shipping'
 import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
 
 import { TableWrites } from '../store/table-writes'
@@ -262,7 +261,6 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     issues,
     sessions,
     users,
-    shipping: new ShippingRepository(queries),
     automations: new AutomationsRepository(queries),
     layout: new UserLayoutRepository(queries),
 

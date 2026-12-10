@@ -63,10 +63,6 @@ const kindsByTable: Record<string, readonly string[]> = {
   conversation_identities: ['conversation'],
   conversation_segments: ['conversation'],
   conversations: ['conversation'],
-  ship_orders: ['shipOrder', 'shipLane'],
-  ship_holds: ['shipOrder', 'shipLane'],
-  delivery_receipts: ['shipOrder', 'shipLane'],
-  ship_order_stack_edges: ['shipLane'],
 }
 
 /**

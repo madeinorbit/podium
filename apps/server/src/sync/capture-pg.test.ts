@@ -393,12 +393,8 @@ const OTHER_WORKSPACE = 'ws_capture_b'
 /** Rows each source table holds in the corpus: one per workspace. */
 const ROWS_PER_TABLE = 2
 
-/**
- * Rows a table gets: {@link ROWS_PER_TABLE}, one per workspace, except `ship_orders`, which
- * gets two per workspace so a stack edge can join two orders of one workspace.
- */
-const rowsOfTable = (name: string): number =>
-  name === 'ship_orders' ? 2 * ROWS_PER_TABLE : ROWS_PER_TABLE
+/** Rows a source table gets: one per workspace. */
+const rowsOfTable = (_name: string): number => ROWS_PER_TABLE
 
 /** Values a CHECK constraint lists for a column (`col IN ('a', 'b')`), by table and column. */
 function checkedValues(table: SQLiteTable): Map<string, readonly unknown[]> {
@@ -531,23 +527,6 @@ function overrides(
     case 'session_drafts':
     case 'queued_messages':
       return { session_id: rowOf('sessions', 'id') }
-    case 'ship_orders':
-      // Two orders per workspace (see rowsOfTable): the second of each is cancelled, so the
-      // one-active-order-per-issue index holds.
-      return {
-        state: i < ROWS_PER_TABLE ? 'queued' : 'cancelled',
-        hold_code: null,
-        requested_by_actor_kind: 'user',
-      }
-    case 'ship_order_stack_edges':
-      // An edge joins two orders of its own workspace: the key is (workspace_id, order) on
-      // both sides since the keys migration (POD-7024), so order i stacks on order i + 2.
-      return {
-        upper_order_id: rowOf('ship_orders', 'id', i),
-        lower_order_id: rowOf('ship_orders', 'id', i + ROWS_PER_TABLE),
-      }
-    case 'ship_holds':
-      return { resolved_at: null, resolution: null }
     case 'workflow_runs':
       return { supersedes_run_id: null, status: two('active', 'complete') }
     case 'automation_runs':

@@ -95,8 +95,7 @@ function readsOf(tally: StatementTally, table: string): { count: number; queries
 
 /**
  * Finish the fixture's background work, so a counted window holds only the
- * operation. The Shipping scheduler and connect-time recovery stop
- * (POD-6183); the feed publication of the fixture's own writes, which reads
+ * operation. Background recovery stops; the feed publication of the fixture's own writes, which reads
  * the issues and sessions it scopes, starts now instead of at the next store
  * idle. That publication is not awaitable, so wait for a window with no
  * statement at all.

@@ -86,18 +86,13 @@ const LIFTED_KEYS = [
 /** Added after the one-shot lift shipped. These keys never existed in the old
  * instance blob: from their first release writes route directly to the
  * per-user table, and absence for an upgraded user intentionally means the
- * personal Shipwright default. Frozen migration SQL must not be rewritten. */
+ * personal default. Frozen migration SQL must not be rewritten. */
 const POST_MIGRATION_PERSONAL_KEYS = [
-  'roles.shipwright.accountId',
-  'roles.shipwright.model',
-  'roles.shipwright.effort',
-  'roles.shipwright.harness',
   'credentialDefaults',
   // Credential management: the credential each role runs on.
   'roles.coding.credentialId',
   'roles.superagent.credentialId',
   'roles.background.credentialId',
-  'roles.shipwright.credentialId',
   // POD-6881: which notice kinds are pushed; absent means the kind defaults.
   'notifications.notices.mention',
   'notifications.notices.credentialAttention',

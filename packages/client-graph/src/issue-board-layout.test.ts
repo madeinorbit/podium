@@ -147,7 +147,7 @@ it('keeps filtered-parent promotion, nested rows, cycles and terminal reasons in
       .toEqual(['cancelled'])
     const list = f.source.board({ ...options, display: { ...options.display, layout: 'list' }, expanded: ['parent', 'a', 'b'] })
     expect(list && list !== LOADING && list.view.rowGroups.find(group => group.stage === 'backlog')).toMatchObject({
-      count: 2, rows: [
+      count: 3, rows: [
         { id: 'parent', depth: 0 }, { id: 'child', depth: 1 }, { id: 'a', depth: 0 }, { id: 'b', depth: 1 },
       ],
     })

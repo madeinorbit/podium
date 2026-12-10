@@ -118,7 +118,7 @@ describe('shell pool', () => {
       expect(settled(f)).toMatchObject({ differences: 0, pending: 0, first: null })
       // The shell lists no sessions or issues any more (POD-7088): the
       // window, files, chrome, dock and machines.
-      expect(settled(f).positions).toBeGreaterThan(10)
+      expect(settled(f).positions).toBe(8)
     } finally {
       f.pool.dispose()
     }
