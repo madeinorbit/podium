@@ -667,14 +667,24 @@ describe('detail ownership and generic composition', () => {
   })
 })
 
-
 it('shows a saved percentage with its age and no current threshold warning', async () => {
   const at = Date.now() - 300000
   fixture.publish(undefined)
   fixture.live.online(fixture.row.machineId, false)
-  fixture.live.live.applyTopic('session.contextUse', fixture.row.sessionId,
-    unknownReading(at, { usedTokens: null, capacityTokens: null, percent: 99,
-      measuredAt: new Date(at).toISOString() }, at))
+  fixture.live.live.applyTopic(
+    'session.contextUse',
+    fixture.row.sessionId,
+    unknownReading(
+      at,
+      {
+        usedTokens: null,
+        capacityTokens: null,
+        percent: 99,
+        measuredAt: new Date(at).toISOString(),
+      },
+      at,
+    ),
+  )
   render(<ContextUsageIndicator session={fixture.session} />)
   const panel = await open()
   expect(panel.textContent).toContain('Last known')
