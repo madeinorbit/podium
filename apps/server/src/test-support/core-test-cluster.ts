@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, lstat, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +21,7 @@ import { createTRPCClient, httpBatchLink, type TRPCClient } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import type { CoreApiAloneOp } from './core-test-api-alone'
 import type { CoreAttentionPushOp } from './core-test-attention-push'
 import type { CoreDeliveryOp } from './core-test-delivery'
 import type { CoreEffectOp } from './core-test-effects'
@@ -305,6 +306,8 @@ export type CoreTestCommand =
   /** One named workspace of a Core that loads its workspaces on demand (POD-8102). */
   | ({ type: 'workspace'; id: number } & CoreWorkspaceOp)
   | ({ type: 'savedReadings'; id: number } & CoreSavedReadingsOp)
+  /** The api-alone harness's operations (POD-8185): see `core-test-api-alone.ts`. */
+  | ({ type: 'apiAlone'; id: number } & CoreApiAloneOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
@@ -332,6 +335,7 @@ export type CoreTestReply =
   | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
   | { type: 'workspaceDone'; id: number; value?: unknown; error?: string }
   | { type: 'savedReadingsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'apiAloneDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -918,6 +922,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async apiAlone(op: CoreApiAloneOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'apiAloneDone' }> =>
+          reply.type === 'apiAloneDone' && reply.id === id,
+        () => describe('running an api-alone operation'),
+        30_000,
+      )
+      child.send({ type: 'apiAlone', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async machineQueries(op: CoreMachineQueriesOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1039,7 +1057,15 @@ export async function startCoreTestCluster(
     syncChild = {},
     env = {},
     sharedStateDirectory = false,
+    copyOf,
   }: {
+    /**
+     * Start on a COPY of another cluster's state (POD-8185, the api-alone harness's reference
+     * process): its first process's state folder and vault key are copied into this cluster's
+     * before the first start (sockets left out), and on Postgres `databaseUrl` names the copy of
+     * its database (dropped with the other cluster's run). The cookie is that cluster's sign-in.
+     */
+    copyOf?: { readonly root: string; readonly databaseUrl?: string; readonly cookie: string }
     postgresProcesses?: number
     /** Share local user files on Postgres too, for one deployment with separate server roles. */
     sharedStateDirectory?: boolean
@@ -1083,7 +1109,7 @@ export async function startCoreTestCluster(
   const root = await mkdtemp(join(tmpdir(), 'podium-core-'))
   let database: { url: string; drop(): Promise<void> } | undefined
   const cores = new Map<number, ReturnType<typeof spawnCore>>()
-  const signIn: { cookie?: string } = {}
+  const signIn: { cookie?: string } = copyOf ? { cookie: copyOf.cookie } : {}
   let closing: Promise<void> | undefined
 
   function checkIndex(index: number): void {
@@ -1226,7 +1252,16 @@ export async function startCoreTestCluster(
   }
 
   try {
-    if (engine === 'pg') {
+    if (copyOf) {
+      await cp(join(copyOf.root, 'vault.key'), join(root, 'vault.key')).catch(() => undefined)
+      await cp(join(copyOf.root, '0'), join(root, '0'), {
+        recursive: true,
+        filter: async (source) => !(await lstat(source)).isSocket(),
+      })
+    }
+    if (engine === 'pg' && copyOf?.databaseUrl !== undefined) {
+      database = { url: copyOf.databaseUrl, drop: async () => {} }
+    } else if (engine === 'pg') {
       const { bunPgTestDatabase } = await import('./pg-test-host')
       database = await bunPgTestDatabase()
     }
@@ -1244,6 +1279,8 @@ export async function startCoreTestCluster(
 
   return {
     size,
+    /** The cluster's folder: each process's state folder (`<index>/`) and the vault key. */
+    root,
     databaseLocation: database?.url ?? join(root, '0', 'podium.db'),
     route,
     client,
@@ -1495,6 +1532,10 @@ export async function startCoreTestCluster(
     /** The saved reading `session.activity` through process `index`'s module (POD-8050). */
     async savedReadings(index: number, op: CoreSavedReadingsOp): Promise<unknown> {
       return await coreAt(index).savedReadings(op)
+    },
+    /** The api-alone harness's operations in process `index` (POD-8185). */
+    async apiAlone(index: number, op: CoreApiAloneOp): Promise<unknown> {
+      return await coreAt(index).apiAlone(op)
     },
     /** Observe settings, fencing and git attribution in one real server process. */
     async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {

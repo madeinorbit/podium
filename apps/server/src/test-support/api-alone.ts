@@ -1,0 +1,562 @@
+/**
+ * THE API-ALONE HARNESS (POD-8185; design "API without session objects", POD-8105, section 3.3
+ * item 5). docs/agents/testing.md, "The api-alone harness", says how a task adds a row.
+ *
+ * One database, on either engine. Process A has only the `api` role: it builds no live
+ * composition, and every live constructor of its census (`live/live-census.ts`) stays at 0.
+ * Process M has only the `machine` role and holds the workspace, with a daemon linked to it.
+ * Process C is a COMBINED reference process (every role) on a COPY of the same database, with
+ * the same daemon linked: the database is copied once, after the fixtures are seeded and before
+ * the first request (A and M are stopped for the copy and started again).
+ *
+ * For each driven row of `API_SURFACE` and each of its cases, the harness:
+ *
+ * 1. reads A's census: no live constructor built, no `live/` timer armed;
+ * 2. snapshots both databases (every table, and the change log's head);
+ * 3. sends the same request with the same input to A and to C;
+ * 4. waits until both have run their after-commit work (`settle`);
+ * 5. reads A's census again: still nothing live, and NO `MachineRoleRequired` thrown during
+ *    the call or its after-commit work (a throw a fire-and-forget callback swallowed counts);
+ * 6. checks that A did not answer `machine_role_required`;
+ * 7. compares A's and C's answer, the rows each request wrote (each table's rows added and
+ *    removed against the snapshot) and the change-log rows after each head.
+ *
+ * NORMALIZED BEFORE THEY ARE COMPARED (`normalize`): a time (an ISO date, an epoch in
+ * milliseconds within a day of now, or any number under a key ending in `At`/`_at`) becomes
+ * `<time>`; a change-log or receipt position (`seq`) becomes `<seq>`; an id-like string that
+ * the process's database did not hold before the request becomes `<new>` (each side is judged
+ * against its own snapshot, so an id minted by the request on A matches the one minted on C).
+ * Tables the processes write on their own, whatever the request, are left out of the row
+ * comparison and named in {@link BACKGROUND_TABLES}.
+ *
+ * A row that fails is reported by entry and case with every difference; the test fails. A row
+ * is never re-marked silently: the census test holds `API_DRIVEN` to the inputs.
+ */
+import { asMutationId, mintDeviceId } from '@podium/model'
+import type WebSocket from 'ws'
+import { API_SURFACE } from '../api-surface'
+import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
+import { appRouter } from '../router'
+import { API_ALONE_INPUTS, type ApiAloneCase, type ApiAloneFixtures } from './api-alone-inputs'
+import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
+import { type CoreTestDaemon, type CoreTestRoute, startCoreTestCluster } from './core-test-cluster'
+import {
+  connectPgTest,
+  pgUrlForDatabase,
+  quotePgIdentifier,
+  type TestStoreEngine,
+} from './pg-test-database'
+
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+/** The api process and the machine process of the world under test. */
+const A = 0
+const M = 1
+
+/**
+ * Tables a process writes on its own while the harness waits, whatever the request: left out of
+ * the row comparison (the change log is compared on its own). Each with its reason.
+ */
+export const BACKGROUND_TABLES: Readonly<Record<string, string>> = {
+  jobs: 'job runners claim, renew and reschedule their rows on their own clock',
+  machine_links: "the link holder renews its link's lease on its own clock (POD-8030)",
+}
+
+/** What a process answered: the HTTP status and the parsed body. */
+export interface ApiAloneAnswer {
+  readonly status: number
+  readonly body: unknown
+}
+
+/** One process of the harness, as a row's sender sees it. */
+export interface ApiAloneProcess {
+  readonly name: 'A' | 'C'
+  readonly route: CoreTestRoute
+  op(op: CoreApiAloneOp): Promise<unknown>
+}
+
+/** A row the harness drives: its entry, its cases, and how a request of it is sent. */
+export interface DrivenRow {
+  readonly entry: string
+  readonly cases: readonly ApiAloneCase[]
+  send(to: ApiAloneProcess, input: unknown, which: ApiAloneCase): Promise<ApiAloneAnswer>
+}
+
+export interface RowFailure {
+  readonly entry: string
+  readonly case: string
+  readonly problems: readonly string[]
+}
+
+// ---------------------------------------------------------------------------
+// Sending
+// ---------------------------------------------------------------------------
+
+async function answerOf(response: Response): Promise<ApiAloneAnswer> {
+  const text = await response.text()
+  let body: unknown = text
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Not JSON: compared as text.
+  }
+  return { status: response.status, body }
+}
+
+/** A tRPC query or mutation, as a client app sends it without batching. */
+export async function sendProcedure(
+  to: ApiAloneProcess,
+  name: string,
+  type: 'query' | 'mutation',
+  input: unknown,
+): Promise<ApiAloneAnswer> {
+  const url = new URL(`${to.route.httpUrl}/trpc/${name}`)
+  if (type === 'query') {
+    if (input !== undefined) url.searchParams.set('input', JSON.stringify(input))
+    return await answerOf(await fetch(url, { headers: to.route.clientHeaders }))
+  }
+  return await answerOf(
+    await fetch(url, {
+      method: 'POST',
+      headers: { ...to.route.clientHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify(input ?? null),
+    }),
+  )
+}
+
+/** The rows of `API_SURFACE` in the driven set, with their inputs and senders. */
+export function drivenRows(): DrivenRow[] {
+  const procedures = appRouter._def.procedures as unknown as Record<string, ProcedureLike>
+  return API_SURFACE.filter((row) => row.driven).map((row): DrivenRow => {
+    const name = row.entry.slice(row.entry.indexOf(':') + 1)
+    if (row.kind === 'trpc') {
+      const procedure = procedures[name]
+      if (!procedure) throw new Error(`${row.entry}: no such procedure`)
+      const type = procedure._def.type === 'query' ? 'query' : 'mutation'
+      const cases = API_ALONE_INPUTS[row.entry] ?? (type === 'query' ? [schemaCase(procedure)] : [])
+      if (cases.length === 0) throw new Error(`${row.entry}: a write needs its inputs`)
+      return {
+        entry: row.entry,
+        cases,
+        send: (to, input) => sendProcedure(to, name, type, input),
+      }
+    }
+    if (row.kind === 'sync') {
+      const cases = API_ALONE_INPUTS[row.entry] ?? []
+      if (cases.length === 0) throw new Error(`${row.entry}: a write needs its inputs`)
+      return {
+        entry: row.entry,
+        cases,
+        send: (to, input, which) =>
+          sendProcedure(to, 'sync.submit', 'mutation', {
+            mutationId: (input as { mutationId: string }).mutationId,
+            command: name,
+            version: which.version ?? 1,
+            input: (input as { input: unknown }).input,
+          }),
+      }
+    }
+    throw new Error(`${row.entry}: the harness drives tRPC and sync.submit rows only`)
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Inputs of a read, from its schema
+// ---------------------------------------------------------------------------
+
+interface ProcedureLike {
+  readonly _def: { readonly type: string; readonly inputs?: readonly unknown[] }
+}
+
+interface ZodLike {
+  readonly _def: {
+    readonly typeName?: string
+    readonly [key: string]: unknown
+  }
+  readonly shape?: Record<string, ZodLike>
+}
+
+const OPTIONAL = Symbol('optional')
+
+/**
+ * A sample value of a zod (v3) schema: required keys only; a string key that names a fixture
+ * (`sessionId`, `machineId`, `workspaceId`) gets the fixture.
+ */
+export function sampleOf(schema: ZodLike, fixtures: ApiAloneFixtures, key = ''): unknown {
+  const def = schema._def
+  const inner = (name: string) => def[name] as ZodLike
+  switch (def.typeName) {
+    case 'ZodObject': {
+      const shape = (def.shape as () => Record<string, ZodLike>)()
+      const out: Record<string, unknown> = {}
+      for (const [field, value] of Object.entries(shape)) {
+        const sample = sampleOf(value, fixtures, field)
+        if (sample !== OPTIONAL) out[field] = sample
+      }
+      return out
+    }
+    case 'ZodOptional':
+    case 'ZodDefault':
+      return OPTIONAL
+    case 'ZodNullable':
+      return sampleOf(inner('innerType'), fixtures, key)
+    case 'ZodEffects':
+      return sampleOf(inner('schema'), fixtures, key)
+    case 'ZodBranded':
+    case 'ZodReadonly':
+      return sampleOf(inner(def.typeName === 'ZodBranded' ? 'type' : 'innerType'), fixtures, key)
+    case 'ZodPipeline':
+      return sampleOf(inner('in'), fixtures, key)
+    case 'ZodLazy':
+      return sampleOf((def.getter as () => ZodLike)(), fixtures, key)
+    case 'ZodString':
+      if (key in fixtures) return fixtures[key as keyof ApiAloneFixtures]
+      return 'x'
+    case 'ZodNumber':
+      return 0
+    case 'ZodBoolean':
+      return false
+    case 'ZodLiteral':
+      return def.value
+    case 'ZodEnum':
+      return (def.values as readonly unknown[])[0]
+    case 'ZodNativeEnum':
+      return Object.values(def.values as Record<string, unknown>)[0]
+    case 'ZodArray':
+      return []
+    case 'ZodRecord':
+    case 'ZodMap':
+      return {}
+    case 'ZodUnion':
+    case 'ZodDiscriminatedUnion': {
+      const options = def.options as readonly ZodLike[] | Map<unknown, ZodLike>
+      const first = Array.isArray(options)
+        ? options[0]
+        : [...(options as Map<unknown, ZodLike>).values()][0]
+      return first ? sampleOf(first, fixtures, key) : undefined
+    }
+    case 'ZodIntersection': {
+      const left = sampleOf(inner('left'), fixtures, key)
+      const right = sampleOf(inner('right'), fixtures, key)
+      return { ...(left as object), ...(right as object) }
+    }
+    case 'ZodTuple':
+      return (def.items as readonly ZodLike[]).map((item) => sampleOf(item, fixtures))
+    default:
+      return undefined
+  }
+}
+
+function schemaCase(procedure: ProcedureLike): ApiAloneCase {
+  return {
+    name: 'from the input schema',
+    input: (fixtures) => {
+      const inputs = (procedure._def.inputs ?? []) as readonly ZodLike[]
+      if (inputs.length === 0) return undefined
+      const samples = inputs.map((schema) => sampleOf(schema, fixtures))
+      if (samples.length === 1) return samples[0] === OPTIONAL ? undefined : samples[0]
+      return Object.assign({}, ...samples.filter((sample) => sample !== OPTIONAL))
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Normalizing and comparing
+// ---------------------------------------------------------------------------
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
+const ID_LIKE = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_:.-]{7,}$/
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** {@link normalize} with `known`: every string the process's database held before the request. */
+export function normalize(value: unknown, known: (text: string) => boolean, key = ''): unknown {
+  if (typeof value === 'string') {
+    if (ISO_TIME.test(value)) return '<time>'
+    if (value.startsWith('{') || value.startsWith('[')) {
+      try {
+        return normalize(JSON.parse(value), known, key)
+      } catch {
+        // Not JSON.
+      }
+    }
+    if (ID_LIKE.test(value) && !known(value)) return '<new>'
+    return value
+  }
+  if (typeof value === 'number') {
+    if (key === 'seq') return '<seq>'
+    if (/(At|_at)$/.test(key)) return '<time>'
+    if (Math.abs(value - Date.now()) < DAY_MS) return '<time>'
+    return value
+  }
+  if (Array.isArray(value)) return value.map((item) => normalize(item, known))
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([field]) => field !== 'stack')
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([field, inner]) => [field, normalize(inner, known, field)]),
+    )
+  }
+  return value
+}
+
+/** A test of "the database held this string before the request", from a snapshot. */
+function knownIn(snapshot: CoreSnapshot): (text: string) => boolean {
+  const all = Object.values(snapshot.tables).flat().join('\n')
+  return (text) => all.includes(text)
+}
+
+/** Each table's rows added and removed between two snapshots (as multisets of row JSON). */
+export function rowChanges(
+  before: CoreSnapshot,
+  after: CoreSnapshot,
+): Record<string, { added: string[]; removed: string[] }> {
+  const changed: Record<string, { added: string[]; removed: string[] }> = {}
+  const tables = new Set([...Object.keys(before.tables), ...Object.keys(after.tables)])
+  for (const table of tables) {
+    if (table in BACKGROUND_TABLES) continue
+    const left = [...(before.tables[table] ?? [])]
+    const added: string[] = []
+    for (const row of after.tables[table] ?? []) {
+      const at = left.indexOf(row)
+      if (at >= 0) left.splice(at, 1)
+      else added.push(row)
+    }
+    if (added.length > 0 || left.length > 0) changed[table] = { added, removed: left }
+  }
+  return changed
+}
+
+function normalizedChanges(
+  changes: Record<string, { added: string[]; removed: string[] }>,
+  known: (text: string) => boolean,
+): Record<string, { added: string[]; removed: string[] }> {
+  const norm = (row: string) => JSON.stringify(normalize(JSON.parse(row), known))
+  return Object.fromEntries(
+    Object.entries(changes).map(([table, { added, removed }]) => [
+      table,
+      { added: added.map(norm).sort(), removed: removed.map(norm).sort() },
+    ]),
+  )
+}
+
+const show = (value: unknown): string => {
+  const text = JSON.stringify(value)
+  return text.length > 1500 ? `${text.slice(0, 1500)}…` : text
+}
+
+function isMachineRoleRequired(answer: ApiAloneAnswer): boolean {
+  return answer.status === 503 && JSON.stringify(answer.body).includes('machine_role_required')
+}
+
+// ---------------------------------------------------------------------------
+// The harness
+// ---------------------------------------------------------------------------
+
+export interface ApiAloneHarness {
+  readonly fixtures: ApiAloneFixtures
+  readonly a: ApiAloneProcess
+  readonly c: ApiAloneProcess
+  /** Process A's live census, as its `/version` reports it. */
+  census(): Promise<LiveCensus>
+  /** Process M's live census. */
+  machineCensus(): Promise<LiveCensus>
+  /** Problems of a census of an api process: anything live built or armed. */
+  liveProblems(census: LiveCensus): string[]
+  /** Drive rows; every failure, by entry and case. */
+  drive(rows: readonly DrivenRow[]): Promise<RowFailure[]>
+  close(): Promise<void>
+}
+
+async function censusOf(route: CoreTestRoute): Promise<LiveCensus> {
+  const response = await fetch(`${route.httpUrl}/version`)
+  const body = (await response.json()) as { process?: { liveCensus?: LiveCensus } }
+  const census = body.process?.liveCensus
+  if (!census) throw new Error(`${route.httpUrl}/version reports no live census`)
+  return census
+}
+
+export function liveProblems(census: LiveCensus): string[] {
+  const problems: string[] = []
+  for (const name of LIVE_CONSTRUCTORS) {
+    const count = census.constructed[name] ?? 0
+    if (count !== 0) problems.push(`the api process built ${count} ${name}`)
+  }
+  for (const timer of census.armedTimers) problems.push(`the api process holds ${timer} armed`)
+  return problems
+}
+
+/** A copy of A's database for C: a Postgres database from it as a template; none on SQLite. */
+async function copyPgDatabase(url: string): Promise<string> {
+  const name = new URL(url).pathname.slice(1)
+  const copy = `${name}_c`
+  const admin = connectPgTest(pgUrlForDatabase(url, 'postgres'))
+  try {
+    // A stopped process's connections may still be closing on the server's side.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await admin.unsafe(
+          `CREATE DATABASE ${quotePgIdentifier(copy)} TEMPLATE ${quotePgIdentifier(name)} STRATEGY FILE_COPY`,
+        )
+        break
+      } catch (error) {
+        if (attempt >= 50 || !String(error).includes('being accessed by other users')) throw error
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+  } finally {
+    await admin.close({ timeout: 5 })
+  }
+  return pgUrlForDatabase(url, copy)
+}
+
+/**
+ * Boot the harness on `engine`: A (`api`) and M (`machine`) on one database with the fixtures,
+ * then C (every role) on a copy of it.
+ */
+export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHarness> {
+  const world = await startCoreTestCluster(engine, {
+    postgresProcesses: 2,
+    sqliteProcesses: 2,
+    roles: { [A]: 'api', [M]: 'machine' },
+  })
+  let reference: Cluster | undefined
+  const sockets: WebSocket[] = []
+  const close = async () => {
+    for (const socket of sockets) socket.terminate()
+    await reference?.close()
+    await world.close()
+  }
+  try {
+    // THE FIXTURES, seeded through the machine process: a paired machine and a live session on it.
+    const { code } = (await world.session(M, { op: 'pairingCode' })) as { code: string }
+    const daemon: CoreTestDaemon = await world.pairDaemon(M, code)
+    const sessionId = `sess-api-alone-${mintDeviceId('aa_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, status: 'live' },
+    })
+    const cookie = world.route(A).clientHeaders.cookie
+    if (cookie === undefined) throw new Error('the api process signed nobody in')
+    const workspaceId = world.route(A).workspaceId
+
+    // THE COPY: A and M stopped, so the database and the state folder are still.
+    await world.stop(M)
+    await world.stop(A)
+    const databaseUrl = engine === 'pg' ? await copyPgDatabase(world.databaseLocation) : undefined
+    reference = await startCoreTestCluster(engine, {
+      postgresProcesses: 1,
+      sqliteProcesses: 1,
+      copyOf: { root: world.root, cookie, ...(databaseUrl ? { databaseUrl } : {}) },
+    })
+    await world.start(A)
+    await world.start(M)
+    // The same daemon linked to the machine process and to the reference: a fake one, which
+    // says hello and answers nothing.
+    sockets.push(await world.connectDaemon(M, daemon))
+    sockets.push(await reference.connectDaemon(0, daemon))
+
+    const fixtures: ApiAloneFixtures = { workspaceId, machineId: daemon.machineId, sessionId }
+    const ref = reference
+    const a: ApiAloneProcess = {
+      name: 'A',
+      route: world.route(A),
+      op: (op) => world.apiAlone(A, op),
+    }
+    const c: ApiAloneProcess = {
+      name: 'C',
+      route: ref.route(0),
+      op: (op) => ref.apiAlone(0, op),
+    }
+
+    const settle = async (to: ApiAloneProcess) => {
+      // Twice, with a turn between: work an after-commit step started without awaiting it
+      // (a fire-and-forget refresh) gets one more chance to run and throw.
+      await to.op({ op: 'settle' })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await to.op({ op: 'settle' })
+    }
+
+    async function driveCase(row: DrivenRow, which: ApiAloneCase): Promise<string[]> {
+      const problems: string[] = []
+      const census0 = await censusOf(a.route)
+      problems.push(...liveProblems(census0).map((problem) => `before: ${problem}`))
+      const [beforeA, beforeC] = (await Promise.all([
+        a.op({ op: 'snapshot' }),
+        c.op({ op: 'snapshot' }),
+      ])) as [CoreSnapshot, CoreSnapshot]
+      const input = which.input(fixtures)
+      const sent =
+        row.entry.startsWith('sync:') && input !== undefined
+          ? { mutationId: asMutationId(mintDeviceId('mut_')), input }
+          : input
+      const answerA = await row.send(a, sent, which)
+      const answerC = await row.send(c, sent, which)
+      await Promise.all([settle(a), settle(c)])
+      const census1 = await censusOf(a.route)
+      problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
+      const thrown = census1.machineRoleRequired - census0.machineRoleRequired
+      if (thrown !== 0) {
+        problems.push(
+          `the api process threw MachineRoleRequired ${thrown} time(s) during the call or its after-commit work`,
+        )
+      }
+      if (isMachineRoleRequired(answerA)) {
+        problems.push(`the api process answered machine_role_required: ${show(answerA.body)}`)
+      }
+      const [afterA, afterC] = (await Promise.all([
+        a.op({ op: 'snapshot' }),
+        c.op({ op: 'snapshot' }),
+      ])) as [CoreSnapshot, CoreSnapshot]
+      const [changesA, changesC] = (await Promise.all([
+        a.op({ op: 'changes', after: beforeA.head }),
+        c.op({ op: 'changes', after: beforeC.head }),
+      ])) as [CoreChangeRow[], CoreChangeRow[]]
+      const knownA = knownIn(beforeA)
+      const knownC = knownIn(beforeC)
+      const shownA = normalize(answerA, knownA)
+      const shownC = normalize(answerC, knownC)
+      if (JSON.stringify(shownA) !== JSON.stringify(shownC)) {
+        problems.push(`the answers differ: A ${show(shownA)} | C ${show(shownC)}`)
+      }
+      const rowsA = normalizedChanges(rowChanges(beforeA, afterA), knownA)
+      const rowsC = normalizedChanges(rowChanges(beforeC, afterC), knownC)
+      for (const table of new Set([...Object.keys(rowsA), ...Object.keys(rowsC)])) {
+        if (JSON.stringify(rowsA[table]) !== JSON.stringify(rowsC[table])) {
+          problems.push(
+            `the rows of ${table} differ: A ${show(rowsA[table] ?? 'none')} | C ${show(rowsC[table] ?? 'none')}`,
+          )
+        }
+      }
+      const logA = changesA.map((change) => normalize(change, knownA))
+      const logC = changesC.map((change) => normalize(change, knownC))
+      if (JSON.stringify(logA) !== JSON.stringify(logC)) {
+        problems.push(`the change-log entries differ: A ${show(logA)} | C ${show(logC)}`)
+      }
+      return problems
+    }
+
+    return {
+      fixtures,
+      a,
+      c,
+      census: () => censusOf(a.route),
+      machineCensus: () => censusOf(world.route(M)),
+      liveProblems,
+      async drive(rows) {
+        const failures: RowFailure[] = []
+        for (const row of rows) {
+          for (const which of row.cases) {
+            const problems = await driveCase(row, which)
+            if (problems.length > 0) failures.push({ entry: row.entry, case: which.name, problems })
+          }
+        }
+        return failures
+      },
+      close,
+    }
+  } catch (error) {
+    await close().catch(() => undefined)
+    throw error
+  }
+}

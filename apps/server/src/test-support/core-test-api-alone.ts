@@ -1,0 +1,149 @@
+/**
+ * THE API-ALONE HARNESS'S OPERATIONS INSIDE A CORE (POD-8185; `api-alone.ts`).
+ *
+ * - `settle`: wait until the workspace's after-commit work has run (`store.effectsSettled()`),
+ *   so a `MachineRoleRequired` thrown in a fire-and-forget callback is counted before the
+ *   harness reads the live census.
+ * - `snapshot`: every table of the database, each row as sorted JSON, and the change log's head.
+ * - `changes`: the change-log rows after a position, in order.
+ * - `planted`: the harness's own planted entry points, which prove it can say no (acceptance 5
+ *   and 5a of POD-8185). They are fixture code, never served: `notRunning` answers from a
+ *   process-local session object as a live closure of a service does (design 3.1, review 2 F1),
+ *   `rowRead` answers the same from the session's row, `swallowedLiveOf` reaches the live
+ *   bridge in a fire-and-forget callback after its commit and swallows the throw (review 1),
+ *   `noop` answers and writes nothing.
+ */
+import { asSessionId } from '@podium/model'
+import { sql } from 'drizzle-orm'
+import type { MemberOfRequest } from '../identity/member-of-request'
+import { liveOf } from '../live/live-bridge'
+import type { LiveComposition } from '../live/live-composition'
+import type { SessionStore } from '../store'
+import { afterCommit } from '../store/executor/executor'
+import { storeEngineFor } from '../store-database'
+import { recordWorkspaceBinding } from '../workspace-edge'
+import { storeSql } from './store-sql'
+
+export type CoreApiAloneOp =
+  | { op: 'settle' }
+  | { op: 'snapshot' }
+  | { op: 'changes'; after: number }
+  | {
+      op: 'planted'
+      name: 'notRunning' | 'rowRead' | 'swallowedLiveOf' | 'noop'
+      sessionId: string
+    }
+
+/** A database as the harness compares it: each table's rows as sorted JSON, and the log's head. */
+export interface CoreSnapshot {
+  readonly tables: Readonly<Record<string, readonly string[]>>
+  readonly head: number
+}
+
+/** One change-log row, as stored. */
+export type CoreChangeRow = Readonly<Record<string, unknown>>
+
+/** JSON with sorted keys; bytes and big integers as text. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) => {
+    if (typeof inner === 'bigint') return String(inner)
+    if (inner instanceof Uint8Array) return Buffer.from(inner).toString('base64')
+    if (inner !== null && typeof inner === 'object' && !Array.isArray(inner)) {
+      return Object.fromEntries(
+        Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)),
+      )
+    }
+    return inner
+  })
+}
+
+export function coreTestApiAlone(deps: {
+  readonly store: SessionStore
+  readonly live: LiveComposition | undefined
+}) {
+  const { store, live } = deps
+  const raw = storeSql(store)
+  const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
+
+  async function tableNames(): Promise<string[]> {
+    const rows = await raw.all<{ name: string }>(
+      pg
+        ? sql`SELECT table_name AS name FROM information_schema.tables
+              WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+        : sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+    )
+    return rows.map((row) => row.name).sort()
+  }
+
+  async function head(): Promise<number> {
+    const row = await raw.get<{ head: number | string | null }>(
+      sql`SELECT MAX(seq) AS head FROM changes`,
+    )
+    return Number(row?.head ?? 0)
+  }
+
+  async function snapshot(): Promise<CoreSnapshot> {
+    const tables: Record<string, string[]> = {}
+    for (const name of await tableNames()) {
+      if (name === 'changes') continue
+      const rows = await raw.all<Record<string, unknown>>(
+        sql`SELECT * FROM ${sql.identifier(name)}`,
+      )
+      tables[name] = rows.map(stableJson).sort()
+    }
+    return { tables, head: await head() }
+  }
+
+  async function planted(name: Extract<CoreApiAloneOp, { op: 'planted' }>['name'], id: string) {
+    const sessionId = asSessionId(id)
+    switch (name) {
+      case 'noop':
+        return 'ok'
+      case 'notRunning':
+        // WRONG ON PURPOSE: a service closure over this process's resident sessions answers
+        // "not running" in a process that holds none, instead of failing.
+        return live?.registry.modules.sessions.sessions.has(sessionId) ? 'running' : 'not running'
+      case 'rowRead': {
+        // The same answer from the row: the same in every process.
+        const row = await store.sessions.getSession(sessionId)
+        return row?.status === 'live' || row?.status === 'starting' ? 'running' : 'not running'
+      }
+      case 'swallowedLiveOf': {
+        // A request bound to this workspace reaches the live bridge after its commit, in a
+        // callback whose error nobody sees (`refreshGitState(...).catch(() => {})`).
+        const request = new Request('http://core-test.invalid/trpc/planted.swallowedLiveOf')
+        recordWorkspaceBinding(request, {
+          id: store.workspaceId,
+          slug: null,
+          memberOfRequest: (() => undefined) as unknown as MemberOfRequest,
+        })
+        await store.transact(async () => {
+          afterCommit(() => {
+            void (async () => liveOf(request))().catch(() => {})
+          }, 'api-alone planted swallowed liveOf')
+          await raw.run(sql`SELECT 1`)
+        })
+        return 'ok'
+      }
+    }
+  }
+
+  return async (op: CoreApiAloneOp): Promise<unknown> => {
+    switch (op.op) {
+      case 'settle':
+        await store.effectsSettled()
+        return null
+      case 'snapshot':
+        return await snapshot()
+      case 'changes':
+        // As JSON: a Postgres big integer does not cross the IPC channel.
+        return (
+          await raw.all<CoreChangeRow>(
+            sql`SELECT * FROM changes WHERE seq > ${op.after} ORDER BY seq`,
+          )
+        ).map((row) => JSON.parse(stableJson(row)) as CoreChangeRow)
+      case 'planted':
+        return await planted(op.name, op.sessionId)
+    }
+  }
+}

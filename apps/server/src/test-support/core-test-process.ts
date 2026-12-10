@@ -51,6 +51,7 @@ import {
 import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
+import { coreTestApiAlone } from './core-test-api-alone'
 import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
   CoreMailMoveAttempt,
@@ -1114,6 +1115,22 @@ process.on('message', (command: CoreTestCommand) => {
         } satisfies CoreTestReply),
     )
 })
+// The api-alone harness (POD-8185): settle, snapshots, the change log, its planted entry points.
+const apiAlone = coreTestApiAlone({ store, live })
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'apiAlone') return
+  void apiAlone(command).then(
+    (value) =>
+      process.send?.({ type: 'apiAloneDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'apiAloneDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+
 let machineQueries: ReturnType<typeof coreTestMachineQueries> | undefined
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'machineQueries') return
