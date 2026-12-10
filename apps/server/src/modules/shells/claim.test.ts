@@ -1,0 +1,158 @@
+/** Real dock claims: the sync-write entry, ledger, repositories and write transaction. */
+import { asUserId, type SessionId } from '@podium/model'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SessionRegistry } from '../../relay'
+import type { SessionStore } from '../../store'
+import {
+  type WorkspaceWriteObservation,
+  workspaceWriteMetrics,
+} from '../../store/executor/workspace-write-metrics'
+import {
+  DEAD_DOCK_SESSION,
+  DOCK_WORKTREE,
+  type DockSeed,
+  dockLaunches,
+  seedDockShell,
+  submitDockShell,
+  watchDockResidency,
+} from '../../test-support/dock-shell-scenarios'
+import { openTestStore } from '../../test-support/open-test-store'
+import { testStoreEngine } from '../../test-support/pg-test-database'
+import { openWorkspaceStores } from '../../test-support/workspace-stores'
+
+const registries: SessionRegistry[] = []
+const stores: SessionStore[] = []
+
+afterEach(async () => {
+  for (const registry of registries.splice(0)) await registry.dispose()
+  for (const store of stores.splice(0)) await store.close()
+})
+
+async function open(store?: SessionStore) {
+  if (!store) {
+    store = await openTestStore(':memory:', null)
+    stores.push(store)
+  }
+  const registry = await SessionRegistry.create(store, undefined, {
+    instanceId: 'dock-claims',
+    backgroundWork: false,
+  })
+  registries.push(registry)
+  return registry
+}
+
+async function expectClaim(registry: SessionRegistry, sessionId: SessionId, state: DockSeed) {
+  const store = registry.sessionStore
+  const owner = await store.users.earliestAdmin()
+  if (!owner) throw new Error('the dock claim needs its owner')
+  expect(await store.dockShells.listForUser(asUserId(owner.id))).toEqual({
+    [DOCK_WORKTREE]: sessionId,
+  })
+  const launches = await dockLaunches(registry)
+  expect(launches.filter((row) => row.target.id !== DEAD_DOCK_SESSION)).toHaveLength(1)
+  expect(launches).toHaveLength(state === 'failed-launch' ? 2 : 1)
+  expect(launches.find((row) => row.target.id === sessionId)?.status).toBe('pending')
+}
+
+describe('dock shell claims inside the real sync-write transaction (POD-8110)', () => {
+  for (const state of ['fresh', 'failed-launch', 'exited'] as const) {
+    it(`${state}: one call creates one launch and mapping`, async () => {
+      const registry = await open()
+      await seedDockShell(registry, state)
+      const result = await submitDockShell(registry)
+      expect(result.created).toBe(true)
+      expect(result.sessionId).not.toBe(DEAD_DOCK_SESSION)
+      await expectClaim(registry, result.sessionId, state)
+    })
+
+    it(`${state}: concurrent calls create once and attach once`, async () => {
+      const registry = await open()
+      await seedDockShell(registry, state)
+      const watch = watchDockResidency(registry)
+      try {
+        const [first, second] = await Promise.all([
+          submitDockShell(registry),
+          submitDockShell(registry),
+        ])
+        expect(first.sessionId).toBe(second.sessionId)
+        expect([first.created, second.created].sort()).toEqual([false, true])
+        expect(first.sessionId).not.toBe(DEAD_DOCK_SESSION)
+        await expectClaim(registry, first.sessionId, state)
+        expect(registry.modules.machines.onlineMachineIds()).toEqual([])
+        if (state !== 'exited') {
+          expect(watch.opened).toEqual([])
+          expect(registry.modules.sessions.sessions.size).toBe(0)
+        }
+      } finally {
+        watch.restore()
+      }
+    })
+  }
+
+  // Known blocker, left to the session-write conversion (POD-7368/POD-8153).
+  // Removing `fails` is part of that conversion: this request must never restore a Session.
+  it.fails('exited-shell replacement must not open a resident session in the request', async () => {
+    const registry = await open()
+    await seedDockShell(registry, 'exited')
+    const watch = watchDockResidency(registry)
+    try {
+      expect((await submitDockShell(registry)).created).toBe(true)
+      expect(watch.opened).toEqual([])
+      expect(registry.modules.sessions.sessions.size).toBe(0)
+    } finally {
+      watch.restore()
+    }
+  })
+
+  it('the same person and path in two workspaces get separate rows and launches', async () => {
+    const workspaceStores = await openWorkspaceStores(['ws_dock_a', 'ws_dock_b'])
+    stores.push(workspaceStores[0])
+    const person = asUserId('usr_dock_claims')
+    for (const store of workspaceStores) {
+      await store.users.memberRows.write({
+        memberId: person,
+        version: 1,
+        state: 'active',
+        role: 'admin',
+        accountId: 'account-dock-claims',
+        profile: { name: 'Shell owner', email: 'person@example.com', image: null },
+        actor: { system: 'setup' },
+      })
+    }
+    const [first, second] = await Promise.all([open(workspaceStores[0]), open(workspaceStores[1])])
+    await seedDockShell(first, 'fresh')
+    await seedDockShell(second, 'fresh')
+    const [a, b] = await Promise.all([submitDockShell(first), submitDockShell(second)])
+    expect(a.created).toBe(true)
+    expect(b.created).toBe(true)
+    expect(a.sessionId).not.toBe(b.sessionId)
+    await expectClaim(first, a.sessionId, 'fresh')
+    await expectClaim(second, b.sessionId, 'fresh')
+    const again = await Promise.all([submitDockShell(first), submitDockShell(second)])
+    expect(again).toEqual([
+      { sessionId: a.sessionId, created: false },
+      { sessionId: b.sessionId, created: false },
+    ])
+  })
+
+  it('measures one Postgres claim lock hold at the driver seam', async () => {
+    const registry = await open()
+    await seedDockShell(registry, 'fresh')
+    if (testStoreEngine() !== 'pg') {
+      await submitDockShell(registry)
+      return
+    }
+    const samples: WorkspaceWriteObservation[] = []
+    const detach = workspaceWriteMetrics.probe((sample) => {
+      if (sample.workspaceId === registry.sessionStore.workspaceId) samples.push(sample)
+    })
+    try {
+      await submitDockShell(registry)
+    } finally {
+      detach()
+    }
+    expect(samples).toHaveLength(1)
+    expect(samples[0]?.outcome).toBe('committed')
+    console.info('dock claim Postgres lock hold', JSON.stringify(samples[0]))
+  })
+})

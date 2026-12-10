@@ -1,10 +1,6 @@
 /**
- * DockShellService — returns-or-creates with claim-before-create (POD-4436).
- *
- * The load-bearing guard is the concurrency test: two overlapping `forWorktree`
- * calls must create exactly one shell. Two sequential calls pass against a
- * check-then-insert and prove nothing, so the stubbed create carries a delay
- * that forces the overlap — without the claim + lock, both calls spawn.
+ * DockShellService policy and owner resolution (POD-4436).
+ * Real transaction and process races live in claim.test.ts and shells.core-process.bun.test.ts.
  */
 
 import {
@@ -46,7 +42,6 @@ interface StubSessions {
   rows: Map<SessionId, DockShellSessionView>
   creates: number
   archived: SessionId[]
-  createDelayMs: number
   failNextCreate?: Error
   sessionById(sessionId: SessionId): Promise<DockShellSessionView | undefined>
   createShell(input: {
@@ -57,12 +52,11 @@ interface StubSessions {
   archiveSession(writer: unknown, sessionId: SessionId): Promise<void>
 }
 
-function makeStub(opts: { createDelayMs?: number } = {}): StubSessions {
+function makeStub(): StubSessions {
   const stub: StubSessions = {
     rows: new Map(),
     creates: 0,
     archived: [],
-    createDelayMs: opts.createDelayMs ?? 0,
     async sessionById(sessionId) {
       return this.rows.get(sessionId)
     },
@@ -72,9 +66,6 @@ function makeStub(opts: { createDelayMs?: number } = {}): StubSessions {
         const error = this.failNextCreate
         this.failNextCreate = undefined
         throw error
-      }
-      if (this.createDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, this.createDelayMs))
       }
       this.rows.set(input.sessionId, liveShell(input.sessionId))
       return { sessionId: input.sessionId }
@@ -111,17 +102,6 @@ describe('DockShellService.forWorktree', () => {
     expect(second.created).toBe(false)
     expect(second.sessionId).toBe(first.sessionId)
     expect(sessions.creates).toBe(1)
-  })
-
-  it('concurrent calls create exactly one shell', async () => {
-    sessions.createDelayMs = 25
-    const [a, b] = await Promise.all([
-      service.forWorktree(fixtureSessionWriter(), ALICE, WT),
-      service.forWorktree(fixtureSessionWriter(), ALICE, WT),
-    ])
-    expect(a.sessionId).toBe(b.sessionId)
-    expect(sessions.creates).toBe(1)
-    expect(await shells.get(ALICE, WT)).toBe(a.sessionId)
   })
 
   it('trailing-slash spellings share one row and one shell', async () => {
@@ -203,35 +183,6 @@ describe('DockShellService.forWorktree', () => {
     const again = await service.forWorktree(fixtureSessionWriter(), ALICE, WT)
     expect(again.created).toBe(true)
     expect(again.sessionId).not.toBe(a.sessionId)
-  })
-})
-
-describe('the in-flight claim window (review finding)', () => {
-  const WINNER = asSessionId('44444444-4444-4444-8444-444444444444')
-
-  it('a loser that re-reads before the winner creates replaces the row', async () => {
-    // Two service instances over one store = two server processes: no shared
-    // mutex, so the loser's re-read lands inside the winner's claim→create
-    // window. The winner's ROW exists but its SESSION does not, the loser
-    // reads that as dead and takes the replacement branch.
-    const winnerClaimed = await shells.tryClaim(ALICE, WT, WINNER, new Date().toISOString())
-    expect(winnerClaimed).toBe(true)
-
-    const otherSessions = makeStub()
-    const other = new DockShellService({ dockShells: shells, sessions: otherSessions })
-    const loser = await other.forWorktree(fixtureSessionWriter(), ALICE, WT)
-
-    expect(loser.created).toBe(true)
-    expect(loser.sessionId).not.toBe(WINNER)
-    expect(otherSessions.creates).toBe(1)
-    expect(sessions.creates).toBe(0)
-    expect(await shells.get(ALICE, WT)).toBe(loser.sessionId)
-
-    // The winner finishing late does not move the mapping back: its session
-    // is orphaned, the replacer's row stands. That is the documented cost of
-    // leaving the cross-process window open.
-    sessions.rows.set(WINNER, liveShell(WINNER))
-    expect(await shells.get(ALICE, WT)).toBe(loser.sessionId)
   })
 })
 

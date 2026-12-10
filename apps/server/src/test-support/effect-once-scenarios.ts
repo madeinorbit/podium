@@ -11,6 +11,7 @@ import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
+import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
@@ -174,4 +175,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...SPAWN_BUDGET_SCENARIOS,
   // A client app's write sent twice under one mutation id (POD-8100).
   ...MUTATION_RECEIPT_SCENARIOS,
+  // Distinct client writes claiming one dock shell (POD-8110).
+  ...DOCK_SHELL_SCENARIOS,
 }
