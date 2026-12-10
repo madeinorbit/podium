@@ -3,7 +3,7 @@ import * as _podium_model from '@podium/model';
 import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
-import * as Protocol from '@podium/protocol';
+import * as _podium_protocol from '@podium/protocol';
 import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
 
 /**
@@ -1514,12 +1514,6 @@ type Input_files_write = ({
     path: string;
     sessionId: string;
 });
-type Input_harnessInstalls_action = {
-    action: "back" | "cancel-install" | "check" | "install" | "pause" | "remove" | "remove-changes" | "remove-home" | "resume" | "take-settings";
-    confirmedConversations?: string[] | undefined;
-    harness: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi";
-    machineId: string;
-};
 type Input_interactions_answer = {
     answer?: undefined | z.objectInputType<{
         kind: z.ZodString;
@@ -5420,7 +5414,7 @@ type Output_machineQueries_ask = ({
 }) | ({
     readonly message: string;
     readonly ok: false;
-    readonly reason: Protocol.MachineQueryReason;
+    readonly reason: _podium_protocol.MachineQueryReason;
 });
 type Output_machines_applyUpdate = {
     machines: {
@@ -5849,7 +5843,7 @@ type Output_machines_uninstall = {
         versionState?: "ahead" | "behind" | "current" | "unreported" | undefined;
         wireSchemaDigest?: null | string | undefined;
     }[];
-    outcomes: Protocol.UninstallEditOutcome[];
+    outcomes: _podium_protocol.UninstallEditOutcome[];
     removesState: boolean;
 };
 type Output_operations_action = ({
@@ -5865,7 +5859,7 @@ type Output_operations_cancel = ({
     step?: string;
 }) | ({
     canceled: true;
-    operation: Protocol.Operation;
+    operation: _podium_protocol.Operation;
 });
 type Output_repos_listDetailed = Array<{
     defaultParentBranch: null | string;
@@ -6557,7 +6551,7 @@ type Output_updates_repairPayload = {
         version: string;
     } | {
         result: "in-flight";
-        state: Protocol.ConvergenceState;
+        state: _podium_protocol.ConvergenceState;
     };
 };
 type Output_updates_retry = {
@@ -7240,28 +7234,28 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "desktop": {
         "act": TRPC.TRPCMutationProcedure<{
             input: Input_desktop_act;
-            output: Protocol.DesktopActionResult;
+            output: _podium_protocol.DesktopActionResult;
             meta: unknown;
         }>;
         "browser": TRPC.TRPCMutationProcedure<{
             input: {
                 machineId: string;
             };
-            output: Protocol.DesktopBrowserSummary;
+            output: _podium_protocol.DesktopBrowserSummary;
             meta: unknown;
         }>;
         "clearBrowser": TRPC.TRPCMutationProcedure<{
             input: {
                 machineId: string;
             };
-            output: Protocol.DesktopBrowserSummary;
+            output: _podium_protocol.DesktopBrowserSummary;
             meta: unknown;
         }>;
         "frame": TRPC.TRPCMutationProcedure<{
             input: {
                 sessionId: string;
             };
-            output: (Protocol.DesktopFramePicture) | (null);
+            output: (_podium_protocol.DesktopFramePicture) | (null);
             meta: unknown;
         }>;
     };
@@ -7330,7 +7324,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 [k: string]: unknown;
             } & {});
-            output: Protocol.FeatureStates;
+            output: _podium_protocol.FeatureStates;
             meta: unknown;
         }>;
     };
@@ -7341,19 +7335,12 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 issueId: string;
                 path: string;
             };
-            output: Protocol.FileReadAnswer;
+            output: _podium_protocol.FileReadAnswer;
             meta: unknown;
         }>;
         "write": TRPC.TRPCMutationProcedure<{
             input: Input_files_write;
             output: FileWriteAnswer;
-            meta: unknown;
-        }>;
-    };
-    "harnessInstalls": {
-        "action": TRPC.TRPCMutationProcedure<{
-            input: Input_harnessInstalls_action;
-            output: Protocol.HarnessActionResult;
             meta: unknown;
         }>;
     };
@@ -7377,14 +7364,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 limit?: number | undefined;
                 sessionId: string;
             };
-            output: Array<Protocol.PendingInteractionWire>;
+            output: Array<_podium_protocol.PendingInteractionWire>;
             meta: unknown;
         }>;
         "list": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 sessionId?: string | undefined;
             });
-            output: Array<Protocol.PendingInteractionWire>;
+            output: Array<_podium_protocol.PendingInteractionWire>;
             meta: unknown;
         }>;
     };
@@ -8083,7 +8070,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "lock": {
         "acquire": TRPC.TRPCMutationProcedure<{
             input: Input_lock_acquire;
-            output: Protocol.LockAcquireResultWire;
+            output: _podium_protocol.LockAcquireResultWire;
             meta: unknown;
         }>;
         "cancel": TRPC.TRPCMutationProcedure<{
@@ -8102,7 +8089,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath: string;
             };
             output: {
-                next: Protocol.LockHolderWire | null;
+                next: _podium_protocol.LockHolderWire | null;
                 released: true;
             };
             meta: unknown;
@@ -8113,7 +8100,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath: string;
                 ttlSeconds?: number | undefined;
             };
-            output: Protocol.LockWire;
+            output: _podium_protocol.LockWire;
             meta: unknown;
         }>;
         "status": TRPC.TRPCQueryProcedure<{
@@ -8121,7 +8108,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 name?: string | undefined;
                 repoPath: string;
             };
-            output: Array<Protocol.LockWire>;
+            output: Array<_podium_protocol.LockWire>;
             meta: unknown;
         }>;
         "steal": TRPC.TRPCMutationProcedure<{
@@ -8132,8 +8119,8 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ttlSeconds?: number | undefined;
             };
             output: {
-                lock: Protocol.LockWire;
-                previousHolder: Protocol.LockHolderWire | null;
+                lock: _podium_protocol.LockWire;
+                previousHolder: _podium_protocol.LockHolderWire | null;
             };
             meta: unknown;
         }>;
@@ -8191,7 +8178,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 machineId: string;
             };
-            output: Array<Protocol.HarnessDescriptorWire>;
+            output: Array<_podium_protocol.HarnessDescriptorWire>;
             meta: unknown;
         }>;
         "list": TRPC.TRPCQueryProcedure<{
@@ -8396,7 +8383,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 group?: string | undefined;
             });
-            output: (Protocol.Operation) | (null);
+            output: (_podium_protocol.Operation) | (null);
             meta: unknown;
         }>;
         "cancel": TRPC.TRPCMutationProcedure<{
@@ -8444,7 +8431,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: (undefined) | ({
                 [k: string]: unknown;
             } & {});
-            output: Protocol.PerfSnapshot;
+            output: _podium_protocol.PerfSnapshot;
             meta: unknown;
         }>;
     };
@@ -8601,7 +8588,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 limit?: number | undefined;
                 text: string;
             };
-            output: Array<Protocol.SearchResultWire>;
+            output: Array<_podium_protocol.SearchResultWire>;
             meta: unknown;
         }>;
     };
@@ -8758,7 +8745,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 identifier: string;
             };
-            output: Protocol.SessionIdentifierResolution;
+            output: _podium_protocol.SessionIdentifierResolution;
             meta: unknown;
         }>;
         "resume": TRPC.TRPCMutationProcedure<{
@@ -8999,7 +8986,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "sync": {
         "submit": TRPC.TRPCMutationProcedure<{
             input: Input_sync_submit;
-            output: Protocol.SyncSubmitReply;
+            output: _podium_protocol.SyncSubmitReply;
             meta: unknown;
         }>;
     };
@@ -9050,7 +9037,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 headSha: string;
                 version: string;
             };
-            output: (Protocol.ReleaseProposal) | (null);
+            output: (_podium_protocol.ReleaseProposal) | (null);
             meta: unknown;
         }>;
         "checkNow": TRPC.TRPCMutationProcedure<{
@@ -9063,7 +9050,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 expectedVersion?: string | undefined;
                 scope?: "all" | "operation" | undefined;
             });
-            output: Protocol.UpdateSpacePreview;
+            output: _podium_protocol.UpdateSpacePreview;
             meta: unknown;
         }>;
         "converge": TRPC.TRPCMutationProcedure<{
@@ -9078,7 +9065,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "proposal": TRPC.TRPCQueryProcedure<{
             input: void;
-            output: (Protocol.ReleaseProposal) | (null);
+            output: (_podium_protocol.ReleaseProposal) | (null);
             meta: unknown;
         }>;
         "repairCompatibility": TRPC.TRPCMutationProcedure<{
@@ -9147,7 +9134,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 startStepId?: string | undefined;
             };
-            output: Protocol.WorkflowRunWire;
+            output: _podium_protocol.WorkflowRunWire;
             meta: unknown;
         }>;
         "assignStep": TRPC.TRPCMutationProcedure<{
@@ -9157,7 +9144,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 sessionId: null | string;
                 stepId: string;
             };
-            output: Protocol.WorkflowNextActionWire;
+            output: _podium_protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "bindings": TRPC.TRPCQueryProcedure<{
@@ -9169,7 +9156,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "checkpoint": TRPC.TRPCMutationProcedure<{
             input: Input_workflows_checkpoint;
-            output: Protocol.WorkflowNextActionWire;
+            output: _podium_protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "create": TRPC.TRPCMutationProcedure<{
@@ -9214,7 +9201,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 stepId: string;
             };
-            output: Protocol.WorkflowNextActionWire;
+            output: _podium_protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "revise": TRPC.TRPCMutationProcedure<{
@@ -9224,7 +9211,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
         "runs": TRPC.TRPCQueryProcedure<{
             input: Input_workflows_runs;
-            output: Array<Protocol.WorkflowRunWire>;
+            output: Array<_podium_protocol.WorkflowRunWire>;
             meta: unknown;
         }>;
         "skip": TRPC.TRPCMutationProcedure<{
@@ -9234,14 +9221,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 runId?: string | undefined;
                 stepId: string;
             };
-            output: Protocol.WorkflowNextActionWire;
+            output: _podium_protocol.WorkflowNextActionWire;
             meta: unknown;
         }>;
         "status": TRPC.TRPCQueryProcedure<{
             input: {
                 runId?: string | undefined;
             };
-            output: Protocol.WorkflowRunWire;
+            output: _podium_protocol.WorkflowRunWire;
             meta: unknown;
         }>;
     };

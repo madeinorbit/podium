@@ -209,6 +209,25 @@ export class MachineCommandRunner {
     this.active.set(command.id, { id: command.id, abort })
     try {
       await this.carryOut(command, abort.signal)
+      const held = this.deps.store.get(command.id)
+      const kind = this.deps.kinds.get(command.kind)
+      // Cleanup cannot precede the durable result. A cleanup error cannot change that result.
+      if (held?.endedAt !== undefined && kind?.resultSaved) {
+        const parsed = kind.schema.safeParse(command.body)
+        if (parsed.success) {
+          try {
+            await kind.resultSaved(parsed.data, {
+              commandId: command.id,
+              partition: command.partition,
+              signal: abort.signal,
+              repeated: command.state === 'running',
+              ...this.fileReads(command.id, abort.signal),
+            })
+          } catch (error) {
+            log.warn('machine command cleanup failed', { id: command.id, err: error })
+          }
+        }
+      }
     } catch (error) {
       log.error('a machine command failed outside its kind', { id: command.id, err: error })
       this.finish(command.id, { state: 'failed', reason: describe(error) })

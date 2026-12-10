@@ -23,7 +23,6 @@ import type {
   DesktopHomeResultMessage,
   DesktopResultMessage,
   DirListResultMessage,
-  DirOp,
   HandoffBindingExportInstruction,
   HandoffBindingFinalizeResultMessage,
   HandoffBindingImportInstruction,
@@ -99,13 +98,6 @@ const TRANSCRIPT_READ_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
 const UNKNOWN_ROOT = 'root is not a known repository path'
-// A rename or a plain folder create is one mkdir/rename, but it may hit a
-// cold/spun-down disk on a remote machine — generous enough to ride that out,
-// short enough that the picker's spinner doesn't outlive the user's patience.
-const DIR_OP_TIMEOUT_MS = 20_000
-// `createRepo` is four git invocations after the mkdir, and the first one on a
-// cold machine pays for git's own start-up. Still well short of the clone budget.
-const DIR_OP_INIT_TIMEOUT_MS = 60_000
 /**
  * How long a `runtimeSendRequest` waits for its receipt.
  *
@@ -124,14 +116,6 @@ const RUNTIME_VERB_TIMEOUT_MS = 10_000
  * Authorization belongs at this boundary; the daemon and @podium/harness/store run
  * as system-side readers and never receive or interpret this value. */
 export type TranscriptReader = MemoryReader
-
-/** Where the folder ended up, and/or why the op fell short (POD-1295). Both
- *  fields can be set: `createRepo` may create the folder and still fail to make
- *  it a repository. */
-export interface DirOpResult {
-  path?: string
-  error?: string
-}
 
 /** Outcome of a daemon-executed operation (git op / harness one-shot). */
 export interface OpResult {
@@ -247,7 +231,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * that read a requestId back off the wire, and nothing about this refactor is a
  * reason to renumber the world.
  */
-const DIR_OP = daemonRequestKind<DirOpResult>('dp')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
 const USAGE = daemonRequestKind<{
   hostname: string
@@ -337,11 +320,6 @@ type SettledFrameType = Exclude<RpcDaemonFrameType, 'oauthLoopbackCallback'>
 const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
   runtimeContextReadResult: (broker, machineId, msg) =>
     void broker.settle(CONTEXT_READ, msg.requestId, machineId, payloadOf(msg)),
-  dirOpResult: (broker, machineId, msg) =>
-    void broker.settle(DIR_OP, msg.requestId, machineId, {
-      ...(msg.path === undefined ? {} : { path: msg.path }),
-      ...(msg.error === undefined ? {} : { error: msg.error }),
-    }),
   repoOpResult: (broker, machineId, msg) =>
     void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
   usageResult: (broker, machineId, msg) =>
@@ -609,32 +587,6 @@ export class DaemonRpcService {
     }
   }
 
-  /** Create / rename ONE folder on `machineId`'s disk (POD-1295) — the write
-   *  counterpart to the `dir.browse` machine query. `name` is a single segment and the
-   *  daemon does the joining; nothing here ever sends it a composed path.
-   *  A refusal comes back in `error`, not as a rejection. `createRepo` also runs `git init` and seeds a commit, which
-   *  is why it gets the longer budget. */
-  async dirOp(
-    op: DirOp,
-    machineId: MachineId,
-    input: { parentPath: string; name: string; currentName?: string },
-  ): Promise<DirOpResult> {
-    return await this.request(
-      DIR_OP,
-      op === 'createRepo' ? DIR_OP_INIT_TIMEOUT_MS : DIR_OP_TIMEOUT_MS,
-      () => ({ error: 'directory operation timed out' }),
-      (requestId) => ({
-        type: 'dirOpRequest',
-        requestId,
-        op,
-        parentPath: input.parentPath,
-        name: input.name,
-        ...(input.currentName === undefined ? {} : { currentName: input.currentName }),
-      }),
-      machineId,
-      async (cause) => ({ error: await this.offlineText(machineId, cause) }),
-    )
-  }
 
   /**
    * Token-usage buckets from the daemon's transcript harvest (empty on timeout).

@@ -352,23 +352,3 @@ it.each([
   expect(scans).toHaveLength(2)
   expect(scans.every((row) => row?.status === 'failed')).toBe(true)
 })
-
-it.each([
-  'machine-offline',
-  'timeout',
-  'link-lost',
-] as const)('repository recovery keeps lost-track without a scan answer: %s', async (reason) => {
-  const o = await makeOracle()
-  const registered = await o.store.repos.listRepos(o.store.hostMachine!.id)
-  const { sweep } = await stoppedRunner(o)
-  vi.spyOn(o.reg.modules.machineQueries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
-  for (const [kind, input] of [['repo.create', { parentPath: '/src', name: 'app' }]] as const) {
-    const id = await leftRunning(o, kind, input)
-    await sweep()
-    expect(await o.store.effects.get(id)).toMatchObject({
-      status: 'unknown',
-      error: { code: 'lost-track' },
-    })
-  }
-  expect(await o.store.repos.listRepos(o.store.hostMachine!.id)).toEqual(registered)
-})

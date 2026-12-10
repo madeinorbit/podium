@@ -205,7 +205,6 @@ export const CONTROL_PLANE_CLASS = {
   transcriptMirrorRead: 'bulk.bulk',
   transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
-  dirOpRequest: 'control.command',
   input: 'control.command',
   resize: 'control.command',
   redraw: 'control.command',
@@ -351,7 +350,6 @@ export const DAEMON_PLANE_CLASS = {
   // same stream as agentState, not a durable fact about the session. The model, mode and
   // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  dirOpResult: 'control.command',
   transcriptMirrorResult: 'bulk.bulk',
   hostMetrics: 'stream.live',
   transcriptDelta: 'stream.live',

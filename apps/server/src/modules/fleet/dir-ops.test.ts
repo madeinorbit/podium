@@ -1,174 +1,250 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+/** Saved folder commands through effects.create; the machine reports at the durable boundary. */
+import {
+  asMachineId,
+  asMutationId,
+  firstAdminMemberId,
+  type MachineId,
+  mintDeviceId,
+} from '@podium/model'
+import { afterEach, describe, expect, it } from 'vitest'
+import { userCommandPrincipal } from '../../command-principal'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { endCommandAsMachine } from '../../test-support/machine-command-end'
+import {
+  announceEnded,
+  commandEndedContext,
+  expireDueCommands,
+  machineCommandKinds,
+} from '../machine-commands'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
+import { FOLDER_START_BY_MS, folderCommandPartition } from './folder-commands'
 import { strandedRefusal } from './folder-effects'
 
-/**
- * The picker's write path (POD-1295), at the ONE layer that is the server's own
- * business. Validation and containment live on the daemon — it is the only side
- * that can see the filesystem — so what is asserted here is what only the server
- * knows: which refusals are its own, and when a created folder becomes a repo row.
- *
- * Each write is an effect record since POD-6417 (`folder-effects.ts`): driven
- * here through the real routes of the composed server, which create the record
- * and answer its result.
- */
-
 afterEach(() => disposeOracles())
-
-async function oracle(): Promise<{
-  o: Oracle
-  machineId: NonNullable<Oracle['store']['hostMachine']>['id']
-}> {
-  const o = await makeOracle()
-  return { o, machineId: o.store.hostMachine!.id }
+const kinds = ['folder.create', 'folder.rename', 'repo.create'] as const
+const submit = async (o: Oracle, command: string, input: unknown) =>
+  o.reg.modules.syncWrite.submit(
+    {
+      mutationId: asMutationId(mintDeviceId('mut_')),
+      command,
+      version: 1,
+      input,
+    },
+    userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
+    'trpc',
+  )
+async function create(
+  o: Oracle,
+  kind: (typeof kinds)[number],
+  name = 'new',
+  machineId = o.store.hostMachine!.id,
+) {
+  const id = mintDeviceId('eff_')
+  const reply = await submit(o, 'effects.create', {
+    id,
+    kind,
+    target: { kind: 'machine', id: machineId },
+    input: {
+      parentPath: '/projects',
+      name,
+      ...(kind === 'folder.rename' ? { currentName: 'old' } : {}),
+    },
+  })
+  return { id, commandId: `effect:${id}`, reply }
 }
 
-const dirOpAnswering = (o: Oracle, answer: { path?: string; error?: string }) =>
-  vi.spyOn(o.reg.modules.rpc, 'dirOp').mockResolvedValue(answer as never)
-
-describe('the capability guard in front of every dir op', () => {
-  it('refuses before touching the daemon when the machine runs none', async () => {
-    const { o, machineId } = await oracle()
-    const dirOp = dirOpAnswering(o, { path: '/home/ada/planner' })
-    vi.spyOn(o.reg.modules.machines, 'requireCapability').mockImplementation(() => {
-      throw new Error("machine 'source' runs no Podium daemon and cannot host repositories")
+describe('saved folder commands', () => {
+  it.each(
+    kinds,
+  )('%s is a command with a member, path partition and status, without an executor', async (kind) => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const asked = await create(o, kind)
+    expect(asked.reply.outcome).toBe('applied')
+    const command = await o.store.machineCommands.get(asked.commandId)
+    expect(command).toMatchObject({
+      kind,
+      onBehalfOf: firstAdminMemberId(),
+      partition: `path:${o.store.hostMachine!.id}:/projects`,
     })
-    await expect(
-      o.call.repos.createRepo({ machineId, parentPath: '/home/ada', name: 'planner' }),
-    ).rejects.toThrow(/runs no Podium daemon/)
-    // THE POINT OF GUARDING HERE rather than letting the round trip fail: with
-    // no daemon there is nobody to answer, so the call would sit in a queue
-    // until the 35s timeout and come back as a generic failure.
-    expect(dirOp).not.toHaveBeenCalled()
-  })
-})
-
-describe('repos.createRepo', () => {
-  it('registers what the daemon created', async () => {
-    const { o, machineId } = await oracle()
-    const dirOp = dirOpAnswering(o, { path: '/home/ada/planner' })
-    const result = await o.call.repos.createRepo({
-      machineId,
-      parentPath: '/home/ada',
-      name: 'planner',
+    expect(o.reg.modules.effects!.executors.get(kind)).toBeUndefined()
+    await endCommandAsMachine(o.store, asked.commandId, {
+      state: 'succeeded',
+      result: { path: '/projects/new' },
     })
-
-    expect(dirOp).toHaveBeenCalledWith('createRepo', machineId, {
-      parentPath: '/home/ada',
-      name: 'planner',
+    expect(await o.store.effects.get(asked.id)).toMatchObject({
+      status: 'succeeded',
+      result: { path: '/projects/new' },
     })
-    expect(await o.store.repos.listRepoPaths(machineId)).toContain('/home/ada/planner')
-    expect(result.path).toBe('/home/ada/planner')
+    expect(
+      (await o.store.repos.listRepoPaths(o.store.hostMachine!.id)).includes('/projects/new'),
+    ).toBe(kind === 'repo.create')
   })
 
-  /**
-   * The case that makes `path` and `error` both meaningful: git could not run,
-   * so the folder exists and is NOT a repository. Registering it would hand the
-   * user a row that breaks on the first `git worktree add`.
-   */
-  it('refuses to register a folder git could not initialise', async () => {
-    const { o, machineId } = await oracle()
-    dirOpAnswering(o, { path: '/home/ada/planner', error: 'git is not installed on ada-laptop' })
-    await expect(
-      o.call.repos.createRepo({ machineId, parentPath: '/home/ada', name: 'planner' }),
-    ).rejects.toThrow('git is not installed on ada-laptop')
-    expect(await o.store.repos.listRepoPaths(machineId)).not.toContain('/home/ada/planner')
-  })
-})
-
-describe('repos.createFolder', () => {
-  it('creates without registering anything', async () => {
-    const { o, machineId } = await oracle()
-    dirOpAnswering(o, { path: '/home/ada/projects' })
-    const before = await o.store.repos.listRepoPaths(machineId)
-    const result = await o.call.repos.createFolder({
-      machineId,
-      parentPath: '/home/ada',
-      name: 'projects',
+  it('registers once when a scan raced it, and tolerates the same end twice', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const asked = await create(o, 'repo.create')
+    await o.store.repos.addRepo('/projects/new', o.store.hostMachine!.id)
+    await endCommandAsMachine(o.store, asked.commandId, {
+      state: 'succeeded',
+      result: { path: '/projects/new' },
     })
-    expect(result.path).toBe('/home/ada/projects')
-    expect(await o.store.repos.listRepoPaths(machineId)).toEqual(before)
-  })
-
-  it('passes the daemon refusal through as the message, as a bad request', async () => {
-    const { o, machineId } = await oracle()
-    dirOpAnswering(o, { error: '"projects" is already here' })
-    const error = await o.call.repos
-      .createFolder({ machineId, parentPath: '/home/ada', name: 'projects' })
-      .catch((e: unknown) => e)
-    expect((error as Error).message).toContain('already here')
-    expect((error as { code?: string }).code).toBe('BAD_REQUEST')
-  })
-})
-
-describe('repos.renameFolder', () => {
-  it('renames a folder Podium has never heard of', async () => {
-    const { o, machineId } = await oracle()
-    await o.store.repos.addRepo('/home/ada/other', machineId)
-    const dirOp = dirOpAnswering(o, { path: '/home/ada/sources' })
-    const result = await o.call.repos.renameFolder({
-      machineId,
-      parentPath: '/home/ada',
-      currentName: 'src',
-      name: 'sources',
-    })
-    expect(result.path).toBe('/home/ada/sources')
-    expect(dirOp).toHaveBeenCalledWith('renameFolder', machineId, {
-      parentPath: '/home/ada',
-      name: 'sources',
-      currentName: 'src',
+    const row = (await o.store.machineCommands.get(asked.commandId))!
+    await o.store.transact(() => announceEnded(commandEndedContext(o.store), [row]))
+    expect(
+      (await o.store.repos.listRepoPaths(o.store.hostMachine!.id)).filter(
+        (p) => p === '/projects/new',
+      ),
+    ).toHaveLength(1)
+    expect(await o.store.effects.get(asked.id)).toMatchObject({
+      status: 'succeeded',
+      result: { path: '/projects/new', registered: true },
     })
   })
 
-  /**
-   * Repo rows are keyed `(machine_id, path)`. A rename Podium cannot follow
-   * leaves them pointing at a path that no longer exists, with no event to tell
-   * anyone — so the rename is refused BEFORE the daemon is asked to do it.
-   */
-  it('refuses a registered repo root, without asking the machine', async () => {
-    const { o, machineId } = await oracle()
-    await o.store.repos.addRepo('/home/ada/myrepo', machineId)
-    const dirOp = dirOpAnswering(o, { path: '/home/ada/renamed' })
-    await expect(
-      o.call.repos.renameFolder({
-        machineId,
-        parentPath: '/home/ada',
-        currentName: 'myrepo',
-        name: 'renamed',
-      }),
-    ).rejects.toThrow('registered in Podium')
-    expect(dirOp).not.toHaveBeenCalled()
+  it.each(
+    kinds,
+  )('%s accepts an offline machine, expires by the worker at 60 s, and never registers', async (kind) => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const offline = asMachineId('offline-folders')
+    await o.store.machines.upsertMachine({
+      id: offline,
+      name: 'Offline machine',
+      hostname: 'offline-machine',
+      tokenHash: 'test',
+      ownerUserId: firstAdminMemberId(),
+      assignment: { server: false, agentExecution: true },
+    })
+    const before = Date.now()
+    const asked = await create(o, kind, 'new', offline)
+    const row = await o.store.machineCommands.get(asked.commandId)
+    expect(asked.reply.outcome).toBe('applied')
+    expect(row?.state).toBe('waiting')
+    expect(row!.startBy).toBeGreaterThanOrEqual(before + FOLDER_START_BY_MS)
+    expect(await o.store.effects.get(asked.id)).toMatchObject({
+      status: 'pending',
+      machineId: row!.machineId,
+    })
+    await o.store.transact(() => expireDueCommands(o.store, 100, { now: () => row!.startBy! - 1 }))
+    expect((await o.store.machineCommands.get(asked.commandId))!.state).toBe('waiting')
+    await o.store.transact(() => expireDueCommands(o.store, 100, { now: () => row!.startBy! + 1 }))
+    expect(await o.store.effects.get(asked.id)).toMatchObject({
+      status: 'expired',
+      error: { code: 'start-by-passed' },
+    })
+    expect(await o.store.repos.listRepoPaths(row!.machineId)).not.toContain('/projects/new')
   })
 
-  it('refuses a folder that merely CONTAINS a registered repo', async () => {
-    const { o, machineId } = await oracle()
-    await o.store.repos.addRepo('/home/ada/code/myrepo', machineId)
-    const dirOp = dirOpAnswering(o, { path: '/home/ada/renamed' })
-    await expect(
-      o.call.repos.renameFolder({
-        machineId,
-        parentPath: '/home/ada',
-        currentName: 'code',
-        name: 'work',
-      }),
-    ).rejects.toThrow('/home/ada/code/myrepo')
-    expect(dirOp).not.toHaveBeenCalled()
+  it('startBy does not expire a handed-over command; cancellation refuses a running command', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const asked = await create(o, 'folder.create')
+    const row = (await o.store.machineCommands.get(asked.commandId))!
+    const { epoch } = await o.store.machineCommands.heads(row.machineId, Date.now())
+    await o.store.transact(async () => {
+      await o.store.machineCommands.handOver({
+        id: row.id,
+        afterSeq: row.seq - 1,
+        epoch,
+        bodyJson: row.bodyJson,
+        now: Date.now(),
+      })
+      await o.reg.machineCommands.reportStarted(row.machineId, { id: row.id, epoch })
+    })
+    await o.store.transact(() => expireDueCommands(o.store, 100, { now: () => row.startBy! + 1 }))
+    expect((await o.store.machineCommands.get(row.id))!.state).toBe('running')
+    expect((await submit(o, 'effects.cancel', { id: asked.id })).outcome).toBe('rejected')
+    expect((await o.store.machineCommands.get(row.id))!.cancelRequested).toBe(false)
   })
-})
 
-describe('the stranded-registration rule', () => {
-  /** The counterfactual for the prefix check: `/home/ada/codex` is not inside
-   *  `/home/ada/code`, and a naive `startsWith` would say it was. */
-  it('does not mistake a sibling with a shared prefix for a child', () => {
-    expect(strandedRefusal(['/home/ada/codex'], '/home/ada', 'code')).toBeUndefined()
+  it.each(
+    kinds,
+  )('%s cancels before hand-over and ends on machine deletion without a registration', async (kind) => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const asked = await create(o, kind)
+    expect((await submit(o, 'effects.cancel', { id: asked.id })).outcome).toBe('applied')
+    expect(await o.store.effects.get(asked.id)).toMatchObject({ status: 'cancelled' })
+    const waiting = await create(o, kind, 'other')
+    await o.store.transact(() => o.reg.machineCommands.onMachineDeleted(o.store.hostMachine!.id))
+    expect(await o.store.effects.get(waiting.id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'machine-deleted' },
+    })
+    expect(await o.store.repos.listRepoPaths(o.store.hostMachine!.id)).not.toContain(
+      '/projects/other',
+    )
   })
 
   it.each([
-    ['/home/ada', '/home/ada/myrepo', '/home/ada/myrepo/nested'],
-    ['C:\\Users\\Ada', 'c:/USERS/ada/myrepo', 'C:\\Users\\Ada\\myrepo\\nested'],
-  ])('machine paths: folder rename protects repo registrations under %s', (parentPath, root, child) => {
-    for (const registered of [root, child]) {
-      expect(strandedRefusal([registered], parentPath, 'myrepo')).toMatch(/registered/)
-    }
+    '/projects/old',
+    '/projects/old/nested',
+  ])('refuses a rename stranding %s before any command row exists', async (path) => {
+    const o = await makeOracle({ machineCommandMark: false })
+    await o.store.repos.addRepo(path, o.store.hostMachine!.id)
+    const asked = await create(o, 'folder.rename')
+    expect(asked.reply).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict', message: expect.stringContaining('registered') },
+    })
+    expect(await o.store.machineCommands.get(asked.commandId)).toBeUndefined()
+  })
+
+  it('a registration refusal settles the visible record; a missing flow row does not throw', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const asked = await create(o, 'repo.create')
+    await endCommandAsMachine(o.store, asked.commandId, {
+      state: 'succeeded',
+      result: { path: 'relative/path' },
+    })
+    expect(await o.store.effects.get(asked.id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'path-invalid' },
+    })
+    const handler = machineCommandKinds.get('repo.create')!.status!.ended!
+    const { viewOfRow } = await import('../machine-commands')
+    const command = viewOfRow((await o.store.machineCommands.get(asked.commandId))!)
+    await expect(
+      o.store.transact(() =>
+        handler({ ...command, id: 'effect:missing' }, commandEndedContext(o.store)),
+      ),
+    ).resolves.toBeUndefined()
+  })
+
+  it('the old routes wait on the saved record and return the machine refusal sentence', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const pending = o.call.repos.createFolder({
+      machineId: o.store.hostMachine!.id,
+      parentPath: '/projects',
+      name: 'new',
+    })
+    // Attach the rejection before delivering its failure.
+    const answer = pending.catch((error: unknown) => error)
+    const { vi } = await import('vitest')
+    let id: string | undefined
+    await vi.waitFor(async () => {
+      id = (await o.store.machineCommands.openOfKind(o.store.hostMachine!.id, 'folder.create'))[0]
+        ?.id
+      expect(id).toBeDefined()
+    })
+    await endCommandAsMachine(o.store, id!, {
+      state: 'failed',
+      reason: 'dir-op',
+      result: { error: 'Podium cannot write to this folder' },
+    })
+    expect(await answer).toMatchObject({
+      message: 'Podium cannot write to this folder',
+      code: 'BAD_REQUEST',
+    })
+  })
+})
+
+describe('folder path guards', () => {
+  it('does not strand siblings with a shared prefix', () =>
+    expect(strandedRefusal(['/projects/older'], '/projects', 'old')).toBeUndefined())
+  it('handles Windows paths and bounds partitions', () => {
+    expect(strandedRefusal(['c:/USERS/person/old/nested'], 'C:\\Users\\person', 'old')).toContain(
+      'registered',
+    )
+    expect(
+      folderCommandPartition('machine' as MachineId, '/a'.repeat(1000)).length,
+    ).toBeLessThanOrEqual(512)
   })
 })

@@ -83,6 +83,8 @@ export interface CommandKindDefinition<Body = unknown> {
   /** Do all the work. A throw ends the command `failed` with the error's message. */
   readonly run: (body: Body, context: CommandRunContext) => Promise<CommandRunOutcome>
   readonly onRestart: CommandRestartRule<Body>
+  /** Optional cleanup after the runner has durably saved the result and its report. */
+  readonly resultSaved?: (body: Body, context: CommandRunContext) => Promise<void>
   /**
    * Evaluate the command's `run_if` with this machine's own facts, just before it starts.
    * False ends the command `skipped`. A kind without it cannot take a command with a condition.

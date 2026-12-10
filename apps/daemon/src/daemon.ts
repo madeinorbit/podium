@@ -34,6 +34,7 @@ import {
   MachineCommandRunner,
   machineCommandKinds,
 } from './machine-commands'
+import { registerFolderCommands } from './machine-commands/folders'
 import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
@@ -225,6 +226,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // This daemon's kinds: the host registers the ones that need its sessions (POD-7675); the rest
   // come from module load.
   const commandKinds = createCommandKinds(machineCommandKinds)
+  registerFolderCommands(commandKinds, { stateDir: instance.runtimeDir })
   const machineCommands = new MachineCommandRunner({
     store: openMachineCommandStore(reportStore.db, reportStore),
     kinds: commandKinds,

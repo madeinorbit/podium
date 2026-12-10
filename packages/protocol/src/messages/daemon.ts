@@ -5,7 +5,7 @@ import { ApprovalExecResultMessage } from './approvals'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
-import { DirOpResultMessage, RepoOpResultMessage } from './discovery'
+import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage, ImageUploadResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import {
@@ -121,7 +121,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ReattachFailedMessage,
   SessionKillResultMessage,
   AgentContextMessage,
-  DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,
   TranscriptDeltaMessage,

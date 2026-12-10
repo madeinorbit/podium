@@ -19,6 +19,7 @@ const SRC = import.meta.dirname
 const KIND_MODULES = [
   join(SRC, 'modules/files/write-command.ts'),
   join(SRC, 'modules/repos/clone-command.ts'),
+  join(SRC, 'modules/fleet/folder-commands.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
@@ -74,6 +75,11 @@ describe('the file.write and repo.clone kinds in every role', () => {
     expect(kind?.scrubOnEnd).toBeUndefined()
     expect(kind?.status).toBeDefined()
     expect(commandStatusOf('file.write')?.title).toBe('Save file')
+    for (const name of ['folder.create', 'folder.rename', 'repo.create']) {
+      expect(machineCommandKinds.get(name)?.status?.request).toBeDefined()
+      expect(commandStatusOf(name)?.cancel).toBe('before-start')
+    }
+    expect(machineCommandKinds.get('repo.create')?.status?.ended).toBeDefined()
   })
 
   it('loading the data composition defines repo.clone, its status, its request and its end', async () => {

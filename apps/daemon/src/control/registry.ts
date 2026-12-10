@@ -16,7 +16,6 @@ import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
 import { approvalHandlers } from './approvals'
 import type { ControlHandlers, DaemonContext } from './context'
-import { discoveryHandlers } from './discovery'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
 import { handoffHandlers } from './handoff'
@@ -63,7 +62,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...sessionHandlers,
   ...runtimeHandlers,
   ...contextReadHandlers,
-  ...discoveryHandlers,
   ...transcriptHandlers,
   ...fileHandlers,
   ...execHandlers,

@@ -60,6 +60,9 @@ export const MACHINE_COMMAND_KINDS = [
   'harness.remove',
   'harness.remove-home',
   'repo.clone',
+  'folder.create',
+  'folder.rename',
+  'repo.create',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -423,3 +426,23 @@ export const MACHINE_COMMAND_CONTROL_TYPES: ReadonlySet<string> = new Set([
 ])
 
 export { jsonByteLength } from './json-bytes'
+
+/** Picker writes: the daemon resolves the parent and validates each name as one segment. */
+export const FolderCreateCommandBody = z.object({
+  machineId: z.string().min(1).max(512),
+  parentPath: z.string().max(4096),
+  name: z.string().max(4096),
+})
+export type FolderCreateCommandBody = z.infer<typeof FolderCreateCommandBody>
+export const FolderRenameCommandBody = FolderCreateCommandBody.extend({
+  currentName: z.string().max(4096),
+})
+export type FolderRenameCommandBody = z.infer<typeof FolderRenameCommandBody>
+export const RepoCreateCommandBody = FolderCreateCommandBody
+export type RepoCreateCommandBody = z.infer<typeof RepoCreateCommandBody>
+export const FolderCommandResult = z.object({
+  path: z.string().max(4096).optional(),
+  error: z.string().max(2000).optional(),
+  registered: z.boolean().optional(),
+})
+export type FolderCommandResult = z.infer<typeof FolderCommandResult>

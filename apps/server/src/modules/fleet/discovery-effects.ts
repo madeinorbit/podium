@@ -56,7 +56,9 @@ import {
   scanCheckouts,
 } from '../checkouts/query'
 import { familyState } from '../derived-family'
+import { awaitEffectSettled } from '../effects/await'
 import type { EffectOutcome } from '../effects/registry'
+import { localRefreshOf } from '../local-refresh'
 import { NO_TARGET } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
@@ -297,11 +299,21 @@ export async function runMachineEffect(
       input: { id, kind: call.kind, target, input: call.input },
     })
     if (reply.outcome !== 'applied') {
+      if (call.failedCode && reply.refusal.kind === 'conflict' && reply.refusal.message) {
+        throw new TRPCError({ code: call.failedCode('refused'), message: reply.refusal.message })
+      }
       if (cause !== undefined) throw cause
       throw refusalAsTrpcError(call.command, reply.refusal)
     }
   }
-  const row = await effects.awaitSettled(id, call.waitMs)
+  const row = await awaitEffectSettled(
+    {
+      repo: ctx.registry.sessionStore.effects,
+      localRefresh: localRefreshOf(ctx.registry.sessionStore),
+    },
+    id,
+    call.waitMs,
+  )
   if (row === undefined) {
     throw new TRPCError({
       code: 'INTERNAL_SERVER_ERROR',
@@ -322,7 +334,10 @@ export async function runMachineEffect(
         // The machine's own refusals (cannot host repositories, no GitHub CLI) are
         // the precondition answers the routes always gave.
         code: call.failedCode?.(row.error?.code) ?? 'PRECONDITION_FAILED',
-        message: row.error?.message ?? `${call.command} failed`,
+        message:
+          (row.result as { error?: string } | undefined)?.error ??
+          row.error?.message ??
+          `${call.command} failed`,
       })
     default:
       throw new TRPCError({

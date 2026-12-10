@@ -172,7 +172,6 @@ import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { registerDiscoveryEffects } from './modules/fleet/discovery-effects'
-import { registerFolderEffects } from './modules/fleet/folder-effects'
 import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
 import { registerMachineUninstallEffect } from './modules/fleet/uninstall-effect'
 import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
@@ -5582,18 +5581,11 @@ export class SessionRegistry {
       machineNames: async (ids) => await this.modules.machines.machineNames(ids),
       log: (message) => repoDiscoveryLog.info(message),
     })
-    const cloneRegistry = new RepoRegistry(this, this.store)
     registerDiscoveryEffects({
       modules: () => this.modules,
       discovery: this.repoDiscovery,
     })
-    // The folder picker's writes and a machine's update (POD-6417).
-    registerFolderEffects({
-      modules: () => this.modules,
-      register: async (path, machineId) =>
-        await cloneRegistry.add(cloneRegistry.serverWriter, path, machineId),
-      registeredPaths: async (machineId) => await cloneRegistry.list(machineId),
-    })
+    // A machine's update (POD-6417).
     registerMachineUpdateEffect({
       modules: () => this.modules,
       roleOf: async (userId) => await this.store.users.roleOf(userId),

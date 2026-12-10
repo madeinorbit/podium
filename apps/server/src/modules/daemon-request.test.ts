@@ -39,11 +39,10 @@ function harness(defaultMachine = 'm1') {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }) as ControlMessage,
       machineId: machineId ? asMachineId(machineId) : undefined,
     })
@@ -80,11 +79,10 @@ describe('correlation', () => {
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
         build: (requestId) => ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }),
       }),
     ).rejects.toThrow(/upgrade.*daemon/i)
@@ -106,11 +104,10 @@ describe('correlation', () => {
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
         build: (requestId) => ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }),
       }),
     ).rejects.toThrow('not encrypted')
@@ -148,11 +145,10 @@ describe('correlation', () => {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }) as ControlMessage,
     })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
@@ -176,11 +172,10 @@ describe('correlation', () => {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }) as ControlMessage,
     })
     const last = h.ask()
@@ -574,11 +569,10 @@ describe('a machine with no link here (POD-8023)', () => {
         onTimeout: () => ({ answer: 'timeout' }),
         ...(onOffline ? { onOffline } : {}),
         build: (requestId) => ({
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }),
         machineId: asMachineId(machineId),
       })
@@ -627,11 +621,10 @@ describe('a machine with no link here (POD-8023)', () => {
       build: async (requestId) => {
         links.delete('m1')
         return {
-          type: 'dirOpRequest',
+          type: 'repoOpRequest',
           requestId,
-          op: 'createFolder',
-          parentPath: '/tmp',
-          name: 'probe',
+          op: 'mergeFfOnly',
+          cwd: '/tmp',
         }
       },
     })
@@ -688,9 +681,6 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
       ok: false,
       error: "machine 'Laptop' is offline",
     })
-    await expect(
-      rpc.dirOp('createFolder', machineId, { parentPath: '/repo', name: 'new' }),
-    ).resolves.toEqual({ error: "machine 'Laptop' is offline" })
     expect(toMachine).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })

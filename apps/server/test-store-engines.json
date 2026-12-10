@@ -192,6 +192,7 @@
     "apps/server/src/modules/files/orphan-audit.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/files/upload-move.test.ts": "Upload move state, held worker recovery, atomic panel commits and bounded waits must hold on both store engines (POD-8109).",
     "apps/server/src/modules/files/write-command.test.ts": "A save as the machine command file.write (POD-8060): creation, refusals, expiry, cancel and abandon run through a real store and registry, which must hold on Postgres.",
+    "apps/server/src/modules/fleet/dir-ops.test.ts": "Saved folder commands, expiry, cancellation and repository registration must agree on both database engines (POD-8061).",
     "apps/server/src/modules/fleet/discovery-effects.test.ts": "Effect refresh, its statement budget and completion must hold on both database engines, independent of the cache shard.",
     "apps/server/src/modules/funnel.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/hibernation/hibernation-settings.test.ts": "Saved-record parking facts (POD-7848): session attachment refresh still reaches the machine on both engines.",

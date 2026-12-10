@@ -58,6 +58,9 @@ export const EFFECT_PUBLISHED_INPUT = {
   'issue.start': { omit: ['description', 'brief'] },
   // A save (a machine command since POD-8060) shows where and how much, never the bytes: the
   // body holds none, and its folders stay on the server.
+  'folder.create': { omit: ['machineId'] },
+  'folder.rename': { omit: ['machineId'] },
+  'repo.create': { omit: ['machineId'] },
   'file.write': {
     fields: {
       path: 'path',
@@ -177,8 +180,6 @@ export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) =>
 export const SERVED_EFFECT_KINDS: readonly string[] = [
   'approval',
   'file.write',
-  'folder.create',
-  'folder.rename',
   'folder.scan',
   'issue.addSession',
   'issue.artifactAdd',
@@ -197,7 +198,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'machine.scan',
   'machine.uninstall',
   'machine.update',
-  'repo.create',
   'server.move',
   'server.update',
   'session.answer',

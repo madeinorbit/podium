@@ -20,6 +20,7 @@ import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { userCommandPrincipal } from './command-principal'
 import { composedLedgerOf } from './composed-ledger'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
@@ -34,6 +35,7 @@ import {
   createMachineCommand,
   createMachineCommandKinds,
   expireDueCommands,
+  machineCommandKinds,
 } from './modules/machine-commands'
 import { type RegisterClonedRepoOutcome, registerClonedRepo } from './modules/repos/register-cloned'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
@@ -43,6 +45,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { serverCapabilities } from './server-mode'
 import type { InstallationFacts, ServerProcess } from './server-process-context'
 import { StoreDatabase } from './store'
+import { endCommandAsMachine } from './test-support/machine-command-end'
 import { composeData, type DataComposition } from './workspace-composition'
 
 const HOST: NonNullable<HostMachine> = { id: asMachineId('m-workspace-composition') }
@@ -334,5 +337,110 @@ describe('composeData and composeLive on SQLite', () => {
     await startInstallation(process_, api)
     machine = await composeLive(process_, api)
     expect(commandEndedContext(machine.registry.sessionStore).ledger).toBe(api.ledger)
+  })
+  it('folder requests build from api rows and register from a second worker store with no live composition', async () => {
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    const member = firstAdminMemberId()
+    const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, member, 'admin')
+    await api.store.machines.upsertMachine({
+      id: HOST.id,
+      name: 'Folder machine',
+      hostname: 'folder-machine',
+      tokenHash: 'test',
+      ownerUserId: member,
+      assignment: { server: false, agentExecution: true },
+    })
+    const make = async (id: string, name: string) => {
+      const request = machineCommandKinds.get('repo.create')!.status!.request!
+      // A DataComposition has no registry or machine link. Neither build nor authorization
+      // reads modules; the throwing proxy proves that boundary.
+      const context = {
+        store: api!.store,
+        modules: new Proxy(
+          {},
+          {
+            get: () => {
+              throw new Error('api request reached a live module')
+            },
+          },
+        ) as never,
+        staged: {},
+      }
+      const target = { kind: 'machine' as const, id: HOST.id }
+      expect(await request.allowed(target, principal, context)).toBeDefined()
+      const built = await request.build(
+        { parentPath: '/folders', name },
+        target,
+        principal,
+        context,
+      )
+      if ('kind' in built) throw new Error('folder build refused')
+      await createMachineCommand(api!.store, {
+        effectId: id,
+        kind: 'repo.create',
+        ...built,
+        onBehalfOf: member,
+      })
+      return `effect:${id}`
+    }
+    const completed = await make('eff_folder-worker', 'new')
+    const expired = await make('eff_folder-expired', 'expired')
+    await api.store.effectsSettled()
+    const workerDatabase = await StoreDatabase.open(join(stateDir, 'podium.db'), HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      migrateAtBoot: false,
+      secondWriter: true,
+    })
+    try {
+      const workerStores = recordWritingStores(workerDatabase, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      })
+      const workerStore = await workerStores.store(SELF_HOSTED_WORKSPACE_ID)
+      await endCommandAsMachine(workerStore, completed, {
+        state: 'succeeded',
+        result: { path: '/folders/new' },
+      })
+      const waiting = (await workerStore.machineCommands.get(expired))!
+      await workerStore.transact(() =>
+        expireDueCommands(workerStore, 100, { now: () => waiting.startBy! + 1 }),
+      )
+      expect(await workerStore.effects.get('eff_folder-worker')).toMatchObject({
+        status: 'succeeded',
+        result: { path: '/folders/new', registered: true },
+      })
+      expect(await workerStore.effects.get('eff_folder-expired')).toMatchObject({
+        status: 'expired',
+        error: { code: 'start-by-passed' },
+      })
+      expect(await workerStore.repos.listRepoPaths(HOST.id)).toEqual(['/folders/new'])
+      await workerStore.effectsSettled()
+      await workerStores.flush()
+    } finally {
+      await workerDatabase.close()
+    }
+    expect(await api.store.repos.listRepoPaths(HOST.id)).toEqual(['/folders/new'])
+    const forMachine = await make('eff_folder-machine', 'machine')
+    process_.memberOfRequest.install(api.memberOfRequest)
+    await startInstallation(process_, api)
+    machine = await composeLive(process_, api)
+    const row = (await api.store.machineCommands.get(forMachine))!
+    const { epoch } = await api.store.machineCommands.heads(HOST.id, Date.now())
+    await api.store.transact(async () => {
+      await api!.store.machineCommands.handOver({
+        id: row.id,
+        afterSeq: row.seq - 1,
+        epoch,
+        bodyJson: row.bodyJson,
+        now: Date.now(),
+      })
+      await machine!.registry.machineCommands.reportResult(HOST.id, {
+        epoch,
+        id: row.id,
+        state: 'succeeded',
+        result: { path: '/folders/machine' },
+      })
+    })
+    expect(await api.store.effects.get('eff_folder-machine')).toMatchObject({ status: 'succeeded' })
   })
 })

@@ -33,9 +33,7 @@ describe('commandStatusText (POD-8015)', () => {
     expect(text({ machineOnline: false, deadline: '2026-12-09T14:32:00.000Z' }).line).toBe(
       'Waiting for vega (offline); starts by 14:32, or not at all',
     )
-    expect(text({ machineOnline: true, machineName: undefined }).line).toBe(
-      'Queued on the machine',
-    )
+    expect(text({ machineOnline: true, machineName: undefined }).line).toBe('Queued on the machine')
   })
 
   it('cancelling, while it waits and while it runs', () => {
@@ -61,9 +59,7 @@ describe('commandStatusText (POD-8015)', () => {
   })
 
   it('done: the declaration names the kept branch', () => {
-    expect(
-      text({ status: 'succeeded', result: { outcome: 'freed', branch: 'issue/x' } }),
-    ).toEqual({
+    expect(text({ status: 'succeeded', result: { outcome: 'freed', branch: 'issue/x' } })).toEqual({
       title: 'Remove worktree',
       line: 'Worktree removed; branch issue/x kept',
       tone: 'success',
@@ -182,5 +178,44 @@ describe('commandStatusText (POD-8015)', () => {
       worktreeFreeStatus.reasons['in-use'],
     )
     expect(commandReasonText(undefined, 'free text')).toBeUndefined()
+  })
+})
+
+describe('folder command status (POD-8061)', () => {
+  it.each([
+    'folder.create',
+    'folder.rename',
+    'repo.create',
+  ])('%s shows waiting, Too late and the machine detail', (kind) => {
+    const view = commandStatusOf(kind)!
+    const input = { ...base, kind }
+    expect(commandStatusText(view, { ...input, machineOnline: false }).line).toContain('(offline)')
+    expect(commandStatusText(view, { ...input, status: 'expired' }).line).toContain('Too late')
+    expect(
+      commandStatusText(view, {
+        ...input,
+        status: 'failed',
+        error: { code: 'already-exists', message: '' },
+      }).line,
+    ).toBe('Failed: The folder already exists')
+    expect(
+      commandStatusText(view, {
+        ...input,
+        status: 'failed',
+        error: { code: 'dir-op', message: '' },
+        result: { error: 'The machine refused this folder' },
+      }).detail,
+    ).toContain('The machine refused this folder')
+    expect(view.cancel).toBe('before-start')
+    expect(
+      commandStatusText(view, { ...input, status: 'succeeded', result: { path: '/projects/new' } })
+        .line,
+    ).toBe(
+      kind === 'repo.create'
+        ? 'Created and registered'
+        : kind === 'folder.rename'
+          ? 'Renamed'
+          : 'Created',
+    )
   })
 })

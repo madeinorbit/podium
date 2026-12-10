@@ -16,6 +16,7 @@ export {
   defineCommandStatus,
 } from './define'
 export { fileWriteStatus } from './file-write'
+export { folderCreateStatus, folderRenameStatus, repoCreateStatus } from './folders'
 export {
   HARNESS_COMMAND_STATUSES,
   harnessBackStatus,

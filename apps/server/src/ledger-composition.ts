@@ -22,6 +22,7 @@ import './modules/files/write-command'
 // background worker.
 import './modules/machines/harness-commands'
 import './modules/repos/clone-command'
+import './modules/fleet/folder-commands'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

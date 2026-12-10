@@ -3,7 +3,11 @@ import { lstat, mkdir, realpath, rename, stat, writeFile } from 'node:fs/promise
 import { dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createLogger } from '@podium/logger'
-import type { DirOp } from '@podium/protocol'
+import { isGitLocked, retryOnGitLock } from './git/git-lock-retry'
+import { withRepoLock } from './git/repo-lock'
+
+export type DirOp = 'createFolder' | 'renameFolder' | 'createRepo'
+export type BeforeDirOp = (path: string, existedBefore: boolean, source?: string) => Promise<void>
 
 const execFileAsync = promisify(execFile)
 const log = createLogger('daemon:dir-ops')
@@ -36,6 +40,9 @@ const GIT_TIMEOUT_MS = 60_000
 
 /** A refusal the user is meant to read, as opposed to a thrown bug. */
 class DirOpError extends Error {}
+class GitLockedError extends DirOpError {
+  readonly reason = 'git-locked'
+}
 
 /** The name as it will be used: surrounding whitespace is the one thing we fix
  *  silently, because a trailing space in a folder name is never intended and is
@@ -106,14 +113,21 @@ function code(err: unknown): string | undefined {
 }
 
 /** Create `name` inside `parentPath` and return where it landed. */
-async function createFolder(parentPath: string, name: string, homePath: string): Promise<string> {
+async function createFolder(
+  parentPath: string,
+  name: string,
+  homePath: string,
+  before?: BeforeDirOp,
+): Promise<string> {
   const invalid = segmentError(name)
   if (invalid) throw new DirOpError(invalid)
   const segment = normalizeSegment(name)
   const parent = await resolveDirectory(parentPath, homePath)
   const target = join(parent, segment)
 
-  if (await occupied(target)) throw new DirOpError(`"${segment}" is already here`)
+  const existedBefore = await occupied(target)
+  await before?.(target, existedBefore)
+  if (existedBefore) throw new DirOpError(`"${segment}" is already here`)
   try {
     // Not recursive: the parent was resolved above, and a recursive mkdir would
     // quietly create a chain of folders nobody asked for if it ever were.
@@ -142,6 +156,7 @@ async function renameFolder(
   currentName: string,
   name: string,
   homePath: string,
+  before?: BeforeDirOp,
 ): Promise<string> {
   const invalidSource = segmentError(currentName)
   if (invalidSource) throw new DirOpError(invalidSource)
@@ -151,6 +166,8 @@ async function renameFolder(
   const parent = await resolveDirectory(parentPath, homePath)
   const from = join(parent, normalizeSegment(currentName))
   const to = join(parent, normalizeSegment(name))
+  const existedBefore = await occupied(to)
+  await before?.(to, existedBefore, from)
   if (from === to) return from
 
   try {
@@ -160,7 +177,7 @@ async function renameFolder(
     if (err instanceof DirOpError) throw err
     throw new DirOpError(`Could not open ${from}: ${reason(err)}`)
   }
-  if (await occupied(to)) throw new DirOpError(`"${normalizeSegment(name)}" is already here`)
+  if (existedBefore) throw new DirOpError(`"${normalizeSegment(name)}" is already here`)
 
   try {
     await rename(from, to)
@@ -174,12 +191,21 @@ async function renameFolder(
 }
 
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 1024 * 1024,
-    env,
+  const result = await retryOnGitLock(async () => {
+    try {
+      const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+        env,
+      })
+      return { ok: true, output: stdout.trim(), error: undefined as unknown }
+    } catch (error) {
+      return { ok: false, output: reason(error), error }
+    }
   })
-  return stdout.trim()
+  if (isGitLocked(result)) throw new GitLockedError(result.lockFile ?? result.output)
+  if (!result.ok) throw result.error
+  return result.output
 }
 
 /** Is this git identity field set anywhere git would read it? */
@@ -222,6 +248,7 @@ async function initRepository(
   try {
     await git(path, ['init', '-b', 'main'], env)
   } catch (err) {
+    if (err instanceof GitLockedError) throw err
     if (code(err) === 'ENOENT') {
       throw new DirOpError(`git is not installed on ${machine}`)
     }
@@ -231,6 +258,7 @@ async function initRepository(
       await git(path, ['init'], env)
       await git(path, ['symbolic-ref', 'HEAD', 'refs/heads/main'], env)
     } catch (fallbackErr) {
+      if (fallbackErr instanceof GitLockedError) throw fallbackErr
       throw new DirOpError(`Could not run git init: ${reason(fallbackErr)}`)
     }
   }
@@ -252,6 +280,7 @@ async function initRepository(
       env,
     )
   } catch (err) {
+    if (err instanceof GitLockedError) throw err
     throw new DirOpError(`Could not create the first commit: ${reason(err)}`)
   }
 }
@@ -267,29 +296,61 @@ async function initRepository(
 export async function runDirOp(
   op: DirOp,
   input: { parentPath: string; name: string; currentName?: string },
-  options: { homePath: string; machine: string; env?: NodeJS.ProcessEnv },
-): Promise<{ path?: string; error?: string }> {
+  options: { homePath: string; machine: string; env?: NodeJS.ProcessEnv; before?: BeforeDirOp },
+): Promise<{ path?: string; error?: string; reason?: string }> {
   const env = { ...(options.env ?? process.env) }
   try {
     if (op === 'renameFolder') {
       if (input.currentName === undefined) return { error: 'Nothing to rename' }
       return {
-        path: await renameFolder(input.parentPath, input.currentName, input.name, options.homePath),
+        path: await renameFolder(
+          input.parentPath,
+          input.currentName,
+          input.name,
+          options.homePath,
+          options.before,
+        ),
       }
     }
 
-    const path = await createFolder(input.parentPath, input.name, options.homePath)
-    if (op === 'createFolder') return { path }
-
-    try {
-      await initRepository(path, normalizeSegment(input.name), options.machine, env)
-    } catch (err) {
-      // The folder is real and the user can see it; report both halves.
-      return { path, error: err instanceof DirOpError ? err.message : reason(err) }
+    const create = async () => {
+      const path = await createFolder(
+        input.parentPath,
+        input.name,
+        options.homePath,
+        options.before,
+      )
+      if (op === 'createFolder') return { path }
+      try {
+        await initRepository(path, normalizeSegment(input.name), options.machine, env)
+      } catch (err) {
+        return {
+          path,
+          error: err instanceof DirOpError ? err.message : reason(err),
+          ...('reason' in Object(err)
+            ? { reason: String((err as { reason: string }).reason) }
+            : {}),
+        }
+      }
+      return { path }
     }
-    return { path }
+    if (op === 'createFolder') return await create()
+    // Take the lock before mkdir too: repo-busy has changed nothing.
+    const invalid = segmentError(input.name)
+    if (invalid) throw new DirOpError(invalid)
+    const target = join(
+      await resolveDirectory(input.parentPath, options.homePath),
+      normalizeSegment(input.name),
+    )
+    return await withRepoLock(target, create)
   } catch (err) {
-    if (err instanceof DirOpError) return { error: err.message }
+    if (err instanceof DirOpError)
+      return {
+        error: err.message,
+        ...(err instanceof GitLockedError ? { reason: err.reason } : {}),
+      }
+    if ((err as { reason?: string })?.reason === 'repo-busy')
+      return { error: reason(err), reason: 'repo-busy' }
     log.warn('dir op failed', { op, err })
     return { error: reason(err) }
   }

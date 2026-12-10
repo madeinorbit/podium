@@ -1,4 +1,5 @@
 import { memberFacts } from '../../store/fixtures/test-support'
+import { endCommandAsMachine } from '../../test-support/machine-command-end'
 /**
  * THE FLEET'S WRITES ON THE ONE WRITE PATH (POD-6417, plan Task 16).
  *
@@ -537,34 +538,48 @@ describe('the folder picker and apply-update are effect records', () => {
     const host = o.store.hostMachine!.id
     const created: string[] = []
     const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
-    const inSpan: boolean[] = []
-    vi.spyOn(o.reg.modules.rpc, 'dirOp').mockImplementation((async (
-      op: string,
-      _machine: MachineId,
-      input: { parentPath: string; name: string },
-    ) => {
-      inSpan.push(spanOpen())
-      created.push(op)
-      return { path: `${input.parentPath}/${input.name}` }
-    }) as never)
-
+    const answer = async <T>(kind: string, call: () => Promise<T>, path: string): Promise<T> => {
+      const pending = call()
+      let id: string | undefined
+      await vi.waitFor(async () => {
+        id = (await o.store.machineCommands.openOfKind(host, kind))[0]?.id
+        expect(id).toBeDefined()
+      })
+      created.push(kind)
+      await endCommandAsMachine(o.store, id!, { state: 'succeeded', result: { path } })
+      return await pending
+    }
     expect(
-      await o.call.repos.createFolder({ machineId: host, parentPath: '/abs/f', name: 'new' }),
+      await answer(
+        FOLDER_CREATE_KIND,
+        () => o.call.repos.createFolder({ machineId: host, parentPath: '/abs/f', name: 'new' }),
+        '/abs/f/new',
+      ),
     ).toEqual({ path: '/abs/f/new' })
     expect(
-      (await o.call.repos.createRepo({ machineId: host, parentPath: '/abs/f', name: 'repo' })).path,
+      (
+        await answer(
+          REPO_CREATE_KIND,
+          () => o.call.repos.createRepo({ machineId: host, parentPath: '/abs/f', name: 'repo' }),
+          '/abs/f/repo',
+        )
+      ).path,
     ).toBe('/abs/f/repo')
     expect(
-      await o.call.repos.renameFolder({
-        machineId: host,
-        parentPath: '/abs/f',
-        currentName: 'new',
-        name: 'renamed',
-      }),
+      await answer(
+        FOLDER_RENAME_KIND,
+        () =>
+          o.call.repos.renameFolder({
+            machineId: host,
+            parentPath: '/abs/f',
+            currentName: 'new',
+            name: 'renamed',
+          }),
+        '/abs/f/renamed',
+      ),
     ).toEqual({ path: '/abs/f/renamed' })
 
-    expect(created).toEqual(['createFolder', 'createRepo', 'renameFolder'])
-    expect(inSpan.every((open) => !open)).toBe(true)
+    expect(created).toEqual([FOLDER_CREATE_KIND, REPO_CREATE_KIND, FOLDER_RENAME_KIND])
     const kinds = entry.mock.calls
       .filter(([env]) => env.command === 'effects.create')
       .map(([env]) => (env.input as { kind: string }).kind)
@@ -577,14 +592,14 @@ describe('the folder picker and apply-update are effect records', () => {
     const o = await oracle()
     const host = o.store.hostMachine!.id
     await o.store.repos.addRepo('/abs/g/kept', host)
-    const dirOp = vi.spyOn(o.reg.modules.rpc, 'dirOp')
+    const before = await o.store.machineCommands.openOfKind(host, FOLDER_RENAME_KIND)
     const error = await o.call.repos
       .renameFolder({ machineId: host, parentPath: '/abs/g', currentName: 'kept', name: 'moved' })
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TRPCError)
     expect((error as TRPCError).code).toBe('PRECONDITION_FAILED')
     expect((error as TRPCError).message).toContain('is registered in Podium')
-    expect(dirOp).not.toHaveBeenCalled()
+    expect(await o.store.machineCommands.openOfKind(host, FOLDER_RENAME_KIND)).toEqual(before)
   })
 
   it('applyUpdate is a machine.update record: the feed and the grant run from it, outside the unit', async () => {

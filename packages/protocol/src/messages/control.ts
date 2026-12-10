@@ -4,7 +4,7 @@ import { ApprovalExecRequestMessage } from './approvals'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
-import { DirOpRequestMessage, RepoOpRequestMessage } from './discovery'
+import { RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage, ImageUploadRequestMessage } from './files'
 import {
   HandoffBindingFinalizeRequestMessage,
@@ -122,7 +122,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   SessionResumeRefConflictMessage,
   TranscriptMirrorReadMessage,
   SessionPriorityMessage,
-  DirOpRequestMessage,
   InputMessage,
   ResizeMessage,
   RedrawMessage,

@@ -15,12 +15,10 @@ import type {
   GitRepositoryWire,
 } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { runDirOp } from '../dir-ops'
 import { sampleHostDisk, sampleHostMemory } from '../host-metrics'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import type { MemoryAttribution } from '../memory-breakdown'
-import type { ControlHandlers, DaemonContext } from './context'
+import type { DaemonContext } from './context'
 
 const log = createLogger('daemon:discovery')
 
@@ -226,31 +224,6 @@ registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {
   }
 })
 
-/** One create/rename on this machine's disk (POD-1295) — the picker's write
- *  path. Like a browse, a refusal is a RESULT: the reason is what the user
- *  reads, so it must not be lost to an RPC timeout. */
-async function dirOp(
-  ctx: DaemonContext,
-  requestId: string,
-  msg: Extract<ControlMessage, { type: 'dirOpRequest' }>,
-): Promise<void> {
-  const result = await runDirOp(
-    msg.op,
-    {
-      parentPath: msg.parentPath,
-      name: msg.name,
-      ...(msg.currentName === undefined ? {} : { currentName: msg.currentName }),
-    },
-    { homePath: browseHomeDir(ctx.homeDir), machine: hostname() },
-  )
-  ctx.send({
-    type: 'dirOpResult',
-    requestId,
-    ...(result.path === undefined ? {} : { path: result.path }),
-    ...(result.error === undefined ? {} : { error: result.error }),
-  })
-}
-
 export async function readMemoryBreakdown(
   ctx: Pick<DaemonContext, 'sessions' | 'workerClient' | 'homeDir'>,
   roots: string[],
@@ -312,9 +285,3 @@ registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, c
     return { error: error instanceof Error ? error.message : String(error) }
   }
 })
-
-export const discoveryHandlers: Pick<ControlHandlers, 'dirOpRequest'> = {
-  dirOpRequest: (ctx, msg: Extract<ControlMessage, { type: 'dirOpRequest' }>) => {
-    void dirOp(ctx, msg.requestId, msg)
-  },
-}

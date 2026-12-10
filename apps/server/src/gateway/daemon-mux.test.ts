@@ -251,7 +251,7 @@ describe('machine scope and the writer class', () => {
     // Twenty-three `onXResult(msg)` methods collapsed into one
     // `settleDaemonReply` (POD-318), plus
     // `inspectServerTransferResult`, plus the shipping job, evidence and repair
-    // RPC replies, plus the picker's `dirOpResult` (POD-1295). The count was
+    // RPC replies. The count was
     // one BEHIND the table when this was bumped — `githubCliResult` had been
     // routed without moving the ratchet — so it is corrected here as well. This
     // pins that the collapse is total: no reply frame keeps a private door into
@@ -325,13 +325,9 @@ describe('machine scope and the writer class', () => {
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
     // File reads, git state and model enumeration answer through the shared machine-query port.
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
-    // machine queries. 46 once the Codex completion became the `codex.complete` machine query
-    // (POD-8028); the base already counted 47, the login copy (POD-8027) and other machine
-    // queries having removed their replies without moving this number. 45 with the file write's
-    // reply gone too (`file.write`, command files). 35 once the ten harness action replies went
-    // (POD-8074). 34 once a clone became the machine command `repo.clone` (POD-8082): the GitHub
-    // CLI's reply is gone.
-    expect(rpcFrames.length).toBe(34)
+    // machine queries. 34 after the Codex, file, harness and clone reply removals.
+    // Folder commands remove the directory-operation reply (POD-8061).
+    expect(rpcFrames.length).toBe(33)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

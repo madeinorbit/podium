@@ -646,19 +646,18 @@ export const repoCloneGithubHandler = async ({
 /**
  * THE PICKER'S WRITE PATH (POD-1295), as effect records (POD-6417).
  *
- * Each of these is one `dirOp` round trip to the machine that owns the disk, so
- * each is a record (`folder-effects.ts`) created through `sync.submit` as this
- * caller, run from the record and waited for here. The daemon owns validation
- * and containment; its refusal is the BAD_REQUEST it always was.
+ * Each asks for a saved machine command through effects.create and waits on its database
+ * record. Creation checks rows; offline machines keep the request waiting for up to 60 s.
  */
 const folderFailure = (code: string | undefined) =>
-  code === DIR_OP_FAILED ? ('BAD_REQUEST' as const) : ('PRECONDITION_FAILED' as const)
+  code === DIR_OP_FAILED || code === 'already-exists'
+    ? ('BAD_REQUEST' as const)
+    : ('PRECONDITION_FAILED' as const)
 
 export const repoCreateFolderHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; parentPath: string; name: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'hold folders')
   const row = await runMachineEffect(ctx, {
     command: 'repos.createFolder',
     kind: FOLDER_CREATE_KIND,
@@ -674,7 +673,6 @@ export const repoCreateRepoHandler = async ({
   ctx,
   input,
 }: FleetArgs<{ machineId: MachineId; parentPath: string; name: string }>) => {
-  await requireRepoHost(ctx, input.machineId, 'host repositories')
   const row = await runMachineEffect(ctx, {
     command: 'repos.createRepo',
     kind: REPO_CREATE_KIND,
@@ -695,22 +693,6 @@ export const repoRenameFolderHandler = async ({
   currentName: string
   name: string
 }>) => {
-  await requireRepoHost(ctx, input.machineId, 'hold folders')
-  const source = normalizeRepoPath(joinMachinePath(input.parentPath, input.currentName))
-  // The folder itself, or anything registered BELOW it: both sets of rows point
-  // at paths the rename would invalidate.
-  const stranded = (await ctx.repos.list(input.machineId)).filter((repo) =>
-    isMachinePathWithinRoot(source, repo),
-  )
-  if (stranded.length > 0) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: machinePathsEqual(stranded[0]!, source)
-        ? `${input.currentName} is registered in Podium. Remove it from your repositories first, then rename it.`
-        : `${input.currentName} holds a repository Podium has registered (${stranded[0]}). Remove it from your repositories first, then rename it.`,
-    })
-  }
-
   const row = await runMachineEffect(ctx, {
     command: 'repos.renameFolder',
     kind: FOLDER_RENAME_KIND,

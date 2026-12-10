@@ -106,7 +106,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   usageRequest: 'refuse',
   imageUploadRequest: 'refuse',
   transcriptMirrorRead: 'refuse',
-  dirOpRequest: 'refuse',
   transcriptRead: 'refuse',
   dirListRequest: 'refuse',
   serverTransferPrepareRequest: 'refuse',
