@@ -8921,8 +8921,6 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       durableLabel: 'podium-persisted-busy',
       createdAt: CLOSED_AT,
       lastActiveAt: CLOSED_AT,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: null,
       machineId: h.store.hostMachine!.id,
