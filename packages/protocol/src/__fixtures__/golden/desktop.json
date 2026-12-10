@@ -273,64 +273,6 @@
       "encoded": "{\"seq\":1,\"width\":1,\"height\":1,\"cursor\":{\"x\":1,\"y\":1},\"png\":\"png\"}"
     },
     {
-      "schema": "DesktopHomeRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "desktopHomeRequest",
-        "requestId": "requestId",
-        "person": "member-1",
-        "op": "summary"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"member-1\",\"op\":\"summary\"}"
-    },
-    {
-      "schema": "DesktopHomeRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "desktopHomeRequest",
-        "requestId": "requestId",
-        "person": "member-1",
-        "op": "summary"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"member-1\",\"op\":\"summary\"}"
-    },
-    {
-      "schema": "DesktopHomeResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "state": "ready",
-        "type": "desktopHomeResult",
-        "requestId": "requestId",
-        "ok": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"state\":\"ready\",\"type\":\"desktopHomeResult\",\"requestId\":\"requestId\",\"ok\":true}"
-    },
-    {
-      "schema": "DesktopHomeResultMessage",
-      "variant": "full",
-      "wire": {
-        "state": "ready",
-        "signedInSites": 1,
-        "error": "error",
-        "type": "desktopHomeResult",
-        "requestId": "requestId",
-        "ok": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"state\":\"ready\",\"signedInSites\":1,\"error\":\"error\",\"type\":\"desktopHomeResult\",\"requestId\":\"requestId\",\"ok\":true}"
-    },
-    {
       "schema": "DesktopInputEvent",
       "variant": "minimal",
       "wire": {

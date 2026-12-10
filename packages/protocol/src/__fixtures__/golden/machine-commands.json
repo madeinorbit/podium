@@ -3,6 +3,52 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
+      "schema": "DesktopClearSignInsCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "person": "member-1"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"person\":\"member-1\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandBody",
+      "variant": "full",
+      "wire": {
+        "person": "member-1"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"person\":\"member-1\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "state": "ready"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"ready\"}"
+    },
+    {
+      "schema": "DesktopClearSignInsCommandResult",
+      "variant": "full",
+      "wire": {
+        "state": "ready",
+        "signedInSites": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"ready\",\"signedInSites\":1,\"error\":\"error\"}"
+    },
+    {
       "schema": "FileWriteCommandBody",
       "variant": "minimal",
       "wire": {
@@ -127,6 +173,95 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "homeId": "homeId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "homeId": "homeId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"homeId\":\"homeId\"}"
+    },
+    {
+      "schema": "HomeRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "HomeRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "freedBytes": 1,
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"freedBytes\":1,\"error\":\"error\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "harness": "claude-code",
+        "fingerprint": "fingerprint"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"harness\":\"claude-code\",\"fingerprint\":\"fingerprint\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "harness": "claude-code",
+        "fingerprint": "fingerprint"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"harness\":\"claude-code\",\"fingerprint\":\"fingerprint\"}"
+    },
+    {
+      "schema": "LoginRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "LoginRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"error\":\"error\"}"
     },
     {
       "schema": "MachineChannelCommandBody",

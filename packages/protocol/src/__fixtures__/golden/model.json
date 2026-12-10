@@ -3348,12 +3348,13 @@
       "wire": {
         "machineId": "machineId",
         "homeId": "homeId",
-        "state": "in"
+        "state": "in",
+        "removalReason": "removalReason"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"machineId\":\"machineId\",\"homeId\":\"homeId\",\"state\":\"in\"}"
+      "encoded": "{\"machineId\":\"machineId\",\"homeId\":\"homeId\",\"state\":\"in\",\"removalReason\":\"removalReason\"}"
     },
     {
       "schema": "CredentialId",
@@ -3570,7 +3571,8 @@
           {
             "machineId": "homes[0].machineId",
             "homeId": "homes[0].homeId",
-            "state": "in"
+            "state": "in",
+            "removalReason": "homes[0].removalReason"
           }
         ],
         "allowedMachines": ["allowedMachines[0]"],
@@ -3611,7 +3613,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"ownerUserId\":\"ownerUserId\",\"label\":\"label\",\"type\":\"type\",\"identity\":{\"fingerprint\":\"identity.fingerprint\",\"email\":\"identity.email\",\"plan\":\"identity.plan\",\"organisation\":\"identity.organisation\",\"masked\":\"identity.masked\"},\"status\":\"ok\",\"statusReason\":\"statusReason\",\"limitReachedUntil\":\"limitReachedUntil\",\"expiresAt\":\"expiresAt\",\"verifiedAt\":\"verifiedAt\",\"homes\":[{\"machineId\":\"homes[0].machineId\",\"homeId\":\"homes[0].homeId\",\"state\":\"in\"}],\"allowedMachines\":[\"allowedMachines[0]\"],\"sessionCount\":1,\"access\":\"owner\",\"sharedWith\":[{\"grantee\":\"all-members\",\"verb\":\"use\"}],\"nativeLogin\":{\"harness\":\"claude-code\",\"machines\":[{\"id\":\"nativeLogin.machines[0].id\",\"name\":\"nativeLogin.machines[0].name\",\"state\":\"in\"}],\"required\":true,\"useOnMyMachines\":true,\"keptOn\":[{\"id\":\"nativeLogin.keptOn[0].id\",\"name\":\"nativeLogin.keptOn[0].name\"}],\"attempt\":{\"sessionId\":\"nativeLogin.attempt.sessionId\",\"machineId\":\"nativeLogin.attempt.machineId\",\"machineName\":\"nativeLogin.attempt.machineName\",\"status\":\"running\",\"error\":\"nativeLogin.attempt.error\"}}}"
+      "encoded": "{\"id\":\"id\",\"ownerUserId\":\"ownerUserId\",\"label\":\"label\",\"type\":\"type\",\"identity\":{\"fingerprint\":\"identity.fingerprint\",\"email\":\"identity.email\",\"plan\":\"identity.plan\",\"organisation\":\"identity.organisation\",\"masked\":\"identity.masked\"},\"status\":\"ok\",\"statusReason\":\"statusReason\",\"limitReachedUntil\":\"limitReachedUntil\",\"expiresAt\":\"expiresAt\",\"verifiedAt\":\"verifiedAt\",\"homes\":[{\"machineId\":\"homes[0].machineId\",\"homeId\":\"homes[0].homeId\",\"state\":\"in\",\"removalReason\":\"homes[0].removalReason\"}],\"allowedMachines\":[\"allowedMachines[0]\"],\"sessionCount\":1,\"access\":\"owner\",\"sharedWith\":[{\"grantee\":\"all-members\",\"verb\":\"use\"}],\"nativeLogin\":{\"harness\":\"claude-code\",\"machines\":[{\"id\":\"nativeLogin.machines[0].id\",\"name\":\"nativeLogin.machines[0].name\",\"state\":\"in\"}],\"required\":true,\"useOnMyMachines\":true,\"keptOn\":[{\"id\":\"nativeLogin.keptOn[0].id\",\"name\":\"nativeLogin.keptOn[0].name\"}],\"attempt\":{\"sessionId\":\"nativeLogin.attempt.sessionId\",\"machineId\":\"nativeLogin.attempt.machineId\",\"machineName\":\"nativeLogin.attempt.machineName\",\"status\":\"running\",\"error\":\"nativeLogin.attempt.error\"}}}"
     },
     {
       "schema": "CredentialView",
@@ -3637,7 +3639,8 @@
           {
             "machineId": "homes[0].machineId",
             "homeId": "homes[0].homeId",
-            "state": "out"
+            "state": "out",
+            "removalReason": "homes[0].removalReason"
           }
         ],
         "allowedMachines": ["allowedMachines[0]"],
@@ -3680,7 +3683,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"ownerUserId\":\"ownerUserId\",\"label\":\"label\",\"type\":\"type\",\"identity\":{\"fingerprint\":\"identity.fingerprint\",\"email\":\"identity.email\",\"plan\":\"identity.plan\",\"organisation\":\"identity.organisation\",\"masked\":\"identity.masked\"},\"status\":\"attention\",\"statusReason\":\"statusReason\",\"limitReachedUntil\":\"limitReachedUntil\",\"expiresAt\":\"expiresAt\",\"verifiedAt\":\"verifiedAt\",\"homes\":[{\"machineId\":\"homes[0].machineId\",\"homeId\":\"homes[0].homeId\",\"state\":\"out\"}],\"allowedMachines\":[\"allowedMachines[0]\"],\"sessionCount\":2,\"access\":\"manage\",\"sharedWith\":[{\"grantee\":{\"userId\":\"sharedWith[0].grantee.userId\"},\"verb\":\"manage\"}],\"nativeLogin\":{\"harness\":\"codex\",\"machines\":[{\"id\":\"nativeLogin.machines[0].id\",\"name\":\"nativeLogin.machines[0].name\",\"state\":\"out\"}],\"required\":false,\"useOnMyMachines\":false,\"keptOn\":[{\"id\":\"nativeLogin.keptOn[0].id\",\"name\":\"nativeLogin.keptOn[0].name\"}],\"attempt\":{\"sessionId\":\"nativeLogin.attempt.sessionId\",\"machineId\":\"nativeLogin.attempt.machineId\",\"machineName\":\"nativeLogin.attempt.machineName\",\"status\":\"refreshing\",\"error\":\"nativeLogin.attempt.error\"}}}"
+      "encoded": "{\"id\":\"id\",\"ownerUserId\":\"ownerUserId\",\"label\":\"label\",\"type\":\"type\",\"identity\":{\"fingerprint\":\"identity.fingerprint\",\"email\":\"identity.email\",\"plan\":\"identity.plan\",\"organisation\":\"identity.organisation\",\"masked\":\"identity.masked\"},\"status\":\"attention\",\"statusReason\":\"statusReason\",\"limitReachedUntil\":\"limitReachedUntil\",\"expiresAt\":\"expiresAt\",\"verifiedAt\":\"verifiedAt\",\"homes\":[{\"machineId\":\"homes[0].machineId\",\"homeId\":\"homes[0].homeId\",\"state\":\"out\",\"removalReason\":\"homes[0].removalReason\"}],\"allowedMachines\":[\"allowedMachines[0]\"],\"sessionCount\":2,\"access\":\"manage\",\"sharedWith\":[{\"grantee\":{\"userId\":\"sharedWith[0].grantee.userId\"},\"verb\":\"manage\"}],\"nativeLogin\":{\"harness\":\"codex\",\"machines\":[{\"id\":\"nativeLogin.machines[0].id\",\"name\":\"nativeLogin.machines[0].name\",\"state\":\"out\"}],\"required\":false,\"useOnMyMachines\":false,\"keptOn\":[{\"id\":\"nativeLogin.keptOn[0].id\",\"name\":\"nativeLogin.keptOn[0].name\"}],\"attempt\":{\"sessionId\":\"nativeLogin.attempt.sessionId\",\"machineId\":\"nativeLogin.attempt.machineId\",\"machineName\":\"nativeLogin.attempt.machineName\",\"status\":\"refreshing\",\"error\":\"nativeLogin.attempt.error\"}}}"
     },
     {
       "schema": "DaemonLinkPolicy",
