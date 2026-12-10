@@ -96,6 +96,7 @@ describe('the ChatGPT renewal job', () => {
       kind: 'credentials.chatgpt-renew',
       lane: 'worker',
       held: true,
+      keepHoldAtStop: true,
       holdMs: CHATGPT_RENEW_HOLD_MS,
       maxItems: 1,
       atLimit: 'drop',

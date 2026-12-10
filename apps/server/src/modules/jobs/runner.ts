@@ -237,6 +237,8 @@ export interface JobRunnerDiagnostics {
 interface ActiveRun {
   readonly hold: JobHold
   readonly held: boolean
+  /** The kind's {@link JobKindDefinition.keepHoldAtStop}. */
+  readonly keepHoldAtStop: boolean
   readonly abort: AbortController
   readonly settled: Promise<void>
 }
@@ -539,6 +541,7 @@ export class JobRunner {
     const run: ActiveRun = {
       hold,
       held,
+      keepHoldAtStop: kind.keepHoldAtStop === true,
       abort,
       // An in-process wake-up can arrive inside a reaction. Neither this run nor its
       // settlement belongs to it; a reaction job opens its own handler scope in run().
@@ -980,6 +983,8 @@ export class JobRunner {
   /**
    * Stop: no new claims; running jobs get their abort signal and `boundMs` to settle. A run
    * still going then is handed back (its row due now), and its late finish changes nothing.
+   * A kind with `keepHoldAtStop` is not handed back: its row stays held until the hold lapses,
+   * as after a crash, because an effect it already sent may still land (POD-8106).
    */
   close(boundMs = 5_000): Promise<void> {
     if (this.closing) return this.closing
@@ -1000,14 +1005,16 @@ export class JobRunner {
       ])
       if (timer) clearTimeout(timer)
       await Promise.all(
-        [...this.active].map((run) =>
-          this.database.jobs.release(run.hold).catch((error: unknown) => {
-            log.warn('a running job could not be handed back at shutdown', {
-              kind: run.hold.kind,
-              err: error,
-            })
-          }),
-        ),
+        [...this.active]
+          .filter((run) => !run.keepHoldAtStop)
+          .map((run) =>
+            this.database.jobs.release(run.hold).catch((error: unknown) => {
+              log.warn('a running job could not be handed back at shutdown', {
+                kind: run.hold.kind,
+                err: error,
+              })
+            }),
+          ),
       )
     })()
     return this.closing

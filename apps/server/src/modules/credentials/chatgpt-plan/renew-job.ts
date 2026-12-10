@@ -34,7 +34,9 @@
  *   caller is served by the next holder within about 15 s, inside its 20 s wait.
  * - An orderly worker stop (deploy, restart) does not abort a sent call: the run awaits the answer
  *   and saves it with the version check; only its finish may be refused. A stop between two
- *   retries sends nothing more.
+ *   retries sends nothing more. The stop waits only 5 s (the worker's stop bound) and OpenAI may
+ *   take 20 s: an answer later than that is lost as in the crash below. `keepHoldAtStop` leaves
+ *   the row held then, so it too is retried only after the 15 s hold, by one holder, once.
  * - The holder dies after OpenAI answered and before the save: the new refresh token is lost. The
  *   next holder calls with the old one; OpenAI may refuse it, and then the person must sign in
  *   again. This window cannot be closed from our side.
@@ -188,6 +190,7 @@ export function defineChatgptRenewJob(registry: JobKinds = jobKinds, deps: Chatg
     ...CHATGPT_RENEW,
     maxItems: 1,
     held: true,
+    keepHoldAtStop: true,
     holdMs: CHATGPT_RENEW_HOLD_MS,
     retry: { limit: 3 },
     atLimit: 'drop',

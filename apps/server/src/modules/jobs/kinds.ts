@@ -129,6 +129,13 @@ export interface JobKindDefinition<Payload = unknown> {
    */
   readonly held?: boolean
   /**
+   * At a stop, a run still going after the stop bound keeps its hold instead of being handed
+   * back due now. For a kind whose run sends an effect outside the database that cannot be
+   * called back (a token renewal): the row then waits out its hold like a crash, so no other
+   * process repeats the effect while the first may still land (POD-8106).
+   */
+  readonly keepHoldAtStop?: true
+  /**
    * TEMPORARY: the kind's work or its follow-up still needs a request to a daemon over this
    * process's link. It runs only on the main loop of a process with daemon links, measured
    * against the loop budget. `removedBy` names the task that removes the flag; the kind needs a

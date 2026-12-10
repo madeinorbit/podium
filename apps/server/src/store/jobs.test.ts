@@ -1153,6 +1153,36 @@ describe('the runner', () => {
     expect(await database.jobs.due('worker', 10)).toHaveLength(1)
   })
 
+  it('keeps the hold of a keepHoldAtStop run still going at close: the row waits out its hold, as after a crash (POD-8106)', async () => {
+    kinds.define({
+      kind: 'test.effect',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      keepHoldAtStop: true,
+      run: () => new Promise(() => {}),
+    })
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.effect',
+      key: '',
+      lane: 'worker',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    await runner.pollOnce()
+    expect(runner.diagnostics().runningHeld).toBe(1)
+    const at = performance.now()
+    await runner.close(200)
+    expect(performance.now() - at).toBeLessThan(1_000)
+    expect(await database.jobs.get('', 'test.effect', '')).toMatchObject({
+      holder: 'stopping',
+      attempt: 1,
+    })
+    expect(await database.jobs.due('worker', 10)).toHaveLength(0)
+  })
+
   it('refuses a flagged kind without its allowlist line', () => {
     expect(() =>
       createJobKinds(new Map()).define({

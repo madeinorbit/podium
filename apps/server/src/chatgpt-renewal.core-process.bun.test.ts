@@ -249,7 +249,8 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     }
     const fourth = caller(cluster)
     await until(() => refreshForms(api.openai).length === 7, 'the held renewal request')
-    const stopping = cluster.stop(await holderIndex(cluster, workers))
+    const stopped = await holderIndex(cluster, workers)
+    const stopping = cluster.stop(stopped)
     await Bun.sleep(1_000)
     release()
     await stopping
@@ -258,6 +259,34 @@ test('pg: two workers; a holder killed before or after its call, or stopped in o
     // The other worker took the released row, found the saved set and made no second call.
     expect(refreshForms(api.openai)).toHaveLength(7)
     expect(await state(cluster)).toMatchObject({ seq: 7, status: 'ok', row: null })
+    await cluster.start(stopped)
+
+    // An orderly stop while OpenAI's answer is out longer than the worker's 5 s stop bound, and
+    // OpenAI has rotated the token (the answer never arrives). The row stays held
+    // (`keepHoldAtStop`), so nobody calls during the hold. Then one holder calls with the old
+    // token and is refused as reused, and the sign-in is marked. That is the same end as a crash
+    // after OpenAI answered.
+    expect(await step(cluster, 'respend')).toBe(8)
+    api.openai.state.tokenQueue.push(() => stalledAnswer(never), reused)
+    const fifth = caller(cluster)
+    await until(() => refreshForms(api.openai).length === 8, 'the renewal request out at the stop')
+    const stopped2 = await holderIndex(cluster, workers)
+    const stoppedAt = Date.now()
+    await cluster.stop(stopped2)
+    expect((await state(cluster)).row).toMatchObject({ holder: expect.any(String), attempt: 1 })
+    await until(() => refreshForms(api.openai).length === 9, 'the call after the hold', 40_000)
+    const calledAfterMs = Date.now() - stoppedAt
+    // Handed back at the bound, the row would have been called again about 5 s after the stop.
+    expect(calledAfterMs).toBeGreaterThanOrEqual(8_000)
+    await until(async () => (await state(cluster)).row === null, 'the marked renewal to finish')
+    expect(await state(cluster)).toMatchObject({ seq: 8, status: 'attention', row: null })
+    const fifthOutcome = await fifth
+    expect(fifthOutcome).toMatchObject({ refused: expect.any(String) })
+    await Bun.sleep(2_000)
+    expect(refreshForms(api.openai)).toHaveLength(9)
+    console.log(
+      `[POD-8106] stopped with the answer out: called again after ${calledAfterMs} ms; the caller was refused after ${fifthOutcome.ms} ms (${'refused' in fifthOutcome ? fifthOutcome.refused : ''})`,
+    )
   } catch (error) {
     throw dump(cluster, error)
   } finally {
