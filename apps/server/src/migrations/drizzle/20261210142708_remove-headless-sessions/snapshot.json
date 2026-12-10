@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "43d504d0-0b1f-48c9-88f1-af83226380f1",
+  "id": "51cad27e-300e-4ec8-8f0b-ad678710f9f3",
   "prevIds": [
-    "d8d41ddd-985d-4cd7-b719-1c71c21a841b"
+    "710b11ce-ad6f-47da-9fd7-4728024c83be"
   ],
   "ddl": [
     {
@@ -2583,6 +2583,26 @@
       "default": null,
       "generated": null,
       "name": "removed_at",
+      "entityType": "columns",
+      "table": "credential_placements"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "removal_seq",
+      "entityType": "columns",
+      "table": "credential_placements"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "removal_reason",
       "entityType": "columns",
       "table": "credential_placements"
     },
@@ -19318,7 +19338,7 @@
       "table": "credential_placements"
     },
     {
-      "value": "state IN ('present', 'removal-pending', 'removed')",
+      "value": "state IN ('present', 'removal-pending', 'removal-failed', 'removed')",
       "name": "credential_placements_state",
       "entityType": "checks",
       "table": "credential_placements"

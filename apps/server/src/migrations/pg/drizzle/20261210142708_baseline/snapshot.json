@@ -1,13 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-<<<<<<<< HEAD:apps/server/src/migrations/pg/drizzle/20261210140239_baseline/snapshot.json
-  "id": "5b7932e4-8ade-4247-8d43-d1cffdb7b628",
-|||||||| parent of b86004ab15 (Retire flagged rows before schema contraction):apps/server/src/migrations/pg/drizzle/20261210135954_baseline/snapshot.json
-  "id": "49810357-9fc2-4737-8e33-f77338623282",
-========
-  "id": "6864c0a0-2ed7-4635-8d14-079ac87a7418",
->>>>>>>> b86004ab15 (Retire flagged rows before schema contraction):apps/server/src/migrations/pg/drizzle/20261210142708_baseline/snapshot.json
+  "id": "b3be0f7e-8071-4981-8b10-a66a5b298279",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
