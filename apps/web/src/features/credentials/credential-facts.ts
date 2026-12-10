@@ -15,6 +15,7 @@ import {
   INFERENCE_ROUTES,
   isCredentialTypeId,
 } from '@podium/model'
+import { DEFAULT_HOME_ID } from '@podium/protocol'
 
 /** A recorded expiry closer than this is shown as a warning (spec §7: a warning two weeks before). */
 export const EXPIRING_SOON_DAYS = 14
@@ -91,6 +92,16 @@ export function statusLines(view: CredentialView, ctx: StatusContext): StatusLin
     if (home.state === 'removal-pending') {
       lines.push({ tone: 'warn', text: `Removal pending on ${ctx.machineName(home.machineId)}` })
     }
+    if (home.state === 'removal-failed') {
+      const where = ctx.machineName(home.machineId)
+      lines.push({
+        tone: 'warn',
+        text:
+          home.homeId === DEFAULT_HOME_ID
+            ? `A login file may remain on ${where}`
+            : `A home folder may remain on ${where}`,
+      })
+    }
   }
   if (view.status !== 'revoked' && view.nativeLogin?.required) {
     lines.push({ tone: 'warn', text: 'Machine login needed.' })
@@ -110,11 +121,12 @@ export function statusLines(view: CredentialView, ctx: StatusContext): StatusLin
 }
 
 const removalPending = (view: CredentialView): boolean =>
-  view.homes.some((home) => home.state === 'removal-pending')
+  view.homes.some((home) => home.state === 'removal-pending' || home.state === 'removal-failed')
 
 /**
  * What `credentials.list` returned, without removed credentials, except a
- * removed one a machine has not yet confirmed removing (§8: pending, visibly).
+ * removed one a machine has not yet confirmed removing (§8: pending, visibly),
+ * or whose removal failed (POD-8075: until tried again or dismissed).
  */
 export function listed(views: readonly CredentialView[]): CredentialView[] {
   return views.filter((view) => view.status !== 'revoked' || removalPending(view))
