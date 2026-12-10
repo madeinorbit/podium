@@ -463,7 +463,9 @@ async function openDaemonSocket(
   } catch (cause) {
     if (socket.readyState === WebSocket.CONNECTING) socket.once('error', () => {})
     socket.terminate()
-    throw new Error(`Could not connect daemon to Core ${route.daemonSocketUrl}`, { cause })
+    // The handshake's answer is part of the message: a test asserts the refusal's reason.
+    const why = cause instanceof Error ? `: ${cause.message}` : ''
+    throw new Error(`Could not connect daemon to Core ${route.daemonSocketUrl}${why}`, { cause })
   }
 }
 

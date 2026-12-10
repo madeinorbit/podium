@@ -1755,7 +1755,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
    */
   const servesHttpPath = (request: Request): boolean => {
     const path = routedPath(request)
-    if (path === '/health') return true
+    // `/version` is unbound and reports this process's totals (POD-8102, design point 19): every
+    // role serves it, so a test or an operator sees what a machine or worker process holds.
+    if (path === '/health' || path === '/version') return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
     return runs.api
   }

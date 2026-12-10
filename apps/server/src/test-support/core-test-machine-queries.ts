@@ -131,7 +131,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
   let detach: (() => void) | undefined
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
     if (op.op === 'worktreesChanged') {
-      registry.modules.issues.reports.store.deps.onWorktreesChanged?.(
+      live().modules.issues.reports.store.deps.onWorktreesChanged?.(
         op.repoPath,
         asMachineId(op.machineId),
       )
