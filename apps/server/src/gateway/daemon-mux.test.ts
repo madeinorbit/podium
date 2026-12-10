@@ -360,7 +360,9 @@ describe('machine scope and the writer class', () => {
     )
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
     // File reads, git state and model enumeration answer through the shared machine-query port.
-    expect(rpcFrames.length).toBe(54)
+    // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
+    // machine queries.
+    expect(rpcFrames.length).toBe(52)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
