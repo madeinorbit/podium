@@ -444,7 +444,12 @@ describe('composeData and composeLive on SQLite', () => {
     const forMachine = await make('eff_folder-machine', 'machine')
     process_.memberOfRequest.install(api.memberOfRequest)
     await startInstallation(process_, api)
-    machine = await composeLive(process_, api)
+    // Held for the test's whole life: no host, so no hold to release.
+    machine = await composeLive(process_, api, {
+      releaseData: () => {},
+      effect: async () => () => {},
+      recovery: async () => () => {},
+    })
     const row = (await api.store.machineCommands.get(forMachine))!
     const { epoch } = await api.store.machineCommands.heads(HOST.id, Date.now())
     await api.store.transact(async () => {
