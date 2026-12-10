@@ -195,9 +195,9 @@ describe('the lifecycle runtime tail waits for the outermost commit (POD-3366)',
 
   it('does not install runtime sessions for a restore the enclosing span rolled back (site 7)', async () => {
     // The restore's own half, in the opposite direction from the delete's: its
-    // apply calls `state.loadFromStore()` and `installStoredSession`, so a
-    // rolled-back restore left LIVE sessions in the map for rows the database
-    // still holds tombstoned.
+    // apply once installed the restored sessions, so a rolled-back restore left
+    // LIVE sessions in the map for rows the database still holds tombstoned. It
+    // is rows only now (POD-8313); nothing may appear in the map either way.
     const { store, registry } = await build()
     const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
       repoPath: '/repo',

@@ -19,7 +19,7 @@ import { asUserId } from '@podium/model'
 import type { ObservationInputOrigin } from '@podium/protocol'
 import type { MutationLedgerPort } from '@podium/sync'
 import { sessionsForIssue } from '../../issue-util'
-import type { SessionRow, SessionStore } from '../../store'
+import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { WriteFunnel } from '../funnel'
 import type { MachinesService } from '../machines/service'
@@ -53,12 +53,7 @@ export interface SessionMetaOpsPorts {
   failMessagesToRemovedSessions: SessionKillPorts['failMessagesToRemovedSessions']
   repository: Pick<
     SessionRepository,
-    | 'write'
-    | 'draft'
-    | 'persistDraft'
-    | 'sessionFromStoredRow'
-    | 'prepareStoredSessionInstall'
-    | 'publishSessionProjection'
+    'write' | 'draft' | 'persistDraft' | 'publishSessionProjection'
   >
   sessionTeardown: Pick<SessionTeardown, 'tryAutoArchiveStoppedObserved'>
   sessions: Map<SessionId, Session>
@@ -613,27 +608,14 @@ export class SessionMetaOps {
     }
   }
 
-  /** Prepare restoration of the sessions tombstoned by one issue deletion. The
-   *  durable rows and ledger upserts commit with the issue restore; runtime
-   *  installation follows only after that transaction succeeds. */
+  /** Prepare restoration of the sessions tombstoned by one issue deletion: rows only, in any
+   *  process (POD-8313). The rows come back `exited` (deletion ended their runtime), so a
+   *  restored session is a parked one: its row, which the boot load leaves alone and a lease
+   *  materializes on use (`residency.ts`). No process installs a session object here. */
   async prepareIssueSessionRestore(issueId: IssueId): Promise<SessionRestorePlan> {
     const rows = await this.ports.store.sessions.loadDeletedSessionsForIssue(issueId)
-    const restored: { row: SessionRow; session: Session }[] = []
-    for (const row of rows) {
-      const session = await this.ports.repository.sessionFromStoredRow(row, 'restore')
-      if (session) restored.push({ row, session })
-    }
-    // Read before apply because that post-commit closure must remain synchronous.
-    // The commit cannot change this answer: restoreDeletedForIssue updates only
-    // the sessions table, and loadFromStore does not touch offers.
-    const offers = await this.ports.store.sessions.offersOf(
-      restored.map(({ session }) => session.sessionId),
-    )
-    const installs: Awaited<ReturnType<SessionRepository['prepareStoredSessionInstall']>>[] = []
-    for (const { session } of restored)
-      installs.push(await this.ports.repository.prepareStoredSessionInstall(session, offers))
     return {
-      sessionIds: restored.map(({ session }) => session.sessionId),
+      sessionIds: rows.map((row) => row.id),
       write: async (scope) => {
         // A removal that still waits on the server is cancelled: the session is not ended when
         // its machine comes back. One handed over runs (POD-8066 point 8).
@@ -641,7 +623,6 @@ export class SessionMetaOps {
         await this.ports.store.sessions.restoreDeletedForIssue(scope, issueId)
       },
       apply: (changes, ledgerCursor) => {
-        for (const install of installs) install.apply()
         this.ports.repository.publishSessionProjection(changes, ledgerCursor)
       },
     }

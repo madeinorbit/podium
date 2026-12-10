@@ -50,21 +50,6 @@ async function fixture() {
         live.installDurableState(draft)
       },
     ),
-    sessionFromStoredRow: vi.fn<SessionMetaOpsPorts['repository']['sessionFromStoredRow']>(
-      async () => session,
-    ),
-    prepareStoredSessionInstall: vi.fn<
-      SessionMetaOpsPorts['repository']['prepareStoredSessionInstall']
-    >(async (restored, offers) => {
-      restored.offer = offers[restored.sessionId]
-      return {
-        writes: false,
-        write: async () => {},
-        apply: () => {
-          sessions.set(restored.sessionId, restored)
-        },
-      }
-    }),
     draft: vi.fn((live) => live.captureDurableState()),
     persistDraft: vi.fn(async (_writer, live, draft, write) => {
       await write?.(fixtureWriteScope())
@@ -181,34 +166,22 @@ describe('async offer persistence', () => {
     expect(ports.broadcastSessions).toHaveBeenCalledOnce()
   })
 
-  it('restores materialized sessions and their settled offer map with a synchronous apply', async () => {
+  it('restores the rows only: no session object in this process (POD-8313)', async () => {
     const { store, ops, session, sessions, repository } = await fixture()
-    await seedSessionRow(store, fixtureWriteScope(), session.toRow())
-    await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
+    await seedSessionRow(store, fixtureWriteScope(), { ...session.toRow(), status: 'live' })
     await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
-    // The offers of the restored sessions only (POD-6160), in one read.
-    const listOffers = vi.spyOn(store.sessions, 'offersOf')
     const plan = await ops.prepareIssueSessionRestore(issueId)
     expect(plan.sessionIds).toEqual([sessionId])
-    expect(listOffers).toHaveBeenCalledOnce()
-    expect(sessions.size).toBe(0)
     await plan.write(fixtureWriteScope())
-    expect(plan.apply([], 0)).toBeUndefined()
-    expect(listOffers).toHaveBeenCalledOnce()
-    expect(repository.prepareStoredSessionInstall).toHaveBeenCalledWith(session, {
-      [sessionId]: offer,
-    })
-    expect(sessions.get(sessionId)?.offer).toEqual(offer)
+    expect(plan.apply([], 7)).toBeUndefined()
+    expect(repository.publishSessionProjection).toHaveBeenCalledWith([], 7)
+    expect(sessions.size).toBe(0)
     expect(await store.sessions.loadDeletedSessionsForIssue(issueId)).toEqual([])
-  })
-
-  it('waits for row materialization and excludes an invalid restored session', async () => {
-    const { store, ops, session, repository } = await fixture()
-    await seedSessionRow(store, fixtureWriteScope(), session.toRow())
-    await store.sessions.softDeleteForIssue(fixtureWriteScope(), [sessionId], issueId, stamp)
-    repository.sessionFromStoredRow.mockResolvedValueOnce(null)
-    const plan = await ops.prepareIssueSessionRestore(issueId)
-    expect(plan.sessionIds).toEqual([])
+    // A parked row: exited, which the boot load leaves alone and a lease materializes.
+    const row = await store.sessions.getSession(sessionId)
+    expect(row?.deletedAt).toBeNull()
+    expect(row?.status).toBe('exited')
+    expect(row?.exitCode).toBeNull()
   })
 })
 

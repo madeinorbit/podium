@@ -118,12 +118,12 @@ describe('issue/session deletion lifecycle', () => {
     await registry.dispose()
   })
 
-  it('prepares restore reads before publishing and applies synchronously', async () => {
-    const { registry, store } = await registryWithDaemon()
+  it('restores rows only: the restored session is a parked row, resident nowhere (POD-8313)', async () => {
+    const { registry } = await registryWithDaemon()
     try {
       const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
         repoPath: '/repo',
-        title: 'Prepared restore',
+        title: 'Rows-only restore',
         startNow: false,
       })
       const { sessionId } = await registry.modules.sessions.createSession({
@@ -135,30 +135,18 @@ describe('issue/session deletion lifecycle', () => {
         registry.issues.reports.store.serverWriter,
         issue.id,
       )
-      const plan = await registry.modules.sessions.prepareIssueSessionRestore(issue.id)
-      expect(
-        (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
-          (s) => s.sessionId === sessionId,
-        ),
-      ).toBe(false)
-      // The apply reads nothing. (The session list reads the draft times itself
-      // since POD-8045, so the spies cover the apply alone.)
-      const times = vi
-        .spyOn(store.sessions, 'draftTimesOf')
-        .mockRejectedValue(new Error('read during apply'))
-      const docs = vi
-        .spyOn(store.sessions, 'loadDraftDocs')
-        .mockRejectedValue(new Error('read during apply'))
-      expect(plan.apply([], 1)).toBeUndefined()
-      expect(times).not.toHaveBeenCalled()
-      expect(docs).not.toHaveBeenCalled()
-      times.mockRestore()
-      docs.mockRestore()
-      expect(
-        (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
-          (s) => s.sessionId === sessionId,
-        ),
-      ).toBe(true)
+      // The follower tears the resident copy down from the tombstone.
+      await vi.waitFor(() => expect(registry.modules.sessions.sessions.has(sessionId)).toBe(false))
+      const restored = await registry.modules.issueSessionLifecycle.restoreIssue(
+        registry.issues.reports.store.serverWriter,
+        issue.id,
+      )
+      expect(restored.restoredSessionIds).toEqual([sessionId])
+      expect(registry.modules.sessions.sessions.has(sessionId)).toBe(false)
+      const listed = (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
+        (s) => s.sessionId === sessionId,
+      )
+      expect(listed?.status).toBe('exited')
     } finally {
       registry.dispose()
     }

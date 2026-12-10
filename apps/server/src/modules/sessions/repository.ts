@@ -1232,15 +1232,9 @@ export class SessionRepository {
     return changes
   }
 
-  /** Materialize one persisted row without exposing it until the caller installs it.
-   *  Restored tombstones always come back as exited: deletion killed their runtime,
-   *  so retaining a prior live/starting status would claim a PTY that no longer exists. */
-  async sessionFromStoredRow(
-    r: SessionRow,
-    mode: 'boot' | 'restore',
-    hasRuntimeTranscript = true,
-  ): Promise<Session | null> {
-    const init = storedSessionInit(r, mode, r.ownerUserId ?? (await firstAdminMemberId(this.store)))
+  /** Materialize one persisted row without exposing it until the caller installs it. */
+  async sessionFromStoredRow(r: SessionRow, hasRuntimeTranscript = true): Promise<Session | null> {
+    const init = storedSessionInit(r, r.ownerUserId ?? (await firstAdminMemberId(this.store)))
     if (!init) {
       log.warn('skipping a persisted session with an invalid agentKind', {
         sessionId: r.id,
@@ -1373,7 +1367,7 @@ export class SessionRepository {
       const hasTranscript = transcripts.has(r.id)
       // The transcript items wait for their first reader (ensureTranscript); its
       // availability is what the boot replay would have set.
-      const session = await this.sessionFromStoredRow(r, 'boot', false)
+      const session = await this.sessionFromStoredRow(r, false)
       if (!session) {
         out.set(r.id, undefined)
         continue
@@ -1482,7 +1476,7 @@ export class SessionRepository {
     let installMs = 0
     for (const r of storedRows) {
       let rowStarted = performance.now()
-      const session = await this.sessionFromStoredRow(r, 'boot')
+      const session = await this.sessionFromStoredRow(r)
       rowReadMs += performance.now() - rowStarted
       rowStarted = performance.now()
       if (!session) continue

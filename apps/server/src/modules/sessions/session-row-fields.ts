@@ -18,7 +18,7 @@ import { durableStateFromInit, storedSessionInit } from './session-record'
 
 /** The durable state a row restores as, or undefined for a row no session can be built from. */
 export function rowDurableState(row: SessionRow, owner: UserId): SessionDurableState | undefined {
-  const init = storedSessionInit(row, 'boot', row.ownerUserId ?? owner)
+  const init = storedSessionInit(row, row.ownerUserId ?? owner)
   return init === undefined ? undefined : durableStateFromInit(init)
 }
 

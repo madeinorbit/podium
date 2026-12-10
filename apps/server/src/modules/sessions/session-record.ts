@@ -207,24 +207,22 @@ export function parseWorkState(raw: string | null): WorkState | undefined {
 }
 
 /**
- * HOW A STORED ROW IS RESTORED — the one mapping the boot load, an issue
- * restore and a durable record share. `undefined` for a row whose agent kind
- * is not one this build knows (the caller logs it).
+ * HOW A STORED ROW IS RESTORED — the one mapping the boot load, a materialized
+ * parked session and a durable record share. `undefined` for a row whose agent
+ * kind is not one this build knows (the caller logs it).
  *
- * A boot restore keeps a live or starting row's status: its process may have
- * survived the restart, and the list its machine's daemon sends after its next
- * connect decides (POD-7684). An issue restore brings a tombstone back as `exited`: deletion killed its
- * runtime.
+ * A live or starting row keeps its status: its process may have survived the
+ * restart, and the list its machine's daemon sends after its next connect
+ * decides (POD-7684). An issue restore writes its tombstones back as `exited`
+ * rows (`restoreSessionsOfIssue`): deletion killed their runtime.
  */
 export function storedSessionInit(
   r: SessionRow,
-  mode: 'boot' | 'restore',
   ownerFallback: UserId,
 ): StoredSessionInit | undefined {
   const kind = AgentKind.safeParse(r.agentKind)
   if (!kind.success) return undefined
-  const reloadStatus = mode === 'restore' ? 'exited' : r.status
-  const exitCode = mode === 'restore' || r.status !== 'exited' ? null : r.exitCode
+  const exitCode = r.status !== 'exited' ? null : r.exitCode
   return {
     sessionId: r.id,
     ownerUserId: r.ownerUserId ?? ownerFallback,
@@ -242,7 +240,7 @@ export function storedSessionInit(
     lastActiveAt: r.lastActiveAt,
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
     lastResumedAt: r.lastResumedAt,
-    status: reloadStatus,
+    status: r.status,
     exitCode: exitCode ?? undefined,
     ...(exitCode === -1 && r.spawnFailure ? { spawnFailure: r.spawnFailure } : {}),
     ...(r.name ? { name: r.name } : {}),

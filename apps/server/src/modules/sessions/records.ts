@@ -467,7 +467,7 @@ export class SessionRecords {
     if (rows.some((row) => !row.ownerUserId)) fallback = await firstAdminMemberId(this.ports.store)
     const records: SessionRecord[] = []
     for (const row of rows) {
-      const init = storedSessionInit(row, 'boot', (row.ownerUserId ?? fallback) as UserId)
+      const init = storedSessionInit(row, (row.ownerUserId ?? fallback) as UserId)
       if (!init) continue
       const record = recordFromInit(init)
       if (row.stopping) record.stopping = row.stopping

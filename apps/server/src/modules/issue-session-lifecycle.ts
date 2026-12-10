@@ -284,10 +284,8 @@ export class IssueSessionLifecycle {
         await sessionPlan.write(scope)
         await issuePlan.write(scope)
       },
-      // The same argument as the delete above, in the other direction: the
-      // restore's apply INSTALLS runtime sessions and reloads the session state,
-      // and installing a live session for a restore the enclosing span can still
-      // roll back leaves the map holding sessions no row backs [POD-3366].
+      // The restore is rows only (POD-8313): the restored sessions are parked rows that no
+      // process installs; the apply publishes the committed projection.
       apply: (_result, changes) => {
         const ledgerCursor = changes.at(-1)?.seq
         if (ledgerCursor === undefined) {

@@ -126,7 +126,7 @@ describe('a runtime model change survives a server restart', () => {
       // (2) IT CAME BACK. Writing columns nothing reads is worse than not having
       // them: the value is durable and invisible, which looks identical to the
       // bug it was supposed to fix.
-      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored), 'boot')
+      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored))
       expect(rehydrated?.requestedModel).toBe('gpt-5.1-codex-max')
       expect(rehydrated?.requestedEffort).toBe('high')
       expect(rehydrated?.model).toBe('gpt-5-codex')
@@ -143,7 +143,7 @@ describe('a runtime model change survives a server restart', () => {
       await seedSessionRow({ sessions: store }, fixtureWriteScope(), launched().toRow())
 
       const stored = await store.getSession(SID)
-      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored), 'boot')
+      const rehydrated = await hydrator().sessionFromStoredRow(storedRow(stored))
 
       /**
        * ABSENT, NOT BACKFILLED FROM THE LAUNCH VALUE. "Launched as gpt-5-codex"
@@ -176,7 +176,6 @@ describe('a runtime model change survives a server restart', () => {
       // and the drift would only show on the second change to a live session.
       const rehydrated = await hydrator().sessionFromStoredRow(
         storedRow(await store.getSession(SID)),
-        'boot',
       )
       expect(rehydrated?.requestedModel).toBe('gpt-5.1-codex-max')
       expect(rehydrated?.requestedEffort).toBe('high')
