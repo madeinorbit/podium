@@ -25,6 +25,20 @@ export const ON_DEMAND_DRAIN_WAIT_MS_ENV = 'PODIUM_CORE_TEST_DRAIN_WAIT_MS'
 export const ON_DEMAND_SEQUENCE_FILE_ENV = 'PODIUM_CORE_TEST_SEQUENCE_FILE'
 /** `1`: the process measures its longest event-loop stall, reported by the `hosts` op (POD-8180). */
 export const ON_DEMAND_LOOP_STALL_ENV = 'PODIUM_CORE_TEST_LOOP_STALL'
+/**
+ * Set to `1`: the Core keeps the log records it writes from its start (the most recent 20 000),
+ * for the `logRecords` op (POD-8104).
+ */
+export const CORE_TEST_LOG_RECORDS_ENV = 'PODIUM_CORE_TEST_LOG_RECORDS'
+/** With {@link CORE_TEST_LOG_RECORDS_ENV}, the Core's background worker child writes its records here, in its log folder. */
+export const CORE_TEST_WORKER_RECORDS_FILE = 'core-test-worker-records.ndjson'
+
+/** A record the Core wrote, as the `logRecords` op answers it: its fields, `err` as text. */
+export type CoreLogRecord = Readonly<Record<string, unknown>> & {
+  readonly msg: string
+  readonly ns: string
+  readonly workspaceId?: string
+}
 
 export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId[] | undefined {
   const named = env[ON_DEMAND_WORKSPACES_ENV]
@@ -111,6 +125,22 @@ export type CoreWorkspaceOp =
   | { op: 'sealSecret'; workspaceId: string }
   /** What this process holds now. */
   | { op: 'hosts' }
+  /** The records this Core wrote whose message is one of `msgs` (POD-8104). */
+  | { op: 'logRecords'; msgs: readonly string[] }
+  /** This Core's log folder (POD-8104). */
+  | { op: 'logDir' }
+  /**
+   * A job row of the workspace, due now: of a defined kind through `scheduleJob`, or, with
+   * `unknown`, a raw row of a kind no process defines (its scan says so).
+   */
+  | {
+      op: 'scheduleJob'
+      workspaceId: string
+      kind: string
+      key: string
+      payload?: unknown
+      unknown?: boolean
+    }
 
 export interface CoreWorkspaceHosts {
   readonly data: WorkspaceHostCounts & { readonly ids: readonly string[] }

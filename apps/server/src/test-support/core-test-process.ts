@@ -63,10 +63,12 @@ import { coreDeliveryRuns, coreTestDelivery } from './core-test-delivery'
 import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch, coreTestGitWatchOnStore } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
+import { keepCoreLogRecords } from './core-test-log-records'
 import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-machine-queries'
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import {
+  CORE_TEST_LOG_RECORDS_ENV,
   ON_DEMAND_DRAIN_WAIT_MS_ENV,
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
   ON_DEMAND_HYDRATE_FAILS_ENV,
@@ -255,6 +257,8 @@ const failedLoadBackoffMs = Number(process.env[ON_DEMAND_FAILED_LOAD_BACKOFF_MS_
 const drainWaitMs = Number(process.env[ON_DEMAND_DRAIN_WAIT_MS_ENV])
 if (onDemand !== undefined) countIntervals()
 if (process.env[ON_DEMAND_LOOP_STALL_ENV] === '1') measureLoopStalls()
+// THE RECORDS THIS CORE WRITES, for a test that asks whose workspace each names (POD-8104).
+if (process.env[CORE_TEST_LOG_RECORDS_ENV] === '1') keepCoreLogRecords()
 const hydrateFails = process.env[ON_DEMAND_HYDRATE_FAILS_ENV]?.split(':')
 if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1))
 

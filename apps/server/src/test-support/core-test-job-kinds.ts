@@ -5,6 +5,8 @@
  * - `test.job` records each run as a marker row (`test.mark`, key `<job key>|<pid>|<attempt>`),
  *   in the same transaction as its finish. Its payload can make it compute (block its loop),
  *   sleep (honouring the abort signal), or write a session row a device sees.
+ * - `test.job` with `log` writes one warning record, `core test job ran`, naming `log` as
+ *   `probe` (POD-8104: whose workspace the run's records name).
  * - `test.job` with `ask` asks the machine `test.echo` first (POD-8030), through the run's
  *   `ctx.machineQueries`, and records the echoed text in its marker's key (`<job key>=<text>`).
  * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way.
@@ -14,6 +16,7 @@
  *   inserted; for a session whose id starts with `reaction-` it records its run the same way,
  *   with the key `reaction:<session id>`; any other session's run does nothing.
  */
+import { createLogger } from '@podium/logger'
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import { MACHINE_QUERY_KINDS, TEST_ECHO_QUERY } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -28,6 +31,11 @@ import { createCoreTestEffect } from './core-test-effects'
 import { codexCall } from './core-test-machine-queries'
 import { applyMailMove, MAIL_MOVE_JOB, MailMove } from './mail-move'
 import { seedSessionRow } from './session-row-seed'
+
+const log = createLogger('server:core-test-job')
+
+/** The record a `test.job` with `log` writes (POD-8104). */
+export const TEST_JOB_LOG_MSG = 'core test job ran'
 
 export const TEST_JOB = 'test.job'
 export const TEST_FLAGGED_JOB = 'test.flagged'
@@ -53,6 +61,8 @@ export const TestJobPayload = z
     issue: z.object({ issueId: z.string(), parentBranch: z.string() }).optional(),
     /** Write this session row (of the job's workspace) with the marker. */
     session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
+    /** Write one record, {@link TEST_JOB_LOG_MSG}, with this as its `probe` (POD-8104). */
+    log: z.string().optional(),
     /** Ask the machine `test.echo` with this text before the write (POD-8030). */
     ask: z.object({ machineId: z.string(), text: z.string() }).optional(),
     /** Podium's own model call on a ChatGPT login, asked as `codex.complete` (POD-8028). */
@@ -65,6 +75,11 @@ export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
   const { computeMs, sleepMs, session, effectId, issue, ask, checkoutScan, codex } = ctx.payload
+  if (ctx.payload.log !== undefined) {
+    // After an await, as a run's later records are: the context must outlive the first slice.
+    await Promise.resolve()
+    log.warn(TEST_JOB_LOG_MSG, { probe: ctx.payload.log })
+  }
   let echoed = ''
   if (codex !== undefined) {
     if (!ctx.machineQueries || !ctx.store) throw new Error('the run has no machine queries')

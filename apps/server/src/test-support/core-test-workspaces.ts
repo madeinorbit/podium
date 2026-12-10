@@ -9,12 +9,16 @@
 
 import { appendFileSync } from 'node:fs'
 import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
+import { logDir } from '@podium/runtime/run-registry'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { DataEventMap } from '../data-events'
+import { jobKinds } from '../modules/jobs/kinds'
+import { scheduleJob } from '../modules/jobs/schedule'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
 import { afterCommit, postCommit } from '../store/executor/executor'
+import { coreLogRecords } from './core-test-log-records'
 import {
   type CoreWorkspaceHosts,
   type CoreWorkspaceOp,
@@ -121,6 +125,8 @@ export function watchHostDrops(server: Server, sequenceFile?: string): void {
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {
   if (op.op === 'hosts') return hostsOf(server)
   if (op.op === 'authLogins') return authLogins
+  if (op.op === 'logRecords') return coreLogRecords(op.msgs)
+  if (op.op === 'logDir') return logDir()
   const id = asWorkspaceId(op.workspaceId)
   if (op.op === 'seedSession') {
     const held = await server.hosts.data.acquire(id, 'request')
@@ -172,6 +178,32 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
         { expiresAt: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000), fixed: false },
       )
       return { cookie: cookieOf(issued), signInId: issued.deviceSignInId }
+    } finally {
+      held.release()
+    }
+  }
+  if (op.op === 'scheduleJob') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      const database = held.workspace.store.database
+      if (op.unknown === true) {
+        await database.jobs.schedule({
+          workspace: id,
+          kind: op.kind,
+          key: op.key,
+          lane: 'worker',
+          delayMs: 0,
+          payloadJson: null,
+        })
+        return null
+      }
+      const kind = jobKinds.get(op.kind)
+      if (!kind) throw new Error(`unknown job kind ${op.kind}`)
+      return await scheduleJob(database, kind, {
+        workspaceId: id,
+        key: op.key,
+        payload: op.payload,
+      })
     } finally {
       held.release()
     }
