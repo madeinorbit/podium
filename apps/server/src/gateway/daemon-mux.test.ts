@@ -331,8 +331,9 @@ describe('machine scope and the writer class', () => {
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
     // machine queries. 46 once the Codex completion became the `codex.complete` machine query
     // (POD-8028); the base already counted 47, the login copy (POD-8027) and other machine
-    // queries having removed their replies without moving this number.
-    expect(rpcFrames.length).toBe(46)
+    // queries having removed their replies without moving this number. 45 with the file write's
+    // reply gone too (`file.write`, command files).
+    expect(rpcFrames.length).toBe(45)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
