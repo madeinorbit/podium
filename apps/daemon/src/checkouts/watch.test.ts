@@ -251,13 +251,19 @@ it('a root removed while git runs is forgotten without publishing the late look'
   const h = harness()
   await h.roots([ROOT])
   let release!: (value: { repositories: GitRepositoryWire[] }) => void
+  let started!: () => void
+  const entered = new Promise<void>((resolve) => {
+    started = resolve
+  })
   h.scan.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         release = resolve
+        started()
       }),
   )
   const look = h.watch.check()
+  await entered
   h.settings.receive({
     type: 'machineSettingDrop',
     scope: 'machine',
@@ -366,10 +372,7 @@ it('keeps a registered symlink as the key while matching the root the scanner re
     expect.objectContaining({
       path: alias,
       kind: 'repository',
-      worktrees: expect.arrayContaining([
-        expect.objectContaining({ path: alias, branch: 'main' }),
-        expect.objectContaining({ path: tree, branch: 'feature' }),
-      ]),
+      worktrees: [expect.objectContaining({ path: tree, branch: 'feature' })],
     }),
   ])
   expect(await h.watch.check()).toBe(false)
