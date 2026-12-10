@@ -2667,7 +2667,7 @@ describe('SessionRegistry', () => {
           lastResumedAt: null,
         }),
     )
-    // upsertSession now refuses an out-of-enum agentKind (write-side guard), so a
+    // insertSession refuses an out-of-enum agentKind (write-side guard), so a
     // legacy/externally-corrupted row is simulated by writing a valid row and then
     // corrupting the persisted agent_kind directly — the exact loadFromStore scenario.
     await seedRows(
