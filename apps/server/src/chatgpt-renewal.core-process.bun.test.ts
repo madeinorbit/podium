@@ -322,7 +322,11 @@ test('sqlite: one worker; held pool, no worker, a restart of every process, a ki
     await cluster.kill(0)
     await cluster.kill(1)
     for (const index of [0, 1, WORKER]) await cluster.start(index)
-    await until(async () => (await state(cluster)).seq > before, 'the due renewal after restart')
+    // The save comes before the run's finish: wait for both.
+    await until(async () => {
+      const now = await state(cluster)
+      return now.seq > before && now.row === null
+    }, 'the due renewal after restart')
     expect(await state(cluster)).toMatchObject({ seq: before + 1, status: 'ok', row: null })
 
     // Acceptance 3a, one worker: the holder is killed mid-call and replaced when it restarts.
