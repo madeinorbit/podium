@@ -85,7 +85,9 @@ export function verifiedCommonBundleBases(
  * that is different work with different risk.
  */
 // A workspace fetch's `ws-` token went with the fetch's own transfer (POD-8073: it is machine
-// commands with a command file now).
+// commands with a command file now), and the `ref-` token's producer, the workspace's base-ref
+// transfer, with the branch transfer's (POD-8071: `branch.*` commands). The member stays with the
+// pipe's type probe until the handoff, its last user, leaves the pipe.
 export type HandoffStageToken = SessionId | `ref-${string}`
 
 /**

@@ -323,7 +323,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.workspace = new SessionWorkspace({
     store,
     rpc: bag.rpc,
-    readRepo: bag.deps.readRepo,
     machineQueries: bag.deps.machineQueries,
     machines,
     issueAccess: bag.deps.issueAccess,

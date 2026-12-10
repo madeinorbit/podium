@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { assertSafeRef, repoOpCommand } from './repo-op'
 
 describe('logIssueCommits bounds [POD-1085]', () => {
@@ -134,62 +134,6 @@ describe('repoOpCommand', () => {
     ).toEqual({ error: 'clone path must be absolute' })
     expect(repoOpCommand('clone', {})).toEqual({ error: 'missing args' })
   })
-  /**
-   * POD-1405 — the object half of a handoff, for a machine that has no session to
-   * move. `git bundle create` has NO `--` protecting its rev slots, so an
-   * unguarded value like `--all` parses as an option and bundles the whole
-   * repository; and neither op may take a filesystem path shaped by a caller.
-   */
-  it('bundleCreate guards every rev slot and refuses a relative output', () => {
-    expect(
-      repoOpCommand('bundleCreate', {
-        out: '/stage/t.bundle',
-        ref: 'integration/x',
-        bases: `${'a'.repeat(40)},${'b'.repeat(40)}`,
-      }),
-    ).toEqual({
-      bin: 'git',
-      argv: [
-        'bundle',
-        'create',
-        '/stage/t.bundle',
-        'integration/x',
-        `^${'a'.repeat(40)}`,
-        `^${'b'.repeat(40)}`,
-      ],
-    })
-    // No bases is legal — a target that shares nothing gets the full history.
-    expect(repoOpCommand('bundleCreate', { out: '/stage/t.bundle', ref: 'main' })).toEqual({
-      bin: 'git',
-      argv: ['bundle', 'create', '/stage/t.bundle', 'main'],
-    })
-    // The rev slots refuse a dash rather than passing it to git as an option.
-    expect(repoOpCommand('bundleCreate', { out: '/stage/t.bundle', ref: '--all' })).toEqual({
-      error: "unsafe ref: must not start with '-' (got '--all')",
-    })
-    expect(
-      repoOpCommand('bundleCreate', { out: '/stage/t.bundle', ref: 'main', bases: '--all' }),
-    ).toEqual({ error: "unsafe base: must not start with '-' (got '--all')" })
-    expect(repoOpCommand('bundleCreate', { out: 'relative.bundle', ref: 'main' })).toEqual({
-      error: 'bundle path must be absolute',
-    })
-    expect(repoOpCommand('bundleCreate', {})).toEqual({ error: 'missing args' })
-  })
-
-  it('bundleFetch takes the bundle as a positional and guards the ref', () => {
-    expect(repoOpCommand('bundleFetch', { bundle: '/stage/t.bundle', ref: 'main' })).toEqual({
-      bin: 'git',
-      argv: ['fetch', '--', '/stage/t.bundle', 'main'],
-    })
-    expect(repoOpCommand('bundleFetch', { bundle: '/stage/t.bundle', ref: '--exec=evil' })).toEqual(
-      { error: "unsafe ref: must not start with '-' (got '--exec=evil')" },
-    )
-    expect(repoOpCommand('bundleFetch', { bundle: 'relative', ref: 'main' })).toEqual({
-      error: 'bundle path must be absolute',
-    })
-    expect(repoOpCommand('bundleFetch', {})).toEqual({ error: 'missing args' })
-  })
-
   it('worktreeAdd with and without start point (options before --, positionals after)', () => {
     expect(repoOpCommand('worktreeAdd', { path: '/r/wt', branch: 'issue/1-x' })).toEqual({
       bin: 'git',
@@ -465,56 +409,6 @@ describe('repoOpCommand against a real git scratch repo (issue #81)', () => {
     expect(r.code).not.toBe(0)
     expect(r.out).toMatch(/Not a valid object name/)
   })
-  /**
-   * POD-1405 END TO END, AGAINST REAL GIT — a commit that exists on NO shared
-   * remote reaching a second repository.
-   *
-   * This is the failure the whole issue is about: our integration branches never
-   * reach origin, so a clone on another machine cannot resolve the start point no
-   * matter how it fetches. Asserting the argv would only prove the builder agrees
-   * with itself; the claim worth pinning is that the OBJECTS actually arrive.
-   *
-   * The second repo is a fresh `git init`, NOT a clone — it shares no remote and
-   * no history with the source, which is the state a newly-provisioned machine is
-   * in and the state a fetch cannot rescue.
-   */
-  it('moves a commit into a repository that shares no remote with the source', () => {
-    const other = mkdtempSync(join(tmpdir(), 'podium-repo-op-target-'))
-    const bundle = join(other, 'transfer.bundle')
-    try {
-      git(['init', '-q', '-b', 'main'], other)
-      // A commit that exists ONLY here.
-      git([
-        '-c',
-        'user.email=t@t',
-        '-c',
-        'user.name=t',
-        'commit',
-        '-q',
-        '--allow-empty',
-        '-m',
-        'local-only',
-      ])
-      const sha = git(['rev-parse', 'HEAD']).out.trim()
-
-      // The target genuinely cannot see it — the precondition, asserted rather
-      // than assumed, so this cannot pass by the commit already being there.
-      expect(git(['cat-file', '-e', sha], other).code).not.toBe(0)
-
-      expect(run(repoOpCommand('bundleCreate', { out: bundle, ref: 'main' })).code).toBe(0)
-      const fetched = repoOpCommand('bundleFetch', { bundle, ref: 'main' })
-      if ('error' in fetched) throw new Error(`builder refused: ${fetched.error}`)
-      expect(git(fetched.argv, other).code).toBe(0)
-
-      // The object is now reachable there, which is exactly what a later
-      // `worktree add <path> <startPoint>` needs in order to resolve.
-      expect(git(['cat-file', '-e', sha], other).code).toBe(0)
-      expect(git(['rev-parse', 'FETCH_HEAD'], other).out.trim()).toBe(sha)
-    } finally {
-      rmSync(other, { recursive: true, force: true })
-    }
-  })
-
   it('happy paths still work through the -- forms', () => {
     expect(
       run(repoOpCommand('isMergedInto', { branch: 'victim', parentBranch: 'main' })).code,
@@ -526,144 +420,5 @@ describe('repoOpCommand against a real git scratch repo (issue #81)', () => {
       run(repoOpCommand('worktreeAdd', { path: wt, branch: 'issue/1-x', startPoint: 'main' })).code,
     ).toBe(0)
     expect(run(repoOpCommand('worktreeRemove', { path: wt })).code).toBe(0)
-  })
-})
-
-/**
- * bundleCreate / bundleFetch (POD-1424) — moving commits between machines.
- *
- * A second machine cannot start work on a branch whose base is on NO shared remote;
- * our own integration branches never reach origin, so a clone plus a fetch cannot
- * rescue it and the objects have to travel directly.
- *
- * TESTED AGAINST REAL GIT, not argv. An argv assertion cannot tell a working transport
- * from a plausible-looking one, and the property that matters is that a commit existing
- * ONLY in the source becomes resolvable in a target that shares no remote and no
- * history — the state a newly-provisioned machine is in.
- */
-describe('bundle verbs (POD-1424)', () => {
-  const git = (cwd: string, ...argv: string[]): string =>
-    execFileSync('git', ['-C', cwd, ...argv], { encoding: 'utf8' }).trim()
-
-  function repo(dir: string): string {
-    mkdirSync(dir, { recursive: true })
-    execFileSync('git', ['-C', dir, 'init', '-q', '-b', 'main'])
-    git(dir, 'config', 'user.email', 't@example.com')
-    git(dir, 'config', 'user.name', 'T')
-    return dir
-  }
-
-  let root: string
-  beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'podium-bundle-'))
-  })
-  afterEach(() => {
-    rmSync(root, { recursive: true, force: true })
-  })
-
-  it('moves a commit that exists ONLY in the source into a target sharing no history', () => {
-    const source = repo(join(root, 'source'))
-    writeFileSync(join(source, 'a.txt'), 'hello')
-    git(source, 'add', 'a.txt')
-    git(source, 'commit', '-qm', 'only-here')
-    const sha = git(source, 'rev-parse', 'HEAD')
-
-    // A fresh `git init` with no remote and no history — assert it CANNOT see the
-    // commit first, so the test cannot pass by the object already being present.
-    const target = repo(join(root, 'target'))
-    expect(() => git(target, 'rev-parse', '--verify', `${sha}^{commit}`)).toThrow()
-
-    const out = join(root, 'x.bundle')
-    const create = repoOpCommand('bundleCreate', { out, ref: 'main' })
-    expect(create).not.toHaveProperty('error')
-    execFileSync('git', ['-C', source, ...(create as { argv: string[] }).argv])
-
-    const fetch = repoOpCommand('bundleFetch', { bundle: out, ref: 'main' })
-    expect(fetch).not.toHaveProperty('error')
-    execFileSync('git', ['-C', target, ...(fetch as { argv: string[] }).argv])
-
-    // The object ARRIVED — this is the whole point of the pair.
-    //
-    // Watched failing by replacing bundleFetch's argv with a command that succeeds and
-    // transfers nothing. NOT by adding `--dry-run`: measured here, `git fetch --dry-run`
-    // from a BUNDLE still writes the objects into the target's store, so a --dry-run
-    // mutant leaves this green and would have "proved" the test works when it had not
-    // been exercised at all.
-    expect(git(target, 'rev-parse', '--verify', `${sha}^{commit}`)).toBe(sha)
-  })
-
-  it('bundleFetch does not create or move a branch — only the objects travel', () => {
-    const source = repo(join(root, 'source2'))
-    writeFileSync(join(source, 'a.txt'), 'hello')
-    git(source, 'add', 'a.txt')
-    git(source, 'commit', '-qm', 'c1')
-    const target = repo(join(root, 'target2'))
-    const out = join(root, 'y.bundle')
-    execFileSync('git', [
-      '-C',
-      source,
-      ...(repoOpCommand('bundleCreate', { out, ref: 'main' }) as { argv: string[] }).argv,
-    ])
-    execFileSync('git', [
-      '-C',
-      target,
-      ...(repoOpCommand('bundleFetch', { bundle: out, ref: 'main' }) as { argv: string[] }).argv,
-    ])
-    // What branch points where is the caller's business, not the transport's.
-    expect(git(target, 'branch', '--list')).toBe('')
-  })
-
-  it("REFUSES '--all', which would otherwise bundle the entire repository", () => {
-    // `git bundle create` has no `--` protecting its rev slots, so an unguarded
-    // '--all' parses as an OPTION — the whole history, to another machine.
-    expect(repoOpCommand('bundleCreate', { out: '/tmp/x.bundle', ref: '--all' })).toEqual({
-      error: expect.stringContaining('unsafe ref'),
-    })
-    expect(
-      repoOpCommand('bundleCreate', { out: '/tmp/x.bundle', ref: 'main', bases: '--all' }),
-    ).toEqual({ error: expect.stringContaining('unsafe base') })
-    expect(
-      repoOpCommand('bundleFetch', { bundle: '/tmp/x.bundle', ref: '--upload-pack=evil' }),
-    ).toEqual({ error: expect.stringContaining('unsafe ref') })
-  })
-
-  it('refuses a relative bundle path from either verb', () => {
-    expect(repoOpCommand('bundleCreate', { out: 'rel.bundle', ref: 'main' })).toEqual({
-      error: 'bundle path must be absolute',
-    })
-    expect(repoOpCommand('bundleFetch', { bundle: 'rel.bundle', ref: 'main' })).toEqual({
-      error: 'bundle path must be absolute',
-    })
-  })
-
-  it('narrows the bundle to the bases the target already proved it holds', () => {
-    const source = repo(join(root, 'source3'))
-    writeFileSync(join(source, 'a.txt'), '1')
-    git(source, 'add', 'a.txt')
-    git(source, 'commit', '-qm', 'base')
-    const base = git(source, 'rev-parse', 'HEAD')
-    writeFileSync(join(source, 'b.txt'), '2')
-    git(source, 'add', 'b.txt')
-    git(source, 'commit', '-qm', 'tip')
-
-    const full = join(root, 'full.bundle')
-    const thin = join(root, 'thin.bundle')
-    execFileSync('git', [
-      '-C',
-      source,
-      ...(repoOpCommand('bundleCreate', { out: full, ref: 'main' }) as { argv: string[] }).argv,
-    ])
-    execFileSync('git', [
-      '-C',
-      source,
-      ...(
-        repoOpCommand('bundleCreate', { out: thin, ref: 'main', bases: base }) as {
-          argv: string[]
-        }
-      ).argv,
-    ])
-    // The point of intersecting bases: a bundle that excludes what the target has is
-    // strictly smaller, and that is what makes a large shared history affordable.
-    expect(statSync(thin).size).toBeLessThan(statSync(full).size)
   })
 })

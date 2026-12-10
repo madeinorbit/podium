@@ -1,12 +1,11 @@
-import { mkdirSync, statSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { mkdirSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { githubCliList, githubCliStatus } from '../github-cli'
-import { bundleStagePath } from '../handoff-package'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
 import { registerQueryKind } from '../machine-queries/kinds'
@@ -19,30 +18,7 @@ async function runRepoOp(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'repoOpRequest' }>,
 ): Promise<void> {
-  /**
-   * THE BUNDLE OPS NAME A TRANSFER, NOT A PATH (POD-1405).
-   *
-   * The server supplies an opaque `token`; the location is derived HERE, inside
-   * the daemon's own stage directory, by the same `bundleStagePath` the chunk-write
-   * side uses — so both ends agree by construction rather than by convention, and
-   * a caller can never point either op at an arbitrary file. This mirrors the
-   * containment the chunk-READ side already enforces.
-   */
   const args = { ...(msg.args ?? {}) }
-  if (msg.op === 'bundleCreate' || msg.op === 'bundleFetch') {
-    if (!args.token) {
-      ctx.send({
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: false,
-        output: 'missing args',
-      })
-      return
-    }
-    const staged = bundleStagePath(ctx.homeDir ?? homedir(), args.token)
-    if (msg.op === 'bundleCreate') args.out = staged
-    else args.bundle = staged
-  }
   const cmd = repoOpCommand(msg.op, args)
   if ('error' in cmd) {
     ctx.send({ type: 'repoOpResult', requestId: msg.requestId, ok: false, output: cmd.error })
@@ -78,9 +54,6 @@ async function runRepoOp(
     if (msg.op === 'clone' && msg.args?.path) {
       mkdirSync(dirname(msg.args.path), { recursive: true, mode: 0o700 })
     }
-    if (msg.op === 'bundleCreate' && args.out) {
-      mkdirSync(dirname(args.out), { recursive: true, mode: 0o700 })
-    }
     const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
     if (
       ['worktreeAdd', 'worktreeAddExisting', 'worktreeAddReset', 'worktreeRemove'].includes(msg.op)
@@ -91,15 +64,7 @@ async function runRepoOp(
       type: 'repoOpResult',
       requestId: msg.requestId,
       ok: true,
-      // bundleCreate answers "<sizeBytes>\t<stagePath>" — git itself prints only a
-      // progress meter. The size drives the chunked transfer, and the PATH is
-      // echoed back the same way the handoff export echoes its own `stagePath`:
-      // only this daemon knows its home directory, so the server must be told
-      // rather than compute a path on a filesystem it cannot see.
-      output:
-        msg.op === 'bundleCreate' && args.out
-          ? `${statSync(args.out).size}\t${args.out}`
-          : `${stdout}${stderr ? `\n${stderr}` : ''}`.trim(),
+      output: `${stdout}${stderr ? `\n${stderr}` : ''}`.trim(),
     })
   } catch (err) {
     ctx.send({

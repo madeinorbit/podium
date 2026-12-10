@@ -567,8 +567,8 @@ export async function exportHandoffPackage(input: {
 /**
  * THE ONE FUNCTION THAT DECIDES WHERE A TRANSFER LANDS (POD-1405).
  *
- * Both ends of a bundle transfer must agree on a path: the chunk-write side
- * creates it on the target, and `bundleFetch` reads it there. Deriving it twice —
+ * Both ends of a package transfer must agree on a path: the chunk-write side
+ * creates it on the target, and the handoff import reads it there. Deriving it twice —
  * once per side — would make them agree by CONVENTION, which holds until someone
  * edits one. They now agree by construction.
  *

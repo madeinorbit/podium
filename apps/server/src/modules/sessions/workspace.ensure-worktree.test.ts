@@ -202,7 +202,6 @@ it.each([
   const repoOp = vi.fn(async () => ({ ok: true, output: '' }))
   const workspace = new SessionWorkspace({
     rpc: { repoOp },
-    readRepo: repoOp,
     machineQueries: { ask: async () => ({ homePath: home }) },
     store: {
       repos: {
