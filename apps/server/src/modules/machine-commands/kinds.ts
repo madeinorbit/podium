@@ -8,6 +8,7 @@
  */
 import type { MachineId, UserId } from '@podium/model'
 import type { MachineCommandKind, MachineCommandState } from '@podium/protocol/daemon'
+import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import type { ServerCommandStatus } from './command-status'
 
@@ -85,10 +86,27 @@ export class PrepareRefusal extends Error {
   }
 }
 
-/** Called in the transaction that ended the command. A throw rolls that transaction back. */
+/**
+ * What an end handler writes with (POD-8177): the workspace's store and its ledger composition in
+ * the process that ended the command, which may be any role (the machine process's report or
+ * hand-over, a cancel or a machine's removal in an api process, the background worker's expiry
+ * job). A handler takes what it writes with from here, never from a map one process's service
+ * filled. `ledger` is the data composition's (`composeData`; the job runner's
+ * `recordWritingStores` composes the same for a job's store), so a record written through it
+ * reaches client apps with the rows, in the ending transaction.
+ */
+export interface CommandEndedContext {
+  readonly store: SessionStore
+  readonly ledger: LedgerComposition
+}
+
+/**
+ * Called in the transaction that ended the command. A throw rolls that transaction back, so a
+ * handler answers every case it can expect as a value (the brief rule 3b of POD-8058).
+ */
 export type CommandEndedHandler = (
   command: MachineCommandView,
-  store: SessionStore,
+  ctx: CommandEndedContext,
 ) => Promise<void>
 
 export interface MachineCommandKinds {

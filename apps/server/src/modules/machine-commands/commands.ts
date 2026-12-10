@@ -13,6 +13,8 @@ import {
   type MachineCommandState,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
+import { composedLedgerOf } from '../../composed-ledger'
+import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { nudgeMachine } from '../machine-nudges'
@@ -22,7 +24,12 @@ import {
   insertCommandRecord,
   mintCommandEffectId,
 } from './command-status'
-import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
+import {
+  type CommandEndedContext,
+  type MachineCommandKinds,
+  type MachineCommandView,
+  machineCommandKinds,
+} from './kinds'
 import { scheduleCommandExpiry, scheduleCommandPurge } from './sweep-jobs'
 
 /**
@@ -144,14 +151,35 @@ export function viewOf(row: MachineCommandRow): MachineCommandView {
 }
 
 /**
+ * The end handlers' context over `store` (POD-8177): the store and the ledger composition this
+ * process built on it. Every role builds one before it ends a command: `composeData` (api and
+ * machine process), and the job runner's `recordWritingStores` (the background worker). It is
+ * read when a handler first asks for it, so a handler that writes no record needs none; a store
+ * with no composition then is a composition fault, never a state of the world.
+ */
+export function commandEndedContext(store: SessionStore): CommandEndedContext {
+  return {
+    store,
+    get ledger(): LedgerComposition {
+      const composition = composedLedgerOf(store)
+      if (composition === undefined) {
+        throw new Error('machine command end: no ledger composition for this store (compose it)')
+      }
+      return composition
+    },
+  }
+}
+
+/**
  * Run every `onCommandEnded` handler of each ended row, in the current transaction, and schedule
  * the removal of the rows after their retention.
  */
 export async function announceEnded(
-  store: SessionStore,
+  ctx: CommandEndedContext,
   rows: readonly MachineCommandRow[],
   kinds: MachineCommandKinds = machineCommandKinds,
 ): Promise<void> {
+  const { store } = ctx
   // Every end of a command passes here: the removal job is due when the earliest of these
   // leaves its retention (POD-7291).
   await scheduleCommandPurge(store, rows)
@@ -162,7 +190,7 @@ export async function announceEnded(
     const view = viewOf(row)
     // A kind with a status: its record ends first, then the kind's own handlers (POD-8015).
     await commandEnded(store, kind, view)
-    for (const handler of handlers) await handler(view, store)
+    for (const handler of handlers) await handler(view, ctx)
   }
 }
 
@@ -317,7 +345,7 @@ export async function cancelMachineCommand(
         now,
       })
       if (ended) {
-        await announceEnded(store, [ended], opts.kinds)
+        await announceEnded(commandEndedContext(store), [ended], opts.kinds)
         return viewOf(ended)
       }
     }

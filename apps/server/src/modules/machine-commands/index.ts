@@ -20,6 +20,7 @@ export {
   type CreatedMachineCommand,
   type CreateMachineCommandInput,
   cancelMachineCommand,
+  commandEndedContext,
   createMachineCommand,
   getMachineCommand,
   MACHINE_COMMAND_BACKLOG_MAX,
@@ -31,6 +32,7 @@ export {
 } from './commands'
 export {
   type CommandBodySchema,
+  type CommandEndedContext,
   type CommandEndedHandler,
   createMachineCommandKinds,
   defineCommandKind,

@@ -103,7 +103,7 @@ const settlers = new WeakMap<
 >()
 
 // The record ends when its command ends, in the transaction that ended it (POD-7675).
-onCommandEnded('session.interrupt', async (command, store) => {
+onCommandEnded('session.interrupt', async (command, { store }) => {
   const effectId = effectIdOfInterruptCommand(command.id)
   if (effectId === undefined) return
   await settlers.get(store)?.(command, effectId)

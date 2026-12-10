@@ -84,7 +84,7 @@ defineCommandKind<SessionRunCommandBody>({
 })
 
 // The session is settled after the commit that ended its command, where it ended.
-onCommandEnded(SESSION_RUN_KIND, async (command, store) => {
+onCommandEnded(SESSION_RUN_KIND, async (command, { store }) => {
   const h = handlers.get(store)
   if (!h) return
   afterCommit(async () => {

@@ -325,7 +325,7 @@ export function registerAccessStopHandlers(store: SessionStore, h: AccessStopHan
  * stop runs at the next turn boundary or at the ceiling. A cancel (the access came back) and an
  * expiry change nothing more. Every end clears the row's `stopping` when it names this command.
  */
-onCommandEnded(SESSION_PARK_KIND, async (command, store) => {
+onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
   const stop = accessStopOf(command)
   if (!stop) return
   // However it ended, the row no longer shows this stop (a re-order below saves its own).

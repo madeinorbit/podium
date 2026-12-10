@@ -46,7 +46,7 @@ import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
 import { commandStarted } from './command-status'
-import { announceEnded, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
+import { announceEnded, commandEndedContext, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds, PrepareRefusal } from './kinds'
 
 const log = createLogger('server:machine-commands')
@@ -217,7 +217,7 @@ export class MachineCommandService {
       resultJson: tooLarge || report.result === undefined ? null : JSON.stringify(report.result),
       now,
     })
-    if (ended) await announceEnded(this.store, [ended], this.kinds)
+    if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
   }
 
   /** The machine's socket in this process closed. */
@@ -244,7 +244,7 @@ export class MachineCommandService {
       'machine-deleted',
       now,
     )
-    await announceEnded(this.store, [...unsent, ...sent], this.kinds)
+    await announceEnded(commandEndedContext(this.store), [...unsent, ...sent], this.kinds)
     afterCommit(() => {
       this.links.delete(machineId)
     }, 'machine-commands.forget-link')
@@ -279,7 +279,7 @@ export class MachineCommandService {
         'daemon-history-replaced',
         now,
       )
-      await announceEnded(this.store, ended, this.kinds)
+      await announceEnded(commandEndedContext(this.store), ended, this.kinds)
       await this.store.machineCommands.writeHeads(
         {
           machineId,
@@ -368,7 +368,7 @@ export class MachineCommandService {
         const heads = await this.store.machineCommands.heads(machineId, now)
         if (heads.epoch !== link.epoch) return undefined
         const expired = await this.store.machineCommands.expireDueOfMachine(machineId, now)
-        await announceEnded(this.store, expired, this.kinds)
+        await announceEnded(commandEndedContext(this.store), expired, this.kinds)
         const rows = await this.store.machineCommands.waitingAbove(
           machineId,
           heads.received,
@@ -464,7 +464,7 @@ export class MachineCommandService {
         reason,
         now,
       })
-      if (ended) await announceEnded(this.store, [ended], this.kinds)
+      if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
       return undefined
     }
     if (kind.recheck && row.onBehalfOf !== null) {

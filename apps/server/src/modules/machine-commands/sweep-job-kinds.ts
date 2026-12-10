@@ -7,7 +7,7 @@
  */
 import type { SessionStore } from '../../store'
 import { type JobKind, type JobKinds, type JobOutcome, jobKinds } from '../jobs/kinds'
-import { announceEnded } from './commands'
+import { announceEnded, commandEndedContext } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 import {
   MACHINE_COMMAND_EXPIRE_JOB,
@@ -30,7 +30,7 @@ export async function expireDueCommands(
   deps: MachineCommandSweepDeps = {},
 ): Promise<JobOutcome> {
   const expired = await store.machineCommands.expireDue((deps.now ?? Date.now)(), maxItems)
-  await announceEnded(store, expired, deps.kinds ?? machineCommandKinds)
+  await announceEnded(commandEndedContext(store), expired, deps.kinds ?? machineCommandKinds)
   if (expired.length >= maxItems) return 'more'
   const next = await store.machineCommands.nextStartBy()
   return next === undefined ? 'done' : { again: { at: next } }

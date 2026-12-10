@@ -329,7 +329,7 @@ export function registerWorktreeFreeApplier(store: SessionStore, apply: Worktree
 // The result is applied in the transaction that ended the command, after its record ended
 // (POD-8015). Its end reaches the process that holds the machine's socket, or the one that
 // cancelled it: a serving process.
-onCommandEnded(WORKTREE_FREE_KIND, async (command, store) => {
+onCommandEnded(WORKTREE_FREE_KIND, async (command, { store }) => {
   // SKIPPED: a session of the worktree was being started on the machine. After this end's
   // commit "free if unused" is asked again: while that run is open it stores nothing, and the
   // run's own end asks once more. Whichever of the two ends reaches the server last finds the
@@ -373,7 +373,7 @@ function changesTheIssue(command: MachineCommandView): boolean {
 // A park of a session in a closed issue's worktree ended: the worktree may be unused now. (A
 // wake whose run failed asks from its settle, `SessionRun.settle`, once the row is put
 // back; a wake that started the session leaves it running.)
-onCommandEnded(SESSION_PARK_KIND, async (command, store) => {
+onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
   const sessionId = command.partition.startsWith('session:')
     ? asSessionId(command.partition.slice('session:'.length))
     : undefined
