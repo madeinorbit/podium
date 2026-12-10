@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { isAddressInUseError, PortInUseError, startServer } from './server'
-import { SessionStore } from './store'
+import { StoreDatabase } from './store'
 
 // Regression for issue #8: on a box where the systemd podium-server already holds
 // :18787, running the `podium` CLI tried to bind the same port. @hono/node-server's
@@ -59,7 +59,9 @@ describe('startServer port-in-use handling', () => {
     held = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     const order: string[] = []
     const dispose = SessionRegistry.prototype.dispose
-    const close = SessionStore.prototype.close
+    // The database's close (POD-8102: the data composition releases the workspace's store; the
+    // failed listen then closes the database, as a shutdown does).
+    const close = StoreDatabase.prototype.close
     const disposeSpy = vi
       .spyOn(SessionRegistry.prototype, 'dispose')
       .mockImplementation(async function (this: SessionRegistry) {
@@ -68,8 +70,8 @@ describe('startServer port-in-use handling', () => {
         await dispose.call(this)
         order.push('dispose finished')
       })
-    const closeSpy = vi.spyOn(SessionStore.prototype, 'close').mockImplementation(async function (
-      this: SessionStore,
+    const closeSpy = vi.spyOn(StoreDatabase.prototype, 'close').mockImplementation(async function (
+      this: StoreDatabase,
       persist,
     ) {
       await close.call(this, persist)
