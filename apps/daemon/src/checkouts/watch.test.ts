@@ -247,6 +247,26 @@ it('machine.refresh checks checkouts at once and answers only whether reports ch
   expect(await handler({ what: ['checkouts'] }, context)).toEqual({ changed: false })
 })
 
+it('machine.refresh preserves quota-only and combined inventory, model and checkout scopes', async () => {
+  const handler = machineQueryKinds.get('machine.refresh')?.handler
+  if (!handler) throw new Error('machine.refresh is not registered')
+  const refreshInventory = vi.fn(async () => ({ changed: true }))
+  const refreshCheckouts = vi.fn(async () => false)
+  const signal = new AbortController().signal
+  const context = { signal, refreshInventory, refreshCheckouts } as unknown as QueryRunContext
+  expect(await handler({ what: ['quota'] }, context)).toEqual({ changed: true })
+  expect(refreshInventory).toHaveBeenLastCalledWith({ what: ['quota'] }, signal)
+  expect(refreshCheckouts).not.toHaveBeenCalled()
+  expect(await handler({ what: ['quota', 'checkouts', 'models', 'inventory'] }, context)).toEqual({
+    changed: true,
+  })
+  expect(refreshInventory).toHaveBeenLastCalledWith(
+    { what: ['quota', 'models', 'inventory'] },
+    signal,
+  )
+  expect(refreshCheckouts).toHaveBeenCalledOnce()
+})
+
 it('a root removed while git runs is forgotten without publishing the late look', async () => {
   const h = harness()
   await h.roots([ROOT])

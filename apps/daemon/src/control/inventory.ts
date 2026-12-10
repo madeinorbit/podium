@@ -533,14 +533,10 @@ export async function refreshInventory(
 
 registerQueryKind(MACHINE_QUERY_KINDS.machineRefresh, async (request, ctx) => {
   let changed = false
-  if (request.what.includes('inventory') || request.what.includes('models')) {
+  const inventoryScopes = request.what.filter((what) => what !== 'checkouts')
+  if (inventoryScopes.length > 0) {
     if (!ctx.refreshInventory) throw new QueryFailure('The machine inventory probe is unavailable.')
-    changed = (
-      await ctx.refreshInventory(
-        { what: request.what.filter((what) => what !== 'checkouts') },
-        ctx.signal,
-      )
-    ).changed
+    changed = (await ctx.refreshInventory({ what: inventoryScopes }, ctx.signal)).changed
   }
   if (request.what.includes('checkouts')) {
     if (!ctx.refreshCheckouts) throw new QueryFailure('The machine checkout watch is unavailable.')
