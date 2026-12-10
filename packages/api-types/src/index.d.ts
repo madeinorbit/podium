@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, AgentKind, CredentialId, AgentPhase, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, UpdateChannel, MachinePresenceSource, TranscriptItem, ArtifactId, IssueProjection, AgentKind, CredentialId, AgentPhase, EffectRecordWire, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as _podium_protocol from '@podium/protocol';
@@ -351,14 +351,6 @@ declare const logsSetDaemonLevelInput: z.ZodObject<{
 type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
 type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
 
-interface LinearIssue {
-    identifier: string;
-    title: string;
-    state: string;
-    assignee?: string;
-    url: string;
-}
-
 interface UserAccountRow {
     id: string;
     displayName: string;
@@ -369,100 +361,6 @@ interface UserAccountRow {
     createdAt: string;
     /** ADR 9's disable-before-remove. A disabled account is not an actor. */
     disabledAt: string | null;
-}
-
-/** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
-interface DepReportRef {
-    seq: number;
-    title: string;
-    type: string;
-    closed: boolean;
-}
-/** Per-issue dependency status inside a set (epic subtree or repo) — see depReport(). */
-interface DepReportEntry {
-    id: IssueId;
-    seq: number;
-    title: string;
-    stage: string;
-    closedReason?: string | null;
-    priority: number;
-    closed: boolean;
-    blocked: boolean;
-    ready: boolean;
-    /** Outgoing deps: issues this one waits on. */
-    deps: DepReportRef[];
-    /** Incoming deps: issues waiting on this one. */
-    dependents: DepReportRef[];
-}
-
-/** One collaborator of a task (POD-6290): a member with a start or join record. */
-interface IssueCollaborator {
-    userId: UserId;
-    joinedAt: string;
-    via: IssueJoinVia | null;
-}
-
-/** One artifact's stored content, as `panelArtifactRead` answers it. */
-interface IssueArtifactContent {
-    /** 1-based position in the issue's artifact list — what the CLI prints. */
-    index: number;
-    /** Source path the artifact was added from. */
-    path: string;
-    title?: string;
-    addedAt: string;
-    artifactId: ArtifactId;
-    /** Primary file of the snapshot bundle. */
-    entry: string;
-    files: {
-        path: string;
-        size: number;
-    }[];
-    /** Relpath actually read (`entry` unless the caller asked for another). */
-    file: string;
-    contentType: string;
-    size: number;
-    /** Streaming alternative to `dataBase64`, on the same server. */
-    url: string;
-    dataBase64: string;
-}
-
-/**
- * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
- *
- * A session's seat answers one question: may it talk to the user, or does it ask a
- * coordinator? Only a session with no coordinator above it may talk to the user —
- * the top coordinator, or the lone session of a single-issue mission. Every other
- * session asks the NEAREST coordinator at or above its own issue, by issue mail.
- *
- * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
- * marker counts only while it can answer — the issue is open and the session still
- * exists unarchived — so a coordinator that is gone never leaves a session blocked
- * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
- * coordinator above it, and the top coordinator asks nobody.
- *
- * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
- * human: the person it belongs to. A coordinator counts only while it acts for that
- * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
- * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
- * Alice's task asks Bob, never the task's assignee. On a one-member instance every
- * session has the same human and nothing is skipped.
- */
-
-interface SeatCoordinator {
-    issueId: IssueId;
-    /** Human-facing ref (`POD-12`), as commands take it. */
-    ref: string;
-    title: string;
-    sessionId: SessionId;
-}
-
-/** One page of `issues.searchNormalized` (POD-7108). */
-interface IssueSearchPage {
-    hits: (IssueProjection & {
-        displayRef: string;
-    })[];
-    /** Continues the answer after the last hit; `null` when it is complete. */
-    next: string | null;
 }
 
 interface WaveMachine {
@@ -730,6 +628,69 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
  *   - `dead_letter` the target was gone; NOT delivered. */
 type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
 
+/** One artifact's stored content, as `panelArtifactRead` answers it. */
+interface IssueArtifactContent {
+    /** 1-based position in the issue's artifact list — what the CLI prints. */
+    index: number;
+    /** Source path the artifact was added from. */
+    path: string;
+    title?: string;
+    addedAt: string;
+    artifactId: ArtifactId;
+    /** Primary file of the snapshot bundle. */
+    entry: string;
+    files: {
+        path: string;
+        size: number;
+    }[];
+    /** Relpath actually read (`entry` unless the caller asked for another). */
+    file: string;
+    contentType: string;
+    size: number;
+    /** Streaming alternative to `dataBase64`, on the same server. */
+    url: string;
+    dataBase64: string;
+}
+
+/**
+ * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
+ *
+ * A session's seat answers one question: may it talk to the user, or does it ask a
+ * coordinator? Only a session with no coordinator above it may talk to the user —
+ * the top coordinator, or the lone session of a single-issue mission. Every other
+ * session asks the NEAREST coordinator at or above its own issue, by issue mail.
+ *
+ * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
+ * marker counts only while it can answer — the issue is open and the session still
+ * exists unarchived — so a coordinator that is gone never leaves a session blocked
+ * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
+ * coordinator above it, and the top coordinator asks nobody.
+ *
+ * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
+ * human: the person it belongs to. A coordinator counts only while it acts for that
+ * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
+ * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
+ * Alice's task asks Bob, never the task's assignee. On a one-member instance every
+ * session has the same human and nothing is skipped.
+ */
+
+interface SeatCoordinator {
+    issueId: IssueId;
+    /** Human-facing ref (`POD-12`), as commands take it. */
+    ref: string;
+    title: string;
+    sessionId: SessionId;
+}
+
+/** One page of `issues.searchNormalized` (POD-7108). */
+interface IssueSearchPage {
+    hits: (IssueProjection & {
+        displayRef: string;
+    })[];
+    /** Continues the answer after the last hit; `null` when it is complete. */
+    next: string | null;
+}
+
 interface SessionSpawnResult {
     sessionId: SessionId;
     agentId: string;
@@ -832,6 +793,14 @@ type ReclaimDiskEstimateState = {
     recoverableBytes: number;
     measuredAt: string;
 };
+
+interface LinearIssue {
+    identifier: string;
+    title: string;
+    state: string;
+    assignee?: string;
+    url: string;
+}
 
 /** One machine for which the setting was saved, including machines that are away. */
 interface RaisedDaemon {
@@ -1230,6 +1199,37 @@ type SignInOutcome =
  | 'attached'
 /** The credential named another account; it now names the one that signed in. */
  | 'identity-changed';
+
+/** One edge endpoint in a dep report: enough to render "#12 title (open, blocks)". */
+interface DepReportRef {
+    seq: number;
+    title: string;
+    type: string;
+    closed: boolean;
+}
+/** Per-issue dependency status inside a set (epic subtree or repo) — see depReport(). */
+interface DepReportEntry {
+    id: IssueId;
+    seq: number;
+    title: string;
+    stage: string;
+    closedReason?: string | null;
+    priority: number;
+    closed: boolean;
+    blocked: boolean;
+    ready: boolean;
+    /** Outgoing deps: issues this one waits on. */
+    deps: DepReportRef[];
+    /** Incoming deps: issues waiting on this one. */
+    dependents: DepReportRef[];
+}
+
+/** One collaborator of a task (POD-6290): a member with a start or join record. */
+interface IssueCollaborator {
+    userId: UserId;
+    joinedAt: string;
+    via: IssueJoinVia | null;
+}
 
 /**
  * ONE ACCOUNT'S TOKEN USAGE: the hour×model buckets for the last 7 days,
@@ -4287,7 +4287,7 @@ type Output_issues_get = (null) | ({
         sessionId: string & z.BRAND<"SessionId">;
         spawnFailure?: string | undefined;
         spawnedBy?: string | undefined;
-        startWait?: "cloning" | undefined;
+        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | undefined;
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
@@ -6979,13 +6979,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 repoPath?: string | undefined;
             };
             output: _podium_model.IssueGraph;
-            meta: unknown;
-        }>;
-        "integrate": TRPC.TRPCMutationProcedure<{
-            input: {
-                id: string;
-            };
-            output: Output_issues_action;
             meta: unknown;
         }>;
         "join": TRPC.TRPCMutationProcedure<{
