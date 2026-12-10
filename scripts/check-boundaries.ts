@@ -155,6 +155,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { isCompositionRoot, ROLE_RANK, serverRoleOf } from '../apps/server/src/roles'
+import { reportApiBoundary, runApiBoundary } from './api-boundary'
 import {
   applyAllowlist,
   applyManifestPolicy,
@@ -5295,6 +5296,23 @@ function main(): void {
     console.log(`${HARNESS_AMBIENT_RULE} OK (${ms}ms) — 0 new, 0 slack`)
     return
   }
+  // `--api-boundary-only` runs what a request may import (POD-8185, scripts/api-boundary.ts)
+  // alone: the lean gate runs it as `lint:api-boundary`.
+  const apiBoundary = manifestOnly ? undefined : runApiBoundary(repoRoot)
+  const apiBoundaryFailed = apiBoundary !== undefined && reportApiBoundary(apiBoundary)
+  if (process.argv.includes('--api-boundary-only')) {
+    const ms = Math.round(performance.now() - start)
+    if (apiBoundaryFailed) {
+      console.error(
+        '\nThe api boundary failed: see docs/agents/server-data.md, "What a request may import".',
+      )
+      process.exit(1)
+    }
+    console.log(
+      `api boundary OK (${ms}ms) — ${apiBoundary?.reached ?? 0} files reached, ${apiBoundary?.allowlisted ?? 0} allowlisted, 0 new`,
+    )
+    return
+  }
   const { violations, manifest } = runCheck(repoRoot)
   if (process.argv.includes('--probe')) {
     const probeSource = readFileSync(
@@ -5513,7 +5531,14 @@ function main(): void {
   const harnessFailed =
     !manifestOnly &&
     (harness.errors.length > 0 || harness.stale.length > 0 || harnessTotals.length > 0)
-  if (errors.length > 0 || stale.length > 0 || legacyFailed || harnessFailed || ambientFailed) {
+  if (
+    errors.length > 0 ||
+    stale.length > 0 ||
+    legacyFailed ||
+    harnessFailed ||
+    ambientFailed ||
+    apiBoundaryFailed
+  ) {
     process.exit(1)
   }
   const allowlisted =

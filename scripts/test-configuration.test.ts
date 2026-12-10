@@ -682,7 +682,11 @@ describe('test lane configuration', () => {
     // `vitest run` and the footer, the resolution check and this guard all vanish
     // together, which is precisely the state POD-2728 was filed about.
     expect(pkg.scripts.test).toBe(
-      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:workspace-scope && bun run lint:harness-ambient && bun run lint:public-emails && bun run lint:relation-reads && bun run audit:daemon-db && bun scripts/test-lean.ts',
+      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:workspace-scope && bun run lint:harness-ambient && bun run lint:api-boundary && bun run lint:public-emails && bun run lint:relation-reads && bun run audit:daemon-db && bun scripts/test-lean.ts',
+    )
+    // What a request may import (POD-8185): the api boundary runs on every default gate.
+    expect(pkg.scripts['lint:api-boundary']).toBe(
+      'bun scripts/check-boundaries.ts --api-boundary-only',
     )
     expect(pkg.scripts.test).not.toContain('scripts/test.ts')
     // THE SPAN-EFFECT GATE IS PART OF THE DEFAULT LANE [POD-3821]. It is in the
