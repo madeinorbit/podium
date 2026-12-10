@@ -4,6 +4,7 @@
  * owns the record; the mechanism (`service.ts`) does everything else.
  */
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
+import type { CheckoutsService } from '../checkouts/service'
 import type { GitRefWatch } from '../issues/git-ref-watch'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { MachinesService } from '../machines/service'
@@ -28,6 +29,7 @@ export interface MachineReportPorts {
     | 'reportDiagnostics'
   >
   readonly quota: QuotaReports
+  readonly checkouts?: Pick<CheckoutsService, 'applyReport'>
   readonly sessions: SessionMachineReports
   readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
   /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
@@ -265,6 +267,12 @@ export const conversationScanDiagnosticsReport = define({
   apply: (body, ctx) => ctx.ports.memory.reportDiagnostics(ctx.machineId, body.diagnostics),
 })
 
+export const repositoryCheckoutsReport = define({
+  kind: K.repositoryCheckouts,
+  subject: 'machine',
+  apply: async (body, ctx) => await ctx.ports.checkouts?.applyReport(ctx.machineId, body),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -278,6 +286,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     machineCommandResultReport,
     sessionTitleReport,
     gitRefTipReport,
+    repositoryCheckoutsReport,
     sessionActivityReport,
     sessionLastActiveReport,
     sessionModelReport,

@@ -26,7 +26,12 @@ import { deriveRepoId } from './repo-id'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import type { LinkWrites } from './test-support/core-test-machine-queries'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { reportInventoryOverSocket } from './test-support/machine-reports'
+import {
+  daemonReportHistory,
+  inventoryValueItems,
+  reportInventoryOverSocket,
+  socketReportLink,
+} from './test-support/machine-reports'
 import type { TestStoreEngine } from './test-support/pg-test-database'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
@@ -686,12 +691,15 @@ test.each([
       worktrees: [{ path: '/checkout-test/feature', branch: 'feature' }],
     }
     const machine = answering(socket, [repository])
-    await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
+    const reports = daemonReportHistory(`database-${daemon.machineId}`)
+    await reports.attach(socketReportLink(socket))
+    await reports.send(inventoryValueItems(fixtureInventory()))
     await until(
       async () => (await linkRow(cluster, 0, machineId)) !== null,
       'checkout link is visible to the api',
     )
     await cluster.client(0).repos.add.mutate({ machineId, path: repository.path })
+    await reports.send([{ kind: 'repositoryCheckouts', body: repository }])
     type Facts = {
       roots: string[]
       repos: { path: string; repoId: string; originUrl: string | null }[]
@@ -715,7 +723,7 @@ test.each([
     await until(
       async () =>
         (await facts()).checkouts.some((checkout) => checkout.path === '/checkout-test/feature'),
-      'checkout query published the worktree',
+      'checkout report published the worktree',
     )
     const memory = await cluster.client(0).machineQueries.ask.query({
       machineId,
@@ -735,7 +743,7 @@ test.each([
         }
       ).roots.sort(),
     ).toEqual([repository.path, '/checkout-test/feature'].sort())
-    expect(machine.asked.filter((q) => q.kind === 'checkout.scan').length).toBeGreaterThanOrEqual(4)
+    expect(machine.asked.filter((q) => q.kind === 'checkout.scan').length).toBeGreaterThanOrEqual(3)
     // The kind is server-only; clients enter through repository commands and effects.
     expect(
       await cluster

@@ -54,6 +54,24 @@ export { normalizeRepoPath }
  * Session places by cwd key range, per machine: `bounded` entries read
  * `from <= cwd < to`, `open` entries read `cwd >= from`.
  */
+const registeredRepositoriesRevision = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
+    .prepare(),
+)
+const raiseRegisteredRepositoriesRevision = prepared((db, t) =>
+  db
+    .insert(t.workspaceMeta)
+    .values({ workspaceId: WORKSPACE, key: sql.placeholder('key'), value: '1' })
+    .onConflictDoUpdate({
+      target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+      set: { value: sql`CAST(CAST(${t.workspaceMeta.value} AS integer) + 1 AS text)` },
+    })
+    .prepare(),
+)
+
 export interface RepoPlaces {
   readonly bounded: readonly (readonly [MachineId, string, string])[]
   readonly open: readonly (readonly [MachineId, string])[]
@@ -306,7 +324,7 @@ export class ReposRepository {
   private readonly repoWrites: {
     insertPrefixIfAbsent?: RepoWrite
     upsertPrefix?: RepoWrite
-    insertRepoIfAbsent?: RepoWrite
+    insertRepoIfAbsent?: RepoReturningWrite
     renamePath?: RepoWrite
     deleteRow?: RepoWrite
     setOrigin?: RepoWrite
@@ -656,6 +674,16 @@ export class ReposRepository {
   // Origins come only from the caller's machine-side evidence. Without one, use a
   // path-fallback id until a scan reports the origin (updateRepoOrigin upgrades it).
   // An explicit `prefix` overrides derivation (validated + uniqueness-checked, #474).
+  async registeredRevision(machineId: MachineId): Promise<number> {
+    return Number(
+      (
+        await registeredRepositoriesRevision(this.db).get({
+          key: `registered-repositories.${machineId}`,
+        })
+      )?.value ?? 1,
+    )
+  }
+
   async addRepo(
     path: string,
     machineId: MachineId,
@@ -663,8 +691,12 @@ export class ReposRepository {
     prefix?: string,
   ): Promise<void> {
     return this.sessionRecordWrite
-      ? await this.sessionRecordWrite(() => this.addRepoRows(path, machineId, originUrl, prefix))
-      : await this.addRepoRows(path, machineId, originUrl, prefix)
+      ? await this.sessionRecordWrite(() =>
+          this.createOrJoinTransaction(() => this.addRepoRows(path, machineId, originUrl, prefix)),
+        )
+      : await this.createOrJoinTransaction(() =>
+          this.addRepoRows(path, machineId, originUrl, prefix),
+        )
   }
 
   private async addRepoRows(
@@ -708,10 +740,11 @@ export class ReposRepository {
             repoId: sql.placeholder('repoId'),
             addedAt: sql.placeholder('addedAt'),
           })
-          .onConflictDoNothing(),
+          .onConflictDoNothing()
+          .returning({ path: t.repos.path }),
       ).prepare(),
     ))
-    await insertRepo(this.db).run({
+    const inserted = await insertRepo(this.db).all({
       machineId,
       path: normalizedPath,
       originUrl: originUrl ?? null,
@@ -719,6 +752,11 @@ export class ReposRepository {
       repoId,
       addedAt: new Date().toISOString(),
     })
+    if (inserted.length > 0) {
+      await raiseRegisteredRepositoriesRevision(this.db).run({
+        key: `registered-repositories.${machineId}`,
+      })
+    }
     // Assign the human-facing prefix for this logical repo (#474). An explicit,
     // validated override wins over derivation; a sibling checkout already sharing
     // this repo_id keeps its prefix.
@@ -840,6 +878,9 @@ export class ReposRepository {
         targetPath = normalizedPath
       } else {
         await deleteRow(this.db).run({ machineId, path: row.path })
+        await raiseRegisteredRepositoriesRevision(this.db).run({
+          key: `registered-repositories.${machineId}`,
+        })
         targetPath = normalizedPath
       }
     }
@@ -1133,8 +1174,10 @@ export class ReposRepository {
 
   async removeRepo(path: string, machineId: MachineId): Promise<void> {
     return this.sessionRecordWrite
-      ? await this.sessionRecordWrite(() => this.removeRepoRows(path, machineId))
-      : await this.removeRepoRows(path, machineId)
+      ? await this.sessionRecordWrite(() =>
+          this.createOrJoinTransaction(() => this.removeRepoRows(path, machineId)),
+        )
+      : await this.createOrJoinTransaction(() => this.removeRepoRows(path, machineId))
   }
 
   private async removeRepoRows(path: string, machineId: MachineId): Promise<void> {
@@ -1147,6 +1190,9 @@ export class ReposRepository {
     for (const row of rows) {
       if (machinePathKey(normalizeRepoPath(row.path)) === machinePathKey(normalizedPath)) {
         await deleteRow(this.db).run({ machineId, path: row.path })
+        await raiseRegisteredRepositoriesRevision(this.db).run({
+          key: `registered-repositories.${machineId}`,
+        })
       }
     }
   }

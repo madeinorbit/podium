@@ -83,6 +83,7 @@ export interface DaemonContext {
    * `machineHarnessDescriptors` reports (POD-8005). Absent in hand-built contexts: a probe then
    * reports nothing.
    */
+  refreshCheckouts?: () => Promise<boolean>
   inventoryValues?: import('./inventory').InventoryReports
   machineModels?: import('../machine-models').MachineModels
   /** Where per-session hook settings files are written. */

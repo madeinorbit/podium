@@ -1015,12 +1015,27 @@ describe('session handoff orchestration', () => {
       const { reg, sessionId } = await handoffRegistry()
       // Both machines' checkouts moved: each is scanned (POD-6644), and what
       // changed reaches every device as `checkout` records.
-      const rescans = vi.spyOn(reg.modules.checkouts, 'rescanSoon').mockImplementation(() => {})
+      const refreshes = vi
+        .spyOn(reg.modules.machineQueries, 'ask')
+        .mockResolvedValue({ changed: false } as never)
       await reg.modules.issueSessionLifecycle.handoffSession(
         { sessionId, machineId: asMachineId('m2') },
         TEST_CALLER,
       )
-      await expect.poll(() => rescans.mock.calls.map(([machine]) => machine)).toEqual(['m2', 'm1'])
+      await expect
+        .poll(() =>
+          refreshes.mock.calls
+            .filter(([kind]) => kind.kind === 'machine.refresh')
+            .map(([, machine]) => machine),
+        )
+        .toEqual(['m2', 'm1'])
+      expect(
+        refreshes.mock.calls
+          .filter(([kind]) => kind.kind === 'machine.refresh')
+          .every(
+            ([, , request]) => JSON.stringify(request) === JSON.stringify({ what: ['checkouts'] }),
+          ),
+      ).toBe(true)
     } finally {
       if (prior === undefined) delete process.env.PODIUM_STATE_DIR
       else process.env.PODIUM_STATE_DIR = prior

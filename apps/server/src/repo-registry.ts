@@ -6,6 +6,8 @@ import {
   machinePathsEqual,
   structuralEligibility,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { REGISTERED_REPOSITORIES_SETTING_KEY } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { scanCheckouts } from './modules/checkouts/query'
 import { resolveGitMachine } from './modules/git/read'
@@ -50,7 +52,7 @@ export function isBranchName(name: string): boolean {
 
 /** Registered repository paths, scoped to their machine. An omitted machine
  * lists every workspace machine; adding resolves the default machine. Refresh
- * asks the checkout query of each eligible machine and publishes checkout rows. */
+ * asks eligible machines to refresh their saved checkout reports. */
 /** What a repo write commits on (ADR 12 D9). */
 export type RepoWriter = IssueWriter
 
@@ -300,21 +302,26 @@ export class RepoRegistry {
 
   /**
    * A registration moved: the machine's checkout records follow it at once
-   * (the root appears or goes), then a scan fills in its branch and worktrees
-   * (POD-6644).
+   * (the root appears or goes), then the changed setting starts or stops the daemon's watch.
    */
   private async checkoutsMoved(machineId: MachineId): Promise<void> {
     const checkouts = this.sessionReg.modules.checkouts
     await checkouts.registrationsChanged(machineId)
-    afterCommit(() => checkouts.rescanSoon(machineId), 'scan registered repository')
+    afterCommit(async () => {
+      await this.sessionReg.modules.machineSettings.changed(
+        'machine',
+        machineId,
+        REGISTERED_REPOSITORIES_SETTING_KEY,
+      )
+    }, 'registered repositories changed')
   }
 
   /**
    * Scan every machine this caller may use and bring its checkout records up
    * to date (POD-6644): the explicit "look again" a person asks for after
    * changing repositories outside Podium. The checkouts themselves reach the
-   * apps as records; this answers only the scans' diagnostics, which the view
-   * that asked shows.
+   * apps as reported records; this answers only failures to request a refresh. Machine scan
+   * diagnostics do not travel back with this request.
    *
    * @param mayUse - the machines this caller may place work on (POD-1079): a
    * scan walks the machine's filesystem through its daemon, which is the
@@ -329,12 +336,27 @@ export class RepoRegistry {
       )
       .map((machine) => machine.id)
     if (machineIds.length === 0) {
-      return [{ severity: 'error', path: '', message: 'no daemons online' }]
+      return [{ severity: 'error', path: '', message: 'no machines available' }]
     }
     const diagnostics = await Promise.all(
-      machineIds.map(
-        async (machineId) => await this.sessionReg.modules.checkouts.rescan(machineId),
-      ),
+      machineIds.map(async (machineId): Promise<GitDiscoveryDiagnosticWire[]> => {
+        try {
+          await this.sessionReg.modules.machineQueries.ask(
+            MACHINE_QUERY_KINDS.machineRefresh,
+            machineId,
+            { what: ['checkouts'] },
+          )
+          return []
+        } catch (error) {
+          return [
+            {
+              severity: 'error',
+              path: '',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          ]
+        }
+      }),
     )
     return diagnostics.flat()
   }

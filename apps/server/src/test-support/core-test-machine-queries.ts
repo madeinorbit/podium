@@ -58,6 +58,7 @@ export type CoreMachineQueriesOp =
   /** The machine's row of `machine_links`, as this process reads it; null without one. */
   | { op: 'link'; machineId: string }
   | { op: 'checkoutFacts'; machineId: string }
+  | { op: 'worktreesChanged'; machineId: string; repoPath: string }
   /** Write the machine's row as another holder would: a row replaced in between. */
   | { op: 'hold'; machineId: string; holder: string; address: string }
   /** Start recording the writes of the link holder's rows and the statements on `machine_links`. */
@@ -91,6 +92,13 @@ export function coreTestMachineQueries(registry: SessionRegistry) {
   let watched: LinkWrites | undefined
   let detach: (() => void) | undefined
   return async (op: CoreMachineQueriesOp): Promise<unknown> => {
+    if (op.op === 'worktreesChanged') {
+      registry.modules.issues.reports.store.deps.onWorktreesChanged?.(
+        op.repoPath,
+        asMachineId(op.machineId),
+      )
+      return null
+    }
     if (op.op === 'checkoutFacts') {
       const machineId = asMachineId(op.machineId)
       return {

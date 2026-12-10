@@ -223,9 +223,6 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
     const reg = f.handle.registry
     const store = reg.sessionStore
     await quietBackgroundWork(reg)
-    // Machine attachment starts scans that can finish after the fixture answers.
-    // Await their trailing passes before counting the reassignment's own writes.
-    for (const machine of Object.values(f.machines)) await reg.modules.checkouts.rescan(machine)
     const deps = reg.issues.reports.store.deps
     const hook = deps.onIssueReassigned
     if (!hook) throw new Error('the reassignment notice hook is not composed')

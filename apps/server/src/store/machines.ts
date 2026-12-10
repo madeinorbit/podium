@@ -917,20 +917,11 @@ const deleteMachineOf = prepared((db, t) =>
   ).prepare(),
 )
 
-const deleteCheckoutScanNumbers = prepared((db, t) =>
-  captureWrite(
-    db
-      .delete(t.workspaceMeta)
-      .where(
-        inWorkspace(
-          t.workspaceMeta,
-          or(
-            eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'startedKey')),
-            eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'appliedKey')),
-          ),
-        ),
-      ),
-  ).prepare(),
+const deleteRegisteredRepositoriesRevision = prepared((db, t) =>
+  db
+    .delete(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
+    .prepare(),
 )
 
 const touchMachineOf = prepared((db, t) =>
@@ -1685,9 +1676,8 @@ export class MachinesRepository {
           async () => await deleteMachineOf(this.db).all({ id: id as MachineId }),
           'delete',
         )
-        await deleteCheckoutScanNumbers(this.db).run({
-          startedKey: `checkouts.scan.${id}.started`,
-          appliedKey: `checkouts.scan.${id}.applied`,
+        await deleteRegisteredRepositoriesRevision(this.db).run({
+          key: `registered-repositories.${id}`,
         })
       })
     })

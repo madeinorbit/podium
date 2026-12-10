@@ -230,7 +230,9 @@ export const MACHINE_QUERY_KINDS = {
   }),
   machineRefresh: machineQueryKind({
     kind: 'machine.refresh',
-    request: z.object({ what: z.array(z.enum(['inventory', 'models', 'quota'])).min(1) }),
+    request: z.object({
+      what: z.array(z.enum(['inventory', 'models', 'quota', 'checkouts'])).min(1),
+    }),
     answer: z.object({ changed: z.boolean() }),
     maxAnswerBytes: 64,
     timeoutMs: 130_000,

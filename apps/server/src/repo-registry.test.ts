@@ -94,7 +94,8 @@ describe('republishing the logical repo row', () => {
       {
         modules: {
           machines: { onlineMachineIds: () => [machineId], defaultMachine: async () => machineId },
-          checkouts: { registrationsChanged: async () => {}, rescanSoon: () => {} },
+          checkouts: { registrationsChanged: async () => {} },
+          machineSettings: { changed: async () => 'sent' },
           machineQueries: {
             ask: async () => ({
               repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),

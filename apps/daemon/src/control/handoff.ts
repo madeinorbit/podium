@@ -2,7 +2,10 @@ import { harnessSupportsHandoff } from '@podium/harness'
 import { asMachineId, isMachinePathWithinRoot, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { SessionBindingTransitionOutcome } from '../binding-store'
-import { exportConversationViaDriver, refuseUnsupportedHandoffHarness } from '../handoff-driver-bridge'
+import {
+  exportConversationViaDriver,
+  refuseUnsupportedHandoffHarness,
+} from '../handoff-driver-bridge'
 import {
   appendImportChunk,
   exportHandoffPackage,
@@ -280,6 +283,7 @@ async function importPackage(
       return
     }
     const result = await importHandoffPackage({ ...msg, homeDir: ctx.homeDir })
+    await ctx.refreshCheckouts?.()
     if (
       result.manifest.sessionId !== transfer.sessionId ||
       result.manifest.agentKind !== transfer.agentKind

@@ -153,6 +153,7 @@
     "apps/server/src/modules/approvals/approvals.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
     "apps/server/src/modules/automations/scheduler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/bus.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/checkouts/reports.test.ts": "Checkout reports, replay and saved rows across a server restart on both engines.",
     "apps/server/src/modules/checkouts/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/concertmaster/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/connect/client.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

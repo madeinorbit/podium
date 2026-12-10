@@ -531,9 +531,23 @@ export async function refreshInventory(
   }
 }
 
-registerQueryKind(MACHINE_QUERY_KINDS.machineRefresh, (request, ctx) => {
-  if (!ctx.refreshInventory) throw new QueryFailure('The machine inventory probe is unavailable.')
-  return ctx.refreshInventory(request, ctx.signal)
+registerQueryKind(MACHINE_QUERY_KINDS.machineRefresh, async (request, ctx) => {
+  let changed = false
+  if (request.what.includes('inventory') || request.what.includes('models')) {
+    if (!ctx.refreshInventory) throw new QueryFailure('The machine inventory probe is unavailable.')
+    changed = (
+      await ctx.refreshInventory(
+        { what: request.what.filter((what) => what !== 'checkouts') },
+        ctx.signal,
+      )
+    ).changed
+  }
+  if (request.what.includes('checkouts')) {
+    if (!ctx.refreshCheckouts) throw new QueryFailure('The machine checkout watch is unavailable.')
+    ctx.signal.throwIfAborted()
+    changed = (await ctx.refreshCheckouts()) || changed
+  }
+  return { changed }
 })
 
 /**

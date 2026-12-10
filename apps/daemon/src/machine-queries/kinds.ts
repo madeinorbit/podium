@@ -26,6 +26,7 @@ export interface QueryRunContext {
   /** The discovery home override (tests, an isolated HOME); undefined means the real home. */
   readonly homeDir: string | undefined
   /** Machine-owned probes, bound by the daemon composition; no session is needed. */
+  readonly refreshCheckouts?: () => Promise<boolean>
   readonly refreshInventory?: (
     request: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.machineRefresh>,
     signal: AbortSignal,

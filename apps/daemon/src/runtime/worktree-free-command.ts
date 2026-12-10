@@ -55,6 +55,7 @@ import { localRepoOp } from '../repo-op-exec'
 
 export interface WorktreeFreeCommandDeps {
   /** The folders of the sessions this daemon holds (`HeldSessions`), whatever their state. */
+  checkoutsChanged?: () => Promise<unknown>
   heldFolders(): readonly string[]
   /** Whether a `session.run` of the session has not ended here: received, or running (POD-7680). */
   runOpen(sessionId: string): boolean
@@ -134,7 +135,11 @@ export function worktreeFreeCommand(
     if (skipped) return skipped
     if (inUse(body.worktreePath)) return succeeded({ outcome: 'in-use' })
     try {
-      return await withRepoLock(body.repoPath, () => free(body, context), deps.lock)
+      const outcome = await withRepoLock(body.repoPath, () => free(body, context), deps.lock)
+      if ((outcome.result as WorktreeFreeCommandResult | undefined)?.outcome === 'freed') {
+        await deps.checkoutsChanged?.()
+      }
+      return outcome
     } catch (error) {
       if (error instanceof RepoBusyError) {
         return { state: 'failed', reason: 'repo-busy', result: { message: REPO_BUSY_TEXT } }

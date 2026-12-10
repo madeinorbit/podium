@@ -49,6 +49,10 @@ import {
 } from './machine-commands'
 import { SessionEndedReport } from './machine-sessions-held'
 import {
+  REPOSITORY_CHECKOUTS_REPORT_MAX_BYTES,
+  RepositoryCheckoutsReport,
+} from './repository-checkouts'
+import {
   SESSION_ACTIVITY_REPORT_MAX_BYTES,
   SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
   SessionActivityReport,
@@ -277,6 +281,12 @@ export const MACHINE_REPORT_KINDS = {
     maxBytes: SESSION_TITLE_REPORT_MAX_BYTES,
   }),
   /** The tip of one ref the machine watches (POD-7677), keyed by repository and ref. */
+  repositoryCheckouts: machineReportKind({
+    kind: 'repositoryCheckouts',
+    form: 'value',
+    body: RepositoryCheckoutsReport,
+    maxBytes: REPOSITORY_CHECKOUTS_REPORT_MAX_BYTES,
+  }),
   gitRefTip: machineReportKind({
     kind: 'gitRefTip',
     form: 'value',

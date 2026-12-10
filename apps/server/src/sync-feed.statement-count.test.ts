@@ -110,10 +110,6 @@ async function world(size: number, delta = false): Promise<World> {
   // 20 ms until the session bound, which a test daemon never does, so a counted window caught
   // one read per session at the large size, more the longer the window (POD-7769).
   await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'], runSessionRuns: false })
-  // The attach scans the machine's checkouts. Finish that scan here, before the
-  // world's head is read: left to its timeout it wrote a checkout change 10 s
-  // later, inside the delta's window on a slow enough run (POD-7061).
-  await reg.modules.checkouts.rescan(store.hostMachine!.id)
   await quietBackgroundWork(reg)
   const owner = await firstAdminMemberId(store)
   const issues: IssueId[] = []

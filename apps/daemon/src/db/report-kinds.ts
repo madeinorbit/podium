@@ -80,6 +80,7 @@ export interface DaemonReportKinds {
   readonly machineCommandResult: ReportEvent<MachineReportBody<'machineCommandResult'>>
   readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
+  readonly repositoryCheckouts: ReportValue<MachineReportBody<'repositoryCheckouts'>>
   readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
   readonly sessionLastActive: ReportValue<MachineReportBody<'sessionLastActive'>>
   readonly sessionModel: ReportValue<MachineReportBody<'sessionModel'>>
@@ -236,6 +237,7 @@ function declareDaemonReportKinds(
     }),
     // The tip of each watched ref (POD-7677): an unchanged tip stores nothing.
     gitRefTip: store.value(kinds.gitRefTip, { key: gitRefTipKey }),
+    repositoryCheckouts: store.value(kinds.repositoryCheckouts, { key: (body) => body.path }),
     // The activity facts of a session (POD-7679): equal bodies store nothing.
     sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
     // The time of the session's last runtime event or observation of its agent working (POD-7678,

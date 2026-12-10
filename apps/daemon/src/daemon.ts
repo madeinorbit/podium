@@ -6,6 +6,7 @@ import { SUPERVISOR_MACHINE_ID_ENV } from '@podium/runtime/machine-supervisor'
 import { workspaceRequestUrl } from '@podium/runtime/workspace-target'
 import { createAgentStateOwner } from './agent-state'
 import { captureDaemonBootBuild } from './build-report'
+import { createRepositoryCheckoutWatch, type RepositoryCheckoutWatch } from './checkouts/watch'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
 import type { DaemonOptions } from './daemon-options'
@@ -178,6 +179,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
     gitRefWatch?.close()
+    repositoryCheckoutWatch?.close()
     machineSettings.close()
     machineCommands.close()
     machineReports.close()
@@ -190,6 +192,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     }
   }
   let gitRefWatch: GitRefWatch | undefined
+  let repositoryCheckoutWatch: RepositoryCheckoutWatch | undefined
   // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
   // while the host runtime is built; `start` then applies what is pending, link or no link.
   // The database is always open since POD-7687, so the daemon always holds its settings.
@@ -268,6 +271,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     topicsAccepted: () => connection?.acceptsTopics() ?? false,
     retryHandshake: () => connection?.retryHandshake(),
     machineSettings,
+    refreshCheckouts: async () => (await repositoryCheckoutWatch?.check()) ?? false,
     machineCommands,
     machineCommandKinds: commandKinds,
     agentState,
@@ -347,7 +351,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     machineId: () => host.machineId,
     tips: machineReportsOf(reportStore).kinds.gitRefTip,
   })
+  repositoryCheckoutWatch = createRepositoryCheckoutWatch({
+    settings: machineSettings,
+    machineId: () => host.machineId,
+    values: machineReportsOf(reportStore).kinds.repositoryCheckouts,
+  })
   machineSettings.start()
+  void repositoryCheckoutWatch.check()
   void gitRefWatch.check()
   connection = createDaemonConnection({
     options: {

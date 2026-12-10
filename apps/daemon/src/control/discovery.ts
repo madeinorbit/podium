@@ -45,7 +45,7 @@ function gitDiagnosticToWire(d: GitDiscoveryDiagnostic): GitDiscoveryDiagnosticW
   return { severity: d.severity, path: d.path, message: d.message }
 }
 
-async function scanRepos(
+export async function scanRepos(
   ctx: Pick<DaemonContext, 'homeDir'>,
   roots: string[],
   opts: { includeHome?: boolean; maxDepth?: number } = {},

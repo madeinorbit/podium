@@ -1,3 +1,4 @@
+import './modules/checkouts/setting'
 import './modules/git/queries'
 import './modules/checkouts/query'
 import { Buffer } from 'node:buffer'
@@ -1733,15 +1734,16 @@ export class SessionRegistry {
     // event callback into the already-constructed gateway registry, not a
     // deferred service dependency.
     // A worktree the server created or removed (an issue start, a handoff
-    // import, POD-821) is a change of that machine's checkouts: it is scanned,
-    // and what moved reaches every device as `checkout` records (POD-6644).
-    // The service is composed below the machine query service it scans through.
-    let checkouts: CheckoutsService | undefined
+    // import, POD-821) asks the machine to look now. Changed checkouts arrive only as
+    // repositoryCheckouts reports and reach client apps through the record feed.
+    const checkoutQueries = new LifecyclePort<MachineQueryService>('checkout refresh queries')
     const broadcastWorktreesChanged = (_repoPath: string, machineId?: MachineId): void => {
       void (async () => {
         const id = machineId ? asMachineId(machineId) : await machines.defaultMachine()
-        checkouts?.rescanSoon(id)
-      })().catch((err: unknown) => log.warn('checkout rescan failed', { err }))
+        await checkoutQueries
+          .read()
+          .ask(MACHINE_QUERY_KINDS.machineRefresh, id, { what: ['checkouts'] })
+      })().catch((err: unknown) => log.warn('checkout refresh failed', { err }))
     }
     const memory = new MemoryService(
       {
@@ -1760,40 +1762,27 @@ export class SessionRegistry {
         ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
       },
     )
-    const checkoutQueries = new LifecyclePort<MachineQueryService>('checkout queries')
     const checkoutWrites = new LifecyclePort<
       Pick<IssueService['reports']['store'], 'commitRepoWrite'>
     >('checkout repo writes')
-    checkouts = new CheckoutsService({
+    const checkouts = new CheckoutsService({
       store: this.store,
-      scan: async (machineId, roots) =>
-        await scanCheckouts(checkoutQueries.read(), machineId, {
-          roots,
-          includeHome: false,
-          maxDepth: 0,
-        }),
       writer: () => ({
         commit: async (op) =>
-          await asSystemWrite(async () => await this.writes.system('checkouts.scan').commit(op)),
+          await asSystemWrite(async () => await this.writes.system('checkouts.report').commit(op)),
       }),
-      // Scan-reported origins are the server's own write (POD-6417).
+      // Origin and checkout writes join the report batch transaction.
       commitRepoWrite: async (write) => {
-        try {
-          await asSystemWrite(
-            async () =>
-              await checkoutWrites
-                .read()
-                .commitRepoWrite(this.writes.system('checkouts.scan'), write),
-          )
-        } catch (err) {
-          log.warn('scanned repo origins were not recorded', { err })
-        }
+        await asSystemWrite(
+          async () =>
+            await checkoutWrites
+              .read()
+              .commitRepoWrite(this.writes.system('checkouts.report'), write),
+        )
       },
       now: () => new Date(this.now()).toISOString(),
     })
     this.checkouts = checkouts
-    // A daemon that connects may have created or removed worktrees while away.
-    this.bus.on('machine.connected', ({ machineId }) => checkouts?.rescanSoon(machineId))
     const rpcSessions = new LifecyclePort<Pick<SessionLifecycle, 'residency' | 'repository'>>(
       'RPC session readers',
     )
@@ -5946,6 +5935,7 @@ export class SessionRegistry {
         gitRefs: this.gitRefWatch,
         memory,
         quota: quotaReports,
+        checkouts,
         machines,
       },
       sessions: sessionsSvc.machineReports,

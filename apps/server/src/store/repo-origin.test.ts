@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ScanReposResult, SessionRegistry } from '../relay'
 import { deriveRepoId } from '../repo-id'
 import { RepoRegistry } from '../repo-registry'
+import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 
 const MACHINE = asMachineId('machine-b')
@@ -39,8 +40,6 @@ async function world() {
   })
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(registry)
-  // Drive the later enrichment scan explicitly so its result cannot hide the initial insert.
-  vi.spyOn(registry.modules.checkouts, 'rescanSoon').mockImplementation(() => {})
   let response: ScanReposResult = { repositories: [], diagnostics: [] }
   const daemon = vi.fn((message: ControlMessage) => {
     if (message.type === 'machineQuery' && message.kind === 'checkout.scan') {
@@ -110,7 +109,12 @@ describe('repository origins belong to the repository machine', () => {
 
     const update = vi.spyOn(w.store.repos, 'updateRepoOrigin')
     w.reportOrigin()
-    await w.registry.modules.checkouts.rescan(MACHINE)
+    await reportToServer(w.registry, MACHINE, 'repositoryCheckouts', {
+      path: w.path,
+      kind: 'repository',
+      originUrl: MACHINE_ORIGIN,
+      worktrees: [],
+    })
     expect(update).toHaveBeenCalledWith(MACHINE, w.path, MACHINE_ORIGIN)
     expect(await w.row()).toMatchObject({
       originUrl: MACHINE_ORIGIN,

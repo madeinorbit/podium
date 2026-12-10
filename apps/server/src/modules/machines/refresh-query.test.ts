@@ -89,6 +89,11 @@ describe('inventory and model probes use machine queries', () => {
   const probes = [
     {
       kind: MACHINE_QUERY_KINDS.machineRefresh,
+      request: { what: ['checkouts'] },
+      answer: { changed: false },
+    },
+    {
+      kind: MACHINE_QUERY_KINDS.machineRefresh,
       request: { what: ['inventory'] },
       answer: { changed: false },
     },

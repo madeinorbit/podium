@@ -239,6 +239,7 @@ import {
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from './runtime/version-probe'
+import { ensureWorkFolder } from './runtime/work-folder'
 import { worktreeFreeCommand } from './runtime/worktree-free-command'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
@@ -473,6 +474,7 @@ export async function createDaemonHostRuntime(args: {
     reading: import('./db').DaemonReportKinds['machineQuota']
     history: import('./db').DaemonReportKinds['machineQuotaHistory']
   }
+  refreshCheckouts?: () => Promise<boolean>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
@@ -1440,6 +1442,7 @@ export async function createDaemonHostRuntime(args: {
     topicWatches,
     activity,
     ...(args.machineSettings ? { machineSettings: args.machineSettings } : {}),
+    ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
     // Secrets in memory; only "this session needs a credential" in the session records.
     access: new SessionAccessStore({
       markers: createEngineJournal<AccessMarker>({
@@ -1529,6 +1532,7 @@ export async function createDaemonHostRuntime(args: {
       context: () => ({
         homeDir: ctx.homeDir,
         refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
+        ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
         sessions: ctx.sessions,
         agentRuntime: ctx.agentRuntime,
         workerClient: ctx.workerClient,
@@ -2304,6 +2308,11 @@ export async function createDaemonHostRuntime(args: {
     args.machineCommandKinds?.register(
       'session.run',
       sessionRunCommand({
+        ensureWorkFolder: async (plan) => {
+          const made = await ensureWorkFolder(plan)
+          if (made.ok && made.created) await args.refreshCheckouts?.()
+          return made
+        },
         holding: (sessionId) => held.holding(sessionId),
         // The held facts as the bind stated them; the size and pictures are read now.
         restateBind: (sessionId, { geometry: _geometry, pictures: _pictures, ...facts }) =>
@@ -2346,6 +2355,7 @@ export async function createDaemonHostRuntime(args: {
   args.machineCommandKinds?.register(
     'worktree.free',
     worktreeFreeCommand({
+      checkoutsChanged: args.refreshCheckouts,
       heldFolders: () => (heldSessions?.rows() ?? []).map((row) => row.cwd),
       runOpen: (sessionId) =>
         args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
