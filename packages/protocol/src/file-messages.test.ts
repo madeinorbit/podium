@@ -6,6 +6,8 @@ import {
   MACHINE_COMMAND_FILE_CHUNK_BYTES,
   MachineCommandFileDataMessage,
   MachineCommandFileReadMessage,
+  MachineCommandFileWriteMessage,
+  MachineCommandFileWrittenMessage,
 } from './messages/machine-command-files'
 import { FileWriteCommandBody, MACHINE_COMMAND_KINDS } from './messages/machine-commands'
 import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
@@ -100,7 +102,63 @@ describe('command file frames (POD-8060)', () => {
     ).toBe(false)
   })
 
-  it('the old write request and its result are gone: no frame of either plane writes a file', () => {
+  it('parses bounded write parts and every write refusal without a capability', () => {
+    const frame = {
+      type: 'machineCommandFileWrite',
+      requestId: 'w1',
+      commandId: 'c1',
+      name: 'bundle',
+      generation: 1,
+      restart: true,
+      part: 0,
+      dataBase64: 'eA==',
+      partSha256: 'a'.repeat(64),
+      last: true,
+      fileSize: 1,
+    }
+    expect(DaemonMessage.parse(frame)).toEqual(MachineCommandFileWriteMessage.parse(frame))
+    expect(MachineCommandFileWriteMessage.safeParse({ ...frame, part: -1 }).success).toBe(false)
+    expect(MachineCommandFileWriteMessage.safeParse({ ...frame, name: '../file' }).success).toBe(
+      false,
+    )
+    expect(MachineCommandFileWriteMessage.safeParse({ ...frame, generation: 0 }).success).toBe(
+      false,
+    )
+    expect(
+      MachineCommandFileWriteMessage.safeParse({
+        ...frame,
+        dataBase64: 'A'.repeat(2 * MACHINE_COMMAND_FILE_CHUNK_BYTES),
+      }).success,
+    ).toBe(false)
+    const answer = {
+      type: 'machineCommandFileWritten',
+      requestId: 'w1',
+      ok: true,
+      generation: 1,
+      parts: 1,
+    }
+    expect(ControlMessage.parse(answer)).toEqual(MachineCommandFileWrittenMessage.parse(answer))
+    for (const reason of [
+      'not-yours',
+      'not-declared',
+      'command-ended',
+      'cancel-requested',
+      'too-large',
+      'bad-part',
+      'stale-generation',
+    ]) {
+      expect(
+        ControlMessage.parse({
+          type: 'machineCommandFileWritten',
+          requestId: 'w1',
+          ok: false,
+          reason,
+        }),
+      ).toMatchObject({ reason })
+    }
+  })
+
+  it('the old file save request and result are gone', () => {
     // Every frame type is in these tables (they are exhaustive over the unions).
     const types = [...Object.keys(CONTROL_PLANE_CLASS), ...Object.keys(DAEMON_PLANE_CLASS)]
     expect(types).toContain('machineCommandFileRead')

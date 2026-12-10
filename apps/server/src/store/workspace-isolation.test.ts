@@ -760,6 +760,8 @@ const remainingGroup: Group = {
     machineCommandFiles: {
       read: async ({ store, tag }) => ({
         file: await store.machineCommandFiles.get(remaining.COMMAND_ID, 'text'),
+        written: await store.machineCommandFiles.get(remaining.COMMAND_ID, 'bundle'),
+        closed: (await store.machineCommands.get(remaining.COMMAND_ID))?.filesClosed,
         named: [
           ...(await store.machineCommandFiles.keysStillNamed([
             `machine-command-files/${tag}-object`,
@@ -790,6 +792,29 @@ const remainingGroup: Group = {
           { storageKey: `machine-command-files/${tag}-new`, parts: null },
         ])
         expect(await store.machineCommandFiles.deleteOrphaned()).toEqual([])
+        // Identical command ids and names in another workspace must see neither this
+        // generation advance nor the durable flow-close fence.
+        const written = {
+          commandId: remaining.COMMAND_ID,
+          name: 'bundle',
+          size: 2,
+          sha256: null,
+          storageKey: `machine-command-files/${tag}-parts`,
+          createdAt: remaining.SEEN,
+          parts: 1,
+          chunkBytes: 1024 * 1024,
+          generation: 1,
+          partDigests: ['0'.repeat(64)],
+        }
+        await store.machineCommandFiles.saveWritten(written, undefined)
+        await store.machineCommandFiles.saveWritten(
+          { ...written, parts: 2, size: 4, partDigests: ['0'.repeat(64), '1'.repeat(64)] },
+          written,
+        )
+        expect(await store.machineCommandFiles.get(remaining.COMMAND_ID, 'bundle')).toMatchObject({
+          parts: 2,
+        })
+        await store.machineCommandFiles.close([remaining.COMMAND_ID])
       },
     },
     machineLinks: {

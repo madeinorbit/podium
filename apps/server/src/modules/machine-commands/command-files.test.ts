@@ -27,10 +27,12 @@ import { OrphanAudit } from '../files/orphan-audit'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import { answerCommandFileRead } from './command-file-reads'
+import { answerCommandFileWrite, commandFileDigest } from './command-file-writes'
 import {
   COMMAND_FILES_ROOT,
   deleteCommandFiles,
   type StagedFile,
+  shareCommandFile,
   stageCommandFile,
 } from './command-files'
 import {
@@ -166,8 +168,14 @@ beforeEach(async () => {
     kind: 'test.probe',
     schema: z.object({ n: z.number(), secret: z.string().optional() }),
     files: {
+      out: {
+        bundle: { maxBytes: 64 * 1024 * 1024, removeAt: 'flow-end' },
+        small: { maxBytes: 1024 * 1024, removeAt: 'flow-end' },
+      },
       in: {
         text: { maxBytes: 4 * 1024 * 1024 },
+        bundle: { maxBytes: 64 * 1024 * 1024, removeAt: 'flow-end' },
+        small: { maxBytes: 1024 * 1024, removeAt: 'flow-end' },
         pkg: { maxBytes: 1024, removeAt: 'flow-end' },
         // A resolved file: the bytes of another command's `pkg`, named in the body's `n`.
         src: {
@@ -623,5 +631,235 @@ describe('the orphan audit and command files', () => {
       deleted: 1,
     })
     await objectsBecome([])
+  })
+})
+
+const CHUNK = 1024 * 1024
+const writePart = async (
+  commandId: string,
+  data: Uint8Array,
+  part: number,
+  extra: Partial<import('@podium/protocol/daemon').MachineCommandFileWriteMessage> = {},
+  storage = files(),
+  machineId = M1,
+) =>
+  await answerCommandFileWrite({ store: h.store, files: storage, kinds: h.kinds }, machineId, {
+    type: 'machineCommandFileWrite',
+    requestId: `w${++requests}`,
+    commandId,
+    name: 'bundle',
+    generation: 1,
+    restart: part === 0,
+    part,
+    dataBase64: Buffer.from(data).toString('base64'),
+    partSha256: createHash('sha256').update(data).digest('hex'),
+    last: false,
+    ...extra,
+  })
+const writeAll = async (id: string, data: Uint8Array, generation = 1) => {
+  const digests: string[] = []
+  const count = Math.max(1, Math.ceil(data.length / CHUNK))
+  for (let part = 0; part < count; part++) {
+    const chunk = data.subarray(part * CHUNK, (part + 1) * CHUNK)
+    digests.push(createHash('sha256').update(chunk).digest('hex'))
+    expect(
+      await writePart(id, chunk, part, {
+        generation,
+        last: part === count - 1,
+        fileSize: data.length,
+      }),
+    ).toMatchObject({ ok: true, generation, parts: part + 1 })
+  }
+  return commandFileDigest(digests)
+}
+
+describe('written command files', () => {
+  it('20 MiB: write, share in the ending transaction, read whole with no write-side storage reads', async () => {
+    await create('writer')
+    await mark(M1)
+    const data = bytes(20 * CHUNK)
+    const digest = await writeAll('writer', data)
+    expect(h.calls.filter((call) => call === 'get')).toHaveLength(0)
+    expect(await h.store.machineCommandFiles.get('writer', 'bundle')).toMatchObject({
+      parts: 20,
+      sha256: digest,
+    })
+    h.kinds.onEnded('test.probe', async (command, { store }) => {
+      if (command.id !== 'writer') return
+      await createMachineCommand(
+        store,
+        { id: 'reader', machineId: M1, kind: 'test.probe', partition: 'read', body: { n: 2 } },
+        { kinds: h.kinds },
+      )
+      expect(
+        await shareCommandFile(store, {
+          from: { commandId: 'writer', name: 'bundle' },
+          to: { commandId: 'reader', name: 'bundle' },
+        }),
+      ).toBe(true)
+      await deleteCommandFiles(store, ['writer'])
+    })
+    await result(M1, 'writer')
+    await mark(M1, 1)
+    const got = await readAll(M1, 'reader', 'bundle')
+    expect(got.ok && 'bytes' in got && got.bytes).toEqual(Buffer.from(data))
+    expect(got).toMatchObject({ sha256: digest })
+    expect(h.calls.filter((call) => call === 'get')).toHaveLength(20)
+    expect(objectKeys()).toHaveLength(20)
+    // Arbitrary ranges crossing two parts are still bounded by the read chunk size.
+    const cross = await read(M1, 'reader', 'bundle', CHUNK - 10, 40)
+    expect(Buffer.from(cross.dataBase64!, 'base64')).toEqual(
+      Buffer.from(data.subarray(CHUNK - 10, CHUNK + 30)),
+    )
+    await h.store.transact(async () => await deleteCommandFiles(h.store, ['reader']))
+    await objectsBecome([])
+  })
+
+  it('duplicates and out-of-order parts answer the committed cursor; wrong digests are bad-part', async () => {
+    await create('writer')
+    await mark(M1)
+    const data = bytes(CHUNK)
+    expect(await writePart('writer', data, 0)).toMatchObject({ ok: true, parts: 1 })
+    expect(await writePart('writer', data, 0)).toMatchObject({ ok: true, parts: 1 })
+    expect(await writePart('writer', data, 3)).toMatchObject({ ok: true, parts: 1 })
+    expect(h.calls.filter((call) => call === 'put')).toHaveLength(1)
+    expect(await writePart('writer', data, 1, { partSha256: '0'.repeat(64) })).toMatchObject({
+      ok: false,
+      reason: 'bad-part',
+    })
+    expect(await writePart('writer', bytes(5), 1, { last: true })).toMatchObject({
+      ok: true,
+      parts: 2,
+    })
+  })
+
+  it('a restart with different bytes uses a new generation and deletes old objects', async () => {
+    await create('writer')
+    await mark(M1)
+    for (let part = 0; part < 10; part++) await writePart('writer', bytes(CHUNK, 3), part)
+    const old = (await h.store.machineCommandFiles.get('writer', 'bundle'))!.storageKey
+    expect(await read(M1, 'writer', 'bundle')).toMatchObject({ ok: false, reason: 'no-such-file' })
+    const data = bytes(20 * CHUNK, 9)
+    await writeAll('writer', data, 2)
+    await settle()
+    expect(objectKeys().filter((key) => key.startsWith(old))).toHaveLength(0)
+    expect(await writePart('writer', bytes(CHUNK), 1, { generation: 1 })).toMatchObject({
+      ok: false,
+      reason: 'stale-generation',
+    })
+    const got = await readAll(M1, 'writer', 'bundle')
+    expect(got.ok && 'bytes' in got && got.bytes).toEqual(Buffer.from(data))
+  })
+
+  it('counts bytes itself, refuses oversize or malformed parts, and keeps incomplete bytes unreadable', async () => {
+    await create('writer')
+    await mark(M1)
+    expect(await writePart('writer', bytes(CHUNK), 0, { name: 'small' })).toMatchObject({
+      ok: true,
+    })
+    expect(
+      await writePart('writer', bytes(1), 1, { name: 'small', last: true, fileSize: 1 }),
+    ).toMatchObject({ ok: false, reason: 'too-large' })
+    expect(await read(M1, 'writer', 'small')).toMatchObject({ ok: false, reason: 'no-such-file' })
+    expect(await writePart('writer', bytes(1), 0)).toMatchObject({ reason: 'bad-part' })
+    expect(await writePart('writer', bytes(CHUNK), 0, { last: true, fileSize: 1 })).toMatchObject({
+      reason: 'bad-part',
+    })
+    await result(M1, 'writer', 'failed')
+    await objectsBecome([])
+  })
+
+  it('cancel refuses the next part, and the end deletes flow-end bytes', async () => {
+    await create('writer')
+    await mark(M1)
+    await writePart('writer', bytes(CHUNK), 0)
+    await cancelMachineCommand(h.store, 'writer', { kinds: h.kinds })
+    const puts = h.calls.filter((call) => call === 'put').length
+    expect(await writePart('writer', bytes(10), 1, { last: true })).toMatchObject({
+      ok: false,
+      reason: 'cancel-requested',
+    })
+    expect(h.calls.filter((call) => call === 'put')).toHaveLength(puts)
+    await result(M1, 'writer', 'failed')
+    expect(await h.store.machineCommandFiles.get('writer', 'bundle')).toBeUndefined()
+    await objectsBecome([])
+  })
+
+  it('flow closure fences a late writer, including a PUT already in flight; its late end leaves nothing', async () => {
+    await create('writer')
+    await mark(M1)
+    await writePart('writer', bytes(CHUNK), 0)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let entered!: () => void
+    const entering = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const storage = files()
+    const late = writePart(
+      'writer',
+      bytes(3),
+      1,
+      { last: true },
+      {
+        ...storage,
+        put: async (...args) => {
+          entered()
+          await gate
+          return await storage.put(...args)
+        },
+      },
+    )
+    await entering
+    await h.store.transact(async () => await deleteCommandFiles(h.store, ['writer']))
+    release()
+    expect(await late).toMatchObject({ reason: 'command-ended' })
+    await result(M1, 'writer')
+    await objectsBecome([])
+    expect(await h.store.machineCommandFiles.get('writer', 'bundle')).toBeUndefined()
+  })
+
+  it('the audit references all generation parts, and removes an unreferenced generation after a crash', async () => {
+    await create('writer')
+    await mark(M1)
+    await writePart('writer', bytes(CHUNK), 0)
+    const key = `${COMMAND_FILES_ROOT}/crash-generation/00000000`
+    await files().put(blobKey(key), bytes(8))
+    h.clock = START + DAY + 60_000
+    const report = await new OrphanAudit(
+      files(),
+      h.store.workspaceId,
+      { references: h.store.fileAudit, lake: false },
+      { now: () => h.clock },
+    ).run()
+    expect(report.roots['machine-command-files']).toMatchObject({ referenced: 1, deleted: 1 })
+    expect(objectKeys()).toHaveLength(1)
+  })
+
+  it('checks authenticated ownership, declaration and handed-over/end state before storage', async () => {
+    await create('writer')
+    expect(await writePart('writer', bytes(1), 0, { last: true })).toMatchObject({
+      reason: 'command-ended',
+    })
+    await mark(M1)
+    expect(await writePart('writer', bytes(1), 0, { last: true }, files(), M2)).toMatchObject({
+      reason: 'not-yours',
+    })
+    expect(await writePart('writer', bytes(1), 0, { name: 'other', last: true })).toMatchObject({
+      reason: 'not-declared',
+    })
+    await result(M1, 'writer')
+    expect(await writePart('writer', bytes(1), 0, { last: true })).toMatchObject({
+      reason: 'command-ended',
+    })
+    expect(h.calls.filter((call) => call === 'put')).toHaveLength(0)
+    expect(
+      await shareCommandFile(h.store, {
+        from: { commandId: 'missing', name: 'bundle' },
+        to: { commandId: 'writer', name: 'bundle' },
+      }),
+    ).toBe(false)
   })
 })
