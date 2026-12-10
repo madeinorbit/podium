@@ -1,16 +1,16 @@
-import { here, omitGone } from '../lookup'
 import { createRequire } from 'node:module'
-import { EMPTY_PENDING } from '../../../../tests/worklist/shared/src/row-source'
-import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
-import { addSink, resetLogging, type LogRecord } from '@podium/logger'
-import { autorun, computed, getDependencyTree, observe, onReactionError, Reaction } from 'mobx'
-import { enableDebugNames } from '../debug-name'
-import { asIssueId, asUserId, issueUserStateRowId } from '@podium/model'
-import { IssueSessionFactsIndex, type IssueSessionFacts } from './issue-session-facts'
 import type { PendingOverlay } from '@podium/client-core/command-reducers'
+import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
+import { addSink, type LogRecord, resetLogging } from '@podium/logger'
+import { asIssueId, asUserId, issueUserStateRowId } from '@podium/model'
+import { autorun, computed, getDependencyTree, observe, onReactionError, Reaction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
+import { EMPTY_PENDING } from '../../../../tests/worklist/shared/src/row-source'
 import { createWorklistPool } from '../create'
+import { enableDebugNames } from '../debug-name'
+import { here, omitGone } from '../lookup'
 import { worklistGroups } from '../worklist/groups'
+import { type IssueSessionFacts, IssueSessionFactsIndex } from './issue-session-facts'
 import { fixedLocals } from './locals-source'
 import { createRowSource, type RowSourceOptions, type RowSourceReplica } from './row-source'
 import type { RowSourceEvent } from './source'
@@ -28,11 +28,7 @@ function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
       }
     },
   }
-  const source = createRowSource(
-    { principal: { userId: 'operator' } },
-    replica,
-    options,
-  )
+  const source = createRowSource({ principal: { userId: 'operator' } }, replica, options)
   function put(kind: ReplicaKind, id: string, value: Record<string, unknown>) {
     let table = tables.get(kind)
     if (!table) tables.set(kind, (table = new Map()))
@@ -47,7 +43,9 @@ function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
     tables,
     put,
     session,
-    replace() { addressed({ type: 'replace', reason: 'bootstrap' }) },
+    replace() {
+      addressed({ type: 'replace', reason: 'bootstrap' })
+    },
     address(...rows: { kind: ReplicaKind; id: string }[]) {
       addressed({ type: 'update', rows })
     },
@@ -143,10 +141,14 @@ it('leaves message and interaction kinds to their source without enumerating cor
     expect(f.source.source.snapshot('messageRecord')).toEqual([])
     expect(f.source.source.snapshot('pendingInteraction')).toEqual([])
     expect(f.replica.rows).not.toHaveBeenCalled()
-  } finally { f.source.dispose() }
+  } finally {
+    f.source.dispose()
+  }
 })
 
-it.each([1, 4])('matches the old pending sweep through addressed edits and retirement at %sx', scale => {
+it.each([
+  1, 4,
+])('matches the old pending sweep through addressed edits and retirement at %sx', (scale) => {
   const maps = {
     sessions: new Map<string, readonly PendingOverlay[]>(),
     sessionUserStates: new Map<string, readonly PendingOverlay[]>(),
@@ -155,9 +157,11 @@ it.each([1, 4])('matches the old pending sweep through addressed edits and retir
     effects: new Map<string, readonly PendingOverlay[]>(),
   }
   const none = new Map<string, readonly PendingOverlay[]>()
-  const f = fixture({ pending: { byRow: kind => (maps as Record<string, typeof none>)[kind] ?? none } })
+  const f = fixture({
+    pending: { byRow: (kind) => (maps as Record<string, typeof none>)[kind] ?? none },
+  })
   const held = new Map<string, unknown>()
-  const stop = f.source.source.subscribe(event => {
+  const stop = f.source.source.subscribe((event) => {
     if (event.type === 'replace') held.clear()
     for (const row of event.rows) {
       if (row.value === undefined) held.delete(`${row.kind}:${row.id}`)
@@ -172,7 +176,9 @@ it.each([1, 4])('matches the old pending sweep through addressed edits and retir
         if (row.value !== undefined) rebuilt.set(`${kind}:${row.id}`, row.value)
     // The oracle covers sessions and issues; the principal's settings row
     // (POD-6673) is not part of the sweep it retains.
-    const sweep = new Map([...held].filter(([key]) => key.startsWith('session:') || key.startsWith('issue:')))
+    const sweep = new Map(
+      [...held].filter(([key]) => key.startsWith('session:') || key.startsWith('issue:')),
+    )
     expect(sweep).toEqual(rebuilt)
   }
   const edit = (entity: keyof typeof maps, id: string, patch: Record<string, unknown>) => {
@@ -184,16 +190,27 @@ it.each([1, 4])('matches the old pending sweep through addressed edits and retir
     f.session('active', 'server')
     f.put('issueProjections', 'issue', { id: 'issue', title: 'server' })
     for (let i = 0; i < 32 * scale; i++) f.session(`pending-${i}`, 'server')
-    f.replace(); f.source.flush(); parity()
+    f.replace()
+    f.source.flush()
+    parity()
     for (let i = 0; i < 32 * scale; i++) edit('sessions', `pending-${i}`, { title: 'pending' })
     edit('sessions', 'active', { title: 'painted' })
     edit('sessionUserStates', 'active', { readAt: '2026-10-08' })
     edit('issueProjections', 'issue', { title: 'painted issue' })
     edit('issueUserStates', 'issue', { snoozedUntil: '2026-10-10' })
     f.source.stats.reset()
-    f.put('sessions', 'active', { sessionId: 'active', title: 'server', status: 'running', lastActiveAt: '2026-10-09' })
-    f.update('active'); f.source.flush()
-    console.info('[pending heartbeat]', JSON.stringify({ scale, rowsVisited: f.source.stats.rowsVisited }))
+    f.put('sessions', 'active', {
+      sessionId: 'active',
+      title: 'server',
+      status: 'running',
+      lastActiveAt: '2026-10-09',
+    })
+    f.update('active')
+    f.source.flush()
+    console.info(
+      '[pending heartbeat]',
+      JSON.stringify({ scale, rowsVisited: f.source.stats.rowsVisited }),
+    )
     expect(f.source.stats.rowsVisited).toBe(1)
     parity()
     for (const entity of Object.keys(maps) as (keyof typeof maps)[]) {
@@ -205,10 +222,16 @@ it.each([1, 4])('matches the old pending sweep through addressed edits and retir
     // A pending insert and its rollback have no feed row to name them.
     edit('sessions', 'insert', { sessionId: 'insert', title: 'inserted' })
     maps.sessions.delete('insert')
-    f.source.repaint([{ kind: 'session', id: 'insert' }]); parity()
+    f.source.repaint([{ kind: 'session', id: 'insert' }])
+    parity()
     f.tables.get('sessions')!.delete('active')
-    f.update('active'); f.source.flush(); parity()
-  } finally { stop(); f.source.dispose() }
+    f.update('active')
+    f.source.flush()
+    parity()
+  } finally {
+    stop()
+    f.source.dispose()
+  }
 })
 
 /** Feed failures log through @podium/logger (no console sink in tests), so
@@ -347,7 +370,7 @@ it('counts every failure, logs once per event kind, and bounds a failing recover
 it('recovery includes pending optimism, removals, and rollback', () => {
   const overlays = new Map<string, readonly PendingOverlay[]>()
   const f = fixture({
-        pending: { byRow: (kind) => (kind === 'sessions' ? overlays : new Map()) },
+    pending: { byRow: (kind) => (kind === 'sessions' ? overlays : new Map()) },
   })
   vi.spyOn(console, 'error').mockImplementation(() => {})
   f.session('removed', 'before')
@@ -421,8 +444,8 @@ function rebuiltFacts(rows: Iterable<Record<string, unknown>>, owner: string): I
   let replicaActivityAt: string | undefined, tipActivityAt: string | undefined
   for (const row of rows) {
     if (row.issueId !== owner) continue
-    const replica = row.agentKind === 'shell' ? undefined : row.lastActiveAt as string | undefined
-    const tip = row.archived === true ? undefined : row.lastActiveAt as string | undefined
+    const replica = row.agentKind === 'shell' ? undefined : (row.lastActiveAt as string | undefined)
+    const tip = row.archived === true ? undefined : (row.lastActiveAt as string | undefined)
     if (replica && (!replicaActivityAt || replica > replicaActivityAt)) replicaActivityAt = replica
     if (tip && (!tipActivityAt || tip > tipActivityAt)) tipActivityAt = tip
   }
@@ -431,19 +454,23 @@ function rebuiltFacts(rows: Iterable<Record<string, unknown>>, owner: string): I
 const fields = ['replicaActivityAt', 'tipActivityAt'] as const
 
 it('matches the old owner-history rebuild on every activity and membership transition', () => {
-  const f = fixture(), index = new IssueSessionFactsIndex()
+  const f = fixture(),
+    index = new IssueSessionFactsIndex()
   for (const id of ['one', 'two']) f.put('issueProjections', id, { id })
   const change = (id: string, row?: Record<string, unknown>) => {
     if (row) f.put('sessions', id, { sessionId: id, ...row })
     else f.tables.get('sessions')?.delete(id)
     index.install(id, row)
-    f.update(id); f.source.flush()
+    f.update(id)
+    f.source.flush()
     for (const owner of ['one', 'two']) {
       const expected = rebuiltFacts(f.tables.get('sessions')?.values() ?? [], owner)
-      const actual = Object.fromEntries(fields.map(field => [field, index.read(owner, field)]))
+      const actual = Object.fromEntries(fields.map((field) => [field, index.read(owner, field)]))
       expect(actual).toEqual(expected)
       // Both the feed and standalone index must match the old rebuild.
-      const published = Object.fromEntries(fields.map(field => [field, f.source.source.issueSessionFact!(owner, field)]))
+      const published = Object.fromEntries(
+        fields.map((field) => [field, f.source.source.issueSessionFact!(owner, field)]),
+      )
       expect(published).toEqual(expected)
     }
   }
@@ -464,27 +491,66 @@ it('matches the old owner-history rebuild on every activity and membership trans
     change('b')
     change('a', seat)
     index.clear()
-    expect(Object.fromEntries(fields.map(field => [field, index.read('one', field)]))).toEqual(rebuiltFacts([], 'one'))
-  } finally { f.source.dispose() }
+    expect(Object.fromEntries(fields.map((field) => [field, index.read('one', field)]))).toEqual(
+      rebuiltFacts([], 'one'),
+    )
+  } finally {
+    f.source.dispose()
+  }
 })
 
-it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx', scale => {
+it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx', (scale) => {
   enableDebugNames()
   const f = fixture()
-  f.put('issueProjections', 'one', { id: 'one', title: 'Issue', stage: 'in_progress', audience: 'human', repoId: 'repo', worktreePath: '/synthetic',
-    createdAt: '2026-01-01', updatedAt: '2026-10-01', deps: [] })
+  f.put('issueProjections', 'one', {
+    id: 'one',
+    title: 'Issue',
+    stage: 'in_progress',
+    audience: 'human',
+    repoId: 'repo',
+    worktreePath: '/synthetic',
+    createdAt: '2026-01-01',
+    updatedAt: '2026-10-01',
+    deps: [],
+  })
   f.put('repos', 'repo', { id: 'repo', path: '/synthetic', prefix: 'POD' })
-  const row = { cwd: '/synthetic', sessionId: 'active', issueId: 'one', agentKind: 'codex', status: 'live', archived: false,
-    lastActiveAt: '2026-10-07', agentState: { phase: 'working', since: '2026-10-01' } }
-  for (let i = 0; i < 128 * scale; i++) f.put('sessions', `history-${i}`, {
-    ...row, sessionId: `history-${i}`, archived: true, status: 'exited', lastActiveAt: '2026-01-01' })
+  const row = {
+    cwd: '/synthetic',
+    sessionId: 'active',
+    issueId: 'one',
+    agentKind: 'codex',
+    status: 'live',
+    archived: false,
+    lastActiveAt: '2026-10-07',
+    agentState: { phase: 'working', since: '2026-10-01' },
+  }
+  for (let i = 0; i < 128 * scale; i++)
+    f.put('sessions', `history-${i}`, {
+      ...row,
+      sessionId: `history-${i}`,
+      archived: true,
+      status: 'exited',
+      lastActiveAt: '2026-01-01',
+    })
   f.put('sessions', 'active', row)
-  f.replace(); f.source.flush()
-  const handle = createWorklistPool(f.source.source, fixedLocals({ selectedIssueId: 'one', coarseNow: Date.parse('2026-10-08') }).source)
-  const issue = handle.pool.issueObject('one'), work = handle.pool.worklistRow('one')!
+  f.replace()
+  f.source.flush()
+  const handle = createWorklistPool(
+    f.source.source,
+    fixedLocals({ selectedIssueId: 'one', coarseNow: Date.parse('2026-10-08') }).source,
+  )
+  const issue = handle.pool.issueObject('one'),
+    work = handle.pool.worklistRow('one')!
   const watcher = new Reaction('probe:issue-activity', () => {})
-  watcher.track(() => { void issue.title; void issue.stage; void issue.memberLatestActivity;
-    void work.issue.unread; void work.openOwn; void work.tip; void work.rollup })
+  watcher.track(() => {
+    void issue.title
+    void issue.stage
+    void issue.memberLatestActivity
+    void work.issue.unread
+    void work.openOwn
+    void work.tip
+    void work.rollup
+  })
   const names = new Set<string>()
   const visit = (tree: ReturnType<typeof getDependencyTree>) => {
     if (/^(IssueModel|WorklistIssue)[@.]/.test(tree.name)) names.add(tree.name)
@@ -496,47 +562,93 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
     if (!runtime.Bun) return process.memoryUsage().heapUsed
     runtime.Bun.gc(true)
     runtime.Bun.gc(true)
-    return (createRequire(import.meta.url)('bun:jsc') as { heapStats(): { heapSize: number } }).heapStats().heapSize
+    return (
+      createRequire(import.meta.url)('bun:jsc') as { heapStats(): { heapSize: number } }
+    ).heapStats().heapSize
   }
   const original = omitGone(handle.pool.row('issue', 'one'))
   let storedRuns = 0
-  const stop = autorun(() => { void issue.title; void issue.stage; storedRuns++ })
+  const stop = autorun(() => {
+    void issue.title
+    void issue.stage
+    storedRuns++
+  })
   try {
     f.source.stats.reset()
     f.put('sessions', 'active', { ...row, lastActiveAt: '2026-10-09' })
     f.update('active')
     const event = f.source.flush()
     expect(f.source.stats).toMatchObject({ sessionFactsVisited: 1, sessionFactsRescanned: 0 })
-    expect(event?.rows.filter(record => record.kind === 'issue')).toHaveLength(0)
+    expect(event?.rows.filter((record) => record.kind === 'issue')).toHaveLength(0)
     expect(omitGone(handle.pool.row('issue', 'one'))).toBe(original)
     expect(storedRuns).toBe(1)
     expect(issue.lastActivityAt).toBe('2026-10-09')
-    console.info('[issue heartbeat]', JSON.stringify({ scale, stats: f.source.stats,
-      issueRows: event?.rows.filter(record => record.kind === 'issue').length,
-      rowReplaced: original !== omitGone(handle.pool.row('issue', 'one')), storedRuns,
-      watchedFields: names.size, heapBytes: heap(), heapSource: runtime.Bun ? 'JSC full-GC heapSize' : 'process heapUsed' }))
-  } finally { stop(); watcher.dispose(); handle.dispose(); f.source.dispose() }
+    console.info(
+      '[issue heartbeat]',
+      JSON.stringify({
+        scale,
+        stats: f.source.stats,
+        issueRows: event?.rows.filter((record) => record.kind === 'issue').length,
+        rowReplaced: original !== omitGone(handle.pool.row('issue', 'one')),
+        storedRuns,
+        watchedFields: names.size,
+        heapBytes: heap(),
+        heapSource: runtime.Bun ? 'JSC full-GC heapSize' : 'process heapUsed',
+      }),
+    )
+  } finally {
+    stop()
+    watcher.dispose()
+    handle.dispose()
+    f.source.dispose()
+  }
 })
 
-
-it.each([false, true])('publishes a revision-only change to its readers only, and nothing for identical publications (git: %s)', withGit => {
+it.each([
+  false,
+  true,
+])('publishes a revision-only change to its readers only, and nothing for identical publications (git: %s)', (withGit) => {
   const f = fixture()
-  const projection = { id: 'one', seq: 1, title: 'Issue', stage: 'in_progress', audience: 'human', repoId: 'repo',
-    createdAt: '2026-01-01', updatedAt: '2026-10-01', revision: 1,
-    description: { value: 'Context', revision: 1 }, labels: ['quiet'],
-    asked: { question: 'Proceed?', options: ['Continue'] } }
+  const projection = {
+    id: 'one',
+    seq: 1,
+    title: 'Issue',
+    stage: 'in_progress',
+    audience: 'human',
+    repoId: 'repo',
+    createdAt: '2026-01-01',
+    updatedAt: '2026-10-01',
+    revision: 1,
+    description: { value: 'Context', revision: 1 },
+    labels: ['quiet'],
+    asked: { question: 'Proceed?', options: ['Continue'] },
+  }
   f.put('issueProjections', 'one', projection)
   if (withGit) f.put('issueGitStates', 'one', { id: 'one', shared: false, ahead: 1 })
   f.put('repos', 'repo', { id: 'repo', path: '/synthetic', prefix: 'POD' })
-  const handle = createWorklistPool(f.source.source, fixedLocals({ selectedIssueId: 'one', coarseNow: 0 }).source)
+  const handle = createWorklistPool(
+    f.source.source,
+    fixedLocals({ selectedIssueId: 'one', coarseNow: 0 }).source,
+  )
   const issue = handle.pool.issueObject('one')
   const runs = { row: 0, title: 0, stage: 0 }
   const readers = [
-    computed(() => { runs.row++; return handle.pool.row('issue', 'one') }),
-    computed(() => { runs.title++; return issue.title }),
-    computed(() => { runs.stage++; return issue.stage }),
+    computed(() => {
+      runs.row++
+      return handle.pool.row('issue', 'one')
+    }),
+    computed(() => {
+      runs.title++
+      return issue.title
+    }),
+    computed(() => {
+      runs.stage++
+      return issue.stage
+    }),
   ]
-  const stop = autorun(() => { for (const reader of readers) reader.get() })
+  const stop = autorun(() => {
+    for (const reader of readers) reader.get()
+  })
   const original = handle.pool.row('issue', 'one')
   try {
     expect(runs).toEqual({ row: 1, title: 1, stage: 1 })
@@ -546,7 +658,11 @@ it.each([false, true])('publishes a revision-only change to its readers only, an
     // no other field's readers. Count evaluations, even when a computed's
     // equal answer hides the unnecessary work from its observer.
     expect(original).toHaveProperty('revision', 1)
-    for (const [revision, published, rowRuns] of [[2, 1, 2], [3, 1, 3], [3, 0, 3]] as const) {
+    for (const [revision, published, rowRuns] of [
+      [2, 1, 2],
+      [3, 1, 3],
+      [3, 0, 3],
+    ] as const) {
       f.put('issueProjections', 'one', JSON.parse(JSON.stringify({ ...projection, revision })))
       f.address({ kind: 'issueProjections', id: 'one' })
       const event = f.source.flush()
@@ -556,22 +672,35 @@ it.each([false, true])('publishes a revision-only change to its readers only, an
       expect(issue.storedField('revision')).toBe(revision)
     }
     expect(f.source.stats).toMatchObject({ events: 2, rowsVisited: 3 })
-    f.put('issueProjections', 'one', { ...projection, revision: 4, title: 'Changed', stage: 'review' })
+    f.put('issueProjections', 'one', {
+      ...projection,
+      revision: 4,
+      title: 'Changed',
+      stage: 'review',
+    })
     f.address({ kind: 'issueProjections', id: 'one' })
     expect(f.source.flush()?.rows).toHaveLength(1)
     expect(runs).toEqual({ row: 4, title: 2, stage: 2 })
     expect(issue.title).toBe('Changed')
     expect(issue.stage).toBe('review')
     expect(f.source.truth('issueProjections', 'one')).toHaveProperty('revision', 4)
-    f.put('issueProjections', 'one', { ...projection, revision: 5, title: 'Changed', stage: 'review',
-      description: { value: 'Changed context', revision: 2 } })
+    f.put('issueProjections', 'one', {
+      ...projection,
+      revision: 5,
+      title: 'Changed',
+      stage: 'review',
+      description: { value: 'Changed context', revision: 2 },
+    })
     f.address({ kind: 'issueProjections', id: 'one' })
     expect(f.source.flush()?.rows).toHaveLength(1)
     expect(runs).toEqual({ row: 5, title: 2, stage: 2 })
     expect(handle.pool.row('issue', 'one')).toHaveProperty('description.value', 'Changed context')
-  } finally { stop(); handle.dispose(); f.source.dispose() }
+  } finally {
+    stop()
+    handle.dispose()
+    f.source.dispose()
+  }
 })
-
 
 it.each([
   ['session', 'sessions', 'sessionId'],
@@ -598,18 +727,29 @@ it.each([
     f.put(replicaKind, 'one', row)
     f.address({ kind: replicaKind, id: 'one' })
     expect(f.source.flush()!.rows[0]).toMatchObject({ kind, id: 'one', value: { title: 'before' } })
-  } finally { f.source.dispose() }
+  } finally {
+    f.source.dispose()
+  }
 })
 
 it('keeps masked remote fields quiet, publishes the revision and then rollback and marker changes', () => {
   const overlays = new Map<string, readonly PendingOverlay[]>()
-  const f = fixture({ pending: { byRow: kind => kind === 'issueProjections' ? overlays : new Map() } })
+  const f = fixture({
+    pending: { byRow: (kind) => (kind === 'issueProjections' ? overlays : new Map()) },
+  })
   const row = { id: 'one', title: 'server', revision: 1 }
   f.put('issueProjections', 'one', row)
   f.source.source.snapshot('issue')
   try {
-    overlays.set('one', [{ op: 'patch', key: 'title', entity: 'issueProjections', id: 'one',
-      patch: { title: 'painted' } }])
+    overlays.set('one', [
+      {
+        op: 'patch',
+        key: 'title',
+        entity: 'issueProjections',
+        id: 'one',
+        patch: { title: 'painted' },
+      },
+    ])
     const painted = f.source.repaint([{ kind: 'issue', id: 'one' }])!.rows[0]!.value
     expect(painted).toMatchObject({ title: 'painted', revision: 1 })
     // The remote title stays under the paint; its revision is on the row
@@ -618,21 +758,34 @@ it('keeps masked remote fields quiet, publishes the revision and then rollback a
     f.address({ kind: 'issueProjections', id: 'one' })
     expect(f.source.flush()!.rows[0]).toMatchObject({ value: { title: 'painted', revision: 2 } })
     overlays.clear()
-    expect(f.source.repaint([{ kind: 'issue', id: 'one' }])!.rows[0]).toMatchObject({ value: { title: 'remote' } })
+    expect(f.source.repaint([{ kind: 'issue', id: 'one' }])!.rows[0]).toMatchObject({
+      value: { title: 'remote' },
+    })
     // An echo retirement moves only the revision, and publishes it once.
-    overlays.set('one', [{ op: 'patch', key: 'title', entity: 'issueProjections', id: 'one',
-      patch: { title: 'echoed' } }])
+    overlays.set('one', [
+      {
+        op: 'patch',
+        key: 'title',
+        entity: 'issueProjections',
+        id: 'one',
+        patch: { title: 'echoed' },
+      },
+    ])
     f.source.repaint([{ kind: 'issue', id: 'one' }])
     f.put('issueProjections', 'one', { ...row, title: 'echoed', revision: 3 })
     overlays.clear()
-    expect(f.source.repaint([{ kind: 'issue', id: 'one' }])!.rows[0]).toMatchObject({ value: { title: 'echoed', revision: 3 } })
+    expect(f.source.repaint([{ kind: 'issue', id: 'one' }])!.rows[0]).toMatchObject({
+      value: { title: 'echoed', revision: 3 },
+    })
     f.address({ kind: 'issueProjections', id: 'one' })
     expect(f.source.flush()).toBeNull()
     const userKey = issueUserStateRowId(asUserId('operator'), asIssueId('one'))
     f.put('issueUserStates', userKey, { userId: 'operator', entityId: 'one', readAt: '2026-10-09' })
     f.address({ kind: 'issueUserStates', id: userKey })
     expect(f.source.flush()!.rows[0]).toMatchObject({ value: { readAt: '2026-10-09' } })
-  } finally { f.source.dispose() }
+  } finally {
+    f.source.dispose()
+  }
 })
 
 it('does not let later snapshots swallow pending updates or inserts and replaces the scope', () => {
@@ -651,10 +804,17 @@ it('does not let later snapshots swallow pending updates or inserts and replaces
     // never written is every default), so the scope is read for sessions.
     const replaced = f.source.flush()!
     expect(replaced.type).toBe('replace')
-    expect(replaced.rows.filter((row) => row.kind === 'session')).toMatchObject([{ kind: 'session', id: 'two' }])
+    expect(replaced.rows.filter((row) => row.kind === 'session')).toMatchObject([
+      { kind: 'session', id: 'two' },
+    ])
     f.session('one', 'changed')
     f.update('one')
-    expect(f.source.flush()!.rows[0]).toMatchObject({ kind: 'session', id: 'one', value: { title: 'changed' } })
-  } finally { f.source.dispose() }
+    expect(f.source.flush()!.rows[0]).toMatchObject({
+      kind: 'session',
+      id: 'one',
+      value: { title: 'changed' },
+    })
+  } finally {
+    f.source.dispose()
+  }
 })
-

@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react'
-import { ConversationPresentation } from './conversation-presentation'
+import type { ChatViewModel } from './chat-view-model'
+import type { ConversationPresentation } from './conversation-presentation'
 import { TranscriptFeed as Feed } from './TranscriptFeed'
 import { WebConversation as Conversation } from './use-conversation'
-import type { ChatViewModel } from './chat-view-model'
 
 /** Keep the existing render corpus's fixture API while its reader lives outside
  * the warm conversation. Production callers create a ChatViewModel per mount. */
@@ -18,7 +18,9 @@ export class WebConversation extends Conversation {
       ctxSeq: null,
       session: undefined,
       activity: null,
-      get preview() { return conversation.preview },
+      get preview() {
+        return conversation.preview
+      },
       get pending() {
         return conversation.sends.bubbles
       },

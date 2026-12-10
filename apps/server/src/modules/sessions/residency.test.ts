@@ -70,9 +70,7 @@ describe('session residency (POD-6160 D2f)', () => {
     await seedCorpusSessions(store)
     const rows = await store.sessions.loadSessions()
     // Running sessions, and headless ones (resident while their row exists).
-    const running = rows
-      .filter((row) => isRunningStatus(row.status))
-      .map((row) => row.id)
+    const running = rows.filter((row) => isRunningStatus(row.status)).map((row) => row.id)
     const ended = rows.filter((row) => !running.includes(row.id)).map((row) => row.id)
     const draftReads = [
       vi.spyOn(store.sessions, 'loadDrafts'),

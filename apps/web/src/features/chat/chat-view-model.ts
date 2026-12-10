@@ -204,8 +204,10 @@ export class ChatViewModel {
     })
   }
   @lazy get turnActive(): boolean {
-    return (this.session !== undefined && isAgentComputing(this.session)) ||
+    return (
+      (this.session !== undefined && isAgentComputing(this.session)) ||
       this.conversation.sends.justSent
+    )
   }
   @lazy get turnError(): string | null {
     return this.conversation.turnError

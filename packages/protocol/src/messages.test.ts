@@ -1171,8 +1171,6 @@ describe('approval operations', () => {
     expect(description).toContain('sess_sleeping')
     expect(description).toContain('Continue during the quota window.')
   })
-
-
 })
 
 describe('parseServerMessageLenient (wire v2 feed frames)', () => {

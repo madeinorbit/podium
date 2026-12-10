@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ResolvedHarnessInventory } from '@podium/harness'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS, harnessContext } from '@podium/harness'
+import type { HeadlessTurnEvent } from '@podium/harness/driver/host'
 import {
   type HeadlessEmit,
   type HeadlessTurnSpec,
@@ -14,7 +15,6 @@ import { testTurnPosture } from '@podium/harness/driver/testing'
 import { asAccountId, asSessionId, type HarnessAgent } from '@podium/model'
 import { createDurableProcess } from '@podium/process/durable'
 import type { BuiltinHarnessKind } from '@podium/protocol'
-import type { HeadlessTurnEvent } from '@podium/harness/driver/host'
 import { afterAll, describe, expect, it } from 'vitest'
 import { headlessTurnChildEnv } from './control/session-env.js'
 import { createSessionEngineScope } from './session/engines.js'

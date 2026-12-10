@@ -59,10 +59,10 @@ async function fixture() {
     clients.push(frame)
   })
   const { sessionId } = await registry.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/fixture',
-      ownerUserId: firstAdminMemberId(),
-      requestedDriverId: 'headless',
+    agentKind: 'claude-code',
+    cwd: '/fixture',
+    ownerUserId: firstAdminMemberId(),
+    requestedDriverId: 'headless',
   })
   const machineId = registry.sessionStore.hostMachine!.id
   await registry.gateway.routeDaemonFrame(machineId, {

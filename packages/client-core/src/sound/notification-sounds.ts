@@ -77,10 +77,7 @@ export function audibleCondition(s: NotificationSession): NotificationCue | null
   return null
 }
 
-export type NotificationSession = Pick<
-  SessionMeta,
-  'agentState' | 'agentKind' | 'archived'
->
+export type NotificationSession = Pick<SessionMeta, 'agentState' | 'agentKind' | 'archived'>
 
 /** Borrowed before/after rows for one addressed phase change, never a session list. */
 export interface SessionPhaseChange {

@@ -191,9 +191,7 @@ export function issueNavList(
       const mine = sortSessionsForSidebar(
         memberIds === undefined
           ? sessionsForIssueWorktree(sessions, issue.worktreePath)
-          : sessions.filter(
-              (session) => memberIds.includes(session.sessionId),
-            ),
+          : sessions.filter((session) => memberIds.includes(session.sessionId)),
         now,
       )
       const lastSession = mine.reduce((max, s) => Math.max(max, Date.parse(s.lastActiveAt) || 0), 0)

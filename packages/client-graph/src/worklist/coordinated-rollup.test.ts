@@ -1,8 +1,8 @@
 import '@podium/client-graph/synced-models'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
-import { MobxPool } from '../pool'
 import { liveFixture } from '../live-fixture'
+import { MobxPool } from '../pool'
 import { aggregatePartOf, ownAttentionPartOf } from './rollup'
 import { worklistView } from './view-model'
 
@@ -616,7 +616,11 @@ describe('review round 3', () => {
   }
   const stale = [
     // Reconnecting: live on a machine the LiveStore reads as offline (ADR 12 D1).
-    { status: 'live', machineId: AWAY, agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } } },
+    {
+      status: 'live',
+      machineId: AWAY,
+      agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } },
+    },
     {
       status: 'starting',
       agentState: { phase: 'idle', since: stamp, idle: { kind: 'open_todos' } },
@@ -638,12 +642,14 @@ describe('review round 3', () => {
 
   it('R3-1: the same on a same-row helper: phase and working agree', () => {
     for (const helper of stale) {
-      const pool = away(fixture({
-        ...quiet,
-        reviewed: idleDone,
-        busy: idleDone,
-        extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
-      }))
+      const pool = away(
+        fixture({
+          ...quiet,
+          reviewed: idleDone,
+          busy: idleDone,
+          extra: [{ kind: 'session', id: 'helper', value: session('helper', 'epic', helper) }],
+        }),
+      )
       try {
         expectRow(pool, 'epic', { phase: 'working' })
         let working = false

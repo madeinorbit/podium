@@ -4,13 +4,20 @@
  * of the R2 and R3 relations the graph maintains, and is NOT one of its row's
  * seats. Each direction has a control proving its predicate can say no.
  */
-import { describe, expect, it } from 'vitest'
+
 import { isRowSeat } from '@podium/client-graph/shared/row-view'
-import { SCHEMA, type RelationSpec } from '@podium/client-graph/shared/schema'
+import { type RelationSpec, SCHEMA } from '@podium/client-graph/shared/schema'
 import type { SliceSession } from '@podium/client-graph/shared/slice-types'
+import { describe, expect, it } from 'vitest'
 
 function session(over: Partial<SliceSession>): SliceSession {
-  return { sessionId: 's', issueId: 'A', cwd: '/wt/a', lastActiveAt: '2026-09-20T11:00:00Z', ...over }
+  return {
+    sessionId: 's',
+    issueId: 'A',
+    cwd: '/wt/a',
+    lastActiveAt: '2026-09-20T11:00:00Z',
+    ...over,
+  }
 }
 
 const live = session({ sessionId: 'live' })
@@ -21,7 +28,9 @@ const R2 = SCHEMA.session.relations['issue'] as RelationSpec
 const R3 = SCHEMA.session.relations['worktree'] as RelationSpec
 
 function member(relation: RelationSpec, s: SliceSession): boolean {
-  return relation.where === undefined || relation.where.test(s as unknown as Record<string, unknown>)
+  return (
+    relation.where === undefined || relation.where.test(s as unknown as Record<string, unknown>)
+  )
 }
 
 describe('archived sessions are graph members (R2, R3)', () => {
@@ -37,7 +46,6 @@ describe('archived sessions are graph members (R2, R3)', () => {
     expect(member(relation, archived)).toBe(true)
     expect(relation.where?.fields ?? []).not.toContain('archived')
   })
-
 })
 
 describe('archived sessions are not row seats (read side)', () => {

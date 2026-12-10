@@ -24,7 +24,6 @@ import type {
   RuntimeHistoryPage,
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
-import type { HeadlessTurnEvent } from './types.js'
 import { isRuntimeFineEvent } from '@podium/protocol/daemon'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
@@ -92,6 +91,7 @@ import {
 } from './turn.js'
 import type {
   HeadlessEmit,
+  HeadlessTurnEvent,
   HeadlessTurnHandle,
   HeadlessTurnSpec,
   HostedTurnIdentity,

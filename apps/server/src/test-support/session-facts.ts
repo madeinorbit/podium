@@ -96,7 +96,10 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
   readSessionFactsByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]>
   readSessionFactsById(sessionId: SessionId): Promise<SessionFacts | undefined>
   readSessionSeatFacts(query: SeatFactsQuery): Promise<SessionFacts[]>
-  readSessionFactsByIssue(worktreePath: string | null, issueId: IssueId | undefined): Promise<SessionFacts[]>
+  readSessionFactsByIssue(
+    worktreePath: string | null,
+    issueId: IssueId | undefined,
+  ): Promise<SessionFacts[]>
   readSessionFactsByIssues(
     issues: readonly { worktreePath: string | null; issueId: IssueId }[],
   ): Promise<Map<IssueId, SessionFacts[]>>
@@ -104,7 +107,9 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
   readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   readSessionFactsWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]>
   readSessionFactsByIdPrefix(prefix: string): Promise<SessionFacts[]>
-  readSessionFactsByBirthRef(ref: { seq: number; letter: string } | { draft: number }): Promise<SessionFacts[]>
+  readSessionFactsByBirthRef(
+    ref: { seq: number; letter: string } | { draft: number },
+  ): Promise<SessionFacts[]>
   readSessionFactsSpawnedBy(parentIds: readonly SessionId[]): Promise<SessionFacts[]>
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
   listSessionsForIssue(worktreePath: string | null, issueId: IssueId): Promise<SessionMeta[]>
@@ -134,16 +139,27 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
           resumes.some((r) => s.resume?.kind === r.kind && s.resume.value === r.value),
       )
     },
-    readSessionFactsByIssue: async (worktreePath, issueId) => sessionsForIssue(worktreePath, facts(), issueId),
+    readSessionFactsByIssue: async (worktreePath, issueId) =>
+      sessionsForIssue(worktreePath, facts(), issueId),
     readSessionFactsByIssues: async (issues) =>
-      new Map(issues.map((issue) => [issue.issueId, sessionsForIssue(issue.worktreePath, facts(), issue.issueId)])),
+      new Map(
+        issues.map((issue) => [
+          issue.issueId,
+          sessionsForIssue(issue.worktreePath, facts(), issue.issueId),
+        ]),
+      ),
     readSessionFactsByWorktree: async (worktreePath) =>
       worktreePath ? facts().filter((s) => isMemberCwd(worktreePath, s.cwd)) : [],
-    readSessionFactsByMachine: async (machineId) => facts().filter((s) => s.machineId === machineId),
-    readSessionFactsWithStatuses: async (statuses) => facts().filter((s) => statuses.includes(s.status)),
-    readSessionFactsByIdPrefix: async (prefix) => (prefix ? facts().filter((s) => s.sessionId.startsWith(prefix)) : []),
+    readSessionFactsByMachine: async (machineId) =>
+      facts().filter((s) => s.machineId === machineId),
+    readSessionFactsWithStatuses: async (statuses) =>
+      facts().filter((s) => statuses.includes(s.status)),
+    readSessionFactsByIdPrefix: async (prefix) =>
+      prefix ? facts().filter((s) => s.sessionId.startsWith(prefix)) : [],
     readSessionFactsByBirthRef: async (ref) =>
-      facts().filter((s) => ('draft' in ref ? s.refDraft === ref.draft : s.refLetter === ref.letter)),
+      facts().filter((s) =>
+        'draft' in ref ? s.refDraft === ref.draft : s.refLetter === ref.letter,
+      ),
     readSessionFactsSpawnedBy: async (parentIds) => {
       const values = new Set(parentIds.map((id) => `session:${id}`))
       return facts().filter((s) => s.spawnedBy !== undefined && values.has(s.spawnedBy))

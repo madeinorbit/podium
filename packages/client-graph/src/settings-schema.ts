@@ -42,15 +42,7 @@ export const SETTINGS_SCHEMA = {
   setupSession: {
     key: 'sessionId',
     source: 'pool:session',
-    fields: [
-      'sessionId',
-      'cwd',
-      'lastActiveAt',
-      'agentKind',
-      'resume',
-      'status',
-      'setupOrder',
-    ],
+    fields: ['sessionId', 'cwd', 'lastActiveAt', 'agentKind', 'resume', 'status', 'setupOrder'],
     residency: 'declared-summary',
   },
   relations: {},

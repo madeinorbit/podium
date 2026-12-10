@@ -352,7 +352,6 @@ type _SplitDisjoint =
   Extract<RowDisplayedField, (typeof ROW_PLACEMENT_FIELDS)[number]> extends never ? true : never
 const _splitDisjoint: _SplitDisjoint = true
 
-
 // -----------------------------------------------------------------------------
 // Seats: which graph members count toward a row (read side)
 // -----------------------------------------------------------------------------
@@ -393,13 +392,8 @@ export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>)
 export function isDraftNameSession(
   session: Pick<SliceSession, 'archived' | 'agentKind'> | undefined,
 ): boolean {
-  return (
-    session !== undefined &&
-    session.archived !== true &&
-    session.agentKind !== 'shell'
-  )
+  return session !== undefined && session.archived !== true && session.agentKind !== 'shell'
 }
-
 
 /** The oracle projection of a view: exactly the `SliceRow` fields (spec §7). */
 export function sliceRowOf(view: RowView): SliceRow {

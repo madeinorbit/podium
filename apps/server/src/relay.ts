@@ -3058,7 +3058,8 @@ export class SessionRegistry {
       now: () => this.now(),
       ...(options.credentialProviderFetch ? { fetch: options.credentialProviderFetch } : {}),
       sessions: {
-        liveSessionIds: (credentialId) => this.store.sessions.liveSessionIdsOnCredential(credentialId),
+        liveSessionIds: (credentialId) =>
+          this.store.sessions.liveSessionIdsOnCredential(credentialId),
         // From the session's facts, not the projected view: the status and phase
         // are all this needs. (The view once answered nothing with no active
         // admin, so with the only admin disabled none was stopped: POD-7594's

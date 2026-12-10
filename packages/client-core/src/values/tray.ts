@@ -82,12 +82,7 @@ export function deriveTrayItems(
     let hasOffer = false
     for (const sessionId of issue.memberSessionIds ?? []) {
       const session = sessionById.get(sessionId)
-      if (
-        !session ||
-        session.archived ||
-        session.agentKind === 'shell'
-      )
-        continue
+      if (!session || session.archived || session.agentKind === 'shell') continue
       const offer = session.offer
       if (!offer) continue
       hasOffer = true
@@ -119,12 +114,7 @@ export function workingSessionCount(
   for (const issue of issues.filter(live)) {
     for (const sessionId of issue.memberSessionIds ?? []) {
       const session = sessionById.get(sessionId)
-      if (
-        !session ||
-        session.archived ||
-        session.agentKind === 'shell'
-      )
-        continue
+      if (!session || session.archived || session.agentKind === 'shell') continue
       if (attentionGroup(session) === 'working') seen.add(session.sessionId)
     }
   }

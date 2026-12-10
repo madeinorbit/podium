@@ -98,7 +98,6 @@ Verified constructor declarations: 165. Forward dependencies: 0. Deferred servic
 | 83 | `parkingFacts` | `issueAccess`, `liveSessions`, `machineSettingsChanges`, `sessionsSvc` | 2515 |
 | 84 | `refreshAfterCommit` | — | 2538 |
 | 85 | `hosts` | `clientRegistry`, `machines`, `requestBroker`, `topics` | 2591 |
-| 86 | `headless` | `sessionsSvc` | 2601 |
 | 87 | `notify` | `clientRegistry`, `sessionsSvc` | 2604 |
 | 88 | `notices` | — | 2675 |
 | 89 | `workspaceFiles` | `portableStateFence` | 2691 |
@@ -455,7 +454,6 @@ Verified wiring assignments: 55. Forward dependencies: 0. Deferred (closure) rea
 | 26 | `repository` | `funnel`, `records`, `sessions`, `state`, `view` | 438 |
 | 27 | `residency` | `sessions` | 464 |
 | 28 | `sessionStart` | `launchConfig`, `repository`, `state`, `view` | 496 |
-| 29 | `headless` | — | 541 |
 | 30 | `sendText` | — | 928 |
 | 31 | `interruptText` | — | 930 |
 | 32 | `interruptTurn` | — | 931 |
@@ -514,7 +512,6 @@ Field assignment order (62); an eager read of any of these above its own line fa
 | 14 | `this.workflowRunId` | 759 |
 | 15 | `this.workflowStepId` | 760 |
 | 16 | `this.agentProfileId` | 761 |
-| 17 | `this.headless` | 762 |
 | 18 | `this.terminal` | 763 |
 | 19 | `this.transcriptAvailable` | 772 |
 | 20 | `this.selectedDriverId` | 785 |

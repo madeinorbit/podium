@@ -193,19 +193,7 @@ describe('the held list, cases a to g of one pass', () => {
     const g = session('g', 'hibernated')
     const gArchived = session('g-archived', 'exited', { archived: true })
     const foreign = session('foreign', 'live', { machineId: other })
-    const f = fixture([
-      a,
-      aStarting,
-      b,
-      c,
-      cArchived,
-      d,
-      e,
-      eArchived,
-      g,
-      gArchived,
-      foreign,
-    ])
+    const f = fixture([a, aStarting, b, c, cArchived, d, e, eArchived, g, gArchived, foreign])
     const message = list(
       [
         running(a, { observerGeneration: 4 }),

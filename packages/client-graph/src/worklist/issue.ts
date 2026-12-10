@@ -1,35 +1,102 @@
-import { issueRefText } from '@podium/protocol'
-import { omitGone } from '../lookup'
-import { noticeSessionDeliveryAttention } from '../notice-views'
-import { parseMs } from '../views'
-import { compareShallow, compareStructural } from 'mobx'
-import { lazy } from '@podium/mobx-helpers'
-import { type RowOriginTick, type RowRank, type RowView, isDraftNameSession } from '../shared/row-view'
-import type { SliceIssue, SlicePhase, SliceSession } from '../shared/slice-types'
-import { isExcluded } from '../shared/predicates'
-import { activityAtOf, ownPartOfRow, displayTitleOf, type Label, loadingPartOf, NO_ROLLUP,
-  type OwnPart, originIdPartOf, originTickPartOf, rankOfPart, sessionIdsPartOf } from '../views'
-import { type Placement, placementOfPart, withWaiting } from './groups'
-import { NO_SEATS, type SeatSummary } from './seat-verdicts'
-import { type Aggregate, ownAttentionFields, unitOwnFields, unitCountsBelow, unitCountsOf,
-  unitProgressBelow, unitProgressOf, unitStaffedBelow, unitStaffedOf, type UnitCounts, type UnitProgress,
-  LOADING, type OwnAttention, type OwnFacts, type Rollup, rollupPartOf, phaseOf, askingOf,
-  seatActivityPartOf, tipPartOf, type UnitOwn, type Units, waitingPartOf } from './rollup'
-import { NO_SIDEBAR_SESSIONS, sidebarLifecycle, sidebarTimingFromFacts, type SidebarRowValues, type SidebarProgress, type SidebarSessionFacts } from './sidebar-row'
-import { sidebarBelowOf, sidebarNestedOf } from './sidebar'
-import { mobileWaitingCount, type MobileNavigation } from './mobile-row'
-import { childIdsPartOf, type HeldIssue, keptBelowPartOf,
-  laneMemberIdsPartOf, memberIdsPartOf, nestCandidatePartOf, nestParentPartOf,
-  exceptionSeatIdsPartOf, flatPartOf, keepsPartOf, retainedSeatIdsPartOf, rosterIdsPartOf, openOwnPartOf, nestBelowPartOf, nestedPartOf,
-  laneRetainedSeatIdsPartOf, mergeIds, standingOf, type Standing, spinOffIdsPartOf } from './visible'
-import type { IssueModel, ModelHost } from '../models'
-import type { Worklist } from './view-model'
-import { AttentionFields } from './attention'
-import { issueDisplayRef } from '@podium/protocol'
-import { type ConcertmasterVoice, concertmasterVoice, rowVoiceDetail, rowVoiceState, type RowVoiceInput } from './voice'
 import { concertmasterRowMurmur } from '@podium/client-core/values'
-import { isConcertmasterSession } from '../concertmaster'
+import { lazy } from '@podium/mobx-helpers'
 import { DEFER_NEXT_MESSAGE } from '@podium/model/browser'
+import { issueDisplayRef, issueRefText } from '@podium/protocol'
+import { compareShallow, compareStructural } from 'mobx'
+import { isConcertmasterSession } from '../concertmaster'
+import { omitGone } from '../lookup'
+import type { IssueModel, ModelHost } from '../models'
+import { noticeSessionDeliveryAttention } from '../notice-views'
+import { isExcluded } from '../shared/predicates'
+import {
+  isDraftNameSession,
+  type RowOriginTick,
+  type RowRank,
+  type RowView,
+} from '../shared/row-view'
+import type { SliceIssue, SlicePhase, SliceSession } from '../shared/slice-types'
+import {
+  activityAtOf,
+  displayTitleOf,
+  type Label,
+  loadingPartOf,
+  NO_ROLLUP,
+  type OwnPart,
+  originIdPartOf,
+  originTickPartOf,
+  ownPartOfRow,
+  parseMs,
+  rankOfPart,
+  sessionIdsPartOf,
+} from '../views'
+import { AttentionFields } from './attention'
+import { type Placement, placementOfPart, withWaiting } from './groups'
+import { type MobileNavigation, mobileWaitingCount } from './mobile-row'
+import {
+  type Aggregate,
+  askingOf,
+  LOADING,
+  type OwnAttention,
+  type OwnFacts,
+  ownAttentionFields,
+  phaseOf,
+  type Rollup,
+  rollupPartOf,
+  seatActivityPartOf,
+  tipPartOf,
+  type UnitCounts,
+  type UnitOwn,
+  type UnitProgress,
+  type Units,
+  unitCountsBelow,
+  unitCountsOf,
+  unitOwnFields,
+  unitProgressBelow,
+  unitProgressOf,
+  unitStaffedBelow,
+  unitStaffedOf,
+  waitingPartOf,
+} from './rollup'
+import { NO_SEATS, type SeatSummary } from './seat-verdicts'
+import { sidebarBelowOf, sidebarNestedOf } from './sidebar'
+import {
+  NO_SIDEBAR_SESSIONS,
+  type SidebarProgress,
+  type SidebarRowValues,
+  type SidebarSessionFacts,
+  sidebarLifecycle,
+  sidebarTimingFromFacts,
+} from './sidebar-row'
+import type { Worklist } from './view-model'
+import {
+  childIdsPartOf,
+  exceptionSeatIdsPartOf,
+  flatPartOf,
+  type HeldIssue,
+  keepsPartOf,
+  keptBelowPartOf,
+  laneMemberIdsPartOf,
+  laneRetainedSeatIdsPartOf,
+  memberIdsPartOf,
+  mergeIds,
+  nestBelowPartOf,
+  nestCandidatePartOf,
+  nestedPartOf,
+  nestParentPartOf,
+  openOwnPartOf,
+  retainedSeatIdsPartOf,
+  rosterIdsPartOf,
+  type Standing,
+  spinOffIdsPartOf,
+  standingOf,
+} from './visible'
+import {
+  type ConcertmasterVoice,
+  concertmasterVoice,
+  type RowVoiceInput,
+  rowVoiceDetail,
+  rowVoiceState,
+} from './voice'
 
 /** A formal child counts in its parent's closure when cold (its load is queued) or past `proposed`. */
 function formalMemberOf(row: ReturnType<ModelHost['rollupInputs']['loadedIssue']>): boolean {
@@ -38,8 +105,13 @@ function formalMemberOf(row: ReturnType<ModelHost['rollupInputs']['loadedIssue']
 
 /** One worklist's rules for the shared issue; desktop and phone borrow this object. */
 export class WorklistIssue implements HeldIssue, RowView {
-  constructor(readonly issue: IssueModel, readonly worklist: Worklist) {}
-  get id(): string { return this.issue.id }
+  constructor(
+    readonly issue: IssueModel,
+    readonly worklist: Worklist,
+  ) {}
+  get id(): string {
+    return this.issue.id
+  }
 
   // Personal sidebar (POD-6294; design §2.2)
 
@@ -55,7 +127,8 @@ export class WorklistIssue implements HeldIssue, RowView {
    *  the viewer's own rows and on a one-member instance. */
   @lazy get ownerBadge(): string | undefined {
     if (!this.worklist.personalOnly) return undefined
-    const viewer = this.worklist.viewerMemberId, owner = this.issue.assignee
+    const viewer = this.worklist.viewerMemberId,
+      owner = this.issue.assignee
     return viewer && owner && owner !== viewer ? owner : undefined
   }
   /** Keep optional detail reads behind the voice branch that needs them. */
@@ -63,13 +136,28 @@ export class WorklistIssue implements HeldIssue, RowView {
     const row = this
     return {
       issue: this.issue,
-      get decision() { return row.decision },
-      get phase() { return row.visiblePhase },
-      get working() { return row.visibleWorking },
-      get awaitingFirstPrompt() { return row.awaitingFirstPrompt },
-      get showsChildProgress() { return row.showsChildProgress },
-      get progress() { const progress = row.progress; return typeof progress === 'symbol' ? null : progress },
-      get continuation() { return row.continuation },
+      get decision() {
+        return row.decision
+      },
+      get phase() {
+        return row.visiblePhase
+      },
+      get working() {
+        return row.visibleWorking
+      },
+      get awaitingFirstPrompt() {
+        return row.awaitingFirstPrompt
+      },
+      get showsChildProgress() {
+        return row.showsChildProgress
+      },
+      get progress() {
+        const progress = row.progress
+        return typeof progress === 'symbol' ? null : progress
+      },
+      get continuation() {
+        return row.continuation
+      },
     }
   }
   @lazy({ equals: compareStructural }) private get voiceState() {
@@ -86,7 +174,8 @@ export class WorklistIssue implements HeldIssue, RowView {
 
   /** The row's own seat that is a Concertmaster (marked, the feature on), if any. */
   @lazy get concertmasterSession(): import('../models').SessionModel | null {
-    for (const session of this.sessions) if (isConcertmasterSession(this.host, session)) return session
+    for (const session of this.sessions)
+      if (isConcertmasterSession(this.host, session)) return session
     return null
   }
   /** A Concertmaster's row voice: its face for the dot, its murmur or its
@@ -107,7 +196,8 @@ export class WorklistIssue implements HeldIssue, RowView {
     const until = this.issue.deferUntil
     if (until === DEFER_NEXT_MESSAGE) return 'Snoozed until next message'
     const date = new Date(until ?? '')
-    return Number.isNaN(date.getTime()) ? 'Snoozed'
+    return Number.isNaN(date.getTime())
+      ? 'Snoozed'
       : `Snoozed until ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
   }
   @lazy get searchText() {
@@ -121,11 +211,18 @@ export class WorklistIssue implements HeldIssue, RowView {
       .join(' ')
       .toLocaleLowerCase()
   }
-  get visible(): boolean { return this.issue.visible }
-  private get host(): ModelHost { return this.worklist.host }
+  get visible(): boolean {
+    return this.issue.visible
+  }
+  private get host(): ModelHost {
+    return this.worklist.host
+  }
 
   // Constant owned helpers; their answers are lazy and release their own data.
-  private readonly filingAttention = new AttentionFields(this, () => this.worklist.host.rollupInputs)
+  private readonly filingAttention = new AttentionFields(
+    this,
+    () => this.worklist.host.rollupInputs,
+  )
   private readonly visibleAttentionFields = new AttentionFields(this, () => this.worklist.rowInputs)
 
   // Presence and sidebar placement
@@ -133,7 +230,9 @@ export class WorklistIssue implements HeldIssue, RowView {
   /** Shared fields read the resident slot; cold sidebar rules keep their own summary input. */
   private residentIssue(): SliceIssue | undefined {
     const row = omitGone(this.host.row('issue', this.id, 'mark'))
-    return row === LOADING ? this.host.visibleInputs.issueRow(this.id) : row as SliceIssue | undefined
+    return row === LOADING
+      ? this.host.visibleInputs.issueRow(this.id)
+      : (row as SliceIssue | undefined)
   }
 
   @lazy
@@ -144,14 +243,36 @@ export class WorklistIssue implements HeldIssue, RowView {
   private readStanding(): Standing | undefined {
     const row = this.residentIssue()
     if (row === undefined) return undefined
-    const issue = this.issue, work = this
+    const issue = this.issue,
+      work = this
     return standingOf(row, {
-      get excluded() { return work.issue.excluded || work.outsidePersonalSet }, get finished() { return issue.finished ?? false },
-      get awaitingMerge() { return (work.issue.awaitingMerge) }, get parentId() { return issue.parentRef },
-      get finishedMs() { return issue.finishedMs }, get updatedMs() { return issue.updatedMs },
-      get formalParent() { return issue.formalParent },
-      get replicaActivityMs() { return parseMs(issue.lastActivityAt) },
-      get pinned() { return issue.pinned },
+      get excluded() {
+        return work.issue.excluded || work.outsidePersonalSet
+      },
+      get finished() {
+        return issue.finished ?? false
+      },
+      get awaitingMerge() {
+        return work.issue.awaitingMerge
+      },
+      get parentId() {
+        return issue.parentRef
+      },
+      get finishedMs() {
+        return issue.finishedMs
+      },
+      get updatedMs() {
+        return issue.updatedMs
+      },
+      get formalParent() {
+        return issue.formalParent
+      },
+      get replicaActivityMs() {
+        return parseMs(issue.lastActivityAt)
+      },
+      get pinned() {
+        return issue.pinned
+      },
     })
   }
 
@@ -171,27 +292,38 @@ export class WorklistIssue implements HeldIssue, RowView {
     const input = this.host.visibleInputs
     return input.seatSummary === undefined
       ? undefined
-      : input.seatList(this.id).length === 0 ? NO_SEATS : input.seatSummary(this.id)
+      : input.seatList(this.id).length === 0
+        ? NO_SEATS
+        : input.seatSummary(this.id)
   }
 
   @lazy({ equals: compareShallow }) private get laneRetainedSeatIds(): readonly string[] {
-    return laneRetainedSeatIdsPartOf(this.host.visibleInputs, this.id, this.standing, this.laneMemberIds)
+    return laneRetainedSeatIdsPartOf(
+      this.host.visibleInputs,
+      this.id,
+      this.standing,
+      this.laneMemberIds,
+    )
   }
 
   @lazy({ equals: compareShallow }) get retainedSeatIds(): readonly string[] {
     const summary = this.explicitSeats
-    if (this.standing !== undefined && summary !== undefined && this.laneMemberIds.length === 0) return summary.retained
+    if (this.standing !== undefined && summary !== undefined && this.laneMemberIds.length === 0)
+      return summary.retained
     if (this.standing === undefined) return []
-    return summary === undefined ? retainedSeatIdsPartOf(this.host.visibleInputs, this.id, this.standing, this.memberIds)
+    return summary === undefined
+      ? retainedSeatIdsPartOf(this.host.visibleInputs, this.id, this.standing, this.memberIds)
       : mergeIds(summary.retained, this.laneRetainedSeatIds)
   }
 
   // R2 owns the list: pass through its identity, with no copied ID snapshot.
   @lazy({ equals: compareShallow }) get rosterIds(): readonly string[] {
     const summary = this.explicitSeats
-    if (this.standing !== undefined && summary !== undefined && this.laneMemberIds.length === 0) return summary.roster
+    if (this.standing !== undefined && summary !== undefined && this.laneMemberIds.length === 0)
+      return summary.roster
     if (this.standing === undefined) return []
-    return summary === undefined ? rosterIdsPartOf(this.host.visibleInputs, this.retainedSeatIds)
+    return summary === undefined
+      ? rosterIdsPartOf(this.host.visibleInputs, this.retainedSeatIds)
       : mergeIds(summary.roster, rosterIdsPartOf(this.host.visibleInputs, this.laneRetainedSeatIds))
   }
 
@@ -228,8 +360,11 @@ export class WorklistIssue implements HeldIssue, RowView {
   @lazy
   get present(): boolean {
     const standing = this.standing
-    return standing !== undefined && !standing.excluded &&
+    return (
+      standing !== undefined &&
+      !standing.excluded &&
       (this.flat || (standing.rescuable && this.keeps))
+    )
   }
 
   // Root and absent shortcuts need no parent candidate or cycle cache.
@@ -281,29 +416,56 @@ export class WorklistIssue implements HeldIssue, RowView {
     return ownAttentionFields(this.host.rollupInputs, this)
   }
 
-
-  get inMemory(): boolean { return this.issue.inMemory }
-  get updatedMs(): number | null { return this.issue.updatedMs }
+  get inMemory(): boolean {
+    return this.issue.inMemory
+  }
+  get updatedMs(): number | null {
+    return this.issue.updatedMs
+  }
 
   get ownFacts(): OwnFacts {
     const row = this
     return {
-      get state() { return row.issue.ownFacts.state },
-      get finished() { return row.issue.ownFacts.finished },
-      get decision() { return row.issue.ownFacts.decision },
-      get requests() { return row.issue.ownFacts.requests },
-      get continuedByField() { return row.issue.ownFacts.continuedByField },
-      get updatedAt() { return row.issue.ownFacts.updatedAt },
-      get closedAt() { return row.issue.ownFacts.closedAt },
-      get coordinatorSessionId() { return row.issue.ownFacts.coordinatorSessionId },
-      get order() { return row.issueOrder },
+      get state() {
+        return row.issue.ownFacts.state
+      },
+      get finished() {
+        return row.issue.ownFacts.finished
+      },
+      get decision() {
+        return row.issue.ownFacts.decision
+      },
+      get requests() {
+        return row.issue.ownFacts.requests
+      },
+      get continuedByField() {
+        return row.issue.ownFacts.continuedByField
+      },
+      get updatedAt() {
+        return row.issue.ownFacts.updatedAt
+      },
+      get closedAt() {
+        return row.issue.ownFacts.closedAt
+      },
+      get coordinatorSessionId() {
+        return row.issue.ownFacts.coordinatorSessionId
+      },
+      get order() {
+        return row.issueOrder
+      },
     }
   }
 
   @lazy({ equals: compareStructural })
   get issueOrder(): OwnFacts['order'] {
-    return this.issue.inMemory ? { id: this.id, seq: this.issue.seq,
-      createdAt: this.issue.createdAt, sortKey: this.issue.sortKey } : undefined
+    return this.issue.inMemory
+      ? {
+          id: this.id,
+          seq: this.issue.seq,
+          createdAt: this.issue.createdAt,
+          sortKey: this.issue.sortKey,
+        }
+      : undefined
   }
 
   // Stored fields and display labels (RowView compatibility)
@@ -408,14 +570,17 @@ export class WorklistIssue implements HeldIssue, RowView {
 
   @lazy
   get activityAt(): number {
-    const own = this.ownActivityAt, seat = this.seatActivity
+    const own = this.ownActivityAt,
+      seat = this.seatActivity
     return seat !== null && seat > own ? seat : own
   }
 
   @lazy
   get loading(): true | undefined {
-    return this.lazyLoading || (this.finished !== undefined &&
-      (this.aggregate.pending > 0 || this.unitsBelow.pending > 0)) ? true : undefined
+    return this.lazyLoading ||
+      (this.finished !== undefined && (this.aggregate.pending > 0 || this.unitsBelow.pending > 0))
+      ? true
+      : undefined
   }
 
   /** A scalar computed publishes only when this row gains or loses selection. */
@@ -438,9 +603,13 @@ export class WorklistIssue implements HeldIssue, RowView {
     return this.host.visibleInputs.seatList(this.id)
   }
 
-  @lazy({ equals: compareShallow }) get laneMemberIds(): readonly string[] { return laneMemberIdsPartOf(this.host.visibleInputs, this.id) }
+  @lazy({ equals: compareShallow }) get laneMemberIds(): readonly string[] {
+    return laneMemberIdsPartOf(this.host.visibleInputs, this.id)
+  }
 
-  @lazy({ equals: compareShallow }) get memberIds(): readonly string[] { return memberIdsPartOf(this.seatIds, this.laneMemberIds) }
+  @lazy({ equals: compareShallow }) get memberIds(): readonly string[] {
+    return memberIdsPartOf(this.seatIds, this.laneMemberIds)
+  }
 
   get nestCandidate(): string | null {
     // Cycle walks can ask a root or an absent row for its candidate without
@@ -466,9 +635,15 @@ export class WorklistIssue implements HeldIssue, RowView {
   get label(): Label {
     const model = this
     return {
-      get displayRef() { return model.inMemory ? model.displayRef : undefined },
-      get displayTitle() { return model.inMemory ? model.title : undefined },
-      get seq() { return model.inMemory ? model.seq : undefined },
+      get displayRef() {
+        return model.inMemory ? model.displayRef : undefined
+      },
+      get displayTitle() {
+        return model.inMemory ? model.title : undefined
+      },
+      get seq() {
+        return model.inMemory ? model.seq : undefined
+      },
     }
   }
 
@@ -477,15 +652,33 @@ export class WorklistIssue implements HeldIssue, RowView {
     if (!this.hasStanding) return undefined
     const model = this
     return {
-      get band() { return model.band },
-      get repoKey() { return model.repoKey },
-      get closed() { return model.settledClosed },
-      get dismissed() { return model.settledDismissed },
-      get pinned() { return model.pinned },
-      get sortKey() { return model.sortKey },
-      get createdAt() { return model.createdAt },
-      get seq() { return model.seq },
-      get foldAt() { return model.foldAt },
+      get band() {
+        return model.band
+      },
+      get repoKey() {
+        return model.repoKey
+      },
+      get closed() {
+        return model.settledClosed
+      },
+      get dismissed() {
+        return model.settledDismissed
+      },
+      get pinned() {
+        return model.pinned
+      },
+      get sortKey() {
+        return model.sortKey
+      },
+      get createdAt() {
+        return model.createdAt
+      },
+      get seq() {
+        return model.seq
+      },
+      get foldAt() {
+        return model.foldAt
+      },
     }
   }
 
@@ -528,15 +721,22 @@ export class WorklistIssue implements HeldIssue, RowView {
   @lazy({ equals: compareStructural }) get placement(): Placement | undefined {
     const part = this.own
     const row = this.host.visibleInputs.issueRow(this.id)
-    const settled = part === undefined || row === undefined ? undefined : placementOfPart(part, row.repoPath, row.repoName)
+    const settled =
+      part === undefined || row === undefined
+        ? undefined
+        : placementOfPart(part, row.repoPath, row.repoName)
     return settled === undefined || !settled.closed || !this.waiting
       ? settled
       : withWaiting(settled)
   }
 
-  @lazy({ equals: compareShallow }) get childIds(): readonly string[] { return childIdsPartOf(this.host.visibleInputs, this.id) }
+  @lazy({ equals: compareShallow }) get childIds(): readonly string[] {
+    return childIdsPartOf(this.host.visibleInputs, this.id)
+  }
 
-  @lazy({ equals: compareShallow }) get spinOffIds(): readonly string[] { return spinOffIdsPartOf(this.host.visibleInputs, this.id) }
+  @lazy({ equals: compareShallow }) get spinOffIds(): readonly string[] {
+    return spinOffIdsPartOf(this.host.visibleInputs, this.id)
+  }
 
   @lazy get keptBelow(): boolean {
     return keptBelowPartOf(this.host.visibleInputs, this.id, this.childIds, this)
@@ -577,11 +777,7 @@ export class WorklistIssue implements HeldIssue, RowView {
   /** The own-row activity stamp, before the roll-up's latest seat raises it (`activityAt`). */
   @lazy get ownActivityAt(): number {
     const inputs = this.host.inputs
-    return activityAtOf(
-      inputs,
-      inputs.retainedSeats(this.id),
-      () => this.issue.updatedMs,
-    )
+    return activityAtOf(inputs, inputs.retainedSeats(this.id), () => this.issue.updatedMs)
   }
 
   /** A lazy input of the row's own parts (the origin, a member session) is not resident yet. */
@@ -594,19 +790,45 @@ export class WorklistIssue implements HeldIssue, RowView {
     if (!this.hasStanding) return undefined
     const model = this
     return {
-      get excluded() { return model.issue.excluded || model.outsidePersonalSet },
-      get finished() { return (model.issue.finished ?? false) },
-      get activeHuman() { return model.activeHuman },
-      get awaitingMerge() { return (model.issue.awaitingMerge) },
-      get sessionless() { return model.sessionless },
-      get rescuable() { return model.rescuable },
-      get parentId() { return (model.issue.parentRef) },
-      get finishedMs() { return model.issue.finishedMs },
-      get updatedMs() { return (model.issue.updatedMs) },
-      get replicaActivityMs() { return model.lastSessionActivity },
-      get deleted() { return (model.issue.deletedAt != null) },
-      get pinned() { return model.issue.pinned },
-      get formalParent() { return (model.issue.formalParent) },
+      get excluded() {
+        return model.issue.excluded || model.outsidePersonalSet
+      },
+      get finished() {
+        return model.issue.finished ?? false
+      },
+      get activeHuman() {
+        return model.activeHuman
+      },
+      get awaitingMerge() {
+        return model.issue.awaitingMerge
+      },
+      get sessionless() {
+        return model.sessionless
+      },
+      get rescuable() {
+        return model.rescuable
+      },
+      get parentId() {
+        return model.issue.parentRef
+      },
+      get finishedMs() {
+        return model.issue.finishedMs
+      },
+      get updatedMs() {
+        return model.issue.updatedMs
+      },
+      get replicaActivityMs() {
+        return model.lastSessionActivity
+      },
+      get deleted() {
+        return model.issue.deletedAt != null
+      },
+      get pinned() {
+        return model.issue.pinned
+      },
+      get formalParent() {
+        return model.issue.formalParent
+      },
     }
   }
 
@@ -635,23 +857,57 @@ export class WorklistIssue implements HeldIssue, RowView {
   get ownAttention(): OwnAttention {
     const model = this
     return {
-      get cold() { return model.sessionsLoading },
-      get coordinated() { return model.coordinated },
-      get workingSince() { return model.sessionsWorkingSince },
-      get firstSessionId() { return model.firstSessionId },
-      get railWaiting() { return model.waitingCounts },
-      get sessionIds() { return model.attentionSessionIds },
-      get sidebarFacts() { return model.sessionFacts },
-      get updatedAt() { return model.sessionsUpdatedAt },
-      get order() { return model.sessionOrder },
-      get decidingAt() { return model.decisionAt },
-      get seated() { return model.hasSessions },
-      get working() { return model.sessionsWorking },
-      get deciding() { return model.needsDecision },
-      get open() { return model.openSessionFlags },
-      get finished() { return model.finishedSessionFlags },
-      get delegated() { return model.delegatedSessionFlags },
-      get pending() { return model.pendingSessions },
+      get cold() {
+        return model.sessionsLoading
+      },
+      get coordinated() {
+        return model.coordinated
+      },
+      get workingSince() {
+        return model.sessionsWorkingSince
+      },
+      get firstSessionId() {
+        return model.firstSessionId
+      },
+      get railWaiting() {
+        return model.waitingCounts
+      },
+      get sessionIds() {
+        return model.attentionSessionIds
+      },
+      get sidebarFacts() {
+        return model.sessionFacts
+      },
+      get updatedAt() {
+        return model.sessionsUpdatedAt
+      },
+      get order() {
+        return model.sessionOrder
+      },
+      get decidingAt() {
+        return model.decisionAt
+      },
+      get seated() {
+        return model.hasSessions
+      },
+      get working() {
+        return model.sessionsWorking
+      },
+      get deciding() {
+        return model.needsDecision
+      },
+      get open() {
+        return model.openSessionFlags
+      },
+      get finished() {
+        return model.finishedSessionFlags
+      },
+      get delegated() {
+        return model.delegatedSessionFlags
+      },
+      get pending() {
+        return model.pendingSessions
+      },
     }
   }
 
@@ -671,12 +927,23 @@ export class WorklistIssue implements HeldIssue, RowView {
     return this.readOwnAttention().workingSince
   }
 
-
   get waitingCounts(): NonNullable<Aggregate['railWaiting']> | undefined {
     if (!this.hasWaitingCounts) return undefined
     const row = this
-    return { get open() { return row.waitingOpenSessions }, get finished() { return row.waitingFinishedSessions },
-      get decisions() { return row.waitingDecisions }, get delegated() { return row.waitingDelegatedSessions } }
+    return {
+      get open() {
+        return row.waitingOpenSessions
+      },
+      get finished() {
+        return row.waitingFinishedSessions
+      },
+      get decisions() {
+        return row.waitingDecisions
+      },
+      get delegated() {
+        return row.waitingDelegatedSessions
+      },
+    }
   }
 
   @lazy
@@ -712,17 +979,39 @@ export class WorklistIssue implements HeldIssue, RowView {
     if (!this.hasSessionFacts) return undefined
     const model = this
     return {
-      get fleet() { return model.sessionFleet },
-      get working() { return model.workingTimer },
-      get waitingOpen() { return model.waitingOpenTimer },
-      get waitingFinished() { return model.waitingFinishedTimer },
-      get workingDelegated() { return model.workingDelegatedTimer },
-      get waitingDelegated() { return model.waitingDelegatedTimer },
-      get errorClassDelegated() { return model.sessionErrorClassDelegated },
-      get doneSince() { return model.sessionsDoneSince },
-      get totalMs() { return model.sessionsWorkingMs },
-      get errorClass() { return model.sessionErrorClass },
-      get allUnstarted() { return model.sessionsUnstarted },
+      get fleet() {
+        return model.sessionFleet
+      },
+      get working() {
+        return model.workingTimer
+      },
+      get waitingOpen() {
+        return model.waitingOpenTimer
+      },
+      get waitingFinished() {
+        return model.waitingFinishedTimer
+      },
+      get workingDelegated() {
+        return model.workingDelegatedTimer
+      },
+      get waitingDelegated() {
+        return model.waitingDelegatedTimer
+      },
+      get errorClassDelegated() {
+        return model.sessionErrorClassDelegated
+      },
+      get doneSince() {
+        return model.sessionsDoneSince
+      },
+      get totalMs() {
+        return model.sessionsWorkingMs
+      },
+      get errorClass() {
+        return model.sessionErrorClass
+      },
+      get allUnstarted() {
+        return model.sessionsUnstarted
+      },
     }
   }
 
@@ -819,9 +1108,15 @@ export class WorklistIssue implements HeldIssue, RowView {
   get openSessionFlags(): import('./rollup').PhaseFlags {
     const model = this
     return {
-      get waiting() { return model.openSessionsWaiting },
-      get working() { return model.openSessionsWorking },
-      get allDone() { return model.openSessionsDone },
+      get waiting() {
+        return model.openSessionsWaiting
+      },
+      get working() {
+        return model.openSessionsWorking
+      },
+      get allDone() {
+        return model.openSessionsDone
+      },
     }
   }
 
@@ -843,9 +1138,15 @@ export class WorklistIssue implements HeldIssue, RowView {
   get finishedSessionFlags(): import('./rollup').PhaseFlags {
     const model = this
     return {
-      get waiting() { return model.finishedSessionsWaiting },
-      get working() { return model.finishedSessionsWorking },
-      get allDone() { return model.finishedSessionsDone },
+      get waiting() {
+        return model.finishedSessionsWaiting
+      },
+      get working() {
+        return model.finishedSessionsWorking
+      },
+      get allDone() {
+        return model.finishedSessionsDone
+      },
     }
   }
 
@@ -867,9 +1168,15 @@ export class WorklistIssue implements HeldIssue, RowView {
   get delegatedSessionFlags(): import('./rollup').PhaseFlags {
     const model = this
     return {
-      get waiting() { return model.delegatedSessionsWaiting },
-      get working() { return model.delegatedSessionsWorking },
-      get allDone() { return model.delegatedSessionsDone },
+      get waiting() {
+        return model.delegatedSessionsWaiting
+      },
+      get working() {
+        return model.delegatedSessionsWorking
+      },
+      get allDone() {
+        return model.delegatedSessionsDone
+      },
     }
   }
 
@@ -895,21 +1202,39 @@ export class WorklistIssue implements HeldIssue, RowView {
 
   // ------------------------------------------------------ nested attention
 
-  get aggregate(): Aggregate { return this.filingAttention.value }
-  get visibleAttention(): Aggregate { return this.visibleAttentionFields.value }
+  get aggregate(): Aggregate {
+    return this.filingAttention.value
+  }
+  get visibleAttention(): Aggregate {
+    return this.visibleAttentionFields.value
+  }
 
   // Progress: formal descendants
 
   get unitOwn(): UnitOwn {
     const model = this
     return {
-      get state() { return model.unitOwnState },
-      get staffed() { return model.unitOwnStaffed },
-      get member() { return model.unitOwnMember },
-      get unit() { return model.unitOwnUnit },
-      get done() { return model.unitOwnDone },
-      get solo() { return model.unitOwnSolo },
-      get cold() { return model.unitOwnCold },
+      get state() {
+        return model.unitOwnState
+      },
+      get staffed() {
+        return model.unitOwnStaffed
+      },
+      get member() {
+        return model.unitOwnMember
+      },
+      get unit() {
+        return model.unitOwnUnit
+      },
+      get done() {
+        return model.unitOwnDone
+      },
+      get solo() {
+        return model.unitOwnSolo
+      },
+      get cold() {
+        return model.unitOwnCold
+      },
     }
   }
 
@@ -951,12 +1276,24 @@ export class WorklistIssue implements HeldIssue, RowView {
   get unitsBelow(): Units {
     const model = this
     return {
-      get progress() { return model.unitsBelowProgress },
-      get staffed() { return model.unitsBelowStaffed },
-      get members() { return model.unitsBelowMembers },
-      get units() { return model.unitsBelowUnits },
-      get done() { return model.unitsBelowDone },
-      get pending() { return model.unitsBelowPending },
+      get progress() {
+        return model.unitsBelowProgress
+      },
+      get staffed() {
+        return model.unitsBelowStaffed
+      },
+      get members() {
+        return model.unitsBelowMembers
+      },
+      get units() {
+        return model.unitsBelowUnits
+      },
+      get done() {
+        return model.unitsBelowDone
+      },
+      get pending() {
+        return model.unitsBelowPending
+      },
     }
   }
 
@@ -970,7 +1307,11 @@ export class WorklistIssue implements HeldIssue, RowView {
     const ids: string[] = []
     for (const child of this.host.visibleInputs.formalChildren(this.id)) {
       const held = this.worklist.knownRow(child)
-      if (held === undefined ? formalMemberOf(this.host.rollupInputs.loadedIssue(child)) : held.formalMember)
+      if (
+        held === undefined
+          ? formalMemberOf(this.host.rollupInputs.loadedIssue(child))
+          : held.formalMember
+      )
         ids.push(child)
     }
     return ids
@@ -1041,9 +1382,15 @@ export class WorklistIssue implements HeldIssue, RowView {
   get tip(): import('./rollup').Tip {
     const model = this
     return {
-      get found() { return model.tipFound },
-      get pending() { return model.tipPending },
-      get target() { return model.tipFound ? model.tipTarget : undefined },
+      get found() {
+        return model.tipFound
+      },
+      get pending() {
+        return model.tipPending
+      },
+      get target() {
+        return model.tipFound ? model.tipTarget : undefined
+      },
     }
   }
 
@@ -1060,12 +1407,24 @@ export class WorklistIssue implements HeldIssue, RowView {
   get tipTarget(): import('./rollup').TipTarget {
     const model = this
     return {
-      get id() { return model.tipTargetId },
-      get seq() { return model.tipTargetSeq },
-      get repoId() { return model.tipTargetRepoId },
-      get staffed() { return model.tipTargetStaffed },
-      get finished() { return model.tipTargetFinished },
-      get activeAt() { return model.tipTargetActiveAt },
+      get id() {
+        return model.tipTargetId
+      },
+      get seq() {
+        return model.tipTargetSeq
+      },
+      get repoId() {
+        return model.tipTargetRepoId
+      },
+      get staffed() {
+        return model.tipTargetStaffed
+      },
+      get finished() {
+        return model.tipTargetFinished
+      },
+      get activeAt() {
+        return model.tipTargetActiveAt
+      },
     }
   }
 
@@ -1101,25 +1460,71 @@ export class WorklistIssue implements HeldIssue, RowView {
 
   // Drawn rows use the same companions on desktop and phone. Their demand
   // follows the resident nesting query, independently of filing the list.
-  @lazy({ equals: compareShallow }) get visibleChildIds(): readonly string[] { return sidebarBelowOf(this, this.worklist.pool) }
-  @lazy({ equals: compareShallow }) get visibleDescendantIds(): readonly string[] { return sidebarNestedOf(this) }
+  @lazy({ equals: compareShallow }) get visibleChildIds(): readonly string[] {
+    return sidebarBelowOf(this, this.worklist.pool)
+  }
+  @lazy({ equals: compareShallow }) get visibleDescendantIds(): readonly string[] {
+    return sidebarNestedOf(this)
+  }
   get visibleParts(): import('./rollup').RollupSelf {
     const row = this
     return {
-      get ownFacts() { return row.ownFacts }, get formalParent() { return row.formalParent },
-      get updatedMs() { return row.issue.updatedMs },
-      get openOwn() { return row.openOwn }, get present() { return row.present },
-      get seatIds() { return row.seatIds }, get exceptionSeatIds() { return row.exceptionSeatIds },
-      get rosterIds() { return row.rosterIds }, get finished() { return row.finished },
-      get tip() { return row.tip }, get ownAttention() { return row.ownAttention },
-      get aggregate() { return row.visibleAttention }, get unitOwn() { return row.unitOwn },
-      get unitsBelow() { return row.unitsBelow }, get seatActivity() { return row.visibleSessionActivity },
-      get rollup() { return rollupPartOf(row.visibleParts) },
+      get ownFacts() {
+        return row.ownFacts
+      },
+      get formalParent() {
+        return row.formalParent
+      },
+      get updatedMs() {
+        return row.issue.updatedMs
+      },
+      get openOwn() {
+        return row.openOwn
+      },
+      get present() {
+        return row.present
+      },
+      get seatIds() {
+        return row.seatIds
+      },
+      get exceptionSeatIds() {
+        return row.exceptionSeatIds
+      },
+      get rosterIds() {
+        return row.rosterIds
+      },
+      get finished() {
+        return row.finished
+      },
+      get tip() {
+        return row.tip
+      },
+      get ownAttention() {
+        return row.ownAttention
+      },
+      get aggregate() {
+        return row.visibleAttention
+      },
+      get unitOwn() {
+        return row.unitOwn
+      },
+      get unitsBelow() {
+        return row.unitsBelow
+      },
+      get seatActivity() {
+        return row.visibleSessionActivity
+      },
+      get rollup() {
+        return rollupPartOf(row.visibleParts)
+      },
     }
   }
-  @lazy get visibleSessionActivity(): number | null { return seatActivityPartOf(this.worklist.rowInputs, this.id, this.visibleParts) }
+  @lazy get visibleSessionActivity(): number | null {
+    return seatActivityPartOf(this.worklist.rowInputs, this.id, this.visibleParts)
+  }
   @lazy get visibleActivityAt(): number {
-    const own = this.ownActivityAt, seat = this.visibleSessionActivity
+    const own = this.ownActivityAt,
+      seat = this.visibleSessionActivity
     return seat !== null && seat > own ? seat : own
   }
 
@@ -1133,7 +1538,8 @@ export class WorklistIssue implements HeldIssue, RowView {
   @lazy get sortActivityAt(): number | undefined {
     if (this.issue.excluded) return undefined
     const loaded = this.loadedIssue
-    if (loaded === undefined || loaded === LOADING || this.loadedOrigin === LOADING) return undefined
+    if (loaded === undefined || loaded === LOADING || this.loadedOrigin === LOADING)
+      return undefined
     return this.visibleActivityAt
   }
 
@@ -1146,95 +1552,201 @@ export class WorklistIssue implements HeldIssue, RowView {
     const row = this.host.rollupInputs.loadedIssue(this.originRef)
     return row === undefined || row === LOADING ? row : this.worklist.pool.issueObject(row.id)
   }
-  get continuationTip() { return !this.targetId && !this.openOwn ? this.tip : undefined }
-  @lazy private get targetId() { return this.issue.supersededBy ?? this.issue.duplicateOf }
+  get continuationTip() {
+    return !this.targetId && !this.openOwn ? this.tip : undefined
+  }
+  @lazy private get targetId() {
+    return this.issue.supersededBy ?? this.issue.duplicateOf
+  }
   @lazy get ready(): 'ready' | typeof LOADING | undefined {
     if (this.issue.excluded) return undefined
     if (this.loadedIssue === LOADING || this.loadedOrigin === LOADING) return LOADING
     if (this.loadedIssue === undefined) return undefined
-    if (this.visibleAttention.pending > 0 || this.unitsBelow.pending > 0 || this.unitOwn.cold || (this.continuationTip?.pending ?? 0) > 0) return LOADING
-    if (this.targetId && this.host.rollupInputs.loadedIssue(this.targetId) === LOADING) return LOADING
+    if (
+      this.visibleAttention.pending > 0 ||
+      this.unitsBelow.pending > 0 ||
+      this.unitOwn.cold ||
+      (this.continuationTip?.pending ?? 0) > 0
+    )
+      return LOADING
+    if (this.targetId && this.host.rollupInputs.loadedIssue(this.targetId) === LOADING)
+      return LOADING
     return 'ready'
   }
 
   @lazy({ equals: compareShallow }) get sessions(): readonly import('../models').SessionModel[] {
     const sessions: import('../models').SessionModel[] = []
     for (const id of this.attentionSessionIds) {
-      if (this.host.resident('session', id) === 'resident') sessions.push(this.worklist.pool.sessionObject(id))
+      if (this.host.resident('session', id) === 'resident')
+        sessions.push(this.worklist.pool.sessionObject(id))
     }
     return sessions
   }
 
-  @lazy({ equals: compareShallow }) get visibleSessionIds(): readonly string[] { return this.visibleAttention.sessionIds ?? [] }
-  @lazy({ equals: compareStructural }) get visibleFleet() { return (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).fleet }
-  @lazy get mergeCommits() { return this.decision === 'merge' ? this.issue.gitState?.ahead ?? 0 : 0 }
+  @lazy({ equals: compareShallow }) get visibleSessionIds(): readonly string[] {
+    return this.visibleAttention.sessionIds ?? []
+  }
+  @lazy({ equals: compareStructural }) get visibleFleet() {
+    return (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).fleet
+  }
+  @lazy get mergeCommits() {
+    return this.decision === 'merge' ? (this.issue.gitState?.ahead ?? 0) : 0
+  }
 
-  @lazy get visiblePhase() { return phaseOf(this.visibleAttention, this.ownFacts.finished) }
-  @lazy get visibleWorking() { return this.visibleAttention.working }
-  @lazy get visibleAsking() { return askingOf(this.visibleAttention, this.ownFacts.finished) }
-  @lazy get decision() { return this.ownAttention.deciding ? this.ownFacts.decision : null }
+  @lazy get visiblePhase() {
+    return phaseOf(this.visibleAttention, this.ownFacts.finished)
+  }
+  @lazy get visibleWorking() {
+    return this.visibleAttention.working
+  }
+  @lazy get visibleAsking() {
+    return askingOf(this.visibleAttention, this.ownFacts.finished)
+  }
+  @lazy get decision() {
+    return this.ownAttention.deciding ? this.ownFacts.decision : null
+  }
   @lazy({ equals: compareStructural }) get origin(): RowOriginTick | null {
     const origin = this.loadedOrigin
-    return origin === undefined || origin === LOADING ? null : {
-      id: origin.id, seq: origin.seq, title: origin.title,
-      ref: this.host.inputs.parts(origin.id)?.label.displayRef ?? issueRefText(origin.seq),
-    }
+    return origin === undefined || origin === LOADING
+      ? null
+      : {
+          id: origin.id,
+          seq: origin.seq,
+          title: origin.title,
+          ref: this.host.inputs.parts(origin.id)?.label.displayRef ?? issueRefText(origin.seq),
+        }
   }
   @lazy({ equals: compareStructural }) get progress(): SidebarProgress | typeof LOADING {
-    const below = this.unitsBelow, own = this.unitOwn
+    const below = this.unitsBelow,
+      own = this.unitOwn
     if (below.pending > 0 || own.cold) return LOADING
     return below.members > 0
       ? { done: 0, working: 0, waiting: 0, todo: 0, ...below.progress, total: below.units }
-      : { done: 0, working: 0, waiting: 0, todo: 0, total: own.solo ? 1 : 0,
-        ...(own.solo ? { [own.state ?? 'todo']: 1 } : {}) }
+      : {
+          done: 0,
+          working: 0,
+          waiting: 0,
+          todo: 0,
+          total: own.solo ? 1 : 0,
+          ...(own.solo ? { [own.state ?? 'todo']: 1 } : {}),
+        }
   }
-  @lazy get hasChildProgress() { return this.unitsBelow.members > 0 }
-  @lazy get showsChildProgress() { return this.nestParent === null && this.hasChildProgress }
+  @lazy get hasChildProgress() {
+    return this.unitsBelow.members > 0
+  }
+  @lazy get showsChildProgress() {
+    return this.nestParent === null && this.hasChildProgress
+  }
   @lazy({ equals: compareStructural }) get timing() {
-    return sidebarTimingFromFacts(this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS,
-      this.visiblePhase, this.ownFacts.finished, this.visibleActivityAt, this.visibleAttention.decidingAt)
+    return sidebarTimingFromFacts(
+      this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS,
+      this.visiblePhase,
+      this.ownFacts.finished,
+      this.visibleActivityAt,
+      this.visibleAttention.decidingAt,
+    )
   }
   /** Emphasize unseen activity even while a background agent is working. */
   @lazy get visibleUnread(): boolean {
     if (this.issue.readObservation.blocked) return true
     if (this.issue.readObservation.viewing) return false
-    const durable = this.issue.readAt, seen = this.issue.readObservation.seenAt
+    const durable = this.issue.readAt,
+      seen = this.issue.readObservation.seenAt
     const readAt = seen && (!durable || seen > durable) ? seen : durable
     const readMs = Date.parse(readAt ?? '')
-    return this.issue.unread || Boolean(readAt && Number.isFinite(readMs) &&
-      ((Date.parse(this.visibleAttention.updatedAt ?? '') || 0) > readMs || (this.visibleSessionActivity ?? 0) > readMs) && this.visibleDescendantIds.length > 0)
+    return (
+      this.issue.unread ||
+      Boolean(
+        readAt &&
+          Number.isFinite(readMs) &&
+          ((Date.parse(this.visibleAttention.updatedAt ?? '') || 0) > readMs ||
+            (this.visibleSessionActivity ?? 0) > readMs) &&
+          this.visibleDescendantIds.length > 0,
+      )
+    )
   }
-  @lazy get errorClass() { return this.ownFacts.finished ? null : (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).errorClass }
-  @lazy get sessionOnlyDraft() { return this.issue.isDraftVessel === true && !this.issue.worktreePath && this.sessions.length > 0 }
-  @lazy get firstSessionId() { return this.readOwnAttention().firstSessionId ?? null }
+  @lazy get errorClass() {
+    return this.ownFacts.finished
+      ? null
+      : (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).errorClass
+  }
+  @lazy get sessionOnlyDraft() {
+    return this.issue.isDraftVessel === true && !this.issue.worktreePath && this.sessions.length > 0
+  }
+  @lazy get firstSessionId() {
+    return this.readOwnAttention().firstSessionId ?? null
+  }
   @lazy get awaitingFirstPrompt() {
-    return this.issue.isDraftVessel === true && this.visiblePhase === 'queued' &&
-      (this.visibleAttention.sessionIds?.length ?? 0) > 0 && (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).allUnstarted
+    return (
+      this.issue.isDraftVessel === true &&
+      this.visiblePhase === 'queued' &&
+      (this.visibleAttention.sessionIds?.length ?? 0) > 0 &&
+      (this.visibleAttention.sidebarFacts ?? NO_SIDEBAR_SESSIONS).allUnstarted
+    )
   }
   @lazy({ equals: compareStructural }) get continuation(): SidebarRowValues['continuation'] {
-    if (this.targetId) return { kind: this.issue.supersededBy ? 'continued' : 'duplicate',
-      ref: this.host.inputs.parts(this.targetId)?.label.displayRef ?? 'another task' }
+    if (this.targetId)
+      return {
+        kind: this.issue.supersededBy ? 'continued' : 'duplicate',
+        ref: this.host.inputs.parts(this.targetId)?.label.displayRef ?? 'another task',
+      }
     const destination = this.continuationTip?.target
-    return destination ? { kind: 'continued', ref: this.host.inputs.parts(destination.id)?.label.displayRef ?? issueRefText(destination.seq) } : null
+    return destination
+      ? {
+          kind: 'continued',
+          ref:
+            this.host.inputs.parts(destination.id)?.label.displayRef ??
+            issueRefText(destination.seq),
+        }
+      : null
   }
-  private readLifecycle() { return sidebarLifecycle(this.issue as unknown as SliceIssue, this.visibleAsking, this.host.inputs.passed, this.host.inputs.reached, this.issue) }
-  @lazy get returnedFromDefer() { return this.readLifecycle().unsnoozed }
-  @lazy get canTuck() { return this.readLifecycle().awaitsTuck }
-  @lazy get canBringBack() { return this.readLifecycle().canBringBack }
+  private readLifecycle() {
+    return sidebarLifecycle(
+      this.issue as unknown as SliceIssue,
+      this.visibleAsking,
+      this.host.inputs.passed,
+      this.host.inputs.reached,
+      this.issue,
+    )
+  }
+  @lazy get returnedFromDefer() {
+    return this.readLifecycle().unsnoozed
+  }
+  @lazy get canTuck() {
+    return this.readLifecycle().awaitsTuck
+  }
+  @lazy get canBringBack() {
+    return this.readLifecycle().canBringBack
+  }
 
   /** Phone section membership uses retained attention, including folded descendants. */
-  @lazy get sectionAsking() { return mobileWaitingCount(this.aggregate, this.issue.finished === true) > 0 }
-  @lazy get waitingCount() { return mobileWaitingCount(this.visibleAttention, this.finished === true) }
+  @lazy get sectionAsking() {
+    return mobileWaitingCount(this.aggregate, this.issue.finished === true) > 0
+  }
+  @lazy get waitingCount() {
+    return mobileWaitingCount(this.visibleAttention, this.finished === true)
+  }
   @lazy get quietDraft() {
     const first = this.sessions[0]
-    return this.sessionOnlyDraft && !first?.busy && (first?.agentState?.phase ?? 'unknown') === 'unknown'
+    return (
+      this.sessionOnlyDraft && !first?.busy && (first?.agentState?.phase ?? 'unknown') === 'unknown'
+    )
   }
   /** Phone emphasis also suppresses visibleUnread for a quiet session-only draft. */
-  @lazy get emphasizeUnread() { return this.visibleUnread && !this.quietDraft }
-  @lazy get attentionAction() { return this.waitingCount > 0 ? this.decision ? 'Review' as const : 'Answer' as const : null }
+  @lazy get emphasizeUnread() {
+    return this.visibleUnread && !this.quietDraft
+  }
+  @lazy get attentionAction() {
+    return this.waitingCount > 0
+      ? this.decision
+        ? ('Review' as const)
+        : ('Answer' as const)
+      : null
+  }
   @lazy({ equals: compareStructural }) get navigation(): MobileNavigation {
     const first = this.sessions[0]
-    return this.sessionOnlyDraft && first ? { kind: 'session', id: first.sessionId } : { kind: 'issue', id: this.id }
+    return this.sessionOnlyDraft && first
+      ? { kind: 'session', id: first.sessionId }
+      : { kind: 'issue', id: this.id }
   }
-
 }

@@ -66,11 +66,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const answerSession = useAnswerSession()
   // Thread routing belongs to the conversation's existing identity. An inline
   // parent prop with the same thread must not replace this mounted reader.
-  const view = useMemo(
-    () =>
-      new ChatViewModel(conversation, compact),
-    [conversation, compact],
-  )
+  const view = useMemo(() => new ChatViewModel(conversation, compact), [conversation, compact])
   useEffect(() => {
     view.open()
     return () => view.close()

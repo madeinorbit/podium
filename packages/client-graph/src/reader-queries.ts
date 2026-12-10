@@ -626,7 +626,12 @@ export class ReaderQueries {
         )
         if (atom.reportObserved()) {
           const keys = this.referenceKeys(ref)
-          this.sessionReferenceAtoms.set(ref, { atom, value, ready: this.index().version > 0, keys })
+          this.sessionReferenceAtoms.set(ref, {
+            atom,
+            value,
+            ready: this.index().version > 0,
+            keys,
+          })
           for (const key of keys) {
             let tokens = this.referenceTokens.get(key)
             if (!tokens) {
@@ -715,7 +720,8 @@ export class ReaderQueries {
         const atom = createAtom(`history.issueScope:${id}`, undefined, () =>
           this.issueScopeAtoms.delete(id),
         )
-        if (atom.reportObserved()) this.issueScopeAtoms.set(id, { atom, bits: this.scopeBits(value) })
+        if (atom.reportObserved())
+          this.issueScopeAtoms.set(id, { atom, bits: this.scopeBits(value) })
       } else state.atom.reportObserved()
       return value
     })

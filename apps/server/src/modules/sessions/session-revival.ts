@@ -276,14 +276,12 @@ export class SessionRevival {
    */
   async findLiveByResume(resume: ResumeRef): Promise<SessionSubject | undefined> {
     const running = (s: SessionSubject) => s.status === 'live' || s.status === 'starting'
-    return (
-      (await this.ports.records.withResume(resume, 'findLiveByResume'))
-        .sort((a, b) => {
-          if (running(a) !== running(b)) return running(a) ? -1 : 1
-          return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
-        })
-        .at(0)
-    )
+    return (await this.ports.records.withResume(resume, 'findLiveByResume'))
+      .sort((a, b) => {
+        if (running(a) !== running(b)) return running(a) ? -1 : 1
+        return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
+      })
+      .at(0)
   }
 
   /**

@@ -20,7 +20,6 @@ import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asAccountId, asSessionId, type SessionId } from '@podium/model'
 import type { BuiltinHarnessKind } from '@podium/protocol'
-import type { HeadlessTurnEvent } from './types.js'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import type { TestEngineSpawn } from '../../testing/binding-records.js'
 import { testTurnPosture } from '../../testing/harness-context.js'
@@ -33,6 +32,7 @@ import {
   type HostedTurnDeps,
   runHostedHeadlessTurn,
 } from './turn.js'
+import type { HeadlessTurnEvent } from './types.js'
 import { HeadlessTurnError, type HeadlessTurnSpec, type HostedTurnIdentity } from './types.js'
 import { parseTurnMarker, TURN_MARKER_PREFIX } from './wrapper.js'
 

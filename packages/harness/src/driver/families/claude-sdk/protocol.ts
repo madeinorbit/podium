@@ -38,7 +38,6 @@
 
 import { randomUUID } from 'node:crypto'
 import type { SessionPosture } from '@podium/protocol'
-import type { HeadlessTurnEvent } from '../headless/types.js'
 import { isClaudeInitializationRead } from '../../../adapters/claude-code/context-native.js'
 import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
 import {
@@ -54,6 +53,7 @@ import type { LaunchMode } from '../../../posture-types.js'
 import type { BoundaryContextOperation } from '../../boundary-context.js'
 import { markNeverSent } from '../../errors.js'
 import { BOUNDARY_HOOK_EVENTS, boundaryHookAnswer } from '../boundary-hook.js'
+import type { HeadlessTurnEvent } from '../headless/types.js'
 import { HeadlessTurnFailure } from '../turn-error.js'
 import {
   classifyClaudeSdkFailure,

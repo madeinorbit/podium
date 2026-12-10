@@ -173,9 +173,7 @@ it('keeps the loading port addressed before the pool import resolves', () => {
 })
 
 it('anchors archived/headless/shell sessions with invalid timestamps and releases addressed path observers', () => {
-  const f = fixture([
-    session('anchor', '/unlisted/sub', { agentKind: 'shell', lastActiveAt: '' }),
-  ])
+  const f = fixture([session('anchor', '/unlisted/sub', { agentKind: 'shell', lastActiveAt: '' })])
   let value = false,
     runs = 0
   const stop = autorun(() => {

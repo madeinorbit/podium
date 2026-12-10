@@ -197,9 +197,7 @@ function interestingRoots(
     (issue) =>
       sessions.some(
         (session) =>
-          session.issueId === issue.id &&
-          session.archived &&
-          session.agentKind !== 'shell',
+          session.issueId === issue.id && session.archived && session.agentKind !== 'shell',
       ),
     6,
   )

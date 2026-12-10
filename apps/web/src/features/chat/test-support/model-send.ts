@@ -116,14 +116,14 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
         const input = latest.get()
         drafts.values.set(id, input.initialDraft ?? ports.draft)
         const held = ports.held(id).map((send, index) => ({
-              id: `outbox-${index}-${send.mutationId}`,
-              deliveryId: send.mutationId,
-              text: send.text,
-              wire: send.text,
-              at: send.queuedAt,
-              state: send.state,
-              kind: 'message' as const,
-            }))
+          id: `outbox-${index}-${send.mutationId}`,
+          deliveryId: send.mutationId,
+          text: send.text,
+          wire: send.text,
+          at: send.queuedAt,
+          state: send.state,
+          kind: 'message' as const,
+        }))
         const initialPending = input.initialPendingText
           ? [
               {

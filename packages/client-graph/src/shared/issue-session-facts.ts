@@ -8,7 +8,10 @@ export interface IssueSessionFacts {
   tipActivityAt?: string
 }
 export type IssueSessionFact = keyof IssueSessionFacts
-export type IssueSessionFactReader = <K extends IssueSessionFact>(id: string, field: K) => IssueSessionFacts[K]
+export type IssueSessionFactReader = <K extends IssueSessionFact>(
+  id: string,
+  field: K,
+) => IssueSessionFacts[K]
 type Contribution = IssueSessionFacts & { owner: string }
 type Totals = { replicaActivityAt?: string; tipActivityAt?: string }
 const EMPTY: IssueSessionFacts = {}
@@ -32,18 +35,27 @@ export class IssueSessionFactsIndex {
     runInAction(() => {
       this.stats.contributions++
       const before = this.sessions.get(id)
-      const after: Contribution | undefined = row && typeof row.issueId === 'string' ? {
-        owner: row.issueId,
-        replicaActivityAt: row.agentKind === 'shell' ? undefined : row.lastActiveAt as string | undefined,
-        tipActivityAt: row.archived === true ? undefined : row.lastActiveAt as string | undefined,
-      } : undefined
-      if (before?.owner === after?.owner && before?.replicaActivityAt === after?.replicaActivityAt &&
-          before?.tipActivityAt === after?.tipActivityAt) return
+      const after: Contribution | undefined =
+        row && typeof row.issueId === 'string'
+          ? {
+              owner: row.issueId,
+              replicaActivityAt:
+                row.agentKind === 'shell' ? undefined : (row.lastActiveAt as string | undefined),
+              tipActivityAt:
+                row.archived === true ? undefined : (row.lastActiveAt as string | undefined),
+            }
+          : undefined
+      if (
+        before?.owner === after?.owner &&
+        before?.replicaActivityAt === after?.replicaActivityAt &&
+        before?.tipActivityAt === after?.tipActivityAt
+      )
+        return
       if (before && before.owner !== after?.owner) this.owners.get(before.owner)?.delete(id)
       if (after) {
         this.sessions.set(id, after)
         let members = this.owners.get(after.owner)
-        if (!members) this.owners.set(after.owner, members = new Map())
+        if (!members) this.owners.set(after.owner, (members = new Map()))
         members.set(id, after)
       } else this.sessions.delete(id)
       if (before && before.owner !== after?.owner) this.update(before.owner, before, undefined)
@@ -51,27 +63,47 @@ export class IssueSessionFactsIndex {
     })
   }
 
-  private update(owner: string, before: Contribution | undefined, after: Contribution | undefined): void {
+  private update(
+    owner: string,
+    before: Contribution | undefined,
+    after: Contribution | undefined,
+  ): void {
     let total = this.totals.get(owner)
-    if (!total) this.totals.set(owner, total = {})
-    const replicaReduced = before?.replicaActivityAt !== undefined && before.replicaActivityAt === total.replicaActivityAt &&
+    if (!total) this.totals.set(owner, (total = {}))
+    const replicaReduced =
+      before?.replicaActivityAt !== undefined &&
+      before.replicaActivityAt === total.replicaActivityAt &&
       (after?.replicaActivityAt === undefined || after.replicaActivityAt < before.replicaActivityAt)
-    const tipReduced = before?.tipActivityAt !== undefined && before.tipActivityAt === total.tipActivityAt &&
+    const tipReduced =
+      before?.tipActivityAt !== undefined &&
+      before.tipActivityAt === total.tipActivityAt &&
       (after?.tipActivityAt === undefined || after.tipActivityAt < before.tipActivityAt)
     if (replicaReduced) total.replicaActivityAt = undefined
     if (tipReduced) total.tipActivityAt = undefined
     if (replicaReduced || tipReduced) {
       for (const member of this.owners.get(owner)?.values() ?? []) {
         this.stats.rescanned++
-        if (replicaReduced && member.replicaActivityAt && (!total.replicaActivityAt || member.replicaActivityAt > total.replicaActivityAt))
+        if (
+          replicaReduced &&
+          member.replicaActivityAt &&
+          (!total.replicaActivityAt || member.replicaActivityAt > total.replicaActivityAt)
+        )
           total.replicaActivityAt = member.replicaActivityAt
-        if (tipReduced && member.tipActivityAt && (!total.tipActivityAt || member.tipActivityAt > total.tipActivityAt))
+        if (
+          tipReduced &&
+          member.tipActivityAt &&
+          (!total.tipActivityAt || member.tipActivityAt > total.tipActivityAt)
+        )
           total.tipActivityAt = member.tipActivityAt
       }
     }
-    if (after?.replicaActivityAt && (!total.replicaActivityAt || after.replicaActivityAt > total.replicaActivityAt))
+    if (
+      after?.replicaActivityAt &&
+      (!total.replicaActivityAt || after.replicaActivityAt > total.replicaActivityAt)
+    )
       total.replicaActivityAt = after.replicaActivityAt
-    if (after?.tipActivityAt && (!total.tipActivityAt || after.tipActivityAt > total.tipActivityAt)) total.tipActivityAt = after.tipActivityAt
+    if (after?.tipActivityAt && (!total.tipActivityAt || after.tipActivityAt > total.tipActivityAt))
+      total.tipActivityAt = after.tipActivityAt
     this.values.replicaActivityAt.set(owner, total.replicaActivityAt)
     this.values.tipActivityAt.set(owner, total.tipActivityAt)
     if (this.owners.get(owner)?.size === 0) {

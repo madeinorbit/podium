@@ -201,11 +201,7 @@ describe('declared settings readers', () => {
     const a = session('older', 'codex', true),
       b = { ...session('newer', 'claude-code', true), lastActiveAt: '2021-01-01T00:00:00.000Z' }
     a.resume = b.resume = { kind: 'codex.thread', value: 'synthetic-twin' }
-    const f = fixture([
-      a,
-      b,
-      session('shell', 'shell'),
-    ])
+    const f = fixture([a, b, session('shell', 'shell')])
     const requested = createPoolProjection(f.pool, (pool) => checkSettings(pool, f.owner as never))
     disposals.push(requested.subscribe(() => {}))
     requested.getSnapshot()

@@ -79,7 +79,9 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
     session(db, 'ordinary-child', false, 'superagent:thread')
     session(db, 'ordinary', false, 'user')
     session(db, 'system-worker', false, 'system:maintenance')
-    db.prepare("UPDATE sessions SET selected_driver_id = 'headless', requested_driver_id = 'headless' WHERE workspace_id = 'local' AND id = 'system-worker'").run()
+    db.prepare(
+      "UPDATE sessions SET selected_driver_id = 'headless', requested_driver_id = 'headless' WHERE workspace_id = 'local' AND id = 'system-worker'",
+    ).run()
     // The same id in another workspace is an ordinary session, not a deletion target.
     session(db, RETIRED, false, 'user', 'other')
     const shared = { workspace_id: 'local', owner_user_id: user, created_at: AT }

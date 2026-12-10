@@ -1,4 +1,3 @@
-import type { SessionView } from '../../../session-values'
 /**
  * MACHINES SLICE — spawn PLACEMENT (POD-330).
  *
@@ -15,7 +14,8 @@ import type { SessionView } from '../../../session-values'
  * Depends on nothing in `viewmodels/` except the shared view types.
  * Platform-neutral: no DOM, no storage.
  */
-import { DEFAULT_HARNESS_AGENT, type AgentKind, type MachineId } from '@podium/model'
+import { type AgentKind, DEFAULT_HARNESS_AGENT, type MachineId } from '@podium/model'
+import type { SessionView } from '../../../session-values'
 import type { RepoView, WorktreeView } from '../../types'
 
 // ---------------------------------------------------------------------------

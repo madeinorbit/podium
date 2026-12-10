@@ -12,23 +12,49 @@ import { fileURLToPath } from 'node:url'
 
 /** Loaded by computed path at runtime: the corpus module's client-graph imports belong to the
  *  worklist harness's typecheck, not this package's. `BenchCorpus` below types what we use. */
-const CORPUS_MODULE = fileURLToPath(new URL('../../tests/worklist/harness/src/fixture/corpus.ts', import.meta.url))
+const CORPUS_MODULE = fileURLToPath(
+  new URL('../../tests/worklist/harness/src/fixture/corpus.ts', import.meta.url),
+)
 
 export interface BenchCorpus {
   cell: string
   seed: number
   issues: Array<{
-    id: string; seq: number; title: string; description: string | null; stage: string
-    parentId: string | null; repoPath: string | null; worktreePath: string | null; branch: string | null
-    parentBranch: string | null; priority: number; type: string; archived: boolean; needsHuman: boolean
-    createdAt: string; updatedAt: string; closedAt: string | null; closedReason: string | null
-    deferUntil: string | null; deletedAt: string | null
+    id: string
+    seq: number
+    title: string
+    description: string | null
+    stage: string
+    parentId: string | null
+    repoPath: string | null
+    worktreePath: string | null
+    branch: string | null
+    parentBranch: string | null
+    priority: number
+    type: string
+    archived: boolean
+    needsHuman: boolean
+    createdAt: string
+    updatedAt: string
+    closedAt: string | null
+    closedReason: string | null
+    deferUntil: string | null
+    deletedAt: string | null
   }>
   deps: Array<{ fromId: string; toId: string; type: string }>
   sessions: Array<{
-    id: string; agentKind: string; title: string; cwd: string; status: string; archived: boolean
-    createdAt: string; lastActiveAt: string; issueId: string | null
-    resumeKind: string | null; resumeValue: string | null; stoppedAt: string | null
+    id: string
+    agentKind: string
+    title: string
+    cwd: string
+    status: string
+    archived: boolean
+    createdAt: string
+    lastActiveAt: string
+    issueId: string | null
+    resumeKind: string | null
+    resumeValue: string | null
+    stoppedAt: string | null
   }>
   repos: string[]
   machines: Array<{ id: string; name: string; hostname: string }>
@@ -40,8 +66,12 @@ type Untyped = any
 export async function exportCorpus(cellLabel: string, seed: number): Promise<BenchCorpus> {
   const { buildCorpusCell, parseCell } = await import(CORPUS_MODULE)
   const corpus: Untyped = buildCorpusCell(parseCell(cellLabel), seed)
-  const slices = new Map<string, Untyped>(corpus.sliceIssues.map((issue: Untyped) => [issue.id, issue]))
-  const sliceSessions = new Map<string, Untyped>(corpus.sliceSessions.map((session: Untyped) => [session.sessionId, session]))
+  const slices = new Map<string, Untyped>(
+    corpus.sliceIssues.map((issue: Untyped) => [issue.id, issue]),
+  )
+  const sliceSessions = new Map<string, Untyped>(
+    corpus.sliceSessions.map((session: Untyped) => [session.sessionId, session]),
+  )
   return {
     cell: cellLabel,
     seed,
@@ -70,7 +100,11 @@ export async function exportCorpus(cellLabel: string, seed: number): Promise<Ben
         deletedAt: slice?.deletedAt ?? null,
       }
     }),
-    deps: corpus.issueDeps.map((dep: Untyped) => ({ fromId: dep.fromId, toId: dep.toId, type: dep.type })),
+    deps: corpus.issueDeps.map((dep: Untyped) => ({
+      fromId: dep.fromId,
+      toId: dep.toId,
+      type: dep.type,
+    })),
     sessions: corpus.sessions.map((session: Untyped) => ({
       id: session.sessionId,
       agentKind: session.agentKind,
@@ -86,7 +120,11 @@ export async function exportCorpus(cellLabel: string, seed: number): Promise<Ben
       stoppedAt: sliceSessions.get(session.sessionId)?.stoppedAt ?? null,
     })),
     repos: corpus.repos.map((repo: Untyped) => repo.path),
-    machines: corpus.machines.map((machine: Untyped) => ({ id: machine.id, name: machine.name, hostname: machine.hostname })),
+    machines: corpus.machines.map((machine: Untyped) => ({
+      id: machine.id,
+      name: machine.name,
+      hostname: machine.hostname,
+    })),
   }
 }
 
@@ -95,5 +133,14 @@ if (import.meta.main) {
   if (!cell || !seed || !out) throw new Error('usage: corpus-export.ts <cell> <seed> <out.json>')
   const corpus = await exportCorpus(cell, Number(seed))
   writeFileSync(out, JSON.stringify(corpus))
-  console.log(JSON.stringify({ cell, seed: Number(seed), issues: corpus.issues.length, sessions: corpus.sessions.length, repos: corpus.repos.length, machines: corpus.machines.length }))
+  console.log(
+    JSON.stringify({
+      cell,
+      seed: Number(seed),
+      issues: corpus.issues.length,
+      sessions: corpus.sessions.length,
+      repos: corpus.repos.length,
+      machines: corpus.machines.length,
+    }),
+  )
 }

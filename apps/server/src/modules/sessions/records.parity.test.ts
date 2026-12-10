@@ -285,10 +285,7 @@ describe('durable session records: the database answers as the session does', ()
     const parked = ids.filter((id) => !isRunningStatus(records.get(id)!.status))
     // Only the running ones (and the headless ones, resident while their row
     // exists) are in memory.
-    expect(map.size).toBe(
-      ids.filter((id) => isRunningStatus(records.get(id)!.status))
-        .length,
-    )
+    expect(map.size).toBe(ids.filter((id) => isRunningStatus(records.get(id)!.status)).length)
     console.log(
       'session record parity over the corpus',
       JSON.stringify({ sessions: ids.length, parked: parked.length, ...planted }),

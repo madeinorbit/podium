@@ -15,7 +15,12 @@ import { HeadlessTurnFailure } from '../turn-error.js'
 /** Local progress from a one-shot driver; runtime events carry activity to clients. */
 export type HeadlessTurnEvent =
   | { kind: 'partial-text'; text: string; itemHint?: string }
-  | { kind: 'status'; status: 'starting' | 'running' | 'tool'; label?: string; harnessSessionId?: string }
+  | {
+      kind: 'status'
+      status: 'starting' | 'running' | 'tool'
+      label?: string
+      harnessSessionId?: string
+    }
 
 export interface HeadlessTurnSpec {
   agent: HarnessAgent

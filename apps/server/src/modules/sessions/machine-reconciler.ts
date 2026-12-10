@@ -243,7 +243,6 @@ export class SessionMachineReconciler {
         await this.ports.parkArchivedSession(s.sessionId)
       }
     }
-
   }
 
   /**

@@ -46,7 +46,8 @@ export async function judgeSessionAccess(
   })
   if (!stored.ok || stored.credentialId === null) return { ok: true }
   const selected = row.selectedDriverId ?? undefined
-  const driverId = row.requestedDriverId ??
+  const driverId =
+    row.requestedDriverId ??
     (selected && driverFamilyForId(selected) === 'server' ? selected : undefined)
   const access = await resolveSessionAccess(store, {
     harness,

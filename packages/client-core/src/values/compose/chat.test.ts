@@ -274,10 +274,7 @@ describe('answerable questions and the last answer', () => {
 
 describe('composer, queue, offer and activity', () => {
   it('delivers on live and resumable-parked sessions', () => {
-    expect(
-      composerState({ session: session(), compact: false })
-        .deliverable,
-    ).toBe(true)
+    expect(composerState({ session: session(), compact: false }).deliverable).toBe(true)
     expect(
       composerState({
         session: session({ status: 'exited', resumable: true }),
@@ -296,9 +293,11 @@ describe('composer, queue, offer and activity', () => {
   // that has not arrived stays undeliverable, and the composer keeps typing
   // open regardless.
   it('is not deliverable while the session is unknown', () => {
-    expect(
-      composerState({ session: undefined, compact: false }),
-    ).toMatchObject({ deliverable: false, sendable: false, canResume: false })
+    expect(composerState({ session: undefined, compact: false })).toMatchObject({
+      deliverable: false,
+      sendable: false,
+      canResume: false,
+    })
   })
 
   // POD-4800. A machine being briefly UNREACHABLE is transport state: the
@@ -522,9 +521,7 @@ describe('composer, queue, offer and activity', () => {
   it('hides the offer optimistically by createdAt, and always for headless', () => {
     const offer = { createdAt: 'T1', message: 'm', actions: [] }
     const withOffer = session({ offer } as unknown as Partial<SessionView>)
-    expect(visibleOffer({ session: withOffer, dismissedOfferAt: null })).toBe(
-      offer,
-    )
+    expect(visibleOffer({ session: withOffer, dismissedOfferAt: null })).toBe(offer)
     expect(visibleOffer({ session: withOffer, dismissedOfferAt: 'T1' })).toBeNull()
   })
 

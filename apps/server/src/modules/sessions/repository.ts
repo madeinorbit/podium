@@ -1448,7 +1448,9 @@ export class SessionRepository {
     const recoveryStarted = performance.now()
     // Only the running rows are resident at boot.
     const running = await this.store.sessions.sessionsWithStatuses(['starting', 'live'])
-    const storedRows = running.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
+    const storedRows = running.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1),
+    )
     const ids = storedRows.map((r) => r.id)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
 

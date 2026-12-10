@@ -221,13 +221,7 @@ export async function readDeckBefore(
   const seats = new Map<IssueId, IssueDeckSession[]>()
   const seatWordsOf = new Map<SessionId, SeatWords>()
   for (const s of kept.values()) {
-    if (
-      !s.issueId ||
-      !admitted.has(s.issueId) ||
-      s.archived ||
-      s.agentKind === 'shell'
-    )
-      continue
+    if (!s.issueId || !admitted.has(s.issueId) || s.archived || s.agentKind === 'shell') continue
     const row = rows.get(s.issueId)
     if (!row) continue
     const coordinator = row.coordinatorSessionId === s.sessionId

@@ -1,13 +1,6 @@
 import type { SessionId, SessionOffer } from '@podium/model'
 import type { TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
-import {
-  action,
-  computed,
-  makeObservable,
-  observable,
-  observableRef,
-  reaction,
-} from 'mobx'
+import { action, computed, makeObservable, observable, observableRef, reaction } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
 
 /** The failure shape the old request read served; frozen with this fixture. */
@@ -77,24 +70,21 @@ export class Conversation {
   constructor(private readonly options: ConversationOptions) {
     this.sessionId = options.sessionId
     this.frames = new ConversationFrameScheduler(options.scheduler)
-    makeObservable<this, 'applyPreview' | 'clearPreview' | 'transcriptChanged'>(
-      this,
-      {
-        preview: observableRef,
-        turnError: observable,
+    makeObservable<this, 'applyPreview' | 'clearPreview' | 'transcriptChanged'>(this, {
+      preview: observableRef,
+      turnError: observable,
 
-        draft: computed,
-        status: computed,
-        context: computed,
+      draft: computed,
+      status: computed,
+      context: computed,
 
-        applyPreview: action,
-        clearPreview: action,
-        transcriptChanged: action,
-        setTurnError: action,
-        clear: action,
-        clearTurnFailure: action,
-      },
-    )
+      applyPreview: action,
+      clearPreview: action,
+      transcriptChanged: action,
+      setTurnError: action,
+      clear: action,
+      clearTurnFailure: action,
+    })
     this.transcript = new TranscriptLog({
       ...options.transcript,
       sessionId: options.sessionId,

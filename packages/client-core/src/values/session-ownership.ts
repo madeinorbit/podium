@@ -197,9 +197,7 @@ export function sessionsForIssueWorktree(
   worktreePath: string | null,
 ): SessionView[] {
   if (!worktreePath) return []
-  return sessions.filter(
-    (s) => isMachinePathWithinRoot(worktreePath, s.cwd),
-  )
+  return sessions.filter((s) => isMachinePathWithinRoot(worktreePath, s.cwd))
 }
 
 /** The shape an issue must have to answer membership questions — deliberately
@@ -360,4 +358,3 @@ export function archivedSessionsForWorktreePath(
       (roots ? worktreeForCwdIndexed(s.cwd, roots) === worktreePath : s.cwd === worktreePath),
   )
 }
-

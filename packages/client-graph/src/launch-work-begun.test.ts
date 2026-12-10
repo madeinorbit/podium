@@ -18,57 +18,57 @@ it.each(
   for (const worktreePath of [undefined, '', '/checkout'])
     for (const status of [undefined, ...statuses])
       for (const archived of [false, true]) {
-          const issue = {
-            id: 'task',
-            seq: 1,
-            title: 'Task',
-            stage,
-            worktreePath,
-            archived: false,
-            repoPath: '/checkout',
-            createdAt: stamp,
-            updatedAt: stamp,
-          }
-          const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
-          pool.apply({
-            type: 'replace',
-            rows: [
-              { kind: 'issue', id: 'task', value: issue as never },
-              ...(status
-                ? [
-                    {
-                      kind: 'session' as const,
-                      id: 'agent',
-                      value: {
-                        sessionId: 'agent',
-                        issueId: 'task',
-                        agentKind: 'codex',
-                        cwd: '/checkout',
-                        title: 'Agent',
-                        status,
-                        archived,
-                        lastActiveAt: stamp,
-                      } as never,
-                    },
-                  ]
-                : []),
-            ],
-          })
-          const active = status && status !== 'exited' && !archived ? 1 : 0
-          const label = JSON.stringify({ stage, worktreePath, status, archived })
-          const model = pool.issueObject('task')
-          try {
-            runInAction(() => {
-              expect(model.workBegun, label).toBe(oldWorkBegun(issue, active))
-              expect(!isFinished(issue) && !model.workBegun, label).toBe(
-                !isFinished(issue) && !oldWorkBegun(issue, active),
-              )
-            })
-            fixtures++
-          } finally {
-            pool.dispose()
-          }
+        const issue = {
+          id: 'task',
+          seq: 1,
+          title: 'Task',
+          stage,
+          worktreePath,
+          archived: false,
+          repoPath: '/checkout',
+          createdAt: stamp,
+          updatedAt: stamp,
         }
+        const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+        pool.apply({
+          type: 'replace',
+          rows: [
+            { kind: 'issue', id: 'task', value: issue as never },
+            ...(status
+              ? [
+                  {
+                    kind: 'session' as const,
+                    id: 'agent',
+                    value: {
+                      sessionId: 'agent',
+                      issueId: 'task',
+                      agentKind: 'codex',
+                      cwd: '/checkout',
+                      title: 'Agent',
+                      status,
+                      archived,
+                      lastActiveAt: stamp,
+                    } as never,
+                  },
+                ]
+              : []),
+          ],
+        })
+        const active = status && status !== 'exited' && !archived ? 1 : 0
+        const label = JSON.stringify({ stage, worktreePath, status, archived })
+        const model = pool.issueObject('task')
+        try {
+          runInAction(() => {
+            expect(model.workBegun, label).toBe(oldWorkBegun(issue, active))
+            expect(!isFinished(issue) && !model.workBegun, label).toBe(
+              !isFinished(issue) && !oldWorkBegun(issue, active),
+            )
+          })
+          fixtures++
+        } finally {
+          pool.dispose()
+        }
+      }
   expect(fixtures).toBe(3 * (statuses.length + 1) * 2)
 })
 

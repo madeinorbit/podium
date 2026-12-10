@@ -676,9 +676,7 @@ export class MobxPool {
       issueSessionFact: (id, field) => {
         const issue = this.issueObject(id)
         return (
-          field === 'replicaActivityAt'
-            ? issue.lastActivityAt
-            : issue.tipActivityAt
+          field === 'replicaActivityAt' ? issue.lastActivityAt : issue.tipActivityAt
         ) as IssueSessionFacts[typeof field]
       },
       // Visibility uses resident rows only. A disk-only peek can still answer

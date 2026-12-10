@@ -523,16 +523,16 @@ export function composerState(input: {
       : sessionWaking(session)
   const deliverable = sendable || canResume
   const placeholder = archived
-      ? 'Session is archived.'
-      : terminalError
-        ? asSentences(formatAgentError(terminalError), agentErrorRecoveryInstruction(terminalError))
-        : waking
-          ? 'Waking the agent. Your message will queue…'
-          : sendable
-            ? 'Message the agent…'
-            : canResume
-              ? RESUME_PLACEHOLDER
-              : 'Session is not running.'
+    ? 'Session is archived.'
+    : terminalError
+      ? asSentences(formatAgentError(terminalError), agentErrorRecoveryInstruction(terminalError))
+      : waking
+        ? 'Waking the agent. Your message will queue…'
+        : sendable
+          ? 'Message the agent…'
+          : canResume
+            ? RESUME_PLACEHOLDER
+            : 'Session is not running.'
   return {
     deliverable,
     sendable,

@@ -180,7 +180,6 @@ describe('TranscriptFeed — the streaming caret', () => {
     expect(streaming()).toBeNull()
     expect(host.querySelector('.chat-md--streaming')).toBeNull()
   })
-
 })
 
 describe('TranscriptFeed — boundary states', () => {

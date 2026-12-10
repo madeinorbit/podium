@@ -27,9 +27,7 @@ export interface TurnMember {
   readonly blockIndex?: number
 }
 
-export function buildTurnPreviewMembers(
-  preview: TurnPreview | null | undefined,
-): TurnMember[] {
+export function buildTurnPreviewMembers(preview: TurnPreview | null | undefined): TurnMember[] {
   const entries =
     preview?.items.filter((item) => item.kind === 'text' || !isInteractiveTool(item.item)) ?? []
   if (entries.length)

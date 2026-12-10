@@ -202,179 +202,174 @@ it('does not demand handoff catalogs or the attached issue when the feature is h
 
 it('keeps source lanes and targets exact without reading hidden repositories or worktrees, including cwd drift', async () => {
   const work: Array<{ rows: number; elements: number }> = []
-    for (const scale of [1, 4]) {
-      const { pool, view, input } = fixture(scale)
-      const repoId = asRepoId('menu-repo')
-      const target: HeaderRows['repository'] = {
-        kind: 'repository',
-        path: '/target',
-        repoId,
-        machineId: asMachineId('source'),
-        worktrees: [
-          { path: '/menu', branch: 'issue' },
-          ...Array.from({ length: 128 * scale }, (_, i) => ({ path: `/target/history-${i}` })),
-        ],
-      }
-      const clone: HeaderRows['repository'] = {
-        kind: 'repository',
-        path: '/clone',
-        repoId,
-        machineId: asMachineId('destination'),
-        worktrees: Array.from({ length: 128 * scale }, (_, i) => ({ path: `/clone/history-${i}` })),
-      }
-      const others: HeaderRows['repository'][] = Array.from({ length: 128 * scale }, (_, i) => ({
-        kind: 'repository',
-        path: `/other/${i}`,
-        worktrees: [],
-        originUrl: `https://example.test/other-${i}`,
-      }))
-      const picked = {
-        ...input.get('session:picked'),
-        cwd: '/menu',
-        machineId: asMachineId('source'),
-      } as SessionView
-      const chosen = { ...input.get('issue:chosen'), worktreePath: '/menu' } as IssueNavigationModel
-      input.set('session:picked', picked)
-      input.set('issue:chosen', chosen)
-      pool.apply({
-        type: 'update',
-        rows: [
-          { kind: 'session', id: 'picked', value: picked },
-          { kind: 'issue', id: 'chosen', value: chosen },
-          {
-            kind: 'worktree',
-            id: '/menu',
-            value: { path: '/menu', repoPath: '/target', repoId, repoName: 'Menu' },
-          },
-          {
-            kind: 'worktree',
-            id: '/target',
-            value: { path: '/target', repoPath: '/target', repoId, repoName: 'Menu', isMain: true },
-          },
-        ],
-      })
-      // Raw companion login fields are intentionally absent from MachineWire.
-      // Machine records, online on the LiveStore (POD-6644).
-      const [sender, destination] = seedFixtureMachines(pool, [
-        {
-          id: asMachineId('source'),
-          name: 'Source',
-          hostname: 'source',
-          lastSeenAt: stamp,
-          online: true,
-          loggedOutHarnesses: [],
-        },
-        {
-          id: asMachineId('destination'),
-          name: 'Destination',
-          hostname: 'destination',
-          lastSeenAt: stamp,
-          online: true,
-        },
-      ])
-      headerEntities(pool).apply([
-        sender!,
-        destination!,
-        { kind: 'repository', id: 'target', value: target },
-        { kind: 'repository', id: 'clone', value: clone },
-        ...others.map((value, i) => ({ kind: 'repository' as const, id: `other-${i}`, value })),
-      ] as never)
-      const row = vi.spyOn(pool, 'row'),
-        repoRow = vi.spyOn(headerView(pool), 'row'),
-        ids = vi.spyOn(headerView(pool), 'ids')
-      let menu!: ReturnType<typeof observe<ReturnType<typeof readMissionActionInputs>>>
-      const measured = await measureWork(
-        async () =>
-          insideReader('menu', () => {
-            menu = observe(() => readMissionActionInputs(view, [], 'picked', true, true))
-            pool.hydrate()
-          }),
-        { pool },
-      )
-      try {
-        const value = menu.value
-        expect(value).not.toBe(LOADING)
-        if (value === LOADING || !value.session) throw new Error('Menu did not load')
-        expect(
-          value.repos.map((repo) => [repo.path, repo.worktrees.map((tree) => tree.path)]),
-        ).toEqual([
-          ['/target', ['/menu']],
-          ['/clone', []],
-        ])
-        expect(
-          handoffAvailability(
-            value.session,
-            reposToViews(value.repos),
-            value.machines,
-            value.issue,
-          ),
-        ).toEqual(
-          handoffAvailability(
-            value.session,
-            reposToViews([target, clone, ...others]),
-            value.machines,
-            value.issue,
-          ),
-        )
-        expect(value.machines).toHaveLength(1)
-        expect(ids.mock.calls.every(([entity]) => entity === 'machine')).toBe(true)
-        expect(
-          repoRow.mock.calls
-            .filter(([kind]) => kind === 'repository')
-            .every(([, id]) => id === 'target' || id === 'clone'),
-        ).toBe(true)
-        work.push({ rows: measured.work.rows ?? 0, elements: measured.work.elements })
-        let publications = 0
-        const displayed = observe(() => {
-          publications++
-          return JSON.stringify(
-            readMissionActionInputs(view, [], 'picked', true, true),
-            plainMachines,
-          )
-        })
-        try {
-          const before = publications
-          row.mockClear()
-          repoRow.mockClear()
-          const loggedOutSender = { ...sender!.value, loggedOutHarnesses: ['codex'] }
-          headerEntities(pool).apply([
-            { kind: 'machine', id: 'source', value: loggedOutSender },
-          ] as never)
-          expect(publications).toBe(before)
-          expect(row).not.toHaveBeenCalled()
-          expect(repoRow).not.toHaveBeenCalled()
-          expect(value.session).not.toHaveProperty('condition')
-          expect(value.session).not.toHaveProperty('machineName')
-        } finally {
-          displayed.stop()
-        }
-        row.mockClear()
-        headerEntities(pool).apply([
-          { kind: 'repository', id: 'other-0', value: { ...others[0]!, branch: 'changed' } },
-        ])
-        expect(row).not.toHaveBeenCalled()
-        const drift = { ...picked, cwd: '/target/src' }
-        input.set('session:picked', drift)
-        pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'picked', value: drift }] })
-        const drifted = menu.value
-        if (drifted === LOADING || !drifted.session) throw new Error('Drifted menu did not load')
-        const boundedSource = handoffSource(
-          drifted.session,
-          reposToViews(drifted.repos),
-          drifted.issue,
-        )
-        const fullSource = handoffSource(
-          drifted.session,
-          reposToViews([target, clone, ...others]),
-          drifted.issue,
-        )
-        expect(boundedSource?.worktreePath).toBe('/menu')
-        expect(boundedSource?.via).toBe('issue')
-        expect(boundedSource?.worktreePath).toBe(fullSource?.worktreePath)
-      } finally {
-        menu.stop()
-      }
+  for (const scale of [1, 4]) {
+    const { pool, view, input } = fixture(scale)
+    const repoId = asRepoId('menu-repo')
+    const target: HeaderRows['repository'] = {
+      kind: 'repository',
+      path: '/target',
+      repoId,
+      machineId: asMachineId('source'),
+      worktrees: [
+        { path: '/menu', branch: 'issue' },
+        ...Array.from({ length: 128 * scale }, (_, i) => ({ path: `/target/history-${i}` })),
+      ],
     }
+    const clone: HeaderRows['repository'] = {
+      kind: 'repository',
+      path: '/clone',
+      repoId,
+      machineId: asMachineId('destination'),
+      worktrees: Array.from({ length: 128 * scale }, (_, i) => ({ path: `/clone/history-${i}` })),
+    }
+    const others: HeaderRows['repository'][] = Array.from({ length: 128 * scale }, (_, i) => ({
+      kind: 'repository',
+      path: `/other/${i}`,
+      worktrees: [],
+      originUrl: `https://example.test/other-${i}`,
+    }))
+    const picked = {
+      ...input.get('session:picked'),
+      cwd: '/menu',
+      machineId: asMachineId('source'),
+    } as SessionView
+    const chosen = { ...input.get('issue:chosen'), worktreePath: '/menu' } as IssueNavigationModel
+    input.set('session:picked', picked)
+    input.set('issue:chosen', chosen)
+    pool.apply({
+      type: 'update',
+      rows: [
+        { kind: 'session', id: 'picked', value: picked },
+        { kind: 'issue', id: 'chosen', value: chosen },
+        {
+          kind: 'worktree',
+          id: '/menu',
+          value: { path: '/menu', repoPath: '/target', repoId, repoName: 'Menu' },
+        },
+        {
+          kind: 'worktree',
+          id: '/target',
+          value: { path: '/target', repoPath: '/target', repoId, repoName: 'Menu', isMain: true },
+        },
+      ],
+    })
+    // Raw companion login fields are intentionally absent from MachineWire.
+    // Machine records, online on the LiveStore (POD-6644).
+    const [sender, destination] = seedFixtureMachines(pool, [
+      {
+        id: asMachineId('source'),
+        name: 'Source',
+        hostname: 'source',
+        lastSeenAt: stamp,
+        online: true,
+        loggedOutHarnesses: [],
+      },
+      {
+        id: asMachineId('destination'),
+        name: 'Destination',
+        hostname: 'destination',
+        lastSeenAt: stamp,
+        online: true,
+      },
+    ])
+    headerEntities(pool).apply([
+      sender!,
+      destination!,
+      { kind: 'repository', id: 'target', value: target },
+      { kind: 'repository', id: 'clone', value: clone },
+      ...others.map((value, i) => ({ kind: 'repository' as const, id: `other-${i}`, value })),
+    ] as never)
+    const row = vi.spyOn(pool, 'row'),
+      repoRow = vi.spyOn(headerView(pool), 'row'),
+      ids = vi.spyOn(headerView(pool), 'ids')
+    let menu!: ReturnType<typeof observe<ReturnType<typeof readMissionActionInputs>>>
+    const measured = await measureWork(
+      async () =>
+        insideReader('menu', () => {
+          menu = observe(() => readMissionActionInputs(view, [], 'picked', true, true))
+          pool.hydrate()
+        }),
+      { pool },
+    )
+    try {
+      const value = menu.value
+      expect(value).not.toBe(LOADING)
+      if (value === LOADING || !value.session) throw new Error('Menu did not load')
+      expect(
+        value.repos.map((repo) => [repo.path, repo.worktrees.map((tree) => tree.path)]),
+      ).toEqual([
+        ['/target', ['/menu']],
+        ['/clone', []],
+      ])
+      expect(
+        handoffAvailability(value.session, reposToViews(value.repos), value.machines, value.issue),
+      ).toEqual(
+        handoffAvailability(
+          value.session,
+          reposToViews([target, clone, ...others]),
+          value.machines,
+          value.issue,
+        ),
+      )
+      expect(value.machines).toHaveLength(1)
+      expect(ids.mock.calls.every(([entity]) => entity === 'machine')).toBe(true)
+      expect(
+        repoRow.mock.calls
+          .filter(([kind]) => kind === 'repository')
+          .every(([, id]) => id === 'target' || id === 'clone'),
+      ).toBe(true)
+      work.push({ rows: measured.work.rows ?? 0, elements: measured.work.elements })
+      let publications = 0
+      const displayed = observe(() => {
+        publications++
+        return JSON.stringify(
+          readMissionActionInputs(view, [], 'picked', true, true),
+          plainMachines,
+        )
+      })
+      try {
+        const before = publications
+        row.mockClear()
+        repoRow.mockClear()
+        const loggedOutSender = { ...sender!.value, loggedOutHarnesses: ['codex'] }
+        headerEntities(pool).apply([
+          { kind: 'machine', id: 'source', value: loggedOutSender },
+        ] as never)
+        expect(publications).toBe(before)
+        expect(row).not.toHaveBeenCalled()
+        expect(repoRow).not.toHaveBeenCalled()
+        expect(value.session).not.toHaveProperty('condition')
+        expect(value.session).not.toHaveProperty('machineName')
+      } finally {
+        displayed.stop()
+      }
+      row.mockClear()
+      headerEntities(pool).apply([
+        { kind: 'repository', id: 'other-0', value: { ...others[0]!, branch: 'changed' } },
+      ])
+      expect(row).not.toHaveBeenCalled()
+      const drift = { ...picked, cwd: '/target/src' }
+      input.set('session:picked', drift)
+      pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'picked', value: drift }] })
+      const drifted = menu.value
+      if (drifted === LOADING || !drifted.session) throw new Error('Drifted menu did not load')
+      const boundedSource = handoffSource(
+        drifted.session,
+        reposToViews(drifted.repos),
+        drifted.issue,
+      )
+      const fullSource = handoffSource(
+        drifted.session,
+        reposToViews([target, clone, ...others]),
+        drifted.issue,
+      )
+      expect(boundedSource?.worktreePath).toBe('/menu')
+      expect(boundedSource?.via).toBe('issue')
+      expect(boundedSource?.worktreePath).toBe(fullSource?.worktreePath)
+    } finally {
+      menu.stop()
+    }
+  }
   expect(work[1]).toEqual(work[0])
   expect(work[3]).toEqual(work[2])
 })

@@ -575,8 +575,6 @@ describe('held chat uploads (POD-2148)', () => {
     )
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
   })
-
-
 })
 
 describe('draft launch compensation', () => {

@@ -1,11 +1,11 @@
-import { asSessionId, type TranscriptItem } from '@podium/model'
-import type { TurnPreviewMessage } from '@podium/protocol'
-import { autorun, observable, runInAction, spy } from 'mobx'
-import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { asSessionId, type TranscriptItem } from '@podium/model'
+import type { TurnPreviewMessage } from '@podium/protocol'
+import { autorun, observable, runInAction, spy } from 'mobx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { claudeRecordToItems } from '../../../harness/src/adapters/claude-code/transcript'
 import type { SocketHub } from '../socket-transport/socket-hub'
 import { DraftStore } from './draft-store'
@@ -107,7 +107,7 @@ function fixture(over: Partial<ConversationOptions> = {}) {
     storage: { get: () => null, set: vi.fn() },
     hub: {
       ...hub,
-      sendDraftEdit: vi.fn()
+      sendDraftEdit: vi.fn(),
     },
   })
   const current = observable.box<ConversationSession>(

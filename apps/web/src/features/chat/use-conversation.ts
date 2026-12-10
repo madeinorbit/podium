@@ -139,18 +139,18 @@ export function createWebConversation(
   const attachmentHistoryReads = new Set<string>()
   let conversation: WebConversation
   const held: ConversationPendingTurn[] = readHeld().map((send, index) => ({
-        id: `outbox-${index}-${send.mutationId}`,
-        deliveryId: send.mutationId,
-        text: send.text,
-        wire: send.text,
-        at: send.queuedAt,
-        state: send.state,
-        kind: 'message',
-        ...(send.attachments ? { attachments: send.attachments } : {}),
-        ...(send.failure
-          ? { error: send.failure.message, ...(send.failure.retryable ? {} : { retryable: false }) }
-          : {}),
-      }))
+    id: `outbox-${index}-${send.mutationId}`,
+    deliveryId: send.mutationId,
+    text: send.text,
+    wire: send.text,
+    at: send.queuedAt,
+    state: send.state,
+    kind: 'message',
+    ...(send.attachments ? { attachments: send.attachments } : {}),
+    ...(send.failure
+      ? { error: send.failure.message, ...(send.failure.retryable ? {} : { retryable: false }) }
+      : {}),
+  }))
   const initialPending = mount.initialPendingText
     ? [
         {
@@ -232,32 +232,29 @@ export function createWebConversation(
       onTranscriptChange: (change) => conversation?.changed(change),
       sends: {
         ...{
-              records: {
-                getSnapshot: () => conversation?.records ?? readRecords(),
-                subscribe: (listener) =>
-                  reaction(() => conversation.records.map((record) => record.row), listener, {
-                    equals: compareShallow,
-                  }),
-              },
-              outbox: {
-                held: () => conversation?.heldSends ?? readHeld(),
-                subscribe: (listener) => reaction(() => conversation.heldSends, listener),
-              },
-              messageRecords: {
-                read: (id) => here(pool.model('messageRecord', id)),
-                ingest: (records) =>
-                  ingestMessageRecords(pool, records, (id) =>
-                    currentMessageRecord(pool, replica, id),
-                  ),
-              },
-              lookupRecords: (ids) =>
-                trpc.messages.records.query({ ids: [...ids] }).then((answer) => answer.records),
-              retract: (id) =>
-                trpc.messages.cancel.mutate({ id }).then((message) => message.deliveryStatus),
-              discard: (id) => chatSends.discardChat(asMutationId(id)),
-              dismissNotice: (id) =>
-                trpc.messages.dismissNotice.mutate({ id }).then(() => undefined),
-            },
+          records: {
+            getSnapshot: () => conversation?.records ?? readRecords(),
+            subscribe: (listener) =>
+              reaction(() => conversation.records.map((record) => record.row), listener, {
+                equals: compareShallow,
+              }),
+          },
+          outbox: {
+            held: () => conversation?.heldSends ?? readHeld(),
+            subscribe: (listener) => reaction(() => conversation.heldSends, listener),
+          },
+          messageRecords: {
+            read: (id) => here(pool.model('messageRecord', id)),
+            ingest: (records) =>
+              ingestMessageRecords(pool, records, (id) => currentMessageRecord(pool, replica, id)),
+          },
+          lookupRecords: (ids) =>
+            trpc.messages.records.query({ ids: [...ids] }).then((answer) => answer.records),
+          retract: (id) =>
+            trpc.messages.cancel.mutate({ id }).then((message) => message.deliveryStatus),
+          discard: (id) => chatSends.discardChat(asMutationId(id)),
+          dismissNotice: (id) => trpc.messages.dismissNotice.mutate({ id }).then(() => undefined),
+        },
         initialPending,
         initialJustSent: mount.initialPendingText !== undefined,
         createDeliveryId: () => `msg_${randomUUID()}`,

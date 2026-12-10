@@ -1,12 +1,5 @@
-import type { ConversationMessage as MessageRecordWire } from './contracts'
 import type { SessionOffer } from '@podium/model'
 import { formatAgentError } from '@podium/model'
-import {
-  type ConversationBubble,
-  type ConversationPendingTurn,
-  projectConversation,
-} from './projection'
-
 import {
   action,
   actionBound,
@@ -19,15 +12,21 @@ import {
   runInAction,
 } from 'mobx'
 import type {
-  ConversationSendOptions,
-  ConversationContext,
   ConversationClock,
+  ConversationContext,
   ConversationSendInput,
+  ConversationSendOptions,
+  ConversationMessage as MessageRecordWire,
 } from './contracts'
 import { CATCH_UP_BATCH, NOT_STORED } from './contracts'
 import type { DraftStore } from './draft-store'
-import type { TranscriptChange, TranscriptLog } from './transcript-log'
 import { freezePlain } from './frozen'
+import {
+  type ConversationBubble,
+  type ConversationPendingTurn,
+  projectConversation,
+} from './projection'
+import type { TranscriptChange, TranscriptLog } from './transcript-log'
 
 export interface SendsOptions extends ConversationSendOptions {
   transcript: TranscriptLog
