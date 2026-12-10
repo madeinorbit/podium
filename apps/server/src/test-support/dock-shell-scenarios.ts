@@ -196,15 +196,21 @@ export async function composeDockClaimData(store: SessionStore) {
     },
   })
   const liveModuleAccesses: string[] = []
-  const modules = new Proxy({ dockShells }, {
-    get(target, key) {
-      if (key === 'dockShells') return target.dockShells
-      liveModuleAccesses.push(String(key))
-      throw new Error(`the dock claim data fixture cannot use ${String(key)}`)
+  const modules = new Proxy(
+    { dockShells },
+    {
+      get(target, key) {
+        if (key === 'dockShells') return target.dockShells
+        liveModuleAccesses.push(String(key))
+        throw new Error(`the dock claim data fixture cannot use ${String(key)}`)
+      },
     },
-  }) as RegistryModules
+  ) as RegistryModules
   const registry = new SyncWriteRegistry()
-  registerShellCommands(registry, { modules: () => modules, roleOf: (user) => store.users.roleOf(user) })
+  registerShellCommands(registry, {
+    modules: () => modules,
+    roleOf: (user) => store.users.roleOf(user),
+  })
   const syncWrite = new SyncWriteEntry({
     workspaceId: store.workspaceId,
     registry,
@@ -280,16 +286,16 @@ async function dockClaimAnswer(
 ): Promise<DockClaimAnswer> {
   const principal = await person(registry)
   return {
-      result,
-      mapping: await registry.sessionStore.dockShells.listForUser(principal.user),
-      launches: (await dockLaunches(registry)).map((row) => row.target.id as SessionId),
-      activeLaunch:
-        (await registry.sessionStore.effects.newestOnTarget(
-          SESSION_LAUNCH_KIND,
-          { kind: 'session', id: result.sessionId },
-          'active',
-        )) !== undefined,
-      liveModuleAccesses,
+    result,
+    mapping: await registry.sessionStore.dockShells.listForUser(principal.user),
+    launches: (await dockLaunches(registry)).map((row) => row.target.id as SessionId),
+    activeLaunch:
+      (await registry.sessionStore.effects.newestOnTarget(
+        SESSION_LAUNCH_KIND,
+        { kind: 'session', id: result.sessionId },
+        'active',
+      )) !== undefined,
+    liveModuleAccesses,
   }
 }
 

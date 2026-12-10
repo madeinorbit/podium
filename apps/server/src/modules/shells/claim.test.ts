@@ -8,10 +8,10 @@ import {
   workspaceWriteMetrics,
 } from '../../store/executor/workspace-write-metrics'
 import {
+  composeDockClaimData,
   DEAD_DOCK_SESSION,
   DOCK_WORKTREE,
   type DockSeed,
-  composeDockClaimData,
   dockLaunches,
   seedDockShell,
   submitDockShell,
