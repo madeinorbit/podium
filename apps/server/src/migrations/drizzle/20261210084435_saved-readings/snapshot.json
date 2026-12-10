@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "b576440a-e90a-4503-9a1e-1579583387c4",
+  "id": "8fc434e0-205c-4335-b1b5-2b717609811f",
   "prevIds": [
-    "2e915a94-816a-4223-9b74-1a3829f719ea"
+    "008d7422-ae54-4bb1-84ca-9c8624aa2ecc"
   ],
   "ddl": [
     {
@@ -227,6 +227,10 @@
       "entityType": "tables"
     },
     {
+      "name": "machine_command_files",
+      "entityType": "tables"
+    },
+    {
       "name": "machine_command_heads",
       "entityType": "tables"
     },
@@ -296,10 +300,6 @@
     },
     {
       "name": "messages",
-      "entityType": "tables"
-    },
-    {
-      "name": "messaging_session_attachments",
       "entityType": "tables"
     },
     {
@@ -500,26 +500,6 @@
     },
     {
       "name": "tab_order",
-      "entityType": "tables"
-    },
-    {
-      "name": "telegram_chat_bindings",
-      "entityType": "tables"
-    },
-    {
-      "name": "telegram_inbox",
-      "entityType": "tables"
-    },
-    {
-      "name": "telegram_poll_state",
-      "entityType": "tables"
-    },
-    {
-      "name": "telegram_replies",
-      "entityType": "tables"
-    },
-    {
-      "name": "telegram_setups",
       "entityType": "tables"
     },
     {
@@ -6296,6 +6276,76 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "command_id",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "name",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "size",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "sha256",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "storage_key",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "table": "machine_command_files"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "machine_id",
       "entityType": "columns",
       "table": "machine_command_heads"
@@ -8229,76 +8279,6 @@
       "name": "workspace_id",
       "entityType": "columns",
       "table": "messages"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "chat_id",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "thread_ref",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "session_id",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "attached_at",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "relayed_item_id",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "messaging_session_attachments"
     },
     {
       "type": "text",
@@ -13336,326 +13316,6 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "chat_id",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "bound_at",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "actor_kind",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "actor_id",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "on_behalf_of",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "bot_id",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "update_id",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "chat_id",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "update_json",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "received_at",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "handled_at",
-      "entityType": "columns",
-      "table": "telegram_inbox"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "telegram_poll_state"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "bot_id",
-      "entityType": "columns",
-      "table": "telegram_poll_state"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "name": "next_offset",
-      "entityType": "columns",
-      "table": "telegram_poll_state"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "bot_id",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "update_id",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "ordinal",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "method",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "body_json",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "'pending'",
-      "generated": null,
-      "name": "state",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "dispatched_at",
-      "entityType": "columns",
-      "table": "telegram_replies"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "setup_id",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "bot_id",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "code",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "table": "telegram_setups"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
       "name": "machine_id",
       "entityType": "columns",
       "table": "transcript_costs"
@@ -16779,6 +16439,17 @@
     {
       "columns": [
         "workspace_id",
+        "command_id",
+        "name"
+      ],
+      "nameExplicit": true,
+      "name": "machine_command_files_pk",
+      "entityType": "pks",
+      "table": "machine_command_files"
+    },
+    {
+      "columns": [
+        "workspace_id",
         "machine_id"
       ],
       "nameExplicit": true,
@@ -16964,17 +16635,6 @@
       "name": "messages_pk",
       "entityType": "pks",
       "table": "messages"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "chat_id",
-        "thread_ref"
-      ],
-      "nameExplicit": true,
-      "name": "messaging_session_attachments_pk",
-      "entityType": "pks",
-      "table": "messaging_session_attachments"
     },
     {
       "columns": [
@@ -17456,58 +17116,6 @@
       "name": "tab_order_pk",
       "entityType": "pks",
       "table": "tab_order"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "chat_id"
-      ],
-      "nameExplicit": true,
-      "name": "telegram_chat_bindings_pk",
-      "entityType": "pks",
-      "table": "telegram_chat_bindings"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "bot_id",
-        "update_id"
-      ],
-      "nameExplicit": true,
-      "name": "telegram_inbox_pk",
-      "entityType": "pks",
-      "table": "telegram_inbox"
-    },
-    {
-      "columns": [
-        "workspace_id"
-      ],
-      "nameExplicit": true,
-      "name": "telegram_poll_state_pk",
-      "entityType": "pks",
-      "table": "telegram_poll_state"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "bot_id",
-        "update_id",
-        "ordinal"
-      ],
-      "nameExplicit": true,
-      "name": "telegram_replies_pk",
-      "entityType": "pks",
-      "table": "telegram_replies"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "setup_id"
-      ],
-      "nameExplicit": true,
-      "name": "telegram_setups_pk",
-      "entityType": "pks",
-      "table": "telegram_setups"
     },
     {
       "columns": [
@@ -19712,6 +19320,24 @@
           "isExpression": false
         },
         {
+          "value": "storage_key",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "idx_machine_command_files_key",
+      "entityType": "indexes",
+      "table": "machine_command_files"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
           "value": "machine_id",
           "isExpression": false
         },
@@ -20344,24 +19970,6 @@
       "name": "idx_messages_delivery_expiry_implicit",
       "entityType": "indexes",
       "table": "messages"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "session_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "idx_messaging_session_attachments_session",
-      "entityType": "indexes",
-      "table": "messaging_session_attachments"
     },
     {
       "columns": [
@@ -22118,154 +21726,6 @@
       "name": "idx_subscriptions_created",
       "entityType": "indexes",
       "table": "subscriptions"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "bot_id",
-          "isExpression": false
-        },
-        {
-          "value": "chat_id",
-          "isExpression": false
-        },
-        {
-          "value": "handled_at",
-          "isExpression": false
-        },
-        {
-          "value": "update_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "idx_telegram_inbox_chat",
-      "entityType": "indexes",
-      "table": "telegram_inbox"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "bot_id",
-          "isExpression": false
-        },
-        {
-          "value": "received_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "idx_telegram_inbox_pairing",
-      "entityType": "indexes",
-      "table": "telegram_inbox"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "handled_at",
-          "isExpression": false
-        },
-        {
-          "value": "bot_id",
-          "isExpression": false
-        },
-        {
-          "value": "update_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "\"telegram_inbox\".\"handled_at\" IS NOT NULL",
-      "origin": "manual",
-      "name": "idx_telegram_inbox_retention",
-      "entityType": "indexes",
-      "table": "telegram_inbox"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "dispatched_at",
-          "isExpression": false
-        },
-        {
-          "value": "bot_id",
-          "isExpression": false
-        },
-        {
-          "value": "update_id",
-          "isExpression": false
-        },
-        {
-          "value": "ordinal",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "\"telegram_replies\".\"state\" = 'sent' AND \"telegram_replies\".\"dispatched_at\" IS NOT NULL",
-      "origin": "manual",
-      "name": "idx_telegram_replies_sent",
-      "entityType": "indexes",
-      "table": "telegram_replies"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "user_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "idx_telegram_setups_user",
-      "entityType": "indexes",
-      "table": "telegram_setups"
-    },
-    {
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false
-        },
-        {
-          "value": "expires_at",
-          "isExpression": false
-        },
-        {
-          "value": "setup_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "name": "idx_telegram_setups_expiry",
-      "entityType": "indexes",
-      "table": "telegram_setups"
     },
     {
       "columns": [
