@@ -1055,13 +1055,21 @@ export class SessionRepository {
         if (!from) {
           // Only a tombstone is a delete: a row that is missing altogether (a seed, a purge long
           // after the tombstone) only drops the copy, as before.
-          out.push({ session, gone: true, deleted: row !== undefined && !!row.deletedAt, moved: [] })
+          out.push({
+            session,
+            gone: true,
+            deleted: row !== undefined && !!row.deletedAt,
+            moved: [],
+          })
           continue
         }
         // A RUN'S END (POD-8068, `run-end.ts`): a resident copy at `starting` whose row a run's
         // end moved, in any process. Parked or exited: nothing runs, the copy is dropped and the
         // row is the truth. `live` (a restart that touched nothing): the status is installed.
-        if ((baseline.status === 'starting' && from.status !== 'starting') || ((baseline.status === 'live') && (from.status === 'hibernated' || from.status === 'exited'))) {
+        if (
+          (baseline.status === 'starting' && from.status !== 'starting') ||
+          (baseline.status === 'live' && (from.status === 'hibernated' || from.status === 'exited'))
+        ) {
           if (from.status !== 'live') {
             out.push({ session, gone: true, moved: [] })
             continue

@@ -25,10 +25,5 @@ export interface SessionIssueWorkflowPort {
       }
     | { readonly ok: false; readonly reason: string }
   >
-  freeWorktreeKeepBranch(
-    issueId: IssueId,
-    principal: CommandPrincipal,
-    options: { force: boolean },
-  ): Promise<{ ok: boolean; output: string; worktreeFreed: boolean | 'asked' }>
   rehome(issueId: IssueId, where: IssueRehomeTarget): Promise<IssueProjection | null>
 }

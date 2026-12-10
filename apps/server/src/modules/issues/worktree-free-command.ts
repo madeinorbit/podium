@@ -1,42 +1,42 @@
 /** Whole worktree frees, row-only admission and module-load end handlers (POD-8069). */
 import { createLogger, describeError } from '@podium/logger'
-import { attributionOf } from '../../command-principal'
-import { endWorktreeFree, releaseFreedShells, shellHeldFromRows } from './worktree-command-end'
 import {
   type EffectTarget,
   type IssueId,
   isIssueClosed,
   type MachineId,
   type SessionId,
-  type UserId,
   sameWorktreePath,
+  type UserId,
 } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { worktreeFreeStatus } from '@podium/protocol/command-status'
 import {
+  SessionParkCommandBody,
   WORKTREE_FREE_SESSIONS_MAX,
   WorktreeFreeCommandBody,
-  SessionParkCommandBody,
 } from '@podium/protocol/daemon'
 import { z } from 'zod'
-import { mintCommandEffectId } from '../machine-commands/command-status'
 import type { CommandPrincipal } from '../../command-principal'
+import { attributionOf } from '../../command-principal'
 import { isMemberCwd } from '../../issue-util'
 import type { SessionStore } from '../../store'
 import {
   type CommandRequestContext,
   cancelMachineCommand,
+  commandEndedContext,
   createMachineCommand,
   defineCommandKind,
   MachineCommandRefusedError,
   onCommandEnded,
   type RequestedCommand,
-  commandEndedContext,
 } from '../machine-commands'
+import { mintCommandEffectId } from '../machine-commands/command-status'
 import type { IssueCaller } from './command-ctx'
 import { readIssue } from './issue-reader'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { issueTarget } from './sync-write'
+import { endWorktreeFree, releaseFreedShells, shellHeldFromRows } from './worktree-command-end'
 import { folderOfWorktreePartition, worktreePartition } from './worktree-partition'
 
 const log = createLogger('server:worktree-free')
@@ -52,7 +52,10 @@ export interface FreeWorktreeOptions {
   readonly onBehalfOf?: UserId | null
 }
 
-export const freeOptionsOf = (principal: CommandPrincipal, forced = false): FreeWorktreeOptions => ({
+export const freeOptionsOf = (
+  principal: CommandPrincipal,
+  forced = false,
+): FreeWorktreeOptions => ({
   forced,
   job: principal.kind === 'system' ? principal.job : 'stop',
   ...attributionOf(principal),
@@ -83,7 +86,8 @@ type NotNow = Exclude<FreeIfUnused, 'stored' | 'refused'>
 /** What a person is told when their "Remove worktree" is not asked for now. */
 const NOT_NOW: Readonly<Record<NotNow, string>> = {
   'handoff-open': 'The session is moving to another machine; try again when it is there',
-  'too-many-sessions': 'Too many sessions use this worktree to remove it safely. Remove unused sessions, then try again.',
+  'too-many-sessions':
+    'Too many sessions use this worktree to remove it safely. Remove unused sessions, then try again.',
   'not-closed': 'Only a closed issue’s worktree is removed. Close the issue first.',
   'no-worktree': 'The issue has no worktree.',
   'no-machine':
@@ -112,12 +116,21 @@ const parseBody = (bodyJson: string): unknown => {
 async function openFrees(
   store: SessionStore,
   machineId: MachineId,
-): Promise<{ id: string; issueId: string | undefined; worktreePath: string | undefined }[]> {
-  return (await Promise.all([WORKTREE_FREE_KIND, 'issue.cleanup'].map(kind => store.machineCommands.openOfKind(machineId, kind)))).flat().map((command) => ({
-    id: command.id,
-    issueId: (parseBody(command.bodyJson) as { issueId?: string } | undefined)?.issueId,
-    worktreePath: folderOfFree(command.partition),
-  }))
+): Promise<{ id: string; kind: string; issueId: string | undefined; worktreePath: string | undefined }[]> {
+  return (
+    await Promise.all(
+      [WORKTREE_FREE_KIND, 'issue.cleanup'].map((kind) =>
+        store.machineCommands.openOfKind(machineId, kind),
+      ),
+    )
+  )
+    .flat()
+    .map((command) => ({
+      id: command.id,
+      kind: command.kind,
+      issueId: (parseBody(command.bodyJson) as { issueId?: string } | undefined)?.issueId,
+      worktreePath: folderOfFree(command.partition),
+    }))
 }
 
 /**
@@ -156,7 +169,7 @@ async function planFree(
   const there = (await store.sessions.sessionsUnderPath(worktreePath)).filter(
     (row) => row.machineId === machineId && isMemberCwd(worktreePath, row.cwd),
   )
-  if (there.some(row => row.handoffTargetMachineId)) return 'handoff-open'
+  if (there.some((row) => row.handoffTargetMachineId)) return 'handoff-open'
   if (there.length > WORKTREE_FREE_SESSIONS_MAX) return 'too-many-sessions'
   if (there.some((row) => row.status === 'starting' || row.status === 'live')) return 'in-use'
   if (there.length > 0) {
@@ -167,7 +180,7 @@ async function planFree(
     const runs = await store.machineCommands.openOfKind(machineId, SESSION_RUN_KIND)
     if (runs.some((run) => partitions.has(run.partition))) return 'starting'
   }
-  if ((await openFrees(store, machineId)).some((free) => free.issueId === issueId)) {
+  if ((await openFrees(store, machineId)).some((free) => free.kind === WORKTREE_FREE_KIND && free.issueId === issueId)) {
     return 'open'
   }
   return {
@@ -181,7 +194,14 @@ async function planFree(
       ...(opts.forced ? { forced: true } : {}),
       ...(opts.job ? { job: opts.job } : {}),
       ...(opts.actor ? { actor: opts.actor } : {}),
-      shellHolds: await Promise.all(there.filter(row => row.agentKind === 'shell').map(async row => ({ sessionId: row.id, held: await shellHeldFromRows(store, row.id) }))),
+      shellHolds: await Promise.all(
+        there
+          .filter((row) => row.agentKind === 'shell')
+          .map(async (row) => ({
+            sessionId: row.id,
+            held: await shellHeldFromRows(store, row.id),
+          })),
+      ),
       // The machine skips the free while a `session.run` of one of these has not ended there.
       sessionIds: there.slice(0, WORKTREE_FREE_SESSIONS_MAX).map((row) => row.id),
     },
@@ -225,7 +245,12 @@ defineCommandKind<WorktreeFreeCommandBody>({
         principal,
         context,
       ): Promise<RequestedCommand<WorktreeFreeCommandBody> | SyncSubmitRefusal> => {
-        const planned = await planFree(context.store, target.id as IssueId, { onlyClosed: true, forced: input.forced, ...attributionOf(principal), job: 'manual' })
+        const planned = await planFree(context.store, target.id as IssueId, {
+          onlyClosed: true,
+          forced: input.forced,
+          ...attributionOf(principal),
+          job: 'manual',
+        })
         return typeof planned === 'string'
           ? { kind: 'conflict', message: NOT_NOW[planned] }
           : planned
@@ -248,26 +273,33 @@ export async function freeWorktreeIfUnused(
     const planned = await planFree(store, issueId, opts)
     if (typeof planned === 'string') return planned
     try {
-      await createMachineCommand(store, { kind: WORKTREE_FREE_KIND, ...planned, ...(opts.onBehalfOf ? { onBehalfOf: opts.onBehalfOf } : {}) })
+      await createMachineCommand(store, {
+        kind: WORKTREE_FREE_KIND,
+        ...planned,
+        ...(opts.onBehalfOf ? { onBehalfOf: opts.onBehalfOf } : {}),
+      })
     } catch (err) {
       if (!(err instanceof MachineCommandRefusedError)) throw err
-      // No command and no record. The issue page still offers "Remove worktree" on the closed
-      // issue, and a person's ask is refused with the reason (the declaration's text).
-      const { ledger } = commandEndedContext(store)
-      await ledger.writes.system('issues.server').commit({ write: async scope => {
-        const id = mintCommandEffectId()
-        const now = Date.now()
-        await store.effects.insert(scope, { id, kind: WORKTREE_FREE_KIND, target: { kind: 'issue', id: issueId }, input: planned.body, machineId: planned.machineId, createdBy: opts.onBehalfOf ?? null, actor: opts.actor ?? null }, now)
-        await store.effects.settle(scope, id, 'failed', { error: { code: err.refusal, message: err.message } }, now)
-      } })
+      await recordFreeFailure(store, planned.machineId, issueId, planned.body, opts, err.refusal, err.message)
       return 'refused'
     }
     return 'stored'
   })
 }
 
+/** A refused follow-up still has a visible result, in its flow's transaction. */
+async function recordFreeFailure(store: SessionStore, machineId: MachineId, issueId: IssueId, body: unknown, opts: FreeWorktreeOptions, reason: string, message: string, effectId = mintCommandEffectId()): Promise<void> {
+  const issue = await store.issues.getIssue(issueId)
+  if (!issue || issue.deletedAt || await store.effects.get(effectId)) return
+  await commandEndedContext(store).ledger.writes.system('issues.server').commit({ write: async scope => {
+    const now = Date.now()
+    await store.effects.insert(scope, { id: effectId, kind: WORKTREE_FREE_KIND, target: { kind: 'issue', id: issueId }, input: body, machineId, deadlineAt: undefined, createdBy: opts.onBehalfOf ?? null, actor: opts.actor ?? null }, now)
+    await store.effects.settle(scope, effectId, 'failed', { error: { code: reason, message } }, now)
+  } })
+}
+
 /**
- * After the current commit: the closed issues whose worktree holds `cwd` on `machineId` get
+ * In the current transaction: the closed issues whose worktree holds `cwd` on `machineId` get
  * {@link freeWorktreeIfUnused}. A session there has ended; its worktree may be unused now.
  */
 export async function freeAfterSessionGone(
@@ -290,7 +322,11 @@ export async function freeWorktreesAfterSessionGone(
   for (const owner of owners) {
     if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue
     if (owner.machineId && owner.machineId !== session.machineId) continue
-    await freeWorktreeIfUnused(store, owner.id, { machineId: session.machineId, onlyClosed: true, job: 'issue-close' })
+    await freeWorktreeIfUnused(store, owner.id, {
+      machineId: session.machineId,
+      onlyClosed: true,
+      job: 'issue-close',
+    })
   }
 }
 
@@ -336,10 +372,13 @@ onCommandEnded(WORKTREE_FREE_KIND, endWorktreeFree)
 // A stop's free intent is saved on its park command. It survives the serving process and
 // runs only after the daemon released the session. A natural park frees closed issues only.
 onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
-  if (command.state !== 'succeeded') return
   const body = SessionParkCommandBody.safeParse(command.body)
   if (!body.success || body.data.stop) return
   const intent = body.data.freeWorktree
+  if (command.state !== 'succeeded') {
+    if (intent && ['failed', 'unknown', 'expired'].includes(command.state)) await recordFreeFailure(store, command.machineId, intent.issueId as IssueId, { issueId: intent.issueId, forced: intent.forced }, { actor: intent.actor, onBehalfOf: intent.onBehalfOf as UserId | undefined }, 'park-failed', 'The session could not be stopped, so the worktree was kept.', `eff_free-after-${command.id}`)
+    return
+  }
   if (intent) {
     await freeWorktreeIfUnused(store, intent.issueId as IssueId, {
       machineId: command.machineId,

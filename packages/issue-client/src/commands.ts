@@ -1213,8 +1213,8 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   {
     name: 'remove-worktree',
     summary:
-      "Ask for a closed issue's worktree to be removed from its machine: remove-worktree <id> [--wait[=seconds]] [--json]. The server checks it as for its own removal (no session running there, …) and says why when it refuses; the machine keeps a worktree with changes. --wait follows it (60 s without a value). Exit 0 removed, 1 failed/cancelled/expired, 75 not ended in time, 2 usage. Follow later with `podium command show <command id>`.",
-    args: z.strictObject({ id: idArg, wait: z.union([z.boolean(), z.string()]).optional() }),
+      "Ask for a closed issue's worktree to be removed from its machine: remove-worktree <id> [--force] [--wait[=seconds]] [--json]. The server checks it as for its own removal (no session running there, …) and says why when it refuses; the machine keeps a worktree with changes unless --force discards the working copy (the branch is kept). --wait follows it (60 s without a value). Exit 0 removed, 1 failed/cancelled/expired, 75 not ended in time, 2 usage. Follow later with `podium command show <command id>`.",
+    args: z.strictObject({ id: idArg, force: z.boolean().optional(), wait: z.union([z.boolean(), z.string()]).optional() }),
     positionals: ['id'],
     usageExitCode: EXIT_USAGE,
     async run(c, a) {
@@ -1226,6 +1226,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         issue.id,
         wait,
         () => `eff_${globalThis.crypto.randomUUID()}`,
+        a.force === true,
       )
     },
   },

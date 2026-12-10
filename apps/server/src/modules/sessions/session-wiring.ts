@@ -1332,26 +1332,15 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.sessionTeardown = new SessionTeardown({
     writer: bag.deps.writers.lifecycle,
     store,
-    residency: bag.residency,
     view: bag.view,
     repository: bag.repository,
-    state: bag.state,
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
-    clients: bag.clients,
-    bus: bag.bus,
-    machines,
-    rpc: bag.rpc,
     now: () => bag.now(),
-    runningSessionFacts: () => life.runningSessionFacts(),
     setArchived: (input) => bag.setArchived(bag.deps.writers.lifecycle, input),
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
     broadcastSessions: () => bag.broadcastSessions(),
-    issueAccess: bag.deps.issueAccess,
     installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
-    sessionActivity: async (sessionId) =>
-      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
-    killSession: (input) => bag.sessionKill.killSession(bag.deps.writers.lifecycle, input),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
   })
   bag.sessionKill = new SessionKill({

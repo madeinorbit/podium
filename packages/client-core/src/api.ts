@@ -210,7 +210,7 @@ export interface PodiumClientApi extends MachineQueryApi {
      *  on the command plane since POD-382; POD-1077 gave it a client caller. */
     stop: ApiMutation<
       { sessionId: SessionId; force?: boolean },
-      { ok: boolean; reason?: string; worktreeFreed?: boolean; deferredKill?: boolean }
+      { ok: boolean; reason?: string; worktreeFreed?: boolean | 'asked'; deferredKill?: boolean }
     >
     resurrect: ApiMutation<{ sessionId: SessionId }, { ok: boolean; reason?: string }>
     /** What a session LINK names — full id, short id prefix or birth ref —

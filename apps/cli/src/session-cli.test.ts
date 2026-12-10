@@ -89,7 +89,7 @@ function client(
   stop: {
     ok: boolean
     reason?: string
-    worktreeFreed?: boolean
+    worktreeFreed?: boolean | 'asked'
     deferredKill?: boolean
   } = { ok: true, worktreeFreed: true, deferredKill: true },
   handoff: { ok: boolean; newCwd?: string; reason?: string } = {
@@ -326,6 +326,12 @@ describe('podium session stop', () => {
     expect(out).toContain('stopped this session')
     expect(out).toContain('worktree freed')
     expect(out).toContain('after this turn')
+  })
+
+  it('reports the stored removal request in text and JSON', async () => {
+    const c = client({ ok: true }, ASK, undefined, STATUS, { ok: true, worktreeFreed: 'asked' })
+    expect(await runSessionCli(['stop', 's9'], c)).toContain('worktree removal asked')
+    expect(JSON.parse(await runSessionCli(['stop', 's9', '--json'], c)).worktreeFreed).toBe('asked')
   })
 
   it('stop with an id targets that session and passes --force', async () => {

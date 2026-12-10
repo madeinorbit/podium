@@ -827,7 +827,7 @@ describe('sessions.stop relay authz', () => {
     expect(seen.retiredAt()).toBe(-1)
   })
 
-  it('a self-stop over unsaved work is refused with the same words, and nothing is parked (POD-6422)', async () => {
+  it('a self-stop over unsaved work succeeds and leaves removal to the machine (POD-8069)', async () => {
     const rpc = (
       registry.modules.sessions as unknown as {
         rpc: { repoOp: (...args: unknown[]) => Promise<{ ok: boolean; output: string }> }
@@ -846,13 +846,10 @@ describe('sessions.stop relay authz', () => {
       input: {},
     })
     const r = await seen.reply
-    expect(r.ok).toBe(false)
-    expect(r.error).toMatch(/unsaved changes/)
-    expect(r.error).toContain('M src/a.ts')
-    expect((await registry.modules.sessions.sessionById(asSessionId(sA)))?.status).toBe(before)
+    expect(r.ok).toBe(true)
+    expect(r.result).toMatchObject({ ok: true, worktreeFreed: 'asked' })
     const lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
-    expect(lifecycle?.failure?.reason).toMatch(/^unsaved changes/)
-    expect(seen.retiredAt()).toBe(-1)
+    expect(lifecycle?.failure).toBeNull()
   })
 
   it('a peer stop is the sibling’s desired state, written by the agent; never a direct stop (POD-6422)', async () => {

@@ -159,14 +159,16 @@ export const SessionParkCommandBody = z.object({
   sessionId: z.string().min(1).max(512),
   durableLabel: z.string().min(1).max(512),
   /** A stop frees its worktree only after the daemon has parked the session. */
-  freeWorktree: z.object({
-    issueId: z.string().min(1).max(512),
-    forced: z.boolean().optional(),
-    job: z.string().min(1).max(128).optional(),
-    actor: z.string().min(1).max(1024).optional(),
-    onBehalfOf: z.string().min(1).max(512).optional(),
-    shellHeld: z.boolean().optional(),
-  }).optional(),
+  freeWorktree: z
+    .object({
+      issueId: z.string().min(1).max(512),
+      forced: z.boolean().optional(),
+      job: z.string().min(1).max(128).optional(),
+      actor: z.string().min(1).max(1024).optional(),
+      onBehalfOf: z.string().min(1).max(512).optional(),
+      shellHeld: z.boolean().optional(),
+    })
+    .optional(),
   /**
    * AN ACCESS STOP (POD-7880): the person the session runs for left, or its credential was
    * withdrawn. The row still runs: the server parks it when the command ends. `for` names what
@@ -258,7 +260,10 @@ export const WorktreeFreeCommandBody = z.object({
   forced: z.boolean().optional(),
   job: z.string().min(1).max(128).optional(),
   actor: z.string().min(1).max(1024).optional(),
-  shellHolds: z.array(z.object({ sessionId: z.string().min(1).max(512), held: z.boolean() })).max(WORKTREE_FREE_SESSIONS_MAX).optional(),
+  shellHolds: z
+    .array(z.object({ sessionId: z.string().min(1).max(512), held: z.boolean() }))
+    .max(WORKTREE_FREE_SESSIONS_MAX)
+    .optional(),
   /**
    * The sessions whose folder is in the worktree, by the server's rows, whatever their status.
    * While one of them has a `session.run` that has not ended on the machine, the free ends

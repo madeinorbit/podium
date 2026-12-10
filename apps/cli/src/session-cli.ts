@@ -323,7 +323,11 @@ export async function runSessionCli(
     if (!r.ok) throw new SessionCliError(r.reason ?? 'stop was not accepted')
     const parts = [
       sessionId ? `stopped ${sessionId}` : 'stopped this session',
-      r.worktreeFreed === 'asked' ? 'worktree removal asked' : r.worktreeFreed ? 'worktree freed (branch kept)' : null,
+      r.worktreeFreed === 'asked'
+        ? 'worktree removal asked'
+        : r.worktreeFreed
+          ? 'worktree freed (branch kept)'
+          : null,
       r.deferredKill ? 'process will exit after this turn' : null,
       r.reason ?? null,
     ].filter(Boolean)

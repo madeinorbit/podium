@@ -22,7 +22,7 @@ export interface SessionEndResult {
   ok: boolean
   reason?: string
   /** True when the issue worktree was released (the branch is always kept). */
-  worktreeFreed?: boolean
+  worktreeFreed?: boolean | 'asked'
 }
 
 export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientApi> {

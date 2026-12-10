@@ -388,7 +388,8 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
       force: input.force,
       callerSessionId: writingAgentOf(record),
     })
-    return { status: result.ok ? 'succeeded' : 'failed', result: { ...result, ...(result.deferredKill ? { selfStopPending: true, force: input.force === true } : {}) }, ...(!result.ok ? { error: { code: 'refused', message: result.reason ?? 'Stop refused' } } : {}) }
+    if (!result.ok) return { status: 'failed', error: { code: 'refused', message: result.reason ?? 'Stop refused' }, result }
+    return { status: 'succeeded', result: { ...result, ...(result.deferredKill ? { selfStopPending: true, force: input.force === true } : {}) } }
   }
 
   const stop: EffectExecutor<IssueStopInput> = {
@@ -405,7 +406,9 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
       const modules = deps.modules()
       const issue = await modules.issues.reports.getMeta(ctx.record.target.id)
       if (!issue) return LOST_TRACK
-      const running = (await modules.sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)).filter(row => row.status === 'live' || row.status === 'starting')
+      const running = (
+        await modules.sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
+      ).filter((row) => row.status === 'live' || row.status === 'starting')
       return issue.worktreePath == null && running.length === 0
         ? { status: 'succeeded', result: { ok: true, stopped: [], worktreeFreed: true } }
         : LOST_TRACK

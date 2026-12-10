@@ -216,7 +216,11 @@ export function worktreeFreeCommand(
     if (skippedLate) return skippedLate
     if (inUse(worktreePath)) return succeeded({ outcome: 'in-use' })
     const removed = await retryOnGitLock(
-      () => repoOp('worktreeRemove', repoPath, { path: worktreePath, ...(body.forced ? { force: '1' } : {}) }),
+      () =>
+        repoOp('worktreeRemove', repoPath, {
+          path: worktreePath,
+          ...(body.forced ? { force: '1' } : {}),
+        }),
       deps.retry,
     )
     if (isGitLocked(removed)) {

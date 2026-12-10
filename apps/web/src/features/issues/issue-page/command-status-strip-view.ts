@@ -10,6 +10,7 @@ import {
   type CommandStatusText,
   type CommandStatusTone,
   worktreeFreeStatus,
+  worktreeRemoveStatus,
 } from '@podium/protocol/command-status'
 
 /** What the view model reads of one effect record. */
@@ -79,7 +80,7 @@ export function commandStripView(
     issue.worktreePath !== null &&
     issue.worktreePath !== issue.repoPath
   const removing = commands.some(
-    (record) => record.kind === worktreeFreeStatus.kind && record.inFlight,
+    (record) => (record.kind === worktreeFreeStatus.kind || record.kind === worktreeRemoveStatus.kind) && record.inFlight,
   )
   return {
     rows,

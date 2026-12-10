@@ -1,3 +1,4 @@
+import { isMachinePathWithinRoot } from '@podium/model'
 import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -2447,15 +2448,20 @@ export async function createDaemonHostRuntime(args: {
     'worktree.ensure',
     worktreeEnsureCommand({ checkoutsChanged: args.refreshCheckouts }),
   )
-  args.machineCommandKinds?.register('issue.cleanup', worktreeRemoveCommand({
-    checkoutsChanged: args.refreshCheckouts,
-    heldFolders: () => (heldSessions?.rows() ?? []).map(row => row.cwd),
-    runOpen: sessionId => args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
-    processInUse: async sessionIds => {
-      for (const id of sessionIds) if (await sessionProcessAlive(id as SessionId)) return true
-      return false
-    },
-  }))
+  args.machineCommandKinds?.register(
+    'issue.cleanup',
+    worktreeRemoveCommand({
+      checkoutsChanged: args.refreshCheckouts,
+      heldFolders: () => (heldSessions?.rows() ?? []).map((row) => row.cwd),
+      runOpen: (sessionId) =>
+        args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
+      processInUse: async (sessionIds, worktreePath) => {
+        if (snapshotProcesses().some(process => process.cwd && isMachinePathWithinRoot(worktreePath, process.cwd))) return true
+        for (const id of sessionIds) if (await sessionProcessAlive(id as SessionId)) return true
+        return false
+      },
+    }),
+  )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
 
   let pendingAuthReprobe: Promise<void> | undefined

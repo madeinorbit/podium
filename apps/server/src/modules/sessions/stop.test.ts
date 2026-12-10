@@ -517,61 +517,6 @@ describe('stopSession', () => {
 
   // POD-7682: the race is now between the daemon's state report and the stop for the session's
   // write turn (a state change event no longer reaches the runtime gate's checkpoint read).
-  it('POD-4992: drops a state report when stop takes the session write first', async () => {
-    const { reg } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, '/r')
-    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-      sessionId,
-      state: { phase: 'working', since: '2026-09-30T01:40:00.000Z', nativeSubagentCount: 0 },
-    })
-    await reg.modules.sessions.residency.acquire(sessionId, 'test')
-    // Hold the stop's park write (the row leaving live) inside its write turn.
-    const rows = reg.sessionStore.sessions
-    const update = rows.updateColumns.bind(rows)
-    let entered!: () => void
-    let release!: () => void
-    const parking = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const released = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let held = false
-    vi.spyOn(rows, 'updateColumns').mockImplementation(async (scope, id, columns, condition) => {
-      if (!held && id === sessionId && columns.status !== undefined && columns.status !== 'live') {
-        held = true
-        entered()
-        await released
-      }
-      return await update(scope, id, columns, condition)
-    })
-    const effects = vi.fn()
-    reg.bus.on('session.stateChanged', effects)
-    const stopping = reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    await parking
-    // The session still reads live: the report passes its first check and waits for the turn.
-    const pending = reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-      sessionId,
-      state: {
-        phase: 'idle',
-        since: '2026-09-30T01:41:00.000Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      },
-    })
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    release()
-    expect((await stopping).ok).toBe(true)
-    await pending
-    expect(effects).not.toHaveBeenCalled()
-    expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
-  })
-
   it('parks a live session, frees the issue worktree, keeps the branch', async () => {
     const { reg, daemon, repoOps } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
@@ -603,7 +548,7 @@ describe('stopSession', () => {
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
     expect(r.ok).toBe(true)
-    expect(r.worktreeFreed).toBe(true)
+    expect(r.worktreeFreed).toBe('asked')
     const meta = (await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)
     expect(meta?.status).toBe('hibernated')
     expect(meta?.stoppedAt).toBeTruthy()
@@ -627,176 +572,13 @@ describe('stopSession', () => {
       ),
     ).toEqual([])
     // Worktree removed, branch still on issue.
-    expect(repoOps.some((c) => c.op === 'worktreeRemove')).toBe(true)
+    expect(repoOps.some((c) => c.op === 'worktreeRemove')).toBe(false)
+    expect(await openFreeCommands(reg.sessionStore)).toHaveLength(0)
+    await endCommandAsMachine(reg.sessionStore, (await parksOf(reg, sessionId))[0]!, { state: 'succeeded' })
+    await endCommandAsMachine(reg.sessionStore, (await openFreeCommands(reg.sessionStore))[0]!, { state: 'succeeded', result: { outcome: 'freed', branch: 'issue/1-stop-target' } })
     const after = await reg.modules.issues.reports.getMeta(issue.id)
     expect(after?.worktreePath).toBeNull()
     expect(after?.branch).toBe('issue/1-stop-target')
-  })
-
-  it('POD-7756: a stop with a worktree to free stores its park command only after the free step', async () => {
-    const { reg, setRepoOp } = await makeRegistry()
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      { repoPath: '/r', title: 'Free first', startNow: false },
-    )
-    const wt = '/r/.worktrees/issue-1-free-first'
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: wt,
-      branch: 'issue/1-free-first',
-    })
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: wt,
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, wt)
-    // What was stored when the worktree was removed: the row parked, no park command yet.
-    const atRemove: { parks: number; status?: string }[] = []
-    setRepoOp(async (op) => {
-      if (op === 'status') return { ok: true, output: '## issue/1-free-first\n' }
-      if (op === 'worktreeRemove') {
-        atRemove.push({
-          parks: (await parksOf(reg, sessionId)).length,
-          status: (await reg.sessionStore.sessions.getSession(asSessionId(sessionId)))?.status,
-        })
-      }
-      return { ok: true, output: '' }
-    })
-
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-
-    expect(r).toMatchObject({ ok: true, worktreeFreed: true })
-    expect(atRemove).toEqual([{ parks: 0, status: 'hibernated' }])
-    expect(await parksOf(reg, sessionId)).toHaveLength(1)
-  })
-
-  it('POD-7756: a stop is one stored park command, not a stop request and a kill', async () => {
-    const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, '/r')
-    const rpc = (
-      reg.modules.sessions as unknown as {
-        rpc: { runtimeLifecycle: (input: never, machineId: never) => Promise<never> }
-      }
-    ).rpc
-    const lifecycle = vi.spyOn(rpc, 'runtimeLifecycle')
-
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    // Ordered, not confirmed: the answer does not wait for the machine.
-    expect(r).toMatchObject({ ok: true })
-    expect(lifecycle).not.toHaveBeenCalled()
-    expect(daemon.some((m) => m.type === 'kill' && m.sessionId === sessionId)).toBe(false)
-    expect(await parksOf(reg, sessionId)).toHaveLength(1)
-  })
-
-  it('refuses the stop when the durable parking write fails before killing the process', async () => {
-    const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, '/r')
-    // The stop's own row write fails (POD-7757: it writes nothing else about the session).
-    const failure = new Error('parking row write failed')
-    vi.spyOn(reg.sessionStore.sessions, 'updateColumns').mockImplementation(async () => {
-      throw failure
-    })
-
-    await expect(reg.modules.issueSessionLifecycle.stopSession({ sessionId })).rejects.toBe(failure)
-    // The park command was part of the failed write: none was stored.
-    expect(await parksOf(reg, sessionId)).toHaveLength(0)
-    expect(
-      daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(false)
-    expect((await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)?.status).toBe(
-      'live',
-    )
-  })
-
-  it('refuses stop when the working tree is dirty without --force', async () => {
-    const { reg, setRepoOp } = await makeRegistry()
-    setRepoOp(async (op) => {
-      if (op === 'status') return { ok: true, output: '## issue/2-dirty\n M dirty.ts\n' }
-      return { ok: true, output: '' }
-    })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Dirty stop',
-        startNow: false,
-      },
-    )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/r/.worktrees/issue-2-dirty',
-      branch: 'issue/2-dirty',
-    })
-
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r/.worktrees/issue-2-dirty',
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, '/r/.worktrees/issue-2-dirty')
-
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    expect(r.ok).toBe(false)
-    expect(r.reason).toMatch(/unsaved changes/)
-    expect(r.reason).toMatch(/dirty\.ts/)
-    // Still live — not parked.
-    expect((await clientSessionViews(reg))[0]?.status).toBe('live')
-    // Branch and worktree unchanged.
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(
-      '/r/.worktrees/issue-2-dirty',
-    )
-  })
-
-  it('--force stops and frees even with dirty tree', async () => {
-    const { reg, setRepoOp } = await makeRegistry()
-    setRepoOp(async (op, _cwd, args) => {
-      if (op === 'status') return { ok: true, output: '## issue/3-force\n M dirty.ts\n' }
-      if (op === 'worktreeRemove') {
-        expect(args?.force).toBe('1')
-        return { ok: true, output: '' }
-      }
-      return { ok: true, output: '' }
-    })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Force stop',
-        startNow: false,
-      },
-    )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/r/.worktrees/issue-3-force',
-      branch: 'issue/3-force',
-    })
-
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r/.worktrees/issue-3-force',
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, '/r/.worktrees/issue-3-force')
-
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId, force: true })
-    expect(r.ok).toBe(true)
-    expect(r.worktreeFreed).toBe(true)
-    expect((await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)?.stopReason).toBe(
-      'forced',
-    )
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/3-force')
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
   })
 
   it('self-stop holds the park until finalizeDeferredStopKill (after-reply)', async () => {
@@ -916,132 +698,6 @@ describe('stopSession', () => {
     expect(repoOps.some((c) => c.op === 'worktreeRemove')).toBe(false)
     expect((await reg.modules.issues.reports.getMeta(a.id))?.worktreePath).toBe(wt)
   })
-
-  it('freeWorktreeKeepBranch passes issue.machineId on status and remove', async () => {
-    const { reg, setRepoOp } = await makeRegistry()
-    const seen: { op: string; machineId?: string }[] = []
-    setRepoOp(async (op, _cwd, _args, machineId) => {
-      seen.push({ op, machineId })
-      if (op === 'status') return { ok: true, output: '## issue/x\n' }
-      return { ok: true, output: '' }
-    })
-    // The remote machine has to EXIST and run a daemon, because homing an issue
-    // on it is now guarded (POD-2700): an issue's machine is where its worktree
-    // lives, so a row that runs no Podium daemon can never be one. Registering it
-    // is also what this test always meant — it is about routing git ops to
-    // another machine, and a machine id nothing has ever paired is not that.
-    await reg.sessionStore.machines.upsertMachine({
-      id: 'machine-remote',
-      name: 'machine-remote',
-      hostname: 'machine-remote',
-      tokenHash: 'h',
-      ownerUserId: null,
-    })
-    await reg.sessionStore.machines.addMachineComponent('machine-remote', 'daemon')
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Remote free',
-        startNow: false,
-      },
-    )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/r/.worktrees/issue-remote',
-      branch: 'issue/remote',
-      machineId: asMachineId('machine-remote'),
-    })
-    const freed = await reg.modules.issues.gitWorkflow.freeWorktreeKeepBranch(
-      issue.id,
-      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'stop'),
-    )
-    expect(freed.ok).toBe(true)
-    expect(seen.find((s) => s.op === 'status')?.machineId).toBe('machine-remote')
-    expect(seen.find((s) => s.op === 'worktreeRemove')?.machineId).toBe('machine-remote')
-  })
-
-  it('freeWorktreeKeepBranch stamps the caller principal on the audit comment (POD-1344)', async () => {
-    const { reg, setRepoOp } = await makeRegistry()
-    setRepoOp(async (op) => {
-      if (op === 'status') return { ok: true, output: '## issue/x\n' }
-      return { ok: true, output: '' }
-    })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Attributed free',
-        startNow: false,
-      },
-    )
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: '/r/.worktrees/issue-attr',
-      branch: 'issue/attr',
-    })
-    const alice = asUserId('user:alice')
-    const freed = await reg.modules.issues.gitWorkflow.freeWorktreeKeepBranch(
-      issue.id,
-      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
-    )
-    expect(freed.ok).toBe(true)
-    // Actor lives on the store row (public comments() wire omits attribution fields).
-    const audit = (await reg.sessionStore.issues.listIssueComments(issue.id)).find(
-      (c) => c.author === 'system:stop',
-    )
-    expect(audit?.actor).toBe(alice)
-    expect(audit?.onBehalfOf).toBe(alice)
-  })
-
-  it('stopSession threads principal into the free-worktree audit comment (POD-1344)', async () => {
-    // Direct freeWorktreeKeepBranch tests can pass a principal without exercising
-    // the lifecycle stop path. Mutant that always stamps systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'stop')
-    // in lifecycle stayed green against the direct-call test — this one pins the
-    // stopSession → freeWorktreeKeepBranch thread.
-    const { reg, setRepoOp } = await makeRegistry()
-    setRepoOp(async (op) => {
-      if (op === 'status') return { ok: true, output: '## issue/x\n' }
-      return { ok: true, output: '' }
-    })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Stop attributes',
-        startNow: false,
-      },
-    )
-    const wt = '/r/.worktrees/issue-stop-attr'
-    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
-      worktreePath: wt,
-      branch: 'issue/stop-attr',
-    })
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: wt,
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await bindLive(reg, sessionId, wt)
-    const alice = asUserId('user:alice')
-    const r = await reg.modules.issueSessionLifecycle.stopSession({
-      sessionId,
-      principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
-    })
-    expect(r.ok).toBe(true)
-    expect(r.worktreeFreed).toBe(true)
-    const audit = (await reg.sessionStore.issues.listIssueComments(issue.id)).find(
-      (c) => c.author === 'system:stop',
-    )
-    expect(audit?.actor).toBe(alice)
-    expect(audit?.onBehalfOf).toBe(alice)
-  })
-
-  // A resume's work folder is made by the daemon (POD-7680): the server puts the plan in the
-  // `session.run` command at the hand-over, sends no Git, and writes what the daemon reports.
-  const runOf = (daemon: ControlMessage[], sessionId: string) =>
-    runCommandsSent(daemon, sessionId).at(-1)?.body as SessionRunCommandBody | undefined
-  const started = (daemon: ControlMessage[]) =>
-    waitFor(() => daemon.some((m) => m.type === 'spawn'), 'the daemon to start the session')
 
   it('resurrect plans a freed worktree from the preserved branch, and the daemon starts in it', async () => {
     const { reg, daemon, repoOps } = await makeRegistry()
@@ -1587,7 +1243,7 @@ describe('stopIssue', () => {
     const r = await reg.modules.issueSessionLifecycle.stopIssue({ issueId: issue.id })
     expect(r.ok).toBe(true)
     expect(r.stopped.sort()).toEqual([a, b].sort())
-    expect(r.worktreeFreed).toBe(true)
+    expect(r.worktreeFreed).toBe('asked')
     for (const id of [a, b]) {
       expect((await clientSessionViews(reg)).find((s) => s.sessionId === id)?.status).toBe(
         'hibernated',
@@ -1653,6 +1309,6 @@ describe('stopIssue', () => {
     })
     expect(r.ok).toBe(true)
     expect(r.stopped.sort()).toEqual([a, b].sort())
-    expect(r.worktreeFreed).toBe(true)
+    expect(r.worktreeFreed).toBe('asked')
   })
 })

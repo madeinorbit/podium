@@ -21,10 +21,7 @@ import {
   type UserId,
 } from '@podium/model'
 import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
-import {
-  type IssueWorkFolderPlan,
-  type IssueWorktreeWrite,
-} from '@podium/protocol/daemon'
+import type { IssueWorkFolderPlan, IssueWorktreeWrite } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import type { CommandPrincipal } from '../../../command-principal'
 import { sessionsForIssue } from '../../../issue-util'
@@ -38,7 +35,7 @@ import { MachineCommandRefusedError } from '../../machine-commands'
 import { BRANCH_START_BY_MS, type StartTransfer } from '../branch-transfer'
 import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
-import { freeOptionsOf, freeWorktreeIfUnused } from '../worktree-free-command'
+import { cancelIssueWorktreeFrees, freeOptionsOf, freeWorktreeIfUnused } from '../worktree-free-command'
 import { cleanupRefusal, orderWorktreeRemoval } from '../worktree-remove-command'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueStore } from './core'
@@ -140,7 +137,7 @@ export class IssueGitWorkflowModule {
     // Capability methods are also handed to lifecycle ports as callbacks. Keep
     // the module as the receiver so its per-instance timers and git-attribution
     // maps can never fall through to undefined or leak into module-global state.
-    this.worktreeGc = new IssueWorktreeGcModule(store)
+    this.worktreeGc = new IssueWorktreeGcModule(store, async (id, principal, opts) => await this.freeWorktreeKeepBranch(id, principal, opts))
     // A closed issue's free is a machine command (POD-7674): its result is applied here, in
     // the transaction that ended it, in the process where it ended.
 
@@ -485,6 +482,7 @@ export class IssueGitWorkflowModule {
       const at = await this.store.draftOrThrow(id)
       const again = await this.startedNoOp(at, opts)
       if (again !== undefined) return again
+      await cancelIssueWorktreeFrees(this.store.d.store, at.id)
       const before = issueWorktreeColumnsOf(at)
       Object.assign(at, profile)
       at.branch = planned.branch
@@ -967,9 +965,22 @@ export class IssueGitWorkflowModule {
    * `stop`, which is the only path that ever meant it.
    */
   /** Ask the worktree's machine; all checks and the result are durable command state. */
-  async freeWorktreeKeepBranch(id: string, principal: CommandPrincipal, opts?: { force?: boolean }): Promise<{ ok: boolean; output: string; issue: IssueProjection; worktreeFreed: boolean | 'asked' }> {
+  async freeWorktreeKeepBranch(
+    id: string,
+    principal: CommandPrincipal,
+    opts?: { force?: boolean; job?: string },
+  ): Promise<{
+    ok: boolean
+    output: string
+    issue: IssueProjection
+    worktreeFreed: boolean | 'asked'
+  }> {
     const row = await this.store.rowOrThrow(id)
-    const result = await freeWorktreeIfUnused(this.store.d.store, row.id, freeOptionsOf(principal, opts?.force))
+    const result = await freeWorktreeIfUnused(
+      this.store.d.store,
+      row.id,
+      { ...freeOptionsOf(principal, opts?.force), ...(opts?.job ? { job: opts.job } : {}) },
+    )
     return {
       ok: result === 'stored' || result === 'open' || result === 'no-worktree',
       output: result === 'stored' || result === 'open' ? 'worktree removal asked' : result,
@@ -1075,7 +1086,10 @@ export class IssueGitWorkflowModule {
    * `principal` is who asked for cleanup (POD-1344). Author stays
    * `system:cleanup` (job label); actor/onBehalfOf name the caller.
    */
-  async cleanup(id: string, principal: CommandPrincipal): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
+  async cleanup(
+    id: string,
+    principal: CommandPrincipal,
+  ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
     const row = await this.store.rowOrThrow(id)
     const answer = await orderWorktreeRemoval(this.store.d.store, row.id, principal)
     return { ...answer, issue: await this.store.projection(await this.store.rowOrThrow(id)) }

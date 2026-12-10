@@ -223,12 +223,13 @@ export async function removeWorktree(
   issueId: string,
   waitSeconds: number | undefined,
   mintId: () => string,
+  forced = false,
 ): Promise<CommandOutcome> {
   const id = mintId()
   await submitNow(
     client as SyncSubmitTransport,
     'effects.create',
-    { id, kind: worktreeFreeStatus.kind, target: { kind: 'issue', id: issueId }, input: {} },
+    { id, kind: worktreeFreeStatus.kind, target: { kind: 'issue', id: issueId }, input: forced ? { forced: true } : {} },
     { action: 'remove the worktree' },
   )
   if (waitSeconds === undefined) {

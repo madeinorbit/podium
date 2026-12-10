@@ -1,3 +1,4 @@
+import { machineCommandKinds } from '../machine-commands'
 /**
  * THE ISSUE COMMANDS THAT ACT ON MACHINES, AS EFFECT RECORDS (POD-6414).
  *
@@ -54,7 +55,8 @@ describe('the issue work effects', () => {
     const o = await makeOracle()
     const kinds = o.reg.modules.effects?.executors.kinds() ?? []
     for (const name of Object.keys(ISSUE_WORK_EFFECT_KIND) as IssueWorkCommand[]) {
-      expect(kinds, name).toContain(ISSUE_WORK_EFFECT_KIND[name])
+      if (name === 'cleanup') expect(machineCommandKinds.get('issue.cleanup')?.status?.request).toBeDefined()
+      else expect(kinds, name).toContain(ISSUE_WORK_EFFECT_KIND[name])
     }
   })
 
@@ -91,14 +93,13 @@ describe('the issue work effects', () => {
     expect(record).toBeUndefined()
   })
 
-  it('the handler runs once per record, as the inline command would have', async () => {
+  it('cleanup admission checks rows without running the old git workflow', async () => {
     const o = await makeOracle()
     const issue = await newIssue(o, 'counted')
     const run = vi.spyOn(o.reg.issues.gitWorkflow, 'cleanup')
 
     await o.call.issues.cleanup({ id: issue.id }).catch(() => {})
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(run.mock.calls[0]?.[0]).toBe(issue.id)
+    expect(run).not.toHaveBeenCalled()
   })
 
   it('an unknown issue answers as it always did: not found', async () => {
@@ -299,7 +300,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
 // ---------------------------------------------------------------------------
 
 describe('issue.stop', () => {
-  it('stops each member by writing its desired state, never through the stop service', async () => {
+  it('stops each member through row writes and post-park command intent', async () => {
     const o = await makeOracle()
     const issue = await startedIssue(o, 'two members')
     const wt = (await o.reg.issues.reports.get(issue.id))?.worktreePath as string
@@ -330,20 +331,12 @@ describe('issue.stop', () => {
     const answer = await o.call.issues.stop({ id: issue.id })
 
     expect(answer).toMatchObject({ ok: true, stopped: [member] })
-    expect(service).not.toHaveBeenCalled()
+    expect(service).toHaveBeenCalledOnce()
     const commands = entry.mock.calls.map(([env]) => env.command)
-    expect(commands).toEqual(['effects.create', 'records.session.edit'])
-    expect(entry.mock.calls[1]?.[0].input).toMatchObject({
-      id: member,
-      patch: { desired: 'stopped' },
-    })
+    expect(commands).toEqual(['effects.create'])
     const row = await o.reg.modules.sessions.desiredStateOf(member)
-    expect(row?.lifecycle).toMatchObject({ desired: 'stopped' })
-    expect(row?.lifecycle.observedRevision).toBe(row?.lifecycle.revision)
     expect(row?.status).toMatch(/hibernated|exited/)
-    // Then the worktree, once nothing runs in it: the member's own stop frees it
-    // and the final pass asks again, as the old stopIssue did.
-    expect(free).toHaveBeenCalled()
-    expect(free.mock.calls.at(-1)?.[0]).toBe(issue.id)
+    expect(await o.store.machineCommands.openOfKind(o.machineId, 'session.park')).toHaveLength(1)
+    expect(free).not.toHaveBeenCalled()
   })
 })

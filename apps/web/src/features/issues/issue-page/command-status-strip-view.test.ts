@@ -39,6 +39,10 @@ describe('commandStripView', () => {
     expect(view.removeWorktree).toBe('busy')
   })
 
+  it('a queued cleanup disables a second worktree removal', () => {
+    expect(commandStripView(CLOSED, [record({ kind: 'issue.cleanup' })]).removeWorktree).toBe('busy')
+  })
+
   it('an ended removal can be put away, and the removal can be asked for again', () => {
     const failed = record({
       inFlight: false,

@@ -1,3 +1,4 @@
+import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 /**
  * GIT WATCHING ON THE DAEMON, THE SERVER'S HALF (POD-7677; ADR 15 D2, D6).
  *
@@ -485,7 +486,8 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
 
     const freed = await h.svc.gitWorkflow.freeWorktreeKeepBranch(id, AS_OPERATOR)
 
-    expect(freed).toMatchObject({ ok: true, worktreeFreed: true })
+    expect(freed).toMatchObject({ ok: true, worktreeFreed: 'asked' })
+    await endCommandAsMachine(h.store, (await openFreeCommands(h.store))[0]!, { state: 'succeeded', result: { outcome: 'gone' } })
     expect(await h.watched()).toEqual([])
     expect(await h.store.gitWatch.tips(TEST_MACHINE_ID)).toEqual([])
   })

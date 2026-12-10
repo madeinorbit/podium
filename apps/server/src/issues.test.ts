@@ -1,3 +1,4 @@
+import { endCommandAsMachine, openFreeCommands } from './test-support/machine-command-end'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -5454,557 +5455,7 @@ describe('IssueService.resolveRef (display seq → internal id)', () => {
   })
 })
 
-describe('IssueService worktree reconciliation and root safety (POD-2662)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-
-  const prepared = async (h: Awaited<ReturnType<typeof harness>>) => {
-    const issue = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, {
-      worktreePath: WT,
-      branch: null,
-    })
-    return issue
-  }
-
-  it('clears an absent worktree path even when no branch was recorded', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    h.deps.repoOp = vi.fn(async (op) =>
-      op === 'status'
-        ? { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` }
-        : { ok: true, output: '' },
-    )
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result).toMatchObject({ ok: true, worktreeFreed: true })
-    expect(await h.svc.reports.get(issue.id)).toMatchObject({ worktreePath: null, branch: null })
-    expect(h.onWorktreesChanged).toHaveBeenCalledWith(
-      '/r',
-      (await h.svc.reports.get(issue.id))?.machineId,
-    )
-    expect(h.deps.repoOp).toHaveBeenCalledTimes(1)
-  })
-
-  it('heals a missing branch from git before freeing the existing worktree', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## issue/1-x\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, branch: BR },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result).toMatchObject({ ok: true, worktreeFreed: true })
-    expect(calls).toEqual(['status', 'worktreeList', 'worktreeRemove'])
-    expect(await h.svc.reports.get(issue.id)).toMatchObject({ worktreePath: null, branch: BR })
-  })
-
-  it("routes branch discovery and removal to the row's remote machine", async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const remote = asMachineId('flatblock')
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, { machineId: remote })
-    const calls: Array<{ op: string; machineId: string | undefined }> = []
-    h.deps.repoOp = vi.fn(async (op, _cwd, _args, machineId) => {
-      calls.push({ op, machineId })
-      if (op === 'status') return { ok: true, output: '## issue/1-x\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, branch: BR },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(calls).toEqual(
-      ['status', 'worktreeList', 'worktreeRemove'].map((op) => ({ op, machineId: remote })),
-    )
-  })
-
-  it('refuses a detached HEAD whose commits are reachable from no other ref', async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## HEAD (no branch)\n' }
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/r', branch: 'main' },
-            { path: WT, head: 'abc123', detached: true },
-          ]),
-        }
-      }
-      if (op === 'revListUnreachableCount') return { ok: true, output: '2\n' }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(false)
-    expect(result.output).toMatch(/detached HEAD carries 2 commits reachable from no other ref/)
-    expect(calls).toEqual(['status', 'worktreeList', 'revListUnreachableCount'])
-    expect(calls).not.toContain('worktreeRemove')
-    expect((await h.svc.reports.get(issue.id))?.worktreePath).toBe(WT)
-  })
-
-  it('rejects repository roots at the write seam and before any removal probe', async () => {
-    const h = await harness()
-    await seedRows(h.store, async () => await h.store.repos.addRepo('/r', h.store.hostMachine!.id))
-    const issue = await prepared(h)
-    await expect(
-      h.svc.crud.update(h.svc.reports.store.serverWriter, issue.id, { worktreePath: '/r' }),
-    ).rejects.toThrow(/repository root/)
-
-    // A historical row the write seam would now refuse, planted in the store.
-    const row = (await h.store.issues.getIssue(issue.id))!
-    row.worktreePath = '/r'
-    row.branch = null
-    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), row))
-    h.deps.repoOp = vi.fn(async (op) => {
-      if (op === 'worktreeList') {
-        return {
-          ok: true,
-          output: gitWorktreeList([
-            { path: '/other-primary', branch: 'main' },
-            { path: '/r', branch: 'issue/bogus' },
-          ]),
-        }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.output).toMatch(/registered repository root/)
-    expect(h.deps.repoOp).not.toHaveBeenCalled()
-  })
-
-  it("uses git's primary working tree guard even without a repos-table match", async () => {
-    const h = await harness()
-    const issue = await prepared(h)
-    // The harness reports /r so the issue can be created (2b803efb5); this case is
-    // about a free with NO repos-table match, so the report is withdrawn first.
-    await seedRows(
-      h.store,
-      async () => await h.store.repos.removeRepo('/r', h.store.hostMachine!.id),
-    )
-    // A historical row the write seam would now refuse, planted in the store.
-    const row = (await h.store.issues.getIssue(issue.id))!
-    row.worktreePath = '/r'
-    row.branch = null
-    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), row))
-    const calls: string[] = []
-    h.deps.repoOp = vi.fn(async (op) => {
-      calls.push(op)
-      if (op === 'status') return { ok: true, output: '## main\n' }
-      if (op === 'worktreeList') {
-        return { ok: true, output: gitWorktreeList([{ path: '/r', branch: 'main' }]) }
-      }
-      return { ok: true, output: '' }
-    })
-
-    const result = await h.svc.gitWorkflow.freeWorktreeKeepBranch(issue.id, AS_OPERATOR)
-
-    expect(result.output).toMatch(/git's primary working tree/)
-    expect(calls).toEqual(['status', 'worktreeList'])
-    expect(calls).not.toContain('worktreeRemove')
-  })
-})
-
-describe('IssueService.cleanup (issue #71)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-  const CLEAN_STATUS = '## issue/1-x'
-
-  /** Create a started issue (worktree+branch recorded) and optionally close it. */
-  async function prepared(
-    h: Awaited<ReturnType<typeof harness>>,
-    opts: { closed?: boolean } = { closed: true },
-  ) {
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      parentBranch: 'main',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, {
-      worktreePath: WT,
-      branch: BR,
-    })
-    if (opts.closed !== false) await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    return w
-  }
-
-  /** Script repoOp per (op) name; records every call for exact-args assertions. */
-  function scriptRepoOp(
-    deps: IssueDeps,
-    impl: Record<string, { ok: boolean; output: string }>,
-  ): Array<{ op: string; cwd: string; args?: Record<string, string> }> {
-    const calls: Array<{ op: string; cwd: string; args?: Record<string, string> }> = []
-    deps.repoOp = vi.fn(async (op, cwd, args) => {
-      calls.push({ op, cwd, ...(args ? { args } : {}) })
-      return (
-        impl[op] ??
-        (op === 'worktreeList'
-          ? {
-              ok: true,
-              output: gitWorktreeList([
-                { path: '/r', branch: 'main' },
-                { path: WT, branch: BR },
-              ]),
-            }
-          : { ok: true, output: '' })
-      )
-    })
-    return calls
-  }
-
-  it('refuses an OPEN issue with no side effects (no repoOp at all)', async () => {
-    const h = await harness()
-    const w = await prepared(h, { closed: false })
-    const calls = scriptRepoOp(h.deps, {})
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/still open/)
-    expect(calls).toEqual([])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('refuses when no worktree/branch is recorded', async () => {
-    const h = await harness()
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    const calls = scriptRepoOp(h.deps, {})
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/nothing to clean up/)
-    expect(calls).toEqual([])
-  })
-
-  it('missing worktree on disk: clears the columns, comments, reports already gone', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(r.output).toMatch(/already gone/)
-    expect(calls.map((c) => c.op)).toEqual(['status']) // nothing destructive ran
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(comments.some((c) => c.author === 'system:cleanup' && /already gone/.test(c.body))).toBe(
-      true,
-    )
-    // second call is a clean no-op refusal
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r2.ok).toBe(false)
-    expect(r2.output).toMatch(/nothing to clean up/)
-  })
-
-  it('cleans an absent worktree whose branch column is empty', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, { branch: null })
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': No such file or directory` },
-    })
-
-    const result = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-
-    expect(result.ok).toBe(true)
-    expect(result.output).toMatch(/already gone/)
-    expect(calls.map((call) => call.op)).toEqual(['status'])
-    expect(await h.svc.reports.get(w.id)).toMatchObject({ worktreePath: null, branch: null })
-    expect(h.onWorktreesChanged).toHaveBeenCalledWith(
-      '/r',
-      (await h.svc.reports.get(w.id))?.machineId,
-    )
-  })
-
-  it('refuses an UNMERGED branch (is-ancestor false) before any destructive op', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      isMergedInto: { ok: false, output: '' },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/not fully merged into 'main'/)
-    expect(calls.map((c) => c.op)).toEqual(['status', 'worktreeList', 'isMergedInto'])
-    // ancestor check is read-only against the repo ROOT ref db
-    expect(calls[2]).toEqual({
-      op: 'isMergedInto',
-      cwd: '/r',
-      args: { branch: BR, parentBranch: 'main' },
-    })
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('refuses a DIRTY worktree before any destructive op', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: `${CLEAN_STATUS}\n M src/a.ts\n?? junk.txt` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/uncommitted changes/)
-    expect(r.output).toContain('M src/a.ts')
-    expect(calls.map((c) => c.op)).toEqual(['status', 'worktreeList', 'isMergedInto'])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-  })
-
-  it('happy path: exact op sequence, columns cleared, audit comment, event', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, { status: { ok: true, output: CLEAN_STATUS } })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(true)
-    expect(calls).toEqual([
-      { op: 'status', cwd: WT },
-      { op: 'worktreeList', cwd: '/r' },
-      { op: 'isMergedInto', cwd: '/r', args: { branch: BR, parentBranch: 'main' } },
-      { op: 'worktreeRemove', cwd: '/r', args: { path: WT } },
-      { op: 'branchDelete', cwd: '/r', args: { branch: BR } },
-    ])
-    // never touches the root checkout state: no rebase/merge/checkout-style ops at all
-    expect(calls.every((c) => !['rebase', 'mergeFfOnly', 'worktreeAdd'].includes(c.op))).toBe(true)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    const audit = comments.find(
-      (c) => c.author === 'system:cleanup' && c.body.includes(WT) && c.body.includes(BR),
-    )
-    expect(audit).toBeDefined()
-    // POD-1344: the transport principal is stamped, not system:cleanup.
-    expect(audit?.actor).toBe(firstAdminMemberId())
-    expect(audit?.onBehalfOf).toBe(firstAdminMemberId())
-    const events = await h.store.events.listEventsSince(0, { kinds: ['issue.cleaned'] })
-    expect(events.length).toBe(1)
-  })
-
-  it('attributes cleanup to the named human who asked, not to system:cleanup (POD-1344)', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, { status: { ok: true, output: CLEAN_STATUS } })
-    const alice = asUserId('user:alice')
-    expect(alice).not.toBe(firstAdminMemberId())
-
-    const r = await h.svc.gitWorkflow.cleanup(
-      w.id,
-      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
-    )
-    expect(r.ok).toBe(true)
-    const audit = (await h.store.issues.listIssueComments(w.id)).find(
-      (c) => c.author === 'system:cleanup' && c.body.includes(WT),
-    )
-    expect(audit?.actor).toBe(alice)
-    expect(audit?.onBehalfOf).toBe(alice)
-  })
-
-  it('partial failure: worktree removed but branch delete refused → precise report, branch kept', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/worktree .* removed, but branch delete refused/)
-    expect(calls.map((c) => c.op)).toEqual([
-      'status',
-      'worktreeList',
-      'isMergedInto',
-      'worktreeRemove',
-      'branchDelete',
-    ])
-    // columns reflect reality: worktree gone, branch still recorded
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(comments.some((c) => c.author === 'system:cleanup' && /NOT deleted/.test(c.body))).toBe(
-      true,
-    )
-  })
-
-  it('worktree remove refused by git: surfaces the message, nothing cleared', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      worktreeRemove: {
-        ok: false,
-        output: `fatal: '${WT}' contains modified or untracked files, use --force to delete it`,
-      },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/worktree remove failed/)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-})
-
-describe('IssueService.cleanup follow-ups (retry + strict gone detection)', () => {
-  const WT = '/r/.worktrees/issue-1-x'
-  const BR = 'issue/1-x'
-  const CLEAN_STATUS = '## issue/1-x'
-
-  async function prepared(h: Awaited<ReturnType<typeof harness>>) {
-    const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      parentBranch: 'main',
-      startNow: false,
-    })
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, {
-      worktreePath: WT,
-      branch: BR,
-    })
-    await h.svc.crud.close(h.svc.reports.store.serverWriter, w.id)
-    return w
-  }
-  function scriptRepoOp(deps: IssueDeps, impl: Record<string, { ok: boolean; output: string }>) {
-    const calls: Array<{ op: string; cwd: string; args?: Record<string, string> }> = []
-    deps.repoOp = vi.fn(async (op, cwd, args) => {
-      calls.push({ op, cwd, ...(args ? { args } : {}) })
-      return (
-        impl[op] ??
-        (op === 'worktreeList'
-          ? {
-              ok: true,
-              output: gitWorktreeList([
-                { path: '/r', branch: 'main' },
-                { path: WT, branch: BR },
-              ]),
-            }
-          : { ok: true, output: '' })
-      )
-    })
-    return calls
-  }
-
-  it('retry after partial failure deletes the branch via the worktree-less path', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    const r1 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r1.ok).toBe(false)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBeNull()
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-
-    // second call: parent chain has merged, -d now succeeds
-    const calls2 = scriptRepoOp(h.deps, {})
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r2.ok).toBe(true)
-    expect(r2.output).toContain(`deleted branch ${BR}`)
-    // worktree-less path: NO status/worktreeRemove — just ancestry + delete
-    expect(calls2).toEqual([
-      { op: 'isMergedInto', cwd: '/r', args: { branch: BR, parentBranch: 'main' } },
-      { op: 'branchDelete', cwd: '/r', args: { branch: BR } },
-    ])
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBeNull()
-    const comments = await h.store.issues.listIssueComments(w.id)
-    expect(
-      comments.some((c) => c.author === 'system:cleanup' && /deleted merged branch/.test(c.body)),
-    ).toBe(true)
-  })
-
-  it('stacked retry still refused by -d gives the precise stacked message, not "nothing to clean up"', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: true, output: CLEAN_STATUS },
-      branchDelete: { ok: false, output: `error: the branch '${BR}' is not fully merged` },
-    })
-    await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR) // partial: worktree removed, branch kept
-    const r2 = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR) // retry, -d still refuses (parent not on root HEAD yet)
-    expect(r2.ok).toBe(false)
-    expect(r2.output).not.toMatch(/nothing to clean up/)
-    expect(r2.output).toMatch(/IS merged into 'main'/)
-    expect(r2.output).toMatch(/retry cleanup after|delete the branch manually/)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('retry path still refuses an unmerged branch', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    await h.svc.crud.update(h.svc.reports.store.serverWriter, w.id, { worktreePath: null }) // simulate branch-only state directly
-    const calls = scriptRepoOp(h.deps, { isMergedInto: { ok: false, output: '' } })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/not fully merged into 'main'/)
-    expect(calls.map((c) => c.op)).toEqual(['isMergedInto'])
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('permission-denied status error REFUSES and keeps the columns (no false already-gone)', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    const calls = scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: cannot change to '${WT}': Permission denied` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/cannot inspect worktree/)
-    expect(calls.map((c) => c.op)).toEqual(['status'])
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-    expect((await h.store.issues.getIssue(w.id))?.branch).toBe(BR)
-  })
-
-  it('"not a working tree" REFUSES with a files-still-on-disk hint', async () => {
-    const h = await harness()
-    const w = await prepared(h)
-    scriptRepoOp(h.deps, {
-      status: { ok: false, output: `fatal: not a working tree: '${WT}'` },
-    })
-    const r = await h.svc.gitWorkflow.cleanup(w.id, AS_OPERATOR)
-    expect(r.ok).toBe(false)
-    expect(r.output).toMatch(/files are still on disk/)
-    expect((await h.store.issues.getIssue(w.id))?.worktreePath).toBe(WT)
-  })
-})
+// Disk safety and cleanup outcomes run against real git in the daemon's worktree command tests.
 
 describe('IssueService children + depReport (epic ergonomics)', () => {
   it('children lists direct subissues sorted by seq; recursive walks the subtree', async () => {
@@ -7741,6 +7192,12 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     return created.id
   }
 
+  const seedGcSessions = async (store: SessionStore, sessions: SessionMeta[]) => {
+    await seedRows(store, async () => {
+      for (const meta of sessions) await store.sessions.insertSession(fixtureWriteScope(), { id: meta.sessionId, ownerUserId: firstAdminMemberId(), agentKind: meta.agentKind, cwd: meta.cwd, title: 'Session', name: null, originKind: 'spawn', conversationId: null, resumeKind: null, resumeValue: null, status: meta.status, exitCode: null, durableLabel: meta.sessionId, createdAt: CLOSED_AT, lastActiveAt: CLOSED_AT, lastResumedAt: null, machineId: meta.machineId!, archived: false, workState: null, issueId: meta.issueId } as never)
+    })
+  }
+
   const observationFor = async (
     h: { svc: IssueService },
     id: IssueId,
@@ -7798,11 +7255,14 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
-    expect(result).toEqual({ outcome: 'freed' })
-    expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
+    expect(result).toEqual({ outcome: 'asked' })
+    expect((await h.svc.reports.get(id))!.worktreePath).toBe(path)
+    const free = (await openFreeCommands(h.store))[0]!
+    expect(JSON.parse((await h.store.machineCommands.get(free))!.bodyJson).forced).not.toBe(true)
+    await endCommandAsMachine(h.store, free, { state: 'succeeded', result: { outcome: 'freed', branch: `issue/${id}` } })
     expect((await h.svc.reports.get(id))!.branch).toBe(`issue/${id}`)
     const remove = ops.find((o) => o.op === 'worktreeRemove')
-    expect(remove?.args).toEqual({ path }) // NO force, ever
+    expect(remove).toBeUndefined()
   })
 
   it('REFUSES a dirty tree and reports it, rather than discarding the work', async () => {
@@ -7816,12 +7276,13 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
-    expect(result.outcome).toBe('refused')
-    expect(result).toMatchObject({ reason: expect.stringContaining('unsaved.ts') })
+    expect(result.outcome).toBe('asked')
+    const free = (await openFreeCommands(h.store))[0]!
+    await endCommandAsMachine(h.store, free, { state: 'succeeded', result: { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] } })
     expect((await h.svc.reports.get(id))!.worktreePath).not.toBeNull()
     expect(
       (await h.store.events.listEventsSince(0, { kinds: ['issue.worktree_free_refused'] })).length,
-    ).toBe(1)
+    ).toBe(0)
   })
 
   it('a live session in the path is `precondition` — retried, not reported as a refusal', async () => {
@@ -7842,6 +7303,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       ...sess('/r/.worktrees/shared'),
       issueId: neighbour.id,
     } as unknown as SessionMeta)
+    await seedGcSessions(h.store, sessions)
 
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'auto'),
@@ -8027,6 +7489,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const h = await gcHarness({ mode: 'auto', afterDays: 14 })
     const remote = asMachineId('gc-observed-remote')
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
+    await seedRows(h.store, async () => await h.store.machines.upsertMachine({ id: remote, name: 'remote-box', hostname: 'remote-box', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } }))
     const pinned = await closedIssueWithCheckout(h, {
       title: 'Remote observation',
       machineId: remote,
@@ -8047,8 +7510,9 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         DUE,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
-    ).toEqual({ outcome: 'freed' })
-    expect(ops).toHaveBeenCalledWith('worktreeRemove', '/r', expect.any(Object), remote)
+    ).toEqual({ outcome: 'asked' })
+    expect(ops).not.toHaveBeenCalled()
+    expect(await openFreeCommands(h.store, remote)).toHaveLength(1)
     ops.mockClear()
     expect(
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
@@ -8056,7 +7520,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         DUE,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
-    ).toEqual({ outcome: 'refused', reason: 'no machine for this worktree: /r' })
+    ).toEqual({ outcome: 'refused', reason: 'no-machine' })
     expect(ops).not.toHaveBeenCalled()
     expect((await h.svc.reports.get(unresolved))?.worktreePath).toBe(row.worktreePath)
   })
@@ -8073,6 +7537,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       sessions,
     )
     const remote = asMachineId('gc-shared-path-remote')
+    await seedRows(h.store, async () => await h.store.machines.upsertMachine({ id: remote, name: 'remote-box', hostname: 'remote-box', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } }))
     const path = '/r/.worktrees/shared'
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
     const occupied = await closedIssueWithCheckout(h, {
@@ -8087,6 +7552,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     // An unattached resident still physically occupies the tree.
     sessions.push({ ...sess(`${path}/src`), machineId: TEST_MACHINE_ID })
+    await seedGcSessions(h.store, sessions)
     h.deps.repoOp = vi.fn(async (op) => ({
       ok: true,
       output:
@@ -8111,13 +7577,13 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           occupied,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toMatchObject({ freed: false, reason: expect.stringContaining('live session') })
+      ).toMatchObject({ asked: false, reason: 'in-use' })
       expect(
         await h.svc.gitWorkflow.releaseWorktreeIfIdle(
           idle,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toEqual({ freed: true })
+      ).toEqual({ asked: true })
     } else {
       expect(
         await h.svc.gitWorkflow.tryWorktreeGcObserved(
@@ -8132,16 +7598,12 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           DUE,
           systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
         ),
-      ).toEqual({ outcome: operation === 'auto' ? 'freed' : 'proposed' })
+      ).toEqual({ outcome: operation === 'auto' ? 'asked' : 'proposed' })
     }
 
     expect((await h.svc.reports.get(occupied))?.worktreePath).toBe(path)
     const removes = vi.mocked(h.deps.repoOp).mock.calls.filter(([op]) => op === 'worktreeRemove')
-    expect(removes).toEqual(
-      operation === 'release' || operation === 'auto'
-        ? [['worktreeRemove', '/r', { path }, remote]]
-        : [],
-    )
+    expect(removes).toEqual([])
   })
 
   it('reports a git worktree that no issue row claims as an orphan', async () => {
@@ -8206,8 +7668,6 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     ])
     expect(inventory.orphans).toEqual([])
   })
-
-
 })
 
 /**
@@ -8651,6 +8111,8 @@ describe('landing verdict over real git (POD-2151)', () => {
         r.id,
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
+      const store = r.svc.reports.store.d.store
+      await endCommandAsMachine(store, (await openFreeCommands(store))[0]!, { state: 'succeeded', result: { outcome: 'gone' } })
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)
       expect((await r.svc.reports.get(r.id))!.gitState).toMatchObject({ merged: true, ahead: 0 })
@@ -8660,6 +8122,7 @@ describe('landing verdict over real git (POD-2151)', () => {
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
       expect(cleaned.ok).toBe(true)
+      await endCommandAsMachine(store, (await store.machineCommands.openOfKind(store.hostMachine!.id, 'issue.cleanup'))[0]!.id, { state: 'succeeded', result: { outcome: 'removed', worktreeRemoved: false, branchDeleted: true, branch: (await store.issues.getIssue(r.id))!.branch } })
       expect((await r.svc.reports.store.row(r.id))?.branch).toBeNull()
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)

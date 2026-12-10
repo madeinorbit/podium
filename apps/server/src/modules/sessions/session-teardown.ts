@@ -61,8 +61,13 @@ import type { Session } from './session'
 import type { SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
+import {
+  type StopRowsInput,
+  type StopRowsResult,
+  stopIssueRows,
+  stopSessionRows,
+} from './stop-rows'
 import type { SessionView } from './view'
-import { stopSessionRows, stopIssueRows, type StopRowsInput, type StopRowsResult } from './stop-rows'
 
 /** Only the ledger face killSession needs — avoids importing lifecycle for a type. */
 /**
@@ -73,31 +78,20 @@ import { stopSessionRows, stopIssueRows, type StopRowsInput, type StopRowsResult
 export interface SessionTeardownPorts {
   store: SessionStore
   /** Holds a parked member resident while it is stopped (POD-6160 D2f). */
-  residency: Pick<SessionResidency, 'withSession'>
   view: SessionView
   repository: SessionRepository
   /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
   writer: SessionWriter
-  state: SessionStateService
   autoContinue: Pick<AutoContinueController, 'onSessionGone'>
   /** Live session map. Shared by reference with lifecycle; this module deletes. */
   sessions: Map<SessionId, Session>
-  clients: ClientRegistry
-  bus: EventBus
-  machines: Pick<MachinesService, 'defaultMachine'>
-  rpc: DaemonRpcService
   now(): number
   /** Worktree occupancy, from memory [POD-3857]: the free guard asks which
    *  RUNNING sessions sit inside a path, and every running session is resident
    *  (POD-6160). */
-  runningSessionFacts(): SessionFacts[]
   setArchived(input: { sessionId: SessionId; archived: boolean }): Promise<void>
   rearmUnread(sessionId: SessionId): Promise<void>
   broadcastSessions(): void
-  /** Row-tombstone kill for the shell policy's kill verdict (POD-4435). The
-   *  teardown owns the trigger (issue close / worktree free); the kill verb
-   *  stays in SessionKill — this port is the only line between them. */
-  killSession(input: { sessionId: SessionId }): Promise<void>
   /** Fail every message still waiting for sessions that stopped unresumably
    *  (POD-5284): parked as `exited` with no resume ref, their durable queue
    *  will never deliver — like a removal, but the row stays. Hibernated
@@ -109,9 +103,7 @@ export interface SessionTeardownPorts {
     opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ) => Promise<void>
   /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
-  sessionActivity(sessionId: SessionId): Promise<SessionActivity | undefined>
   /** Issue meta / cwd ownership for stop/stopIssue. */
-  issueAccess: DurableIssueAccessIndex
   /** The issue's installed projection for the auto-archive parent check: the
    *  NORMALIZED record only (POD-4971), read by key rather than out of every
    *  issue's (POD-6156). */
@@ -294,7 +286,10 @@ export class SessionTeardown {
   }
 
   /** Stop is rows only; the park's end frees the worktree on its machine. */
-  async stopSession(input: StopRowsInput, _issues: SessionIssueWorkflowPort): Promise<StopRowsResult> {
+  async stopSession(
+    input: StopRowsInput,
+    _issues: SessionIssueWorkflowPort,
+  ): Promise<StopRowsResult> {
     return await stopSessionRows(this.ports, input)
   }
 
@@ -302,10 +297,20 @@ export class SessionTeardown {
   async finalizeDeferredStopKill(sessionId: SessionId): Promise<void> {
     const row = await this.ports.store.sessions.getSession(sessionId)
     if (!row || row.deletedAt || (row.status !== 'hibernated' && row.status !== 'exited')) return
-    await stopSessionRows(this.ports, { sessionId, force: row.stopReason === 'forced' })
+    await stopSessionRows(this.ports, { sessionId, force: row.stopReason === 'forced', askedBy: { actor: `session:${sessionId}`, onBehalfOf: row.ownerUserId ?? null } })
   }
 
-  async stopIssue(input: { issueId: IssueId; force?: boolean; callerSessionId?: SessionId; closing?: boolean; principal?: CommandPrincipal; ownedBy?: UserId }, _issues: SessionIssueWorkflowPort) {
+  async stopIssue(
+    input: {
+      issueId: IssueId
+      force?: boolean
+      callerSessionId?: SessionId
+      closing?: boolean
+      principal?: CommandPrincipal
+      ownedBy?: UserId
+    },
+    _issues: SessionIssueWorkflowPort,
+  ) {
     return await stopIssueRows(this.ports, input)
   }
 

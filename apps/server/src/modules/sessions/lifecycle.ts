@@ -936,12 +936,20 @@ export class SessionLifecycle {
       const current = row?.lifecycle
       if (!row || row.deletedAt || !current || current.revision !== revision) return
       if (current.observedRevision === revision && current.failure?.reason === failure) return
-      await writer.commit({ write: async scope => {
-        await this.store.sessions.updateColumns(scope, sessionId, {
-          observedRevision: revision,
-          lifecycleFailure: failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
-        }, { revision, machineId: row.machineId })
-      } })
+      await writer.commit({
+        write: async (scope) => {
+          await this.store.sessions.updateColumns(
+            scope,
+            sessionId,
+            {
+              observedRevision: revision,
+              lifecycleFailure:
+                failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
+            },
+            { revision, machineId: row.machineId },
+          )
+        },
+      })
     })
   }
   async stopSession(
