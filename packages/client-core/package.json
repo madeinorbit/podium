@@ -220,6 +220,11 @@
       "types": "./src/live-connection/server-follow.ts",
       "import": "./src/live-connection/server-follow.ts"
     },
+    "./workspace-close": {
+      "@podium/source": "./src/live-connection/workspace-close.ts",
+      "types": "./src/live-connection/workspace-close.ts",
+      "import": "./src/live-connection/workspace-close.ts"
+    },
     "./test-support/transcript-cache": {
       "@podium/source": "./test-support/transcript-cache.ts",
       "types": "./test-support/transcript-cache.ts",

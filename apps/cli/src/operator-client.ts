@@ -19,7 +19,7 @@
 import {
   WORKSPACE_CONNECTION_LIMIT_COPY,
   WORKSPACE_MOVED_COPY,
-} from '@podium/client-core/live-connection'
+} from '@podium/client-core/workspace-close'
 import { type IssueTrpc, makeIssueClient } from '@podium/issue-client'
 import {
   deviceSignInCookieName,
