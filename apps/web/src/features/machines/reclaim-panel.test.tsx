@@ -314,7 +314,8 @@ describe('Reclaim tab proposes rather than applies (POD-563)', () => {
   it('shows a queued removal as asked while the machine result is pending', async () => {
     stop.mockResolvedValue({ ok: true, stopped: ['s1'], worktreeFreed: 'asked' })
     await openReclaim()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Free' })[0]!)
+    tick('Also shipped')
+    fireEvent.click(await screen.findByRole('button', { name: 'Free 1 checkout' }))
     const dialog = await confirmDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: /Free/ }))
     expect(await screen.findByText(/Removal asked for 1 checkout/)).toBeTruthy()

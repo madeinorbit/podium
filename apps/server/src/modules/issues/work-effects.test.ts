@@ -55,7 +55,8 @@ describe('the issue work effects', () => {
     const o = await makeOracle()
     const kinds = o.reg.modules.effects?.executors.kinds() ?? []
     for (const name of Object.keys(ISSUE_WORK_EFFECT_KIND) as IssueWorkCommand[]) {
-      if (name === 'cleanup') expect(machineCommandKinds.get('issue.cleanup')?.status?.request).toBeDefined()
+      if (name === 'cleanup')
+        expect(machineCommandKinds.get('issue.cleanup')?.status?.request).toBeDefined()
       else expect(kinds, name).toContain(ISSUE_WORK_EFFECT_KIND[name])
     }
   })

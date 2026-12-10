@@ -19,6 +19,7 @@ import type { AnyProcedure } from '@trpc/server'
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
+import { getMachineCommand } from '../machine-commands'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -143,7 +144,7 @@ describe('the cases cover every effect-record issue command', () => {
   })
 })
 
-describe.each(Object.keys(CASES))('issues.%s on sync.submit', (name) => {
+describe.each(Object.keys(CASES).filter(name => name !== 'cleanup'))('issues.%s on sync.submit', (name) => {
   it('provenance, the receipt at the head, and a replay runs nothing', async () => {
     const o = await makeOracle()
     const issue = await newIssue(o, `${name} on path`)
@@ -229,6 +230,38 @@ describe.each(Object.keys(CASES))('issues.%s on sync.submit', (name) => {
   })
 })
 
+describe('issues.cleanup as a machine command', () => {
+  it('keeps provenance and the receipt while an offline machine waits; replay creates one command', async () => {
+    const o = await makeOracle()
+    await o.store.repos.addRepo('/r', OFFLINE)
+    const issue = await newIssue(o, 'Cleanup waits')
+    await o.reg.issues.crud.update(w(o), issue.id, { machineId: OFFLINE, stage: 'done' })
+    const id = mintDeviceId('eff_')
+    const env = recordEnvelope('cleanup', issue.id, id, 'cleanup-durable')
+    const first = appliedReply(await submit(o, env))
+    const command = await getMachineCommand(o.store, `effect:${id}`)
+    expect(command).toMatchObject({ kind: 'issue.cleanup', state: 'waiting', handedOver: false, onBehalfOf: firstAdminMemberId() })
+    const changes = (await rowsOf(o, env.mutationId)).filter(row => row.entityId === id)
+    expect(changes.length).toBeGreaterThan(0)
+    expect(changes.every(row => row.causationId === env.mutationId)).toBe(true)
+    expect(first.receipt.seq).toBeGreaterThanOrEqual(Math.max(...changes.map(row => row.seq)))
+    expect(appliedReply(await submit(o, env)).replayed).toBe(true)
+    expect((await o.store.machineCommands.openOfKind(OFFLINE, 'issue.cleanup')).map(row => row.id)).toEqual([command!.id])
+    expect(o.reg.modules.effects?.executors.get('issue.cleanup')).toBeUndefined()
+  })
+
+  it('accepts a shared issue for a member without a grant edge', async () => {
+    const o = await makeOracle()
+    const issue = await newIssue(o, 'Shared cleanup')
+    await o.reg.issues.crud.update(w(o), issue.id, { stage: 'done' })
+    const user = await member(o, 'usr_cleanup_member')
+    const id = mintDeviceId('eff_')
+    const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
+    appliedReply(await o.reg.modules.syncWrite.submit(recordEnvelope('cleanup', issue.id, id, 'cleanup-member'), principal, 'trpc'))
+    expect(await getMachineCommand(o.store, `effect:${id}`)).toMatchObject({ onBehalfOf: user, kind: 'issue.cleanup' })
+  })
+})
+
 describe('with no daemon to run it, the old command creates nothing and never does the work', () => {
   const pinnedAway = async (o: Oracle, title: string, started: boolean) => {
     const issue = started
@@ -268,12 +301,9 @@ describe('with no daemon to run it, the old command creates nothing and never do
     'start',
     'addSession',
     'addShell',
-    'cleanup',
   ] as const)('%s with work for the machine: refused, naming the machine', async (name) => {
     const o = await makeOracle()
     const issue = await pinnedAway(o, `${name} away`, true)
-    // A cleanup has machine work only on a closed issue with a worktree.
-    if (name === 'cleanup') await closeIt(o, issue.id)
     const nothingRan = watch(o)
 
     const error = await o.call.issues[name]({ id: issue.id }).catch((e: unknown) => e)

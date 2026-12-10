@@ -1,4 +1,3 @@
-import { isMachinePathWithinRoot } from '@podium/model'
 import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -73,6 +72,7 @@ import {
   asMachineId,
   asSessionId,
   asUserId,
+  isMachinePathWithinRoot,
   type MachineId,
   type SessionId,
 } from '@podium/model'
@@ -2456,7 +2456,12 @@ export async function createDaemonHostRuntime(args: {
       runOpen: (sessionId) =>
         args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
       processInUse: async (sessionIds, worktreePath) => {
-        if (snapshotProcesses().some(process => process.cwd && isMachinePathWithinRoot(worktreePath, process.cwd))) return true
+        if (
+          snapshotProcesses().some(
+            (process) => process.cwd && isMachinePathWithinRoot(worktreePath, process.cwd),
+          )
+        )
+          return true
         for (const id of sessionIds) if (await sessionProcessAlive(id as SessionId)) return true
         return false
       },

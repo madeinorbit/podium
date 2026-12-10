@@ -1,4 +1,3 @@
-import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   type ArtifactId,
@@ -44,6 +43,7 @@ import {
   type UploadClaim,
 } from '../../files/upload-move'
 import { readIssue } from '../issue-reader'
+import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'
 import { IssueNotFound } from './not-found'
@@ -1368,8 +1368,10 @@ export class IssueCrudModule {
           // The close and all of its park/free intent are one database write. No process
           // owns a tail that a restart could lose (POD-8069).
           const closedBy = opts?.caller ?? committed.ownerUserId
-          if (!wasClosed && this.store.isClosed(committed) && closedBy) await this.onIssueClosed?.({ issueId: committed.id, closedBy })
-          if (wasClosed && !this.store.isClosed(committed)) await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
+          if (!wasClosed && this.store.isClosed(committed) && closedBy)
+            await this.onIssueClosed?.({ issueId: committed.id, closedBy })
+          if (wasClosed && !this.store.isClosed(committed))
+            await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {
             await this.announceReassignment(
               writer,

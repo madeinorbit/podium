@@ -273,6 +273,7 @@ describe('stopSession', () => {
     expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
     clock = Date.parse('2026-09-30T02:30:00.000Z')
     expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
+    await reg.sessionFollower.catchUp(sessionId)
     const parked = await reg.modules.sessions.sessionById(sessionId)
     expect(parked?.status).toBe(status)
     expect(parked?.stoppedAt).toBeTruthy()
@@ -341,6 +342,7 @@ describe('stopSession', () => {
       event: item,
     })
     expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
+    await reg.sessionFollower.catchUp(sessionId)
     reg.modules.sessions.residency.sweep()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
     const checkpoint = await reg.sessionStore.events.runtimeEventCheckpoint(sessionId)
@@ -549,6 +551,7 @@ describe('stopSession', () => {
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
     expect(r.ok).toBe(true)
     expect(r.worktreeFreed).toBe('asked')
+    await reg.sessionFollower.catchUp(sessionId)
     const meta = (await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)
     expect(meta?.status).toBe('hibernated')
     expect(meta?.stoppedAt).toBeTruthy()
@@ -574,8 +577,13 @@ describe('stopSession', () => {
     // Worktree removed, branch still on issue.
     expect(repoOps.some((c) => c.op === 'worktreeRemove')).toBe(false)
     expect(await openFreeCommands(reg.sessionStore)).toHaveLength(0)
-    await endCommandAsMachine(reg.sessionStore, (await parksOf(reg, sessionId))[0]!, { state: 'succeeded' })
-    await endCommandAsMachine(reg.sessionStore, (await openFreeCommands(reg.sessionStore))[0]!, { state: 'succeeded', result: { outcome: 'freed', branch: 'issue/1-stop-target' } })
+    await endCommandAsMachine(reg.sessionStore, (await parksOf(reg, sessionId))[0]!, {
+      state: 'succeeded',
+    })
+    await endCommandAsMachine(reg.sessionStore, (await openFreeCommands(reg.sessionStore))[0]!, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/1-stop-target' },
+    })
     const after = await reg.modules.issues.reports.getMeta(issue.id)
     expect(after?.worktreePath).toBeNull()
     expect(after?.branch).toBe('issue/1-stop-target')
@@ -593,7 +601,7 @@ describe('stopSession', () => {
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId, selfStop: true })
     expect(r.ok).toBe(true)
     expect(r.deferredKill).toBe(true)
-    expect((await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)?.stopReason).toBe(
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.stopReason).toBe(
       'self',
     )
     // No timer — the park is not stored until the relay replies.
@@ -905,7 +913,7 @@ describe('stopIssue', () => {
     const [freeId] = await openFreeCommands(store)
     const free = await store.machineCommands.get(freeId!)
     expect(free?.partition).toBe(`worktree:${wt}`)
-    expect(JSON.parse(free!.bodyJson!)).toEqual({
+    expect(JSON.parse(free!.bodyJson!)).toMatchObject({
       issueId: issue.id,
       repoPath: '/r',
       worktreePath: wt,
@@ -1103,8 +1111,10 @@ describe('stopIssue', () => {
     const [park] = await parksOf(reg, sessionId)
     await endCommandAsMachine(store, park!, { state: 'succeeded', result: { wasRunning: true } })
 
-    // Closed with its session parked: the free is stored at once and names that session.
+    // Closing stores its own park intent even when the row was already parked.
     await reg.modules.issues.crud.update(writer, issue.id, { stage: 'done' })
+    for (const id of await parksOf(reg, sessionId))
+      await endCommandAsMachine(store, id, { state: 'succeeded' })
     await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
     const [freeId] = await openFreeCommands(store)
     expect(JSON.parse((await store.machineCommands.get(freeId!))!.bodyJson!).sessionIds).toEqual([
@@ -1254,11 +1264,11 @@ describe('stopIssue', () => {
     expect(r.stopped.sort()).toEqual([a, b].sort())
     expect(r.worktreeFreed).toBe('asked')
     for (const id of [a, b]) {
-      expect((await clientSessionViews(reg)).find((s) => s.sessionId === id)?.status).toBe(
+      expect((await reg.sessionStore.sessions.getSession(id))?.status).toBe(
         'hibernated',
       )
     }
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/6-all')
     // Two sessions, two park commands (POD-7756); no stop request and no kill frame.
     for (const id of [a, b]) expect(await parksOf(reg, id)).toHaveLength(1)
@@ -1269,6 +1279,12 @@ describe('stopIssue', () => {
           (m.sessionId === a || m.sessionId === b),
       ),
     ).toEqual([])
+    for (const id of [a, b])
+      await endCommandAsMachine(reg.sessionStore, (await parksOf(reg, id))[0]!, { state: 'succeeded' })
+    await endCommandAsMachine(reg.sessionStore, (await openFreeCommands(reg.sessionStore))[0]!, {
+      state: 'succeeded', result: { outcome: 'freed', branch: 'issue/6-all' },
+    })
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
   })
 
   it('resolves a human ref/seq before matching members (POD-985 regression)', async () => {

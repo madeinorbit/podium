@@ -1623,6 +1623,14 @@
       "wire": {
         "sessionId": "sessionId",
         "durableLabel": "durableLabel",
+        "freeWorktree": {
+          "issueId": "freeWorktree.issueId",
+          "forced": true,
+          "job": "freeWorktree.job",
+          "actor": "freeWorktree.actor",
+          "onBehalfOf": "freeWorktree.onBehalfOf",
+          "shellHeld": true
+        },
         "stop": {
           "for": {
             "member": "stop.for.member"
@@ -1635,7 +1643,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"member\":\"stop.for.member\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"freeWorktree\":{\"issueId\":\"freeWorktree.issueId\",\"forced\":true,\"job\":\"freeWorktree.job\",\"actor\":\"freeWorktree.actor\",\"onBehalfOf\":\"freeWorktree.onBehalfOf\",\"shellHeld\":true},\"stop\":{\"for\":{\"member\":\"stop.for.member\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandBody",
@@ -1643,6 +1651,14 @@
       "wire": {
         "sessionId": "sessionId",
         "durableLabel": "durableLabel",
+        "freeWorktree": {
+          "issueId": "freeWorktree.issueId",
+          "forced": false,
+          "job": "freeWorktree.job",
+          "actor": "freeWorktree.actor",
+          "onBehalfOf": "freeWorktree.onBehalfOf",
+          "shellHeld": false
+        },
         "stop": {
           "for": {
             "credential": "stop.for.credential",
@@ -1656,7 +1672,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"credential\":\"stop.for.credential\",\"refusal\":\"stop.for.refusal\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"freeWorktree\":{\"issueId\":\"freeWorktree.issueId\",\"forced\":false,\"job\":\"freeWorktree.job\",\"actor\":\"freeWorktree.actor\",\"onBehalfOf\":\"freeWorktree.onBehalfOf\",\"shellHeld\":false},\"stop\":{\"for\":{\"credential\":\"stop.for.credential\",\"refusal\":\"stop.for.refusal\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandResult",
@@ -1968,12 +1984,21 @@
         "repoPath": "repoPath",
         "worktreePath": "worktreePath",
         "branch": "branch",
+        "forced": true,
+        "job": "job",
+        "actor": "actor",
+        "shellHolds": [
+          {
+            "sessionId": "shellHolds[0].sessionId",
+            "held": true
+          }
+        ],
         "sessionIds": ["sessionIds[0]"]
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"sessionIds\":[\"sessionIds[0]\"]}"
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"forced\":true,\"job\":\"job\",\"actor\":\"actor\",\"shellHolds\":[{\"sessionId\":\"shellHolds[0].sessionId\",\"held\":true}],\"sessionIds\":[\"sessionIds[0]\"]}"
     },
     {
       "schema": "WorktreeFreeCommandResult",
@@ -2000,6 +2025,71 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"outcome\":\"freed\",\"branch\":\"branch\",\"head\":\"head\",\"changes\":[\"changes[0]\"],\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "parentBranch": "parentBranch",
+        "sessionIds": [],
+        "closedAt": "closedAt"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"parentBranch\":\"parentBranch\",\"sessionIds\":[],\"closedAt\":\"closedAt\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "sessionIds": ["sessionIds[0]"],
+        "closedAt": "closedAt",
+        "job": "job",
+        "actor": "actor"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"sessionIds\":[\"sessionIds[0]\"],\"closedAt\":\"closedAt\",\"job\":\"job\",\"actor\":\"actor\"}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "outcome": "removed",
+        "worktreeRemoved": true,
+        "branchDeleted": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"worktreeRemoved\":true,\"branchDeleted\":true}"
+    },
+    {
+      "schema": "WorktreeRemoveCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "removed",
+        "worktreeRemoved": true,
+        "branchDeleted": true,
+        "branch": "branch",
+        "head": "head",
+        "changes": ["changes[0]"],
+        "reason": "reason",
+        "truncated": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"removed\",\"worktreeRemoved\":true,\"branchDeleted\":true,\"branch\":\"branch\",\"head\":\"head\",\"changes\":[\"changes[0]\"],\"reason\":\"reason\",\"truncated\":true}"
     }
   ]
 }

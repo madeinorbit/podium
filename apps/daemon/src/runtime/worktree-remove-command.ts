@@ -114,7 +114,13 @@ export function worktreeRemoveCommand(
       }
     } else if (branch) {
       const exists = await repoOp('revParseVerify', body.repoPath, { ref: `refs/heads/${branch}` })
-      if (!exists.ok && /not a valid|unknown revision|needed a single revision|ambiguous argument|invalid reference/i.test(exists.output)) return answer('removed', { branchDeleted: true })
+      if (
+        !exists.ok &&
+        /not a valid|unknown revision|needed a single revision|ambiguous argument|invalid reference/i.test(
+          exists.output,
+        )
+      )
+        return answer('removed', { branchDeleted: true })
       if (!exists.ok) return refusal(exists.output)
       const merged = await repoOp('isMergedInto', body.repoPath, {
         branch,
@@ -163,7 +169,10 @@ export function worktreeRemoveCommand(
     run: async (body, context) => {
       try {
         const result = await withRepoLock(body.repoPath, () => clean(body, context), deps.lock)
-        if ('result' in result && (result.result as WorktreeRemoveCommandResult | undefined)?.worktreeRemoved)
+        if (
+          'result' in result &&
+          (result.result as WorktreeRemoveCommandResult | undefined)?.worktreeRemoved
+        )
           await deps.checkoutsChanged?.()
         return result
       } catch (error) {

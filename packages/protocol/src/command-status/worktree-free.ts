@@ -55,7 +55,8 @@ export const worktreeFreeStatus = defineCommandStatus<Result, Shortfall>({
     'repo-busy': 'The repository was busy; try again.',
     'git-locked': 'Git is locked by another process. Wait for it to finish, then try again.',
     'git-failed': 'Git could not remove the worktree. See the detail and try again.',
-    'park-failed': 'The session could not be stopped, so the worktree was kept. Try stopping it again.',
+    'park-failed':
+      'The session could not be stopped, so the worktree was kept. Try stopping it again.',
     'shell-removal-refused':
       'The worktree was removed, but a shell could not be removed from its machine.',
   },

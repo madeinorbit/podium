@@ -836,10 +836,8 @@ export class IssueAttentionModule {
    * since*, which is the strongest "a person has seen this and moved on" signal
    * the system has. Do not add a `done` trigger.
    *
-   * Fire-and-forget: the free is a round trip to the issue's machine, and every
-   * archive caller here is synchronous and returns the wire. It is safe to lose —
-   * the worktree simply stays, exactly as it did before this existed, and the GC
-   * sweep (POD-564) will offer it again.
+   * Store the free in the archive transaction. The command waits for its machine;
+   * no continuation in the serving process is needed to create it.
    */
   public async onIssueArchived(
     writer: IssueWriter,
@@ -847,30 +845,10 @@ export class IssueAttentionModule {
     archivedBy?: UserId,
   ): Promise<void> {
     await this.cascadeArchiveSessions(writer, row, archivedBy)
-    // THE FREE IS AN EXTERNAL EFFECT and waits for the commit [POD-3260, spec
-    // §3.3 mechanism 3]. The auto-archive sweep reaches this from inside
-    // `MaintenanceService`'s span (its `write()` wraps every pure job in
-    // `funnel.run` -> `store.transact`), so the round trip to the issue's
-    // machine used to START inside the open transaction: a worktree freed for an
-    // archive the span could still roll back, and — once the store awaits — a
-    // remote call holding the write connection for its own duration. The
-    // fire-and-forget shape and its `catch` are unchanged; only the moment it
-    // begins moves, and with no span open it begins exactly where it did.
-    //
-    // `cascadeArchiveSessions` deliberately stays in the span: it is durable
-    // session writes plus in-process live-session state, which is POD-3259's
-    // category (mutable process-owned objects), not this one's.
-    const issueId = row.id
-    afterCommit(async () => {
-      void this.gitWorkflow()
-        .releaseWorktreeIfIdle(
-          issueId,
-          systemPrincipal(this.store.deps.store.workspaceId, 'archive'),
-        )
-        .catch((err: unknown) => {
-          log.warn('archive could not free the worktree', { err, issueId })
-        })
-    }, 'archive-worktree-free')
+    await this.gitWorkflow().releaseWorktreeIfIdle(
+      row.id,
+      systemPrincipal(this.store.deps.store.workspaceId, 'archive'),
+    )
   }
 
   /** Cascade an issue archive onto its member sessions (issue #133). Archiving an

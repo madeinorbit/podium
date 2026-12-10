@@ -452,7 +452,9 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
   const [freed, setFreed] = useState<IssueId[]>([])
   const [asked, setAsked] = useState<IssueId[]>([])
 
-  const remaining = candidates.filter((c) => !freed.includes(c.issueId) && !asked.includes(c.issueId))
+  const remaining = candidates.filter(
+    (c) => !freed.includes(c.issueId) && !asked.includes(c.issueId),
+  )
   const [reviewingOrphan, setReviewingOrphan] = useState<string | null>(null)
   const titleOf = (issueId: IssueId): string =>
     candidates.find((c) => c.issueId === issueId)?.title ?? issueId
@@ -485,8 +487,8 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
         reason?: string
       }
       if (result.worktreeFreed === 'asked') {
-        setAsked(prev => prev.includes(issueId) ? prev : [...prev, issueId])
-        setHeld(prev => prev.filter(h => h.issueId !== issueId))
+        setAsked((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]))
+        setHeld((prev) => prev.filter((h) => h.issueId !== issueId))
         return
       }
       if (result.worktreeFreed) {
@@ -609,7 +611,12 @@ function ReclaimPanel({ machineId }: { machineId?: MachineId }): JSX.Element {
           <span>Freeing…</span>
         </div>
       )}
-      {asked.length > 0 && <p className="text-xs text-muted-foreground">Removal asked for {asked.length} checkout{asked.length === 1 ? '' : 's'}. Each issue shows its result.</p>}
+      {asked.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Removal asked for {asked.length} checkout{asked.length === 1 ? '' : 's'}. Each issue shows
+          its result.
+        </p>
+      )}
       {held.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-border pt-2">
           <div className="text-[11px] font-semibold tracking-[0.08em] text-warning uppercase">

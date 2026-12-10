@@ -1,6 +1,3 @@
-import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
-import { stopSessionRows } from './modules/sessions/stop-rows'
-import { asSessionId } from '@podium/model'
 /**
  * A WORKSPACE'S TWO COMPOSITIONS ON SQLITE (POD-8101, acceptance 4 to 6).
  *
@@ -16,6 +13,7 @@ import { join } from 'node:path'
 import {
   asIssueId,
   asMachineId,
+  asSessionId,
   firstAdminMemberId,
   parseMachineAccessRowId,
   SESSION_INTERRUPT_KIND,
@@ -35,6 +33,7 @@ import { InstallationChildren, startInstallation } from './installation'
 import { recordWritingStores } from './ledger-composition'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
+import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
 import {
   cancelMachineCommand,
   commandEndedContext,
@@ -45,6 +44,7 @@ import {
 } from './modules/machine-commands'
 import { type RegisterClonedRepoOutcome, registerClonedRepo } from './modules/repos/register-cloned'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { stopSessionRows } from './modules/sessions/stop-rows'
 import { openProcessLogWriters } from './process-log-writers'
 import { resolveServerRole } from './roles'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -606,37 +606,128 @@ describe('composeData and composeLive on SQLite', () => {
     api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
     const store = api.store
     const member = firstAdminMemberId()
-    await store.machines.upsertMachine({ id: HOST.id, name: 'Worktree machine', hostname: 'worktree-machine', tokenHash: 'test', ownerUserId: member, assignment: { server: false, agentExecution: true } })
+    await store.machines.upsertMachine({
+      id: HOST.id,
+      name: 'Worktree machine',
+      hostname: 'worktree-machine',
+      tokenHash: 'test',
+      ownerUserId: member,
+      assignment: { server: false, agentExecution: true },
+    })
     const id = asIssueId('iss_cleanup_compositions')
     const sid = asSessionId('session_cleanup_compositions')
     await seedRows(store, async () => {
-      await store.issues.upsertIssue(fixtureWriteScope(), { ...issueRowFixture({ id, seq: 8069, ownerUserId: member, createdByActor: member, createdByOnBehalfOf: member, repoPath: '/r', worktreePath: '/r/.worktrees/test', branch: 'issue/test', parentId: null, humanQuestionAskedBy: null, machineId: HOST.id, stage: 'done', closedAt: '2026-12-10T00:00:00.000Z' }), repoId: undefined } as never)
-      await store.sessions.insertSession(fixtureWriteScope(), { id: sid, ownerUserId: member, agentKind: 'shell', cwd: '/r/.worktrees/test', title: 'Shell', name: null, originKind: 'spawn', conversationId: null, resumeKind: null, resumeValue: null, status: 'live', exitCode: null, durableLabel: 'shell-compositions', createdAt: '2026-12-10T00:00:00.000Z', lastActiveAt: '2026-12-10T00:00:00.000Z', lastResumedAt: null, machineId: HOST.id, issueId: id, archived: false, workState: null })
+      await store.issues.upsertIssue(fixtureWriteScope(), {
+        ...issueRowFixture({
+          id,
+          seq: 8069,
+          ownerUserId: member,
+          createdByActor: member,
+          createdByOnBehalfOf: member,
+          repoPath: '/r',
+          worktreePath: '/r/.worktrees/test',
+          branch: 'issue/test',
+          parentId: null,
+          humanQuestionAskedBy: null,
+          machineId: HOST.id,
+          stage: 'done',
+          closedAt: '2026-12-10T00:00:00.000Z',
+        }),
+        repoId: undefined,
+      } as never)
+      await store.sessions.insertSession(fixtureWriteScope(), {
+        id: sid,
+        ownerUserId: member,
+        agentKind: 'shell',
+        cwd: '/r/.worktrees/test',
+        title: 'Shell',
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'live',
+        exitCode: null,
+        durableLabel: 'shell-compositions',
+        createdAt: '2026-12-10T00:00:00.000Z',
+        lastActiveAt: '2026-12-10T00:00:00.000Z',
+        lastResumedAt: null,
+        machineId: HOST.id,
+        issueId: id,
+        archived: false,
+        workState: null,
+      })
     })
-    expect(await orderWorktreeRemoval(store, id, userCommandPrincipal(store.workspaceId, member, 'admin'))).toMatchObject({ ok: true })
-    expect(await stopSessionRows({ store, writer: api.ledger.writes.system('sessions.lifecycle'), now: Date.now }, { sessionId: sid })).toMatchObject({ ok: true, worktreeFreed: 'asked' })
+    expect(
+      await orderWorktreeRemoval(
+        store,
+        id,
+        userCommandPrincipal(store.workspaceId, member, 'admin'),
+      ),
+    ).toMatchObject({ ok: true })
+    expect(
+      await stopSessionRows(
+        { store, writer: api.ledger.writes.system('sessions.lifecycle'), now: Date.now },
+        { sessionId: sid },
+      ),
+    ).toMatchObject({ ok: true, worktreeFreed: 'asked' })
     const cleanup = (await store.machineCommands.openOfKind(HOST.id, 'issue.cleanup'))[0]!
     const park = (await store.machineCommands.openOfKind(HOST.id, 'session.park'))[0]!
-    const workerDatabase = await StoreDatabase.open(join(stateDir, 'podium.db'), HOST, { bootWorkspace: SELF_HOSTED_WORKSPACE_ID, migrateAtBoot: false, secondWriter: true })
+    const workerDatabase = await StoreDatabase.open(join(stateDir, 'podium.db'), HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      migrateAtBoot: false,
+      secondWriter: true,
+    })
     try {
-      const workerStore = await recordWritingStores(workerDatabase, { now: Date.now, effectExecutors: { get: () => undefined } }).store(SELF_HOSTED_WORKSPACE_ID)
+      const workerStore = await recordWritingStores(workerDatabase, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      }).store(SELF_HOSTED_WORKSPACE_ID)
       await endCommandAsMachine(workerStore, park.id, { state: 'succeeded' })
       // The removal shares the worktree partition with the free. Finish it first.
-      await endCommandAsMachine(workerStore, cleanup.id, { state: 'succeeded', result: { outcome: 'removed', worktreeRemoved: true, branchDeleted: true, branch: 'issue/test' } })
-    } finally { await workerDatabase.close() }
+      await endCommandAsMachine(workerStore, cleanup.id, {
+        state: 'succeeded',
+        result: {
+          outcome: 'removed',
+          worktreeRemoved: true,
+          branchDeleted: true,
+          branch: 'issue/test',
+        },
+      })
+    } finally {
+      await workerDatabase.close()
+    }
     process_.memberOfRequest.install(api.memberOfRequest)
     await startInstallation(process_, api)
-    machine = await composeLive(process_, api, { releaseData: () => {}, effect: async () => () => {}, recovery: async () => () => {} })
+    machine = await composeLive(process_, api, {
+      releaseData: () => {},
+      effect: async () => () => {},
+      recovery: async () => () => {},
+    })
     const free = (await store.machineCommands.openOfKind(HOST.id, 'worktree.free'))[0]!
     const row = (await store.machineCommands.get(free.id))!
     const { epoch } = await store.machineCommands.heads(HOST.id, Date.now())
     await store.transact(async () => {
-      await store.machineCommands.handOver({ id: row.id, afterSeq: row.seq - 1, epoch, bodyJson: row.bodyJson, now: Date.now() })
-      await machine!.registry.machineCommands.reportResult(HOST.id, { epoch, id: row.id, state: 'succeeded', result: { outcome: 'gone' } })
+      await store.machineCommands.handOver({
+        id: row.id,
+        afterSeq: row.seq - 1,
+        epoch,
+        bodyJson: row.bodyJson,
+        now: Date.now(),
+      })
+      await machine!.registry.machineCommands.reportResult(HOST.id, {
+        epoch,
+        id: row.id,
+        state: 'succeeded',
+        result: { outcome: 'gone' },
+      })
     })
     expect((await store.issues.getIssue(id))?.worktreePath).toBeNull()
     expect(await store.machineCommands.openOfKind(HOST.id, 'session.remove')).toHaveLength(1)
-    expect((await store.issues.listIssueComments(id)).filter(comment => comment.author === 'system:cleanup')).toHaveLength(1)
+    expect(
+      (await store.issues.listIssueComments(id)).filter(
+        (comment) => comment.author === 'system:cleanup',
+      ),
+    ).toHaveLength(1)
   })
-
 })

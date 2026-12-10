@@ -5,10 +5,10 @@ import type { WriteScope } from '@podium/sync'
 import { attributionOf, type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import { isMemberCwd } from '../../issue-util'
 import type { SessionStore } from '../../store'
-import { cancelMachineCommand } from '../machine-commands'
 import { deepestOwner } from '../issues/folder-owner'
 import { shellHeldFromRows } from '../issues/worktree-command-end'
 import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
+import { cancelMachineCommand } from '../machine-commands'
 import { orderPark } from './park-command'
 import type { SessionWriter } from './session-lifecycle-types'
 
@@ -51,13 +51,24 @@ async function ownerOf(
     machineId: unknown
   },
 ): Promise<IssueId | null> {
-  const mappings = row.agentKind === 'shell' ? await store.dockShells.worktreeForSession(row.id) : []
+  const mappings =
+    row.agentKind === 'shell' ? await store.dockShells.worktreeForSession(row.id) : []
   for (const mapping of mappings) {
-    const id = deepestOwner((await store.issues.worktreeOwnerCandidates([mapping.worktreeKey])).filter(issue => !issue.machineId || issue.machineId === row.machineId), mapping.worktreeKey)
+    const id = deepestOwner(
+      (await store.issues.worktreeOwnerCandidates([mapping.worktreeKey])).filter(
+        (issue) => !issue.machineId || issue.machineId === row.machineId,
+      ),
+      mapping.worktreeKey,
+    )
     if (id) return id
   }
   if (row.issueId) return row.issueId
-  return deepestOwner((await store.issues.worktreeOwnerCandidates([row.cwd])).filter(issue => !issue.machineId || issue.machineId === row.machineId), row.cwd)
+  return deepestOwner(
+    (await store.issues.worktreeOwnerCandidates([row.cwd])).filter(
+      (issue) => !issue.machineId || issue.machineId === row.machineId,
+    ),
+    row.cwd,
+  )
 }
 
 export async function stopSessionRows(
@@ -68,7 +79,7 @@ export async function stopSessionRows(
   return (
     await ports.writer.commit({
       write: async (scope) => {
-        const row = await store.sessions.getSession(input.sessionId)
+        let row = await store.sessions.getSession(input.sessionId)
         if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
         if (row.handoffTargetMachineId)
           return {
@@ -76,6 +87,15 @@ export async function stopSessionRows(
             reason:
               'handoff-open: The session is moving to another machine; try again when it is there',
           }
+        for (const run of await store.machineCommands.openAllOfKindInPartition(
+          `session:${row.id}`,
+          'session.run',
+        ))
+          await cancelMachineCommand(store, run.id)
+        // A waiting run's end can restore its earlier placement and status. Stop that row,
+        // rather than the planned placement read before the cancellation.
+        row = await store.sessions.getSession(input.sessionId)
+        if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
         const issueId = input.keepWorktree ? null : await ownerOf(store, row)
         const issue = issueId ? await store.issues.getIssue(issueId) : null
         if (issue?.worktreePath) {
@@ -94,7 +114,6 @@ export async function stopSessionRows(
                 'handoff-open: The session is moving to another machine; try again when it is there',
             }
         }
-        for (const run of await store.machineCommands.openAllOfKindInPartition(`session:${row.id}`, 'session.run')) await cancelMachineCommand(store, run.id)
         const principal =
           input.principal ??
           systemPrincipal(store.workspaceId, input.closing ? 'issue-close' : 'stop')
@@ -154,7 +173,16 @@ export async function stopSessionRows(
         }
         return {
           ok: true,
-          worktreeFreed: intent && !(await store.sessions.sessionsUnderPath(issue!.worktreePath!)).some(other => other.id !== row.id && other.machineId === row.machineId && (other.status === 'live' || other.status === 'starting')) ? ('asked' as const) : false,
+          worktreeFreed:
+            intent &&
+            !(await store.sessions.sessionsUnderPath(issue!.worktreePath!)).some(
+              (other) =>
+                other.id !== row.id &&
+                other.machineId === row.machineId &&
+                (other.status === 'live' || other.status === 'starting'),
+            )
+              ? ('asked' as const)
+              : false,
           ...(input.selfStop && running ? { deferredKill: true } : {}),
         }
       },

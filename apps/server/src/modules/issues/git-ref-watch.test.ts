@@ -1,4 +1,3 @@
-import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 /**
  * GIT WATCHING ON THE DAEMON, THE SERVER'S HALF (POD-7677; ADR 15 D2, D6).
  *
@@ -26,8 +25,10 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
+import { ledgerFor } from '../../ledger-composition'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
@@ -477,6 +478,10 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
 
   it('worktree free, and the tip of the ref nobody watches any more is deleted', async () => {
     const { h, id } = await started()
+    ledgerFor(h.store, { now: Date.now, effectExecutors: { get: () => undefined } })
+    await h.store.machines.upsertMachine({ id: TEST_MACHINE_ID, name: 'host', hostname: 'host', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } })
+    const row = (await h.store.issues.getIssue(id))!
+    await seedRows(h.store, async () => await h.store.issues.upsertIssue(fixtureWriteScope(), { ...row, worktreePendingSince: null }))
     await h.report('main', 'tip-1')
     h.repoOp.mockImplementation(async (op) =>
       op === 'status'
@@ -487,7 +492,10 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
     const freed = await h.svc.gitWorkflow.freeWorktreeKeepBranch(id, AS_OPERATOR)
 
     expect(freed).toMatchObject({ ok: true, worktreeFreed: 'asked' })
-    await endCommandAsMachine(h.store, (await openFreeCommands(h.store))[0]!, { state: 'succeeded', result: { outcome: 'gone' } })
+    await endCommandAsMachine(h.store, (await openFreeCommands(h.store))[0]!, {
+      state: 'succeeded',
+      result: { outcome: 'gone' },
+    })
     expect(await h.watched()).toEqual([])
     expect(await h.store.gitWatch.tips(TEST_MACHINE_ID)).toEqual([])
   })

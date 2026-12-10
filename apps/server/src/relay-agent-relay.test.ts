@@ -717,7 +717,7 @@ describe('sessions.stop relay authz', () => {
 
   it('self-stop is free and reports deferredKill for after-reply arming', async () => {
     attachRelayDaemon(registry, machineId, () => {})
-    registry.gateway.routeDaemonFrame(machineId, {
+    await registry.gateway.routeDaemonFrame(machineId, {
       type: 'bind',
       sessionId: asSessionId(sA),
       cmd: 'sh',
@@ -739,11 +739,7 @@ describe('sessions.stop relay authz', () => {
     // Self-stop must not kill inside stopSession; the gate arms kill only after
     // this agentRelayResult is sent (finalizeDeferredStopKill).
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect(
-      (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sA,
-      )?.status,
-    ).toMatch(/hibernated|exited/)
+    expect((await registry.sessionStore.sessions.getSession(sA))?.status).toMatch(/hibernated|exited/)
   })
 
   /**
@@ -753,7 +749,7 @@ describe('sessions.stop relay authz', () => {
   const recordUntilReply = async (sessionId: string) => {
     // The session is live on the relay's machine, as an agent calling it is.
     await attachRelayDaemon(registry, machineId, () => {})
-    registry.gateway.routeDaemonFrame(machineId, {
+    await registry.gateway.routeDaemonFrame(machineId, {
       type: 'bind',
       sessionId: asSessionId(sessionId),
       cmd: 'sh',
@@ -882,14 +878,14 @@ describe('sessions.stop relay authz', () => {
     })
     expect(service).toHaveBeenCalledTimes(1)
     expect(service.mock.calls[0]?.[0]).not.toHaveProperty('selfStop')
-    expect((await registry.modules.sessions.sessionById(sibling))?.status).toMatch(
+    expect((await registry.sessionStore.sessions.getSession(sibling))?.status).toMatch(
       /hibernated|exited/,
     )
   })
 
-  it('issues.stop by a member stops its sibling by desired state, and itself only after the reply', async () => {
+  it('issues.stop stores the sibling parks and defers its own park until after the reply', async () => {
     attachRelayDaemon(registry, machineId, () => {})
-    registry.gateway.routeDaemonFrame(machineId, {
+    await registry.gateway.routeDaemonFrame(machineId, {
       type: 'bind',
       sessionId: asSessionId(sA),
       cmd: 'sh',
@@ -906,10 +902,7 @@ describe('sessions.stop relay authz', () => {
     ).sessionId
     const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
     const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopIssue')
-    const statusOf = async (id: string) =>
-      (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === id,
-      )?.status
+    const statusOf = async (id: string) => (await registry.sessionStore.sessions.getSession(id as SessionId))?.status
     const reply = captureReply(registry, machineId)
     registry.gateway.routeDaemonFrame(machineId, {
       type: 'agentRelayRequest',
@@ -922,20 +915,11 @@ describe('sessions.stop relay authz', () => {
     const r = await reply
     expect(r.ok).toBe(true)
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect(service).not.toHaveBeenCalled()
+    expect(service).toHaveBeenCalledWith(expect.objectContaining({ issueId: A.id, callerSessionId: sA }))
     expect(await statusOf(sibling)).toMatch(/hibernated|exited/)
-    const edits = () =>
-      entry.mock.calls
-        .filter(([env]) => env.command === 'records.session.edit')
-        .map(([env]) => (env.input as { id: string }).id)
-    // After the reply is on the wire: its own desired `stopped`, as itself.
-    for (let i = 0; i < 200 && !edits().includes(sA); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    expect(edits()).toEqual([sibling, sA])
-    for (let i = 0; i < 200 && !/hibernated|exited/.test(String(await statusOf(sA))); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    expect(entry.mock.calls.some(([env]) => env.command === 'effects.create')).toBe(true)
+    await vi.waitFor(async () => expect(await openParkCommands(registry.sessionStore, asSessionId(sA))).toHaveLength(1))
+    expect(await openParkCommands(registry.sessionStore, sibling)).toHaveLength(1)
     expect(await statusOf(sA)).toMatch(/hibernated|exited/)
   })
 

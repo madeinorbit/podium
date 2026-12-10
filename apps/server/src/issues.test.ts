@@ -1,4 +1,3 @@
-import { endCommandAsMachine, openFreeCommands } from './test-support/machine-command-end'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -43,6 +42,7 @@ import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
+import { effectIdOfCommand } from './modules/machine-commands'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { worktreePartition } from './modules/issues/worktree-partition'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -51,6 +51,7 @@ import { memberFacts } from './store/fixtures/test-support'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { captureLogs } from './test-support/capture-logs'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import { endCommandAsMachine, openFreeCommands } from './test-support/machine-command-end'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMailboxRow } from './test-support/seed-issue-mail'
@@ -67,6 +68,7 @@ const AS_OPERATOR = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMem
 
 async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string } = {}) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  await hostMachineRow(store)
   // Issues are placed on a machine that reported their repo (2b803efb5 refuses
   // implicit placement), so the fixture's repo is reported by the host machine.
   // Without an origin its identity is derived from the host and path; a test
@@ -1481,9 +1483,19 @@ describe('IssueService archive cascade to sessions (#133)', () => {
  * work, is the one no automatic path can produce.
  */
 describe('archive frees the worktree, keeping the branch (POD-567)', () => {
-  /** The free is fire-and-forget off a synchronous archive (see `onIssueArchived`)
-   *  — a macrotask lets its repoOp round trips settle before asserting. */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const finish = async (h: Awaited<ReturnType<typeof harness>>, dirty = false) => {
+    const [id] = await openFreeCommands(h.store)
+    expect(id).toBeDefined()
+    const command = (await h.store.machineCommands.get(id!))!
+    expect(JSON.parse(command.bodyJson).forced).not.toBe(true)
+    await endCommandAsMachine(h.store, id!, {
+      state: 'succeeded',
+      result: dirty
+        ? { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] }
+        : { outcome: 'freed', branch: 'issue/x' },
+    })
+    return id!
+  }
 
   const startedIssue = async (h: Awaited<ReturnType<typeof harness>>, title = 'Shipped') => {
     const w = await h.svc.crud.create(h.svc.reports.store.serverWriter, {
@@ -1504,13 +1516,13 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h)
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
     const remove = ops.find((o) => o.op === 'worktreeRemove')
-    expect(remove?.cwd).toBe('/r') // the repo, with the worktree path as an arg
-    expect(remove?.args).toEqual({ path: '/r/.worktrees/issue-x' }) // NO force, ever
+    expect(remove).toBeUndefined()
     expect(
       (await h.store.events.listEventsSince(0, { kinds: ['issue.worktree_freed'] })).length,
     ).toBe(1)
@@ -1527,7 +1539,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Archived, not stopped')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
 
     const audit = (await h.store.issues.listIssueComments(id)).find((c) =>
       c.body.includes('freed worktree'),
@@ -1548,7 +1560,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     expect(
       (await h.svc.attention.sweepAutoArchive(readAtMs + 8 * 24 * 3600_000)).map((w) => w.id),
     ).toEqual([id])
-    await settle()
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
@@ -1562,7 +1574,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Waiting on merge')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBeNull()
     expect((await h.svc.reports.get(id))!.branch).toBe('issue/x')
@@ -1574,16 +1586,13 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Half-finished')
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    const commandId = await finish(h, true)
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
-    const refused = await h.store.events.listEventsSince(0, {
-      kinds: ['issue.worktree_free_refused'],
+    expect(await h.store.effects.get(effectIdOfCommand(commandId)!)).toMatchObject({
+      status: 'failed', error: { code: 'kept-dirty' }, result: { changes: [' M src/unsaved.ts'] },
     })
-    expect(refused.length).toBe(1)
-    // The reason travels with it — "why is this directory still here" is answerable.
-    expect(JSON.stringify(refused[0]!.payload)).toContain('unsaved.ts')
   })
 
   it('refuses while a live session from ANOTHER issue is sitting in the path', async () => {
@@ -1602,9 +1611,15 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
       ...sess('/r/.worktrees/issue-x'),
       issueId: other.id,
     } as unknown as SessionMeta)
+    await seedRows(h.store, async () => await h.store.sessions.insertSession(fixtureWriteScope(), {
+      id: asSessionId('squatter'), ownerUserId: firstAdminMemberId(), agentKind: 'shell',
+      cwd: '/r/.worktrees/issue-x', title: 'Squatter', name: null, originKind: 'spawn',
+      conversationId: null, resumeKind: null, resumeValue: null, status: 'live', exitCode: null,
+      durableLabel: 'squatter', createdAt: '2026-06-30T00:00:00.000Z', lastActiveAt: '2026-06-30T00:00:00.000Z',
+      lastResumedAt: null, machineId: h.store.hostMachine!.id, issueId: other.id, archived: false, workState: null,
+    } as never))
 
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
 
     // Not even inspected: the guard runs before any git op on the path.
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
@@ -1625,7 +1640,6 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     const id = await startedIssue(h, 'Done, awaiting review')
 
     await h.svc.crud.close(h.svc.reports.store.serverWriter, id)
-    await settle()
 
     expect((await h.svc.reports.get(id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(ops.some((o) => o.op === 'worktreeRemove')).toBe(false)
@@ -1636,12 +1650,11 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
     recordOps(h)
     const id = await startedIssue(h)
     await h.svc.attention.archive(h.svc.reports.store.serverWriter, id)
-    await settle()
+    await finish(h)
     await h.svc.crud.update(h.svc.reports.store.serverWriter, id, { archived: false })
     const afterUnarchive = recordOps(h) // a fresh recorder — starts empty
 
     await h.svc.crud.update(h.svc.reports.store.serverWriter, id, { archived: true })
-    await settle()
 
     // Nothing left to free: no git op, no refusal event.
     expect(afterUnarchive.length).toBe(0)
@@ -7194,7 +7207,29 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
 
   const seedGcSessions = async (store: SessionStore, sessions: SessionMeta[]) => {
     await seedRows(store, async () => {
-      for (const meta of sessions) await store.sessions.insertSession(fixtureWriteScope(), { id: meta.sessionId, ownerUserId: firstAdminMemberId(), agentKind: meta.agentKind, cwd: meta.cwd, title: 'Session', name: null, originKind: 'spawn', conversationId: null, resumeKind: null, resumeValue: null, status: meta.status, exitCode: null, durableLabel: meta.sessionId, createdAt: CLOSED_AT, lastActiveAt: CLOSED_AT, lastResumedAt: null, machineId: meta.machineId!, archived: false, workState: null, issueId: meta.issueId } as never)
+      for (const meta of sessions)
+        await store.sessions.insertSession(fixtureWriteScope(), {
+          id: meta.sessionId,
+          ownerUserId: firstAdminMemberId(),
+          agentKind: meta.agentKind,
+          cwd: meta.cwd,
+          title: 'Session',
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: meta.status,
+          exitCode: null,
+          durableLabel: meta.sessionId,
+          createdAt: CLOSED_AT,
+          lastActiveAt: CLOSED_AT,
+          lastResumedAt: null,
+          machineId: meta.machineId!,
+          archived: false,
+          workState: null,
+          issueId: meta.issueId,
+        } as never)
     })
   }
 
@@ -7259,7 +7294,10 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     expect((await h.svc.reports.get(id))!.worktreePath).toBe(path)
     const free = (await openFreeCommands(h.store))[0]!
     expect(JSON.parse((await h.store.machineCommands.get(free))!.bodyJson).forced).not.toBe(true)
-    await endCommandAsMachine(h.store, free, { state: 'succeeded', result: { outcome: 'freed', branch: `issue/${id}` } })
+    await endCommandAsMachine(h.store, free, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: `issue/${id}` },
+    })
     expect((await h.svc.reports.get(id))!.branch).toBe(`issue/${id}`)
     const remove = ops.find((o) => o.op === 'worktreeRemove')
     expect(remove).toBeUndefined()
@@ -7278,7 +7316,10 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
 
     expect(result.outcome).toBe('asked')
     const free = (await openFreeCommands(h.store))[0]!
-    await endCommandAsMachine(h.store, free, { state: 'succeeded', result: { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] } })
+    await endCommandAsMachine(h.store, free, {
+      state: 'succeeded',
+      result: { outcome: 'kept-dirty', changes: [' M src/unsaved.ts'] },
+    })
     expect((await h.svc.reports.get(id))!.worktreePath).not.toBeNull()
     expect(
       (await h.store.events.listEventsSince(0, { kinds: ['issue.worktree_free_refused'] })).length,
@@ -7489,7 +7530,18 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const h = await gcHarness({ mode: 'auto', afterDays: 14 })
     const remote = asMachineId('gc-observed-remote')
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
-    await seedRows(h.store, async () => await h.store.machines.upsertMachine({ id: remote, name: 'remote-box', hostname: 'remote-box', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } }))
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.machines.upsertMachine({
+          id: remote,
+          name: 'remote-box',
+          hostname: 'remote-box',
+          tokenHash: 'test',
+          ownerUserId: firstAdminMemberId(),
+          assignment: { server: false, agentExecution: true },
+        }),
+    )
     const pinned = await closedIssueWithCheckout(h, {
       title: 'Remote observation',
       machineId: remote,
@@ -7537,7 +7589,18 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       sessions,
     )
     const remote = asMachineId('gc-shared-path-remote')
-    await seedRows(h.store, async () => await h.store.machines.upsertMachine({ id: remote, name: 'remote-box', hostname: 'remote-box', tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: false, agentExecution: true } }))
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.machines.upsertMachine({
+          id: remote,
+          name: 'remote-box',
+          hostname: 'remote-box',
+          tokenHash: 'test',
+          ownerUserId: firstAdminMemberId(),
+          assignment: { server: false, agentExecution: true },
+        }),
+    )
     const path = '/r/.worktrees/shared'
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
     const occupied = await closedIssueWithCheckout(h, {
@@ -8112,7 +8175,10 @@ describe('landing verdict over real git (POD-2151)', () => {
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
       const store = r.svc.reports.store.d.store
-      await endCommandAsMachine(store, (await openFreeCommands(store))[0]!, { state: 'succeeded', result: { outcome: 'gone' } })
+      await endCommandAsMachine(store, (await openFreeCommands(store))[0]!, {
+        state: 'succeeded',
+        result: { outcome: 'gone' },
+      })
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)
       expect((await r.svc.reports.get(r.id))!.gitState).toMatchObject({ merged: true, ahead: 0 })
@@ -8122,7 +8188,19 @@ describe('landing verdict over real git (POD-2151)', () => {
         systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
       )
       expect(cleaned.ok).toBe(true)
-      await endCommandAsMachine(store, (await store.machineCommands.openOfKind(store.hostMachine!.id, 'issue.cleanup'))[0]!.id, { state: 'succeeded', result: { outcome: 'removed', worktreeRemoved: false, branchDeleted: true, branch: (await store.issues.getIssue(r.id))!.branch } })
+      await endCommandAsMachine(
+        store,
+        (await store.machineCommands.openOfKind(store.hostMachine!.id, 'issue.cleanup'))[0]!.id,
+        {
+          state: 'succeeded',
+          result: {
+            outcome: 'removed',
+            worktreeRemoved: false,
+            branchDeleted: true,
+            branch: (await store.issues.getIssue(r.id))!.branch,
+          },
+        },
+      )
       expect((await r.svc.reports.store.row(r.id))?.branch).toBeNull()
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)

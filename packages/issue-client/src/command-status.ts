@@ -229,7 +229,12 @@ export async function removeWorktree(
   await submitNow(
     client as SyncSubmitTransport,
     'effects.create',
-    { id, kind: worktreeFreeStatus.kind, target: { kind: 'issue', id: issueId }, input: forced ? { forced: true } : {} },
+    {
+      id,
+      kind: worktreeFreeStatus.kind,
+      target: { kind: 'issue', id: issueId },
+      input: forced ? { forced: true } : {},
+    },
     { action: 'remove the worktree' },
   )
   if (waitSeconds === undefined) {

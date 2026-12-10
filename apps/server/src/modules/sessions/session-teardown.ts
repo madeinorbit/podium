@@ -297,7 +297,11 @@ export class SessionTeardown {
   async finalizeDeferredStopKill(sessionId: SessionId): Promise<void> {
     const row = await this.ports.store.sessions.getSession(sessionId)
     if (!row || row.deletedAt || (row.status !== 'hibernated' && row.status !== 'exited')) return
-    await stopSessionRows(this.ports, { sessionId, force: row.stopReason === 'forced', askedBy: { actor: `session:${sessionId}`, onBehalfOf: row.ownerUserId ?? null } })
+    await stopSessionRows(this.ports, {
+      sessionId,
+      force: row.stopReason === 'forced',
+      askedBy: { actor: `session:${sessionId}`, onBehalfOf: row.ownerUserId ?? null },
+    })
   }
 
   async stopIssue(

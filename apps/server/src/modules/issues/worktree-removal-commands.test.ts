@@ -290,7 +290,13 @@ describe('cleanup on rows', () => {
   })
   it('includes a tombstoned session whose process removal has not ended', async () => {
     await session(S, { deletedAt: AT, status: 'exited' })
-    await createMachineCommand(store, { id: 'removal-still-running', machineId: M, kind: 'session.remove', partition: `session:${S}`, body: { sessionId: S } })
+    await createMachineCommand(store, {
+      id: 'removal-still-running',
+      machineId: M,
+      kind: 'session.remove',
+      partition: `session:${S}`,
+      body: { sessionId: S },
+    })
     const id = await ask()
     expect((await getMachineCommand(store, id))?.body).toMatchObject({ sessionIds: [S] })
   })
@@ -416,7 +422,9 @@ describe('stops and frees on rows', () => {
         body: { sessionId: `blocking-${n}` },
       })
     await endCommandAsMachine(store, park.id, { state: 'succeeded' })
-    const effects = await store.effects.getMany((await store.effects.liveOnTargets([{ kind: 'issue', id: I }])).map(effect => effect.id))
+    const effects = await store.effects.getMany(
+      (await store.effects.liveOnTargets([{ kind: 'issue', id: I }])).map((effect) => effect.id),
+    )
     expect(
       effects.some(
         (effect) => effect.status === 'failed' && effect.error?.code === 'partition-backlog-full',
@@ -426,20 +434,36 @@ describe('stops and frees on rows', () => {
   it('a revoked machine refuses the shell follow-up as a named shortfall', async () => {
     await session(S, { agentKind: 'shell', resumeKind: null, resumeValue: null })
     await stopSessionRows(ports(), { sessionId: S })
-    await endCommandAsMachine(store, (await commands('session.park'))[0]!.id, { state: 'succeeded' })
+    await endCommandAsMachine(store, (await commands('session.park'))[0]!.id, {
+      state: 'succeeded',
+    })
     const free = (await commands('worktree.free'))[0]!
     await store.machines.revokeMachine(M)
-    await endCommandAsMachine(store, free.id, { state: 'succeeded', result: { outcome: 'freed', branch: 'issue/test' } })
-    expect(await store.effects.get(effectIdOfCommand(free.id)!)).toMatchObject({ status: 'failed', error: { code: 'shell-removal-refused' } })
+    await endCommandAsMachine(store, free.id, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/test' },
+    })
+    expect(await store.effects.get(effectIdOfCommand(free.id)!)).toMatchObject({
+      status: 'failed',
+      error: { code: 'shell-removal-refused' },
+    })
     expect((await row()).worktreePath).toBeNull()
   })
   it('a failed park leaves a visible reason and never asks the daemon to free', async () => {
-    await session(); await stopSessionRows(ports(), { sessionId: S })
+    await session()
+    await stopSessionRows(ports(), { sessionId: S })
     const park = (await commands('session.park'))[0]!
     await endCommandAsMachine(store, park.id, { state: 'failed', reason: 'process-not-ended' })
     expect(await commands('worktree.free')).toHaveLength(0)
-    const records = await store.effects.getMany((await store.effects.liveOnTargets([{ kind: 'issue', id: I }])).map(effect => effect.id))
-    expect(records).toContainEqual(expect.objectContaining({ status: 'failed', error: expect.objectContaining({ code: 'park-failed' }) }))
+    const records = await store.effects.getMany(
+      (await store.effects.liveOnTargets([{ kind: 'issue', id: I }])).map((effect) => effect.id),
+    )
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        status: 'failed',
+        error: expect.objectContaining({ code: 'park-failed' }),
+      }),
+    )
   })
   it('free and cleanup publish only issue id and flags', () => {
     expect(
@@ -456,7 +480,10 @@ describe('stops and frees on rows', () => {
     ).toEqual({ issueId: I })
   })
   it('every role knows both kinds and end handlers, including the worker ledger', async () => {
-    const worker = recordWritingStores(store.database, { now: Date.now, effectExecutors: { get: () => undefined } })
+    const worker = recordWritingStores(store.database, {
+      now: Date.now,
+      effectExecutors: { get: () => undefined },
+    })
     await worker.store(store.workspaceId)
     for (const kind of ['worktree.free', 'issue.cleanup']) {
       expect(machineCommandKinds.get(kind)?.status).toBeDefined()

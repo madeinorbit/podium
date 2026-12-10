@@ -90,8 +90,8 @@ import {
   writingAgentOf,
 } from '../effects/writer'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import type { IssueCaller } from './command-ctx'
-import { type AnyIssueCommandDef, issueRegistry } from './registry'
+import { commandAccess, type IssueCaller } from './command-ctx'
+import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './registry'
 import { isIssueNotFound } from './service/not-found'
 import { IssueRefusal, isIssueForbidden, isIssueRefusal } from './service/refusal'
 import { issueTarget } from './sync-write'
@@ -387,8 +387,19 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
       force: input.force,
       callerSessionId: writingAgentOf(record),
     })
-    if (!result.ok) return { status: 'failed', error: { code: 'refused', message: result.reason ?? 'Stop refused' }, result }
-    return { status: 'succeeded', result: { ...result, ...(result.deferredKill ? { selfStopPending: true, force: input.force === true } : {}) } }
+    if (!result.ok)
+      return {
+        status: 'failed',
+        error: { code: 'refused', message: result.reason ?? 'Stop refused' },
+        result,
+      }
+    return {
+      status: 'succeeded',
+      result: {
+        ...result,
+        ...(result.deferredKill ? { selfStopPending: true, force: input.force === true } : {}),
+      },
+    }
   }
 
   const stop: EffectExecutor<IssueStopInput> = {
@@ -539,6 +550,7 @@ export function issueWorkEffectPort(
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
       if (name === 'cleanup') {
+        await guardIssueCommand(caller, commandAccess(modules.issues), name, defOf(name), { id: issueId })
         const refusal = await modules.issues.gitWorkflow.answerWithoutMachine('cleanup', issueId)
         if (refusal !== undefined) return refusal
       }

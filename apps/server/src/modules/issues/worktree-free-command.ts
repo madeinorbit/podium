@@ -116,7 +116,9 @@ const parseBody = (bodyJson: string): unknown => {
 async function openFrees(
   store: SessionStore,
   machineId: MachineId,
-): Promise<{ id: string; kind: string; issueId: string | undefined; worktreePath: string | undefined }[]> {
+): Promise<
+  { id: string; kind: string; issueId: string | undefined; worktreePath: string | undefined }[]
+> {
   return (
     await Promise.all(
       [WORKTREE_FREE_KIND, 'issue.cleanup'].map(async (kind) =>
@@ -183,7 +185,11 @@ async function planFree(
     const runs = await store.machineCommands.openOfKind(machineId, SESSION_RUN_KIND)
     if (runs.some((run) => partitions.has(run.partition))) return 'starting'
   }
-  if ((await openFrees(store, machineId)).some((free) => free.kind === WORKTREE_FREE_KIND && free.issueId === issueId)) {
+  if (
+    (await openFrees(store, machineId)).some(
+      (free) => free.kind === WORKTREE_FREE_KIND && free.issueId === issueId,
+    )
+  ) {
     return 'open'
   }
   return {
@@ -283,7 +289,15 @@ export async function freeWorktreeIfUnused(
       })
     } catch (err) {
       if (!(err instanceof MachineCommandRefusedError)) throw err
-      await recordFreeFailure(store, planned.machineId, issueId, planned.body, opts, err.refusal, err.message)
+      await recordFreeFailure(
+        store,
+        planned.machineId,
+        issueId,
+        planned.body,
+        opts,
+        err.refusal,
+        err.message,
+      )
       return 'refused'
     }
     return 'stored'
@@ -291,14 +305,46 @@ export async function freeWorktreeIfUnused(
 }
 
 /** A refused follow-up still has a visible result, in its flow's transaction. */
-async function recordFreeFailure(store: SessionStore, machineId: MachineId, issueId: IssueId, body: unknown, opts: FreeWorktreeOptions, reason: string, message: string, effectId = mintCommandEffectId()): Promise<void> {
+async function recordFreeFailure(
+  store: SessionStore,
+  machineId: MachineId,
+  issueId: IssueId,
+  body: unknown,
+  opts: FreeWorktreeOptions,
+  reason: string,
+  message: string,
+  effectId = mintCommandEffectId(),
+): Promise<void> {
   const issue = await store.issues.getIssue(issueId)
-  if (!issue || issue.deletedAt || await store.effects.get(effectId)) return
-  await commandEndedContext(store).ledger.writes.system('issues.server').commit({ write: async scope => {
-    const now = Date.now()
-    await store.effects.insert(scope, { id: effectId, kind: WORKTREE_FREE_KIND, target: { kind: 'issue', id: issueId }, input: body, machineId, deadlineAt: undefined, createdBy: opts.onBehalfOf ?? null, actor: opts.actor ?? null }, now)
-    await store.effects.settle(scope, effectId, 'failed', { error: { code: reason, message } }, now)
-  } })
+  if (!issue || issue.deletedAt || (await store.effects.get(effectId))) return
+  await commandEndedContext(store)
+    .ledger.writes.system('issues.server')
+    .commit({
+      write: async (scope) => {
+        const now = Date.now()
+        await store.effects.insert(
+          scope,
+          {
+            id: effectId,
+            kind: WORKTREE_FREE_KIND,
+            target: { kind: 'issue', id: issueId },
+            input: body,
+            machineId,
+            deadlineAt: undefined,
+            createdBy: opts.onBehalfOf ?? null,
+            actor: opts.actor ?? null,
+          },
+          now,
+        )
+        await store.effects.settle(
+          scope,
+          effectId,
+          'failed',
+          { error: { code: reason, message } },
+          now,
+        )
+      },
+    })
 }
 
 /**
@@ -379,7 +425,17 @@ onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
   if (!body.success || body.data.stop) return
   const intent = body.data.freeWorktree
   if (command.state !== 'succeeded') {
-    if (intent && ['failed', 'unknown', 'expired'].includes(command.state)) await recordFreeFailure(store, command.machineId, intent.issueId as IssueId, { issueId: intent.issueId, forced: intent.forced }, { actor: intent.actor, onBehalfOf: intent.onBehalfOf as UserId | undefined }, 'park-failed', 'The session could not be stopped, so the worktree was kept.', `eff_free-after-${command.id}`)
+    if (intent && ['failed', 'unknown', 'expired'].includes(command.state))
+      await recordFreeFailure(
+        store,
+        command.machineId,
+        intent.issueId as IssueId,
+        { issueId: intent.issueId, forced: intent.forced },
+        { actor: intent.actor, onBehalfOf: intent.onBehalfOf as UserId | undefined },
+        'park-failed',
+        'The session could not be stopped, so the worktree was kept.',
+        `eff_free-after-${command.id}`,
+      )
     return
   }
   if (intent) {

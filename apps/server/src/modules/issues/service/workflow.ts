@@ -35,7 +35,11 @@ import { MachineCommandRefusedError } from '../../machine-commands'
 import { BRANCH_START_BY_MS, type StartTransfer } from '../branch-transfer'
 import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
-import { cancelIssueWorktreeFrees, freeOptionsOf, freeWorktreeIfUnused } from '../worktree-free-command'
+import {
+  cancelIssueWorktreeFrees,
+  freeOptionsOf,
+  freeWorktreeIfUnused,
+} from '../worktree-free-command'
 import { cleanupRefusal, orderWorktreeRemoval } from '../worktree-remove-command'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueStore } from './core'
@@ -137,7 +141,10 @@ export class IssueGitWorkflowModule {
     // Capability methods are also handed to lifecycle ports as callbacks. Keep
     // the module as the receiver so its per-instance timers and git-attribution
     // maps can never fall through to undefined or leak into module-global state.
-    this.worktreeGc = new IssueWorktreeGcModule(store, async (id, principal, opts) => await this.freeWorktreeKeepBranch(id, principal, opts))
+    this.worktreeGc = new IssueWorktreeGcModule(
+      store,
+      async (id, principal, opts) => await this.freeWorktreeKeepBranch(id, principal, opts),
+    )
     // A closed issue's free is a machine command (POD-7674): its result is applied here, in
     // the transaction that ended it, in the process where it ended.
 
@@ -976,11 +983,10 @@ export class IssueGitWorkflowModule {
     worktreeFreed: boolean | 'asked'
   }> {
     const row = await this.store.rowOrThrow(id)
-    const result = await freeWorktreeIfUnused(
-      this.store.d.store,
-      row.id,
-      { ...freeOptionsOf(principal, opts?.force), ...(opts?.job ? { job: opts.job } : {}) },
-    )
+    const result = await freeWorktreeIfUnused(this.store.d.store, row.id, {
+      ...freeOptionsOf(principal, opts?.force),
+      ...(opts?.job ? { job: opts.job } : {}),
+    })
     return {
       ok: result === 'stored' || result === 'open' || result === 'no-worktree',
       output: result === 'stored' || result === 'open' ? 'worktree removal asked' : result,

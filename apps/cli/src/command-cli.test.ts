@@ -179,7 +179,9 @@ describe('podium issue remove-worktree', () => {
   it('--force asks the machine to discard changes while keeping the branch', async () => {
     const { client, submitted } = fakeServer({ id: '', status: 'pending' })
     await runIssueCliOutcome(['remove-worktree', 'POD-1', '--force'], client)
-    expect(submitted[0]).toMatchObject({ input: { kind: 'worktree.free', input: { forced: true } } })
+    expect(submitted[0]).toMatchObject({
+      input: { kind: 'worktree.free', input: { forced: true } },
+    })
   })
 
   it('--wait exits with how it ended', async () => {

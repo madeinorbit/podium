@@ -62,14 +62,20 @@ export async function planWorktreeRemoval(
     }
   // A deleted session is absent from the live path query, but its process may still be
   // ending in another partition. Carry it until its session.remove has ended (POD-8066).
-  const sessionIds = new Set(sessions.map(session => session.id))
-  if (issue.worktreePath) for (const removal of await store.machineCommands.openOfKind(machineId, 'session.remove')) {
-    const id = removal.partition.startsWith('session:') ? removal.partition.slice(8) : undefined
-    if (!id) continue
-    const row = await store.sessions.getSession(id as import('@podium/model').SessionId)
-    if (row && isMemberCwd(issue.worktreePath, row.cwd)) sessionIds.add(row.id)
-  }
-  if (sessionIds.size > WORKTREE_FREE_SESSIONS_MAX) return { kind: 'conflict', message: 'Too many sessions use this worktree to remove it safely. Remove unused sessions, then try again.' }
+  const sessionIds = new Set(sessions.map((session) => session.id))
+  if (issue.worktreePath)
+    for (const removal of await store.machineCommands.openOfKind(machineId, 'session.remove')) {
+      const id = removal.partition.startsWith('session:') ? removal.partition.slice(8) : undefined
+      if (!id) continue
+      const row = await store.sessions.getSession(id as import('@podium/model').SessionId)
+      if (row && isMemberCwd(issue.worktreePath, row.cwd)) sessionIds.add(row.id)
+    }
+  if (sessionIds.size > WORKTREE_FREE_SESSIONS_MAX)
+    return {
+      kind: 'conflict',
+      message:
+        'Too many sessions use this worktree to remove it safely. Remove unused sessions, then try again.',
+    }
   return {
     machineId,
     partition: issue.worktreePath

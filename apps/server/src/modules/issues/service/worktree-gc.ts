@@ -9,7 +9,11 @@ import { isIssueRefusal } from './refusal'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-type FreeWorktree = (id: string, principal: CommandPrincipal, opts?: { job?: string }) => Promise<{ ok: boolean; output: string; worktreeFreed: boolean | 'asked' }>
+type FreeWorktree = (
+  id: string,
+  principal: CommandPrincipal,
+  opts?: { job?: string },
+) => Promise<{ ok: boolean; output: string; worktreeFreed: boolean | 'asked' }>
 
 type ReleaseWorktreeResult = { asked: true } | { asked: false; reason?: string }
 
@@ -19,7 +23,10 @@ type ReleaseWorktreeResult = { asked: true } | { asked: false; reason?: string }
  * background-job revalidation, candidate selection, and unattended-release refusal.
  */
 export class IssueWorktreeGcModule {
-  constructor(private readonly store: IssueStore, private readonly freeWorktreeKeepBranch: FreeWorktree) {}
+  constructor(
+    private readonly store: IssueStore,
+    private readonly freeWorktreeKeepBranch: FreeWorktree,
+  ) {}
 
   /**
    * Give a finished issue's disk back without force and only when no live
@@ -34,7 +41,7 @@ export class IssueWorktreeGcModule {
     const row = await this.store.rowOrThrow(id)
     const worktreePath = row.worktreePath
     // A planned worktree is not made yet (POD-8068): nothing to release.
-    if (!worktreePath || row.worktreePendingSince || !this.store.isClosed(row)) return { asked: false }
+    if (!worktreePath || row.worktreePendingSince) return { asked: false }
     const result = await this.freeWorktreeKeepBranch(row.id, principal, job ? { job } : undefined)
     if (result.ok && result.worktreeFreed) return { asked: true }
     return await this.refuseRelease(row, worktreePath, result.output)
@@ -196,6 +203,7 @@ export class IssueWorktreeGcModule {
    * live path occupancy before proposing or releasing anything.
    */
   async tryObserved(observed: WorktreeGcObservation, nowMs: number, principal: CommandPrincipal) {
+    return await this.store.d.store.transact(async () => {
     const policy = (await this.store.d.getSettings()).worktreeGc
     if (
       policy.mode === 'off' ||
@@ -239,6 +247,7 @@ export class IssueWorktreeGcModule {
     const result = await this.releaseWorktreeIfIdle(row.id, principal, 'worktree-gc')
     if (result.asked) return { outcome: 'asked' as const }
     return { outcome: 'refused' as const, reason: result.reason ?? 'not released' }
+    })
   }
 
   private async refuseRelease(row: IssueRow, worktreePath: string, reason: string) {
