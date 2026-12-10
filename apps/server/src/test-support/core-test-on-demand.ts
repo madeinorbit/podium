@@ -10,6 +10,10 @@ import type { WorkspaceHostCounts } from '../workspace-host'
 export const ON_DEMAND_WORKSPACES_ENV = 'PODIUM_CORE_TEST_WORKSPACES'
 /** How long a loaded workspace with no hold stays loaded in such a Core. */
 export const ON_DEMAND_IDLE_DROP_MS_ENV = 'PODIUM_CORE_TEST_IDLE_DROP_MS'
+/** How long a failed load is refused before the next try, in ms (default the server's). */
+export const ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV = 'PODIUM_CORE_TEST_FAILED_LOAD_BACKOFF_MS'
+/** `<workspace id>:<count>`: the live load of that workspace fails at the end of `hydrate`. */
+export const ON_DEMAND_HYDRATE_FAILS_ENV = 'PODIUM_CORE_TEST_HYDRATE_FAILS'
 
 export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId[] | undefined {
   const named = env[ON_DEMAND_WORKSPACES_ENV]
@@ -57,6 +61,16 @@ export type CoreWorkspaceOp =
   | { op: 'pairingCode'; workspaceId: string }
   /** A shell session of the workspace on `machineId`, created by its live registry here. */
   | { op: 'createSession'; workspaceId: string; machineId: string }
+  /**
+   * A commit of the workspace whose application throws, in this process: the store marks the
+   * workspace unhealthy (design point 17).
+   */
+  | { op: 'failCommit'; workspaceId: string }
+  /**
+   * Open a transaction of the workspace here, write one row in it, and keep it open for `ms`
+   * (acceptance 10): answers once the row is written, while the transaction still holds.
+   */
+  | { op: 'holdWrite'; workspaceId: string; ms: number }
   /** What this process holds now. */
   | { op: 'hosts' }
 
@@ -67,4 +81,18 @@ export interface CoreWorkspaceHosts {
   readonly registriesConstructed: number
   /** Recovery passes run by each live composition, by workspace. */
   readonly recoveryPasses: Readonly<Record<string, number>>
+  /** `StoreDatabase` stores open in this process. */
+  readonly stores: number
+  /** Wake-up listeners of each on-demand workspace in this process's hub. */
+  readonly wakeUpSubscribers: Readonly<Record<string, number>>
+  /** Intervals running in this process (set and not cleared), counted from its start. */
+  readonly intervals: number
+  /** Loads whose `hydrate` the test made throw, so far. */
+  readonly hydrateFaults: number
+  /** Every drop and drain of this process so far, in order: which host, which workspace, why. */
+  readonly dropped: readonly {
+    readonly host: 'data' | 'live'
+    readonly id: string
+    readonly reason: string
+  }[]
 }

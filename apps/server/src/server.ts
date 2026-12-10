@@ -860,6 +860,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     compose: async (id) => await composeData(serverProcess, id),
     exists: workspaceExists,
     idleDropMs,
+    ...(opts.failedLoadBackoffMs === undefined
+      ? {}
+      : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
   })
   // THE LIVE HOST, only with the `machine` role: a workspace's live composition holds its data
   // composition (a `'live'` hold) and builds the registry and its repos on it.
@@ -880,6 +883,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         },
         exists: workspaceExists,
         idleDropMs,
+        ...(opts.failedLoadBackoffMs === undefined
+          ? {}
+          : { failedLoadBackoffMs: opts.failedLoadBackoffMs }),
       })
     : undefined
   /** A work hold on a live workspace, or undefined when it is closing here. */

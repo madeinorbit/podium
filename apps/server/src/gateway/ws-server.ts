@@ -559,6 +559,13 @@ export function attachWebSockets(
           auth.releaseBinding?.(request, { linger: false })
           return new Response('Not Found', { status: binding.refused.status })
         }
+        // A stream's credential is a view grant, held in memory by the transport of the live
+        // composition that issued it: a workspace not live here has none, and is not loaded
+        // for a dial it would refuse (design point 4).
+        if (!hosts.live.loaded(binding.workspaceId)) {
+          auth.releaseBinding?.(request, { linger: false })
+          return new Response('Unauthorized', { status: 401 })
+        }
         const holds = await holdLiveFor(request, binding.workspaceId)
         if (holds instanceof Response) return holds
         const transport = deps.desktopStreamsOf(holds.liveHold.workspace)

@@ -64,10 +64,15 @@ import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-machine-queries'
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
-import { ON_DEMAND_IDLE_DROP_MS_ENV, onDemandWorkspaces } from './core-test-on-demand'
+import {
+  ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
+  ON_DEMAND_HYDRATE_FAILS_ENV,
+  ON_DEMAND_IDLE_DROP_MS_ENV,
+  onDemandWorkspaces,
+} from './core-test-on-demand'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestShipping } from './core-test-shipping'
-import { runWorkspaceOp } from './core-test-workspaces'
+import { countIntervals, failHydrate, runWorkspaceOp, watchHostDrops } from './core-test-workspaces'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -236,6 +241,10 @@ if (!storeIsSecondWriter(storeAt)) {
   await booting.close()
 }
 const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
+const failedLoadBackoffMs = Number(process.env[ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV])
+if (onDemand !== undefined) countIntervals()
+const hydrateFails = process.env[ON_DEMAND_HYDRATE_FAILS_ENV]?.split(':')
+if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1))
 
 // Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
 // server names no workspace (POD-8102): the fixture holds the one its tests use for the whole
@@ -246,11 +255,16 @@ const startingServer = startServer({
   trustedProxyHops: 1,
   ...(onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
   ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
+  ...(Number.isFinite(failedLoadBackoffMs) && failedLoadBackoffMs >= 0
+    ? { failedLoadBackoffMs }
+    : {}),
   // The fixture's own effect runner replaces the server's (core-test-effects.ts).
   ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
 })
+// Every drop and drain, with its reason, for the on-demand tests (POD-8102).
+void startingServer.then(watchHostDrops, () => undefined)
 // Install before the boot's first worker scan can deliver a persisted push.
 const attentionPush =
   process.env.PODIUM_CORE_TEST_ATTENTION_PUSH === '1'

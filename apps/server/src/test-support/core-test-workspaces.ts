@@ -12,10 +12,54 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { createMachineCommand, getMachineCommand } from '../modules/machine-commands/commands'
 import { SessionRegistry } from '../relay'
 import type { startServer } from '../server'
-import type { CoreWorkspaceHosts, CoreWorkspaceOp } from './core-test-on-demand'
+import { postCommit } from '../store/executor/executor'
+import {
+  type CoreWorkspaceHosts,
+  type CoreWorkspaceOp,
+  onDemandWorkspaces,
+} from './core-test-on-demand'
 import { cookieOf } from './test-identity'
 
 type Server = Awaited<ReturnType<typeof startServer>>
+
+const dropped: { host: 'data' | 'live'; id: string; reason: string }[] = []
+
+const running = new Set<unknown>()
+/**
+ * Count the intervals this process sets and clears, from now on (acceptance 6: a failed load
+ * leaves none running). Call once, before the server starts.
+ */
+export function countIntervals(): void {
+  const set = globalThis.setInterval
+  const clear = globalThis.clearInterval
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    const timer = set(...args)
+    running.add(timer)
+    return timer
+  }) as typeof setInterval
+  globalThis.clearInterval = ((timer?: Parameters<typeof clearInterval>[0]) => {
+    running.delete(timer)
+    clear(timer)
+  }) as typeof clearInterval
+}
+
+let hydrateFaults = 0
+/** The live loads of `workspaceId` fail at the end of `hydrate`, `count` times (acceptance 6). */
+export function failHydrate(workspaceId: string, count: number): void {
+  let left = count
+  SessionRegistry.hydrateFaultForTests = (id) => {
+    if (id !== workspaceId || left <= 0) return undefined
+    left -= 1
+    hydrateFaults += 1
+    return new Error('core test: this load fails at the end of hydrate')
+  }
+}
+
+/** Record every drop and drain of the process's hosts, for the `hosts` op. Call once, at start. */
+export function watchHostDrops(server: Server): void {
+  server.hosts.data.onDropped((id, reason) => dropped.push({ host: 'data', id, reason }))
+  server.hosts.live?.onDropped((id, reason) => dropped.push({ host: 'live', id, reason }))
+}
 
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {
   if (op.op === 'hosts') return hostsOf(server)
@@ -100,6 +144,52 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       held.release()
     }
   }
+  if (op.op === 'holdWrite') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    const { store } = held.workspace
+    let wrote: () => void = () => undefined
+    const written = new Promise<void>((resolve) => {
+      wrote = resolve
+    })
+    const transaction = store
+      .transact(async () => {
+        await store.effects.insert(
+          fixtureWriteScope(),
+          {
+            id: `eff_hold_${crypto.randomUUID()}`,
+            kind: 'machine.scan',
+            target: { kind: 'machine', id: 'mac_core_test_hold' },
+            input: { deep: false },
+            deadlineAt: undefined,
+            createdBy: null,
+          },
+          Date.now(),
+        )
+        wrote()
+        await new Promise((resolve) => setTimeout(resolve, op.ms))
+      })
+      .finally(() => held.release())
+    transaction.catch(() => undefined)
+    await Promise.race([written, transaction])
+    return 'holding'
+  }
+  if (op.op === 'failCommit') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      return await held.workspace.store
+        .transact(() => {
+          postCommit().applyCommit(() => {
+            throw new Error('core test: this commit application fails')
+          }, 'core-test')
+        })
+        .then(
+          () => 'applied',
+          (error: unknown) => (error instanceof Error ? error.name : String(error)),
+        )
+    } finally {
+      held.release()
+    }
+  }
   if (op.op === 'signOut' || op.op === 'disableMember') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
@@ -155,5 +245,15 @@ function hostsOf(server: Server): CoreWorkspaceHosts {
     recoveryPasses: Object.fromEntries(
       liveIds.map((id) => [id, live?.loaded(id)?.registry.recoveryPasses ?? 0]),
     ),
+    dropped: [...dropped],
+    stores: server.database.workspaceDiagnostics.stores,
+    wakeUpSubscribers: Object.fromEntries(
+      (onDemandWorkspaces(process.env) ?? []).map((id) => [
+        id,
+        server.database.wakeUps.subscriberCount(asWorkspaceId(id)),
+      ]),
+    ),
+    intervals: running.size,
+    hydrateFaults,
   }
 }

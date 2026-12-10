@@ -302,6 +302,21 @@ export class WakeUpHub implements WorkspaceWakeUps {
     return this.options.transport.kind
   }
 
+  /** How many listeners `workspaceId` has in this hub, of every kind (POD-8102 diagnostics). */
+  subscriberCount(workspaceId: WorkspaceId): number {
+    let count = this.subscriptions.get(workspaceId)?.listeners.size ?? 0
+    for (const listeners of [
+      this.nudgeListeners,
+      this.memberAccessListeners,
+      this.visibilityListeners,
+      this.effectListeners,
+      this.notificationListeners,
+      this.credentialListeners,
+    ])
+      count += listeners.get(workspaceId)?.size ?? 0
+    return count
+  }
+
   subscribe(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
     let subscription = this.subscriptions.get(workspaceId)

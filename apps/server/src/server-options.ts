@@ -75,6 +75,11 @@ export interface StartServerOptions {
    */
   idleDropMs?: number
   /**
+   * How long a workspace whose load failed is refused before the next load is tried (POD-8102).
+   * Default: `DEFAULT_FAILED_LOAD_BACKOFF_MS`. Tests set it short.
+   */
+  failedLoadBackoffMs?: number
+  /**
    * Tests only: the ids of the members this server mints when it built its
    * own identity core, so a fixture's members have ids a test can name.
    */

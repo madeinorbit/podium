@@ -858,6 +858,11 @@ export class SessionRegistry {
    * it, so a test in another process sees that an `api` process built none.
    */
   static constructed = 0
+  /**
+   * A TEST'S FAILING LOAD (POD-8102): an error for `hydrate` to throw at its end for this
+   * workspace, or undefined. Read only under NODE_ENV=test.
+   */
+  static hydrateFaultForTests: ((workspaceId: WorkspaceId) => Error | undefined) | undefined
   /** Recovery passes this registry ran (POD-8102): a clean reload runs none. */
   recoveryPasses = 0
   private recovering: Promise<void> | undefined
@@ -1043,6 +1048,13 @@ export class SessionRegistry {
       this.machineNudges.start()
       this.machineCommands.start()
     }
+    // A test's load that fails half way (POD-8102, acceptance 6): after every timer and
+    // subscription above started. Only under NODE_ENV=test.
+    const fault =
+      process.env.NODE_ENV === 'test'
+        ? SessionRegistry.hydrateFaultForTests?.(this.store.workspaceId)
+        : undefined
+    if (fault) throw fault
   }
 
   /** The loops' work that runs after the load: the effect runner's first sweep. */

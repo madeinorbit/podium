@@ -9,11 +9,20 @@
  *   its own daemon's terminal output; `/sync` and the member check of both through P; P's
  *   `/version`; a registry procedure through P answers `503 machine_role_required`;
  * - acceptance 2: the isolation refusals on M;
+ * - acceptance 2(f): a desktop stream dial with the other workspace's selector is refused, and a
+ *   dial of a workspace not live loads nothing;
  * - acceptance 3: the split shape (P, M, and a worker-only W): a machine command written through
  *   P reaches A's daemon once through M's nudge hub, a pending effect of A is dispatched by M, and
  *   neither P nor W builds a registry;
  * - acceptance 5: a clean reload of A runs no recovery pass and leaves no `machine_links` row;
+ * - acceptance 6: A's live load fails at the end of `hydrate` 20 times; every caller is refused
+ *   with `workspace_unavailable`, B loads meanwhile, and no interval, wake-up listener or store
+ *   of A is left;
  * - acceptance 8: one device sign-in with a socket in A and in B, signed out: both close;
+ * - acceptance 10: B's first connection completes while A holds its write lock in an open
+ *   transaction (Postgres: without waiting for A);
+ * - acceptance 11: a failed commit application in A drains A with reason `failed` in both hosts;
+ *   B keeps working; A's next connection loads it fresh;
  * - acceptance 9: M's `/version` before, during and after A is live; the store is released.
  */
 import { expect, test } from 'bun:test'
@@ -41,6 +50,8 @@ import { startCoreSession } from './test-support/core-session-start'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   type CoreWorkspaceHosts,
+  ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
+  ON_DEMAND_HYDRATE_FAILS_ENV,
   ON_DEMAND_IDLE_DROP_MS_ENV,
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
@@ -192,6 +203,13 @@ async function linkIn(cluster: Cluster, workspaceId: string, reuse?: CoreTestDae
     sessions: [],
     otherDurableLabels: [],
   })
+  // The daemon's mark of the commands it received: delivery starts after it.
+  link.send({
+    type: 'machineCommandsReceived',
+    databaseId: `database-${daemon.machineId}-${workspaceId}`,
+    epoch: 0,
+    mark: 0,
+  })
   return { daemon, socket, link, reports } satisfies Linked
 }
 
@@ -264,9 +282,15 @@ async function clientIn(cluster: Cluster, index: number, workspaceId: string, co
   await new Promise<void>((resolve, reject) => {
     socket.once('open', () => resolve())
     socket.once('error', reject)
-    socket.once('unexpected-response', (_request, response) =>
-      reject(new Error(`client upgrade answered ${response.statusCode}`)),
-    )
+    socket.once('unexpected-response', (_request, response) => {
+      let body = ''
+      response.on('data', (chunk: Buffer) => {
+        body += chunk.toString()
+      })
+      response.on('end', () =>
+        reject(new Error(`client upgrade answered ${response.statusCode} ${body}`)),
+      )
+    })
   })
   const send = (frame: unknown) => socket.send(JSON.stringify(frame))
   send({
@@ -292,6 +316,30 @@ async function clientIn(cluster: Cluster, index: number, workspaceId: string, co
       )
     },
   }
+}
+
+/** A desktop stream upgrade of a session's view, routed to `workspaceId`: its answer status. */
+async function desktopDial(
+  cluster: Cluster,
+  index: number,
+  workspaceId: string,
+  sessionId: string,
+): Promise<number> {
+  const route = cluster.routeIn(index, workspaceId)
+  const view = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+  const url = `${route.httpUrl.replace(/^http/, 'ws')}/desktop-stream/view/${view}/session/${sessionId}/api/websockets`
+  const socket = new WebSocket(url, { headers: route.clientHeaders })
+  return await new Promise<number>((resolve) => {
+    socket.once('open', () => {
+      socket.terminate()
+      resolve(101)
+    })
+    socket.once('unexpected-response', (_request, response) => {
+      resolve(response.statusCode ?? 0)
+      socket.terminate()
+    })
+    socket.once('error', () => resolve(0))
+  })
 }
 
 const isPriorityFor =
@@ -435,11 +483,11 @@ test.each(
     const twin = await linkIn(cluster, B, linked[A].daemon)
     sockets.push(twin.socket)
     expect(twin.daemon.machineId).toBe(linked[A].daemon.machineId)
-    await cluster.workspace(M, {
+    const sessionOfA = (await cluster.workspace(M, {
       op: 'createSession',
       workspaceId: A,
       machineId: linked[A].daemon.machineId,
-    })
+    })) as { sessionId: string }
     const isRun = (frame: ControlMessage) =>
       frame.type === 'machineCommand' && frame.kind === 'session.run'
     await until(() => linked[A].link.frames.some(isRun), "A's link gets A's session")
@@ -464,6 +512,11 @@ test.each(
     console.log(`[POD-8102] (e) A's socket closed: ${JSON.stringify(endedInA)}`)
     await delay(500)
     expect(bothInB.closed()).toBeUndefined()
+
+    // (f) A desktop stream upgrade for a session of A, with B's selector: B's transport holds no
+    // view of it. (A view grant is minted through tRPC, which an api process answers 503 until
+    // POD-8105; the dial carries a view id B never issued, as one of A's would be to B.)
+    expect(await desktopDial(cluster, M, B, sessionOfA.sessionId)).toBe(401)
   } finally {
     for (const socket of sockets) socket.terminate()
     await cluster.close()
@@ -524,6 +577,12 @@ test.each(
     expect(after.data.ids).toEqual([])
     expect(after.data.drops).toBeGreaterThan(stores.drops)
     expect(after.recoveryPasses).toEqual({})
+    // A desktop stream dial of A, not live: refused without a load (its grant would be in A's
+    // live composition, which is gone).
+    expect(await desktopDial(cluster, M, A, 'ses_gone')).toBe(401)
+    const still = await hostsOf(cluster, M)
+    expect(still.live?.loads).toBe(after.live?.loads)
+    expect(still.data.loads).toBe(after.data.loads)
   } finally {
     await cluster.close()
   }
@@ -632,6 +691,139 @@ test.each(
       again.terminate()
     }
   } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('%s: a failed commit application in A drains A in both hosts; B keeps working; A loads fresh (acceptance 11)', async (engine) => {
+  const cluster = await split(engine)
+  const sockets: WebSocket[] = []
+  try {
+    const owners = {
+      [A]: await memberIn(cluster, A, 'failed-a'),
+      [B]: await memberIn(cluster, B, 'failed-b'),
+    }
+    const inA = await clientIn(cluster, M, A, owners[A].cookie)
+    const inB = await clientIn(cluster, M, B, owners[B].cookie)
+    sockets.push(inA.socket, inB.socket)
+    const loadsBefore = (await hostsOf(cluster, M)).live?.loads ?? 0
+    expect(await cluster.workspace(M, { op: 'failCommit', workspaceId: A })).toBe(
+      'StoreUnhealthyError',
+    )
+    const ended = await inA.closing
+    console.log(`[POD-8102] A's socket after the failed commit: ${JSON.stringify(ended)}`)
+    expect(ended.code).toBe(4503)
+    await until(
+      async () => (await hostsOf(cluster, M)).dropped.filter((drop) => drop.id === A).length === 2,
+      'A is drained in both hosts',
+    )
+    const hosts = await hostsOf(cluster, M)
+    expect(hosts.dropped.filter((drop) => drop.id === A)).toEqual([
+      { host: 'live', id: A, reason: 'failed' },
+      { host: 'data', id: A, reason: 'failed' },
+    ])
+    expect(hosts.live?.ids).toEqual([B])
+    expect(hosts.data.ids).toEqual([B])
+    // B keeps working: its socket is open and answers.
+    expect(inB.closed()).toBeUndefined()
+    const before = inB.frames.length
+    inB.send({ type: 'topicSubscribe', key: `machine.metrics:${crypto.randomUUID()}` })
+    await until(() => inB.frames.length > before, "B's socket answers")
+    // A's next connection loads it fresh, and works.
+    const again = await clientIn(cluster, M, A, owners[A].cookie)
+    sockets.push(again.socket)
+    const reloaded = await hostsOf(cluster, M)
+    expect([...(reloaded.live?.ids ?? [])].sort()).toEqual([A, B])
+    expect(reloaded.live?.loads).toBe(loadsBefore + 1)
+    expect(reloaded.recoveryPasses[A]).toBe(0)
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('%s: a load of A failing at the end of hydrate 20 times leaves nothing of A; B loads meanwhile (acceptance 6)', async (engine) => {
+  const cluster = await split(
+    engine,
+    500,
+    { [P]: 'api', [M]: 'machine' },
+    { [ON_DEMAND_HYDRATE_FAILS_ENV]: `${A}:20`, [ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV]: '0' },
+  )
+  try {
+    const owners = {
+      [A]: await memberIn(cluster, A, 'half-a'),
+      [B]: await memberIn(cluster, B, 'half-b'),
+    }
+    const start = await hostsOf(cluster, M)
+    const refusals: string[] = []
+    let clientB: Awaited<ReturnType<typeof clientIn>> | undefined
+    for (let attempt = 0; attempt < 20; attempt++) {
+      refusals.push(
+        await clientIn(cluster, M, A, owners[A].cookie).then(
+          (client) => {
+            client.socket.terminate()
+            return 'admitted'
+          },
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        ),
+      )
+      if (attempt === 9) clientB = await clientIn(cluster, M, B, owners[B].cookie)
+    }
+    console.log(`[POD-8102] the first refusal of A: ${refusals[0]}`)
+    expect(new Set(refusals).size).toBe(1)
+    expect(refusals[0]).toContain('503')
+    expect(refusals[0]).toContain('workspace_unavailable')
+    const failed = await hostsOf(cluster, M)
+    expect(failed.hydrateFaults).toBe(20)
+    expect(failed.live?.ids).toEqual([B])
+    expect(failed.data.ids).toEqual([B])
+    expect(failed.wakeUpSubscribers[A]).toBe(start.wakeUpSubscribers[A])
+    // B closes and drops: everything is back at the start values.
+    clientB?.socket.close()
+    await until(async () => {
+      const hosts = await hostsOf(cluster, M)
+      return hosts.live?.ids.length === 0 && hosts.data.ids.length === 0
+    }, 'B is dropped after the idle time')
+    const end = await hostsOf(cluster, M)
+    console.log(
+      `[POD-8102] start ${JSON.stringify({ intervals: start.intervals, stores: start.stores, subscribers: start.wakeUpSubscribers })}, end ${JSON.stringify({ intervals: end.intervals, stores: end.stores, subscribers: end.wakeUpSubscribers })}`,
+    )
+    expect(end.intervals).toBe(start.intervals)
+    expect(end.stores).toBe(start.stores)
+    expect(end.wakeUpSubscribers).toEqual(start.wakeUpSubscribers)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each(
+  ENGINES,
+)("%s: B's first connection completes while A holds its write lock (acceptance 10)", async (engine) => {
+  const cluster = await split(engine)
+  const sockets: WebSocket[] = []
+  try {
+    await memberIn(cluster, A, 'lock-a')
+    const ownerB = await memberIn(cluster, B, 'lock-b')
+    const HOLD_MS = 4_000
+    expect(await cluster.workspace(M, { op: 'holdWrite', workspaceId: A, ms: HOLD_MS })).toBe(
+      'holding',
+    )
+    const at = Date.now()
+    const client = await clientIn(cluster, M, B, ownerB.cookie)
+    sockets.push(client.socket)
+    const elapsed = Date.now() - at
+    console.log(
+      `[POD-8102] ${engine}: B's first connection took ${elapsed} ms; A holds ${HOLD_MS} ms`,
+    )
+    expect((await hostsOf(cluster, M)).live?.ids).toContain(B)
+    // Postgres: B's load does not wait for A's transaction. SQLite: one writer, so after it.
+    if (engine === 'pg') expect(elapsed).toBeLessThan(HOLD_MS)
+  } finally {
+    for (const socket of sockets) socket.terminate()
     await cluster.close()
   }
 }, 120_000)
