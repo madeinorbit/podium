@@ -260,7 +260,7 @@ const ended = (
  * - `succeeded`: `succeeded` with the result; or `failed` with the reason the kind's `shortfall`
  *   names, its text, and the result kept;
  * - `failed`: the reason as the code when it is a declared name; else the code `failed` with
- *   the reason as the text;
+ *   the reason as the text; the result kept;
  * - `skipped`: the kind's `skipped` (default `cancelled`, code `skipped`);
  * - `cancelled`; `expired` (`start-by-passed`); `unknown` with its reason.
  * `undefined` for a state that has not ended.
@@ -284,9 +284,14 @@ export function recordEndOf(
     }
     case 'failed': {
       const reason = command.reason ?? 'failed'
+      // The result is kept: a kind's failure can carry what the person needs (a save's conflict
+      // carries the file's base, a refusal its detail; POD-8060).
       if (commandReasonText(view, reason) !== undefined)
-        return ended('failed', view, reason, reason)
-      return { status: 'failed', settlement: { error: { code: 'failed', message: reason } } }
+        return ended('failed', view, reason, reason, command.result)
+      return {
+        status: 'failed',
+        settlement: { error: { code: 'failed', message: reason }, ...withResult(command.result) },
+      }
     }
     case 'skipped':
       return view.skipped === 'succeeded'

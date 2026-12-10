@@ -41,6 +41,7 @@ export const TABLES = [
   'concertmaster_entries',
   'machine_setting_state',
   'machine_commands',
+  'machine_command_files',
   'machine_command_heads',
   'machine_nudges',
   'machine_links',
@@ -256,6 +257,12 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     runIfJson: null,
     now: SEEN,
   })
+  // Its file (POD-8060): the same command and name, each workspace's own object.
+  await store.machineCommandFiles.insert(
+    COMMAND_ID,
+    [{ name: 'text', size: 3, sha256: tag.repeat(64), storageKey: `machine-command-files/${tag}-object` }],
+    SEEN,
+  )
   await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)
   // The process that holds the machine's link (POD-8030).
   await store.machineLinks.hold(COMMAND_MACHINE, `${tag}-holder`, `unix:/run/${tag}.sock`, SEEN)

@@ -168,7 +168,7 @@ defineCommandKind<FileWriteCommandBody>({
         }
         return undefined
       },
-      stage: (input: FileWriteInput) => {
+      stage: (input: FileWriteInput): Readonly<Record<string, Uint8Array>> | SyncSubmitRefusal => {
         const bytes = textBytes(input)
         if (bytes.byteLength > FILE_WRITE_MAX_BYTES) {
           return {

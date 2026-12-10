@@ -110,7 +110,7 @@ export async function fileWriteAnswer(
     case undefined:
       return { ok: false, error: 'The save was not recorded.' }
     default:
-      return { ok: false, error: row.error?.message || `The save ended ${row.status}.` }
+      return { ok: false, error: row?.error?.message || `The save ended ${row?.status}.` }
   }
 }
 

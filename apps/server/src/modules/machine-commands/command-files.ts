@@ -228,15 +228,17 @@ export async function deleteCommandFiles(
 }
 
 /** Does `kind` declare a staged file whose rows go with the command? */
-function removesAtCommandEnd(kinds: MachineCommandKinds, kind: string): boolean {
-  return Object.values(kinds.get(kind)?.files?.in ?? {}).some(
-    (file) => file.from === undefined && (file.removeAt ?? 'command-end') === 'command-end',
-  )
+/** The staged files of `kind` that go when its command ends. */
+function removedAtCommandEnd(kinds: MachineCommandKinds, kind: string): string[] {
+  return Object.entries(kinds.get(kind)?.files?.in ?? {})
+    .filter(([, file]) => file.from === undefined && (file.removeAt ?? 'command-end') === 'command-end')
+    .map(([name]) => name)
 }
 
 /**
  * The end of these commands, after their `onCommandEnded` handlers ran, in the ending
- * transaction: the `command-end` file rows go (their objects after the commit), and a
+ * transaction: the `command-end` file rows go by name (their objects after the commit; a
+ * `flow-end` file of the same command stays), and a
  * `scrubOnEnd` kind's body is emptied.
  */
 export async function commandFilesEnded(
@@ -244,8 +246,13 @@ export async function commandFilesEnded(
   kinds: MachineCommandKinds,
   rows: readonly MachineCommandRow[],
 ): Promise<void> {
-  const ids = rows.filter((row) => removesAtCommandEnd(kinds, row.kind)).map((row) => row.id)
-  if (ids.length > 0) await deleteCommandFiles(store, ids)
+  // By name: a `flow-end` file of the same command stays for the commands after it.
+  const files = rows.flatMap((row) =>
+    removedAtCommandEnd(kinds, row.kind).map((name) => ({ commandId: row.id, name })),
+  )
+  if (files.length > 0) {
+    deleteObjectsAfterCommit(store, await store.machineCommandFiles.deleteFiles(files))
+  }
   for (const row of rows) {
     if (kinds.get(row.kind)?.scrubOnEnd) await store.machineCommands.scrubBody(row.id)
   }

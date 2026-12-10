@@ -359,3 +359,23 @@ it('a queued "Remove worktree" is on the issue at once, pending, before the serv
     f.dispose()
   }
 })
+
+it('a save may be cancelled while it waits; once its machine has it, only "Stop waiting" while the machine is offline (POD-8060)', () => {
+  const f = fixture([effect('eff_save', 'pending', { kind: 'file.write' })])
+  try {
+    const save = requireHere(f.pool.model('effect', 'eff_save')) as EffectModel
+    expect(save.canCancel).toBe(true)
+    expect(save.cancelLabel).toBe('Cancel')
+    expect(save.statusText).toMatchObject({ title: 'Save file' })
+    // Handed over: the machine has it. Its state is not known here, so nothing is offered: the
+    // server refuses a cancel while the machine is online.
+    f.publish('eff_save', effect('eff_save', 'running', { kind: 'file.write' }))
+    expect(save.canCancel).toBe(false)
+    expect(save.cancelLabel).toBe('Stop waiting')
+    f.publish('eff_save', effect('eff_save', 'succeeded', { kind: 'file.write' }))
+    expect(save.canCancel).toBe(false)
+    expect(save.cancelLabel).toBe('Cancel')
+  } finally {
+    f.dispose()
+  }
+})

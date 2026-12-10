@@ -752,6 +752,32 @@ const remainingGroup: Group = {
         )
       },
     },
+    machineCommandFiles: {
+      read: async ({ store, tag }) => ({
+        file: await store.machineCommandFiles.get(remaining.COMMAND_ID, 'text'),
+        named: [
+          ...(await store.machineCommandFiles.keysStillNamed([
+            `machine-command-files/${tag}-object`,
+            `machine-command-files/${tag === 'a' ? 'b' : 'a'}-object`,
+          ])),
+        ],
+      }),
+      write: async ({ store, tag }) => {
+        // Each removal sees only its own workspace's rows and names only its own objects.
+        expect(
+          await store.machineCommandFiles.deleteFiles([{ commandId: remaining.COMMAND_ID, name: 'text' }]),
+        ).toEqual([`machine-command-files/${tag}-object`])
+        await store.machineCommandFiles.insert(
+          remaining.COMMAND_ID,
+          [{ name: 'text', size: 4, sha256: '0'.repeat(64), storageKey: `machine-command-files/${tag}-new` }],
+          remaining.SEEN + 1,
+        )
+        expect(await store.machineCommandFiles.deleteOfCommands([remaining.COMMAND_ID])).toEqual([
+          `machine-command-files/${tag}-new`,
+        ])
+        expect(await store.machineCommandFiles.deleteOrphaned()).toEqual([])
+      },
+    },
     machineLinks: {
       read: async ({ store }) => ({
         link: await store.machineLinks.of(remaining.COMMAND_MACHINE),

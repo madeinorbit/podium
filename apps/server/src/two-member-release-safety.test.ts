@@ -14,6 +14,7 @@ import {
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { endCommandAsMachine } from './test-support/machine-command-end'
 import {
   MEMBERS,
   REPO_PATH,
@@ -32,8 +33,8 @@ const registry = () => f.handle.registry
 describe('direct file effects preserve private sessions and machine roots', () => {
   it('refuses foreign sessions, foreign machines and roots registered only elsewhere', async () => {
     const bob = (await f.as('bob')).trpc
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    await registry().sessionStore.repos.addRepo('/alice-only-effect-root', f.machines.alice)
+    const store = registry().sessionStore
+    await store.repos.addRepo('/alice-only-effect-root', f.machines.alice)
     const cases = [
       {
         target: { kind: 'session' as const, id: f.sessions.alice },
@@ -67,14 +68,13 @@ describe('direct file effects preserve private sessions and machine roots', () =
         input: { id, kind: 'file.write', target, input },
       })
       expect.soft(reply.outcome).toBe('rejected')
-      expect.soft(await registry().sessionStore.effects.get(id)).toBeUndefined()
+      expect.soft(await store.effects.get(id)).toBeUndefined()
+      expect.soft(await store.machineCommands.get(`effect:${id}`)).toBeUndefined()
     }
-    expect(write).not.toHaveBeenCalled()
   })
 
   it('permits Bob to save his own session through the same direct effect entry', async () => {
     const bob = (await f.as('bob')).trpc
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
     const id = mintDeviceId('eff_')
     const input = { sessionId: f.sessions.bob, path: 'own-effect.txt', content: 'Bob owns this' }
     const reply = await bob.sync.submit.mutate({
@@ -84,8 +84,15 @@ describe('direct file effects preserve private sessions and machine roots', () =
       input: { id, kind: 'file.write', target: { kind: 'session', id: f.sessions.bob }, input },
     })
     expect(reply.outcome).toBe('applied')
-    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(input))
-    expect((await registry().sessionStore.effects.get(id))?.createdBy).toBe(MEMBERS.bob.id)
+    const store = registry().sessionStore
+    expect(await store.effects.get(id)).toMatchObject({ createdBy: MEMBERS.bob.id, status: 'pending' })
+    // The command for Bob's machine; the text is a staged file, not part of the body.
+    const command = await store.machineCommands.get(`effect:${id}`)
+    expect(command).toMatchObject({ machineId: f.machines.bob, kind: 'file.write' })
+    expect(command!.bodyJson).not.toContain(input.content)
+    expect(await store.machineCommandFiles.get(`effect:${id}`, 'text')).toMatchObject({
+      size: input.content.length,
+    })
   })
 })
 
@@ -116,32 +123,22 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     const input = { sessionId: f.sessions.bob, path: 'review.txt', content: 'hello' }
     await expect(alice.files.write.mutate(input)).rejects.toThrow(/not found/i)
     // A save is a `file.write` command for the session's machine; its text is not in the body.
-    const writes = (who: 'alice' | 'bob') =>
-      f
-        .daemonFrames(f.machines[who])
-        .flatMap((frame) =>
-          frame.type === 'machineCommand' && frame.kind === 'file.write' ? [frame] : [],
-        )
-    expect(writes('bob')).toEqual([])
-    expect(writes('alice')).toEqual([])
+    const writes = async (who: 'alice' | 'bob') =>
+      await registry().sessionStore.machineCommands.openOfKind(f.machines[who], 'file.write')
+    expect(await writes('bob')).toEqual([])
+    expect(await writes('alice')).toEqual([])
     const pending = bob.files.write.mutate(input)
-    await vi.waitFor(() => expect(writes('bob')).toHaveLength(1))
-    const frame = writes('bob')[0]!
+    await vi.waitFor(async () => expect(await writes('bob')).toHaveLength(1))
+    const [command] = await writes('bob')
     const session = await registry().sessionStore.sessions.getSession(f.sessions.bob)
-    expect(frame.body).toEqual({
+    expect(JSON.parse(command!.bodyJson)).toEqual({
       sessionId: f.sessions.bob,
       cwd: session!.cwd,
       path: resolveMachinePath(session!.cwd, input.path),
       size: input.content.length,
     })
-    expect(writes('alice')).toEqual([])
-    await registry().machineCommands.reportStarted(f.machines.bob, {
-      epoch: frame.epoch,
-      id: frame.id,
-    })
-    await registry().machineCommands.reportResult(f.machines.bob, {
-      epoch: frame.epoch,
-      id: frame.id,
+    expect(await writes('alice')).toEqual([])
+    await endCommandAsMachine(registry().sessionStore, command!.id, {
       state: 'succeeded',
       result: { baseHash: '1:5' },
     })

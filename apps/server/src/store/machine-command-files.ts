@@ -72,6 +72,14 @@ const deleteOfCommand = prepared((db, t) =>
     .prepare(),
 )
 
+const deleteNamed = prepared((db, t) =>
+  db
+    .delete(f(t))
+    .where(inWorkspace(f(t), commandIs(t), eq(f(t).name, param(f(t).name, 'name'))))
+    .returning({ storageKey: f(t).storageKey })
+    .prepare(),
+)
+
 /** Is an object still named by a row? Through `idx_machine_command_files_key`. */
 const keyNamed = prepared((db, t) =>
   db
@@ -138,6 +146,17 @@ export class MachineCommandFilesRepository {
       for (const row of await deleteOfCommand(this.db).all({ commandId })) {
         keys.push(row.storageKey)
       }
+    }
+    return keys
+  }
+
+  /** Delete these files (by command and name); the storage keys they named. */
+  async deleteFiles(
+    files: readonly { readonly commandId: string; readonly name: string }[],
+  ): Promise<string[]> {
+    const keys: string[] = []
+    for (const file of files) {
+      for (const row of await deleteNamed(this.db).all(file)) keys.push(row.storageKey)
     }
     return keys
   }
