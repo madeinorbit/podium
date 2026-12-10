@@ -28,7 +28,7 @@ import type { SessionStore } from '../store'
 import { auditedCollectionShapes } from '../store/collections'
 import { shapeOf } from '../store/executor/sync-drizzle'
 import { type IssueListingShape, listingKey } from '../store/issue-listings'
-import { LEGACY_WORKTREE_MIGRATION } from '../store/issues'
+import { LEGACY_WORKTREE_MIGRATION, WORKTREE_END_COLUMNS } from '../store/issues'
 import { issueRowFixture } from './issue-row'
 import {
   censusScope,
@@ -309,6 +309,14 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:issueRowsPage', ['start', 'after']],
   ['apps/server/src/store/issues.ts:IssuesRepository.upsert', [shapeOf(issueRowFixture())]],
   [
+    'apps/server/src/store/issues.ts:IssuesRepository.worktreeEnd',
+    // Every nonempty subset, in the same column order as applyWorktreeEnd.
+    WORKTREE_END_COLUMNS.reduce<string[]>((shapes, column) => {
+      shapes.push(column, ...shapes.map((shape) => `${shape},${column}`))
+      return shapes
+    }, []),
+  ],
+  [
     'apps/server/src/store/events.ts:eventsSince',
     [
       'b0|k0|x0|r0|s0|asc',
@@ -567,6 +575,13 @@ export async function reachMethodDefinitions(
     repoId: 'repo_audit',
   })
   await attempt(() => target.issues.upsertIssue(fixtureWriteScope(), issue))
+  await attempt(() =>
+    target.issues.applyWorktreeEnd(
+      asIssueId(issue.id),
+      { stage: { wrote: issue.stage, to: 'in_progress' } },
+      now,
+    ),
+  )
   // Two rows with no repo id and one seq: the legacy collision `renumberCollidingIssueSeqs`
   // repairs. A write through the repository resolves the repo id, so they are planted.
   database.exec(`
