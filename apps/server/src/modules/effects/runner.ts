@@ -184,8 +184,8 @@ export class EffectsRunner {
     if (this.stopped) return
     for (const row of rows) {
       if (row.deletedAt !== undefined) continue
-      // A machine command does its work (POD-8015): the command's moves move it.
-      if (row.machineId !== undefined) continue
+      // A machine command does its work (POD-8015, POD-8076): the command's moves move it.
+      if (this.commandSettled(row)) continue
       // Waiting for its person (POD-6674): an approve commits it again.
       if (row.decision === 'awaiting') continue
       if (row.status === 'pending') {
@@ -195,6 +195,15 @@ export class EffectsRunner {
         this.live.get(row.id)?.abort.abort()
       }
     }
+  }
+
+  /**
+   * A record whose work a machine command does: one with a machine (POD-8015), or one its kind
+   * says a command settles (an approved operation on a machine, POD-8076). Never the runner's.
+   */
+  private commandSettled(row: EffectRow): boolean {
+    if (row.machineId !== undefined) return true
+    return this.deps.registry.get(row.kind)?.settledByCommand?.(row) === true
   }
 
   private track(promise: Promise<void>): void {
@@ -335,8 +344,8 @@ export class EffectsRunner {
       const row = await repo.get(id)
       if (row === undefined || row.status !== 'pending' || row.deletedAt !== undefined) return
       if (row.decision === 'awaiting') return
-      // Never a record a machine command does (POD-8015): it has no executor, and is no failure.
-      if (row.machineId !== undefined) return
+      // Never a record a machine command does (POD-8015, POD-8076): no failure, not ours.
+      if (this.commandSettled(row)) return
       const executor = registry.get(row.kind)
       if (executor === undefined) {
         await this.write(id, async (scope) =>
@@ -380,8 +389,8 @@ export class EffectsRunner {
   /** A `running` record with no live run: the executor checks the world. */
   private async recover(row: EffectRow): Promise<void> {
     if (this.live.has(row.id) || this.stopped) return
-    // A record a machine command does ends with its command (POD-8015).
-    if (row.machineId !== undefined) return
+    // A record a machine command does ends with its command (POD-8015, POD-8076).
+    if (this.commandSettled(row)) return
     const live: LiveRun = { abort: new AbortController(), stop: new AbortController() }
     this.live.set(row.id, live)
     const release = await this.holdRun()

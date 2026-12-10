@@ -442,6 +442,12 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
     handle: async (ctx, input: EffectsCancelInput): Promise<EffectCommandResult> => {
       const record = await deps.repo.get(input.id)
       if (record?.machineId !== undefined) return await cancelCommandRecord(deps, ctx, record)
+      // A kind that answers a cancel itself (an approved machine operation, POD-8076).
+      const own = record === undefined ? undefined : deps.executors.get(record.kind)?.cancel
+      if (record !== undefined && own !== undefined) {
+        const answered = await own(ctx, record)
+        if (answered !== undefined) return resultOf(answered)
+      }
       // Already ended, or already asked: nothing to change, and that is not a refusal.
       const asked = await ctx.ledger.commit({
         write: async (scope) => await deps.repo.requestCancel(scope, input.id, deps.now()),

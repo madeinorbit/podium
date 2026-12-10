@@ -4249,12 +4249,10 @@ export class SessionRegistry {
     // registers below with the other effect kinds.
     const approvals = new ApprovalService({
       effects: this.store.effects,
-      writer: writes.system('approvals.results'),
+      // An approved operation on a machine is a machine command stored with the decision
+      // (POD-8076): rows only, no link.
+      store: this.store,
       nowMs: this.now,
-      toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
-      // The stall deadline runs only while a machine's daemon is actually attached:
-      // a daemon that took the frame and went away may still answer after it returns.
-      hasDaemon: (machineId) => machines.hasDaemon(machineId),
       // An approval is its session owner's (POD-6284): only they decide it.
       sessionOwnerUserId: async (sessionId) =>
         (await this.store.sessions.getSession(sessionId))?.ownerUserId,
@@ -5565,7 +5563,6 @@ export class SessionRegistry {
         hosts,
         conversations: memory,
         rpc,
-        approvals,
         agentRelay: {
           // The frame's operation owns every awaited phase of its relay and policy memo.
           run: (machineId, msg, bound) => agentRelayGate.run(machineId, msg, bound),

@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
-import { ApprovalExecRequestMessage } from './approvals'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
@@ -94,7 +93,6 @@ import {
 
 // ---- Server -> daemon control frames ----
 export const ControlMessage = z.discriminatedUnion('type', [
-  ApprovalExecRequestMessage,
   OauthLoopbackRequestMessage,
   OauthLoopbackCancelMessage,
   RepoOpRequestMessage,

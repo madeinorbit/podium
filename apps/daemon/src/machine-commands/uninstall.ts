@@ -97,7 +97,7 @@ export function podiumCommand(
   return [execPath, '--conditions=@podium/source', entry]
 }
 
-function carriedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+export function carriedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const carried: Record<string, string> = {}
   for (const key of CARRIED_ENV) {
     const value = env[key]
@@ -106,7 +106,7 @@ function carriedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return carried
 }
 
-function hasSystemdRun(): boolean {
+export function hasSystemdRun(): boolean {
   return spawnSync('systemd-run', ['--user', '--version'], { stdio: 'ignore' }).status === 0
 }
 

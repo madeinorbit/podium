@@ -100,6 +100,19 @@ export interface EffectExecutor<In = unknown> {
     ): Promise<EffectRow>
   }
   /**
+   * RECORDS A MACHINE COMMAND SETTLES (POD-8076): a record of this kind whose work a machine
+   * command does, though the record names no machine (an approved operation on a machine, whose
+   * command `approval:<id>` the decision stored). The runner never dispatches, recovers or
+   * expires one: the command's end settles it, in the transaction that ended the command.
+   */
+  settledByCommand?(record: EffectRow): boolean
+  /**
+   * A cancel of an existing record that the kind answers itself (POD-8076): it writes in the
+   * cancel's unit of work and answers the record after it, or refuses. `undefined`: the generic
+   * cancel (a pending record ends, a running one is flagged for its run).
+   */
+  cancel?(ctx: SyncWriteContext, record: EffectRow): Promise<EffectRow | undefined>
+  /**
    * Checks that need the parsed input and the target together, at create (in
    * the unit of work, before the record is written): that the input addresses
    * the target it names, a rule that reads other rows. A refusal is the

@@ -36,6 +36,7 @@ import {
   machineCommandKinds,
 } from './machine-commands'
 import { registerFolderCommands } from './machine-commands/folders'
+import { registerMachineOperationKinds } from './machine-commands/machine-operations'
 import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
@@ -228,6 +229,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // come from module load.
   const commandKinds = createCommandKinds(machineCommandKinds)
   registerFolderCommands(commandKinds, { stateDir: instance.runtimeDir })
+  // An operation on this machine a person approved (POD-8076): its update check reads this
+  // daemon's version.
+  registerMachineOperationKinds(commandKinds, { appVersion: build.appVersion })
   const machineCommands = new MachineCommandRunner({
     store: openMachineCommandStore(reportStore.db, reportStore),
     kinds: commandKinds,

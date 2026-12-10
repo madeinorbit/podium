@@ -129,6 +129,28 @@
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\",\"currentName\":\"currentName\"}"
     },
     {
+      "schema": "MachineChannelCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "target": "stable"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"stable\"}"
+    },
+    {
+      "schema": "MachineChannelCommandBody",
+      "variant": "full",
+      "wire": {
+        "target": "stable"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"stable\"}"
+    },
+    {
       "schema": "MachineCommandCancelMessage",
       "variant": "minimal",
       "wire": {
@@ -320,6 +342,93 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"epoch\":1,\"id\":\"id\"}"
+    },
+    {
+      "schema": "MachineOperationCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "output": "output",
+        "exitCode": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"exitCode\":null}"
+    },
+    {
+      "schema": "MachineOperationCommandResult",
+      "variant": "full",
+      "wire": {
+        "output": "output",
+        "truncated": true,
+        "exitCode": 1,
+        "updated": true,
+        "scheduled": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"truncated\":true,\"exitCode\":1,\"updated\":true,\"scheduled\":true}"
+    },
+    {
+      "schema": "MachineSetServerCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "target": "target"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"target\"}"
+    },
+    {
+      "schema": "MachineSetServerCommandBody",
+      "variant": "full",
+      "wire": {
+        "target": "target"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"target\":\"target\"}"
+    },
+    {
+      "schema": "MachineStopCommandBody",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineStopCommandBody",
+      "variant": "full",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineUpdateCommandBody",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MachineUpdateCommandBody",
+      "variant": "full",
+      "wire": {
+        "fromVersion": "fromVersion"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"fromVersion\":\"fromVersion\"}"
     },
     {
       "schema": "RepoCloneCommandBody",

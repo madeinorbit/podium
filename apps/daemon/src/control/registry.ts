@@ -14,7 +14,6 @@ import { machineReportHandlers } from '../machine-reports/control'
 import { contextReadHandlers } from '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
-import { approvalHandlers } from './approvals'
 import type { ControlHandlers, DaemonContext } from './context'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
@@ -66,7 +65,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...headlessHandlers,
   ...handoffHandlers,
   ...workspaceHandlers,
-  ...approvalHandlers,
   ...homeHandlers,
   ...conversationHandlers,
   ...topicHandlers,

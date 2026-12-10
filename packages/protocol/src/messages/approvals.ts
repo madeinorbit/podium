@@ -154,25 +154,6 @@ export const ApprovalWire = z.object({
 })
 export type ApprovalWire = z.infer<typeof ApprovalWire>
 
-/** server → daemon: execute an approved op (the daemon spawns the podium binary). */
-export const ApprovalExecRequestMessage = z.object({
-  type: z.literal('approvalExecRequest'),
-  requestId: z.string(),
-  op: ApprovalOp,
-})
-export type ApprovalExecRequestMessage = z.infer<typeof ApprovalExecRequestMessage>
-
-/** daemon → server: execution outcome. `podium update` exit codes are load-bearing
- *  (10 = updated, 0 = already current, else failure) — `ok` folds that in. */
-export const ApprovalExecResultMessage = z.object({
-  type: z.literal('approvalExecResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  exitCode: z.number().nullable(),
-  output: z.string(),
-})
-export type ApprovalExecResultMessage = z.infer<typeof ApprovalExecResultMessage>
-
 /** Human-readable one-liner for an op — shared by UI, CLI and the activity log. */
 export function describeApprovalOp(op: ApprovalOp): string {
   switch (op.kind) {

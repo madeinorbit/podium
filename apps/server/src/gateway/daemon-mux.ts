@@ -201,9 +201,6 @@ const DISPATCH: Dispatcher = {
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),
 
-  // ---- approvals ----
-  approvalExecResult: (ports, _p, msg) => ports.approvals.onExecResult(msg),
-
   // ---- THE AGENT COMMAND RELAY. Its own port; nothing else reaches it. ----
   // The socket's bound workspace goes with it (POD-7558): the relay stamps the
   // caller's capability from the binding, not from the store that receives it.

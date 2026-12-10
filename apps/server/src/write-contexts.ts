@@ -84,7 +84,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'approvals.results': {
-    what: "the approval broker's own settlements of an approval effect record: a daemon's result, and the boot step that puts rows the POD-6674 migration copied in on the feed",
+    what: "an approved machine operation's approval record, settled in the transaction that ended its machine command, in any server role (POD-8076)",
     kind: 'server',
   },
   'conversations.discovery': {

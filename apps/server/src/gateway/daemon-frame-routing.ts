@@ -29,7 +29,6 @@ export const DAEMON_PORT_IDS = [
   'conversations',
   'rpc',
   'agentRelay',
-  'approvals',
   'updates',
   'logs',
   'topics',
@@ -130,9 +129,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeConfigureResult: ['rpc'],
   runtimeAnswerResult: ['rpc'],
   runtimeContextReadResult: ['rpc'],
-
-  // ---- approvals ----
-  approvalExecResult: ['approvals'],
 
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],

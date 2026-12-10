@@ -699,7 +699,7 @@ export function makeAgentRelayDispatch(
       if (proc === 'request') {
         return await relaySyncWrite({ ...writeCall, input: input ?? {} }, await relayPrincipal())
       }
-      if (proc === 'get') return await Promise.resolve(await approvals.getFromAgent(input))
+      if (proc === 'get') return await Promise.resolve(await approvals.get(input))
       return NO_SUCH_PROCEDURE
     }
     const result = await issueCommands.dispatch(

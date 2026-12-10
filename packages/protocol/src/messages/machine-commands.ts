@@ -29,6 +29,7 @@
  * enum would make an older daemon drop the frame and stop its mark for good.
  */
 import { z } from 'zod'
+import { ApprovalChannelTarget } from './approvals'
 
 /** The daemon understands machine commands: handshake capability and build-report capability. */
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
@@ -42,7 +43,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `file.write` saves a file from the editor (POD-8060);
  * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`);
  * `repo.clone` clones a repository onto the machine (POD-8082);
- * `machine.uninstall` removes Podium from the machine (POD-8116, `uninstall.ts`).
+ * `machine.uninstall` removes Podium from the machine (POD-8116, `uninstall.ts`);
+ * `machine.update`, `machine.channel`, `machine.stop` and `machine.set-server` run an operation
+ * on the machine a person approved (POD-8076).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -65,6 +68,10 @@ export const MACHINE_COMMAND_KINDS = [
   'folder.rename',
   'repo.create',
   'machine.uninstall',
+  'machine.update',
+  'machine.channel',
+  'machine.stop',
+  'machine.set-server',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -309,6 +316,70 @@ export const RepoCloneCommandResult = z.object({
   detail: z.string().max(2000).optional(),
 })
 export type RepoCloneCommandResult = z.infer<typeof RepoCloneCommandResult>
+
+/**
+ * AN OPERATION ON THE MACHINE A PERSON APPROVED (POD-8076): an agent asked for it with
+ * `podium approval`, its person approved it, and the decision stored the command. One kind per
+ * operation, because each has its own restart rule. The daemon runs the podium binary with a
+ * fixed argument list (`podium update`, `podium channel <target>`, `podium stop`,
+ * `podium set-server <target>`); nothing else from the agent reaches a command line. The id is
+ * `approval:<approval id>`, the partition `machine:<machine id>`: operations on the machine
+ * itself run one at a time.
+ */
+export const MACHINE_OPERATION_KINDS = [
+  'machine.update',
+  'machine.channel',
+  'machine.stop',
+  'machine.set-server',
+] as const satisfies readonly MachineCommandKind[]
+export type MachineOperationKind = (typeof MACHINE_OPERATION_KINDS)[number]
+
+/**
+ * `machine.update`: `fromVersion` is the version the machine reported when the command was handed
+ * over (the server's `prepare` adds it). After a restart the daemon compares its own version with
+ * it: another version is an update that ran.
+ */
+export const MachineUpdateCommandBody = z.object({
+  fromVersion: z.string().min(1).max(256).optional(),
+})
+export type MachineUpdateCommandBody = z.infer<typeof MachineUpdateCommandBody>
+
+/** `machine.channel`: the update channel to switch to. */
+export const MachineChannelCommandBody = z.object({ target: ApprovalChannelTarget })
+export type MachineChannelCommandBody = z.infer<typeof MachineChannelCommandBody>
+
+/** `machine.stop`: no parameters. */
+export const MachineStopCommandBody = z.object({})
+export type MachineStopCommandBody = z.infer<typeof MachineStopCommandBody>
+
+/** `machine.set-server`: the server URL or join code the machine is pointed at. */
+export const MachineSetServerCommandBody = z.object({ target: z.string().min(1).max(4096) })
+export type MachineSetServerCommandBody = z.infer<typeof MachineSetServerCommandBody>
+
+/** The most characters of an operation's output a result carries: its last ones. */
+export const MACHINE_OPERATION_OUTPUT_MAX = 4000
+
+/**
+ * What an operation ended with: the end of what the podium binary printed (`truncated` when the
+ * start was cut), its exit code (`null`: it was not waited for, or was killed), `updated` for an
+ * update (exit 10: it updated; 0: it was already current), `scheduled` for a stop, which starts
+ * a few seconds after the result leaves.
+ */
+export const MachineOperationCommandResult = z.object({
+  output: z.string().max(MACHINE_OPERATION_OUTPUT_MAX),
+  truncated: z.boolean().optional(),
+  exitCode: z.number().int().nullable(),
+  updated: z.boolean().optional(),
+  scheduled: z.boolean().optional(),
+})
+export type MachineOperationCommandResult = z.infer<typeof MachineOperationCommandResult>
+
+/**
+ * How an operation failed, as the daemon names it: `exit-nonzero` (the result carries the
+ * output and exit code), `timed-out` (it ran past the daemon's limit and was stopped),
+ * `launch-failed` (a stop could not be started).
+ */
+export const MACHINE_OPERATION_FAILURES = ['exit-nonzero', 'timed-out', 'launch-failed'] as const
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024

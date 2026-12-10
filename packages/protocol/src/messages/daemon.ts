@@ -1,7 +1,6 @@
 import { ResumeRef, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
-import { ApprovalExecResultMessage } from './approvals'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import { ConversationPrepareResultMessage } from './conversation'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
@@ -95,7 +94,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
   AgentRelayRequestMessage,
-  ApprovalExecResultMessage,
   HandoffExportResultMessage,
   HandoffChunkReadResultMessage,
   HandoffImportChunkResultMessage,

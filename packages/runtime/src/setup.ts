@@ -405,6 +405,36 @@ export function ephemeralTunnelWarning(url: string): string | undefined {
 }
 
 /**
+ * What `podium set-server <input>` points this box at: the server URL it would store, with the
+ * pair code and workspace of a join code. Throws for an input that is neither. Also read by the
+ * daemon's restart check of an approved `set-server` (POD-8076): the stored URL equals this one
+ * once the command ran.
+ */
+export function serverTargetOf(input: string): {
+  serverUrl: string
+  pairCode?: string
+  workspaceId?: string
+  fromJoinCode: boolean
+} {
+  const trimmed = input.trim()
+  // A pasted join code also works — it carries the new URL (and a fresh pair code, which is
+  // harmless for an already-paired daemon: the stored token wins at handshake time).
+  try {
+    const p = decodeJoin(trimmed)
+    return {
+      serverUrl: p.serverUrl,
+      ...(p.pairCode ? { pairCode: p.pairCode } : {}),
+      ...(p.workspaceId ? { workspaceId: p.workspaceId } : {}),
+      fromJoinCode: true,
+    }
+  } catch {
+    const v = validatePublicUrl(trimmed.replace(/^ws(s?):\/\//, (_m, s) => `http${s}://`))
+    if (!v.ok) throw new Error(`not a server URL or join code: ${v.error}`)
+    return { serverUrl: wssFrom(v.normalized), fromJoinCode: false }
+  }
+}
+
+/**
  * `podium set-server <url-or-join-code>` — rotate ONLY the server URL a daemon/client box
  * dials (issue #19: a rotated tunnel URL must not force a re-setup that wholesale-replaces
  * config). Patches `serverUrl` (and `pairCode` when a join code was pasted) and preserves
@@ -442,24 +472,7 @@ export function applyServerUrl(
       }. Run \`podium setup\` instead.`,
     )
   }
-  const trimmed = input.trim()
-  // A pasted join code also works — it carries the new URL (and a fresh pair code, which is
-  // harmless for an already-paired daemon: the stored token wins at handshake time).
-  let serverUrl: string
-  let pairCode: string | undefined
-  let workspaceId: string | undefined
-  let fromJoinCode = false
-  try {
-    const p = decodeJoin(trimmed)
-    serverUrl = p.serverUrl
-    pairCode = p.pairCode
-    workspaceId = p.workspaceId
-    fromJoinCode = true
-  } catch {
-    const v = validatePublicUrl(trimmed.replace(/^ws(s?):\/\//, (_m, s) => `http${s}://`))
-    if (!v.ok) throw new Error(`not a server URL or join code: ${v.error}`)
-    serverUrl = wssFrom(v.normalized)
-  }
+  const { serverUrl, pairCode, workspaceId, fromJoinCode } = serverTargetOf(input)
   saveConfig(
     withServerIdentity(
       withUiUrl(

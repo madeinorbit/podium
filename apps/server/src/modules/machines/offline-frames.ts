@@ -76,7 +76,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineQueryCancel: 'drop',
 
   // ---- refuse ----
-  approvalExecRequest: 'refuse',
   // A machine query to a machine with no link is refused at once (POD-8022); its caller asks again.
   machineQuery: 'refuse',
   // The caller tells the person the sign-in step failed, and they can try again.

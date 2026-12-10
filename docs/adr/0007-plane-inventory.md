@@ -245,7 +245,6 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `headlessTurnRequest` `headlessInterrupt` `headlessTurnAck` `headlessBind` | C/c | |
 | `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` | C/c | |
 | `fileReadRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
-| `approvalExecRequest` | C/c | |
 | `agentRelayResult` | C/c | **Agent relay only** |
 | `sessionOpenUrlCallback` `sessionOpenUrlDismiss` | C/c | Forwarded to owning daemon |
 | `handoffExportRequest` `handoffChunkReadRequest` `handoffImportChunk` `handoffImportRequest` `handoffBindingFinalizeRequest` | C/c | Handoff family (**D7**) |
@@ -270,7 +269,6 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `sessionResumeRef` | C/c | Pairs with `sessionResumeRefAck` (**D2**) |
 | `sessionCwd` | C/c | May trigger durable session/issue updates in service |
 | `fileReadResult` `fileWriteResult` `dirListResult` | C/c | |
-| `approvalExecResult` | C/c | |
 | `agentRelayRequest` | C/c | **Agent relay only** |
 | `handoffExportResult` `handoffChunkReadResult` `handoffImportChunkResult` `handoffImportResult` `handoffBindingFinalizeResult` | C/c | |
 | `workspaceExportResult` `workspaceImportResult` `workspaceCleanResult` | C/c | |

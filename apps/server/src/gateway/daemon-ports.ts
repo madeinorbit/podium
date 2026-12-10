@@ -141,11 +141,6 @@ export interface RpcDaemonPort {
   settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void
 }
 
-/** APPROVALS. */
-export interface ApprovalsDaemonPort {
-  onExecResult(msg: DaemonFrame<'approvalExecResult'>): void
-}
-
 /**
  * THE AGENT COMMAND RELAY — its OWN port, never merged with the host edge.
  *
@@ -225,7 +220,6 @@ export interface DaemonFeaturePorts {
   hosts: HostsDaemonPort
   conversations: ConversationsDaemonPort
   rpc: RpcDaemonPort
-  approvals: ApprovalsDaemonPort
   agentRelay: AgentRelayDaemonPort
   updates: UpdatesDaemonPort
   logs: LogsDaemonPort
