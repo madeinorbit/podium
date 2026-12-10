@@ -1,4 +1,3 @@
-import type { BlobKey } from '@podium/blob-store'
 import type {
   AccountId,
   ArtifactId,

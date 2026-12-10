@@ -50,14 +50,7 @@ export type PendingUploadMeta = PendingUploadRow
 /** The records this store needs (`PendingUploadsRepository`, structurally). */
 export type PendingUploadRecords = Pick<
   PendingUploadsRepository,
-  | 'insert'
-  | 'get'
-  | 'claimedBy'
-  | 'claim'
-  | 'unclaim'
-  | 'deleteUnclaimed'
-  | 'delete'
-  | 'createdBefore'
+  'insert' | 'get' | 'claimedBy' | 'deleteUnclaimed' | 'delete' | 'createdBefore'
 >
 
 export interface PendingUploadStoreOptions {
@@ -155,31 +148,9 @@ export class PendingUploadStore {
     return stored === undefined ? undefined : await bytesOf(stored.body)
   }
 
-  /**
-   * Record a claim before the file is copied (see the class note), and answer
-   * the claim the row holds afterwards: this one, or the one a concurrent claim
-   * recorded first, which may name another issue. Undefined when the upload is
-   * gone.
-   */
-  async markClaimed(
-    id: string,
-    claimed: NonNullable<PendingUploadMeta['claimed']>,
-  ): Promise<PendingUploadMeta['claimed']> {
-    if (!isPendingUploadId(id)) return undefined
-    if (await this.records.claim(id, claimed.issueId, claimed.artifactId)) return claimed
-    return (await this.records.get(id))?.claimed
-  }
-
   /** Every upload whose row records a claim into this issue. */
   async claimedBy(issueId: IssueId): Promise<PendingUploadMeta[]> {
     return await this.records.claimedBy(issueId)
-  }
-
-  /** Forget this issue's claim on a file that was copied back (a task that
-   *  failed to launch). */
-  async markUnclaimed(id: string, issueId: IssueId): Promise<void> {
-    if (!isPendingUploadId(id)) return
-    await this.records.unclaim(id, issueId)
   }
 
   /** Drop an upload the composer no longer carries. A claimed one stays: its

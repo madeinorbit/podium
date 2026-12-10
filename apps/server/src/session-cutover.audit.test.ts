@@ -216,8 +216,8 @@ async function ctxFor(
     sessions: () => sessionCommandServices(modules),
     stageAttachment: async (input) => await modules.sessions.runtimeGateway.stageAttachment(input),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
-    claimUpload: async (issueId, input) =>
-      await modules.issues.crud.panelChatUploadClaim(
+    claimUploads: async (issueId, input) =>
+      await modules.issues.crud.panelChatUploadsClaim(
         modules.issues.reports.store.serverWriter,
         issueId,
         input,

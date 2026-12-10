@@ -2,6 +2,7 @@ import { asArtifactId, asIssueId, asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { recordUploadClaim, recordUploadReturn } from '../test-support/upload-row'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import type { PendingUploadRow } from './pending-uploads'
 
@@ -51,28 +52,32 @@ describe('pending_uploads', () => {
   it('records a claim only on an unclaimed row, and only that issue clears it', async () => {
     const uploads = store.pendingUploads
     await uploads.insert(row('u1'))
-    expect(await uploads.claim('u1', ISSUE, asArtifactId('a1'))).toBe(true)
+    expect(
+      Boolean(
+        await recordUploadClaim(uploads, 'u1', { issueId: ISSUE, artifactId: asArtifactId('a1') }),
+      ),
+    ).toBe(true)
     // A second claimer that read before the first claim was recorded loses.
-    expect(await uploads.claim('u1', OTHER, asArtifactId('a2'))).toBe(false)
+    expect(await uploads.beginClaim('u1', OTHER, asArtifactId('a2'))).toBe(false)
     expect((await uploads.get('u1'))?.claimed).toEqual({
       issueId: ISSUE,
       artifactId: asArtifactId('a1'),
     })
     expect((await uploads.claimedBy(ISSUE)).map((r) => r.id)).toEqual(['u1'])
-    await uploads.unclaim('u1', OTHER)
+    await recordUploadReturn(uploads, 'u1', OTHER)
     expect((await uploads.get('u1'))?.claimed?.issueId).toBe(ISSUE)
-    await uploads.unclaim('u1', ISSUE)
+    await recordUploadReturn(uploads, 'u1', ISSUE)
     expect(await uploads.get('u1')).toEqual(row('u1'))
     expect(await uploads.claimedBy(ISSUE)).toEqual([])
     // An upload that is gone takes no claim.
-    expect(await uploads.claim('missing', ISSUE, asArtifactId('a1'))).toBe(false)
+    expect(await uploads.beginClaim('missing', ISSUE, asArtifactId('a1'))).toBe(false)
   })
 
   it('deletes an unclaimed row of its owner only; delete removes any row', async () => {
     const uploads = store.pendingUploads
     await uploads.insert(row('u1'))
     await uploads.insert(row('u2'))
-    await uploads.claim('u2', ISSUE, asArtifactId('a1'))
+    await recordUploadClaim(uploads, 'u2', { issueId: ISSUE, artifactId: asArtifactId('a1') })
     expect(await uploads.deleteUnclaimed('u1', asUserId('user:bob'))).toBe(false)
     expect(await uploads.deleteUnclaimed('u2', ALICE)).toBe(false)
     expect(await uploads.deleteUnclaimed('u1', ALICE)).toBe(true)
@@ -101,9 +106,9 @@ describe('pending_uploads', () => {
     try {
       await a.pendingUploads.insert(row('u1'))
       expect(await b.pendingUploads.get('u1')).toBeUndefined()
-      expect(await b.pendingUploads.claim('u1', ISSUE, asArtifactId('a1'))).toBe(false)
+      expect(await b.pendingUploads.beginClaim('u1', ISSUE, asArtifactId('a1'))).toBe(false)
       expect(await b.pendingUploads.insert(row('u1'))).toBe(true)
-      expect(await b.pendingUploads.claim('u1', ISSUE, asArtifactId('a1'))).toBe(true)
+      expect(await b.pendingUploads.beginClaim('u1', ISSUE, asArtifactId('a1'))).toBe(true)
       expect(await a.pendingUploads.get('u1')).toEqual(row('u1'))
       expect(await a.pendingUploads.claimedBy(ISSUE)).toEqual([])
       expect(await b.pendingUploads.deleteUnclaimed('u1', ALICE)).toBe(false)

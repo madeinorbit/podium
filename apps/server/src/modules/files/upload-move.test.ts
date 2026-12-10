@@ -98,12 +98,17 @@ async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) 
     { runWriter: async (run) => await run() },
   )
   const pending = new PendingUploadStore({ files, records: store.pendingUploads })
-  const row = await pending.put({
+  const row = {
+    id: '00000000-8109-4000-8000-000000000001',
+    entry: 'file.txt',
+    size: 3,
+    createdAt: Date.now(),
     ownerUserId: OWNER,
     filename: 'file.txt',
     mediaType: 'text/plain',
-    bytes: new Uint8Array([1, 2, 3]),
-  })
+  }
+  await files.put(pending.fileKey(row), new Uint8Array([1, 2, 3]))
+  await store.pendingUploads.insert(row)
   const artifactKey = blobKey(`artifacts/${ISSUE}/${ARTIFACT}/file.txt`)
   const kinds = createJobKinds()
   const kind = defineUploadMoveJob(kinds)

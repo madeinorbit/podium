@@ -56,6 +56,7 @@ import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
 import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
 import { uploadMoveTestWorker } from './test-support/upload-move-worker'
+import { recordUploadClaim } from './test-support/upload-row'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -7693,7 +7694,10 @@ describe('IssueService chat upload claims (POD-2148)', () => {
       // The first run recorded the claim and copied, then died before deleting the
       // source or committing the panel entry.
       const artifactId = asArtifactId('chatcrash1')
-      await pending.markClaimed(upload.id, { issueId: issue.id, artifactId })
+      await recordUploadClaim(svc.reports.store.deps.store.pendingUploads, upload.id, {
+        issueId: issue.id,
+        artifactId,
+      })
       await files.copy(
         pending.fileKey(upload),
         blobKey(`artifacts/${issue.id}/chatcrash1/shot.png`),
@@ -7747,7 +7751,7 @@ describe('IssueService chat upload claims (POD-2148)', () => {
   it('refuses a claim when another task recorded its claim first', async () => {
     const { base, svc, issue, other, owner, upload, pending } = await claimHarness()
     try {
-      await pending.markClaimed(upload.id, {
+      await recordUploadClaim(svc.reports.store.deps.store.pendingUploads, upload.id, {
         issueId: other.id,
         artifactId: asArtifactId('elsewhere'),
       })

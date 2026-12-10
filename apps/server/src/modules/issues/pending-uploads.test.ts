@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
+import { recordUploadClaim, recordUploadReturn } from '../../test-support/upload-row'
 import { PortableStateFence } from '../server-transfer/portable-fence'
 import { PENDING_UPLOAD_MAX_AGE_MS, PendingUploadStore } from './pending-uploads'
 
@@ -105,27 +106,35 @@ describe.each([
   it('records the first claim only; a later one answers the claim already made', async () => {
     const meta = await pending.put(file('a.png'))
     const mine = { issueId: ISSUE, artifactId: asArtifactId('a1') }
-    expect(await pending.markClaimed(meta.id, mine)).toEqual(mine)
+    expect(await recordUploadClaim(db.pendingUploads, meta.id, mine)).toEqual(mine)
     expect(
-      await pending.markClaimed(meta.id, { issueId: OTHER, artifactId: asArtifactId('a2') }),
+      await recordUploadClaim(db.pendingUploads, meta.id, {
+        issueId: OTHER,
+        artifactId: asArtifactId('a2'),
+      }),
     ).toEqual(mine)
     expect(await pending.meta(meta.id)).toMatchObject({ claimed: mine })
     expect((await pending.claimedBy(ISSUE)).map((m) => m.id)).toEqual([meta.id])
     expect(await pending.claimedBy(OTHER)).toEqual([])
     // Another issue cannot clear this issue's claim; this issue can.
-    await pending.markUnclaimed(meta.id, OTHER)
+    await recordUploadReturn(db.pendingUploads, meta.id, OTHER)
     expect((await pending.meta(meta.id))?.claimed).toEqual(mine)
-    await pending.markUnclaimed(meta.id, ISSUE)
+    await recordUploadReturn(db.pendingUploads, meta.id, ISSUE)
     expect(await pending.meta(meta.id)).not.toHaveProperty('claimed')
     expect(await pending.claimedBy(ISSUE)).toEqual([])
     // An upload that is gone has no claim to record.
-    expect(await pending.markClaimed('00000000-0000-4000-8000-000000000000', mine)).toBeUndefined()
+    expect(
+      await recordUploadClaim(db.pendingUploads, '00000000-0000-4000-8000-000000000000', mine),
+    ).toBeUndefined()
   })
 
   it('sweeps uploads older than a day, claimed ones included, and keeps fresh ones', async () => {
     const old = await pending.put(file('a.png', [1]))
     const claimed = await pending.put(file('b.png', [2]))
-    await pending.markClaimed(claimed.id, { issueId: ISSUE, artifactId: asArtifactId('a1') })
+    await recordUploadClaim(db.pendingUploads, claimed.id, {
+      issueId: ISSUE,
+      artifactId: asArtifactId('a1'),
+    })
     now = PENDING_UPLOAD_MAX_AGE_MS / 2
     const fresh = await pending.put(file('c.png', [3]))
     now = PENDING_UPLOAD_MAX_AGE_MS + 1_001
@@ -150,7 +159,10 @@ describe.each([
     expect(await pending.bytes(meta)).toBeUndefined()
 
     const claimed = await pending.put(file('b.png'))
-    await pending.markClaimed(claimed.id, { issueId: ISSUE, artifactId: asArtifactId('a1') })
+    await recordUploadClaim(db.pendingUploads, claimed.id, {
+      issueId: ISSUE,
+      artifactId: asArtifactId('a1'),
+    })
     expect(await pending.discard(claimed.id, ALICE)).toBe(false)
     expect(await pending.meta(claimed.id)).toMatchObject({ claimed: { issueId: ISSUE } })
   })

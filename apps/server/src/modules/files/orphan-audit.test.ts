@@ -1,3 +1,4 @@
+import { recordUploadClaim } from '../../test-support/upload-row'
 /**
  * THE ORPHAN AUDIT (POD-6963 design 2.9, POD-7057).
  *
@@ -219,7 +220,10 @@ describe('the orphan audit', () => {
       mediaType: 'image/png',
       bytes: new Uint8Array([1]),
     })
-    await f.pending.markClaimed(upload.id, { issueId: iss, artifactId: asArtifactId('claimed') })
+    await recordUploadClaim(f.store.pendingUploads, upload.id, {
+      issueId: iss,
+      artifactId: asArtifactId('claimed'),
+    })
     await f.put('artifacts/iss_1/claimed/c.png')
     // An issue whose row is gone (hard deleted): nothing names its artifacts.
     await f.put('artifacts/iss_gone/a1/x.md')

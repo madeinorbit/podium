@@ -8,7 +8,7 @@
  * (`PendingUploadStore`); before this table the record was a `meta.json` beside
  * them, and "which uploads did this issue claim" was a directory listing.
  *
- * CLAIMS ARE CONDITIONAL UPDATES. {@link PendingUploadsRepository.claim} records
+ * CLAIMS ARE CONDITIONAL UPDATES. {@link PendingUploadsRepository.beginClaim} records
  * a claim only on a row nobody has claimed, and a discard deletes only an
  * unclaimed row, so two server processes claiming or discarding one upload are
  * ordered by the database: the loser reads again and decides on what is there
@@ -118,37 +118,6 @@ const uploadsClaimedBy = prepared((db, t) =>
     .where(
       inWorkspace(
         t.pendingUploads,
-        eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
-      ),
-    )
-    .prepare(),
-)
-
-const claimUpload = prepared((db, t) =>
-  db
-    .update(t.pendingUploads)
-    .set({
-      claimedIssueId: sql.placeholder('issueId'),
-      claimedArtifactId: sql.placeholder('artifactId'),
-    })
-    .where(
-      inWorkspace(
-        t.pendingUploads,
-        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
-        isNull(t.pendingUploads.claimedIssueId),
-      ),
-    )
-    .prepare(),
-)
-
-const unclaimUpload = prepared((db, t) =>
-  db
-    .update(t.pendingUploads)
-    .set({ claimedIssueId: null, claimedArtifactId: null })
-    .where(
-      inWorkspace(
-        t.pendingUploads,
-        eq(t.pendingUploads.id, param(t.pendingUploads.id, 'id')),
         eq(t.pendingUploads.claimedIssueId, param(t.pendingUploads.claimedIssueId, 'issueId')),
       ),
     )
@@ -391,20 +360,6 @@ export class PendingUploadsRepository {
   /** Every upload whose claim names this issue. */
   async claimedBy(issueId: IssueId): Promise<PendingUploadRow[]> {
     return (await uploadsClaimedBy(this.db).all({ issueId })).map(fromStored)
-  }
-
-  /**
-   * Record a claim on an upload nobody has claimed. False when it is claimed
-   * already or gone: the caller reads the row again.
-   */
-  async claim(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {
-    const result = await claimUpload(this.db).run({ id, issueId, artifactId })
-    return Number(result.changes) === 1
-  }
-
-  /** Forget this issue's claim (its file was copied back); another issue's claim stays. */
-  async unclaim(id: string, issueId: IssueId): Promise<void> {
-    await unclaimUpload(this.db).run({ id, issueId })
   }
 
   async beginClaim(id: string, issueId: IssueId, artifactId: ArtifactId): Promise<boolean> {

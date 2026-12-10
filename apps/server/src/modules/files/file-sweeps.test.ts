@@ -1,3 +1,4 @@
+import { recordUploadClaim } from '../../test-support/upload-row'
 /**
  * THE HOURLY FILE SWEEPS (POD-6963 design 2.9, POD-7057).
  *
@@ -139,7 +140,10 @@ describe('the hourly file sweeps', () => {
       await f.transfer()
     }
     const claimed = await f.upload('claimed.png')
-    await f.pending.markClaimed(claimed.id, { issueId: ISSUE, artifactId: asArtifactId('a1') })
+    await recordUploadClaim(f.store.pendingUploads, claimed.id, {
+      issueId: ISSUE,
+      artifactId: asArtifactId('a1'),
+    })
     f.at(DAY + HOUR)
 
     const results = await Promise.all([

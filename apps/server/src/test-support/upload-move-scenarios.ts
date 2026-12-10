@@ -3,6 +3,7 @@ import { asArtifactId, asIssueId, asUserId } from '@podium/model'
 import { IssueRefusal } from '../modules/issues/service/refusal'
 import type { SessionRegistry } from '../relay'
 import type { EffectOnceScenario } from './effect-once-scenarios'
+import { recordUploadClaim } from './upload-row'
 
 const ISSUE = asIssueId('iss_upload_move_process')
 const NAME = 'upload-move.txt'
@@ -17,9 +18,10 @@ async function upload(registry: SessionRegistry) {
 
 function scenario(race: boolean): EffectOnceScenario {
   return {
-    seed: async (registry) => {
+    seed: async (registry, { machineId }) => {
       const owner = await registry.sessionStore.users.earliestAdmin()
       if (!owner) throw new Error('upload move needs an administrator')
+      await registry.sessionStore.repos.addRepo('/upload-move', machineId)
       await registry.modules.issues.crud.create(
         registry.modules.issues.reports.store.serverWriter,
         {
@@ -38,11 +40,10 @@ function scenario(race: boolean): EffectOnceScenario {
       // An old interrupted claim is at rest in the row, without a panel entry. Either direction
       // can be requested first; the job, never either API process, performs its storage work.
       if (race)
-        await registry.sessionStore.pendingUploads.claim(
-          row.id,
-          ISSUE,
-          asArtifactId('upload-process'),
-        )
+        await recordUploadClaim(registry.sessionStore.pendingUploads, row.id, {
+          issueId: ISSUE,
+          artifactId: asArtifactId('upload-process'),
+        })
     },
     trigger: async (registry) => {
       const row = await upload(registry)
