@@ -222,6 +222,6 @@ SELECT f.workspace_id, k.kind, 1 FROM sync_feed f CROSS JOIN (
   UNION ALL SELECT 'issueDep' UNION ALL SELECT 'issueUserState' UNION ALL SELECT 'issueGitState'
   UNION ALL SELECT 'issuePanelTodo' UNION ALL SELECT 'issuePanelArtifact' UNION ALL SELECT 'issuePanelDeferred'
   UNION ALL SELECT 'issuePanelState' UNION ALL SELECT 'session' UNION ALL SELECT 'userPreferences'
-  UNION ALL SELECT 'instancePreferences' UNION ALL SELECT 'effect'
+  UNION ALL SELECT 'instancePreferences' UNION ALL SELECT 'effect' UNION ALL SELECT 'machine'
 ) k WHERE true
 ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation + 1;

@@ -305,6 +305,7 @@ it('retires delivery storage and pending work while preserving ordinary issue la
       expect(read('sync_kind').some((row) => fixture.kinds.includes(row.kind as never))).toBe(false)
       expect(read('sync_kind').find((row) => row.kind === 'userPreferences')?.generation).toBe(8)
       expect(read('sync_kind').find((row) => row.kind === 'issueProjection')?.generation).toBe(1)
+      expect(read('sync_kind').find((row) => row.kind === 'machine')?.generation).toBe(1)
     }
     // The rebuilt issues table keeps its workspace-scoped reference cleanup.
     db.prepare('DELETE FROM issues WHERE workspace_id = ? AND id = ?').run('one', 'plain')
