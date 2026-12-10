@@ -979,6 +979,18 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
         },
       ] as const,
   ),
+  ...(['runningAll', 'runningByIds [4]'] as const).map(
+    (name) =>
+      [
+        `apps/server/src/store/saved-readings.ts:${name}`,
+        {
+          off: NESTED_LOOP_ONLY,
+          reads: 'idx_sessions_status',
+          reason:
+            "The activity feed's running set (POD-8049): the workspace's starting and live sessions through idx_sessions_status, each with its saved activity and its machine's link by primary key. On the seed the planner merges the whole workspace range of session_activity_pk with the running sessions sorted by id; joined row by row it reads only the running sessions' rows.",
+        },
+      ] as const,
+  ),
   [
     'apps/server/src/store/messages.ts:settleNotifiable',
     {
