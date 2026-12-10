@@ -23,9 +23,10 @@ const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expec
     expected: { machineId: 'machine', cwd: '/repo' },
   },
   {
+    // The record's input is the command body (POD-8060): no text, and no folders.
     kind: 'file.write',
-    input: { path: 'note.txt', content: 'private bytes', root: '/repo', baseHash: 'before' },
-    expected: { path: 'note.txt', size: 13, root: '/repo', baseHash: 'before' },
+    input: { cwd: '/repo', repoRoot: '/repo', path: '/repo/note.txt', size: 13, baseHash: 'before' },
+    expected: { path: '/repo/note.txt', size: 13, baseHash: 'before' },
   },
   {
     kind: 'session.handoff',
@@ -76,11 +77,10 @@ describe('effect input publication policy', () => {
   it('keeps omitted optional fields absent and false/present fields intact', () => {
     expect(publishedInputOf('session.answer')({ via: 'cli' })).toEqual({ via: 'cli' })
     expect(
-      publishedInputOf('file.write')({ path: 'empty', content: '', root: false, baseHash: '' }),
+      publishedInputOf('file.write')({ cwd: '/r', path: '/r/empty', size: 0, baseHash: '' }),
     ).toEqual({
-      path: 'empty',
+      path: '/r/empty',
       size: 0,
-      root: false,
     })
   })
 
