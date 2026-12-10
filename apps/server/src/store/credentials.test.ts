@@ -218,12 +218,56 @@ describe('CredentialsRepository', () => {
     expect(await s.credentials.listPlacements(c.id)).toEqual([
       expect.objectContaining({ homeId: 'cred_other:claude-code', state: 'present' }),
     ])
-    await s.credentials.setPlacementState(ref, 'removal-pending')
+    await s.credentials.startPlacementRemoval(ref)
     expect((await s.credentials.listPlacements(c.id))[0]?.homeId).toBe('cred_other:claude-code')
     await s.credentials.recordPlacement({ ...ref, homeId: `${c.id}:claude-code` })
     expect(await s.credentials.listPlacements(c.id)).toEqual([
       expect.objectContaining({ homeId: `${c.id}:claude-code`, state: 'present' }),
     ])
-    expect(await s.credentials.listPendingPlacementsOn(MACHINE)).toEqual([])
+  })
+
+  it('a removal run: started from present or failed, ended only for its own run (POD-8075)', async () => {
+    const s = await open()
+    const c = await s.credentials.insert({
+      ownerUserId: OWNER,
+      label: 'login',
+      type: 'anthropic.claude-login',
+    })
+    const ref = { credentialId: c.id, machineId: MACHINE, kind: 'propagated-file' as const }
+    expect(await s.credentials.startPlacementRemoval(ref)).toBeUndefined()
+    await s.credentials.recordPlacement(ref)
+    const first = await s.credentials.startPlacementRemoval(ref)
+    expect(first).toMatchObject({ state: 'removal-pending', removalSeq: 1, removalReason: null })
+    // Already pending: its command exists; no second run.
+    expect(await s.credentials.startPlacementRemoval(ref)).toBeUndefined()
+    // Another run's end changes nothing.
+    expect(await s.credentials.endPlacementRemoval(ref, 2, { state: 'removed' })).toBeUndefined()
+    expect(
+      await s.credentials.endPlacementRemoval(ref, 1, {
+        state: 'removal-failed',
+        reason: 'remove-failed',
+      }),
+    ).toMatchObject({ state: 'removal-failed', removalReason: 'remove-failed' })
+    // The same end twice: the row has moved on.
+    expect(await s.credentials.endPlacementRemoval(ref, 1, { state: 'removed' })).toBeUndefined()
+    expect((await s.credentials.listLivePlacementsOfOwner(OWNER))[0]).toMatchObject({
+      state: 'removal-failed',
+      removalReason: 'remove-failed',
+    })
+    // Try again: a new run number.
+    expect(await s.credentials.startPlacementRemoval(ref)).toMatchObject({
+      state: 'removal-pending',
+      removalSeq: 2,
+      removalReason: null,
+    })
+    expect(await s.credentials.dismissPlacementRemoval(ref)).toBeUndefined()
+    await s.credentials.endPlacementRemoval(ref, 2, { state: 'removal-failed', reason: 'unknown' })
+    expect(await s.credentials.dismissPlacementRemoval(ref)).toMatchObject({
+      state: 'removed',
+      removedAt: expect.any(String),
+    })
+    // Placed again: present, the run number kept, so its next removal is run 3.
+    await s.credentials.recordPlacement(ref)
+    expect(await s.credentials.startPlacementRemoval(ref)).toMatchObject({ removalSeq: 3 })
   })
 })

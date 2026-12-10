@@ -505,7 +505,7 @@ const peopleGroup: Group = {
         await store.credentials.rename(people.CREDENTIAL, `${tag} renamed`)
         await store.credentials.setPlacementState(
           { credentialId: people.CREDENTIAL, machineId: people.machine(), kind: 'home' },
-          'removal-pending',
+          'removed',
         )
         await store.credentials.disallowMachine(people.CREDENTIAL, people.machine())
         await store.credentials.remove(people.CREDENTIAL)

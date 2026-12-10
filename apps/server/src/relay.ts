@@ -150,9 +150,9 @@ import {
   CredentialHealth,
   classifyCredentialFailure,
 } from './modules/credentials/health'
-import { placementRemovers } from './modules/credentials/home-removers'
 import { NativeLoginService } from './modules/credentials/native-login'
-import { PLACEMENT_REMOVAL_NUDGE, Placements } from './modules/credentials/placements'
+import { Placements } from './modules/credentials/placements'
+import { requestSignInHomeRemoval } from './modules/credentials/removal-commands'
 import { judgeSessionAccess } from './modules/credentials/session-judgment'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
@@ -923,8 +923,6 @@ export class SessionRegistry {
   private offEligibilityRefresh: (() => void) | undefined
   /** Stops the parking facts' local refresh after saved routing changes. */
   private offParkingFactsRefresh: (() => void) | undefined
-  /** The credential placements of this process: a nudge's removal runs here (POD-7880). */
-  private credentialPlacements: Placements | undefined
   /** The input holds of open access stops, in this process (POD-7880). */
   private accessStopHolds: AccessStopHolds | undefined
   private readonly offMemoryRefreshes: (() => void)[] = []
@@ -2405,13 +2403,13 @@ export class SessionRegistry {
       store: this.store,
       daemon: {
         isOnline: (machineId) => machines.hasDaemon(machineId),
-        supports: (machineId, cap) => machines.daemonSupports(machineId, cap),
       },
       rpc: {
         homeEnsure: async (credentialId, harness, machineId) =>
           await rpc.homeEnsure(credentialId, harness, machineId),
-        homeRemove: async (homeId, machineId) => await rpc.homeRemove(homeId, machineId),
       },
+      removeHome: async (input) =>
+        await requestSignInHomeRemoval(this.store, { ...input, now: this.now() }),
       terminals: {
         open: async (i) => {
           const cwd = (await this.store.repos.listRepoPaths(i.machineId))[0] ?? '/'
@@ -3007,20 +3005,9 @@ export class SessionRegistry {
     // that flags a session is built later: a DEFERRED READ, on the terms of the
     // interaction sinks below.
     let interactionsRef: InteractionService | undefined
-    const credentialPlacements = new Placements({
-      store: this.store,
-      // Both kinds go by the daemon's home requests (Task 8); a daemon without
-      // harness homes is not asked, and its placements stay `removal-pending`,
-      // visibly. The vendor's sign-out before a home goes is Task 9's.
-      transport: {
-        isOnline: (machineId) => machines.hasDaemon(machineId),
-        removers: placementRemovers({
-          daemonSupports: (machineId, cap) => machines.daemonSupports(machineId, cap),
-          rpc,
-        }),
-      },
-    })
-    this.credentialPlacements = credentialPlacements
+    // Removing what Podium placed on a machine is a machine command, made with its
+    // `removal-pending` row; it waits for an offline machine (POD-8075).
+    const credentialPlacements = new Placements({ store: this.store, now: () => this.now() })
     const credentialRestarts = new LifecyclePort<
       Pick<CredentialSwitcher, 'restartWithResume' | 'restartEnded'>
     >('credential restart workflow')
@@ -3289,11 +3276,6 @@ export class SessionRegistry {
           ),
       },
     })
-    this.bus.on('machine.connected', ({ machineId }) =>
-      credentialPlacements.retryPendingOn(machineId).catch((err) => {
-        log.warn('credential placement removal on reconnect failed', { machineId, err })
-      }),
-    )
     // CODEX ON A CHATGPT PLAN (§11 "Codex"; epic Task 15). A session gets a token
     // with at least SESSION_TOKEN_MIN_LEFT_MS left, and restarts with resume at a
     // turn boundary before the one its engine holds runs low.
@@ -3674,7 +3656,6 @@ export class SessionRegistry {
       },
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       run: async (session, action) => await rpc.desktop(session, action),
-      home: async (machineId, person, op) => await rpc.desktopHome(machineId, person, op),
       picture: (sessionId) => desktopTopic.frame(sessionId),
       supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
     })
@@ -5504,13 +5485,6 @@ export class SessionRegistry {
         })
       }
     })
-    // A credential removed on a process with no link to the machine (the member access follow-up
-    // on a background worker, POD-7880): its placements there are removed now.
-    machineNudges.on(PLACEMENT_REMOVAL_NUDGE, (machineId) =>
-      this.credentialPlacements?.retryPendingOn(machineId).catch((err: unknown) => {
-        log.warn('credential placement removal after a nudge failed', { machineId, err })
-      }),
-    )
     this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every

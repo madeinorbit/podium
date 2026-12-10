@@ -544,6 +544,15 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210140239_placement-removal-failed/migration.sql',
+  {
+    reason:
+      'POD-8075 (brief: "removal-failed is a CHECK change: a NEW migration that rebuilds the CHECK on SQLite"): widens the credential_placements.state CHECK by `removal-failed`, which SQLite can only do by a rebuild; every row and the pending index are kept, two nullable/defaulted columns are added. An expand in substance.',
+    admits: [{ kind: 'table-rebuild', table: 'credential_placements' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [

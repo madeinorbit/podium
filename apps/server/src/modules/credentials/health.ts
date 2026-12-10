@@ -55,7 +55,6 @@ import {
   type CredentialId,
   type CredentialTypeId,
   isCredentialTypeId,
-  type MachineId,
   type SessionId,
   type UserId,
 } from '@podium/model'
@@ -213,15 +212,14 @@ export interface CredentialHealthDeps {
   store: HealthStore
   notices?: CredentialNoticePort
   sessions?: CredentialSessionPort
+  /**
+   * Removes what Podium placed on machines (POD-8075): each removal is a machine command, made in
+   * the transaction that sets its placement `removal-pending`, in any role.
+   */
   placements?: Pick<Placements, 'removePlacement'>
   durableStops?: DurableStopPort
   /** The input holds of open saved stops (POD-7880, `AccessStopHolds`), in this process. */
   durableHolds?: DurableHoldPort
-  /**
-   * With no `placements` (a background worker, POD-7880): tell the process holding the machine's
-   * link that a placement waits for its removal.
-   */
-  nudgePlacementRemoval?: (machineId: MachineId) => Promise<void>
   /** The provider calls of verification. Defaults to the global `fetch`. */
   fetch?: FetchLike
   now?: () => number
@@ -436,7 +434,6 @@ export class CredentialHealth {
   durableStops: DurableStopPort | undefined
   /** The input holds of open saved stops (POD-7880). */
   private readonly durableHolds: DurableHoldPort | undefined
-  private readonly nudgePlacementRemoval: ((machineId: MachineId) => Promise<void>) | undefined
   /** Restarts waiting for a session's next turn boundary. */
   private readonly restarts = new Set<SessionId>()
   /**
@@ -467,7 +464,6 @@ export class CredentialHealth {
     this.placements = deps.placements
     this.durableStops = deps.durableStops
     this.durableHolds = deps.durableHolds
-    this.nudgePlacementRemoval = deps.nudgePlacementRemoval
   }
 
   /** Try a pasted secret with its provider before it is stored. */
@@ -587,7 +583,7 @@ export class CredentialHealth {
 
   /**
    * Remove everywhere (§8): secrets deleted and the record `revoked`, its grants
-   * gone, every placement removed or left `removal-pending`, every running
+   * gone, every placement's removal a machine command (POD-8075), every running
    * session flagged and stopped at once, its turn cut (POD-7591), and the event.
    */
   async removeEverywhere(
@@ -610,19 +606,13 @@ export class CredentialHealth {
     if (!record) return
     await this.safeResolve(attentionNoticeKey(credentialId))
     await this.safeResolve(expiringNoticeKey(credentialId))
+    // Each placement's removal is a machine command, made with its `removal-pending` row; it
+    // waits for an offline machine. One already pending has its command (POD-8075).
+    // A throw here is no outcome (a refused command is one, written on the row): the removal
+    // stops, and running it again finishes the rest.
     for (const placement of await this.store.credentials.listPlacements(credentialId)) {
-      if (placement.state === 'removed') continue
-      try {
-        if (this.placements) {
-          await this.placements.removePlacement(placement)
-        } else {
-          await this.store.credentials.setPlacementState(placement, 'removal-pending')
-          await this.nudgePlacementRemoval?.(placement.machineId)
-        }
-      } catch (err) {
-        log.warn('placement removal failed; left pending', { err, credentialId })
-        await this.store.credentials.setPlacementState(placement, 'removal-pending')
-      }
+      if (placement.state !== 'present') continue
+      await this.placements?.removePlacement(placement)
     }
     // Saved, so a session on an offline machine stops when it connects (POD-7880).
     await this.durableStops?.credentialRemoved(credentialId)

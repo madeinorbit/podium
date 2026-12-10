@@ -334,6 +334,39 @@ export const CREDENTIAL_COMMANDS_TRPC = {
       }
     }) satisfies CredentialHandler<In<'remove'>, unknown>,
   },
+  placementRemoval: {
+    contract: CREDENTIAL_CONTRACTS.placementRemoval,
+    targetPermitted: personOnly,
+    handler: (async (state, input) => {
+      // A removed credential's placements are still its owner's to act on.
+      const { record } = await writable(state, input.credentialId, true)
+      const ref = {
+        credentialId: record.id,
+        machineId: input.machineId as MachineId,
+        kind: input.placement,
+      } as const
+      const placement = await state.store.credentials.getPlacement(ref)
+      if (placement?.state !== 'removal-failed')
+        return { ok: true as const, state: placement?.state }
+      if (input.action === 'dismiss') {
+        const dismissed = await state.store.credentials.dismissPlacementRemoval(ref)
+        return { ok: true as const, state: dismissed?.state ?? placement.state }
+      }
+      // Try again: a new run, and its machine command, in one transaction (POD-8075).
+      const removals = state.health.placements
+      if (removals === undefined) {
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'Removals are not available on this server.',
+        })
+      }
+      const asked = await removals.removePlacement(ref)
+      return {
+        ok: true as const,
+        state: asked === 'pending' ? 'removal-pending' : 'removal-failed',
+      }
+    }) satisfies CredentialHandler<In<'placementRemoval'>, unknown>,
+  },
   chatgptSignInStart: {
     contract: CREDENTIAL_CONTRACTS.chatgptSignInStart,
     targetPermitted: personOnly,

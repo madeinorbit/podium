@@ -348,7 +348,7 @@ describe('the login copy job', () => {
     await tick(s)
     await decider(s).schedule(toTarget)
     expect((await copyOnce(s, fakeQueries().queries))?.outcome).toBe('done')
-    expect(await s.credentials.listPendingPlacementsOn(asMachineId('target'))).toEqual([])
+    expect(await s.credentials.listLivePlacementsOfOwner(owner)).toEqual([])
   })
 
   it('records a login the target daemon kept at install time', async () => {

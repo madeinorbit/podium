@@ -114,7 +114,14 @@ export interface VaultKeyCheck {
 }
 
 export type PlacementKind = 'home' | 'propagated-file'
-export type PlacementState = 'present' | 'removal-pending' | 'removed'
+/**
+ * - `present`: on the machine;
+ * - `removal-pending`: its removal's machine command waits or runs (POD-8075);
+ * - `removal-failed`: that command ended without the machine confirming; something may remain
+ *   there until the person tries again or dismisses it;
+ * - `removed`.
+ */
+export type PlacementState = 'present' | 'removal-pending' | 'removal-failed' | 'removed'
 
 export interface PlacementRef {
   credentialId: CredentialId
@@ -138,6 +145,10 @@ export interface Placement extends PlacementRecord {
   state: PlacementState
   createdAt: string
   removedAt: string | null
+  /** The removal's run number: the last removal's command is named by it (POD-8075). */
+  removalSeq: number
+  /** Why the last removal failed, with `removal-failed`. */
+  removalReason: string | null
 }
 
 // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
@@ -218,7 +229,7 @@ function toRecord(r: CredentialRow): CredentialRecord {
 const toPlacementKind = (raw: string): PlacementKind =>
   raw === 'propagated-file' ? 'propagated-file' : 'home'
 const toPlacementState = (raw: string): PlacementState =>
-  raw === 'present' || raw === 'removal-pending' ? raw : 'removed'
+  raw === 'present' || raw === 'removal-pending' || raw === 'removal-failed' ? raw : 'removed'
 
 function toPlacement(r: typeof credentialPlacements.$inferSelect): Placement {
   return {
@@ -229,6 +240,8 @@ function toPlacement(r: typeof credentialPlacements.$inferSelect): Placement {
     state: toPlacementState(r.state),
     createdAt: r.createdAt,
     removedAt: r.removedAt,
+    removalSeq: r.removalSeq,
+    removalReason: r.removalReason,
   }
 }
 
@@ -614,6 +627,7 @@ const livePlacementsOfOwner = prepared((db, t) =>
       kind: t.credentialPlacements.kind,
       homeId: t.credentialPlacements.homeId,
       state: t.credentialPlacements.state,
+      removalReason: t.credentialPlacements.removalReason,
     })
     .from(t.credentials)
     .innerJoin(
@@ -627,7 +641,7 @@ const livePlacementsOfOwner = prepared((db, t) =>
       inWorkspace(
         t.credentials,
         eq(t.credentials.ownerUserId, param(t.credentials.ownerUserId, 'ownerUserId')),
-        sql`${t.credentialPlacements.state} IN ('present', 'removal-pending')`,
+        sql`${t.credentialPlacements.state} IN ('present', 'removal-pending', 'removal-failed')`,
       ),
     )
     // The owner index gives this order; each credential's placements follow
@@ -636,29 +650,69 @@ const livePlacementsOfOwner = prepared((db, t) =>
     .prepare(),
 )
 
-/** A machine's placements still waiting for it to confirm their removal. */
-const pendingPlacementsOn = prepared((db, t) =>
-  db
-    .select()
-    .from(t.credentialPlacements)
-    .where(
-      inWorkspace(
-        t.credentialPlacements,
-        eq(t.credentialPlacements.machineId, param(t.credentialPlacements.machineId, 'machineId')),
-        // The partial index's own literal condition, so the planner can prove
-        // `idx_credential_placements_pending` applies (server-data rule 3).
-        sql`${t.credentialPlacements.state} = 'removal-pending'`,
-      ),
-    )
-    .orderBy(asc(t.credentialPlacements.credentialId), asc(t.credentialPlacements.kind))
-    .prepare(),
-)
-
 const setPlacement = prepared((db, t) =>
   db
     .update(t.credentialPlacements)
     .set({ state: sql.placeholder('state'), removedAt: sql.placeholder('removedAt') })
     .where(placementIs(t))
+    .prepare(),
+)
+
+const placementByKey = prepared((db, t) =>
+  db.select().from(t.credentialPlacements).where(placementIs(t)).prepare(),
+)
+
+/**
+ * A removal starts (POD-8075): the row becomes `removal-pending` with its next run number, in
+ * the transaction that creates the removal's command. Only from `present` or `removal-failed`:
+ * a removal already pending has its command, and a removed row is done.
+ */
+const startPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({
+      state: 'removal-pending',
+      removalSeq: sql`${t.credentialPlacements.removalSeq} + 1`,
+      removalReason: null,
+      removedAt: null,
+    })
+    .where(
+      and(placementIs(t), sql`${t.credentialPlacements.state} IN ('present', 'removal-failed')`),
+    )
+    .returning()
+    .prepare(),
+)
+
+/**
+ * A removal's command ended: the row ends `removed` or `removal-failed`, only while it still
+ * waits for THIS run's command. A row placed again, removed again, dismissed or gone is left.
+ */
+const endPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({
+      state: sql.placeholder('state'),
+      removalReason: sql.placeholder('reason'),
+      removedAt: sql.placeholder('removedAt'),
+    })
+    .where(
+      and(
+        placementIs(t),
+        sql`${t.credentialPlacements.state} = 'removal-pending'`,
+        eq(t.credentialPlacements.removalSeq, param(t.credentialPlacements.removalSeq, 'seq')),
+      ),
+    )
+    .returning()
+    .prepare(),
+)
+
+/** A person dismisses a failed removal: the row ends `removed`. */
+const dismissPlacementRemoval = prepared((db, t) =>
+  db
+    .update(t.credentialPlacements)
+    .set({ state: 'removed', removedAt: sql.placeholder('now') })
+    .where(and(placementIs(t), sql`${t.credentialPlacements.state} = 'removal-failed'`))
+    .returning()
     .prepare(),
 )
 
@@ -1137,23 +1191,28 @@ export class CredentialsRepository {
       kind: PlacementKind
       homeId?: string
       state: Exclude<PlacementState, 'removed'>
+      removalReason?: string
     }[]
   > {
-    return (await livePlacementsOfOwner(this.db).all({ ownerUserId })).map((r) => ({
-      credential: toRecord(r.credential),
-      machineId: r.machineId,
-      kind: toPlacementKind(r.kind),
-      ...(r.homeId ? { homeId: r.homeId } : {}),
-      state: r.state === 'present' ? 'present' : 'removal-pending',
-    }))
+    return (await livePlacementsOfOwner(this.db).all({ ownerUserId })).map((r) => {
+      const state = toPlacementState(r.state)
+      return {
+        credential: toRecord(r.credential),
+        machineId: r.machineId,
+        kind: toPlacementKind(r.kind),
+        ...(r.homeId ? { homeId: r.homeId } : {}),
+        state: state === 'removed' ? 'removal-pending' : state,
+        ...(r.removalReason ? { removalReason: r.removalReason } : {}),
+      }
+    })
   }
 
-  /** Placements on `machineId` still waiting for the machine to confirm their removal. */
-  async listPendingPlacementsOn(machineId: MachineId): Promise<Placement[]> {
-    return (await pendingPlacementsOn(this.db).all({ machineId })).map(toPlacement)
-  }
-
-  async setPlacementState(ref: PlacementRef, state: PlacementState): Promise<void> {
+  /**
+   * Mark a placement `present` or `removed` without asking its machine: a home that became
+   * another credential's. A removal that asks the machine is {@link startPlacementRemoval}, in
+   * the transaction that creates its command (POD-8075).
+   */
+  async setPlacementState(ref: PlacementRef, state: 'present' | 'removed'): Promise<void> {
     await setPlacement(this.db).run({
       credentialId: ref.credentialId,
       machineId: ref.machineId,
@@ -1161,6 +1220,64 @@ export class CredentialsRepository {
       state,
       removedAt: state === 'removed' ? now() : null,
     })
+  }
+
+  /** One placement by its key. */
+  async getPlacement(ref: PlacementRef): Promise<Placement | undefined> {
+    const row = await placementByKey(this.db).get({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /**
+   * Start a removal of a `present` or `removal-failed` placement (POD-8075): it becomes
+   * `removal-pending` with its next run number. Call it in the transaction that creates the
+   * removal's command. `undefined` when the row is not there, or already pending or removed.
+   */
+  async startPlacementRemoval(ref: PlacementRef): Promise<Placement | undefined> {
+    const [row] = await startPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /**
+   * End run `seq` of a placement's removal: `removed`, or `removal-failed` with `reason`.
+   * `undefined` when the row is not waiting for that run (gone, placed again, a later run).
+   */
+  async endPlacementRemoval(
+    ref: PlacementRef,
+    seq: number,
+    end:
+      | { readonly state: 'removed' }
+      | { readonly state: 'removal-failed'; readonly reason: string },
+  ): Promise<Placement | undefined> {
+    const [row] = await endPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+      seq,
+      state: end.state,
+      reason: end.state === 'removal-failed' ? end.reason : null,
+      removedAt: end.state === 'removed' ? now() : null,
+    })
+    return row ? toPlacement(row) : undefined
+  }
+
+  /** A person dismissed a failed removal: the row ends `removed`. `undefined` when it had not failed. */
+  async dismissPlacementRemoval(ref: PlacementRef): Promise<Placement | undefined> {
+    const [row] = await dismissPlacementRemoval(this.db).all({
+      credentialId: ref.credentialId,
+      machineId: ref.machineId,
+      kind: ref.kind,
+      now: now(),
+    })
+    return row ? toPlacement(row) : undefined
   }
 
   async allowMachine(id: CredentialId, machineId: MachineId, allowedBy: UserId): Promise<void> {

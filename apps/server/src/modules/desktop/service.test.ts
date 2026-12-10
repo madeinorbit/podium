@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId, asUserId, type UserId } from '@podium/model'
+import { asMachineId, asSessionId } from '@podium/model'
 import type {
   DesktopAction,
   DesktopActionResult,
@@ -6,10 +6,6 @@ import type {
   TopicWatchMessage,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { DESKTOP_COMMANDS_TRPC } from './plain-family'
 import {
   DESKTOP_NOT_A_CONCERTMASTER,
   DESKTOP_NOT_ENABLED,
@@ -178,89 +174,7 @@ describe('DesktopTopic', () => {
   })
 })
 
-describe('the Browser row: a person’s own sign-ins on a machine (POD-7732)', () => {
-  const OWNER = asUserId('owner-1')
-  const COLLEAGUE = asUserId('colleague-1')
-  const ADMIN = asUserId('admin-1')
-  const user = (id: UserId, role: 'admin' | 'worker' = 'worker'): CommandPrincipal => ({
-    kind: 'user',
-    workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    user: id,
-    capability: {
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      role,
-      scope: { kind: 'all' },
-      actorUser: id,
-      onBehalfOf: id,
-    },
-  })
-  const ownersAgent: CommandPrincipal = {
-    kind: 'agent',
-    workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    agentSessionId: SESSION,
-    onBehalfOf: OWNER,
-    capability: {
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      role: 'worker',
-      scope: { kind: 'none' },
-      actorSessionId: SESSION,
-    },
-    chain: [],
-  }
-
-  function family() {
-    const home = vi.fn(
-      async (_machine: unknown, _person: string, op: 'summary' | 'clear') =>
-        ({ state: 'ready', signedInSites: op === 'clear' ? 0 : 4 }) as const,
-    )
-    const desktop = new DesktopService({
-      enabled: () => true,
-      isConcertmaster: async () => true,
-      live: () => undefined,
-      supports: () => true,
-      run: async () => LIVE,
-      picture: () => undefined,
-      home,
-    })
-    // The owner's machine: custody and `use` are theirs alone.
-    const machines = {
-      ownershipRows: () => [{ id: MACHINE, daemonAssigned: true, daemonAvailable: true }],
-      grantsForMachine: () => [
-        { grantee: OWNER, verb: 'use' },
-        { grantee: OWNER, verb: 'manage', custody: true },
-      ],
-    }
-    const call = async (principal: CommandPrincipal, op: 'browser' | 'clearBrowser') =>
-      await DESKTOP_COMMANDS_TRPC[op].handler(
-        { modules: { desktop, machines } as unknown as RegistryModules, principal },
-        { machineId: MACHINE },
-      )
-    return { call, home }
-  }
-
-  it('answers the person with their own count, and clears only their own home', async () => {
-    const { call, home } = family()
-    expect(await call(user(OWNER), 'browser')).toEqual({ state: 'ready', signedInSites: 4 })
-    expect(await call(user(OWNER), 'clearBrowser')).toEqual({ state: 'ready', signedInSites: 0 })
-    expect(home.mock.calls).toEqual([
-      [MACHINE, desktopPersonKey(OWNER), 'summary'],
-      [MACHINE, desktopPersonKey(OWNER), 'clear'],
-    ])
-  })
-
-  it('answers another member, an admin and an agent as for an unknown machine', async () => {
-    const { call, home } = family()
-    for (const principal of [user(COLLEAGUE), user(ADMIN, 'admin'), ownersAgent]) {
-      for (const op of ['browser', 'clearBrowser'] as const) {
-        await expect(call(principal, op)).rejects.toMatchObject({
-          code: 'NOT_FOUND',
-          message: `unknown machine '${MACHINE}'`,
-        })
-      }
-    }
-    expect(home).not.toHaveBeenCalled()
-  })
-
+describe('the desktop home key (POD-7732)', () => {
   it('keys a member id that is no safe folder name by its digest', () => {
     expect(desktopPersonKey('usr_ok-1')).toBe('usr_ok-1')
     expect(desktopPersonKey('a/../b')).toMatch(/^m-[0-9a-f]{40}$/)

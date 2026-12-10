@@ -24,9 +24,9 @@
  *
  * SIGN-INS (POD-7732): the desktop's apps run in the session's person's own
  * desktop home on the machine, with their kept browser profile; each action
- * names that person to the daemon. The person sees how many sites they are
- * signed in to on a machine, and clears them ({@link DesktopService.browser}).
- * Those stay the machine's facts: nothing about them is stored here.
+ * names that person to the daemon. How many sites they are signed in to on a
+ * machine is the machine query `desktop.sign-in-summary`, and clearing them the
+ * machine command `desktop.clear-sign-ins` (POD-8075, `sign-ins.ts`).
  */
 
 import { createHash } from 'node:crypto'
@@ -37,7 +37,6 @@ import {
   DESKTOP_PERSON_ACTIONS,
   type DesktopAction,
   type DesktopActionResult,
-  type DesktopBrowserSummary,
   type DesktopFramePicture,
 } from '@podium/protocol'
 
@@ -83,12 +82,6 @@ export interface DesktopServiceDeps {
   supportsStream?(machineId: MachineId): boolean
   /** The newest picture the session's machine published, while someone watches. */
   picture(sessionId: SessionId): DesktopFramePicture | undefined
-  /** The routed sign-ins request (DaemonRpcService.desktopHome). */
-  home?(
-    machineId: MachineId,
-    person: string,
-    op: 'summary' | 'clear',
-  ): Promise<DesktopBrowserSummary>
 }
 
 const AGENT = new Set<string>(DESKTOP_AGENT_ACTIONS)
@@ -186,27 +179,6 @@ export class DesktopService {
     }
     await this.gate(sessionId)
     return this.deps.picture(sessionId)
-  }
-
-  /**
-   * The person's own browser sign-ins on a machine (POD-7732): how many sites,
-   * or Clear sign-ins and how many are left. Only for the person themselves,
-   * on a machine they may use: `mayUse` is the caller's own `use` verdict on
-   * it. Anyone else, an admin included, is answered as for an unknown
-   * machine, so the answer says nothing about whose sign-ins are there. There
-   * is no way to name another person: the key is always the caller's.
-   */
-  async browser(
-    machineId: MachineId,
-    caller: UserId | null,
-    op: 'summary' | 'clear',
-    mayUse: (machineId: MachineId) => Promise<boolean>,
-  ): Promise<DesktopBrowserSummary> {
-    if (caller === null || !(await mayUse(machineId))) {
-      throw new DesktopRefusal('not-found', `unknown machine '${machineId}'`)
-    }
-    if (!this.deps.home) throw new DesktopRefusal('not-found', 'Sign-ins are not available.')
-    return await this.deps.home(machineId, desktopPersonKey(caller), op)
   }
 
   /**

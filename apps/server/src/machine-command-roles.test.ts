@@ -25,6 +25,8 @@ const KIND_MODULES = [
   join(SRC, 'modules/fleet/folder-commands.ts'),
   join(SRC, 'modules/fleet/uninstall-command.ts'),
   join(SRC, 'modules/sessions/upload-command.ts'),
+  join(SRC, 'modules/credentials/removal-commands.ts'),
+  join(SRC, 'modules/desktop/sign-ins.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm
@@ -119,6 +121,24 @@ describe('the file.write, repo.clone and machine.uninstall kinds in every role',
     // Its end schedules the revoke: an `onCommandEnded` handler, in the ending transaction.
     expect(machineCommandKinds.endedHandlers('machine.uninstall')).toHaveLength(1)
     expect(commandStatusOf('machine.uninstall')?.title).toBe('Uninstall Podium')
+  })
+
+  it('loading the data composition defines the removals and the sign-ins clear, with their ends (POD-8075)', async () => {
+    await import('./workspace-composition')
+    const { machineCommandKinds } = await import('./modules/machine-commands')
+    const { machineQueryKinds } = await import('./modules/machine-queries/kinds')
+    for (const name of ['login.remove', 'home.remove']) {
+      const kind = machineCommandKinds.get(name)
+      expect(kind?.status).toBeDefined()
+      expect(kind?.status?.request).toBeUndefined()
+      // No recheck: a removal also runs for a member who just lost the machine.
+      expect(kind?.recheck).toBeUndefined()
+      expect(machineCommandKinds.endedHandlers(name)).toHaveLength(1)
+    }
+    const clear = machineCommandKinds.get('desktop.clear-sign-ins')
+    expect(clear?.status?.request).toBeDefined()
+    expect(commandStatusOf('desktop.clear-sign-ins')?.title).toBe('Clear browser sign-ins')
+    expect(machineQueryKinds.get('desktop.sign-in-summary')?.mayAsk).toBeDefined()
   })
 })
 

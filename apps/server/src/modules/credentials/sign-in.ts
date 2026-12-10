@@ -35,7 +35,7 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import { type HomeHarness, homeCapabilities, homeIdFor } from '@podium/protocol'
+import { type HomeHarness, homeIdFor } from '@podium/protocol'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import type { SessionStore } from '../../store'
 import { type CredentialRecord, newCredentialId } from '../../store/credentials'
@@ -105,7 +105,6 @@ export interface HomeSignInDeps {
   /** The machine's connection now. */
   daemon: {
     isOnline(machineId: MachineId): boolean
-    supports(machineId: MachineId, cap: string): boolean
   }
   rpc: {
     homeEnsure(
@@ -113,8 +112,13 @@ export interface HomeSignInDeps {
       harness: HomeHarness,
       machineId: MachineId,
     ): Promise<{ ok: boolean; homeId?: string; created?: boolean; error?: string }>
-    homeRemove(homeId: string, machineId: MachineId): Promise<{ ok: boolean; error?: string }>
   }
+  /**
+   * Remove a home this sign-in made and no longer needs (POD-8075): a `home.remove` machine
+   * command, created now, which waits for the machine if it is away. `false` when it could not
+   * be asked for (logged by the port); never a throw.
+   */
+  removeHome(input: { homeId: string; machineId: MachineId; ownerUserId: UserId }): Promise<boolean>
   /** The terminal that runs the vendor's sign-in in the home. */
   terminals: {
     open(i: {
@@ -339,9 +343,6 @@ export class HomeSignInService {
         (await store.credentials.isMachineAllowed(existing.id, i.machineId)))
     if (!allowed) throw refused('machine-not-allowed')
     if (!this.deps.daemon.isOnline(i.machineId)) throw refused('machine-offline')
-    if (!homeCapabilities(harness).every((cap) => this.deps.daemon.supports(i.machineId, cap))) {
-      throw refused('daemon-too-old')
-    }
     const agent = machine.inventory?.agents.find((a) => a.kind === harness)
     if (agent && agent.installed === false) {
       throw new SignInRefused(
@@ -368,7 +369,7 @@ export class HomeSignInService {
         homeId,
       })
     } catch (error) {
-      if (created) await this.removeHome(homeId, i.machineId)
+      if (created) await this.removeHome(homeId, i)
       throw error
     }
     const attempt: Attempt = {
@@ -471,7 +472,7 @@ export class HomeSignInService {
     const { replacedHomeId, ...status } = result
     attempt.status = status
     this.forgetLater(attempt)
-    if (replacedHomeId) await this.removeHome(replacedHomeId, attempt.machineId)
+    if (replacedHomeId) await this.removeHome(replacedHomeId, attempt)
     if (!attempt.ended) {
       this.bySession.delete(attempt.terminalSessionId)
       await this.closeTerminal(attempt)
@@ -486,7 +487,7 @@ export class HomeSignInService {
     this.bySession.delete(attempt.terminalSessionId)
     if (!attempt.ended) await this.closeTerminal(attempt)
     // A home that held a login before this attempt is never touched.
-    if (attempt.created) await this.removeHome(attempt.homeId, attempt.machineId)
+    if (attempt.created) await this.removeHome(attempt.homeId, attempt)
   }
 
   private async closeTerminal(attempt: Attempt): Promise<void> {
@@ -497,17 +498,23 @@ export class HomeSignInService {
     }
   }
 
-  private async removeHome(homeId: string, machineId: MachineId): Promise<void> {
+  /**
+   * The home goes by a `home.remove` machine command (POD-8075): created now, it waits for the
+   * machine when it is away, so an offline machine still loses the home when it is back.
+   */
+  private async removeHome(
+    homeId: string,
+    attempt: Pick<Attempt, 'machineId' | 'ownerUserId'>,
+  ): Promise<void> {
     try {
-      const result = await this.deps.rpc.homeRemove(homeId, machineId)
-      if (!result.ok)
-        log.warn('an unused sign-in home was not removed', {
-          homeId,
-          machineId,
-          error: result.error,
-        })
+      const asked = await this.deps.removeHome({
+        homeId,
+        machineId: attempt.machineId,
+        ownerUserId: attempt.ownerUserId,
+      })
+      if (!asked) log.warn('an unused sign-in home was not asked for removal', { homeId })
     } catch (error) {
-      log.warn('an unused sign-in home was not removed', { err: error, homeId, machineId })
+      log.warn('an unused sign-in home was not asked for removal', { err: error, homeId })
     }
   }
 

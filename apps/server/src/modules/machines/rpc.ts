@@ -16,11 +16,8 @@ import type {
   AccessField,
   ConversationPrepareRequestMessage,
   ConversationPrepareResultMessage,
-  CredentialRemoveResultMessage,
   DesktopAction,
   DesktopActionResult,
-  DesktopBrowserSummary,
-  DesktopHomeResultMessage,
   DesktopResultMessage,
   DirListResultMessage,
   HandoffBindingExportInstruction,
@@ -32,7 +29,6 @@ import type {
   HandoffImportResultMessage,
   HomeEnsureResultMessage,
   HomeHarness,
-  HomeRemoveResultMessage,
   InteractionAnswerOutcome,
   OauthLoopbackCallbackMessage,
   OauthLoopbackResultMessage,
@@ -236,9 +232,6 @@ const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
 const DESKTOP_TIMEOUT_MS = 25_000
-const DESKTOP_HOME = daemonRequestKind<Payload<DesktopHomeResultMessage>>('dh')
-/** Clear quits the person's browsers normally first (up to a few seconds each). */
-const DESKTOP_HOME_TIMEOUT_MS = 60_000
 const HANDOFF_EXPORT = daemonRequestKind<Payload<HandoffExportResultMessage>>('he')
 const HANDOFF_READ = daemonRequestKind<Payload<HandoffChunkReadResultMessage>>('hr')
 const HANDOFF_WRITE = daemonRequestKind<Payload<HandoffImportChunkResultMessage>>('hw')
@@ -251,11 +244,9 @@ const WORKSPACE_CLEAN = daemonRequestKind<Payload<WorkspaceCleanResultMessage>>(
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
-// Harness homes (credential management §10) and the removal of a login file
-// propagation copied (§8 cleanup), on a daemon that offered harness.homes.v1.
+// Harness homes (credential management §10). Removing one, and a login file propagation
+// copied, are machine commands (POD-8075).
 const HOME_ENSURE = daemonRequestKind<Payload<HomeEnsureResultMessage>>('hn')
-const HOME_REMOVE = daemonRequestKind<Payload<HomeRemoveResultMessage>>('hd')
-const CREDENTIAL_REMOVE = daemonRequestKind<Payload<CredentialRemoveResultMessage>>('cx')
 // A conversation placed for another credential's home (§9), on a daemon that
 // offered conversation.prepare.v1.
 const CONVERSATION_PREPARE = daemonRequestKind<Payload<ConversationPrepareResultMessage>>('cp')
@@ -348,14 +339,8 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
-  desktopHomeResult: (broker, machineId, msg) =>
-    void broker.settle(DESKTOP_HOME, msg.requestId, machineId, payloadOf(msg)),
   homeEnsureResult: (broker, machineId, msg) =>
     void broker.settle(HOME_ENSURE, msg.requestId, machineId, payloadOf(msg)),
-  homeRemoveResult: (broker, machineId, msg) =>
-    void broker.settle(HOME_REMOVE, msg.requestId, machineId, payloadOf(msg)),
-  credentialRemoveResult: (broker, machineId, msg) =>
-    void broker.settle(CREDENTIAL_REMOVE, msg.requestId, machineId, payloadOf(msg)),
   conversationPrepareResult: (broker, machineId, msg) =>
     void broker.settle(CONVERSATION_PREPARE, msg.requestId, machineId, payloadOf(msg)),
   runtimeStageAttachmentResult: (broker, machineId, msg) =>
@@ -972,45 +957,6 @@ export class DaemonRpcService {
   }
 
   /**
-   * Remove a home on one daemon. Generous: the daemon first stops the
-   * sessions in it and Codex's own daemon there, and the directory can hold
-   * Codex's 400 MB installed copy.
-   */
-  async homeRemove(
-    homeId: string,
-    machineId: MachineId,
-    options: { signOut?: boolean } = {},
-  ): Promise<Payload<HomeRemoveResultMessage>> {
-    return await this.request(
-      HOME_REMOVE,
-      120_000,
-      () => ({ ok: false, error: 'The machine did not answer in time.' }),
-      (requestId) => ({
-        type: 'homeRemoveRequest',
-        requestId,
-        homeId,
-        ...(options.signOut ? { signOut: true } : {}),
-      }),
-      machineId,
-    )
-  }
-
-  /** Remove the login file propagation copied, while its fingerprint matches. */
-  async credentialRemove(
-    harness: HomeHarness,
-    fingerprint: string,
-    machineId: MachineId,
-  ): Promise<Payload<CredentialRemoveResultMessage>> {
-    return await this.request(
-      CREDENTIAL_REMOVE,
-      15_000,
-      () => ({ outcome: 'failed', error: 'The machine did not answer in time.' }),
-      (requestId) => ({ type: 'credentialRemoveRequest', requestId, harness, fingerprint }),
-      machineId,
-    )
-  }
-
-  /**
    * Put a session's conversation where a resume in `toHomeId` finds it
    * (credential management §9). Generous: a Codex rollout can be large.
    */
@@ -1393,32 +1339,6 @@ export class DaemonRpcService {
       }),
       machineId,
     )
-  }
-
-  /**
-   * A person's browser sign-ins on a machine (POD-7732): the summary, or Clear
-   * sign-ins. The caller has decided that `person` is the caller's own key;
-   * this only routes. Never throws: an offline or older machine is a state.
-   */
-  async desktopHome(
-    machineId: MachineId,
-    person: string,
-    op: 'summary' | 'clear',
-  ): Promise<DesktopBrowserSummary> {
-    if (!this.deps.hasDaemon(machineId)) return { state: 'offline' }
-    if (!this.deps.daemonSupports?.(machineId, CAP_DESKTOP_HOME_V1)) return { state: 'unsupported' }
-    const answer = await this.request(
-      DESKTOP_HOME,
-      DESKTOP_HOME_TIMEOUT_MS,
-      () => ({ ok: false, state: 'ready' as const, error: 'The machine did not answer in time.' }),
-      (requestId) => ({ type: 'desktopHomeRequest', requestId, person, op }),
-      machineId,
-    )
-    return {
-      state: answer.state,
-      ...(answer.signedInSites !== undefined ? { signedInSites: answer.signedInSites } : {}),
-      ...(answer.error ? { error: answer.error } : {}),
-    }
   }
 
   /**

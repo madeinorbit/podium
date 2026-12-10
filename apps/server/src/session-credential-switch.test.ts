@@ -22,13 +22,7 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import {
-  CAP_CONVERSATION_PREPARE,
-  CAP_HARNESS_HOMES,
-  CAP_HARNESS_HOMES_OPENCODE,
-  CAP_SESSION_ACCESS,
-  homeIdFor,
-} from '@podium/protocol'
+import { CAP_CONVERSATION_PREPARE, CAP_SESSION_ACCESS, homeIdFor } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
@@ -227,12 +221,7 @@ async function fixture(
     },
     {
       repos: ['/r'],
-      caps: [
-        CAP_SESSION_ACCESS,
-        CAP_HARNESS_HOMES,
-        CAP_CONVERSATION_PREPARE,
-        CAP_MACHINE_COMMANDS_V1,
-      ],
+      caps: [CAP_SESSION_ACCESS, CAP_CONVERSATION_PREPARE, CAP_MACHINE_COMMANDS_V1],
     },
   )
   // The daemon has run no command yet: everything stored is handed over.
@@ -996,16 +985,8 @@ describe('moving an OpenCode conversation (POD-7511)', () => {
     }
   }
 
-  it('never asks a daemon that keeps no OpenCode homes', async () => {
-    const older = port([CAP_HARNESS_HOMES, CAP_CONVERSATION_PREPARE])
-    expect(
-      await placeConversation(older, session, { credentialId: null, homeId: 'default' }),
-    ).toEqual({ kind: 'skipped' })
-    expect(older.asked).toEqual([])
-  })
-
-  it('asks a daemon that offers OpenCode homes', async () => {
-    const current = port([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE, CAP_CONVERSATION_PREPARE])
+  it('asks a daemon that places conversations; no home capability is checked (POD-8075)', async () => {
+    const current = port([CAP_CONVERSATION_PREPARE])
     expect(
       await placeConversation(current, session, { credentialId: null, homeId: 'default' }),
     ).toEqual({ kind: 'placed', placed: 'in-place', droppedReasoning: false })
