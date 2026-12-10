@@ -100,12 +100,12 @@ export function CommandStatusStripView({
     >
       {view.rows.map((row) => (
         <div key={row.id} className="flex flex-col gap-0.5" data-command-tone={row.tone}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap sm:items-center">
             {row.tone === 'running' && (
               <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
             )}
-            <strong className="shrink-0 whitespace-nowrap font-medium">{row.title}</strong>
-            <span role="status" className={cn('min-w-0 flex-1 break-words', TONE_CLASS[row.tone])}>
+            <strong className="min-w-0 flex-1 font-medium sm:shrink-0 sm:flex-none sm:whitespace-nowrap">{row.title}</strong>
+            <span role="status" className={cn('order-last w-full min-w-0 break-words sm:order-none sm:w-auto sm:flex-1', TONE_CLASS[row.tone])}>
               {row.line}
             </span>
             <span className="ml-auto flex shrink-0 gap-1">
