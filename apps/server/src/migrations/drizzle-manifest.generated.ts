@@ -269,6 +269,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261210184030_queued-delivery-waiting-reason", sql: "ALTER TABLE `queued_messages` ADD `delivery_waiting_reason` text;" },
   { name: "20261210184035_drop-queued-retract-request", sql: "ALTER TABLE `queued_messages` DROP COLUMN `retract_requested_at`;" },
   { name: "20261210185919_session-activity-times", sql: "ALTER TABLE `session_activity` ADD `activity_at` text;--> statement-breakpoint\nALTER TABLE `session_activity` ADD `submitted_at` text;--> statement-breakpoint\nALTER TABLE `session_activity` ADD `person_submitted_at` text;" },
+  { name: "20261210192607_session-start-waits-on", sql: "ALTER TABLE `sessions` ADD `start_waits_on` text;--> statement-breakpoint\nALTER TABLE `sessions` ADD `start_run_json` text;" },
 ]
 
 /**

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "6e80cc04-9891-48d1-80fd-767548eed4be",
+  "id": "829c1270-6a36-4e56-8d8b-db23545c483f",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -15155,6 +15155,32 @@
       "generated": null,
       "identity": null,
       "name": "stopping_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "start_waits_on",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "start_run_json",
       "entityType": "columns",
       "schema": "public",
       "table": "sessions"

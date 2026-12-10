@@ -1550,6 +1550,8 @@ CREATE TABLE "sessions" (
 	"concertmaster" boolean DEFAULT false NOT NULL,
 	"title_locked" boolean DEFAULT false NOT NULL,
 	"stopping_json" json,
+	"start_waits_on" text COLLATE "C",
+	"start_run_json" json,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "sessions_pk" PRIMARY KEY("workspace_id","id"),
 	CONSTRAINT "sessions_stop_reason_check" CHECK (stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')),
