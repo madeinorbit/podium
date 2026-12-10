@@ -229,6 +229,7 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
         machine.sessionIds.push(id)
         if (session.status === 'live') machine.liveSessionIds.push(id)
         sessionIds.push(id)
+        // The corpus carries plain strings; the bench seeds them as the row's branded values.
         await seedSessionRow(store, fixtureWriteScope(), {
           id,
           ownerUserId: owner,
@@ -254,7 +255,7 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
           headless: session.headless,
           issueId: session.issueId && known.has(session.issueId) ? issueId(session.issueId) : null,
           stoppedAt: session.stoppedAt,
-        })
+        } as unknown as Parameters<typeof seedSessionRow>[2])
       }
     })
   }
