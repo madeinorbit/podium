@@ -57,6 +57,12 @@ export interface SavedSessionActivityRow {
         readonly deleted: boolean
       }
     | undefined
+  /**
+   * The server process that holds the reporting machine's link now, by its `machine_links` row
+   * (POD-8030): `undefined` when no process does. A row can outlive a killed holder until an
+   * asker finds it stale; the reader trusts its own process's links over its own rows.
+   */
+  readonly linkHolder: string | undefined
 }
 
 const P = (name: string) => sql.placeholder(name)
@@ -104,8 +110,10 @@ const save = prepared((db, t) =>
 )
 
 /**
- * THE READ: the saved rows of these sessions with each session's row, in one statement. A left
- * join, so the value of a hard-deleted session still reads (and the reader judges it).
+ * THE READ: the saved rows of these sessions with each session's row and the link holder of the
+ * machine that reported the value (`machine_links`, POD-8030), in one statement. Left joins, so
+ * the value of a hard-deleted session still reads (and the reader judges it), and a machine with
+ * no link reads a null holder.
  */
 const byIds = preparedFamily((db, t, size: number) =>
   db
@@ -125,11 +133,19 @@ const byIds = preparedFamily((db, t, size: number) =>
       sessionStatus: sql<string | null>`${t.sessions.status}`.as('session_status'),
       sessionMachineId: sql<MachineId | null>`${t.sessions.machineId}`.as('session_machine_id'),
       sessionDeletedAt: sql<unknown>`${t.sessions.deletedAt}`.as('session_deleted_at'),
+      linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
     })
     .from(activity(t))
     .leftJoin(
       t.sessions,
       and(sameWorkspace(t.sessions, activity(t)), eq(t.sessions.id, activity(t).sessionId)),
+    )
+    .leftJoin(
+      t.machineLinks,
+      and(
+        sameWorkspace(t.machineLinks, activity(t)),
+        eq(t.machineLinks.machineId, activity(t).machineId),
+      ),
     )
     .where(inWorkspace(activity(t), inListOf(activity(t).sessionId, size)))
     .prepare(),
@@ -165,6 +181,7 @@ interface ByIdsRow {
   readonly sessionStatus: string | null
   readonly sessionMachineId: MachineId | null
   readonly sessionDeletedAt: unknown
+  readonly linkHolder: string | null
 }
 
 const rowOf = (r: ByIdsRow): SavedSessionActivityRow => ({
@@ -187,6 +204,7 @@ const rowOf = (r: ByIdsRow): SavedSessionActivityRow => ({
           machineId: r.sessionMachineId,
           deleted: r.sessionDeletedAt !== null && r.sessionDeletedAt !== undefined,
         },
+  linkHolder: r.linkHolder ?? undefined,
 })
 
 /** The saved-readings tables of one workspace. Reached only from `modules/live-readings/`. */

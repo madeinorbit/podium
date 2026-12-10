@@ -445,11 +445,12 @@ liveReadings: {
    in `apps/daemon/src/db/machine-reports.ts`), so a clock stepping back or a daemon restart
    still moves forward. There is no age rule: a quiet session's value stays true for hours.
 3. **Reading.** `readSavedReading` and `readSavedReadings` read any number of records in one
-   statement, plus one read of which machines are linked. The answer is `undefined` when the
+   statement, which also reads the reporting machine's `machine_links` row (POD-8030). The answer is `undefined` when the
    value was never observed or the record is gone or deleted. Otherwise it is
    `{ state, value, observedAt }`. The state is `live` when the session runs (`starting` or
-   `live`) on the machine that reported the value and that machine is linked. Otherwise it is
-   `lastKnown`. A session that does not run reads its resting value (`session.activity`:
+   `live`) on the machine that reported the value and that machine is linked: its row names a
+   holder, or, when the row names this process, this process holds the daemon link now (its
+   own row is written a moment after the link changes). Otherwise it is `lastKnown`. A session that does not run reads its resting value (`session.activity`:
    not busy, not active, its times kept). Server code reads only through these two methods.
 4. **Delivery.** `savedReadings.producer(topic)` is the topic producer. The subscribes that
    arrive in one turn are answered with one read, and each value frame carries `state` and
@@ -458,10 +459,11 @@ liveReadings: {
    channel `podium_saved_reading`). Every process that holds the key reads it again and sends
    it to its watchers; a process that does not hold it reads nothing. When the signal's
    transport reconnects, every held key is read again, one statement per topic. When a
-   machine's link goes down or comes back
-   (`machine.conditionChanged`), `machineLinkChanged` sends each held key of that machine
-   again with its new state, judged from what the key last read. That needs no statement.
-   The only memory is, for each held key, what it last sent. It is forgotten when the last
+   machine's link goes down or comes back, here (`machine.conditionChanged`) or in another
+   process (the link holder announces each write of its rows on the wake-up signal
+   `machine-link`, Postgres channel `podium_machine_link`), `machineLinkChanged` reads the
+   held keys of that machine again, one statement per topic, and sends those whose state
+   changed. It writes nothing. The only memory is, for each held key, what it last sent. It is forgotten when the last
    subscriber leaves.
 5. **The offer hidden by input.** Input after an offer hides it: `reportActivity` sets
    `offers.input_seen_at` when the merged last input is newer than the offer, in the session

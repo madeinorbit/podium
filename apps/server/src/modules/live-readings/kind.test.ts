@@ -40,6 +40,7 @@ function fixture(saved = true) {
     epoch: 1,
     now: 0,
     ports,
+    later: [],
     ...(sessionStatus ? { sessionStatus } : {}),
   })
   const kind = defineSavedReadingKind<SavedReadingPorts>(TOPIC, declarations)

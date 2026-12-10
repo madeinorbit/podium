@@ -85,6 +85,7 @@ const releaseAll = prepared((db, t) =>
   db
     .delete(links(t))
     .where(inWorkspace(links(t), holderIs(t)))
+    .returning({ machineId: links(t).machineId })
     .prepare(),
 )
 
@@ -131,8 +132,8 @@ export class MachineLinksRepository {
     await release(this.db).run({ machineId, holder })
   }
 
-  /** Delete every row `holder` holds in this workspace: a clean stop. */
-  async releaseAll(holder: string): Promise<void> {
-    await releaseAll(this.db).run({ holder })
+  /** Delete every row `holder` holds in this workspace: a clean stop. Answers their machines. */
+  async releaseAll(holder: string): Promise<MachineId[]> {
+    return (await releaseAll(this.db).all({ holder })).map((row) => row.machineId)
   }
 }

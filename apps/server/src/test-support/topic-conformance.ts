@@ -509,13 +509,14 @@ export async function createTopicWorld(
           machineId,
           savedAt: 0,
           session: { status: 'live', machineId: MACHINE, deleted: false },
+          linkHolder: undefined,
         })
         return true
       },
       sessionActivities: async (ids) =>
         new Map(ids.flatMap((id) => (savedActivity.has(id) ? [[id, savedActivity.get(id)!]] : []))),
     },
-    links: { linked: async (ids) => new Set(daemon.connected ? ids : []) },
+    links: { linkedHere: () => daemon.connected, holder: undefined },
     publish: (topic, id, value) => topics.publish(topic, id, value),
     defer: (fn) => void Promise.resolve().then(fn),
   })

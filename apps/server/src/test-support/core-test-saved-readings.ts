@@ -4,9 +4,13 @@
  * uses, as the registry does, with a publish that records the frames a watcher there would be
  * sent. A test saves a value through one process and reads it, or watches it, through another.
  *
- * Which machines are linked is answered from this process's daemon links, as the registry
- * answers it until POD-8030's `machine_links` row lands: no daemon is linked to a test Core.
+ * Which machines are linked is answered as the registry answers it: the machine's
+ * `machine_links` row (POD-8030), read with the value, unless it names this process, whose own
+ * daemon links decide (none is linked to a test Core). The `link` and `unlink` ops write and
+ * delete this process's row through the link holder's own `LinkRows`, which announce it on the
+ * `machine-link` wake-up, as a daemon's attach and detach do.
  */
+import { randomUUID } from 'node:crypto'
 import {
   actorUser,
   asMachineId,
@@ -17,6 +21,7 @@ import {
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SavedReadings } from '../modules/live-readings'
+import { LinkRows } from '../modules/machine-queries/link-rows'
 import type { SessionRegistry } from '../relay'
 
 export type CoreSavedReadingsOp =
@@ -28,6 +33,10 @@ export type CoreSavedReadingsOp =
   | { op: 'watch'; sessionId: string }
   /** The frames this process's watchers were sent, with the time each was sent. */
   | { op: 'frames' }
+  /** This process takes the machine's link row, as a daemon's attach here writes it. */
+  | { op: 'link'; machineId: string }
+  /** This process's link to the machine ended: its row goes. */
+  | { op: 'unlink'; machineId: string }
   /** One reader's answer, as server code reads it. */
   | { op: 'read'; sessionId: string }
 
@@ -43,11 +52,24 @@ export interface CoreSavedReadingFrame {
 export function coreTestSavedReadings(registry: SessionRegistry) {
   const store = registry.sessionStore
   const frames: CoreSavedReadingFrame[] = []
+  const holder = `core-test-${randomUUID()}`
+  const linkedHere = new Set<MachineId>()
+  const linkRows = new LinkRows({
+    links: store.machineLinks,
+    holder,
+    address: () => `unix:/core-test/${holder}.sock`,
+    linked: (machineId) => linkedHere.has(machineId),
+    written: (machineIds) =>
+      store.database.wakeUps.publishMachineLinks(store.workspaceId, machineIds),
+  })
+  const settled = async () => {
+    while (linkRows.pending > 0) await new Promise((resolve) => setTimeout(resolve, 1))
+  }
   const readings = new SavedReadings({
     repository: store.savedReadings,
     links: {
-      linked: async (machineIds) =>
-        new Set(machineIds.filter((id) => registry.modules.machines.hasDaemon(id))),
+      linkedHere: (machineId) => registry.modules.machines.hasDaemon(machineId),
+      holder,
     },
     publish: (_topic, sessionId, value) =>
       frames.push({
@@ -61,6 +83,10 @@ export function coreTestSavedReadings(registry: SessionRegistry) {
       announce: (names) => store.database.wakeUps.publishSavedReadings(store.workspaceId, names),
       listen: (listener) =>
         store.database.wakeUps.subscribeSavedReadings(store.workspaceId, listener),
+      listenLinks: (listener) =>
+        store.database.wakeUps.subscribeMachineLinks(store.workspaceId, (ids) =>
+          listener(ids?.map(asMachineId)),
+        ),
     },
   })
   const producer = readings.producer('session.activity')
@@ -121,6 +147,18 @@ export function coreTestSavedReadings(registry: SessionRegistry) {
       }
       case 'frames':
         return frames
+      case 'link': {
+        linkedHere.add(asMachineId(op.machineId))
+        linkRows.attached(asMachineId(op.machineId))
+        await settled()
+        return { announcedAt: Date.now() }
+      }
+      case 'unlink': {
+        linkedHere.delete(asMachineId(op.machineId))
+        linkRows.ended(asMachineId(op.machineId))
+        await settled()
+        return { announcedAt: Date.now() }
+      }
       case 'read':
         return (
           (await readings.readSavedReading('session.activity', op.sessionId as SessionId)) ?? null

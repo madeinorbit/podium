@@ -1663,13 +1663,13 @@ export class SessionRegistry {
     // The desktop picture and murmur labels publish through topic routing, composed further down.
     const topicPublish = new LifecyclePort<Pick<TopicRouting, 'publish'>>('session topic routing')
     // SAVED READINGS (POD-8050): the last-known value of a live reading, outside the change log.
-    // A value is live while its machine is linked. PROVISIONAL until POD-8030 lands: the link
-    // fact is this process's daemon map; it becomes the `machine_links` row.
+    // A value is live while its machine is linked: its `machine_links` row (POD-8030), read with
+    // the value, or this process's own daemon link, which its own row trails by a moment.
     const savedReadings = new SavedReadings({
       repository: this.store.savedReadings,
       links: {
-        linked: async (machineIds) =>
-          new Set(machineIds.filter((machineId) => machines.hasDaemon(machineId))),
+        linkedHere: (machineId) => machines.hasDaemon(machineId),
+        holder: options.machineQueryPipe?.holder,
       },
       publish: (topic, id, value) => topicPublish.read().publish(topic, id, value),
       // A saved value reaches the watchers of every process through the workspace wake-up.
@@ -1678,6 +1678,10 @@ export class SessionRegistry {
           this.store.database.wakeUps.publishSavedReadings(this.store.workspaceId, names),
         listen: (listener) =>
           this.store.database.wakeUps.subscribeSavedReadings(this.store.workspaceId, listener),
+        listenLinks: (listener) =>
+          this.store.database.wakeUps.subscribeMachineLinks(this.store.workspaceId, (ids) =>
+            listener(ids?.map(asMachineId)),
+          ),
       },
     })
     this.offMemoryRefreshes.push(() => savedReadings.dispose())
@@ -1788,8 +1792,9 @@ export class SessionRegistry {
     topicPublish.install(topics)
     this.bus.on('machine.conditionChanged', ({ machineId, value }) => {
       topics.publish('machine.condition', machineId, value)
-      // The link went down or came back: every held saved reading of the machine, again.
-      savedReadings.machineLinkChanged(machineId, value.online)
+      // The link went down or came back here: every held saved reading of the machine, again.
+      // (Another process's link change arrives as the `machine-link` wake-up its rows announce.)
+      void savedReadings.machineLinkChanged([machineId])
     })
     this.bus.on('machine.processesChanged', ({ id, value }) =>
       topics.publish('machine.processes', id, value),
@@ -2016,6 +2021,9 @@ export class SessionRegistry {
       holder: relayPipe?.holder ?? '',
       address: () => relayPipe?.pipe.address,
       linked: (machineId) => machines.hasDaemon(machineId),
+      // Every process judges its saved readings of these machines again (POD-8050).
+      written: (machineIds) =>
+        this.store.database.wakeUps.publishMachineLinks(this.store.workspaceId, machineIds),
     })
     this.machineLinkRows = machineLinkRows
     machines.onLinkStarted((machineId) => machineLinkRows.attached(machineId))

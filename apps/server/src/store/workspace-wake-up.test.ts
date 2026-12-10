@@ -501,6 +501,35 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     await waitFor(() => expect(own).toContain('member-b'))
   })
 
+  it('carries saved-reading names and machine-link ids to their own listeners only, each in its workspace (POD-8050)', async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store, 100)
+    const names: Array<readonly string[] | undefined> = []
+    const links: Array<readonly string[] | undefined> = []
+    const foreign: string[] = []
+    const waitFor = async (check: () => void) =>
+      await vi.waitFor(check, { timeout: 5_000, interval: 10 })
+    other.subscribeSavedReadings(store.workspaceId, (named) => names.push(named))
+    other.subscribeMachineLinks(store.workspaceId, (ids) => links.push(ids))
+    other.subscribeMachineLinks(asWorkspaceId('ws_other_links'), (ids) =>
+      foreign.push(...(ids ?? [])),
+    )
+    // The transport's first connect wakes each with no names: read everything you hold.
+    await waitFor(() => {
+      expect(names).toContain(undefined)
+      expect(links).toContain(undefined)
+    })
+
+    store.database.wakeUps.publishSavedReadings(store.workspaceId, ['session.activity s-1'])
+    store.database.wakeUps.publishMachineLinks(store.workspaceId, ['m-1', 'm-1', 'm-2'])
+    await store.database.wakeUps.settled()
+    await waitFor(() => {
+      expect(names.flatMap((named) => named ?? [])).toEqual(['session.activity s-1'])
+      expect(links.flatMap((ids) => ids ?? []).sort()).toEqual(['m-1', 'm-2'])
+    })
+    expect(foreign).toEqual([])
+  })
+
   it('carries several workspaces in one send, one notice each', async () => {
     const [a, b] = await openWorkspaceStores(['ws-a', 'ws-b'], {
       path: join(directory, `store-${++files}.db`),

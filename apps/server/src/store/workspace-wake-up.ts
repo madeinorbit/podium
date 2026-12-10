@@ -108,6 +108,18 @@ export type CredentialWakeUpListener = (ids: readonly string[] | undefined) => v
  */
 export type SavedReadingWakeUpListener = (names: readonly string[] | undefined) => void
 
+/**
+ * A machine's `machine_links` row (POD-8030) was written or deleted (POD-8050): each id is a
+ * machine's; undefined after a reconnect means any link may have changed.
+ */
+export type MachineLinkWakeUpListener = (machineIds: readonly string[] | undefined) => void
+
+/** The signals that carry a workspace and a list of names, each reaching its own listeners. */
+type NamedSignal = 'saved-reading' | 'machine-link'
+const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link']
+const isNamedSignal = (signal: WakeUpSignal): signal is NamedSignal =>
+  (NAMED_SIGNALS as readonly WakeUpSignal[]).includes(signal)
+
 /** The name a `saved-reading` signal carries for one record's value of one topic. */
 export function savedReadingName(topic: string, recordId: string): string {
   return `${topic} ${recordId}`
@@ -127,7 +139,8 @@ export function parseSavedReadingName(
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
  * (POD-7288); `effect`, an off-feed effect changed; `credential`, a credential's secret or status changed
  * (POD-8106: credentials are no client records, so no log row says so); `saved-reading`, a
- * saved reading's value changed (POD-8050). Each reaches only its own listeners.
+ * saved reading's value changed (POD-8050); `machine-link`, a machine's link row was written
+ * or deleted (POD-8050). Each reaches only its own listeners.
  */
 export type WakeUpSignal =
   | 'log'
@@ -138,6 +151,7 @@ export type WakeUpSignal =
   | 'effect'
   | 'credential'
   | 'saved-reading'
+  | 'machine-link'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
@@ -235,6 +249,12 @@ export interface WorkspaceWakeUps {
    */
   subscribeSavedReadings(workspaceId: WorkspaceId, listener: SavedReadingWakeUpListener): () => void
   publishSavedReadings(workspaceId: WorkspaceId, names: readonly string[]): void
+  /**
+   * A machine's `machine_links` row was written or deleted (POD-8050): after the write, the
+   * machine's id goes to every process, whose saved readings of it are judged again.
+   */
+  subscribeMachineLinks(workspaceId: WorkspaceId, listener: MachineLinkWakeUpListener): () => void
+  publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -311,7 +331,11 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private readonly jobListeners = new Set<JobWakeUpListener>()
   private readonly effectListeners = new Map<WorkspaceId, Set<EffectWakeUpListener>>()
   private readonly credentialListeners = new Map<WorkspaceId, Set<CredentialWakeUpListener>>()
-  private readonly savedReadingListeners = new Map<WorkspaceId, Set<SavedReadingWakeUpListener>>()
+  /** The listeners of each named signal ({@link NamedSignal}), per workspace. */
+  private readonly namedListeners = new Map<
+    NamedSignal,
+    Map<WorkspaceId, Set<(names: readonly string[] | undefined) => void>>
+  >(NAMED_SIGNALS.map((signal) => [signal, new Map()]))
 
   private pending = new Set<WorkspaceId>()
   private pendingNudges = new Set<WorkspaceId>()
@@ -320,7 +344,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private pendingJobs = new Set<WakeUpKey>()
   private pendingEffects = new Set<WakeUpKey>()
   private pendingCredentials = new Set<WakeUpKey>()
-  private pendingSavedReadings = new Set<WakeUpKey>()
+  private pendingNamed = new Map<NamedSignal, Set<WakeUpKey>>()
   private flushImmediate: ReturnType<typeof setImmediate> | undefined
   private sending: Promise<void> | undefined
 
@@ -542,30 +566,60 @@ export class WakeUpHub implements WorkspaceWakeUps {
     workspaceId: WorkspaceId,
     listener: SavedReadingWakeUpListener,
   ): () => void {
+    return this.subscribeNamed('saved-reading', workspaceId, listener)
+  }
+
+  publishSavedReadings(workspaceId: WorkspaceId, names: readonly string[]): void {
+    this.publishNamed('saved-reading', workspaceId, names)
+  }
+
+  subscribeMachineLinks(workspaceId: WorkspaceId, listener: MachineLinkWakeUpListener): () => void {
+    return this.subscribeNamed('machine-link', workspaceId, listener)
+  }
+
+  publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void {
+    this.publishNamed('machine-link', workspaceId, machineIds)
+  }
+
+  private subscribeNamed(
+    signal: NamedSignal,
+    workspaceId: WorkspaceId,
+    listener: (names: readonly string[] | undefined) => void,
+  ): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
-    let listeners = this.savedReadingListeners.get(workspaceId)
+    const bySignal = this.namedListeners.get(signal) ?? new Map()
+    this.namedListeners.set(signal, bySignal)
+    let listeners = bySignal.get(workspaceId)
     if (listeners === undefined) {
       listeners = new Set()
-      this.savedReadingListeners.set(workspaceId, listeners)
+      bySignal.set(workspaceId, listeners)
     }
     listeners.add(listener)
     this.startListening()
     return () => {
-      const current = this.savedReadingListeners.get(workspaceId)
+      const current = bySignal.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
-      if (current.size === 0) this.savedReadingListeners.delete(workspaceId)
+      if (current.size === 0) bySignal.delete(workspaceId)
     }
   }
 
-  publishSavedReadings(workspaceId: WorkspaceId, names: readonly string[]): void {
+  private publishNamed(signal: NamedSignal, workspaceId: WorkspaceId, names: readonly string[]) {
     if (this.closed || names.length === 0) return
     const keys = [...new Set(names)].map((name) => effectKey(workspaceId, name))
     if (this.options.batching === 'each') {
-      this.track(this.options.transport.send(keys, 'saved-reading'))
+      this.track(this.options.transport.send(keys, signal))
       return
     }
-    for (const key of keys) this.pendingSavedReadings.add(key)
+    const pending = this.pendingNamed.get(signal) ?? new Set<WakeUpKey>()
+    this.pendingNamed.set(signal, pending)
+    for (const key of keys) pending.add(key)
     this.scheduleFlush()
+  }
+
+  /** Whether any named signal waits to be sent. */
+  private namedPending(): boolean {
+    for (const keys of this.pendingNamed.values()) if (keys.size > 0) return true
+    return false
   }
 
   /**
@@ -584,9 +638,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
       if (named !== undefined) this.wakeCredentials(named.workspaceId, [named.id])
       return
     }
-    if (signal === 'saved-reading') {
+    if (isNamedSignal(signal)) {
       const named = parseNamedKey(key)
-      if (named !== undefined) this.wakeSavedReadings(named.workspaceId, [named.id])
+      if (named !== undefined) this.wakeNamed(signal, named.workspaceId, [named.id])
       return
     }
     if (signal === 'member-access' || signal === 'visibility') {
@@ -649,7 +703,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingJobs.size > 0 ||
       this.pendingEffects.size > 0 ||
       this.pendingCredentials.size > 0 ||
-      this.pendingSavedReadings.size > 0
+      this.namedPending()
     ) {
       if (this.sending !== undefined) await this.sending
       else await new Promise<void>((resolve) => setImmediate(resolve))
@@ -671,7 +725,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingJobs.clear()
     this.pendingEffects.clear()
     this.pendingCredentials.clear()
-    this.pendingSavedReadings.clear()
+    this.pendingNamed.clear()
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
@@ -679,7 +733,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.jobListeners.clear()
     this.effectListeners.clear()
     this.credentialListeners.clear()
-    this.savedReadingListeners.clear()
+    for (const bySignal of this.namedListeners.values()) bySignal.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
   }
@@ -750,12 +804,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
     }
   }
 
-  private wakeSavedReadings(workspaceId: WorkspaceId, names: readonly string[] | undefined): void {
-    for (const listener of [...(this.savedReadingListeners.get(workspaceId) ?? [])]) {
+  private wakeNamed(
+    signal: NamedSignal,
+    workspaceId: WorkspaceId,
+    names: readonly string[] | undefined,
+  ): void {
+    for (const listener of [...(this.namedListeners.get(signal)?.get(workspaceId) ?? [])]) {
       try {
         listener(names)
       } catch (err) {
-        log.warn('saved reading wake-up listener threw', { workspaceId, err })
+        log.warn('named wake-up listener threw', { signal, workspaceId, err })
       }
     }
   }
@@ -832,9 +890,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
         // And a credential signal (POD-8106): its listeners re-read what they wait for.
         for (const workspaceId of this.credentialListeners.keys())
           this.wakeCredentials(workspaceId, undefined)
-        // And a saved reading's: its watchers read every key they hold again.
-        for (const workspaceId of this.savedReadingListeners.keys())
-          this.wakeSavedReadings(workspaceId, undefined)
+        // And the named signals': a saved reading's watchers read every key they hold again.
+        for (const signal of NAMED_SIGNALS)
+          for (const workspaceId of this.namedListeners.get(signal)?.keys() ?? [])
+            this.wakeNamed(signal, workspaceId, undefined)
       },
     )
   }
@@ -874,7 +933,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingJobs.size === 0 &&
       this.pendingEffects.size === 0 &&
       this.pendingCredentials.size === 0 &&
-      this.pendingSavedReadings.size === 0
+      !this.namedPending()
     )
       return
     const batches: Array<[WakeUpSignal, WakeUpKey[]]> = [
@@ -885,7 +944,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
       ['job', [...this.pendingJobs]],
       ['effect', [...this.pendingEffects]],
       ['credential', [...this.pendingCredentials]],
-      ['saved-reading', [...this.pendingSavedReadings]],
+      ...NAMED_SIGNALS.map((signal): [WakeUpSignal, WakeUpKey[]] => [
+        signal,
+        [...(this.pendingNamed.get(signal) ?? [])],
+      ]),
     ]
     this.pending = new Set()
     this.pendingNudges = new Set()
@@ -894,7 +956,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingJobs = new Set()
     this.pendingEffects = new Set()
     this.pendingCredentials = new Set()
-    this.pendingSavedReadings = new Set()
+    this.pendingNamed = new Map()
     const sending = Promise.all(
       batches
         .filter(([, ids]) => ids.length > 0)
@@ -921,7 +983,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
         this.pendingJobs.size > 0 ||
         this.pendingEffects.size > 0 ||
         this.pendingCredentials.size > 0 ||
-        this.pendingSavedReadings.size > 0
+        this.namedPending()
       )
         this.scheduleFlush()
     })

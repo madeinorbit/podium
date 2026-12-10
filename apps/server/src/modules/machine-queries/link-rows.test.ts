@@ -1,7 +1,8 @@
 /**
  * The link holder's rows of `machine_links` (POD-8030): one write per attach, one delete per
  * link that ends with no other link here, writes of one machine in order, a clean stop that
- * deletes every row of this process, and nothing at all while a link is steady.
+ * deletes every row of this process, and nothing at all while a link is steady. Each write is
+ * announced after it (the `machine-link` wake-up, POD-8050).
  */
 import { asMachineId, type MachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
@@ -22,6 +23,7 @@ function harness(address: string | null = 'unix:/run/a.sock') {
     }),
     releaseAll: vi.fn(async (holder: string) => {
       writes.push(`releaseAll ${holder}`)
+      return [LAPTOP]
     }),
   }
   const rows = new LinkRows({
@@ -29,6 +31,7 @@ function harness(address: string | null = 'unix:/run/a.sock') {
     holder: 'me',
     address: () => address ?? undefined,
     linked: (machineId) => linked.has(machineId),
+    written: (machineIds) => writes.push(`announce ${machineIds.join(',')}`),
     now: () => 7,
   })
   const settled = () => vi.waitFor(() => expect(rows.pending).toBe(0))
@@ -43,7 +46,12 @@ describe('the link holder rows', () => {
     linked.delete(LAPTOP)
     rows.ended(LAPTOP)
     await settled()
-    expect(writes).toEqual(['hold laptop me unix:/run/a.sock', 'release laptop me'])
+    expect(writes).toEqual([
+      'hold laptop me unix:/run/a.sock',
+      'announce laptop',
+      'release laptop me',
+      'announce laptop',
+    ])
   })
 
   it('a link replaced by another link of this process keeps the row', async () => {
@@ -53,7 +61,12 @@ describe('the link holder rows', () => {
     rows.attached(LAPTOP)
     rows.ended(LAPTOP)
     await settled()
-    expect(writes).toEqual(['hold laptop me unix:/run/a.sock', 'hold laptop me unix:/run/a.sock'])
+    expect(writes).toEqual([
+      'hold laptop me unix:/run/a.sock',
+      'announce laptop',
+      'hold laptop me unix:/run/a.sock',
+      'announce laptop',
+    ])
   })
 
   it('writes nothing while the pipe does not listen', async () => {
@@ -72,7 +85,12 @@ describe('the link holder rows', () => {
     rows.attached(LAPTOP)
     await rows.stop()
     rows.attached(LAPTOP)
-    expect(writes).toEqual(['hold laptop me unix:/run/a.sock', 'releaseAll me'])
+    expect(writes).toEqual([
+      'hold laptop me unix:/run/a.sock',
+      'announce laptop',
+      'releaseAll me',
+      'announce laptop',
+    ])
   })
 
   it('a steady link holds no timer and writes nothing', async () => {

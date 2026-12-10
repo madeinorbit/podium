@@ -47,7 +47,8 @@ describe('machine_links', () => {
   it("a clean stop deletes every row of its holder and no other's", async () => {
     await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
     await store.machineLinks.hold(DESKTOP, 'b', 'unix:/run/b.sock', 1)
-    await store.machineLinks.releaseAll('a')
+    // It answers the machines it released, which the holder announces (POD-8050).
+    expect(await store.machineLinks.releaseAll('a')).toEqual([LAPTOP])
     expect(await store.machineLinks.of(LAPTOP)).toBeUndefined()
     expect((await store.machineLinks.of(DESKTOP))?.holder).toBe('b')
   })

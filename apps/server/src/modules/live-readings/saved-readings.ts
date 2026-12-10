@@ -13,7 +13,9 @@
  *   statement for many): `undefined` (never observed, or the record is gone or tombstoned), or
  *   `{ state, value, observedAt }`. LIVE means the record's session runs (`starting` or `live`)
  *   on the machine that reported the value and that machine is linked now; anything else is
- *   LAST KNOWN, with the reporting machine's time of the value.
+ *   LAST KNOWN, with the reporting machine's time of the value. LINKED is read in the same
+ *   statement: the machine's `machine_links` row (POD-8030) names a holder. This process's own
+ *   daemon links overrule its own rows, whose writes trail the link by a moment.
  * - {@link SavedReadings.producer}: the one topic producer of every saved topic. The subscribes
  *   that arrive together are answered with ONE read per topic.
  * - {@link SavedReadings.changed}: after a commit that saved a value, name it on the
@@ -21,14 +23,15 @@
  *   the key, the writer's own included, reads it again ({@link SavedReadings.signalled}) and
  *   sends it to its watchers when it differs from what they were last sent. A lost signal is
  *   healed by the reconnect (every held key is read again) or the key's next change.
- * - {@link SavedReadings.machineLinkChanged}: a machine's link went down or came back: every held
- *   key of that machine is sent again with its new state, judged from what was last read for it.
- *   No database read and no write.
+ * - {@link SavedReadings.machineLinkChanged}: a machine's link went down or came back, here
+ *   (`machine.conditionChanged`) or in another process (the `machine-link` wake-up its link
+ *   rows announce): every held key of that machine is read again, one statement per topic, and
+ *   sent when its state changed. No write.
  *
- * WHAT THIS PROCESS KEEPS: for each HELD key, what it last sent (the value, its time, whose
- * machine reported it and whether the session ran), so a link change can be judged without a
- * read. It is forgotten when the last subscriber leaves. No table is copied. The process
- * listens for the `saved-reading` signal only while it holds a key.
+ * WHAT THIS PROCESS KEEPS: for each HELD key, what it last sent (the value, its state and time,
+ * and whose machine reported it), so a repeat is not sent twice and a link change finds its keys.
+ * It is forgotten when the last subscriber leaves. No table is copied. The process listens for
+ * the `saved-reading` and `machine-link` signals only while it holds a key.
  */
 import { createLogger } from '@podium/logger'
 import {
@@ -66,9 +69,17 @@ export interface SavedValues {
   readonly 'session.activity': SavedSessionActivity
 }
 
-/** Which machines hold a live link now. The truth is the database (`machine_links`, POD-8030). */
+/**
+ * Which machines hold a live link now. The truth is the database: the machine's `machine_links`
+ * row (POD-8030), read with the saved row. This process's own links are known here at once, so
+ * a row naming this process as holder is judged by them instead: its write and delete trail the
+ * link by a moment.
+ */
 export interface MachineLinks {
-  linked(machineIds: readonly MachineId[]): Promise<ReadonlySet<MachineId>>
+  /** This process holds a live link to the machine now. */
+  linkedHere(machineId: MachineId): boolean
+  /** This process's holder id in `machine_links`; undefined when it writes no rows. */
+  readonly holder: string | undefined
 }
 
 /** One saved row with the record it belongs to, the shape every table's read answers in. */
@@ -80,6 +91,8 @@ interface SavedRow {
   readonly session:
     | { readonly status: SessionStatus; readonly machineId: MachineId; readonly deleted: boolean }
     | undefined
+  /** The holder of the reporting machine's `machine_links` row; undefined without one. */
+  readonly linkHolder: string | undefined
 }
 
 /** One saved topic's table: its statements, and what a session that does not run reads as. */
@@ -132,9 +145,7 @@ const running = (status: SessionStatus): boolean => status === 'starting' || sta
 interface Held {
   /** The last answer: undefined when nothing is saved. */
   answer?: SavedReading
-  /** The reporting machine, when the value is live-able (its session runs on it). */
-  liveOn?: MachineId
-  /** The machine whose value it is, whether or not it can be live. */
+  /** The machine whose value it is: a change of its link reads the key again. */
   savedBy?: MachineId
 }
 
@@ -156,6 +167,12 @@ export interface SavedReadingsDeps {
   readonly signal?: {
     announce(names: readonly string[]): void
     listen(listener: SavedReadingWakeUpListener): () => void
+    /**
+     * The workspace's `machine-link` signal: a machine's `machine_links` row was written or
+     * deleted in some process. Undefined ids (the transport reconnected) need nothing here:
+     * the `saved-reading` reconnect on the same transport reads every held key again.
+     */
+    listenLinks(listener: (machineIds: readonly MachineId[] | undefined) => void): () => void
   }
 }
 
@@ -172,7 +189,7 @@ export class SavedReadings {
   private readonly reading = new Map<SavedLiveTopic, Promise<void>>()
   private readonly scheduled = new Set<SavedLiveTopic>()
   private readonly defer: (fn: () => void) => void
-  /** The signal's unsubscribe while this process holds a key. */
+  /** The signals' unsubscribes while this process holds a key. */
   private unlisten: (() => void) | undefined
 
   constructor(private readonly deps: SavedReadingsDeps) {
@@ -272,18 +289,17 @@ export class SavedReadings {
   }
 
   /**
-   * A machine's link went down (`linked` false) or came back. Every held key whose value that
-   * machine reported, for a session that runs, is sent again with its new state. Judged from what
-   * each key last read: no statement.
+   * These machines' links went down or came back, in this process or another. Every held key
+   * whose value one of them reported is read again (one statement per topic, which reads the
+   * links too) and sent when its state or value changed. No write.
    */
-  machineLinkChanged(machineId: MachineId, linked: boolean): void {
+  async machineLinkChanged(machineIds: readonly MachineId[]): Promise<void> {
+    const machines = new Set(machineIds)
     for (const [topic, keys] of this.held) {
-      for (const [id, held] of keys) {
-        if (held.liveOn !== machineId || !held.answer) continue
-        const state: TopicValueState = linked ? 'live' : 'lastKnown'
-        if (held.answer.state === state) continue
-        this.send(topic, id, { ...held, answer: { ...held.answer, state } })
-      }
+      const ids = [...keys]
+        .filter(([, held]) => held.savedBy !== undefined && machines.has(held.savedBy))
+        .map(([id]) => id)
+      if (ids.length > 0) await this.refresh(topic, ids)
     }
   }
 
@@ -303,9 +319,17 @@ export class SavedReadings {
 
   private listen(): void {
     if (this.unlisten || !this.deps.signal) return
-    this.unlisten = this.deps.signal.listen((names) => {
+    const signal = this.deps.signal
+    const offValues = signal.listen((names) => {
       void this.signalled(names)
     })
+    const offLinks = signal.listenLinks((machineIds) => {
+      if (machineIds !== undefined) void this.machineLinkChanged(machineIds)
+    })
+    this.unlisten = () => {
+      offValues()
+      offLinks()
+    }
   }
 
   private stopListening(): void {
@@ -331,18 +355,10 @@ export class SavedReadings {
     if (recordIds.length === 0) return out
     const table = tableOf(topic)
     const rows = await table.read(this.deps.repository, recordIds)
-    const candidates = new Set<MachineId>()
-    for (const row of rows.values()) {
-      const session = row.session
-      if (
-        session &&
-        !session.deleted &&
-        running(session.status) &&
-        session.machineId === row.machineId
-      )
-        candidates.add(row.machineId)
-    }
-    const linked = candidates.size > 0 ? await this.deps.links.linked([...candidates]) : new Set()
+    const links = this.deps.links
+    const linked = (row: SavedRow): boolean =>
+      links.linkedHere(row.machineId) ||
+      (row.linkHolder !== undefined && row.linkHolder !== links.holder)
     for (const [id, row] of rows) {
       const session = row.session
       if (!session || session.deleted) {
@@ -353,11 +369,10 @@ export class SavedReadings {
       const liveOn = runs && session.machineId === row.machineId ? row.machineId : undefined
       out.set(id, {
         answer: {
-          state: liveOn !== undefined && linked.has(liveOn) ? 'live' : 'lastKnown',
+          state: liveOn !== undefined && linked(row) ? 'live' : 'lastKnown',
           value: runs ? row.value : table.resting(row.value),
           observedAt: row.observedAt,
         },
-        ...(liveOn !== undefined ? { liveOn } : {}),
         savedBy: row.machineId,
       })
     }
