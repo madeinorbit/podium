@@ -39,7 +39,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `session.park` ends a session's process for a park the server stored (POD-7756);
  * `session.run` makes a parked session run again (POD-7680, `session-run.ts`);
  * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674);
- * `file.write` saves a file from the editor (POD-8060).
+ * `file.write` saves a file from the editor (POD-8060);
+ * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -48,6 +49,15 @@ export const MACHINE_COMMAND_KINDS = [
   'session.run',
   'worktree.free',
   'file.write',
+  'harness.install',
+  'harness.check',
+  'harness.back',
+  'harness.pause',
+  'harness.resume',
+  'harness.take-settings',
+  'harness.remove-changes',
+  'harness.remove',
+  'harness.remove-home',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 

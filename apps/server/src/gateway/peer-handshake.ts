@@ -37,8 +37,6 @@ import {
   CAP_HARNESS_HOMES_GROK,
   CAP_HARNESS_HOMES_OPENCODE,
   CAP_HARNESS_HOMES_PI,
-  CAP_HARNESS_INSTALL_CANCEL,
-  CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
   CAP_MACHINE_UNINSTALL,
@@ -163,10 +161,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_HARNESS_HOMES_PI,
       // And an OpenCode home only when it accepted this.
       CAP_HARNESS_HOMES_OPENCODE,
-      CAP_HARNESS_INSTALLS,
-      // POD-7471: this server relays a cancel of a running harness install,
-      // only to a daemon that accepted this.
-      CAP_HARNESS_INSTALL_CANCEL,
       // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
       CAP_DESKTOP_V1,
       CAP_DESKTOP_STREAM_V1,

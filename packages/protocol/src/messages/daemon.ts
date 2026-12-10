@@ -22,18 +22,6 @@ import {
   HomeRemoveResultMessage,
 } from './homes'
 import { HostMetricsMessage, UsageResultMessage } from './host'
-import {
-  HarnessBackResultMessage,
-  HarnessCancelInstallResultMessage,
-  HarnessCheckResultMessage,
-  HarnessHomeRemoveResultMessage,
-  HarnessInstallResultMessage,
-  HarnessPauseResultMessage,
-  HarnessRemoveChangesResultMessage,
-  HarnessRemoveResultMessage,
-  HarnessResumeResultMessage,
-  HarnessTakeSettingsResultMessage,
-} from './installs'
 import { AgentRelayRequestMessage } from './issues'
 import { MachineCommandFileReadMessage } from './machine-command-files'
 import { MachineCommandsReceivedMessage } from './machine-commands'
@@ -179,22 +167,10 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** Reply to `conversationPrepareRequest` (credential management §9, epic
    *  Task 11), appended at the END for index stability. */
   ConversationPrepareResultMessage,
-  /** Reply to the capability-gated transcript presence batch. Appended for index stability. */
-  HarnessInstallResultMessage,
-  HarnessCheckResultMessage,
-  HarnessBackResultMessage,
-  HarnessPauseResultMessage,
-  HarnessResumeResultMessage,
-  HarnessTakeSettingsResultMessage,
-  HarnessRemoveChangesResultMessage,
-  HarnessRemoveResultMessage,
-  HarnessHomeRemoveResultMessage,
   /** Reply to `machineUninstallRequest` (managed installs §12 item 14),
    *  appended at the END for index stability. */
   MachineUninstallResultMessage,
   RuntimeContextReadResultMessage,
-  /** Reply to `harnessCancelInstallRequest` (POD-7471), appended at the END for index stability. */
-  HarnessCancelInstallResultMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only on a link that accepted `machine.settings.v1`. */
   MachineSettingsHeldMessage,

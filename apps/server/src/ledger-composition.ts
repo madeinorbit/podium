@@ -16,6 +16,10 @@ import { registerCommandStatusWriter } from './modules/machine-commands/command-
 // Machine command kinds whose ends any role may run (POD-8060): the background worker's expiry
 // deletes a save's file rows, so its kind is known wherever a store is composed.
 import './modules/files/write-command'
+// The harness machine command kinds (POD-8074), in every role that composes a ledger: their
+// commands are created by an api process, ended by a machine process and expired by the
+// background worker.
+import './modules/machines/harness-commands'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

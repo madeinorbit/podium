@@ -310,11 +310,7 @@ describe('machine scope and the writer class', () => {
         'conversationPrepareResult',
         // The machine menu's "Uninstall Podium" (managed installs §12 item 14).
         'machineUninstallResult',
-        // The eleven harness install replies (managed installs §8, POD-7283).
-        'harnessInstallResult',
         'runtimeContextReadResult',
-        // Cancel-install (POD-7283) answers the same authenticated request path.
-        'harnessCancelInstallResult',
       ]),
     )
     // 62 includes the cancel-install reply added in 8583965993. It was already
@@ -324,16 +320,19 @@ describe('machine scope and the writer class', () => {
     // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
     // own port, not the correlator.
     expect(rpcFrames).toEqual(
-      expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
+      expect.arrayContaining(['desktopResult', 'desktopHomeResult']),
     )
+    // The ten harness action replies left when those actions became machine commands (POD-8074).
+    expect(rpcFrames.filter((type) => type.startsWith('harness'))).toEqual([])
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
     // File reads, git state and model enumeration answer through the shared machine-query port.
     // 52 once the runtime snapshot pair (POD-8029) and the checkout scan (POD-8191) became
     // machine queries. 46 once the Codex completion became the `codex.complete` machine query
     // (POD-8028); the base already counted 47, the login copy (POD-8027) and other machine
     // queries having removed their replies without moving this number. 45 with the file write's
-    // reply gone too (`file.write`, command files).
-    expect(rpcFrames.length).toBe(45)
+    // reply gone too (`file.write`, command files). 35 once the ten harness action replies went
+    // (POD-8074).
+    expect(rpcFrames.length).toBe(35)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

@@ -17,7 +17,8 @@
  *   created or cancelled command nudges the machine (`modules/machine-nudges`: the wake-up
  *   signal between processes, and a poll that heals a lost signal). At most {@link MACHINE_COMMAND_SEND_WINDOW} commands go beyond
  *   the daemon's mark. A waiting command past `start_by` expires instead; a `recheck` kind whose
- *   member may no longer use the machine ends `failed` with `access-ended`.
+ *   member no longer holds its verb on the machine (`use`, or `manage`) ends `failed` with
+ *   `access-ended`.
  * - REPORTS, machine reports (POD-7725) applied in the report batch's transaction. A start moves
  *   the command to `running`; a result ends it with a guarded update, so a repeated report
  *   changes nothing, and `onCommandEnded` handlers run in that transaction. The machine report
@@ -53,7 +54,13 @@ import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine
 import type { MachineNudges } from '../machine-nudges'
 import { commandStarted } from './command-status'
 import { announceEnded, commandEndedContext, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
-import { type MachineCommandKinds, machineCommandKinds, PrepareRefusal } from './kinds'
+import {
+  type MachineCommandKinds,
+  type MachineRecheckVerb,
+  machineCommandKinds,
+  PrepareRefusal,
+  recheckVerbOf,
+} from './kinds'
 
 const log = createLogger('server:machine-commands')
 
@@ -67,8 +74,13 @@ export interface MachineCommandServiceDeps {
   readonly send: (machineId: MachineId, message: ControlMessage) => boolean
   /** The machine's socket in this process accepted machine.commands.v1. */
   readonly linkSupports: (machineId: MachineId) => boolean
-  /** May this member still use this machine? For kinds declared with `recheck`. */
+  /** May this member still use this machine? For kinds declared with `recheck: 'use'`. */
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+  /**
+   * May this member still manage this machine? For kinds declared with `recheck: 'manage'`
+   * (POD-8074): the same rows `manage` is decided from when a person asks.
+   */
+  readonly mayManageMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
   /** The nudges of this process: a created or cancelled command nudges its machine. */
   readonly nudges: MachineNudges
   /**
@@ -384,7 +396,7 @@ export class MachineCommandService {
           MACHINE_COMMAND_SEND_WINDOW,
         )
         const out: MachineCommandRow[] = []
-        const access = new Map<UserId, boolean>()
+        const access = new Map<string, boolean>()
         let offered = heads.offered
         for (const row of rows) {
           if (row.afterSeq !== null) {
@@ -459,7 +471,7 @@ export class MachineCommandService {
     row: MachineCommandRow,
     heads: MachineCommandHeads,
     offered: number,
-    access: Map<UserId, boolean>,
+    access: Map<string, boolean>,
     now: number,
   ): Promise<MachineCommandRow | 'stop' | undefined> {
     const kind = this.kinds.get(row.kind)
@@ -476,11 +488,14 @@ export class MachineCommandService {
       if (ended) await announceEnded(commandEndedContext(this.store), [ended], this.kinds)
       return undefined
     }
-    if (kind.recheck && row.onBehalfOf !== null) {
-      let allowed = access.get(row.onBehalfOf)
+    const verb = recheckVerbOf(kind.recheck)
+    if (verb !== undefined && row.onBehalfOf !== null) {
+      // One answer per member and verb in a pass: the machine is this pass's one machine.
+      const key = `${verb}:${row.onBehalfOf}`
+      let allowed = access.get(key)
       if (allowed === undefined) {
-        allowed = await this.deps.mayUseMachine(row.onBehalfOf, row.machineId)
-        access.set(row.onBehalfOf, allowed)
+        allowed = await this.mayHold(verb, row.onBehalfOf, row.machineId)
+        access.set(key, allowed)
       }
       if (!allowed) return await endHere('access-ended')
     }
@@ -507,6 +522,16 @@ export class MachineCommandService {
       bodyJson,
       now,
     })
+  }
+
+  private async mayHold(
+    verb: MachineRecheckVerb,
+    member: UserId,
+    machineId: MachineId,
+  ): Promise<boolean> {
+    return verb === 'manage'
+      ? await this.deps.mayManageMachine(member, machineId)
+      : await this.deps.mayUseMachine(member, machineId)
   }
 
   /** Run `work` after every earlier piece of work for this machine. */

@@ -30,4 +30,16 @@ export {
   commandReasonText,
   commandStatusText,
 } from './text'
+export {
+  HARNESS_COMMAND_STATUSES,
+  harnessBackStatus,
+  harnessCheckStatus,
+  harnessInstallStatus,
+  harnessPauseStatus,
+  harnessRemoveChangesStatus,
+  harnessRemoveHomeStatus,
+  harnessRemoveStatus,
+  harnessResumeStatus,
+  harnessTakeSettingsStatus,
+} from './harness'
 export { worktreeFreeStatus } from './worktree-free'

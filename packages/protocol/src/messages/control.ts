@@ -21,18 +21,6 @@ import {
   HomeRemoveRequestMessage,
 } from './homes'
 import { UsageRequestMessage } from './host'
-import {
-  HarnessBackRequestMessage,
-  HarnessCancelInstallRequestMessage,
-  HarnessCheckRequestMessage,
-  HarnessHomeRemoveRequestMessage,
-  HarnessInstallRequestMessage,
-  HarnessPauseRequestMessage,
-  HarnessRemoveChangesRequestMessage,
-  HarnessRemoveRequestMessage,
-  HarnessResumeRequestMessage,
-  HarnessTakeSettingsRequestMessage,
-} from './installs'
 import { AgentRelayResultMessage } from './issues'
 import { MachineCommandFileDataMessage } from './machine-command-files'
 import {
@@ -193,24 +181,12 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  §9, epic Task 11). Appended at the END for index stability; sent only to
    *  a daemon that accepted `CAP_CONVERSATION_PREPARE`. */
   ConversationPrepareRequestMessage,
-  HarnessInstallRequestMessage,
-  HarnessCheckRequestMessage,
-  HarnessBackRequestMessage,
-  HarnessPauseRequestMessage,
-  HarnessResumeRequestMessage,
-  HarnessTakeSettingsRequestMessage,
-  HarnessRemoveChangesRequestMessage,
-  HarnessRemoveRequestMessage,
-  HarnessHomeRemoveRequestMessage,
   /** Uninstall Podium from the machine (managed installs §12 item 14).
    *  Appended at the END for index stability; sent only to a daemon that
    *  accepted `CAP_MACHINE_UNINSTALL`. */
   MachineUninstallRequestMessage,
   RuntimeContextReadRequestMessage,
   RuntimeContextReadCancelMessage,
-  /** Stop a running harness install (POD-7471). Appended at the END for index
-   *  stability; sent only to a daemon that accepted `CAP_HARNESS_INSTALL_CANCEL`. */
-  HarnessCancelInstallRequestMessage,
   /** POD-7657, appended at the END for index stability. Compact: sent only
    *  with CAP_RUNTIME_COMPACT. Transcript context: only with
    *  CAP_TRANSCRIPT_CONTEXT. */

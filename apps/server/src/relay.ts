@@ -1812,20 +1812,26 @@ export class SessionRegistry {
           : undefined
       },
     })
-    // The member, with today's role and grants, holds `use` of the machine (ADR 3 D8). Machine
-    // commands recheck it at the hand-over; a machine query kind may check it in `mayAsk`.
-    const mayUseMachine = async (member: UserId, machineId: MachineId): Promise<boolean> => {
-      const user = await this.store.users.get(member)
-      if (!user || user.disabledAt) return false
-      const ownership = await ownershipSnapshotFromMachines(machines)
-      return (
-        checkMachineUse(
-          userCommandPrincipal(this.store.workspaceId, member, user.role),
-          machineId,
-          ownership,
-        ) === undefined
-      )
-    }
+    // The member, with today's role and grants, holds `use` (or `manage`) of the machine (ADR 3
+    // D8). Machine commands recheck it at the hand-over; a machine query kind may check `use` in
+    // `mayAsk`.
+    const mayHoldMachine =
+      (verb: 'use' | 'manage') =>
+      async (member: UserId, machineId: MachineId): Promise<boolean> => {
+        const user = await this.store.users.get(member)
+        if (!user || user.disabledAt) return false
+        const ownership = await ownershipSnapshotFromMachines(machines)
+        return (
+          checkMachineVerb(
+            userCommandPrincipal(this.store.workspaceId, member, user.role),
+            machineId,
+            ownership,
+            verb,
+          ) === undefined
+        )
+      }
+    const mayUseMachine = mayHoldMachine('use')
+    const mayManageMachine = mayHoldMachine('manage')
     // MACHINE QUERIES (POD-8022): asked over this process's own link of a daemon that accepted
     // machine.queries.v1 and never queued; nothing of a query is saved. Composed beside the RPC
     // service because the session workspace asks one too. Without a link here the query is passed
@@ -5892,9 +5898,10 @@ export class SessionRegistry {
           return false
         }
       },
-      // The member, with today's role and grants, must still hold `use` (ADR 3 D8 at the
-      // hand-over, ADR 15 "permission at hand-over").
+      // The member, with today's role and grants, must still hold the kind's verb (ADR 3 D8 at
+      // the hand-over, ADR 15 "permission at hand-over"; `manage` for POD-8074's kinds).
       mayUseMachine,
+      mayManageMachine,
     })
     machineCommandLifecycle.install(this.machineCommands)
     // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through

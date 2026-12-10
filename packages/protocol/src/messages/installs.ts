@@ -2,13 +2,6 @@
 import { HarnessAgent } from '@podium/model'
 import { z } from 'zod'
 
-export const CAP_HARNESS_INSTALLS = 'harness.installs.v1'
-/**
- * POD-7471: this daemon reports a running install's progress and answers
- * `harnessCancelInstallRequest`. A server asks for a cancel only from a daemon
- * that accepted this; clients offer the cancel only on a machine that did.
- */
-export const CAP_HARNESS_INSTALL_CANCEL = 'harness.installs.cancel.v1'
 export const InstallHarness = HarnessAgent
 export const HarnessInstallAction = z.enum([
   'install',
@@ -20,12 +13,13 @@ export const HarnessInstallAction = z.enum([
   'remove-changes',
   'remove',
   'remove-home',
-  /** Stop a running `install`; that install answers `cancelled` (POD-7471). */
-  'cancel-install',
 ])
 export type HarnessInstallAction = z.infer<typeof HarnessInstallAction>
 
-/** View and local service actions include the two machine queries. The changing wire accepts only HarnessInstallAction. */
+/**
+ * Every harness action a client app offers: the nine machine commands (`harness.<action>`,
+ * POD-8074) and the two machine queries (`harness.home-info`, `harness.changes`, POD-8026).
+ */
 export const HarnessAction = z.union([HarnessInstallAction, z.enum(['home-info', 'changes'])])
 export type HarnessAction = z.infer<typeof HarnessAction>
 
@@ -56,9 +50,7 @@ export const HarnessHomeChange = z.object({
 })
 export type HarnessHomeChange = z.infer<typeof HarnessHomeChange>
 
-const request = { requestId: z.string(), harness: InstallHarness }
 const result = {
-  requestId: z.string(),
   ok: z.boolean(),
   error: z.string().optional(),
   outcome: z.string().optional(),
@@ -70,111 +62,81 @@ const result = {
   homeExists: z.boolean().optional(),
 }
 
-export const HarnessInstallRequestMessage = z.object({
-  type: z.literal('harnessInstallRequest'),
-  ...request,
-})
-export type HarnessInstallRequestMessage = z.infer<typeof HarnessInstallRequestMessage>
-export const HarnessInstallResultMessage = z.object({
-  type: z.literal('harnessInstallResult'),
-  ...result,
-})
-export type HarnessInstallResultMessage = z.infer<typeof HarnessInstallResultMessage>
-export const HarnessCheckRequestMessage = z.object({
-  type: z.literal('harnessCheckRequest'),
-  ...request,
-})
-export type HarnessCheckRequestMessage = z.infer<typeof HarnessCheckRequestMessage>
-export const HarnessCheckResultMessage = z.object({
-  type: z.literal('harnessCheckResult'),
-  ...result,
-})
-export type HarnessCheckResultMessage = z.infer<typeof HarnessCheckResultMessage>
-export const HarnessBackRequestMessage = z.object({
-  type: z.literal('harnessBackRequest'),
-  ...request,
-})
-export type HarnessBackRequestMessage = z.infer<typeof HarnessBackRequestMessage>
-export const HarnessBackResultMessage = z.object({
-  type: z.literal('harnessBackResult'),
-  ...result,
-})
-export type HarnessBackResultMessage = z.infer<typeof HarnessBackResultMessage>
-export const HarnessPauseRequestMessage = z.object({
-  type: z.literal('harnessPauseRequest'),
-  ...request,
-})
-export type HarnessPauseRequestMessage = z.infer<typeof HarnessPauseRequestMessage>
-export const HarnessPauseResultMessage = z.object({
-  type: z.literal('harnessPauseResult'),
-  ...result,
-})
-export type HarnessPauseResultMessage = z.infer<typeof HarnessPauseResultMessage>
-export const HarnessResumeRequestMessage = z.object({
-  type: z.literal('harnessResumeRequest'),
-  ...request,
-})
-export type HarnessResumeRequestMessage = z.infer<typeof HarnessResumeRequestMessage>
-export const HarnessResumeResultMessage = z.object({
-  type: z.literal('harnessResumeResult'),
-  ...result,
-})
-export type HarnessResumeResultMessage = z.infer<typeof HarnessResumeResultMessage>
-export const HarnessTakeSettingsRequestMessage = z.object({
-  type: z.literal('harnessTakeSettingsRequest'),
-  ...request,
-})
-export type HarnessTakeSettingsRequestMessage = z.infer<typeof HarnessTakeSettingsRequestMessage>
-export const HarnessTakeSettingsResultMessage = z.object({
-  type: z.literal('harnessTakeSettingsResult'),
-  ...result,
-})
-export type HarnessTakeSettingsResultMessage = z.infer<typeof HarnessTakeSettingsResultMessage>
-export const HarnessRemoveChangesRequestMessage = z.object({
-  type: z.literal('harnessRemoveChangesRequest'),
-  ...request,
-})
-export type HarnessRemoveChangesRequestMessage = z.infer<typeof HarnessRemoveChangesRequestMessage>
-export const HarnessRemoveChangesResultMessage = z.object({
-  type: z.literal('harnessRemoveChangesResult'),
-  ...result,
-})
-export type HarnessRemoveChangesResultMessage = z.infer<typeof HarnessRemoveChangesResultMessage>
-export const HarnessRemoveRequestMessage = z.object({
-  type: z.literal('harnessRemoveRequest'),
-  ...request,
-})
-export type HarnessRemoveRequestMessage = z.infer<typeof HarnessRemoveRequestMessage>
-export const HarnessRemoveResultMessage = z.object({
-  type: z.literal('harnessRemoveResult'),
-  ...result,
-})
-export type HarnessRemoveResultMessage = z.infer<typeof HarnessRemoveResultMessage>
-
-export const HarnessCancelInstallRequestMessage = z.object({
-  type: z.literal('harnessCancelInstallRequest'),
-  ...request,
-})
-export type HarnessCancelInstallRequestMessage = z.infer<typeof HarnessCancelInstallRequestMessage>
-export const HarnessCancelInstallResultMessage = z.object({
-  type: z.literal('harnessCancelInstallResult'),
-  ...result,
-})
-export type HarnessCancelInstallResultMessage = z.infer<typeof HarnessCancelInstallResultMessage>
-
-/** Shared HTTP/CLI answer; each wire action still has its own result message. */
-export const HarnessActionResult = z.object(result).omit({ requestId: true })
+/** The answer of the two harness machine queries (`harness.home-info`, `harness.changes`). */
+export const HarnessActionResult = z.object(result)
 export type HarnessActionResult = z.infer<typeof HarnessActionResult>
 
-/** A separate destructive action: the confirmation names the conversations inspected first. */
-export const HarnessHomeRemoveRequestMessage = z.object({
-  type: z.literal('harnessHomeRemoveRequest'),
-  ...request,
-  confirmedConversations: z.array(z.string()),
+
+/**
+ * THE HARNESS ACTIONS AS MACHINE COMMANDS (POD-8074). Each action is its own kind, so each has its
+ * own restart rule on the daemon: `harness.install`, `harness.check`, `harness.back`,
+ * `harness.pause`, `harness.resume`, `harness.take-settings`, `harness.remove-changes`,
+ * `harness.remove`, `harness.remove-home`. The machine is the command's; the partition is
+ * `harness:<machine>:<harness>`, so the actions on one agent program run one at a time, in order.
+ */
+export const HARNESS_COMMAND_KINDS = {
+  install: 'harness.install',
+  check: 'harness.check',
+  back: 'harness.back',
+  pause: 'harness.pause',
+  resume: 'harness.resume',
+  'take-settings': 'harness.take-settings',
+  'remove-changes': 'harness.remove-changes',
+  remove: 'harness.remove',
+  'remove-home': 'harness.remove-home',
+} as const satisfies Record<HarnessInstallAction, `harness.${string}`>
+export type HarnessCommandKind = (typeof HARNESS_COMMAND_KINDS)[HarnessInstallAction]
+
+/** The most conversations a `harness.remove-home` body names. */
+export const HARNESS_CONFIRMED_CONVERSATIONS_MAX = 2000
+
+/**
+ * THE BODY OF EVERY `harness.*` COMMAND: the agent program, and for `harness.remove-home` the
+ * conversations the person was shown (the daemon deletes nothing when the home holds others).
+ * There is no version: the daemon chooses the release when it runs.
+ */
+export const HarnessCommandBody = z.object({
+  harness: InstallHarness,
+  confirmedConversations: z
+    .array(z.string().min(1).max(512))
+    .max(HARNESS_CONFIRMED_CONVERSATIONS_MAX)
+    .optional(),
 })
-export type HarnessHomeRemoveRequestMessage = z.infer<typeof HarnessHomeRemoveRequestMessage>
-export const HarnessHomeRemoveResultMessage = z.object({
-  type: z.literal('harnessHomeRemoveResult'),
-  ...result,
+export type HarnessCommandBody = z.infer<typeof HarnessCommandBody>
+
+/** The most changes a `harness.remove-changes` result lists. */
+export const HARNESS_COMMAND_CHANGES_MAX = 500
+
+/**
+ * One of Podium's edits in the person's own folder, as `harness.remove-changes` reports it: the
+ * file and the kind of edit, and whether it was restored. NEVER a value or a file's content: the
+ * earlier content of a settings file can hold a key.
+ */
+export const HarnessCommandChange = z.object({
+  id: z.number().int(),
+  path: z.string().max(4096),
+  kind: z.enum(['json-key', 'toml-array-entry', 'owned-file', 'hook-handlers']),
+  status: z.enum(['restored', 'changed', 'failed']).optional(),
+  reason: z.string().max(1000).optional(),
 })
-export type HarnessHomeRemoveResultMessage = z.infer<typeof HarnessHomeRemoveResultMessage>
+export type HarnessCommandChange = z.infer<typeof HarnessCommandChange>
+
+/**
+ * HOW A `harness.*` COMMAND ENDED, as the daemon reports it. A failure's reason is a name of the
+ * kind's status declaration (`@podium/protocol/command-status`); `detail` is the machine's own
+ * words for it. Nothing here holds a file's content.
+ * - `outcome`: what the daemon did (`installed`, `no-update`, `went-back`, `paused`, …);
+ * - `version`: the release installed or gone back to;
+ * - `installed`: a check that installed a new release (true) or found nothing to install (false);
+ * - `pendingSessions`: a removal waits for this many running sessions;
+ * - `changes`: what `harness.remove-changes` restored, by path.
+ */
+export const HarnessCommandResult = z.object({
+  outcome: z.string().max(64).optional(),
+  version: z.string().max(128).optional(),
+  installed: z.boolean().optional(),
+  pendingSessions: z.number().int().nonnegative().optional(),
+  changes: z.array(HarnessCommandChange).max(HARNESS_COMMAND_CHANGES_MAX).optional(),
+  detail: z.string().max(2000).optional(),
+})
+export type HarnessCommandResult = z.infer<typeof HarnessCommandResult>

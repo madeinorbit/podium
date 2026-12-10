@@ -55,9 +55,11 @@ export {
   defineCommandKind,
   type MachineCommandKinds,
   type MachineCommandView,
+  type MachineRecheckVerb,
   machineCommandKinds,
   onCommandEnded,
   PrepareRefusal,
+  recheckVerbOf,
   type ServerCommandKind,
 } from './kinds'
 export {

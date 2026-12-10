@@ -1,7 +1,6 @@
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
-  BuiltinHarnessKind,
   HANDOFF_HARNESS_KINDS,
   IssueId,
   MachineId,
@@ -55,12 +54,8 @@ import type {
 import {
   CAP_DESKTOP_HOME_V1,
   CAP_DESKTOP_V1,
-  CAP_HARNESS_INSTALL_CANCEL,
-  CAP_HARNESS_INSTALLS,
   CAP_REPO_ROOT_CHECK,
   CAP_TRANSCRIPT_CONTEXT,
-  type HarnessActionResult,
-  type HarnessInstallAction,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
 } from '@podium/protocol'
 import type {
@@ -285,16 +280,6 @@ const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('o
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
 // Harness homes (credential management §10) and the removal of a login file
 // propagation copied (§8 cleanup), on a daemon that offered harness.homes.v1.
-const HARNESS_INSTALL = daemonRequestKind<HarnessActionResult>('hi0')
-const HARNESS_CHECK = daemonRequestKind<HarnessActionResult>('hi1')
-const HARNESS_BACK = daemonRequestKind<HarnessActionResult>('hi2')
-const HARNESS_PAUSE = daemonRequestKind<HarnessActionResult>('hi3')
-const HARNESS_RESUME = daemonRequestKind<HarnessActionResult>('hi4')
-const HARNESS_TAKESETTINGS = daemonRequestKind<HarnessActionResult>('hi5')
-const HARNESS_REMOVECHANGES = daemonRequestKind<HarnessActionResult>('hi6')
-const HARNESS_REMOVE = daemonRequestKind<HarnessActionResult>('hi8')
-const HARNESS_HOMEREMOVE = daemonRequestKind<HarnessActionResult>('hix')
-const HARNESS_CANCELINSTALL = daemonRequestKind<HarnessActionResult>('hic')
 const HOME_ENSURE = daemonRequestKind<Payload<HomeEnsureResultMessage>>('hn')
 const HOME_REMOVE = daemonRequestKind<Payload<HomeRemoveResultMessage>>('hd')
 const CREDENTIAL_REMOVE = daemonRequestKind<Payload<CredentialRemoveResultMessage>>('cx')
@@ -412,30 +397,10 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(SHIPPING_REPAIR_APPLY, msg.requestId, machineId, payloadOf(msg)),
   oauthLoopbackResult: (broker, machineId, msg) =>
     void broker.settle(OAUTH_LOOPBACK, msg.requestId, machineId, payloadOf(msg)),
-  harnessInstallResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_INSTALL, msg.requestId, machineId, payloadOf(msg)),
-  harnessCheckResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_CHECK, msg.requestId, machineId, payloadOf(msg)),
-  harnessBackResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_BACK, msg.requestId, machineId, payloadOf(msg)),
-  harnessPauseResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_PAUSE, msg.requestId, machineId, payloadOf(msg)),
-  harnessResumeResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_RESUME, msg.requestId, machineId, payloadOf(msg)),
-  harnessTakeSettingsResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_TAKESETTINGS, msg.requestId, machineId, payloadOf(msg)),
-  harnessRemoveChangesResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_REMOVECHANGES, msg.requestId, machineId, payloadOf(msg)),
-  harnessRemoveResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_REMOVE, msg.requestId, machineId, payloadOf(msg)),
-  harnessCancelInstallResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_CANCELINSTALL, msg.requestId, machineId, payloadOf(msg)),
   desktopResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
   desktopHomeResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP_HOME, msg.requestId, machineId, payloadOf(msg)),
-  harnessHomeRemoveResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_HOMEREMOVE, msg.requestId, machineId, payloadOf(msg)),
   homeEnsureResult: (broker, machineId, msg) =>
     void broker.settle(HOME_ENSURE, msg.requestId, machineId, payloadOf(msg)),
   homeRemoveResult: (broker, machineId, msg) =>
@@ -1167,158 +1132,6 @@ export class DaemonRpcService {
       this.deps.toMachine(machineId, { type: 'oauthLoopbackCancel', requestId: listenerId })
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
-    }
-  }
-
-  /** Capability-gated machine action. The daemon owns every install/version decision. */
-  async harnessAction(
-    action: HarnessInstallAction,
-    harness: BuiltinHarnessKind,
-    machineId: MachineId,
-    confirmedConversations?: string[],
-  ): Promise<HarnessActionResult> {
-    const offline = async (cause: OfflineCause): Promise<HarnessActionResult> => ({
-      ok: false,
-      error: await this.offlineText(machineId, cause),
-    })
-    if (!this.deps.hasDaemon(machineId)) return await offline('not-sent')
-    if (!this.deps.daemonSupports?.(machineId, CAP_HARNESS_INSTALLS))
-      return { ok: false, error: 'Update Podium on this machine to manage harness installs.' }
-    switch (action) {
-      case 'remove-home':
-        if (!confirmedConversations)
-          return {
-            ok: false,
-            error: 'Inspect the home and confirm its conversations before deleting it.',
-          }
-        return await this.request(
-          HARNESS_HOMEREMOVE,
-          120000,
-          () => ({ ok: false, error: 'The machine did not answer.' }),
-          (requestId) => ({
-            type: 'harnessHomeRemoveRequest',
-            requestId,
-            harness,
-            confirmedConversations,
-          }),
-          machineId,
-          offline,
-        )
-
-      case 'install':
-        return await this.request(
-          HARNESS_INSTALL,
-          1800000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessInstallRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'check':
-        return await this.request(
-          HARNESS_CHECK,
-          1800000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessCheckRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'back':
-        return await this.request(
-          HARNESS_BACK,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessBackRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'pause':
-        return await this.request(
-          HARNESS_PAUSE,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessPauseRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'resume':
-        return await this.request(
-          HARNESS_RESUME,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessResumeRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'take-settings':
-        return await this.request(
-          HARNESS_TAKESETTINGS,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessTakeSettingsRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'remove-changes':
-        return await this.request(
-          HARNESS_REMOVECHANGES,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessRemoveChangesRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'remove':
-        return await this.request(
-          HARNESS_REMOVE,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessRemoveRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'cancel-install':
-        if (!this.deps.daemonSupports?.(machineId, CAP_HARNESS_INSTALL_CANCEL))
-          return {
-            ok: false,
-            error: 'Update Podium on this machine to cancel a harness install.',
-          }
-        // The daemon answers once the install has stopped and cleaned up.
-        return await this.request(
-          HARNESS_CANCELINSTALL,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessCancelInstallRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
     }
   }
 

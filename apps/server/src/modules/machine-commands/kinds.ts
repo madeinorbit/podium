@@ -13,6 +13,15 @@ import type { SessionStore } from '../../store'
 import { type CommandFilesDeclaration, checkCommandFilesDeclaration } from './command-files'
 import type { ServerCommandStatus } from './command-status'
 
+/** The verb a kind's hand-over checks again. */
+export type MachineRecheckVerb = 'use' | 'manage'
+
+/** The verb `recheck` names, or `undefined` for a kind that checks nothing at hand-over. */
+export const recheckVerbOf = (
+  recheck: ServerCommandKind['recheck'],
+): MachineRecheckVerb | undefined =>
+  recheck === true ? 'use' : recheck === false || recheck === undefined ? undefined : recheck
+
 /** A body's shape: a zod schema fits. */
 export interface CommandBodySchema<Body> {
   safeParse(value: unknown): { success: true; data: Body } | { success: false }
@@ -45,10 +54,13 @@ export interface ServerCommandKind<Body = unknown> {
   /** The body's shape, checked when the command is created. */
   readonly schema: CommandBodySchema<Body>
   /**
-   * At hand-over, check again that `on_behalf_of` may still use the machine. When not, the
-   * command ends `failed` with `access-ended` and is not sent.
+   * At hand-over, check again that `on_behalf_of` still holds this verb on the machine: `use`,
+   * or `manage` for a kind whose action needs it (POD-8074: installing an agent program). When
+   * not, the command ends `failed` with `access-ended` and is not sent. `true` is read as `use`
+   * while kinds of other branches still spell it so. A kind that only undoes or finishes has
+   * none.
    */
-  readonly recheck?: boolean
+  readonly recheck?: boolean | MachineRecheckVerb
   /**
    * Never refused for a full backlog (POD-7907): for a kind that stops work, whose refusal would
    * lose a decision already stored, and whose number of waiting commands is bounded otherwise.
