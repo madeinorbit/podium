@@ -85,7 +85,6 @@ import {
   TranscriptMirrorReadMessage,
   TranscriptReadRequestMessage,
 } from './transcript'
-import { MachineUninstallRequestMessage } from './uninstall'
 import { UpdateGrantMessage } from './update'
 import {
   WorkspaceCleanRequestMessage,
@@ -173,10 +172,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  §9, epic Task 11). Appended at the END for index stability; sent only to
    *  a daemon that accepted `CAP_CONVERSATION_PREPARE`. */
   ConversationPrepareRequestMessage,
-  /** Uninstall Podium from the machine (managed installs §12 item 14).
-   *  Appended at the END for index stability; sent only to a daemon that
-   *  accepted `CAP_MACHINE_UNINSTALL`. */
-  MachineUninstallRequestMessage,
   RuntimeContextReadRequestMessage,
   RuntimeContextReadCancelMessage,
   /** POD-7657, appended at the END for index stability. Compact: sent only

@@ -26,7 +26,6 @@ import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
 import { topicHandlers } from './topics'
 import { transcriptHandlers } from './transcripts'
-import { uninstallHandlers } from './uninstall'
 import { workspaceHandlers } from './workspace'
 
 const log = createLogger('daemon:control')
@@ -74,7 +73,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...machineSettingsHandlers,
   ...serverTransferHandlers,
   ...serverEndpointHandlers,
-  ...uninstallHandlers,
   ...machineCommandHandlers,
   ...machineQueryHandlers,
   ...machineReportHandlers,

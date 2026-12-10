@@ -18,7 +18,6 @@ import {
   CAP_HARNESS_HOMES_PI,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_QUERIES_V1,
-  CAP_MACHINE_UNINSTALL,
   CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
@@ -1227,9 +1226,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_TOPICS_V1,
         CAP_CHECKOUT_CHANGED_V1,
         CAP_MACHINE_PROCESSES_V1,
-        // Managed installs §12 item 14: this daemon answers the machine menu's
-        // "Uninstall Podium" (`machineUninstallRequest`).
-        CAP_MACHINE_UNINSTALL,
         // POD-7503: root-addressed file and repo-op requests are checked against
         // their repository on disk; the server sends them only when accepted.
         CAP_REPO_ROOT_CHECK,

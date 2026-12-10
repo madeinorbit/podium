@@ -29,6 +29,7 @@ export {
   harnessResumeStatus,
   harnessTakeSettingsStatus,
 } from './harness'
+export { machineUninstallStatus, UNINSTALL_HOSTS_SERVER_TEXT } from './machine-uninstall'
 export {
   ABANDONED_REASON,
   COMMAND_REASONS,

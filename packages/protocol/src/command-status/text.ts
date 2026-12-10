@@ -54,7 +54,8 @@ export function commandReasonText(
   code: string,
   machineName?: string,
 ): string | undefined {
-  const own = view !== undefined && Object.hasOwn(view.reasons, code) ? view.reasons[code] : undefined
+  const own =
+    view !== undefined && Object.hasOwn(view.reasons, code) ? view.reasons[code] : undefined
   const text = own ?? (isCommandReason(code) ? COMMAND_REASONS[code] : undefined)
   return text === undefined ? undefined : withMachine(text, machineName)
 }
@@ -94,8 +95,7 @@ export function commandStatusText(
       if (input.cancelRequested) {
         return {
           title,
-          line:
-            input.machineOnline === false ? `Cancelling… ${machine} is offline` : 'Cancelling…',
+          line: input.machineOnline === false ? `Cancelling… ${machine} is offline` : 'Cancelling…',
           tone: 'waiting',
         }
       }
@@ -112,7 +112,8 @@ export function commandStatusText(
     case 'running': {
       const offline = input.machineOnline === false ? `; ${machine} is offline` : ''
       if (input.cancelRequested) return { title, line: `Cancelling…${offline}`, tone: 'running' }
-      const running = view?.running ?? 'Running'
+      // A running line may name the machine (`machine.uninstall`: "Sent to {machine}…").
+      const running = withMachine(view?.running ?? 'Running', input.machineName)
       const stage = input.stage ? ` (${input.stage})` : ''
       return { title, line: `${running}${stage}${offline}`, tone: 'running' }
     }

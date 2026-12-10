@@ -29,6 +29,7 @@ export {
 } from './runner'
 
 // Kinds that need no part of the daemon register at module load (POD-8060: saving a file;
-// POD-8082: cloning a repository).
+// POD-8082: cloning a repository; POD-8116: uninstalling Podium).
 import './file-write'
 import './clone'
+import './uninstall'

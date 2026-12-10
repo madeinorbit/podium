@@ -64,7 +64,6 @@ import {
   TranscriptMirrorResultMessage,
   TranscriptReadResultMessage,
 } from './transcript'
-import { MachineUninstallResultMessage } from './uninstall'
 import { UpdateStatusMessage } from './update'
 import {
   WorkspaceCleanResultMessage,
@@ -159,9 +158,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** Reply to `conversationPrepareRequest` (credential management §9, epic
    *  Task 11), appended at the END for index stability. */
   ConversationPrepareResultMessage,
-  /** Reply to `machineUninstallRequest` (managed installs §12 item 14),
-   *  appended at the END for index stability. */
-  MachineUninstallResultMessage,
   RuntimeContextReadResultMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only on a link that accepted `machine.settings.v1`. */

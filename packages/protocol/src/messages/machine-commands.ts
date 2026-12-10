@@ -41,7 +41,8 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674);
  * `file.write` saves a file from the editor (POD-8060);
  * `harness.*` install, check and remove an agent program on the machine (POD-8074, `installs.ts`);
- * `repo.clone` clones a repository onto the machine (POD-8082).
+ * `repo.clone` clones a repository onto the machine (POD-8082);
+ * `machine.uninstall` removes Podium from the machine (POD-8116, `uninstall.ts`).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -63,6 +64,7 @@ export const MACHINE_COMMAND_KINDS = [
   'folder.create',
   'folder.rename',
   'repo.create',
+  'machine.uninstall',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 

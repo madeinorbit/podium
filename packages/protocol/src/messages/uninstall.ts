@@ -7,18 +7,16 @@
  * Podium's own files. The person's own harness installs and folders are never
  * removed.
  *
- * The menu asks the machine's daemon with {@link MachineUninstallRequestMessage}.
- * The daemon undoes the home edits, answers with each edit's outcome, and then
- * starts `podium uninstall` outside its own service, which stops the services
- * (the daemon with them) and removes the rest. The server removes the machine
- * once the daemon has answered.
+ * The menu asks with the machine command `machine.uninstall` (POD-8116). Its
+ * body is {@link MachineUninstallCommandBody}. The daemon undoes the home edits,
+ * schedules `podium uninstall` outside its own service a few seconds later,
+ * and reports {@link MachineUninstallCommandResult}; the removal then stops the
+ * services (the daemon with them) and removes the rest. Once the command has
+ * succeeded, the server removes the machine from the workspace by a job of the
+ * background worker.
  */
 
 import { z } from 'zod'
-
-/** A daemon that offers this answers `machineUninstallRequest`. An older
- *  daemon is not asked; the person runs `podium uninstall` there instead. */
-export const CAP_MACHINE_UNINSTALL = 'machine.uninstall.v1'
 
 /**
  * What became of one edit Podium made in a harness folder:
@@ -44,29 +42,34 @@ export function everyEditRestored(outcomes: readonly UninstallEditOutcome[]): bo
 }
 
 /**
- * Server → daemon: uninstall Podium from this machine. With `force`, Podium's
- * state folder is removed even when an edit could not be undone.
+ * THE BODY OF A `machine.uninstall` COMMAND: uninstall Podium from this
+ * machine. With `force`, Podium's state folder is removed even when an edit
+ * could not be undone. The machine is the command's own.
  */
-export const MachineUninstallRequestMessage = z.object({
-  type: z.literal('machineUninstallRequest'),
-  requestId: z.string(),
-  force: z.boolean().optional(),
-})
-export type MachineUninstallRequestMessage = z.infer<typeof MachineUninstallRequestMessage>
+export const MachineUninstallCommandBody = z
+  .object({
+    force: z.boolean().optional(),
+  })
+  .strict()
+export type MachineUninstallCommandBody = z.infer<typeof MachineUninstallCommandBody>
+
+/** The most edit outcomes a result carries; a machine with more reports the first ones. */
+export const UNINSTALL_OUTCOMES_MAX = 500
 
 /**
- * `ok` once the edits were undone and the removal was started; `outcomes` is
- * each edit's result. Not `ok` with `error` when the machine refused (it hosts
- * the server, or the desktop app supervises it) or the removal could not start.
+ * What a `machine.uninstall` command ends with.
+ * - `succeeded`: `scheduled` (the removal starts a few seconds later, outside
+ *   the daemon's service); `outcomes`, each edit's result, and `removesState`,
+ *   false when an edit was not restored and `force` was not given (the
+ *   services are removed but Podium's state folder stays). A daemon that
+ *   restarted after scheduling reports `scheduled` alone.
+ * - `failed`: `error`, the machine's own words; `outcomes` when the edits were
+ *   undone but the removal could not start.
  */
-export const MachineUninstallResultMessage = z.object({
-  type: z.literal('machineUninstallResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  outcomes: z.array(UninstallEditOutcome).optional(),
-  /** False when an edit was not restored and `force` was not given: the
-   *  services are removed but Podium's state folder stays on the machine. */
+export const MachineUninstallCommandResult = z.object({
+  scheduled: z.boolean().optional(),
+  outcomes: z.array(UninstallEditOutcome).max(UNINSTALL_OUTCOMES_MAX).optional(),
   removesState: z.boolean().optional(),
-  error: z.string().optional(),
+  error: z.string().max(2000).optional(),
 })
-export type MachineUninstallResultMessage = z.infer<typeof MachineUninstallResultMessage>
+export type MachineUninstallCommandResult = z.infer<typeof MachineUninstallCommandResult>
