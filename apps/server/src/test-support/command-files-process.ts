@@ -6,7 +6,6 @@ import type {
   MachineCommandFileWriteMessage,
 } from '@podium/protocol/daemon'
 import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
-import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { z } from 'zod'
 import { LifecyclePort } from '../composition/lifecycle-port'
 import { createServerFileStorage } from '../file-storage'
@@ -121,7 +120,7 @@ if (role === 'api')
     ownerUserId: null,
   })
 process_.memberOfRequest.install(data.memberOfRequest)
-readOrCreateUpdateSigningKey(stateDir)
+await database.updateSigningKey({ allowCreate: true })
 if (role === 'machine') await startInstallation(process_, data)
 const live = role === 'machine' ? await composeLive(process_, data) : undefined
 if (role === 'api' && ('registry' in data || data.effectExecutors.kinds().length !== 0))
