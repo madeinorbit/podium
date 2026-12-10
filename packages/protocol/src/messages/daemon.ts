@@ -30,7 +30,6 @@ import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
 import {
   RuntimeAnswerResultMessage,
-  RuntimeConfigureResultMessage,
   RuntimeContextReadResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
@@ -133,9 +132,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
-  /** The outcome of a sticky configure (POD-3081), appended at the END so the
-   *  golden corpus's index-sampled arms stay byte-identical. */
-  RuntimeConfigureResultMessage,
   DaemonLogBatchMessage,
   /** A daemon-produced topic value (ADR 7 Amendment 2 D21), appended at the END
    *  so the golden corpus's index-sampled arms stay byte-identical. */

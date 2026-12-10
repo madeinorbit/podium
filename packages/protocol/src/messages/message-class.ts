@@ -229,7 +229,6 @@ export const CONTROL_PLANE_CLASS = {
    *  request/reply like every other session verb: a lost one is a failed RPC the
    *  caller already handles, and it is safe to repeat — configuring a session to
    *  the model it is already on is a no-op. */
-  runtimeConfigureRequest: 'control.command',
   // Receipt for a durable-synced daemon report. It is safe to repeat and only
   // retires the daemon outbox record whose reportId it names.
   runtimeQueueDrainAbandonedAck: 'control.command',
@@ -239,7 +238,6 @@ export const CONTROL_PLANE_CLASS = {
    *  lost one is a failed RPC the caller already handles. */
   runtimeContextReadRequest: 'control.command',
   runtimeContextReadCancel: 'control.command',
-  runtimeCompactRequest: 'control.command',
   /**
    * The desired watch level (POD-2293). `control.command` like every other
    * session verb, though it correlates no reply: it is a command about a
@@ -352,7 +350,6 @@ export const DAEMON_PLANE_CLASS = {
   // so this correction is entity truth rather than a lossy live-stream hint.
   runtimeQueueDrainAbandoned: 'control.entity',
   runtimeLifecycleResult: 'control.command',
-  runtimeConfigureResult: 'control.command',
   runtimeAnswerResult: 'control.command',
   /**
    * DURABLE-SYNCED, and W1's argument for it is now backed by a durable row

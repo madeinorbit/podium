@@ -51,7 +51,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * on the machine a person approved (POD-8076);
  * `upload.place` writes a staged shell attachment (POD-8063);
  * `login.remove` and `home.remove` remove a login file and a harness home Podium placed, and
- * `desktop.clear-sign-ins` clears a person's browser sign-ins on the machine (POD-8075).
+ * `desktop.clear-sign-ins` clears a person's browser sign-ins on the machine (POD-8075);
+ * `session.configure` changes a running session's model or effort, and `session.compact`
+ * compacts its context now (POD-8065).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -82,6 +84,8 @@ export const MACHINE_COMMAND_KINDS = [
   'login.remove',
   'home.remove',
   'desktop.clear-sign-ins',
+  'session.configure',
+  'session.compact',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -353,6 +357,58 @@ export type UploadPlaceCommandBody = z.infer<typeof UploadPlaceCommandBody>
 /** The path is ready before the client app sends the message with this attachment. */
 export const UploadPlaceCommandResult = z.object({ path: z.string().min(1).max(4096) })
 export type UploadPlaceCommandResult = z.infer<typeof UploadPlaceCommandResult>
+
+/**
+ * THE BODY OF A `session.configure` COMMAND (POD-8065): change the running session's model or
+ * effort, a patch (a field left out stays as it is). `notAfter` (epoch ms, creation + 60 s) is
+ * the latest moment the daemon may still ask the driver: a change applied later would land on
+ * another turn than the one the person chose it for, so a handler that starts after it ends
+ * `failed` `too-late` without acting. The partition is the session.
+ */
+export const SessionConfigureCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(64).optional(),
+  notAfter: z.number().int().positive(),
+})
+export type SessionConfigureCommandBody = z.infer<typeof SessionConfigureCommandBody>
+
+/**
+ * A granted `session.configure`: when the change bites (`immediate`, or from the `next-turn`),
+ * straight from the driver holding the session, and the patch the driver granted, which the
+ * server's end handler writes as the session's requested model and effort.
+ */
+export const SessionConfigureCommandResult = z.object({
+  ok: z.literal(true),
+  effective: z.enum(['immediate', 'next-turn']),
+  granted: z.object({
+    model: z.string().min(1).max(200).optional(),
+    effort: z.string().min(1).max(64).optional(),
+  }),
+})
+export type SessionConfigureCommandResult = z.infer<typeof SessionConfigureCommandResult>
+
+/**
+ * THE BODY OF A `session.compact` COMMAND (POD-8065): compact the session's context now, the way
+ * the harness's own compaction command would. `notAfter` as for `session.configure`. A
+ * `succeeded` result (`{ ok: true }`) means the driver accepted it; the compaction itself is seen
+ * on the session's stream.
+ */
+export const SessionCompactCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  notAfter: z.number().int().positive(),
+})
+export type SessionCompactCommandBody = z.infer<typeof SessionCompactCommandBody>
+
+export const SessionCompactCommandResult = z.object({ ok: z.literal(true) })
+export type SessionCompactCommandResult = z.infer<typeof SessionCompactCommandResult>
+
+/** A driver's refusal of a configure or a compact, kept on the failed command's result. */
+export const SessionDriverRefusalResult = z.object({
+  reason: z.string().min(1).max(64),
+  detail: z.string().max(4096).optional(),
+})
+export type SessionDriverRefusalResult = z.infer<typeof SessionDriverRefusalResult>
 
 /**
  * AN OPERATION ON THE MACHINE A PERSON APPROVED (POD-8076): an agent asked for it with

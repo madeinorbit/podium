@@ -35,8 +35,6 @@ import {
 import { OauthLoopbackCancelMessage, OauthLoopbackRequestMessage } from './oauth-loopback'
 import {
   RuntimeAnswerRequestMessage,
-  RuntimeCompactRequestMessage,
-  RuntimeConfigureRequestMessage,
   RuntimeContextReadCancelMessage,
   RuntimeContextReadRequestMessage,
   RuntimeDurableSendRequestMessage,
@@ -141,10 +139,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** The desired watch level for a session's live observation (POD-2293).
    *  Uncorrelated: it carries a state, not an increment — see the frame. */
   RuntimeWatchMessage,
-  /** Sticky model/effort for a running session (POD-3081). Appended at the END
-   *  of this union for the same reason it is appended at the end of
-   *  `RuntimeCommandMessage`: the golden corpus samples arms by index. */
-  RuntimeConfigureRequestMessage,
   RuntimeDurableSendRequestMessage,
   /** Topic demand, a desired state (ADR 7 Amendment 2 D21). Appended at the
    *  END for index stability; sent only to a daemon that accepted topics.v1. */
@@ -163,10 +157,8 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ConversationPrepareRequestMessage,
   RuntimeContextReadRequestMessage,
   RuntimeContextReadCancelMessage,
-  /** POD-7657, appended at the END for index stability. Compact: sent only
-   *  with CAP_RUNTIME_COMPACT. Transcript context: only with
-   *  CAP_TRANSCRIPT_CONTEXT. */
-  RuntimeCompactRequestMessage,
+  /** POD-7657, appended at the END for index stability. Transcript context:
+   *  sent only with CAP_TRANSCRIPT_CONTEXT. */
   TranscriptContextRequestMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only to a daemon that accepted `machine.settings.v1`. */

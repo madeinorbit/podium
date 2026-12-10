@@ -46,6 +46,7 @@ export {
   NOT_CONNECTED,
 } from './removals'
 export { repoCloneStatus, SECRET_IN_URL_TEXT } from './repo-clone'
+export { sessionCompactStatus, sessionConfigureStatus } from './session-model'
 export {
   type CommandStatusInput,
   type CommandStatusText,
