@@ -234,6 +234,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       ]
 
       it('builds no registry, writes nothing and keeps no composition for a refused daemon or client', async () => {
+        // A's first data load ever writes its one-time identity import marks (report.md,
+        // "Writes that remain"); a refused dial after that writes nothing.
+        await (await fetch(`${origin()}/sync/bootstrap`, { headers: proxied(A) })).arrayBuffer()
+        await until(() => server.hosts.data.loaded(A) === undefined, 'A is dropped', 5_000)
         const registries = SessionRegistry.constructed
         const liveLoads = server.hosts.live?.counts().loads
         const writes: string[] = []

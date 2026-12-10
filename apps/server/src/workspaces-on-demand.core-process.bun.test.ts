@@ -41,6 +41,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { asSessionId, type SessionId } from '@podium/model'
 import {
   type BinaryEnvelopeHeader,
+  CAP_MACHINE_QUERIES_V1,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
@@ -83,6 +84,7 @@ const M = 1
 
 const CAPS = [
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_QUERIES_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
