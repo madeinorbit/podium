@@ -56,15 +56,7 @@ async function harness(role: UserRole | undefined) {
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     pairing: new PairingManager({ store }),
-    telegramSetup: {
-      getMe: async () => ({ username: 'workspace_bot' }),
-      sendMessage: async () => {},
-    },
-    generateTelegramSetupCode: () => 'member-code',
   })
-  vi.spyOn(store.telegramPoll, 'setupUpdates').mockResolvedValue([
-    { update_id: 1, message: { chat: { id: '444', type: 'private' }, text: '/start member-code' } },
-  ])
   await registry.modules.machines.ensureHostMachine('machine-under-test')
 
   // Override only after boot has loaded the real migration account. The command
@@ -117,21 +109,6 @@ function throwFromSecretWrite(store: { secrets: unknown }, cause: Error): void {
 }
 
 describe('the derived settings router CALLS the gate', () => {
-  it('lets members read only the workspace bot availability boolean', async () => {
-    const { call, store } = await harness('member')
-    expect(await call.settings.telegramBotPresence({})).toBe(false)
-    await store.secrets.set('integrations.linearApiKey', SECRET, '2026-11-10T10:00:00.000Z')
-    expect(await call.settings.telegramBotPresence({})).toBe(false)
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:bot-token',
-      '2026-11-10T10:00:00.000Z',
-    )
-    expect(await call.settings.telegramBotPresence({})).toBe(true)
-    await expect(call.settings.secretPresence({})).rejects.toMatchObject({ code: 'NOT_FOUND' })
-    await store.secrets.clear('notifications.telegramBotToken')
-    expect(await call.settings.telegramBotPresence({})).toBe(false)
-  })
   it.each([
     'apiKeys.openai',
     'apiKeys.anthropic',
@@ -177,169 +154,6 @@ describe('the derived settings router CALLS the gate', () => {
     const { call, store } = await harness('member')
     await call.settings.setSecret({ key: SECRET_KEY, value: SECRET }).catch(() => {})
     expect(await store.secrets.getOrEmpty(SECRET_KEY)).toBe('')
-  })
-})
-
-describe('member Telegram disconnect', () => {
-  it('lets a member mint and redeem their own connection without managing the bot', async () => {
-    const { call, store } = await harness('member')
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:bot-token',
-      '2026-11-10T10:00:00.000Z',
-    )
-    const setup = await call.settings.telegramSetupStart()
-    expect(await call.settings.telegramSetupPoll({ setupId: setup.setupId })).toMatchObject({
-      status: 'connected',
-      chatId: '444',
-    })
-    expect(
-      (await store.telegramBindings.listForUser(firstAdminMemberId())).map((row) => row.chatId),
-    ).toEqual(['444'])
-    await expect(
-      call.settings.setSecret({
-        key: 'notifications.telegramBotToken',
-        value: '123456:other-token',
-      }),
-    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(
-      call.settings.clearSecret({ key: 'notifications.telegramBotToken' }),
-    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  })
-
-  async function connected() {
-    const h = await harness('member')
-    const alice = firstAdminMemberId()
-    const bob = asUserId('mem_telegram_other')
-    await memberFacts(h.store).create(
-      {
-        id: bob,
-        displayName: 'Bob',
-        email: 'bob@example.test',
-        role: 'member',
-        createdAt: '2026-11-10T10:00:00.000Z',
-        disabledAt: null,
-      },
-      'hash',
-    )
-    for (const [userId, chatId] of [
-      [alice, '111'],
-      [alice, '222'],
-      [bob, '333'],
-    ] as const) {
-      await h.store.telegramBindings.upsert({
-        chatId,
-        userId,
-        boundAt: '2026-11-10T10:00:00.000Z',
-        boundBy: { actor: { kind: 'user', id: userId }, onBehalfOf: userId },
-      })
-    }
-    await h.store.settings.applyPreferencePatch(
-      alice,
-      { 'notifications.telegramChatId': '222' },
-      '2026-11-10T10:00:00.000Z',
-    )
-    await h.store.settings.applyPreferencePatch(
-      bob,
-      { 'notifications.telegramChatId': '333' },
-      '2026-11-10T10:00:00.000Z',
-    )
-    return { ...h, alice, bob }
-  }
-
-  it('revokes all of the caller’s chats and preference, leaving another member connected', async () => {
-    const { call, store, alice, bob, audit } = await connected()
-    await call.settings.telegramDisconnect({})
-    expect(await store.telegramBindings.listForUser(alice)).toEqual([])
-    expect((await store.settings.getSettingsFor(alice)).notifications.telegramChatId).toBe('')
-    expect((await store.telegramBindings.listForUser(bob)).map((row) => row.chatId)).toEqual([
-      '333',
-    ])
-    expect((await store.settings.getSettingsFor(bob)).notifications.telegramChatId).toBe('333')
-    expect(
-      (await audit()).find((row) => row.command === 'settings.telegramDisconnect'),
-    ).toMatchObject({ outcome: 'applied', onBehalfOf: alice })
-    await call.settings.telegramDisconnect({})
-    expect(await store.telegramBindings.listForUser(alice)).toEqual([])
-  })
-
-  it('will not redeem another member’s setup handle', async () => {
-    const { call, callAsMember, store, bob } = await connected()
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:bot-token',
-      '2026-11-10T10:00:00.000Z',
-    )
-    const setup = await call.settings.telegramSetupStart()
-    const other = callAsMember(bob)
-    expect(await other.settings.telegramSetupPoll({ setupId: setup.setupId })).toEqual({
-      status: 'expired',
-    })
-    expect(await call.settings.telegramSetupPoll({ setupId: setup.setupId })).toMatchObject({
-      status: 'connected',
-      chatId: '444',
-    })
-    expect((await store.telegramBindings.listForUser(bob)).map((row) => row.chatId)).toEqual([
-      '333',
-    ])
-  })
-
-  it('invalidates an outstanding connection code on disconnect', async () => {
-    const { call, store } = await harness('member')
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:bot-token',
-      '2026-11-10T10:00:00.000Z',
-    )
-    const setup = await call.settings.telegramSetupStart()
-    await call.settings.telegramDisconnect({})
-    expect(await call.settings.telegramSetupPoll({ setupId: setup.setupId })).toEqual({
-      status: 'expired',
-    })
-  })
-
-  it('rolls back revocation if the synced preference cannot be cleared', async () => {
-    const { call, store, alice } = await connected()
-    const failure = vi
-      .spyOn(store.settings, 'applyPreferencePatch')
-      .mockRejectedValueOnce(new Error('preference write failed'))
-    try {
-      await expect(call.settings.telegramDisconnect({})).rejects.toThrow('preference write failed')
-      expect(
-        (await store.telegramBindings.listForUser(alice)).map((row) => row.chatId).sort(),
-      ).toEqual(['111', '222'])
-      expect((await store.settings.getSettingsFor(alice)).notifications.telegramChatId).toBe('222')
-    } finally {
-      failure.mockRestore()
-    }
-  })
-
-  it('rolls back a new binding if its synced route cannot be saved', async () => {
-    const { call, store, alice } = await connected()
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:bot-token',
-      '2026-11-10T10:00:00.000Z',
-    )
-    const setup = await call.settings.telegramSetupStart()
-    const failure = vi
-      .spyOn(store.settings, 'applyPreferencePatch')
-      .mockRejectedValueOnce(new Error('preference write failed'))
-    try {
-      await expect(call.settings.telegramSetupPoll({ setupId: setup.setupId })).rejects.toThrow(
-        'preference write failed',
-      )
-      expect(
-        (await store.telegramBindings.listForUser(alice)).map((row) => row.chatId).sort(),
-      ).toEqual(['111', '222'])
-      expect((await store.settings.getSettingsFor(alice)).notifications.telegramChatId).toBe('222')
-      expect(await call.settings.telegramSetupPoll({ setupId: setup.setupId })).toMatchObject({
-        status: 'connected',
-        chatId: '444',
-      })
-    } finally {
-      failure.mockRestore()
-    }
   })
 })
 

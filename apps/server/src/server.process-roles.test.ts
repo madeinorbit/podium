@@ -141,7 +141,6 @@ describe('server process roles', () => {
       'api.http',
       'machine.sockets',
       'worker.signInCarryOverSweep',
-      'machine.messaging',
       'worker.snapshotCatalogue',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
@@ -194,7 +193,6 @@ describe('server process roles', () => {
     expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('machine.sockets')
-    expect(server.started()).toContain('machine.messaging')
     // The pipe other processes pass machine queries over (POD-8030); `/machine-query` is not a
     // path of the public listener.
     expect(server.started()).toContain('machine.queryPipe')

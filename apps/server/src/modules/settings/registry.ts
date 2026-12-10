@@ -15,7 +15,7 @@
  * Personal and instance preferences are synced records written by generic
  * edits (`records.userPreferences.edit`, POD-6673; `records.instancePreferences.edit`,
  * POD-6677), through `SettingsService.updatePreferences`. What remains is the
- * secret pair, the presence read and the Telegram ceremony.
+ * secret pair and the presence read.
  *
  * The secret pair does NOT share a handler with them and must not: those methods
  * write the store directly, past the guard that now refuses a secret change on
@@ -79,12 +79,6 @@ export const SETTINGS_COMMANDS_TRPC = {
       unknown
     >,
   },
-  // THE BINDING CEREMONY (POD-1080). These two were hand-written in `router.ts`
-  // and named as exceptions by the audit; joining them here is what removes the
-  // exception rather than documenting it. The handlers are one line each for the
-  // same reason the others are: the ceremony's logic — who the mint names, what
-  // redemption may read — is in the service and the model, where its refusing
-  // arms are testable without a transport.
   // THE PRESENCE READ (POD-421). POD-420 left `settings.get` uncontracted and
   // named this one as this issue's; joining it here rather than hand-writing it
   // in `router.ts` is what puts its `roleFloor` behind the derived gate instead
@@ -93,37 +87,6 @@ export const SETTINGS_COMMANDS_TRPC = {
     contract: SETTINGS_CONTRACTS['settings.secretPresence'],
     handler: (async (svc) => await svc.secretPresenceList()) satisfies SettingsHandler<
       z.infer<(typeof SETTINGS_CONTRACTS)['settings.secretPresence']['input']>,
-      unknown
-    >,
-  },
-  'settings.telegramBotPresence': {
-    contract: SETTINGS_CONTRACTS['settings.telegramBotPresence'],
-    handler: (async (svc) => await svc.telegramBotPresence()) satisfies SettingsHandler<
-      z.infer<(typeof SETTINGS_CONTRACTS)['settings.telegramBotPresence']['input']>,
-      Promise<boolean>
-    >,
-  },
-  'settings.telegramDisconnect': {
-    contract: SETTINGS_CONTRACTS['settings.telegramDisconnect'],
-    handler: (async (svc, _input, actor) =>
-      await svc.disconnectTelegram(actor)) satisfies SettingsHandler<
-      z.infer<(typeof SETTINGS_CONTRACTS)['settings.telegramDisconnect']['input']>,
-      void
-    >,
-  },
-  'settings.telegramSetupStart': {
-    contract: SETTINGS_CONTRACTS['settings.telegramSetupStart'],
-    handler: (async (svc, _input, actor) =>
-      await svc.startTelegramSetup(actor)) satisfies SettingsHandler<
-      z.infer<(typeof SETTINGS_CONTRACTS)['settings.telegramSetupStart']['input']>,
-      unknown
-    >,
-  },
-  'settings.telegramSetupPoll': {
-    contract: SETTINGS_CONTRACTS['settings.telegramSetupPoll'],
-    handler: (async (svc, input, actor) =>
-      await svc.pollTelegramSetup(input.setupId, actor)) satisfies SettingsHandler<
-      z.infer<(typeof SETTINGS_CONTRACTS)['settings.telegramSetupPoll']['input']>,
       unknown
     >,
   },

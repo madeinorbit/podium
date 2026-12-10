@@ -183,7 +183,7 @@ describe('the messages repository reads only its own workspace', () => {
 })
 
 describe('the messaging repositories read only their own workspace', () => {
-  it('answers topic, attachment, binding and fact reads with its own rows', async () => {
+  it('answers notification fact reads with its own rows', async () => {
     const stores = await twoSeeded()
     // A fact only each workspace holds.
     for (const [store, tag] of [
@@ -204,29 +204,6 @@ describe('the messaging repositories read only their own workspace', () => {
       [stores[1], 'b'],
     ] as const) {
       const other = otherOf(tag)
-      const at = AT_OF[tag]
-      const attachments = store.messagingSessionAttachments
-      const attachment = {
-        chatId: CHAT,
-        threadRef: '',
-        userId: ALICE,
-        sessionId: sid(1),
-        attachedAt: at,
-        relayedItemId: null,
-      }
-      expect(await attachments.get(CHAT, '')).toEqual(attachment)
-      expect(await attachments.listForSession(sid(1))).toEqual([attachment])
-
-      const bindings = store.telegramBindings
-      const binding = {
-        chatId: CHAT,
-        userId: ALICE,
-        boundAt: at,
-        boundBy: { actor: { kind: 'user', id: ALICE }, onBehalfOf: null },
-      }
-      expect(await bindings.list()).toEqual([binding])
-      expect(await bindings.listForUser(ALICE)).toEqual([binding])
-
       const facts = store.notificationFacts
       expect(await facts.hasActive(fact(1), TARGET, NOW)).toBe(true)
       expect(await facts.hasActive(`only-${tag}:fact`, TARGET, NOW)).toBe(true)
@@ -307,26 +284,8 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     expect(await b.messages.getWakeCooldown(COOLDOWN)).toBe(AT_OF.b)
   })
 
-  it('messaging writes, of keys only the other holds and of the keys both hold', async () => {
+  it('notification fact writes, of keys only the other holds and of the keys both hold', async () => {
     const [a, b] = await twoSeeded()
-    // Keys only B holds: a chat with an attachment and a binding of a person only B holds, and
-    // a fact of an issue only B holds.
-    const ONLY_CHAT = 'only-b-chat'
-    const ONLY_USER = asUserId('user:only-b')
-    await b.messagingSessionAttachments.upsert({
-      chatId: ONLY_CHAT,
-      threadRef: '',
-      userId: ONLY_USER,
-      sessionId: sid(1),
-      attachedAt: AT_OF.b,
-      relayedItemId: null,
-    })
-    await b.telegramBindings.upsert({
-      chatId: ONLY_CHAT,
-      userId: ONLY_USER,
-      boundAt: AT_OF.b,
-      boundBy: { actor: { kind: 'user', id: ONLY_USER }, onBehalfOf: null },
-    })
     await b.notificationFacts.claim({
       factKey: 'only-b:fact',
       target: TARGET,
@@ -338,10 +297,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     const before = await rowsOf(a, 'b')
 
     // Deletes and updates aimed at keys only B holds: nothing in A matches them.
-    await a.messagingSessionAttachments.markRelayed(ONLY_CHAT, '', sid(1), 'relayed')
-    await a.messagingSessionAttachments.remove(ONLY_CHAT, '')
-    await a.telegramBindings.remove(ONLY_CHAT)
-    await a.telegramBindings.removeForUser(ONLY_USER)
     const facts = a.notificationFacts
     expect(await facts.retire('only-b:fact', TARGET, NOW)).toBe(false)
     expect(await facts.retireFactKey('only-b:fact', NOW)).toBe(0)
@@ -349,21 +304,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await facts.retireByIssue(asIssueId('only-b'))
     expect(await rowsOf(a, 'b')).toEqual(before)
 
-    // A's own upserts, at the keys both hold.
-    await a.messagingSessionAttachments.upsert({
-      chatId: CHAT,
-      threadRef: '',
-      userId: ALICE,
-      sessionId: sid(2),
-      attachedAt: NOW,
-      relayedItemId: null,
-    })
-    await a.telegramBindings.upsert({
-      chatId: CHAT,
-      userId: ALICE,
-      boundAt: NOW,
-      boundBy: { actor: { kind: 'user', id: ALICE }, onBehalfOf: null },
-    })
     expect(
       await facts.claim({
         factKey: fact(3),
@@ -381,8 +321,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
 
     expect(await rowsOf(a, 'b')).toEqual(before)
     // And A's own writes landed.
-    expect((await a.messagingSessionAttachments.get(CHAT, ''))?.sessionId).toBe(sid(2))
-    expect((await a.telegramBindings.list()).map((row) => row.boundAt)).toEqual([NOW])
     // A's live claims are retired, and its sweep deleted its expired one.
     const ownFacts = (await rowsOf(a, 'a')).notification_facts as {
       fact_key: string
@@ -394,69 +332,20 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     ])
     // B still reads all of its own rows of the same keys.
     expect(await b.notificationFacts.hasActive(fact(1), TARGET, NOW)).toBe(true)
-    expect((await b.telegramBindings.list()).map((row) => row.chatId).sort()).toEqual([
-      CHAT,
-      ONLY_CHAT,
-    ])
-    expect((await b.messagingSessionAttachments.get(CHAT, ''))?.attachedAt).toBe(AT_OF.b)
+
   })
 
   it('A’s own deletes of the keys both hold take A’s rows and no others', async () => {
     const [a, b] = await twoSeeded()
     const before = await rowsOf(a, 'b')
-    await a.messagingSessionAttachments.markRelayed(CHAT, '', sid(1), 'a-relayed')
-    expect((await a.messagingSessionAttachments.get(CHAT, ''))?.relayedItemId).toBe('a-relayed')
-    await a.messagingSessionAttachments.remove(CHAT, '')
-    await a.telegramBindings.removeForUser(ALICE)
-    await a.telegramBindings.remove(CHAT)
     const facts = a.notificationFacts
     expect(await facts.retire(fact(1), TARGET, NOW)).toBe(true)
     await facts.retireByIssue(iss(1))
     await facts.retireExpired(NOW)
 
     const own = await rowsOf(a, 'a')
-    expect(own.messaging_session_attachments).toEqual([])
-    expect(own.telegram_chat_bindings).toEqual([])
     expect(own.notification_facts).toEqual([])
     expect(await rowsOf(a, 'b')).toEqual(before)
-    expect((await b.messagingSessionAttachments.get(CHAT, ''))?.relayedItemId).toBeNull()
-    expect(await b.telegramBindings.listForUser(ALICE)).toHaveLength(1)
-  })
-})
-
-/**
- * THE SAME ID UPSERTED FIRST IN THE OTHER WORKSPACE (POD-7024): every ON CONFLICT target leads with workspace_id,
- * so an upsert in A of an id B already holds makes A its own row, B's row stays byte for byte
- * as it was, and A's second upsert of the id updates A's row only.
- */
-describe('the same id in both workspaces, upserted through the repository (POD-7024)', () => {
-  it("makes a second row, leaves the other workspace's as it was, and updates only its own", async () => {
-    const SAME = 'same-chat'
-    const rowsIn = async (store: WorkspaceMessageSlice, tag: Tag) =>
-      await store.all<Record<string, unknown>>(
-        sql`SELECT * FROM telegram_chat_bindings WHERE workspace_id = ${WS[tag]} AND chat_id = ${SAME}`,
-      )
-    const [a, b] = await twoSeeded()
-    const bind = async (store: WorkspaceMessageSlice, boundAt: string) =>
-      await store.telegramBindings.upsert({
-        chatId: SAME,
-        userId: ALICE,
-        boundAt,
-        boundBy: { actor: { kind: 'user', id: ALICE }, onBehalfOf: null },
-      })
-    await bind(b, AT)
-    const before = await rowsIn(b, 'b')
-    expect(before).toHaveLength(1)
-    await bind(a, AT)
-    expect(await rowsIn(a, 'a')).toHaveLength(1)
-    expect(await rowsIn(b, 'b')).toEqual(before)
-    await bind(a, LATER)
-    expect(await rowsIn(a, 'a')).toHaveLength(1)
-    expect((await a.telegramBindings.list()).find((row) => row.chatId === SAME)?.boundAt).toBe(
-      LATER,
-    )
-    expect((await b.telegramBindings.list()).find((row) => row.chatId === SAME)?.boundAt).toBe(AT)
-    expect(await rowsIn(b, 'b')).toEqual(before)
   })
 })
 

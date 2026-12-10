@@ -131,7 +131,7 @@ export type ActorKind = ActorRef['kind']
 /**
  * THE `(kind, id)` COLUMN CODEC — the round-trip between an `ActorRef` and the
  * two-column encoding every attribution table in this repo already uses
- * (`settings_audit_events`, `telegram_chat_bindings`, `messages`,
+ * (`settings_audit_events`, `messages`,
  * `queued_messages`, `sessions`).
  *
  * It lives here, beside the union, because a codec written at the storage edge

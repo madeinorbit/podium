@@ -60,8 +60,6 @@ export const TABLES = [
   'message_wake_cooldowns',
   'session_message_hops',
   'message_spawn_budgets',
-  'messaging_session_attachments',
-  'telegram_chat_bindings',
   'notification_facts',
 ] as const
 
@@ -245,8 +243,7 @@ export async function seedMessages(
 
 /**
  * One workspace's rows, written through its own repositories: the messages above, s1's
- * receipt of its own message, a wake cooldown, s1's turn hop, a spawn budget, a chat topic, a
- * chat attachment, a Telegram binding, and two notification facts (one live, one expired).
+ * receipt of its own message, a wake cooldown, s1's turn hop, a spawn budget, and two notification facts (one live, one expired).
  */
 export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void> {
   const at = AT_OF[tag]
@@ -259,20 +256,6 @@ export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void
   await m.setTurnHop(sid(1), HOP_OF[tag], at)
   await m.takeSpawnBudget(BUDGET_KEY, DAY_OF[tag], 5)
 
-  await store.messagingSessionAttachments.upsert({
-    chatId: CHAT,
-    threadRef: '',
-    userId: ALICE,
-    sessionId: sid(1),
-    attachedAt: at,
-    relayedItemId: null,
-  })
-  await store.telegramBindings.upsert({
-    chatId: CHAT,
-    userId: ALICE,
-    boundAt: at,
-    boundBy: { actor: { kind: 'user', id: ALICE }, onBehalfOf: null },
-  })
   const facts = store.notificationFacts
   await facts.claim({
     factKey: fact(1),

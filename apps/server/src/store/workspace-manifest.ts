@@ -77,12 +77,6 @@ const identity = <const G extends IdGeneration>(idgen: G, reason: string, hard?:
   ({ class: 'identity', origin: 'schema', idgen, reason, ...(hard ? { hard } : {}) }) as const
 
 export const TABLE_MANIFEST = {
-  telegram_poll_state: workspace(
-    'singleton',
-    'the workspace bot poll cursor; private server state',
-  ),
-  telegram_inbox: workspace('natural', 'durable incoming bot updates and dispatch receipts'),
-  telegram_setups: workspace('random', 'member claim codes read through the shared Telegram inbox'),
   chatgpt_sign_in_attempts: workspace(
     'random',
     'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
@@ -90,10 +84,6 @@ export const TABLE_MANIFEST = {
   machine_pairing_codes: workspace(
     'random',
     'machine pairing codes as hashes, single use in any process; private server state (POD-7998)',
-  ),
-  telegram_replies: workspace(
-    'natural',
-    'post-commit Telegram replies and their delivery receipts',
   ),
   // ---- server schema: migrations/schema.ts ----
   account_machine_sends: workspace(
@@ -267,7 +257,6 @@ export const TABLE_MANIFEST = {
   message_wake_cooldowns: workspace('natural', 'wake cooldowns of workspace sessions'),
   message_spawn_budgets: workspace('natural', 'spawn budgets of workspace issues, per day'),
   messages: workspace('random', 'workspace mail'),
-  messaging_session_attachments: workspace('natural', 'chat threads bound to workspace sessions'),
   notices: workspace(
     'random',
     "one notice in one member's inbox (POD-6881); open ones stream to the recipient",
@@ -368,10 +357,6 @@ export const TABLE_MANIFEST = {
   subscriptions: workspace('random', 'event subscriptions of workspace subscribers'),
 
   tab_order: workspace('natural', "a member's tab order"),
-  telegram_chat_bindings: workspace(
-    'natural',
-    'Telegram chats bound to a member; chat ids are Telegram-native',
-  ),
   transcript_costs: workspace('derived', 'cost of workspace transcripts'),
   upstream_outbox: workspace(
     'client',
@@ -762,7 +747,6 @@ export const WORKSPACE_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'apiKeys.anthropic' },
   { key: 'apiKeys.openai' },
   { key: 'integrations.linearApiKey' },
-  { key: 'notifications.telegramBotToken' },
   // The MAC key of secret fingerprints (fingerprint-key-import.ts).
   { key: 'settings.fingerprintKey' },
   // The key of session tool tokens (POD-7776).

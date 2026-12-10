@@ -5,7 +5,7 @@
  * moments are worth a notification, and both go out through the one attention
  * path every session uses (`attention.raised`, which `NotifyService` turns into
  * the in-app `attentionEvent` under the person's web-notification setting, and
- * into their ntfy or Telegram push while no Podium window of theirs is
+ * into their ntfy push while no Podium window of theirs is
  * visible):
  *
  *  - AN ASK OPENS: the agent needs its person. One notice per ask, raised when

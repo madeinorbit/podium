@@ -134,7 +134,6 @@ export const NON_WS_SURFACE_INVENTORY = [
  * `EventBus` is not a wire plane at all — features translate bus → plane sends.
  */
 export const OUTSIDE_THE_PLANES = [
-  'External chat (Telegram adapter): bus + webhook/long-poll, no tRPC edge',
   'In-process EventBus (apps/server/src/modules/bus.ts)',
 ] as const
 

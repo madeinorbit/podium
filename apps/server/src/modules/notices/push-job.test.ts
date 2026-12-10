@@ -26,7 +26,6 @@ const at = '2026-12-01T10:00:00.000Z'
 const bob = asUserId('mem_bob')
 const kind = noticePushReaction.jobKind.kind
 const ntfy = vi.fn(async (_topic: string, _notice: { title: string; body: string }) => {})
-const fetch = vi.fn(async () => new Response('{"ok":true}', { status: 200 }))
 let store: SessionStore
 let stores: ReturnType<typeof recordWritingStores>
 let service: NoticeService
@@ -76,18 +75,10 @@ beforeEach(async () => {
       notifications: {
         ...settings.notifications,
         ntfyTopic: 'owner-topic',
-        telegramChatId: 'legacy-chat',
       },
     },
     at,
   )
-  await store.secrets.set('notifications.telegramBotToken', 'bot-token', at)
-  await store.telegramBindings.upsert({
-    chatId: 'owner-chat',
-    userId: owner,
-    boundAt: at,
-    boundBy: { actor: { kind: 'user', id: owner }, onBehalfOf: owner },
-  })
   stores = recordWritingStores(
     { workspace: async () => store },
     { now: Date.now, effectExecutors: effectPublication([]) },
@@ -100,8 +91,6 @@ beforeEach(async () => {
     mintId: () => `ntc_${next++}`,
   })
   ntfy.mockClear()
-  fetch.mockClear()
-  vi.stubGlobal('fetch', fetch)
   kinds = createJobKinds()
   kinds.define({
     ...noticePushReaction.jobKind,
@@ -111,9 +100,6 @@ beforeEach(async () => {
         { ...ctx, recordId: ctx.payload.recordId },
         {
           ntfy,
-          telegram: async () => {
-            throw new Error('member Telegram must resolve its binding')
-          },
         },
       ),
   })
@@ -175,7 +161,6 @@ describe('durable inbox notice pushes', () => {
       await service.emitNotice(mention())
       expect(await pending()).toHaveLength(1)
       expect(ntfy).not.toHaveBeenCalled()
-      expect(fetch).not.toHaveBeenCalled()
     })
     await service.emitNotice(mention({ title: 'duplicate wording' }))
     expect(await pending()).toMatchObject([{ lane: 'worker', revision: 1 }])
@@ -184,15 +169,6 @@ describe('durable inbox notice pushes', () => {
       title: 'Bob mentioned you on POD-1: Fix the sign-in',
       body: '@Alice can you look?',
     })
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      'https://api.telegram.org/botbot-token/sendMessage',
-      expect.objectContaining({
-        body: JSON.stringify({
-          chat_id: 'owner-chat',
-          text: 'Bob mentioned you on POD-1: Fix the sign-in\n\n@Alice can you look?',
-        }),
-      }),
-    )
     await service.markAllRead(owner)
     await service.emitNotice(mention())
     expect(await pending()).toEqual([])
@@ -258,7 +234,6 @@ describe('durable inbox notice pushes', () => {
     )
     await drain()
     expect(ntfy).not.toHaveBeenCalled()
-    expect(fetch).not.toHaveBeenCalled()
     await service.resolveNotices('mention:cmt_1')
     await service.emitNotice(mention({ kind: noticeKind, title: 'x'.repeat(250), body: undefined }))
     await store.settings.setSettingsFor(
@@ -281,13 +256,11 @@ describe('durable inbox notice pushes', () => {
     await drain()
     if (noticeKind === 'runtime-event-set-aside') {
       expect(ntfy).not.toHaveBeenCalled()
-      expect(fetch).not.toHaveBeenCalled()
     } else {
       expect(ntfy).toHaveBeenCalledExactlyOnceWith('owner-topic', {
         title: 'x'.repeat(200),
         body: '',
       })
-      expect(fetch).toHaveBeenCalledOnce()
     }
   })
 
@@ -325,10 +298,8 @@ describe('durable inbox notice pushes', () => {
     await drain()
     expect(ntfy).not.toHaveBeenCalled()
     await service.emitNotice(mention({ dedupeKey: 'no-binding' }))
-    await store.telegramBindings.removeForUser(owner)
     await drain()
     expect(ntfy).toHaveBeenCalledOnce()
-    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('fans out to each recipient’s current routes even while their windows are visible', async () => {
@@ -347,13 +318,6 @@ describe('durable inbox notice pushes', () => {
       }
     })
     await store.database.memberWindowPresence.update(store.workspaceId, owner, 'visible', true)
-    await store.telegramBindings.removeForUser(owner)
-    await store.telegramBindings.upsert({
-      chatId: 'new-owner-chat',
-      userId: owner,
-      boundAt: at,
-      boundBy: { actor: { kind: 'user', id: owner }, onBehalfOf: owner },
-    })
     const [first, second] = [
       new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'a' }),
       new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'b' }),
@@ -369,11 +333,6 @@ describe('durable inbox notice pushes', () => {
       await second.close(0)
     }
     expect(ntfy.mock.calls.map((call) => call[0]).sort()).toEqual(['bob-topic', 'owner-topic'])
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls[0]).toEqual([
-      expect.anything(),
-      expect.objectContaining({ body: expect.stringContaining('new-owner-chat') }),
-    ])
   })
 
   it('a crash after sending permits one duplicate and a third attempt sends nothing', async () => {
@@ -381,7 +340,6 @@ describe('durable inbox notice pushes', () => {
     const [row] = await pending()
     await crashBetweenEffectAndFinish(store.database, kinds, target(row!.key))
     expect(ntfy).toHaveBeenCalledTimes(2)
-    expect(fetch).toHaveBeenCalledTimes(2)
     expect(await pending()).toEqual([])
     const runner = new JobRunner({
       database: store.database,
@@ -396,10 +354,9 @@ describe('durable inbox notice pushes', () => {
     }
     await runNoticePush(
       { store, attempt: 3, recordId: row!.key, signal: new AbortController().signal },
-      { ntfy, telegram: async () => {} },
+      { ntfy, },
     )
     expect(ntfy).toHaveBeenCalledTimes(2)
-    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('a failed external send leaves the inbox row and retries only up to the bound', async () => {
@@ -410,7 +367,6 @@ describe('durable inbox notice pushes', () => {
     expect((await runJobNow(store.database, kinds, target(row!.key)))?.error).toContain('ntfy down')
     expect(await pending()).toEqual([])
     expect(await service.unreadCount(owner)).toBe(1)
-    expect(fetch).not.toHaveBeenCalled()
     expect(ntfy).toHaveBeenCalledTimes(2)
   })
 
@@ -430,14 +386,12 @@ describe('durable inbox notice pushes', () => {
             ntfy: async () => {
               sending = true
             },
-            telegram: async () => {},
           },
         )
       })
-      // Notice, base settings, member preferences, bot token and Telegram binding.
-      expect(reads.statements).toBe(5)
+      // Notice, base settings and member preferences.
+      expect(reads.statements).toBe(3)
       expect(afterSend).toEqual([])
-      expect(fetch).toHaveBeenCalledOnce()
     } finally {
       detach()
     }

@@ -622,8 +622,7 @@ export const USER_PREFERENCES_RECORD = defineSyncedKind({
     inputPaths: [],
     outputPaths: [],
     note:
-      'Personal preferences only: the classification keeps every server secret out of this tier, ' +
-      'and `telegramChatId` is routing config, not a secret (matrix row preferences-personal).',
+      'Personal preferences only: the classification keeps every server secret out of this tier.',
   },
   attribution: ISSUE_ATTRIBUTION,
   errorConsistency: OWN_ROW_ERRORS,

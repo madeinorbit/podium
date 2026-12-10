@@ -6,8 +6,6 @@ import {
   type AttentionNotice,
   attentionNotice,
   pushNtfy,
-  pushTelegram,
-  type TelegramConfig,
 } from '../../notify'
 import type { EventBus } from '../bus'
 import { NotificationDelivery, type NotificationPushers } from './delivery'
@@ -16,39 +14,9 @@ export type { NotificationPushers } from './delivery'
 
 export const DEFAULT_NOTIFICATION_PUSHERS: NotificationPushers = {
   ntfy: pushNtfy,
-  telegram: pushTelegram,
 }
 
 type NotificationSettings = PodiumSettings['notifications']
-
-/**
- * THE TOKEN NO LONGER COMES FROM THE SETTINGS BLOB (POD-419).
- *
- * `notifications` was one object spanning two matrix rows: `telegramBotToken`
- * (server-owned secret) beside `telegramChatId` (per-user routing). The token
- * moved to the server-only keyed store, so every config here is assembled from
- * TWO sources — the routing half out of the blob, the material out of
- * `NotifyDeps.telegramBotToken()`, read at the moment of use so a rotation takes
- * effect on the next notice rather than on the next restart.
- */
-function telegramConfig(settings: NotificationSettings, botToken: string): TelegramConfig {
-  return { botToken, chatId: settings.telegramChatId }
-}
-
-function isTelegramEnabled(settings: NotificationSettings, botToken: string): boolean {
-  return botToken.trim() !== '' && settings.telegramChatId.trim() !== ''
-}
-
-function normalizedTelegramKey(settings: NotificationSettings, botToken: string): string {
-  return `${botToken.trim()}\n${settings.telegramChatId.trim()}`
-}
-
-/** Is a key from {@link normalizedTelegramKey} a CONFIGURED target? Both halves
- *  must be present — the same test {@link isTelegramEnabled} makes, asked of a
- *  remembered key rather than of a live pair. */
-function telegramKeyEnabled(key: string): boolean {
-  return key.split('\n').every((half) => half.trim() !== '')
-}
 
 /** The session fields an attention notice needs — a plain projection so the
  *  service never holds live Session objects. */
@@ -63,17 +31,6 @@ export interface SessionNoticeInfo {
 
 export interface NotifyDeps {
   getSettings(ownerUserId?: UserId): PodiumSettings | Promise<PodiumSettings>
-  /**
-   * The Telegram bot token out of the server-only secret store (POD-419) —
-   * `''` when none is configured.
-   *
-   * REQUIRED rather than optional-defaulting-to-empty: an omitted dependency
-   * would silently disable every Telegram notification on an instance that has
-   * a token configured, and "the push stopped arriving" is the failure nobody
-   * reports as a bug. A composition root must name where the material comes
-   * from.
-   */
-  telegramBotToken(): string | Promise<string>
   /** The durable podium_events log; wired to the store's grouped append (POD-6233). */
   appendEvent(e: {
     ts: string
@@ -100,38 +57,15 @@ export interface NotifyDeps {
       ownerUserId?: UserId
     }>
   >
-  /** Per-user route lookup and asynchronous delivery request. */
-  telegramRouteAvailable?(ownerUserId: UserId): boolean | Promise<boolean>
-  /**
-   * Hand the notice to the per-user Telegram route. PROMISE-TYPED [POD-3820]:
-   * the delivery behind this request reaches the store, and a `void` return type
-   * made it impossible for a caller to await it even when awaiting is the fix —
-   * an unawaited nested transaction is exactly what wedged the lock queue
-   * (POD-3802). The promise settles when the request has been HANDED OVER, not
-   * when Telegram has it; the composition root announces it on the bus, which
-   * defers its listeners past the caller's commit.
-   */
-  requestTelegram?(input: {
-    ownerUserId: UserId
-    text: string
-    sessionId?: SessionId
-  }): Promise<void>
 }
 
 /**
- * Attention notifications (ntfy / telegram / in-app attentionEvent) — peeled off
+ * Attention notifications (ntfy / in-app attentionEvent) — peeled off
  * SessionRegistry (issue #13 Phase 2). Subscribes to the typed bus:
  * - 'session.stateChanged' → notifyAttention (durable phase-event + smart-routed push)
  * - 'settings.changed'     → replay current blocked states to newly configured targets
  */
 export class NotifyService {
-  /** The effective Telegram key (token + chat id) as of the last
-   *  `settings.changed`, PER MEMBER (POD-6291; `''` keys an instance-wide
-   *  change). Absent until the first one — see the comparison in
-   *  `notifyAttentionForNewExternalTargets` for why that case falls back to
-   *  the blob-only reading rather than guessing. */
-  private readonly lastTelegramKeys = new Map<string, string>()
-
   private readonly delivery: NotificationDelivery
 
   constructor(
@@ -174,10 +108,7 @@ export class NotifyService {
    * Replay the current blocked states to a target that just became reachable.
    *
    * PER MEMBER (POD-6291). A personal change names its `member`: the new ntfy
-   * topic or chat is THAT member's, so only that member's sessions are replayed
-   * to it. Alice entering a topic must never send Bob's blocked agents to her
-   * phone. An instance-wide change (the bot token) names nobody, and each
-   * session's notice goes to its own owner's Telegram route.
+   * topic is THAT member's, so only that member's sessions are replayed to it.
    */
   private async notifyAttentionForNewExternalTargets(
     previous: NotificationSettings,
@@ -187,24 +118,7 @@ export class NotifyService {
     const previousNtfy = previous.ntfyTopic.trim()
     const nextNtfy = next.ntfyTopic.trim()
     const sendNtfy = nextNtfy !== '' && previousNtfy !== nextNtfy
-    // Both sides are evaluated against the LIVE token, plus the memo below, so
-    // the two transitions that mean "a target became reachable" both fire: a
-    // chat id newly filled in (the blob changed) and a token newly set or
-    // rotated (the keyed store changed, and the blob did not). Before the split
-    // the token was in the blob and one comparison caught both; keeping only the
-    // blob comparison would silently stop replaying blocked states on the write
-    // that most needs it — the first time a bot token is configured.
-    const botToken = await this.deps.telegramBotToken()
-    const nextKey = normalizedTelegramKey(next, botToken)
-    const memo = member ?? ''
-    const previousKey = this.lastTelegramKeys.get(memo) ?? normalizedTelegramKey(previous, botToken)
-    const previouslyEnabled = telegramKeyEnabled(previousKey)
-    const sendTelegram =
-      isTelegramEnabled(next, botToken) && (!previouslyEnabled || previousKey !== nextKey)
-    this.lastTelegramKeys.set(memo, nextKey)
-    if (!sendNtfy && !sendTelegram) return
-
-    const telegram = telegramConfig(next, botToken)
+    if (!sendNtfy) return
     for (const { info, state, ownerUserId } of await this.deps.sessionStates()) {
       if (!ownerUserId) continue
       // A member's own new target hears only about that member's sessions.
@@ -213,13 +127,11 @@ export class NotifyService {
       const notice = attentionNotice(this.attentionNoticeName(info), undefined, state)
       if (!notice) continue
       if (sendNtfy) await this.pushers.ntfy(nextNtfy, notice)
-      if (sendTelegram && (await this.delivery.telegramEnabled(ownerUserId, next, botToken)))
-        await this.delivery.sendTelegram(ownerUserId, telegram, notice, info.sessionId)
     }
   }
 
   /**
-   * Push a notice to the configured EXTERNAL targets (ntfy / Telegram) — the
+   * Push a notice to the configured EXTERNAL target (ntfy) — the
    * delivery behind a subscription's "Notify" switch (#470), which
    * until now wrote a `steward.notify` event nobody read.
    *
@@ -313,7 +225,7 @@ export class NotifyService {
       for (const c of this.deps.clients(ownerUserId)) c.send(event)
     }
     if (external) {
-      await this.delivery.notifyExternal(notice, ownerUserId, info.sessionId, async () =>
+      await this.delivery.notifyExternal(notice, ownerUserId, async () =>
         [...this.deps.clients(ownerUserId)].some((c) => c.visible),
       )
     }

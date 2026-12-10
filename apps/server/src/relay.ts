@@ -324,7 +324,6 @@ import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
 import {
   bridgeConfigChanged,
   SettingsService,
-  type TelegramSetupClient,
 } from './modules/settings/service'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import {
@@ -466,8 +465,6 @@ interface SessionRegistryOptions {
    * its fleet could reach) means there is no dev feed to pull.
    */
   devChannelFeed?: () => ChannelFeed | undefined
-  telegramSetup?: TelegramSetupClient
-  generateTelegramSetupCode?: () => string
   now?: () => number
   /**
    * The mail gate's BOUNDED-WAIT seam (`MessageGateDeps.awaitPollMs`/`sleep`),
@@ -692,8 +689,6 @@ export interface RegistryModules {
   /** Software update as an effect record, and the ports it runs with (POD-6358). */
   updateEffects?: UpdateEffects
   headless: HeadlessService
-  /** Existing Telegram bridge, used only by the temporary machine-link dispatch job. */
-  messaging?: import('./modules/messaging/service').MessagingService
   notify: NotifyService
   /** Each person's notice inbox (POD-6881, credential management spec §13). */
   notices: NoticeService
@@ -1471,25 +1466,12 @@ export class SessionRegistry {
     this.ledger = ledger
     this.writes = writes
     const settings = new SettingsService(this.store.settings, this.store.secrets, this.bus, {
-      telegramBindings: this.store.telegramBindings,
-      telegramPoll: this.store.telegramPoll,
-      // The chat routing value is observed from Telegram, not supplied by the
-      // caller. Its server-owned projection also follows an online disconnect.
-      // Read per call: the write contexts are built after this service.
-      preferenceWriter: {
-        commit: async (op) =>
-          await asSystemWrite(async () => await writes.system('settings.preferences').commit(op)),
-      },
       // The append-only settings trail (POD-421). Injected here so the transport
       // never reaches into the store for it.
       audit: {
         repo: this.store.settingsAudit,
         now: () => new Date(this.now()).toISOString(),
       },
-      ...(options.telegramSetup ? { telegramSetup: options.telegramSetup } : {}),
-      ...(options.generateTelegramSetupCode
-        ? { generateTelegramSetupCode: options.generateTelegramSetupCode }
-        : {}),
       now: this.now,
     })
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
@@ -2468,21 +2450,6 @@ export class SessionRegistry {
           ownerUserId
             ? await this.store.settings.getSettingsFor(ownerUserId)
             : await settingsOfNobodyNamed(this.store),
-        // POD-419: out of the server-only keyed store, read at the moment of use.
-        telegramBotToken: async () =>
-          await this.store.secrets.getOrEmpty('notifications.telegramBotToken'),
-        telegramRouteAvailable: async (ownerUserId) =>
-          (await this.store.telegramBindings.listForUser(ownerUserId)).length === 1,
-        // The bus is the hand-over point, and `emit` already defers its
-        // listeners past the emitter's commit and runs them at the root
-        // (POD-3806), so the promise this returns means "announced", which is
-        // all a request can promise. It is `async` so the dep's honest
-        // `Promise<void>` (POD-3820) has something real to hold: a future
-        // rewiring straight to the delivery service is now awaited by the
-        // caller instead of dropped.
-        requestTelegram: async (request) => {
-          this.bus.emit('notification.telegramRequested', request)
-        },
         // Grouped with the other phase listeners' appends of the same state
         // change: one commit, not one per row (POD-6233).
         appendEvent: async (e) => {
@@ -5714,7 +5681,7 @@ export class SessionRegistry {
       // mail. Wake notices resurrect a parked session through the mail wake path.
       sendNotice: stewardNoticeSender(messagesSvc, this.writes.system('steward')),
       // The `notify` switch's external push (#470) — injected, not
-      // imported, so the steward's unit tests never touch ntfy/Telegram.
+      // imported, so the steward's unit tests never touch ntfy.
       notify: (ownerUserId, notice) => notify.notifyExternal(notice, ownerUserId),
       getSettings: async () => await this.store.settings.getSettings(),
       // Deterministic ack fallback (#237): stitch issue

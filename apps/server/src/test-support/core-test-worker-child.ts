@@ -3,7 +3,6 @@
  * tests' job kinds defined first, as `scripts/cli.ts` answers `PODIUM_BACKGROUND_WORKER`.
  */
 import { addSink, createConsoleSink } from '@podium/logger'
-import './core-test-telegram-api'
 import { runBackgroundWorkerChildIfRequested } from '../background-worker'
 import { defineCoreTestJobKinds } from './core-test-job-kinds'
 import { defineCoreTestQueryKinds } from './core-test-machine-queries'

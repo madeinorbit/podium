@@ -409,7 +409,7 @@ function NewTriggerDialog({
               <div className="min-w-0">
                 <div className="text-[13px] text-foreground">Notify</div>
                 <div className="text-[11px] text-muted-foreground">
-                  Send an external notification (e.g. Telegram).
+                  Send an external notification (ntfy).
                 </div>
               </div>
               <Switch

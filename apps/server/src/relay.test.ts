@@ -15,7 +15,6 @@ import {
   firstAdminMemberId,
   type MachineAccessWire,
   machineAccessRowId,
-  resolveTelegramPrincipal,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -3078,15 +3077,6 @@ describe('agent state', () => {
 
   it('sends every configured external push target only when no client is visible', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
     const settings = await store.settings.getSettings()
     await store.settings.setSettings({
       ...settings,
@@ -3095,29 +3085,14 @@ describe('agent state', () => {
         ...settings.notifications,
         web: true,
         ntfyTopic: 'podium-topic',
-        telegramChatId: '-100123',
       },
     })
     const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
 
     try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
-      const telegramRequest = vi.fn()
-      reg.bus.on('notification.telegramRequested', telegramRequest)
-      await store.telegramBindings.upsert({
-        chatId: '-100123',
-        userId: firstAdminMemberId(),
-        boundAt: '2026-07-30T00:00:00.000Z',
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
+      const reg = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       const kinds = createJobKinds()
-      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
-        telegramRequest(request)
-      })
+      const pushJob = defineAttentionPushJob(kinds, { ntfy })
       await attachHostDaemon(reg, () => {})
       const { sessionId } = await reg.modules.sessions.createSession({
         agentKind: 'claude-code',
@@ -3150,7 +3125,6 @@ describe('agent state', () => {
         })
       // The serving process sent the in-app event and executed no push code.
       expect(ntfy).not.toHaveBeenCalled()
-      expect(telegramRequest).not.toHaveBeenCalled()
       await runJobNow(store.database, kinds, {
         kind: pushJob.kind,
         workspace: store.workspaceId,
@@ -3162,17 +3136,8 @@ describe('agent state', () => {
           title: 'keyboard needs you',
           body: 'SQLite or Postgres?',
         })
-      await expect
-        .poll(() => telegramRequest)
-        .toHaveBeenCalledWith({
-          ownerUserId: firstAdminMemberId(),
-          sessionId,
-          text: 'keyboard needs you\n\nSQLite or Postgres?',
-        })
-      expect(telegram).not.toHaveBeenCalled()
 
       ntfy.mockClear()
-      telegramRequest.mockClear()
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
@@ -3192,8 +3157,6 @@ describe('agent state', () => {
         key: sessionId,
       })
       expect(ntfy).not.toHaveBeenCalled()
-      expect(telegramRequest).not.toHaveBeenCalled()
-      expect(telegram).not.toHaveBeenCalled()
     } finally {
       await store.close()
     }
@@ -3203,15 +3166,6 @@ describe('agent state', () => {
     // The subscription "Notify" switch is an explicit standing request — unlike the
     // attention path it must NOT be suppressed by an open browser tab.
     const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
     const settings = await store.settings.getSettings()
     await store.settings.setSettings({
       ...settings,
@@ -3219,13 +3173,11 @@ describe('agent state', () => {
       notifications: {
         ...settings.notifications,
         ntfyTopic: 'podium-topic',
-        telegramChatId: '-100123',
       },
     })
     const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
     try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
+      const reg = await SessionRegistry.create(store, { ntfy }, { instanceId: 'default' })
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
@@ -3234,177 +3186,6 @@ describe('agent state', () => {
       await reg.modules.notify.notifyExternal(notice)
 
       expect(ntfy).toHaveBeenCalledWith('podium-topic', notice)
-      expect(telegram).toHaveBeenCalledWith(
-        { botToken: '123456:secret', chatId: '-100123' },
-        notice,
-      )
-    } finally {
-      await store.close()
-    }
-  })
-
-  it('connects Telegram from a start-code update', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    // POD-419: the bot token is a server-owned secret and lives in the keyed
-    // store, not the blob. Written through the repository here for the same
-    // reason the preferences below are: this fixture is arranging state, not
-    // exercising the command surface (`service.commands.test.ts` does that).
-    await store.secrets.set(
-      'notifications.telegramBotToken',
-      '123456:secret',
-      '2026-07-30T00:00:00.000Z',
-    )
-    const settings = await store.settings.getSettings()
-    await store.settings.setSettings({
-      ...settings,
-      notifications: {
-        ...settings.notifications,
-      },
-    })
-    const getMe = vi.fn().mockResolvedValue({ username: 'mwpodium_bot' })
-    vi.spyOn(store.telegramPoll, 'setupUpdates').mockResolvedValue([
-      {
-        update_id: 12,
-        message: {
-          chat: { id: 129784115, type: 'private', title: 'Member' },
-          text: '/start PODIUM123',
-        },
-      },
-    ])
-    const sendMessage = vi.fn().mockResolvedValue(undefined)
-
-    try {
-      const reg = await SessionRegistry.create(
-        store,
-        { ntfy: vi.fn(), telegram: vi.fn() },
-        {
-          instanceId: 'default',
-          telegramSetup: { getMe, sendMessage },
-          generateTelegramSetupCode: () => 'PODIUM123',
-          now: () => 1_000,
-        },
-      )
-
-      const setup = await reg.modules.settings.startTelegramSetup(firstAdminMemberId())
-      expect(setup).toEqual({
-        setupId: expect.any(String),
-        code: 'PODIUM123',
-        botUsername: 'mwpodium_bot',
-        telegramUrl: 'https://t.me/mwpodium_bot?start=PODIUM123',
-        expiresAt: new Date(301_000).toISOString(),
-      })
-
-      const result = await reg.modules.settings.pollTelegramSetup(
-        setup.setupId,
-        firstAdminMemberId(),
-      )
-
-      expect(result.status).toBe('connected')
-      if (result.status !== 'connected') throw new Error('expected setup to connect')
-      expect(result.settings.notifications.telegramChatId).toBe('129784115')
-      expect(sendMessage).toHaveBeenCalledWith(
-        { botToken: '123456:secret', chatId: '129784115' },
-        expect.stringContaining('Telegram notifications are connected'),
-      )
-
-      // POD-1080: the ceremony now writes a BINDING, and this is the only test
-      // that sees it through the real composition root — a real `SessionStore`,
-      // the real `SessionRegistry` wiring, and the real `deviceGradeSoleOwner`
-      // that supplies the minting user. The service-level tests can vary that
-      // user; only this one proves the root actually supplies one.
-      const bindings = await store.telegramBindings.list()
-      expect(bindings).toHaveLength(1)
-      expect(bindings[0]?.chatId).toBe('129784115')
-      expect(bindings[0]?.userId).toBe(firstAdminMemberId())
-      // …and it RESOLVES, which is what the inbound gate will ask. Asserting the
-      // row exists is not the same claim as the chat being usable.
-      expect(resolveTelegramPrincipal(bindings, '129784115')).toEqual({
-        ok: true,
-        userId: firstAdminMemberId(),
-      })
-      // The negative control on the same live table: any OTHER chat still
-      // resolves to nobody, so the ceremony bound one chat rather than opening
-      // the edge.
-      expect(resolveTelegramPrincipal(bindings, '99999').ok).toBe(false)
-    } finally {
-      await store.close()
-    }
-  })
-
-  it('sends a catch-up Telegram push when Telegram is enabled for an existing attention session', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    const ntfy = vi.fn(async () => {})
-    const telegram = vi.fn(async () => {})
-
-    try {
-      const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
-      const telegramRequest = vi.fn()
-      reg.bus.on('notification.telegramRequested', telegramRequest)
-      await store.telegramBindings.upsert({
-        chatId: '-100123',
-        userId: firstAdminMemberId(),
-        boundAt: '2026-07-30T00:00:00.000Z',
-        boundBy: {
-          actor: { kind: 'user', id: firstAdminMemberId() },
-          onBehalfOf: firstAdminMemberId(),
-        },
-      })
-      await attachHostDaemon(reg, () => {})
-      const { sessionId } = await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/proj',
-        title: 'keyboard',
-      })
-      await runStarted(reg, sessionId)
-      const visible = sink()
-      const visibleId = attachTestClient(reg.clientGateway, visible.send)
-      await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
-
-      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-        sessionId,
-        state: {
-          phase: 'needs_user',
-          since: '2026-06-12T10:00:00.000Z',
-          nativeSubagentCount: 0,
-          need: { kind: 'question', summary: 'SQLite or Postgres?' },
-        },
-      })
-
-      expect(telegram).not.toHaveBeenCalled()
-
-      // The bot token is a SERVER-OWNED SECRET and no longer rides the blob
-      // write (POD-420): `settings.set` refuses a secret change, so configuring
-      // one goes through the online-sensitive command that exists for it.
-      await reg.modules.settings.setSecret('notifications.telegramBotToken', '123456:secret')
-      const settings = await reg.modules.settings.getSettings()
-      await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-        ...settings,
-        experimental: { ...settings.experimental, notifications: true },
-        notifications: {
-          ...settings.notifications,
-          telegramChatId: '-100123',
-        },
-      })
-
-      expect(telegramRequest).toHaveBeenCalledWith({
-        ownerUserId: firstAdminMemberId(),
-        sessionId,
-        text: 'keyboard needs you\n\nSQLite or Postgres?',
-      })
-      expect(telegram).not.toHaveBeenCalled()
-      expect(ntfy).not.toHaveBeenCalled()
-
-      telegramRequest.mockClear()
-      const updated = await reg.modules.settings.getSettings()
-      await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
-        ...updated,
-        notifications: {
-          ...updated.notifications,
-          web: false,
-        },
-      })
-
-      expect(telegramRequest).not.toHaveBeenCalled()
     } finally {
       await store.close()
     }

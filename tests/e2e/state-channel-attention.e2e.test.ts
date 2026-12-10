@@ -33,7 +33,6 @@ describe('all-provider owner-scoped needs-attention', () => {
     new NotifyService(
       {
         getSettings: () => DEFAULT_SETTINGS,
-        telegramBotToken: () => '',
         appendEvent: vi.fn(),
         now: () => Date.parse('2026-08-02T10:00:00.000Z'),
         clients: (ownerUserId) => clients.filter((client) => client.owner === ownerUserId),
@@ -41,7 +40,7 @@ describe('all-provider owner-scoped needs-attention', () => {
         sessionStates: () => [],
         notificationsEnabled: () => true,
       },
-      { ntfy: vi.fn(), telegram: vi.fn() },
+      { ntfy: vi.fn(), },
       bus,
     )
 

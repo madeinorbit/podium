@@ -1,7 +1,6 @@
 import { createLogger } from '@podium/logger'
 import { asUserId } from '@podium/model'
 import { composedLedgerOf } from '../../composed-ledger'
-import { pushTelegramText } from '../../notify'
 import type { SessionStore } from '../../store'
 import { saveSystemIssueNotice } from '../../system-notices'
 import { readIssue } from '../issues/issue-reader'
@@ -47,17 +46,9 @@ export function machineDiagnosticRouterDeps(
       ),
     notify: async (ownerUserId, notice) => {
       const settings = await store.settings.getSettingsFor(ownerUserId)
-      const botToken = await store.secrets.getOrEmpty('notifications.telegramBotToken')
-      const bindings = botToken.trim() ? await store.telegramBindings.listForUser(ownerUserId) : []
-      const chatId = bindings.length === 1 ? bindings[0]?.chatId : undefined
       const delivery = new NotificationDelivery(
         {
           getSettings: () => settings,
-          telegramBotToken: () => botToken,
-          telegramRouteAvailable: () => chatId !== undefined,
-          requestTelegram: async (input) => {
-            if (chatId) await pushTelegramText({ botToken, chatId }, input.text)
-          },
         },
         pushers,
       )

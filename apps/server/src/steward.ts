@@ -231,7 +231,7 @@ function subscriptionNudge(sub: Subscription, e: StewardEvent): string {
   ).replace(/`/g, '')
 }
 
-/** The external notification (ntfy/Telegram) a stored subscription delivers when its
+/** The external notification (ntfy) a stored subscription delivers when its
  *  `notify` switch is on (#470). Phone-shaped, not agent-shaped: it
  *  says what fired, not what to run — the CLI instructions belong in the nudge. */
 export function subscriptionNotice(

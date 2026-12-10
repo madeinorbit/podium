@@ -4,7 +4,6 @@ import {
   type NoticePushPreferences,
   parseNoticeRowId,
 } from '@podium/model'
-import { pushTelegramText } from '../../notify'
 import { NotificationDelivery, type NotificationPushers } from '../notify/delivery'
 import { DEFAULT_NOTIFICATION_PUSHERS } from '../notify/service'
 import type { ReactionRunContext } from '../reactions/define'
@@ -37,26 +36,16 @@ export async function runNoticePush(
   const recipient = asUserId(notice.recipientUserId)
   const settings = await store.settings.getSettingsFor(recipient)
   if (!settings.notifications.notices[toggle]) return 'done'
-  // Resolve all routes before the first send. Only the two bounded external sends
-  // and the runner's guarded global finish remain in the crash window.
-  const botToken = await store.secrets.getOrEmpty('notifications.telegramBotToken')
-  const bindings = botToken.trim() ? await store.telegramBindings.listForUser(recipient) : []
-  const chatId = bindings.length === 1 ? bindings[0]?.chatId : undefined
+  // Resolve the route before sending; the runner's guarded finish follows it.
   const delivery = new NotificationDelivery(
     {
       getSettings: () => settings,
-      telegramBotToken: () => botToken,
-      telegramRouteAvailable: () => chatId !== undefined,
-      requestTelegram: async (input) => {
-        if (chatId) await pushTelegramText({ botToken, chatId }, input.text)
-      },
     },
     pushers,
   )
   await delivery.notifyExternal(
     { title: notice.title, body: notice.body ?? '' },
     recipient,
-    undefined,
     async () => ctx.signal.aborted,
   )
   // No model writes or workspace lock after a send, as for attention pushes.

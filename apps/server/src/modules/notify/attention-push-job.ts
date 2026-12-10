@@ -1,23 +1,14 @@
 import { asSessionId, asUserId, machinePathBasename } from '@podium/model'
-import { attentionNotice, pushTelegramText } from '../../notify'
-import type { SessionStore } from '../../store'
+import { attentionNotice } from '../../notify'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { ATTENTION_PUSH } from './attention-push'
-import {
-  NotificationDelivery,
-  type NotificationDeliveryDeps,
-  type NotificationPushers,
-} from './delivery'
+import { NotificationDelivery, type NotificationPushers } from './delivery'
 import { DEFAULT_NOTIFICATION_PUSHERS } from './service'
 
 /** One session, no sockets or machine links. Network work is outside every transaction. */
 export function defineAttentionPushJob(
   registry: JobKinds,
   pushers: NotificationPushers = DEFAULT_NOTIFICATION_PUSHERS,
-  telegramRequest?: (
-    store: SessionStore,
-    input: Parameters<NonNullable<NotificationDeliveryDeps['requestTelegram']>>[0],
-  ) => Promise<void>,
 ) {
   return registry.define({
     ...ATTENTION_PUSH,
@@ -45,28 +36,17 @@ export function defineAttentionPushJob(
       if (!notice || ctx.signal.aborted) return 'done'
       // A repeated crash cannot produce an unbounded sequence of irreversible sends.
       if (ctx.attempt > 2) return 'done'
-      // Resolve every route before the first send. Once a send starts, only the other
-      // bounded send and the job's finish remain in the crash window.
+      // Resolve the route before sending. Only the job's finish remains in the crash window.
       const settings = await store.settings.getSettingsFor(ownerUserId)
-      const botToken = await store.secrets.getOrEmpty('notifications.telegramBotToken')
-      const bindings = botToken.trim() ? await store.telegramBindings.listForUser(ownerUserId) : []
-      const chatId = bindings.length === 1 ? bindings[0]?.chatId : undefined
       const delivery = new NotificationDelivery(
         {
           getSettings: () => settings,
-          telegramBotToken: () => botToken,
-          telegramRouteAvailable: () => chatId !== undefined,
-          requestTelegram: async (input) => {
-            if (telegramRequest) await telegramRequest(store, input)
-            else if (chatId) await pushTelegramText({ botToken, chatId }, input.text)
-          },
         },
         pushers,
       )
       await delivery.notifyExternal(
         notice,
         ownerUserId,
-        sessionId,
         async () =>
           ctx.signal.aborted ||
           (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, ownerUserId)),

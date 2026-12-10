@@ -131,44 +131,6 @@ afterEach(() => {
 })
 
 describe('Settings save on change', () => {
-  it('counts Telegram seconds in its label and expires the setup at its exact deadline', async () => {
-    storeState.settingsTab = 'notifications'
-    vi.useFakeTimers()
-    vi.setSystemTime(100_000)
-    const poll = vi.fn().mockResolvedValue({ status: 'pending' })
-    Object.assign(storeState.trpc.settings, {
-      telegramBotPresence: { query: vi.fn().mockResolvedValue(true) },
-      secretPresence: {
-        query: vi
-          .fn()
-          .mockResolvedValue([{ key: 'notifications.telegramBotToken', present: true }]),
-      },
-      telegramSetupStart: {
-        mutate: vi.fn().mockResolvedValue({
-          setupId: 'setup-one',
-          code: 'test-code',
-          botUsername: 'test_bot',
-          telegramUrl: 'https://t.me/test_bot',
-          expiresAt: new Date(102_250).toISOString(),
-        }),
-      },
-      telegramSetupPoll: { mutate: poll },
-    })
-    await act(async () => {
-      render(<SettingsView onClose={onClose} />)
-    })
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-    })
-    expect(screen.getByText(/0:03 left/)).toBeTruthy()
-    act(() => vi.advanceTimersByTime(999))
-    expect(screen.getByText(/0:03 left/)).toBeTruthy()
-    act(() => vi.advanceTimersByTime(1))
-    expect(screen.getByText(/0:02 left/)).toBeTruthy()
-    act(() => vi.advanceTimersByTime(1_250))
-    expect(screen.getByText('Setup expired. Start again.')).toBeTruthy()
-    expect(poll).toHaveBeenCalledTimes(1)
-  })
 
   it('keeps typing local, commits once on Enter, and restores only that leaf with Undo', async () => {
     storeState.settingsTab = 'machines'

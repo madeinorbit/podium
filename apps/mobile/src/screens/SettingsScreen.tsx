@@ -579,7 +579,7 @@ const SettingsVersion = observer(function SettingsVersion() {
         desktop or server surfaces.
       </Text>
       <Text style={[styles.footer, styles.footerGap]}>
-        Notifications: set an ntfy topic or a Telegram bot in the desktop app's settings to get
+        Notifications: set an ntfy topic in the desktop app's settings to get
         pushed when an agent needs you.
       </Text>
     </DetailScreen>

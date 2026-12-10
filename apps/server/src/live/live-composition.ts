@@ -3,7 +3,7 @@
  * POD-8084, section 1).
  *
  * The half of a workspace that holds session objects: the registry with its daemon links,
- * terminals and resident sessions, the repo registry, messaging, the transcript lake and the
+ * terminals and resident sessions, the repo registry, the transcript lake and the
  * machine housekeeping adapters. Built only on a data composition (`workspace-composition.ts`),
  * which it HOLDS in `data` and does not extend: the registry writes records through the data
  * composition's ledger and registers its effect families on its executor registry.
@@ -22,8 +22,6 @@ import type { IdentityFollowing } from '../identity/identity-changes'
 import { ConvertingLake } from '../migrations/lake-parts-conversion'
 import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
-import { localRefreshOf } from '../modules/local-refresh'
-import { directSessionPort, MessagingService } from '../modules/messaging'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
 import { SessionRegistry } from '../relay'
@@ -41,8 +39,6 @@ export interface LiveComposition {
   readonly data: DataComposition
   readonly registry: SessionRegistry
   readonly repos: RepoRegistry
-  /** The Telegram bridge: a `machine` process's only. */
-  readonly messaging: MessagingService | undefined
   /** The transcript lake's legacy conversion; absent on a recovery start. */
   readonly lake: ConvertingLake | undefined
   /** A separate identity database's changes, followed here (POD-7947), when this process runs them. */
@@ -226,39 +222,6 @@ export async function composeLive(
     }
   }
   const repos = new RepoRegistry(registry, store)
-  // Messaging-app bridge: two-way Telegram chat, idle until a bot token + chat id
-  // are set; the local refresh re-arms it live. The existing dispatch service
-  // needs local machine links; its per-chat job reaches it here (POD-7296).
-  const messaging = runs.machine
-    ? new MessagingService({
-        bus: registry.modules.bus,
-        localRefresh: localRefreshOf(store),
-        // Outbound routing is derived from the authenticated binding table, never
-        // from one ambient operator/global chat id. Zero or ambiguous routes fail closed.
-        routing: {
-          chatIdForUser: async (userId) => {
-            const routes = await store.telegramBindings.listForUser(userId)
-            return routes.length === 1 ? routes[0]?.chatId : undefined
-          },
-          // POD-419: the bot token is server-only material; the chat id stays routing.
-        },
-        telegramBotToken: async () =>
-          await store.secrets.getOrEmpty('notifications.telegramBotToken'),
-        issues: registry.modules.issues.reports,
-        // The binding table, read live per message: an inbound chat resolves to the
-        // user that bound it, or to nobody and is refused (ADR 3 Amendment 1 D22).
-        telegramBindings: store.telegramBindings,
-        // Direct session attachment (POD-6212): the bound user's own sessions, through
-        // the session command plane under that user's principal.
-        directSessions: directSessionPort(registry.modules, store),
-        sessionAttachments: store.messagingSessionAttachments,
-      })
-    : undefined
-  registry.modules.messaging = messaging
-  if (messaging && !recoveryOnly && !rehearsal) {
-    await messaging.configure()
-    started.add('machine.messaging')
-  }
   // The housekeeping jobs' adapters onto this workspace's machine links (not a route).
   registerMachineHousekeeping(store, {
     modules: registry.modules,
@@ -298,7 +261,6 @@ export async function composeLive(
   }
   // Today's shutdown steps for these parts, in today's order (POD-611: each isolated).
   const closing: readonly PersistStep[] = [
-    ['messaging.stop', () => messaging?.stop()],
     // An armed operation deadline that outlives the server would wake into a closed store
     // and try to persist a stall against it (POD-2097). Operations are durable: the
     // successor adopts the operation and re-derives it from reality.
@@ -317,7 +279,6 @@ export async function composeLive(
     data: api,
     registry,
     repos,
-    messaging,
     lake,
     identityFollowing,
     signInEnded,

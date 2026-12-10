@@ -82,14 +82,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(after.networksChanged).toBe(before.networksChanged)
     })
 
-    test('Telegram routing saved on A reconfigures B', async () => {
-      await cluster.memoryRefresh(0, { op: 'secret', token: '123:initial-test-token' })
-      const before = await read()
-      await cluster.memoryRefresh(0, { op: 'telegramRoute', memberId: alice, chatId: '12345' })
-      const after = await until(read, (now) => now.adapterStarts > before.adapterStarts)
-      expect(after.configured).toBeGreaterThan(before.configured)
-    })
-
     test('a server-only bot-token change reconfigures B without a client log row', async () => {
       const before = await read()
       const heads = (await cluster.memoryRefresh(0, {
@@ -101,11 +93,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
         read,
         (now) => now.configured > before.configured && now.adapterStarts > before.adapterStarts,
       )
-    })
-
-    test('an unrelated setting does not configure Telegram', async () => {
-      const { before, after } = await unrelated()
-      expect(after.configured).toBe(before.configured)
     })
 
     test('enabling one member on A re-arms only that member on B', async () => {

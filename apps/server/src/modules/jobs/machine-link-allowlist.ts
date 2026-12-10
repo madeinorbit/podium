@@ -13,6 +13,5 @@ export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<strin
   ['housekeeping.connect-scans', 'POD-7303'],
   ['housekeeping.automation-fires', 'POD-7301'],
   ['housekeeping.steward-poll', 'POD-7301'],
-  ['telegram.dispatch', 'POD-7775'],
   ['messages.deliver', 'POD-7344'],
 ])

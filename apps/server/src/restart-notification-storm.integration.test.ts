@@ -200,7 +200,6 @@ describe('isolated restart notification-storm acceptance', () => {
           notifications: {
             web: true,
             ntfyTopic: 'isolated-restart-storm',
-            telegramChatId: 'fixture-chat',
           },
           experimental: { notifications: true },
           autoContinue: { enabled: true, promptDismissed: true },
@@ -320,7 +319,6 @@ describe('isolated restart notification-storm acceptance', () => {
       await runScheduledPushes()
       const baseline = {
         ntfy: ntfy.mock.calls.length,
-        telegram: telegramRequest.mock.calls.length,
         attention: web.filter((message) => message.type === 'attentionEvent').length,
       }
 
@@ -510,7 +508,6 @@ describe('isolated restart notification-storm acceptance', () => {
 
       const effectsBeforeFinalRestart = {
         ntfy: ntfy.mock.calls.length,
-        telegram: telegram.mock.calls.length,
         web: web.filter((message) => message.type === 'attentionEvent').length,
         facts: await durableCounts(store, childId, parentId),
       }

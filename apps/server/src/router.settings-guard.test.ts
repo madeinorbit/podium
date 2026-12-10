@@ -177,13 +177,6 @@ describe('this guard can say NO', () => {
     ])
   })
 
-  it('mints, redeems and disconnects Telegram through mutations while presence stays a query', () => {
-    expect(typeOf('settings.telegramSetupStart')).toBe('mutation')
-    expect(typeOf('settings.telegramDisconnect')).toBe('mutation')
-    expect(typeOf('settings.telegramSetupPoll')).toBe('mutation')
-    expect(typeOf('settings.telegramBotPresence')).toBe('query')
-  })
-
   it('the verb check notices a READ served as a MUTATION', () => {
     // The defect the derived verb exists to catch, planted. Before POD-421 the
     // expectation was the literal 'mutation' for every contract, so this defect

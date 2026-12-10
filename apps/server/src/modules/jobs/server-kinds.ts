@@ -5,7 +5,6 @@
  */
 export async function loadServerJobKinds(): Promise<void> {
   await import('../housekeeping/jobs')
-  await import('../messaging/telegram-jobs')
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')
   await import('../notify/attention-push-job')
@@ -27,8 +26,6 @@ export async function loadServerJobKinds(): Promise<void> {
   // A separate identity database's changes and deadlines, lane `identity` (POD-7947).
   await import('../../identity/identity-changes')
 
-  // Telegram retention (POD-7904).
-  await import('../messaging/telegram-retention-job')
   await import('../quota-history/prune-job')
 
   // Queued input retry (POD-7916).

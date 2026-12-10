@@ -20,7 +20,7 @@
  */
 
 import { readSettingsLeaf } from '@podium/commands'
-import type { TelegramChatBinding, UserId } from '@podium/model'
+import type { UserId } from '@podium/model'
 import {
   asUserId,
   firstAdminMemberId,
@@ -104,11 +104,6 @@ beforeEach(() => {
   secrets = makeSecrets()
   bus = new EventBus()
   service = new SettingsService(store, secrets, bus, {
-    // Required deps (POD-1080): where a redeemed binding is written, and the
-    // user a claim code is minted FOR. Both required rather than defaulted —
-    // a no-op writer would let the ceremony report success while binding
-    // nothing, and a default user would stamp one id for everybody.
-    telegramBindings: { upsert: async () => {}, removeForUser: async () => {} },
     // REQUIRED (POD-421): an absent trail is indistinguishable from a working
     // one at every call site, so it is a compile error rather than a default.
     audit: { repo: { append: async () => {} }, now: () => '2026-07-31T00:00:00.000Z' },
@@ -283,24 +278,23 @@ describe('the blob write may not carry a secret', () => {
     // is a ROUND-TRIP, not a rotation — refusing it would break every preference
     // save from that tab, which is the failure POD-420's positive control exists
     // to prevent, now expressed against the keyed store.
-    await secrets.set('notifications.telegramBotToken', 'sk-served-earlier', '2026-01-01T00:00:00Z')
+    await secrets.set('integrations.linearApiKey', 'sk-served-earlier', '2026-01-01T00:00:00Z')
     const current = await service.getSettingsFor(USER)
     await expect(
       service.setSettingsFor(USER, {
         ...current,
-        notifications: { ...current.notifications, telegramBotToken: 'sk-served-earlier' },
+        integrations: { ...current.integrations, linearApiKey: 'sk-served-earlier' },
         sidebar: { ...current.sidebar, repoSort: 'alphabetical' },
       }),
     ).resolves.toBeDefined()
     expect((await service.getSettingsFor(USER)).sidebar.repoSort).toBe('alphabetical')
-    expect(await secrets.get('notifications.telegramBotToken')).toBe('sk-served-earlier')
+    expect(await secrets.get('integrations.linearApiKey')).toBe('sk-served-earlier')
   })
 
   it('refuses EVERY secret key, not just the one someone remembered', async () => {
     const base = await service.getSettingsFor(USER)
     const mutated: PodiumSettings[] = [
       { ...base, integrations: { ...base.integrations, linearApiKey: 'x' } },
-      { ...base, notifications: { ...base.notifications, telegramBotToken: 'x' } },
     ]
     // One case per member of the model's closed vocabulary — asserted, so a
     // secret added to the model without a case here is a failure rather than a
@@ -309,18 +303,6 @@ describe('the blob write may not carry a secret', () => {
     for (const next of mutated) {
       await expect(service.setSettingsFor(USER, next)).rejects.toThrow(/server-owned/)
     }
-  })
-
-  it('lets a NON-secret member of the same nested object through', async () => {
-    // `notifications` holds a secret (`telegramBotToken`) beside routing
-    // (`telegramChatId`) — one object, two matrix rows. The guard must be about
-    // the LEAF, not about the object that contains one.
-    const current = await service.getSettingsFor(USER)
-    const saved = await service.setSettingsFor(USER, {
-      ...current,
-      notifications: { ...current.notifications, telegramChatId: '-100999' },
-    })
-    expect(saved.notifications.telegramChatId).toBe('-100999')
   })
 })
 
@@ -364,8 +346,8 @@ describe('setSecret / clearSecret own integration tokens', () => {
     // must not care which command configured it.
     const seen: string[] = []
     bus.on('settings.changed', () => seen.push('changed'))
-    await service.setSecret('notifications.telegramBotToken', '123:abc')
-    await service.clearSecret('notifications.telegramBotToken')
+    await service.setSecret('integrations.linearApiKey', 'test-key')
+    await service.clearSecret('integrations.linearApiKey')
     expect(seen).toEqual(['changed', 'changed'])
   })
 })
@@ -416,125 +398,6 @@ describe('the preference patch applies by path and validates by model', () => {
     expect((await service.getSettingsFor(USER)).integrations.linearApiKey).toBe('')
     // …and it did not reach the keyed store either, which is where a write that
     // slipped past the blob guard would now actually land.
-    expect(await secrets.get('notifications.telegramBotToken')).toBeUndefined()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// The binding ceremony (POD-1080, ADR 3 Amendment 1 D22)
-// ---------------------------------------------------------------------------
-
-describe('the binding names the MINTER, never whoever redeems', () => {
-  const ALICE = asUserId('user:alice')
-  const BOB = asUserId('user:bob')
-
-  /** A service whose minting user can CHANGE between mint and redeem — the only
-   *  way to tell "the binding follows the mint" apart from "the binding follows
-   *  whoever is around", which on a one-user instance look identical. */
-  async function ceremony(): Promise<{
-    service: SettingsService
-    bound: TelegramChatBinding[]
-  }> {
-    const st = makeStore()
-    // The bot token lives in the KEYED SECRET STORE, not in the settings blob:
-    // POD-419 moved every secret consumer onto `secrets`, and the ceremony reads
-    // `secrets.getOrEmpty('notifications.telegramBotToken')`. Seeding the blob
-    // here would leave the token unreadable and the ceremony would throw
-    // "Telegram bot token is required before setup" before reaching the
-    // ownership assertion these tests exist to make.
-    const secretStore = makeSecrets()
-    await secretStore.set('notifications.telegramBotToken', 'bot:tok', '2026-07-30T12:00:00.000Z')
-    const bound: TelegramChatBinding[] = []
-    const setups = new Map<
-      string,
-      { botId: string; userId: UserId; code: string; createdAt: string; expiresAt: string }
-    >()
-    const service = new SettingsService(st, secretStore, new EventBus(), {
-      telegramPoll: {
-        mint: async (id, botId, mint) => {
-          setups.set(id, { botId, ...mint })
-        },
-        setup: async (id) => setups.get(id),
-        removeSetup: async (id) => setups.delete(id),
-        removeUserSetups: async (user) => {
-          for (const [id, row] of setups) if (row.userId === user) setups.delete(id)
-        },
-        setupUpdates: async () => [
-          {
-            update_id: 1,
-            message: { chat: { id: 555, type: 'private' }, text: '/start PODIUM-CODE' },
-          },
-        ],
-      },
-      telegramBindings: { upsert: async (b) => void bound.push(b), removeForUser: async () => {} },
-      // REQUIRED (POD-421): an absent trail is indistinguishable from a working
-      // one at every call site, so it is a compile error rather than a default.
-      audit: { repo: { append: async () => {} }, now: () => '2026-07-31T00:00:00.000Z' },
-      generateTelegramSetupCode: () => 'PODIUM-CODE',
-      telegramSetup: {
-        getMe: async () => ({ username: 'bot' }),
-        sendMessage: async () => {},
-      },
-      fingerprintKey: () => FINGERPRINT_KEY,
-      now: () => Date.parse('2026-07-30T12:00:00.000Z'),
-    })
-    return { service, bound }
-  }
-
-  it('only lets the minting caller redeem their own chat', async () => {
-    // Another member's handle fails like an unknown one and cannot consume it.
-    const { service, bound } = await ceremony()
-    const setup = await service.startTelegramSetup(ALICE)
-    expect(await service.pollTelegramSetup(setup.setupId, BOB)).toEqual({ status: 'expired' })
-    expect(bound).toEqual([])
-    const result = await service.pollTelegramSetup(setup.setupId, ALICE)
-
-    expect(result.status).toBe('connected')
-    expect(bound).toHaveLength(1)
-    expect(bound[0]?.userId).toBe(ALICE)
-    expect(bound[0]?.boundBy.onBehalfOf).toBe(ALICE)
-  })
-
-  it('binds to BOB when BOB is the one who minted — the mint is read, not a constant', async () => {
-    // The positive control the previous test needs: without it, an
-    // implementation that hard-coded Alice would pass it perfectly.
-    const { service, bound } = await ceremony()
-    const setup = await service.startTelegramSetup(BOB)
-    await service.pollTelegramSetup(setup.setupId, BOB)
-
-    expect(bound[0]?.userId).toBe(BOB)
-  })
-
-  it('records the chat the claimant messaged from', async () => {
-    const { service, bound } = await ceremony()
-    const setup = await service.startTelegramSetup(ALICE)
-    await service.pollTelegramSetup(setup.setupId, ALICE)
-    expect(bound[0]?.chatId).toBe('555')
-  })
-
-  it('writes NO binding when the ceremony does not complete', async () => {
-    // A mint on its own binds nothing: the code has to come back through
-    // Telegram. Without this, "the binding names the minter" could be satisfied
-    // by a service that binds at MINT time, which would let anyone who can start
-    // a ceremony bind a chat they do not control.
-    const { service, bound } = await ceremony()
-    await service.startTelegramSetup(ALICE)
-    expect(bound).toEqual([])
-  })
-
-  it('an unknown setupId is `expired`, indistinguishable from a stale one', async () => {
-    // The contract's error-consistency cell: telling them apart would say
-    // whether someone else's ceremony is currently open.
-    const { service, bound } = await ceremony()
-    expect(await service.pollTelegramSetup('never-minted', ALICE)).toEqual({ status: 'expired' })
-    expect(bound).toEqual([])
-  })
-
-  it('a redeemed mint is single-use — the second redemption is `expired`', async () => {
-    const { service, bound } = await ceremony()
-    const setup = await service.startTelegramSetup(ALICE)
-    expect((await service.pollTelegramSetup(setup.setupId, ALICE)).status).toBe('connected')
-    expect(await service.pollTelegramSetup(setup.setupId, ALICE)).toEqual({ status: 'expired' })
-    expect(bound).toHaveLength(1)
+    expect(await secrets.get('integrations.linearApiKey')).toBeUndefined()
   })
 })

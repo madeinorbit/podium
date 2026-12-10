@@ -594,10 +594,6 @@ export {
   settingsClearSecretInput,
   settingsSetSecretContract,
   settingsSetSecretInput,
-  settingsTelegramSetupPollContract,
-  settingsTelegramSetupPollInput,
-  settingsTelegramSetupStartContract,
-  settingsTelegramSetupStartInput,
   TIER_COMMAND,
   WRITABLE_PREFERENCE_PATHS,
 } from './settings/contracts'

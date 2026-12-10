@@ -82,8 +82,6 @@ const INSTALL_REPOSITORIES: Record<string, string> = {
     'the update recovery checkpoint is an install key of meta (remaining.workspace.test.ts)',
   'machines.recordContext':
     'the fleet channel and update execution are install keys of meta (people.workspace.test.ts)',
-  'telegramPoll.jobs':
-    'the database-wide jobs repository writes the install table jobs; jobs.test.ts covers its guarded workspace claims',
 }
 
 /** Repositories that hold no statement of their own: each nested repository is exercised. */
@@ -369,23 +367,6 @@ const messagesGroup: Group = {
         await m.takeSpawnBudget(messages.BUDGET_KEY, '2099-01-01', 5)
         await m.setTurnHop(messages.sid(2), 9, LATER)
         await m.clearTurnHop(messages.sid(1))
-      },
-    },
-
-    messagingSessionAttachments: {
-      read: async ({ store }) => ({
-        one: await store.messagingSessionAttachments.get(messages.CHAT, ''),
-        session: await store.messagingSessionAttachments.listForSession(messages.sid(1)),
-      }),
-      write: async ({ store }) => {
-        await store.messagingSessionAttachments.markRelayed(messages.CHAT, '', messages.sid(1), 'x')
-        await store.messagingSessionAttachments.remove(messages.CHAT, '')
-      },
-    },
-    telegramBindings: {
-      read: async ({ store }) => ({ all: await store.telegramBindings.list() }),
-      write: async ({ store }) => {
-        await store.telegramBindings.removeForUser(messages.ALICE)
       },
     },
     notificationFacts: {
@@ -1147,32 +1128,7 @@ const othersGroup: Group = {
       version: MODEL_CATALOG_VERSION,
     })
     await store.settings.recordSetupEnrollment('request', `${tag}-receipt`)
-    await store.secrets.set('notifications.telegramBotToken', `${tag}-key`, AT)
-    const pollState = await store.telegramPoll.state()
-    await store.telegramPoll.acceptBatch(
-      'same-bot',
-      pollState!.botId,
-      0,
-      3,
-      [1, 2].map((updateId) => ({
-        botId: 'same-bot',
-        updateId,
-        chatId: '42',
-        update: { text: tag },
-        receivedAt: AT,
-      })),
-    )
-    await store.telegramPoll.handled(
-      { botId: 'same-bot', updateId: 1, chatId: '42' },
-      [{ method: 'sendMessage', body: { text: tag } }],
-      AT,
-    )
-    await store.telegramPoll.mint('same-setup', 'same-bot', {
-      userId: ALICE,
-      code: `${tag}-code`,
-      createdAt: AT,
-      expiresAt: LATER,
-    })
+    await store.secrets.set('integrations.linearApiKey', `${tag}-key`, AT)
     await store.sync.appendChanges(
       [{ entity: 'session', entityId: S1, op: 'upsert', payload: JSON.stringify({ tag }) }],
       1000,
@@ -1230,29 +1186,13 @@ const othersGroup: Group = {
         await store.settings.completeDataMigration('example-v1')
       },
     },
-    telegramPoll: {
-      read: async ({ store }) => ({
-        state: await store.telegramPoll.state(),
-        next: await store.telegramPoll.next('same-bot', '42'),
-        replies: await store.telegramPoll.replies('same-bot', '42', 20),
-        setup: await store.telegramPoll.setup('same-setup'),
-      }),
-      write: async ({ store }) => {
-        await store.telegramPoll.handled(
-          { botId: 'same-bot', updateId: 2, chatId: '42' },
-          [],
-          LATER,
-        )
-        await store.telegramPoll.removeSetup('same-setup')
-      },
-    },
     secrets: {
       read: async ({ store }) => ({
-        key: await store.secrets.get('notifications.telegramBotToken'),
+        key: await store.secrets.get('integrations.linearApiKey'),
         presence: await store.secrets.presence(),
       }),
       write: async ({ store }) => {
-        await store.secrets.clear('notifications.telegramBotToken')
+        await store.secrets.clear('integrations.linearApiKey')
       },
     },
     sync: {

@@ -109,7 +109,6 @@ export const ROW = {
   workflowRuns: id('workflow-runs'),
 
   messages: id('messages-substrate'),
-  messagingTopics: id('messaging-issue-topics'),
 
   handoffBundle: id('handoff-bundle'),
 
@@ -124,7 +123,6 @@ export const ROW = {
   perUserClientSession: id('per-user-client-session'),
   grantEdge: id('grant-edge'),
   delegationRecord: id('delegation-record'),
-  telegramChatBinding: id('telegram-chat-binding'),
   perUserStateFamily: id('per-user-state-family'),
   recapWatermark: id('recap-watermark'),
 } as const

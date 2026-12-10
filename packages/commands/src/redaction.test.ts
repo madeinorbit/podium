@@ -193,32 +193,6 @@ describe('the shipped settings contracts — this reader against the real declar
     expect(out.key).toBe('apiKeys.openai')
   })
 
-  it('redacts the claim-code mint output — the preimage, not just the material', () => {
-    const contract = SETTINGS_CONTRACTS['settings.telegramSetupStart'] as AnyCommandContract
-    const out = redactForLog(contract, 'output', {
-      setupId: 's1',
-      code: 'PODIUMABCD1234',
-      telegramUrl: 'https://t.me/bot?start=PODIUMABCD1234',
-      botUsername: 'bot',
-    }) as Record<string, unknown>
-    expect(out.code).toBe(REDACTED)
-    // The URL EMBEDS the code, which is why POD-420 declared both paths. A reader
-    // that redacted only `code` would leave the preimage in the log inside a URL.
-    expect(out.telegramUrl).toBe(REDACTED)
-    expect(out.botUsername).toBe('bot')
-  })
-
-  it('redacts the bot token out of settings.telegramSetupPoll, which answers with the whole blob', () => {
-    const contract = SETTINGS_CONTRACTS['settings.telegramSetupPoll'] as AnyCommandContract
-    const out = redactForLog(contract, 'output', {
-      status: 'connected',
-      chatId: '42',
-      settings: { notifications: { telegramBotToken: 'bot:secret', telegramChatId: '42' } },
-    }) as { settings: { notifications: Record<string, unknown> } }
-    expect(out.settings.notifications.telegramBotToken).toBe(REDACTED)
-    expect(out.settings.notifications.telegramChatId).toBe('42')
-  })
-
   it('EVERY settings contract declares a reviewed policy, so no caller can reach the unknown arm through the table', () => {
     const names = Object.keys(SETTINGS_CONTRACTS)
     // Non-vacuity floor: an empty table would satisfy the loop below perfectly.

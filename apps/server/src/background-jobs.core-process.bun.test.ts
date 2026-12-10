@@ -32,10 +32,6 @@ import {
   TELEGRAM_REPLIES,
   telegramChatJobKey,
 } from './modules/messaging/telegram-job-refs'
-import {
-  TELEGRAM_POLL_HOLD_MS,
-  TELEGRAM_UPDATE_MAX_AGE_MS,
-} from './modules/messaging/telegram-jobs'
 import { noticePushReaction } from './modules/notices/reactions'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { telegramBotId } from './store/telegram-poll'
@@ -152,116 +148,6 @@ function fakeTelegram() {
 }
 
 test.each([
-  'pg',
-  'sqlite',
-] as const)('telegram: one holder, durable failover, age cap, pairing and token lifecycle (%s)', async (engine) => {
-  const api = fakeTelegram()
-  const env = { PODIUM_CORE_TEST_TELEGRAM_API: api.origin }
-  const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 3,
-    sqliteProcesses: 3,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
-    env: { 0: env, 1: env, 2: env },
-    jobPollMs: 100,
-  })
-  try {
-    await delay(250)
-    expect(await cluster.jobRow(0, TELEGRAM_POLL.kind, '')).toBeNull()
-    expect(api.polls).toHaveLength(0)
-    const { memberId: userId } = await cluster.addMember(0, {
-      name: 'Telegram member',
-      role: 'member',
-    })
-    await cluster.memoryRefresh(0, { op: 'telegramRoute', memberId: userId, chatId: '42' })
-    await cluster.memoryRefresh(0, { op: 'secret', token: 'test:token' })
-    await until('Telegram holder polls', () => api.polls.length > 0)
-    api.add(1, '/help')
-    api.add(2, '/help', TELEGRAM_UPDATE_MAX_AGE_MS + 5_000)
-    await until('fresh update answered', () => api.replies.length === 1)
-    await until(
-      'both updates committed',
-      async () =>
-        ((await cluster.memoryRefresh(0, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 3,
-    )
-    // The fake records an HTTP reply before the reply job commits and releases its own
-    // hold. Finish that job before killing the poll holder: this case times poll failover.
-    await until(
-      'the initial reply job finished',
-      async () =>
-        (await cluster.jobRow(
-          0,
-          TELEGRAM_REPLIES.kind,
-          telegramChatJobKey(telegramBotId('test:token'), '42'),
-        )) === null,
-    )
-
-    const held = await cluster.jobRow(0, TELEGRAM_POLL.kind, '')
-    const holder = [1, 2].find((index) => held?.holder?.includes(`:${cluster.route(index).pid}:`))
-    expect(holder).toBeDefined()
-    const killedAt = Date.now()
-    await cluster.kill(holder!)
-    api.add(3, '/help')
-    await until(
-      'another holder answers the gap update',
-      () => api.replies.length === 2,
-      TELEGRAM_POLL_HOLD_MS + 2_000,
-    )
-    expect(Date.now() - killedAt).toBeLessThan(TELEGRAM_POLL_HOLD_MS + 1_000)
-    const next = await cluster.jobRow(0, TELEGRAM_POLL.kind, '')
-    expect(next?.holder).not.toBe(held?.holder)
-
-    // Settings reads the job's inbox while the bot's sole long poll keeps running.
-    const setup = (await cluster.memoryRefresh(0, { op: 'telegramSetupStart', userId })) as {
-      setupId: string
-      code: string
-    }
-    api.add(4, `/start ${setup.code}`, 0, '43')
-    await until(
-      'pairing code is in the inbox',
-      async () =>
-        ((await cluster.memoryRefresh(0, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 5,
-    )
-    expect(
-      await cluster.memoryRefresh(0, { op: 'telegramSetupPoll', setupId: setup.setupId, userId }),
-    ).toMatchObject({ status: 'connected', chatId: '43' })
-    expect(api.conflicts).toBe(0)
-    await delay(250)
-    expect(api.replies.filter((reply) => reply.chat_id === '42')).toHaveLength(2)
-
-    await cluster.memoryRefresh(0, { op: 'secret', token: '' })
-    expect(await cluster.jobRow(0, TELEGRAM_POLL.kind, '')).toBeNull()
-    expect(await cluster.memoryRefresh(0, { op: 'telegramState' })).toBeNull()
-    await until(
-      'clearing the token stops its long poll',
-      () => api.active === 0,
-      TELEGRAM_POLL_HOLD_MS,
-    )
-    const count = api.polls.length
-    await delay(300)
-    expect(api.polls).toHaveLength(count)
-  } catch (error) {
-    console.error('Telegram process test failed', {
-      engine,
-      polls: api.polls.slice(-10),
-      replies: api.replies,
-      poll: await cluster.jobRow(0, TELEGRAM_POLL.kind, ''),
-      reply: await cluster.jobRow(
-        0,
-        TELEGRAM_REPLIES.kind,
-        telegramChatJobKey(telegramBotId('test:token'), '42'),
-      ),
-      processes: Array.from({ length: cluster.size }, (_, index) => cluster.output(index)),
-    })
-    throw error
-  } finally {
-    await cluster.close()
-    api.close()
-  }
-}, 180_000)
-
-test.each([
   0, 1,
 ])('notice push: committed on process %s, survives ingress death and sends only on the Postgres worker', async (via) => {
   const cluster = await startCoreTestCluster('pg', {
@@ -330,56 +216,6 @@ test.each([
     }
   } finally {
     await cluster.close()
-  }
-}, 180_000)
-
-test.each([
-  'pg',
-  'sqlite',
-] as const)('telegram: death after offset commit leaves the update for dispatch (%s)', async (engine) => {
-  const api = fakeTelegram()
-  const env = { PODIUM_CORE_TEST_TELEGRAM_API: api.origin }
-  const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 2,
-    sqliteProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
-    env: { 0: env, 1: env },
-    jobPollMs: 100,
-  })
-  try {
-    const { memberId } = await cluster.addMember(0, { name: 'Telegram member', role: 'member' })
-    await cluster.memoryRefresh(0, {
-      op: 'telegramRoute',
-      memberId,
-      chatId: '42',
-    })
-    await cluster.memoryRefresh(0, { op: 'secret', token: 'test:token' })
-    await until('the worker is polling', () => api.polls.length > 0)
-    await cluster.kill(0)
-    api.add(1, '/help')
-    await until(
-      'the inbox and cursor committed without a dispatcher',
-      async () =>
-        ((await cluster.memoryRefresh(1, { op: 'telegramState' })) as { nextOffset: number })
-          ?.nextOffset === 2,
-    )
-    expect(api.replies).toHaveLength(0)
-    await cluster.kill(1)
-    await cluster.start(0)
-    await cluster.start(1)
-    await until('the durable update was dispatched', () => api.replies.length === 1)
-    await until(
-      'the restarted holder resumes at the committed offset',
-      () => api.polls.some((poll) => poll.pid === cluster.route(1).pid && poll.offset === 2),
-      TELEGRAM_POLL_HOLD_MS + 2_000,
-    )
-    await delay(500)
-    expect(api.replies).toHaveLength(1)
-    expect(api.polls.some((poll) => poll.offset === 2)).toBe(true)
-    expect(api.conflicts).toBe(0)
-  } finally {
-    await cluster.close()
-    api.close()
   }
 }, 180_000)
 

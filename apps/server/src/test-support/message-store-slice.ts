@@ -30,10 +30,8 @@ import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { instrumentDriver, statementProbeHubFor } from '../store/executor/statement-probe'
 import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
 import { MessagesRepository } from '../store/messages'
-import { MessagingSessionAttachmentsRepository } from '../store/messaging-session-attachments'
 import { NotificationFactsRepository } from '../store/notification-facts'
 import { SessionsRepository } from '../store/sessions'
-import { TelegramBindingsRepository } from '../store/telegram-bindings'
 import { drainedRepository, drainedWrite } from './drained-repository'
 import { openMigratedTestDatabase } from './migrated-database'
 import { openSliceStore, PG_SLICE_TABLES, type SliceStore } from './pg-slice-tables'
@@ -44,9 +42,6 @@ import { stageASeam } from './stage-a-seam'
 export interface MessageStoreSlice {
   readonly engine: TestStoreEngine
   readonly messages: MessagesRepository
-
-  readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
-  readonly telegramBindings: TelegramBindingsRepository
   readonly notificationFacts: NotificationFactsRepository
   /** The sessions repository, for the session rows the group's reads join. */
   readonly sessions: SessionsRepository
@@ -57,7 +52,6 @@ export interface MessageStoreSlice {
    */
   readonly undrained: {
     readonly messages: MessagesRepository
-    readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
   }
   /** What `countStatements` attaches to: the store's driver, on either engine. */
   readonly probeTarget: { readonly db: object }
@@ -78,14 +72,10 @@ function sliceOver(slice: SliceStore): MessageStoreSlice {
   return {
     engine: slice.engine,
     messages: drained(new MessagesRepository(queries)),
-
-    messagingSessionAttachments: drained(new MessagingSessionAttachmentsRepository(queries)),
-    telegramBindings: drained(new TelegramBindingsRepository(queries)),
     notificationFacts: drained(new NotificationFactsRepository(queries)),
     sessions: drained(new SessionsRepository(queries)),
     undrained: {
       messages: new MessagesRepository(queries),
-      messagingSessionAttachments: new MessagingSessionAttachmentsRepository(queries),
     },
     probeTarget: slice.probeTarget,
     run: async (statement: SQL): Promise<void> => {

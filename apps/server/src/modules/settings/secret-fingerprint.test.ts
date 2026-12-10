@@ -74,12 +74,6 @@ describe('the fingerprint is a truncated KEYED mac', () => {
     )
   })
 
-  it('is DOMAIN SEPARATED — the same material in two slots fingerprints differently', () => {
-    expect(secretFingerprint('notifications.telegramBotToken', MATERIAL, SERVER_KEY)).not.toBe(
-      secretFingerprint('integrations.linearApiKey', MATERIAL, SERVER_KEY),
-    )
-  })
-
   it('discloses nothing of the material by inspection', () => {
     const fp = secretFingerprint('integrations.linearApiKey', MATERIAL, SERVER_KEY)
     expect(fp).not.toContain('sk-')

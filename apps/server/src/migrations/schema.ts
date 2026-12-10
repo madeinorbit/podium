@@ -641,8 +641,7 @@ export const workspaceMeta = sqliteTable(
  * (POD-419, 3.7b).
  *
  * The material used to live inside the `meta['settings']` JSON blob, interleaved
- * with preferences: `notifications.telegramBotToken` (secret) sat beside
- * `notifications.telegramChatId` (per-user routing). A blob whose members span
+ * with preferences. A blob whose members span
  * three matrix rows cannot be replicated, enqueued or authorized as one thing,
  * and the read that served preferences to a browser served the secrets with
  * them.
@@ -669,7 +668,7 @@ export const serverSecrets = sqliteTable('server_secrets', {
 
 /**
  * ONE WORKSPACE'S OWN SECRETS (POD-6959 design 2.1, POD-7013): the settings
- * secrets of `SERVER_SECRET_KEYS` (the Telegram bot token among them), the
+ * secrets of `SERVER_SECRET_KEYS`, the
  * settings fingerprint key and its members' native login transfers.
  * `server_secrets` keeps the install's: the installation key, the update
  * signing keys and the identity signing secret. The columns and the
@@ -1467,42 +1466,6 @@ export const carriedSignIns = sqliteTable(
     index('idx_carried_sign_ins_expires').on(table.workspaceId, table.expiresAt),
     index('idx_carried_sign_ins_member').on(table.workspaceId, table.memberId),
     index('idx_carried_sign_ins_label').on(table.workspaceId, table.oldLabel),
-  ],
-)
-
-// TELEGRAM CHAT BINDING (POD-1080, ADR 3 Amendment 1 D22; ADR 1 matrix row
-// `telegram-chat-binding`). The row that turns an inbound chat id — a value THE
-// SENDER CONTROLS — into a user, without ever reading identity out of the
-// message. It is written only by the redemption half of the claim-code
-// ceremony, and the user it records comes from the MINT.
-//
-// THE PRIMARY KEY IS `chat_id` ALONE, and that is the load-bearing decision.
-// The matrix keys this row `(userId, chatId)`, which this satisfies; what it
-// ADDS is that a chat can name at most one user. Resolution has to be a
-// FUNCTION: with two rows for one chat the resolver must either choose — and
-// every tie-break rule (first, newest, lowest id) hands the chat to whoever can
-// cause the second row — or refuse, which is a live edge going dark. The
-// constraint means the second row cannot exist. `resolveTelegramPrincipal` still
-// refuses on ambiguity, because a model that trusts a database constraint it
-// cannot see is a model that fails open when the constraint is dropped.
-//
-// One person may hold MANY chats (phone, desktop group, a forum) — that
-// direction is unconstrained, and it is the direction that is safe.
-export const telegramChatBindings = sqliteTable(
-  'telegram_chat_bindings',
-  {
-    chatId: text('chat_id').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    boundAt: text('bound_at').notNull(),
-    // The attribution pair (ADR 3 Amendment 1 D17), stored in the same three
-    // columns the `grants` table uses so the shape is one shape.
-    actorKind: text('actor_kind').notNull(),
-    actorId: text('actor_id'),
-    onBehalfOf: text('on_behalf_of').$type<UserId>(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.chatId], name: 'telegram_chat_bindings_pk' }),
   ],
 )
 
@@ -3506,67 +3469,6 @@ export const machineSettingState = sqliteTable(
   ],
 )
 
-/** Durable Telegram polling position. */
-export const telegramPollState = sqliteTable(
-  'telegram_poll_state',
-  {
-    ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    nextOffset: integer('next_offset').notNull().default(0),
-  },
-  (table) => [primaryKey({ columns: [table.workspaceId], name: 'telegram_poll_state_pk' })],
-)
-
-/** Durable receipts: accepting an update and advancing the poll cursor are one write. */
-export const telegramInbox = sqliteTable(
-  'telegram_inbox',
-  {
-    ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    updateId: integer('update_id').notNull(),
-    chatId: text('chat_id').notNull(),
-    updateJson: text('update_json').notNull(),
-    receivedAt: text('received_at').notNull(),
-    handledAt: text('handled_at'),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.botId, table.updateId],
-      name: 'telegram_inbox_pk',
-    }),
-    index('idx_telegram_inbox_chat').on(
-      table.workspaceId,
-      table.botId,
-      table.chatId,
-      table.handledAt,
-      table.updateId,
-    ),
-    index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
-    index('idx_telegram_inbox_retention')
-      .on(table.workspaceId, table.handledAt, table.botId, table.updateId)
-      .where(sql`${table.handledAt} IS NOT NULL`),
-  ],
-)
-
-/** Claim codes are shared by every settings process; the user is stamped at mint time. */
-export const telegramSetups = sqliteTable(
-  'telegram_setups',
-  {
-    ...workspaceColumn(),
-    setupId: text('setup_id').notNull(),
-    botId: text('bot_id').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    code: text().notNull(),
-    createdAt: text('created_at').notNull(),
-    expiresAt: text('expires_at').notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.setupId], name: 'telegram_setups_pk' }),
-    index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
-    index('idx_telegram_setups_expiry').on(table.workspaceId, table.expiresAt, table.setupId),
-  ],
-)
-
 /**
  * MACHINE PAIRING CODES (POD-7998, design POD-7997 section 3). A code a member minted for a new
  * machine's join command, kept as its SHA-256 so any server process can redeem it once and it
@@ -3638,56 +3540,6 @@ export const chatgptSignInAttempts = sqliteTable(
     uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
     index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
     check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
-  ],
-)
-
-/** Replies leave only after their dispatch commits; sending is never retried ambiguously. */
-export const telegramReplies = sqliteTable(
-  'telegram_replies',
-  {
-    ...workspaceColumn(),
-    botId: text('bot_id').notNull(),
-    updateId: integer('update_id').notNull(),
-    ordinal: integer().notNull(),
-    method: text().notNull(),
-    bodyJson: text('body_json').notNull(),
-    state: text().notNull().default('pending'),
-    dispatchedAt: text('dispatched_at'),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
-      name: 'telegram_replies_pk',
-    }),
-    index('idx_telegram_replies_sent')
-      .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
-      .where(sql`${table.state} = 'sent' AND ${table.dispatchedAt} IS NOT NULL`),
-  ],
-)
-
-/**
- * Telegram conversation ↔ directly attached Podium session (POD-6212). One row
- * per conversation: `thread_ref` is the forum topic id, `''` for the main chat.
- * `relayed_item_id` is the last transcript item relayed back into the chat, so
- * a restart never replays a reply that was already sent.
- */
-export const messagingSessionAttachments = sqliteTable(
-  'messaging_session_attachments',
-  {
-    chatId: text('chat_id').notNull(),
-    threadRef: text('thread_ref').notNull(),
-    userId: text('user_id').$type<UserId>().notNull(),
-    sessionId: text('session_id').$type<SessionId>().notNull(),
-    attachedAt: text('attached_at').notNull(),
-    relayedItemId: text('relayed_item_id'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.chatId, table.threadRef],
-      name: 'messaging_session_attachments_pk',
-    }),
-    index('idx_messaging_session_attachments_session').on(table.workspaceId, table.sessionId),
   ],
 )
 

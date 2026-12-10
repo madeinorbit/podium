@@ -19,7 +19,6 @@ import {
   MachineIdField,
   MemoryPreferences,
   NotificationRouting,
-  NotificationSecrets,
   PersonTimeZone,
   RoleBackend,
   type RoleName,
@@ -85,8 +84,7 @@ export const AUTO_CONTINUE_MAX_DELAY_MS = 300_000
  *     {@link GitWorkflowPolicy}, {@link IssueAssistantPolicy},
  *     {@link StewardPolicy}, {@link ExperimentalFlags},
  *     {@link WorktreeGcPolicy}
- *   - `server-secrets`: {@link IntegrationSecrets},
- *     {@link NotificationSecrets}
+ *   - `server-secrets`: {@link IntegrationSecrets}
  *
  * Same members, same order, same defaults — the settings wire is unchanged, and
  * `settings.classification.test.ts` asserts each composed member is the model's INSTANCE
@@ -105,7 +103,6 @@ export {
   IntegrationSecrets,
   IssueAssistantPolicy,
   NotificationRouting,
-  NotificationSecrets,
   RoleBackend,
   type RoleName,
   Roles,
@@ -240,24 +237,10 @@ export function managedAccountId(provider: ApiProvider): AccountId {
   return asAccountId(`${MANAGED_ACCOUNT}${provider}`)
 }
 
-/**
- * The legacy `notifications` object: ROUTING (per-user preference) and the bot
- * TOKEN (server-owned secret) in one nested shape, on two matrix rows.
- *
- * Assembled member-by-member from the two model groups rather than by
- * `.extend()`, so the historical key ORDER survives the split — `telegramChatId`
- * has always followed `telegramBotToken` in a serialized blob, and a reordering
- * would be an invisible change to every persisted settings row's JSON. Each
- * member is the model's field INSTANCE; nothing here is a second declaration.
- *
- * POD-419 removes the secret half from what a client holds. Until then the seam
- * is drawn in the model and honoured here.
- */
+/** Personal notification routing, composed from the model's field instances. */
 const NotificationSettings = z.object({
   web: NotificationRouting.shape.web,
   ntfyTopic: NotificationRouting.shape.ntfyTopic,
-  telegramBotToken: NotificationSecrets.shape.telegramBotToken,
-  telegramChatId: NotificationRouting.shape.telegramChatId,
   // Which notice kinds are pushed (POD-6881): a personal preference.
   notices: NotificationRouting.shape.notices,
 })
@@ -267,10 +250,9 @@ const NotificationSettings = z.object({
  * the historical one; every value is the model's schema instance.
  *
  * Reading the tiers off this object: `roles` / `sidebar` / `autoContinue` and
- * three of four `notifications` members are `preferences-personal`;
+ * `notifications` members are `preferences-personal`;
  * `hibernation` / `gitWorkflow` / `issues` / `steward` / `experimental` are
- * `preferences-instance`; `integrations` /
- * `notifications.telegramBotToken` are `server-secrets`. That mapping is not
+ * `preferences-instance`; `integrations` is `server-secrets`. That mapping is not
  * documentation — it is `SETTINGS_CLASSIFICATION` in `@podium/model`, and
  * `settings.classification.test.ts` fails if this object and that table
  * disagree in either direction.

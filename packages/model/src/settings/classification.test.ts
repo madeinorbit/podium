@@ -139,23 +139,6 @@ describe('the classification is TOTAL over the split shapes', () => {
     expect(classifySettingsPath('notifications.telegramBotToken')?.tier).toBe('server-secret')
   })
 
-  it('splits the ONE nested `notifications` object across two tiers', () => {
-    // Routing and per-kind notice choices are personal preferences; the bot
-    // token is a server secret even though they share a legacy object.
-    const notif = SETTINGS_CLASSIFICATION.filter((c) => c.path.startsWith('notifications.'))
-    expect(notif.map((c) => `${c.path}=${c.tier}`).sort()).toEqual([
-      'notifications.notices.credentialAttention=personal-preference',
-      'notifications.notices.credentialShared=personal-preference',
-      'notifications.notices.harnessInstalls=personal-preference',
-      'notifications.notices.mention=personal-preference',
-      'notifications.notices.serverHealth=personal-preference',
-      'notifications.ntfyTopic=personal-preference',
-      'notifications.telegramBotToken=server-secret',
-      'notifications.telegramChatId=personal-preference',
-      'notifications.web=personal-preference',
-    ])
-  })
-
   it('derives the secret paths structurally AND matches the closed vocabulary', () => {
     // Two instruments over one fact (POD-418): the derived set comes from
     // walking the legacy groups, the vocabulary is the hand-declared closed

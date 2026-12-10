@@ -91,7 +91,7 @@ export interface LocalRefreshDeps {
     Partial<
       Pick<
         WorkspaceWakeUps,
-        'subscribeEffects' | 'subscribeNotificationConfig' | 'subscribeCredentials'
+        'subscribeEffects' | 'subscribeCredentials'
       >
     >
   /** The workspace's log head: the highest log number assigned. */
@@ -123,7 +123,6 @@ interface Following {
   unsubscribe: () => void
   effectIds: Set<string>
   allEffects: boolean
-  notificationConfig: boolean
   credentialIds: Set<string>
   allCredentials: boolean
 }
@@ -188,7 +187,6 @@ export class LocalRefreshFeed {
       unsubscribe: () => undefined,
       effectIds: new Set(),
       allEffects: false,
-      notificationConfig: false,
       credentialIds: new Set(),
       allCredentials: false,
     }
@@ -203,20 +201,6 @@ export class LocalRefreshFeed {
       else for (const id of ids) following.effectIds.add(id)
       void this.kick(following)
     })
-    const offNotificationConfig = this.deps.wakeUps.subscribeNotificationConfig?.(
-      this.deps.workspaceId,
-      () => {
-        if (
-          this.following !== following ||
-          ![...this.registrations].some((registration) =>
-            registration.kinds.includes('notificationConfig'),
-          )
-        )
-          return
-        following.notificationConfig = true
-        void this.kick(following)
-      },
-    )
     const offCredentials = this.deps.wakeUps.subscribeCredentials?.(
       this.deps.workspaceId,
       (ids) => {
@@ -229,7 +213,6 @@ export class LocalRefreshFeed {
     following.unsubscribe = () => {
       offLog()
       offEffects?.()
-      offNotificationConfig?.()
       offCredentials?.()
     }
     void this.kick(following)
@@ -267,13 +250,6 @@ export class LocalRefreshFeed {
 
   private async pass(following: Following): Promise<void> {
     try {
-      if (following.notificationConfig) {
-        following.notificationConfig = false
-        for (const registration of [...this.registrations]) {
-          if (registration.kinds.includes('notificationConfig'))
-            await this.call(registration, { kind: 'notificationConfig', all: true })
-        }
-      }
       if (following.allEffects || following.effectIds.size > 0) {
         const change: LocalRefreshChange = following.allEffects
           ? { kind: 'effect', all: true }
@@ -386,7 +362,7 @@ export interface LocalRefreshStore {
       Partial<
         Pick<
           WorkspaceWakeUps,
-          'subscribeEffects' | 'subscribeNotificationConfig' | 'subscribeCredentials'
+          'subscribeEffects' | 'subscribeCredentials'
         >
       >
   }

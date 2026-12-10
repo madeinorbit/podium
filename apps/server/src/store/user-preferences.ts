@@ -5,7 +5,7 @@
  * The twenty-four `preferences-personal` leaves used to be members of the
  * instance-wide `meta['settings']` JSON blob, which is served whole to every
  * authenticated client — so one person's role choices, sidebar order,
- * autoContinue dismissal, ntfy topic and Telegram chat id were readable by every
+ * autoContinue dismissal, ntfy topic were readable by every
  * other person. `20260731040000_personal-preference-store` lifted them here and
  * removed them there.
  *

@@ -191,21 +191,6 @@ export const ConcertmasterPreferences = z.object({
 export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
 
 /**
- * WHERE A NOTIFICATION GOES — routing, not secrets (ADR 9 D8 S4).
- *
- * `telegramChatId` is on this side deliberately and the matrix records the
- * reason: it is ROUTING CONFIG, and classifying it as a secret would break the
- * per-user notification routing §3.1.6 S3 depends on. The bot TOKEN is the
- * secret and lives in `./secrets.ts` — one nested object in today's blob, two
- * matrix rows, and this file is where that seam is drawn.
- *
- * The consequence recorded on the matrix row and repeated here because it is
- * easy to skip: per-user routing makes the INBOUND Telegram edge an
- * authentication surface. An arriving message must resolve to a USER before
- * anything acts on it, and UNKNOWN CHATS MUST FAIL CLOSED — never fall back to
- * an operator identity.
- */
-/**
  * PUSH PER NOTICE KIND (POD-6881). A mention, a credential that needs
  * attention and a Podium-installed harness that stopped updating are pushed by
  * default; a credential someone shared is not.
@@ -225,8 +210,6 @@ export const NotificationRouting = z.object({
   web: z.boolean().default(true),
   /** ntfy.sh topic for mobile push (empty = off). */
   ntfyTopic: z.string().default(''),
-  /** Telegram chat id or @channelusername for global server push (empty = off). */
-  telegramChatId: z.string().default(''),
   /** Which notice kinds are pushed to the channels above (POD-6881, spec §13).
    *  The inbox shows every kind; this only decides the push. */
   notices: NoticePushPreferences.default({}),

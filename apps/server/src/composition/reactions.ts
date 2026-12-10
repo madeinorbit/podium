@@ -288,53 +288,6 @@ export const REACTIONS = [
       'The current session owner must still match the saved recipient; routes are read for that member only.',
   },
   {
-    id: 'messaging.telegram-attention',
-    description: 'Route notification policy decisions to the owning user Telegram binding.',
-    trigger: 'notification.telegramRequested',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason:
-        'Live requests from settings replay and steward notices are best-effort; session attention and inbox notice pushes use durable worker jobs.',
-    },
-    idempotency: {
-      key: 'owner user + session or notification fact + attention transition',
-      duplicatePolicy: 'deduplicate',
-    },
-    ordering: 'Per-owner EventBus request order; topic routing is resolved at send time.',
-    retry: 'Best-effort drop; the durable phase or steward breadcrumb remains observable.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['notification.telegramRequested', 'session.phase', 'steward.notify'],
-      metrics: ['Telegram send failures'],
-    },
-    principal: delegated(),
-    scopeInvariant:
-      'Route comes from the owner of the triggering session/subscriber; unknown or ambiguous chats fail closed.',
-  },
-  {
-    id: 'messaging.ambient-typing',
-    description: 'Maintain a transient refcounted typing lease while an owned session is working.',
-    trigger: 'session.stateChanged',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Typing presence is transient and is cleared on process restart.',
-    },
-    idempotency: { key: 'owner user + conversation + lease owner', duplicatePolicy: 'coalesce' },
-    ordering: 'Latest session phase wins per owner/conversation lease.',
-    retry: 'Best-effort drop; the next state transition refreshes or clears presence.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['session.stateChanged', 'session.exited'],
-      metrics: ['typing send failures'],
-    },
-    principal: delegated(),
-    scopeInvariant: 'Lease key is per-conversation-per-user; no cross-user refcounting.',
-  },
-  {
     id: 'automations.scheduled-runs',
     description:
       'Materialize due durable automation occurrences as delegated sessions and run rows.',

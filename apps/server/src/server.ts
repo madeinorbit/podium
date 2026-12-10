@@ -781,7 +781,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const installation = await startInstallation(serverProcess, api)
   const { children } = installation
   // THE WORKSPACE'S LIVE COMPOSITION: the registry on the data composition's ledger, its
-  // repos, messaging and the machine housekeeping adapters.
+  // repos and the machine housekeeping adapters.
   const machine = await composeLive(serverProcess, api)
   // THE INSTALLATION'S LIVE HALF: telemetry, the dev bundle publisher, the update participant,
   // the operations adopted from the previous process and the in-process daemon link.
@@ -1461,7 +1461,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       if (settled) return
       settled = true
       live.stopPolls()
-      await machine.messaging?.stop()
       await machine.registry.dispose()
       await installation.machineQueryPipe?.pipe.close()
       // THE SECOND CLOSE PATH (POD-2148). Boot adoption has already run by
@@ -2099,7 +2098,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
                   loopMinuteSink?.close()
                 },
               ],
-              // This workspace's own steps, in their order: messaging, the operation timers, the
+              // This workspace's own steps, in their order: the operation timers, the
               // registry, then the data composition (live-composition.ts).
               // NO 'store.close' STEP HERE. `drainStore` above already IS
               // api.store.close(persist) -- it runs this whole list from inside the

@@ -113,7 +113,6 @@ import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
 import { MemberWindowPresenceRepository } from './store/member-window-presence'
 import { MessagesRepository, messageExpiryDeadline } from './store/messages'
-import { MessagingSessionAttachmentsRepository } from './store/messaging-session-attachments'
 import { NativeLoginsRepository } from './store/native-logins'
 import { NoticesRepository } from './store/notices'
 import { NotificationFactsRepository } from './store/notification-facts'
@@ -133,8 +132,6 @@ import { SettingsAuditRepository } from './store/settings-audit'
 import { ShippingRepository } from './store/shipping'
 import { SignInCarryOverRepository } from './store/sign-in-carry-over'
 import { TableWrites } from './store/table-writes'
-import { TelegramBindingsRepository } from './store/telegram-bindings'
-import { TelegramPollRepository } from './store/telegram-poll'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
 
@@ -1409,11 +1406,6 @@ export class SessionStore {
   readonly users: UsersRepository
   /** Old sign-ins from before shared sign-in, and their carry records (POD-6751). */
   readonly signInCarryOver: SignInCarryOverRepository
-  /** `(chatId -> UserId)` bindings (POD-1080, ADR 3 Amendment 1 D22) — the ONLY
-   *  thing an inbound Telegram message may be resolved against. An unbound chat
-   *  gets no principal and is refused; it never falls back to an operator. */
-  readonly telegramBindings: TelegramBindingsRepository
-  readonly telegramPoll: TelegramPollRepository
   readonly events: EventsRepository
   /** Cross-producer notification deduplication. */
   readonly notificationFacts: NotificationFactsRepository
@@ -1479,9 +1471,6 @@ export class SessionStore {
   /** Durable long-running operations (POD-2097) — updates now, server moves later. */
   readonly updateRecovery: UpdateRecoveryStore
   readonly operations: OperationStore
-  /** Telegram forum-topic ↔ issue thread bindings. */
-  /** Telegram conversation ↔ directly attached session (POD-6212). */
-  readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
 
   /**
    * Open a database and return its boot workspace's store: the one-call form
@@ -1514,14 +1503,7 @@ export class SessionStore {
     // per handle, so the handle is made once here, never per call.
     this.queries = legacyWorkspaceQueries(database.queries, workspaceId)
     this.context = workspaceContext(workspaceId)
-    this.telegramPoll = new TelegramPollRepository(this.queries, database.jobs, () =>
-      database.wakeUps.publishJob(workspaceId),
-    )
-    this.secrets = new ServerSecretsRepository(
-      this.queries,
-      () => database.wakeUps.publishNotificationConfig(workspaceId),
-      async (token) => await this.telegramPoll.configured(token),
-    )
+    this.secrets = new ServerSecretsRepository(this.queries)
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
     // injected as late-bound lambdas, bound WITHIN the set being built: sessions
@@ -1623,7 +1605,6 @@ export class SessionStore {
     this.users.setMemberRemoved(async (userId) => {
       await this.personMemory.deleteOwner(userId)
     })
-    this.telegramBindings = new TelegramBindingsRepository(this.queries)
     this.events = new EventsRepository(this.queries)
     this.notificationFacts = new NotificationFactsRepository(this.queries)
     this.notices = new NoticesRepository(this.queries)
@@ -1700,7 +1681,6 @@ export class SessionStore {
     this.shipping = new ShippingRepository(this.queries)
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
     this.operations = new OperationStore(this.queries)
-    this.messagingSessionAttachments = new MessagingSessionAttachmentsRepository(this.queries)
   }
 
   /**

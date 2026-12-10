@@ -986,7 +986,7 @@ export class SocketHub {
    *
    * Ordering is the caller's, and it matters: whatever the client wants the
    * server to KNOW about going away — above all `setVisible(false)`, which is
-   * what un-suppresses ntfy/Telegram push for this person — must be sent before
+   * what un-suppresses ntfy push for this person — must be sent before
    * this runs, because this closes the socket those frames would have left on.
    */
   suspend(): void {

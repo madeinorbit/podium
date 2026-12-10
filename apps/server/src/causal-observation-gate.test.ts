@@ -54,7 +54,7 @@ async function harness() {
   const ntfy = vi.fn()
   const reg = await SessionRegistry.create(
     store,
-    { ntfy, telegram: vi.fn() },
+    { ntfy, },
     { instanceId: 'default' },
   )
   registries.push(reg)

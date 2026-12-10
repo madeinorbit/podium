@@ -1715,7 +1715,7 @@ const DECLARED = defineSchema({
       },
       notifications: {
         type: 'object',
-        note: 'Where my notifications go (web, ntfy topic, Telegram chat).',
+        note: 'Where my notifications go (web, ntfy topic).',
       },
       credentialDefaults: {
         type: 'object',

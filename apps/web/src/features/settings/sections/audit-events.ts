@@ -21,7 +21,6 @@ const SECRET_NAMES: Record<string, string> = {
   'apiKeys.anthropic': 'Anthropic API key',
   'apiKeys.openai': 'OpenAI API key',
   'integrations.linearApiKey': 'Linear API key',
-  'notifications.telegramBotToken': 'Telegram bot token',
 }
 
 /** Every known security command has words of its own, including refused attempts. */

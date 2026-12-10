@@ -159,7 +159,6 @@ it('cancels the pending flush on close without publishing or leaving an armed ha
     hub.publishVisibility(workspace, member)
     hub.publishJob(workspace)
     hub.publishEffects(workspace, ['effect'])
-    hub.publishNotificationConfig(workspace)
     expect(vi.getTimerCount()).toBe(1)
     await hub.close()
     expect(vi.getTimerCount()).toBe(0)

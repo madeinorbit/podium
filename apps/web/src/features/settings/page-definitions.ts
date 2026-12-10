@@ -211,7 +211,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Bell,
     description:
       'How Podium reaches you when an agent needs you. Nothing is sent while you have a Podium window in front of you.',
-    keywords: 'alerts push sounds web telegram ntfy',
+    keywords: 'alerts push sounds web ntfy',
     rows: [
       row(
         'notifications',
@@ -227,12 +227,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       ),
       row(
         'notifications',
-        'Telegram',
-        'Connect your chat to the workspace bot, or set up the bot as an admin.',
-        'chat id bot message setup pair connect disconnect botfather',
-      ),
-      row(
-        'notifications',
         'ntfy topic',
         'Push through the free ntfy app. Pick a long topic name nobody can guess.',
         'phone mobile push ntfy.sh',
@@ -242,13 +236,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
         'Notices on your phone',
         'Which notices are also sent to your phone: mentions, credentials that need attention, credentials shared with you.',
         'notice mention inbox bell credential shared push',
-      ),
-      row(
-        'notifications',
-        'Telegram bot token',
-        'One bot for the whole workspace. Each person connects their own chat to it.',
-        'secret replace remove botfather',
-        'Bot token',
       ),
     ],
   },

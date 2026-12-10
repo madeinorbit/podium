@@ -8,7 +8,7 @@ import type { VisibilitySource } from '../runtime-root/connection/visibility'
  * in three ways at once. It never learned the app had been backgrounded, so it
  * kept a 2.5 s heartbeat and a reconnect loop running against sockets iOS was
  * about to kill — and kept telling the server this person was watching, which
- * is what suppresses their ntfy/Telegram push. It never learned the network had
+ * is what suppresses their ntfy push. It never learned the network had
  * come back, so after a tunnel or a Wi-Fi/cellular handover the feed sat out up
  * to 10 s of backoff. And `navigator.onLine` does not exist on React Native, so
  * the outbox believed it was online in airplane mode and retried every 5 s.

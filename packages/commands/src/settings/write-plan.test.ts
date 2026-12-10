@@ -274,34 +274,6 @@ describe('online, a secret write IS issued — the refusal above is not vacuous'
     ])
     expect(Object.keys(plan.intents[0] ?? {})).not.toContain('value')
   })
-
-  it('two rotated secrets are two commands, never one batched write', () => {
-    const plan = planSettingsWrite(
-      base,
-      edit({
-        integrations: { linearApiKey: 'linear-new' },
-        notifications: { telegramChatId: '', telegramBotToken: 'bot-1' },
-      }),
-      ONLINE,
-    )
-    expect(plan.refusals).toEqual([])
-    expect(plan.intents).toEqual([
-      {
-        kind: 'secret',
-        command: 'settings.setSecret',
-        delivery: 'online-sensitive',
-        key: 'integrations.linearApiKey',
-        value: 'linear-new',
-      },
-      {
-        kind: 'secret',
-        command: 'settings.setSecret',
-        delivery: 'online-sensitive',
-        key: 'notifications.telegramBotToken',
-        value: 'bot-1',
-      },
-    ])
-  })
 })
 
 describe('tiers are separated, and an unclassified change is refused', () => {

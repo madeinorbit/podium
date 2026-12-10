@@ -503,7 +503,7 @@ const CONNECTED_APPS: readonly [RegExp, MurmurActivity][] = [
   [/gmail|mail|outlook/, 'app.email'],
   [/calendar/, 'app.calendar'],
   [/drive|docs|notion|confluence|sheets/, 'app.docs'],
-  [/slack|discord|teams|telegram/, 'app.chat'],
+  [/slack|discord|teams/, 'app.chat'],
   [/github|gitlab|linear|jira/, 'review.tracker'],
   [/posthog|sentry|datadog|grafana|analytics/, 'app.analytics'],
   [/podium/, 'coordinate'],

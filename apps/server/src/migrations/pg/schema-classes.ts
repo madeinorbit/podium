@@ -56,16 +56,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id member_id',
     json: 'leases_json',
   },
-  telegram_poll_state: { text: 'workspace_id bot_id' },
-  telegram_inbox: {
-    text: 'workspace_id bot_id chat_id',
-    timestamp: 'received_at handled_at',
-    json: 'update_json',
-  },
-  telegram_setups: {
-    text: 'workspace_id setup_id bot_id user_id code',
-    timestamp: 'created_at expires_at',
-  },
   chatgpt_sign_in_attempts: {
     text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_machine_id listener_id',
     json: 'returning_json outcome_json',
@@ -73,11 +63,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_pairing_codes: {
     text: 'workspace_id code_hash',
     json: 'grant_json',
-  },
-  telegram_replies: {
-    text: 'workspace_id bot_id method state',
-    timestamp: 'dispatched_at',
-    json: 'body_json',
   },
   account_machine_sends: {
     timestamp: 'sent_at',
@@ -326,10 +311,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'observed_at',
     text: 'machine_id scope scope_id key outcome reason workspace_id',
   },
-  messaging_session_attachments: {
-    timestamp: 'attached_at',
-    text: 'chat_id thread_ref user_id session_id relayed_item_id workspace_id',
-  },
   meta: {
     text: 'key value',
   },
@@ -523,10 +504,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     json: 'ids',
     text: 'user_id worktree workspace_id',
-  },
-  telegram_chat_bindings: {
-    timestamp: 'bound_at',
-    text: 'chat_id user_id actor_kind actor_id on_behalf_of workspace_id',
   },
   transcript_costs: {
     timestamp: 'updated_at',

@@ -31,12 +31,7 @@ import { AppearanceSection } from './sections/appearance'
 import { HibernationSection } from './sections/hibernation'
 import { LabsSection } from './sections/labs'
 import { MembersSection } from './sections/members'
-import {
-  NotificationsSection,
-  type TelegramBotPresence,
-  TelegramSetupContext,
-  type TelegramSetupState,
-} from './sections/notifications'
+import { NotificationsSection } from './sections/notifications'
 import { PrivacySection } from './sections/privacy'
 import { type SettingsControlsState, useSettingsPermitted } from './sections/shared'
 import { TrustedNetworksSection } from './sections/trusted-networks'
@@ -108,11 +103,6 @@ interface SectionContext {
   settings: PodiumSettings
   patch: (p: Partial<PodiumSettings>) => void
   trpc: Trpc
-  telegramSetup: TelegramSetupState
-  startTelegramSetup: () => void
-  disconnectTelegram: () => Promise<void>
-  telegramBotPresent: TelegramBotPresence
-  refreshTelegramBot: () => void
   openNetworkSettings: () => void
   /** The secret surface: presence + fingerprint, or the single unavailable
    *  state. Never a value — the read has no value key by construction. */
@@ -149,17 +139,6 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
       <NotificationsSection
         settings={ctx.settings}
         patch={ctx.patch}
-        telegramSetup={ctx.telegramSetup}
-        onStartTelegramSetup={ctx.startTelegramSetup}
-        onDisconnectTelegram={ctx.disconnectTelegram}
-        telegramBotPresent={ctx.telegramBotPresent}
-        onRefreshTelegramBot={ctx.refreshTelegramBot}
-        secrets={ctx.secrets}
-        canManageSecrets={ctx.canManageSecrets}
-        secretBusy={ctx.secretBusy}
-        secretError={ctx.secretError}
-        onSetSecret={ctx.setSecret}
-        onClearSecret={ctx.clearSecret}
       />
     </SettingsPageSection>
   ),
@@ -255,7 +234,7 @@ function IdleSessionLimits({ settings, patch }: Pick<SectionContext, 'settings' 
  * Settings — a bounded sheet with Personal and Workspace pages. Each control writes its changed leaves through the settings
  * command plan and the synced record writers.
  * Each page’s sections live in ./sections
- * and renders through the SECTION_VIEWS lookup. The Telegram connect flow's
+ * and renders through the SECTION_VIEWS lookup. The address setup flow's
  * state (and its poll) stays here so it survives switching tabs.
  */
 export function SettingsView(props: { onClose: () => void }): JSX.Element {
@@ -330,8 +309,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
    * is recomputed per request from the live account role.
    */
   const [permitted, setPermitted] = useState<Record<string, boolean>>({})
-  const [telegramSetup, setTelegramSetup] = useState<TelegramSetupState>({ status: 'idle' })
-  const [telegramBotPresent, setTelegramBotPresent] = useState<TelegramBotPresence>('loading')
   // The tab is the URL (/settings/:tab, issue #15 Phase 4): deep links (global
   // search, the Machines panel's "Change URL") land directly on their tab, tab
   // clicks push history entries (setSettingsTab), and back/forward moves
@@ -355,26 +332,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
       .catch(() => setSecrets({ status: 'unavailable' }))
   }, [trpc])
 
-  const loadTelegramBotPresence = useCallback((): void => {
-    trpc.settings.telegramBotPresence
-      .query({})
-      .then(setTelegramBotPresent)
-      .catch(() => setTelegramBotPresent('unavailable'))
-  }, [trpc])
-
-  useEffect(() => {
-    loadTelegramBotPresence()
-    const refresh = () => {
-      if (document.visibilityState === 'visible') loadTelegramBotPresence()
-    }
-    window.addEventListener('focus', refresh)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      window.removeEventListener('focus', refresh)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [loadTelegramBotPresence])
-
   useEffect(() => {
     let cancelled = false
     trpc.settings.viewer
@@ -390,75 +347,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
       cancelled = true
     }
   }, [trpc, loadSecretPresence])
-
-  const activeTelegramSetup = telegramSetup.status === 'polling' ? telegramSetup : null
-  const activeTelegramSetupId = activeTelegramSetup?.setupId
-  const activeTelegramSetupExpiresAt = activeTelegramSetup?.expiresAt
-  const telegramDeadline = activeTelegramSetupExpiresAt
-    ? Date.parse(activeTelegramSetupExpiresAt)
-    : undefined
-  const telegramDeadlineNow = useDeadlineNow(telegramDeadline)
-
-  useEffect(() => {
-    if (telegramDeadline !== undefined && telegramDeadlineNow >= telegramDeadline) {
-      setTelegramSetup({ status: 'expired' })
-    }
-  }, [telegramDeadline, telegramDeadlineNow])
-
-  useEffect(() => {
-    if (!activeTelegramSetupId || !activeTelegramSetupExpiresAt) return
-    let cancelled = false
-    let inFlight = false
-    const poll = async () => {
-      if (inFlight) return
-      if (Date.now() > Date.parse(activeTelegramSetupExpiresAt)) {
-        setTelegramSetup({ status: 'expired' })
-        return
-      }
-      inFlight = true
-      try {
-        const result = await trpc.settings.telegramSetupPoll.mutate({
-          setupId: activeTelegramSetupId,
-        })
-        if (cancelled) return
-        if (result.status === 'connected') {
-          // The chat binding is my `userPreferences` record, published by the
-          // server's own write: it reaches the record on its own.
-          setTelegramSetup({
-            status: 'connected',
-            chatId: result.chatId,
-            chatType: result.chatType,
-            ...(result.chatLabel ? { chatLabel: result.chatLabel } : {}),
-          })
-        } else if (result.status === 'expired') {
-          setTelegramSetup({ status: 'expired' })
-        } else {
-          setTelegramSetup((current) =>
-            current.status === 'polling' && current.setupId === activeTelegramSetupId
-              ? { ...current, error: undefined }
-              : current,
-          )
-        }
-      } catch (e) {
-        if (!cancelled) {
-          const message = e instanceof Error ? e.message : String(e)
-          setTelegramSetup((current) =>
-            current.status === 'polling' && current.setupId === activeTelegramSetupId
-              ? { ...current, error: message }
-              : current,
-          )
-        }
-      } finally {
-        inFlight = false
-      }
-    }
-    void poll()
-    const id = window.setInterval(() => void poll(), 2500)
-    return () => {
-      cancelled = true
-      window.clearInterval(id)
-    }
-  }, [activeTelegramSetupId, activeTelegramSetupExpiresAt, trpc])
 
   /**
    * A SECRET WRITE IS ITS OWN COMMAND, separate from preference records.
@@ -478,7 +366,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
     try {
       await run()
       loadSecretPresence()
-      loadTelegramBotPresence()
     } catch (e) {
       // The server has already redacted this message against the contract's own
       // declaration (`redactErrorMessage`), so a handler that built its text
@@ -487,30 +374,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
       throw e
     } finally {
       setSecretBusy(false)
-    }
-  }
-
-  const startTelegramSetup = async () => {
-    if (!settings) return
-    if (telegramBotPresent !== true) {
-      setTelegramSetup({
-        status: 'failed',
-        message: 'An admin must set up the Telegram bot in Notifications first.',
-      })
-      return
-    }
-
-    setTelegramSetup({ status: 'starting' })
-    try {
-      // NO BLOB SAVE FIRST. The token is already persisted — it is a
-      // server-owned secret written by `settings.setSecret` from Notifications’ bot
-      // surface, never by this screen's Save. The previous version saved the
-      // whole blob here because the token was one of its members; routing a
-      // ceremony through a preference save is now neither necessary nor honest.
-      const setup = await trpc.settings.telegramSetupStart.mutate()
-      setTelegramSetup({ status: 'polling', ...setup })
-    } catch (e) {
-      setTelegramSetup({ status: 'failed', message: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -563,7 +426,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
   }
 
   return (
-    <TelegramSetupContext.Provider value={telegramSetup}>
       <SettingsFrame
         page={tab}
         selectedPage={settingsTab !== null}
@@ -593,14 +455,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
               settings,
               patch,
               trpc,
-              telegramSetup,
-              startTelegramSetup: () => void startTelegramSetup(),
-              disconnectTelegram: async () => {
-                await trpc.settings.telegramDisconnect.mutate({})
-                setTelegramSetup({ status: 'idle' })
-              },
-              telegramBotPresent,
-              refreshTelegramBot: loadTelegramBotPresence,
               openNetworkSettings: () => setSettingsTab('access'),
               secrets,
               canManageSecrets: permitted['settings.setSecret'] === true,
@@ -630,6 +484,5 @@ const SettingsViewBody = observer(function SettingsViewBody({
           </div>
         )}
       </SettingsFrame>
-    </TelegramSetupContext.Provider>
   )
 })

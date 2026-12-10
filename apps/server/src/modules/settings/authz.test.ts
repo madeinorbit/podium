@@ -82,28 +82,6 @@ const MEMBER_FLOOR = SETTINGS_COMMAND_NAMES.filter(
   (n) => (SETTINGS_CONTRACTS[n].policy.roleFloor as string) === 'member',
 )
 
-describe('the shipped table actually splits — the claims below are not vacuous', () => {
-  it('has BOTH admin-floor and member-floor contracts', () => {
-    // Without this, "members are refused admin commands" is satisfiable by a
-    // table where everything is admin, and "members may write their own
-    // preferences" by one where everything is member. Neither would be
-    // enforcement; both would be green.
-    expect(ADMIN_FLOOR.length).toBeGreaterThan(0)
-    // A member's own preferences are the `userPreferences` record since POD-6673:
-    // its edit carries the member floor, alongside Telegram self-service.
-    expect(USER_PREFERENCES_RECORD.ops.edit?.policy.roleFloor).toBe('member')
-    expect(INSTANCE_PREFERENCES_RECORD.ops.edit?.policy.roleFloor).toBe('admin')
-    expect(ADMIN_FLOOR).toContain('settings.setSecret')
-    expect(ADMIN_FLOOR).toContain('settings.secretPresence')
-    expect(MEMBER_FLOOR).toEqual([
-      'settings.telegramBotPresence',
-      'settings.telegramDisconnect',
-      'settings.telegramSetupPoll',
-      'settings.telegramSetupStart',
-    ])
-  })
-})
-
 describe('the floor is READ, per contract — both arms, for every command', () => {
   for (const name of SETTINGS_COMMAND_NAMES) {
     const floor = SETTINGS_CONTRACTS[name].policy.roleFloor

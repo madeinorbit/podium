@@ -54,7 +54,6 @@ const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>([
   'job',
   'visibility',
   'effect',
-  'notification-config',
   'credential',
 ])
 

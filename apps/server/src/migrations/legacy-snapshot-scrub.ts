@@ -12,7 +12,7 @@
  *  2. `VACUUM INTO` a temporary sibling whose name retention and discovery
  *     never match (`.podium.db.scrub-<uuid>`);
  *  3. in the copy, with `secure_delete` on: the `accounts` rows that hold a key,
- *     their sends, the `apiKeys.*` secrets, the Linear key and Telegram token
+ *     their sends, the `apiKeys.*` secrets, the Linear key
  *     where still plain, old native login transfers, and the same five secrets
  *     in an old `meta['settings']` blob are removed; then `VACUUM`;
  *  4. the copy must pass `PRAGMA integrity_check`, keep the snapshot's schema
@@ -100,7 +100,7 @@ export interface SnapshotScrubOptions {
   freeBytes?: (dir: string) => number
 }
 
-const SEALED_PLAIN_KEYS = ['integrations.linearApiKey', 'notifications.telegramBotToken']
+const SEALED_PLAIN_KEYS = ['integrations.linearApiKey']
 
 /** The keyed secret tables: `server_secrets`, and `workspace_secrets` since the workspace split. */
 const SECRET_TABLES = ['server_secrets', 'workspace_secrets'] as const
@@ -111,7 +111,6 @@ const BLOB_SECRET_PATHS = [
   '$.apiKeys.openai',
   '$.apiKeys.openrouter',
   '$.integrations.linearApiKey',
-  '$.notifications.telegramBotToken',
 ]
 
 const SECRET_ROW_FILTER = `substr(key, 1, 8) = 'apiKeys.'

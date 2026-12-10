@@ -61,22 +61,12 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_command_files: pruned(
     'Deleted in the transaction that ends its command (or its flow, `deleteCommandFiles`), and with its command by the machine-command removal job (modules/machine-commands/command-files.ts).',
   ),
-  telegram_inbox: pruned(
-    'The deadline-driven telegram.prune job: handled updates at seven days, at most 100 per run. Unhandled updates and inbox rows with pending or ambiguous replies are kept.',
-  ),
-  telegram_replies: pruned(
-    'The deadline-driven telegram.prune job: sent replies whose dispatch is seven days old, at most 100 per run. Pending and sending replies are kept with their inbox row.',
-  ),
-  telegram_setups: pruned(
-    'The deadline-driven telegram.prune job: pairing setups at their stored 24-hour expiry, at most 100 per run.',
-  ),
   chatgpt_sign_in_attempts: pruned(
     'The deadline-driven credentials.chatgpt-attempt-expiry job deletes each attempt ten minutes after it ended or expired, at most 100 per run (POD-7999).',
   ),
   machine_pairing_codes: pruned(
     'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
   ),
-  telegram_poll_state: bounded('One current bot and poll cursor per configured workspace.'),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
   jobs: bounded(
     'The background job queue (POD-7291): one row per workspace, kind and key; a finished job leaves, a parked one stays until its reason is scheduled again.',
@@ -201,7 +191,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   memory_fact_evidence: bounded(
     'One row per write that made or kept a fact; deleted with its fact.',
   ),
-  telegram_chat_bindings: bounded('One row per person who bound a chat.'),
   machines: bounded('The fleet: one row per enrolled machine.'),
   repos: bounded('One row per repository checkout per machine.'),
   repo_prefixes: bounded('One row per repository.'),
@@ -226,9 +215,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   recap_watermarks: bounded('One watermark per reader per session.'),
   machine_setting_state: bounded(
     'One row per setting per machine; dropped with the setting when its scope is gone.',
-  ),
-  messaging_session_attachments: bounded(
-    'One attachment per session bound to a chat; deleted when unbound.',
   ),
 
   // ---- sessions and their per-session state ---------------------------------------
