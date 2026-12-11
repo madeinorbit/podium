@@ -239,14 +239,7 @@ export abstract class MachineReads {
     // keeps implicit routing useful without ever launching against a foreign path.
     // Repo ownership may disappear; keep these reads local to this placement,
     // never reuse a positive on a later request. Missing rows cannot match.
-    const reposByMachine = new Map(
-      await Promise.all(
-        machines.map(
-          async (machine) =>
-            [machine.id, await this.deps.store.repos.listRepos(machine.id)] as const,
-        ),
-      ),
-    )
+    const reposByMachine = await this.reposByMachine()
     const presence = await this.presenceNow()
     const byRepo = machines.find(
       (machine) =>
@@ -516,17 +509,24 @@ export abstract class MachineReads {
     }
   }
 
+  /** Every machine's registered roots, from ONE registry read (not one per machine). */
+  private async reposByMachine(): Promise<Map<MachineId, { path: string }[]>> {
+    const byMachine = new Map<MachineId, { path: string }[]>()
+    for (const repo of await this.deps.store.repos.listRepos()) {
+      const roots = byMachine.get(repo.machineId)
+      if (roots) roots.push(repo)
+      else byMachine.set(repo.machineId, [repo])
+    }
+    return byMachine
+  }
+
   /** Pick an online machine reporting the repo, or refuse through defaultMachine. */
   async pickMachineForRepo(_originUrl: string | undefined, cwd: string): Promise<MachineId> {
     const presence = await this.presenceNow()
     const online = presence.linkedIds()
     // A removed repo would make a retained positive unsafe. Resolve per pick;
     // absent repos and machines that disconnected during the read do not match.
-    const reposByMachine = new Map(
-      await Promise.all(
-        online.map(async (id) => [id, await this.deps.store.repos.listRepos(id)] as const),
-      ),
-    )
+    const reposByMachine = await this.reposByMachine()
     const byRepo = online.find(
       (id) =>
         presence.daemon(id) &&
