@@ -294,7 +294,6 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['mailSend'], spec('c', 'POD-8062')],
     [['answerQuestion'], spec('c', 'POD-8108')],
     [['start', 'addSession', 'addShell', 'refreshAssistant'], spec('c', 'POD-8068', 'POD-8161')],
-    [['integrate'], spec('f', 'POD-8264')],
     // The merge action and the worktree cleanup run on the machine (POD-8069 makes the cleanup
     // a machine command; POD-8126 was superseded by POD-8250).
     [['action', 'cleanup'], spec('c', 'POD-8069')],

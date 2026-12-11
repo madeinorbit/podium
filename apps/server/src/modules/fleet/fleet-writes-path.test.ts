@@ -31,6 +31,7 @@ import { userCommandPrincipal } from '../../command-principal'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { spanOpen } from '../../store/executor/executor'
+import { MACHINE_SETTINGS_NUDGE } from '../machine-settings/service'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { envelope, expectAppliedOnPath, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { isTargetRefused } from '../sync-write/registry'
@@ -261,13 +262,11 @@ describe('the fleet writes are on the sync write entry point', () => {
     const path = '/abs/origin-before-write'
     const originUrl = 'https://example.test/team/project.git'
     const asked: boolean[] = []
-    const delivered: boolean[] = []
-    const machineSettings = o.reg.modules.machineSettings
-    if (!machineSettings) throw new Error('machine settings not composed')
-    vi.spyOn(machineSettings, 'changed').mockImplementation(async () => {
-      delivered.push(spanOpen())
-      return 'sent'
-    })
+    const settingsNudge = async () =>
+      (await o.store.machineNudges.ofMachines([machineId])).find(
+        (row) => row.topic === MACHINE_SETTINGS_NUDGE,
+      )?.version ?? 0
+    const nudgedBefore = await settingsNudge()
     const scan = vi
       .spyOn(o.reg.modules.machineQueries, 'ask')
       .mockImplementation(async (_kind, _mid, request) => {
@@ -288,7 +287,9 @@ describe('the fleet writes are on the sync write entry point', () => {
     const reply = await submit(o, envelope(command, input, `m-origin-${command}`))
     expect(reply.outcome).toBe('applied')
     expect(asked).toEqual([false])
-    expect(delivered).toEqual([false])
+    // The changed registered repositories reach the daemon from a nudge row the write raised
+    // (POD-8196): the process holding the machine's link sends them.
+    expect(await settingsNudge()).toBeGreaterThan(nudgedBefore)
     expect(scan).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'checkout.scan' }),
       machineId,
