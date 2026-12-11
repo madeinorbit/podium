@@ -541,7 +541,15 @@ export type InteractionEvent = z.infer<typeof InteractionEvent>
 /** Answering is IDEMPOTENT: a second answer is a typed error, never a double
  *  action. Classifier-sourced asks make this load-bearing rather than pedantic. */
 export const InteractionAnswerOutcome = z.union([
-  z.object({ ok: z.literal(true) }),
+  z.object({
+    ok: z.literal(true),
+    /**
+     * ORDERED, NOT CONFIRMED (POD-8064): the answer is saved with the machine command that
+     * applies it on the session's machine. How it went is written on the question's row when
+     * that command ends.
+     */
+    ordered: z.literal(true).optional(),
+  }),
   z.object({
     ok: z.literal(false),
     /**
@@ -659,8 +667,12 @@ const INTERACTION_RECORD = {
    * the same distinction {@link TurnReceipt}'s fourth outcome draws and is here
    * for the same reason: a keystroke answer cannot prove it acted on the exact
    * menu it classified.
+   *
+   * `ordered` (POD-8064): the answer is saved and its `session.answer` machine command has not
+   * ended yet; the driver on the session's machine applies it. Every end of that command
+   * replaces it (by one of the others, or by reopening or retiring the ask).
    */
-  deliveredVia: z.enum(['menu', 'text', 'structured', 'unverified']).optional(),
+  deliveredVia: z.enum(['menu', 'text', 'structured', 'unverified', 'ordered']).optional(),
   expiredAt: z.string().datetime().optional(),
 } as const
 

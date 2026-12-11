@@ -388,11 +388,6 @@ export interface InboxAttentionPort {
     next: AgentRuntimeState
     observation?: AgentObservation
   }): void
-  answered(input: {
-    ownerUserId: UserId
-    sessionId: SessionId
-    attribution: Attribution
-  }): Promise<void>
   /** A queued input did not land: it failed (`unconfirmed: false`, never
    *  typed), or nobody can say whether it arrived (`unconfirmed: true`).
    *  Called inside the transaction that wrote the row's mark (POD-7911): the
@@ -1496,53 +1491,6 @@ export class SessionInbox {
       if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return
       await this.writePromptFailure(sessionId, head, promptFailure(head, reason, false, true))
     })
-  }
-
-  /**
-   * Answer an interaction through the caller's delivery — in production the
-   * runtime gateway's `answer`, which reaches the driver that owns the menu
-   * (POD-4427). The keystroke script this method used to type lives in the
-   * terminal driver now (`menuScriptFor`); the server never types menu keys.
-   *
-   * Admission (owner resolution, liveness, prepareSend) stays here: it is the
-   * transport's gate, not the driver's.
-   */
-  async deliverInteractionAnswer(
-    input: { sessionId: SessionId; principal: InboxPrincipalReference; writer: SessionWriter },
-    deliver: () => Promise<import('@podium/protocol').InteractionAnswerOutcome>,
-  ): Promise<import('@podium/protocol').InteractionAnswerOutcome> {
-    const session = this.deps.getSession(input.sessionId)
-    const ownerUserId = await this.deps.ownerOf(input.sessionId)
-    if (!session || !ownerUserId || (session.status !== 'live' && session.status !== 'starting')) {
-      return { ok: false, reason: 'expired' }
-    }
-    const origin =
-      input.principal.kind === 'user'
-        ? 'human'
-        : input.principal.kind === 'agent'
-          ? 'steward'
-          : 'system'
-    await this.deps.prepareSend(
-      input.writer,
-      input.sessionId,
-      input.principal.attribution,
-      'answer',
-      origin,
-    )
-    if (
-      this.deps.getSession(input.sessionId) !== session ||
-      (await this.deps.ownerOf(input.sessionId)) !== ownerUserId ||
-      (session.status !== 'live' && session.status !== 'starting')
-    )
-      return { ok: false, reason: 'expired' }
-    const result = await deliver()
-    if (result.ok)
-      await this.deps.attention.answered({
-        ownerUserId,
-        sessionId: input.sessionId,
-        attribution: input.principal.attribution,
-      })
-    return result
   }
 
   async answerAskUserQuestion(input: {

@@ -9,7 +9,7 @@
  * W5's headline claim is "permission/question events → W2 PendingInteractions
  * answered via REST". The DRIVER half is covered by the conformance corpus
  * against a real listener. The SERVER half — the seam W2 declared and W5 filled —
- * had no test at any level: `deliverStructured` and the `structuredDelivery`
+ * had no test at any level: the structured delivery port and the `structuredDelivery`
  * capability appeared in zero test files, and the live e2e deliberately does not
  * answer anything. So the composition surface → `InteractionService.answer` →
  * the runtime gateway → the daemon → the driver → `POST /permission/{id}/reply`
@@ -23,7 +23,7 @@
  */
 
 import type { SessionId } from '@podium/model'
-import { asSessionId } from '@podium/model'
+import { asMachineId, asSessionId } from '@podium/model'
 import type { InteractionAnswer, PendingInteraction } from '@podium/protocol'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
@@ -32,6 +32,7 @@ import { InteractionsRepository } from '../../store/interactions'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { stageASeam } from '../../test-support/stage-a-seam'
 import { SYSTEM_INBOX_PRINCIPAL } from '../sessions/inbox'
+import { driverInteractionId } from './identity'
 import { InteractionService, unsupportedAnswerReason } from './service'
 
 const SESSION = asSessionId('44444444-4444-4444-8444-444444444444')
@@ -56,19 +57,7 @@ interface Harness {
   published: string[]
 }
 
-function harness(
-  opts: {
-    structured?: boolean
-    structuredFails?: boolean
-    /** The driver's typed refusal, when the test is about which one it is. */
-    refusal?:
-      | 'already-answered'
-      | 'expired'
-      | 'unknown-interaction'
-      | 'not-yet-supported'
-      | 'partial-delivery'
-  } = {},
-): Harness {
+function harness(opts: { structured?: boolean } = {}): Harness {
   const delivered: Harness['delivered'] = []
   const keystrokes: Harness['keystrokes'] = []
   const published: string[] = []
@@ -98,12 +87,18 @@ function harness(
     ...(opts.structured === false
       ? {}
       : {
-          deliverStructured: async (input) => {
-            delivered.push(input)
-            if (opts.refusal) return { ok: false as const, reason: opts.refusal }
-            return opts.structuredFails
-              ? { ok: false as const, reason: 'delivery-failed' as const, detail: 'socket closed' }
-              : { ok: true as const }
+          // The driver's answers are `session.answer` machine commands (POD-8064): the order is
+          // what this seam sees; the driver's reply is the command's end
+          // (`answer-command.test.ts` holds the refusal table, one test per name).
+          driverAnswers: {
+            machineOf: async () => asMachineId('m-1'),
+            order: async (input) => {
+              delivered.push({
+                sessionId: input.row.sessionId as SessionId,
+                interactionId: driverInteractionId(input.row),
+                answer: input.answer,
+              })
+            },
           },
         }),
   })
@@ -155,7 +150,7 @@ describe('answering a structured ask', () => {
       answeredBy: 'human',
       principal: SYSTEM_INBOX_PRINCIPAL,
     })
-    expect(outcome.ok).toBe(true)
+    expect(outcome).toEqual({ ok: true, ordered: true })
     // The whole point: this session has no PTY. Typing digits at it would be
     // answering a menu that does not exist, and `deliverAnswerToSession` would
     // have had nowhere to send them.
@@ -163,9 +158,9 @@ describe('answering a structured ask', () => {
     expect(h.delivered).toHaveLength(1)
     expect(h.delivered[0]?.interactionId).toBe('per_live_1')
     expect(h.delivered[0]?.answer).toEqual({ kind: 'permission', decision: 'allow-once' })
-    // …and the row records HOW it was delivered, which is the audit trail a
-    // headless run is judged on.
-    expect((await h.service.get('per_live_1'))?.deliveredVia).toBe('structured')
+    // …and the row says the answer is ORDERED: its command's end writes how it was
+    // delivered, which is the audit trail a headless run is judged on.
+    expect((await h.service.get('per_live_1'))?.deliveredVia).toBe('ordered')
     expect((await h.service.get('per_live_1'))?.status).toBe('answered')
   })
 
@@ -186,92 +181,6 @@ describe('answering a structured ask', () => {
     // The ask stays OPEN, which is what keeps the session visibly blocked
     // instead of falsely resolved.
     expect((await h.service.get('per_live_1'))?.status).toBe('asked')
-  })
-
-  it('hands a delivery-failed ask BACK, and does not fall back to keystrokes', async () => {
-    const h = harness({ structuredFails: true })
-    await h.service.ask({ interaction: protocolAsk() })
-    const outcome = await h.service.answer({
-      id: 'per_live_1',
-      answer: { kind: 'permission', decision: 'deny' },
-      answeredBy: 'human',
-      principal: SYSTEM_INBOX_PRINCIPAL,
-    })
-    // REVERSED DELIBERATELY (POD-2414 re-verdict, P0/1). This pin used to
-    // require `ok: true` with the row left answered/unverified. That reading is
-    // the opposite of the contract it pins: `InteractionAnswerOutcome` says of
-    // `delivery-failed` that "the capability is there and the REPLY failed to
-    // reach the provider — a retry is exactly the right response. The ask stays
-    // OPEN either way, which is what keeps a session visibly blocked instead of
-    // falsely resolved." opencode, its first producer, likewise leaves the
-    // request in its own interaction map when the REST reply throws.
-    //
-    // Resolving it instead removed the only surface a still-blocked
-    // server-family session had — the exact bug this aggregate exists to
-    // prevent, committed by the aggregate. Note the sibling test above already
-    // holds this line for `not-yet-supported`; the two reasons differ in whether
-    // a RETRY is worth it, not in whether the ask survives.
-    expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
-    expect((await h.service.get('per_live_1'))?.status).toBe('asked')
-    // NEVER a keystroke fallback: a session with no terminal cannot be typed at,
-    // and degrading to it would report an answer that reached nothing.
-    expect(h.keystrokes).toHaveLength(0)
-  })
-
-  /**
-   * THE REFUSAL TABLE, ARM BY ARM (POD-2414 re-verdict, P0/1).
-   *
-   * These reasons are not degrees of confidence in one outcome — they are
-   * different facts, and collapsing them to a boolean got the two dangerous
-   * cases backwards at once. One test per arm so a future collapse cannot pass.
-   */
-  it('retires the row when the driver says the request is already answered', async () => {
-    const h = harness({ refusal: 'already-answered' })
-    await h.service.ask({ interaction: protocolAsk() })
-    const outcome = await h.service.answer({
-      id: 'per_live_1',
-      answer: { kind: 'permission', decision: 'allow-once' },
-      answeredBy: 'human',
-      principal: SYSTEM_INBOX_PRINCIPAL,
-    })
-    expect(outcome).toMatchObject({ ok: false, reason: 'already-answered' })
-    // SUPERSEDED, not expired: somebody reached it first, which is a different
-    // fact from the session ending underneath it — and the one the operator
-    // needs, because their answer was late rather than wasted.
-    expect((await h.service.get('per_live_1'))?.status).toBe('superseded')
-  })
-
-  it('retires the row as expired when the driver says the request expired', async () => {
-    const h = harness({ refusal: 'expired' })
-    await h.service.ask({ interaction: protocolAsk() })
-    const outcome = await h.service.answer({
-      id: 'per_live_1',
-      answer: { kind: 'permission', decision: 'allow-once' },
-      answeredBy: 'human',
-      principal: SYSTEM_INBOX_PRINCIPAL,
-    })
-    expect(outcome).toMatchObject({ ok: false, reason: 'expired' })
-    expect((await h.service.get('per_live_1'))?.status).toBe('expired')
-  })
-
-  it('does NOT manufacture an open ask from unknown-interaction', async () => {
-    const h = harness({ refusal: 'unknown-interaction' })
-    await h.service.ask({ interaction: protocolAsk() })
-    const outcome = await h.service.answer({
-      id: 'per_live_1',
-      answer: { kind: 'permission', decision: 'allow-once' },
-      answeredBy: 'human',
-      principal: SYSTEM_INBOX_PRINCIPAL,
-    })
-    expect(outcome).toMatchObject({ ok: false, reason: 'unknown-interaction' })
-    // THE ROW STAYS CLAIMED. The driver does not have the request, which is
-    // equally consistent with never having had it and with having retired it a
-    // moment ago. Reopening on that can resurrect a card after a session exit
-    // has already failed to close its answered form — a permanently open ask
-    // with nothing able to accept it. Answered/unverified is the one statement
-    // true either way.
-    expect((await h.service.get('per_live_1'))?.status).toBe('answered')
-    expect((await h.service.get('per_live_1'))?.deliveredVia).toBe('unverified')
   })
 
   it('is idempotent — a second answer is refused, not re-delivered', async () => {
@@ -311,23 +220,4 @@ describe('the refusal predicate', () => {
       ),
     ).toContain('POD-707')
   })
-})
-
-it('keeps partial delivery unverified and refuses a second application', async () => {
-  const h = harness({ refusal: 'partial-delivery' })
-  await h.service.ask({ interaction: protocolAsk() })
-  const input = {
-    id: 'per_live_1',
-    answer: { kind: 'permission' as const, decision: 'allow-once' as const },
-    answeredBy: 'human' as const,
-    principal: SYSTEM_INBOX_PRINCIPAL,
-  }
-  expect(await h.service.answer(input)).toMatchObject({ ok: false, reason: 'partial-delivery' })
-  expect(await h.service.get(input.id)).toMatchObject({
-    status: 'answered',
-    deliveredVia: 'unverified',
-  })
-  expect(await h.service.answer(input)).toEqual({ ok: false, reason: 'already-answered' })
-  expect(h.delivered).toHaveLength(1)
-  expect(h.keystrokes).toHaveLength(0)
 })

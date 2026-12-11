@@ -98,6 +98,7 @@ import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
+import { answerMachineOf, orderAnswerCommand } from './modules/interactions/answer-command'
 import { InteractionService } from './modules/interactions/service'
 import { IssueSessionRows } from './modules/issue-session-rows'
 import { DurableIssueAccessIndex } from './modules/issues/access-index'
@@ -1755,7 +1756,31 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     deliverNativeMenu: async (input) => await ports.answers.call.deliverNativeMenu(input),
     contractRouted: async (sessionId) => await ports.answers.call.contractRouted(sessionId),
-    deliverStructured: async (input) => await ports.answers.call.deliverStructured(input),
+    // A driver's answer is the machine command `session.answer`, created with the claim
+    // (POD-8064): rows only, so this process serves it whoever holds the machine's link.
+    transact: async (work) => await store.transact(work),
+    driverAnswers: {
+      machineOf: async (sessionId) => await answerMachineOf(store, sessionId),
+      order: async (input) => {
+        const sessionId = input.row.sessionId
+        await orderAnswerCommand(store, { ...input, now: now() })
+        // What a send into the session writes (`prepareInboxSend`): activity ends every
+        // person's snooze of it, and a PERSON answering moves the conversation past its offer.
+        const writer = writes.system('interactions.answer')
+        if (await store.sessions.hasAnySnooze(sessionId)) {
+          await writer.commit({
+            write: async (scope) => await store.sessions.clearAllSnoozes(scope, sessionId),
+          })
+        }
+        if (input.principal.kind === 'user') await sessionColumns.clearOffer(writer, sessionId)
+        await store.events.appendEvent({
+          ts: new Date(now()).toISOString(),
+          kind: 'session.inbox.answer',
+          subject: sessionId,
+          payload: { sessionId, attribution: input.principal.attribution },
+        })
+      },
+    },
   })
 
   // ---- the dock's shells ----

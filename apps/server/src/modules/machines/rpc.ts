@@ -6,7 +6,6 @@ import type {
   DesktopActionResult,
   DesktopResultMessage,
   DirListResultMessage,
-  InteractionAnswerOutcome,
   ObservationInputOrigin,
   RepoChangeOp,
   ServerBindHost,
@@ -124,7 +123,7 @@ const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 const DESKTOP_TIMEOUT_MS = 25_000
 const SERVER_TRANSFER = daemonRequestKind<Payload<ServerTransferResultMessage>>('st')
 const SERVER_ENDPOINT = daemonRequestKind<Payload<ServerEndpointResultMessage>>('sm')
-// AGENT RUNTIME CONTRACT (POD-1761 W3). Five correlated verbs against a flagged
+// AGENT RUNTIME CONTRACT (POD-1761 W3). Correlated verbs against a flagged
 // session's driver. They are ordinary RPC families because that is exactly what
 // they are — nothing about the contract needed a new transport, which is the
 // point of putting it in FRONT of the existing stack rather than beside it.
@@ -132,7 +131,6 @@ const RUNTIME_STAGE_ATTACHMENT =
   daemonRequestKind<Payload<RuntimeStageAttachmentResultMessage>>('rt')
 const RUNTIME_SEND = daemonRequestKind<TurnReceipt>('rs')
 const RUNTIME_LIFECYCLE = daemonRequestKind<Payload<RuntimeLifecycleResultMessage>>('rl')
-const RUNTIME_ANSWER = daemonRequestKind<InteractionAnswerOutcome>('ra')
 
 /** How ONE reply frame settles: pick the family, project the payload, hand both
  *  to the correlator along with the machine that answered. */
@@ -174,8 +172,6 @@ const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
     void broker.settle(RUNTIME_SEND, msg.requestId, machineId, msg.receipt),
   runtimeLifecycleResult: (broker, machineId, msg) =>
     void broker.settle(RUNTIME_LIFECYCLE, msg.requestId, machineId, payloadOf(msg)),
-  runtimeAnswerResult: (broker, machineId, msg) =>
-    void broker.settle(RUNTIME_ANSWER, msg.requestId, machineId, msg.outcome),
 }
 
 /**
@@ -405,34 +401,6 @@ export class DaemonRpcService {
               refusal: { reason: 'not_running' as const, detail: 'the machine is offline' },
             }
           : unanswered(),
-    )
-  }
-
-  async runtimeAnswer(
-    input: {
-      sessionId: SessionId
-      interactionId: string
-      principal?: { kind: 'user' | 'agent' | 'system'; ref: string }
-      answer: Record<string, unknown>
-    },
-    machineId: MachineId,
-  ): Promise<InteractionAnswerOutcome> {
-    return await this.request(
-      RUNTIME_ANSWER,
-      RUNTIME_VERB_TIMEOUT_MS,
-      // A timeout is not "already answered" and not "expired": the ask may still
-      // be open and unanswered, which is exactly `unknown-interaction` from this
-      // side's point of view — we do not know that it is there.
-      () => ({ ok: false as const, reason: 'unknown-interaction' as const }),
-      (requestId) => ({
-        type: 'runtimeAnswerRequest',
-        requestId,
-        sessionId: input.sessionId,
-        interactionId: input.interactionId,
-        principal: input.principal,
-        answer: input.answer,
-      }),
-      machineId,
     )
   }
 

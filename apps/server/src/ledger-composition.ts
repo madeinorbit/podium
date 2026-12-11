@@ -57,6 +57,9 @@ import './modules/sessions/run-command'
 // A queued message's delivery and withdraw (POD-8062): created by any role (the api queues, the
 // background worker retries), handed over and ended by the machine process.
 import './modules/sessions/deliver-command'
+// An answer to an agent's question applied by the session's driver (POD-8064): created with the
+// question's claim by any process that answers, ended wherever its end arrives.
+import './modules/interactions/answer-command'
 // A deleted session's end on its machine (POD-8066): created by whichever process deletes the
 // session (an api request, the machine's own report, a sign-in's end), ended wherever it ends.
 import './modules/sessions/session-remove-command'

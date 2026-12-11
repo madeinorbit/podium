@@ -120,7 +120,6 @@ function harness(
     },
     attention: {
       stateChanged: vi.fn(),
-      answered: vi.fn(),
       promptFailed: async (input: unknown) => {
         promptFailed.push(input)
       },

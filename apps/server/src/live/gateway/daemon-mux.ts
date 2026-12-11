@@ -174,7 +174,6 @@ const DISPATCH: Dispatcher = {
   runtimeStageAttachmentResult: toRpc,
   runtimeSendResult: toRpc,
   runtimeLifecycleResult: toRpc,
-  runtimeAnswerResult: toRpc,
 
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),

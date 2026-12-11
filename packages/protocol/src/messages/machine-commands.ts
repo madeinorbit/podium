@@ -29,7 +29,15 @@
  * enum would make an older daemon drop the frame and stop its mark for good.
  */
 
-import { AgentKind, IssueIdField, RepoIdField, ResumeRef, SessionIdField } from '@podium/model'
+import {
+  AgentKind,
+  Attribution,
+  IssueIdField,
+  RepoIdField,
+  ResumeRef,
+  SessionIdField,
+} from '@podium/model'
+import { InteractionAnsweredBy } from '@podium/model/pending-interaction'
 import { z } from 'zod'
 import { ApprovalChannelTarget } from './approvals'
 import { DesktopBrowserSummary, DesktopPerson } from './desktop'
@@ -130,6 +138,7 @@ export const MACHINE_COMMAND_KINDS = [
   'handoff.commit',
   'handoff.abort',
   'chatgpt.listen',
+  'session.answer',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -480,6 +489,41 @@ export const SessionRetractCommandResult = z.object({
   tooLate: z.enum(['typing', 'delivered', 'failed']).optional(),
 })
 export type SessionRetractCommandResult = z.infer<typeof SessionRetractCommandResult>
+
+/** The longest driver's detail a `session.answer` result keeps. */
+export const SESSION_ANSWER_DETAIL_MAX = 2_000
+
+/**
+ * THE BODY OF A `session.answer` COMMAND (POD-8064): the driver of the session applies the
+ * answer `answer` to its ask `interactionId` (the driver's own id of the ask). The server creates
+ * it in the transaction that claims the question row `rowId`; `answeredAt` and `answeredBy` name
+ * that claim, so the command's end changes the row only while the claim is still this one.
+ * `principal` is who the driver says answered; `attribution` names them on the session's
+ * answer event. The answer may hold a person's text: the body is emptied when the command ends.
+ * The partition is the session.
+ */
+export const SessionAnswerCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  interactionId: z.string().min(1).max(512),
+  rowId: z.string().min(1).max(512),
+  answeredAt: z.string().min(1).max(64),
+  answeredBy: InteractionAnsweredBy,
+  answer: z.record(z.string(), z.unknown()),
+  principal: z.object({ kind: z.enum(['user', 'agent', 'system']), ref: z.string().max(512) }),
+  attribution: Attribution,
+})
+export type SessionAnswerCommandBody = z.infer<typeof SessionAnswerCommandBody>
+
+/**
+ * How a `session.answer` command ended on the machine. A refusal is the command's reason (the
+ * driver's own name: `delivery-failed`, `not-yet-supported`, `already-answered`, `expired`,
+ * `unknown-interaction`, `partial-delivery`); `detail` is the driver's words, cut to
+ * {@link SESSION_ANSWER_DETAIL_MAX} characters.
+ */
+export const SessionAnswerCommandResult = z.object({
+  detail: z.string().max(SESSION_ANSWER_DETAIL_MAX).optional(),
+})
+export type SessionAnswerCommandResult = z.infer<typeof SessionAnswerCommandResult>
 
 /** A GitHub repository as `owner/name`, the form `gh repo clone` takes. */
 export const GITHUB_REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u

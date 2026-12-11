@@ -211,7 +211,6 @@ export const CONTROL_PLANE_CLASS = {
   // in `./runtime.ts`'s header.
   runtimeStageAttachmentRequest: 'control.command',
   runtimeSendRequest: 'control.command',
-  runtimeAnswerRequest: 'control.command',
   runtimeLifecycleRequest: 'control.command',
   /** Sticky model/effort on a running session (POD-3081). A correlated
    *  request/reply like every other session verb: a lost one is a failed RPC the
@@ -322,7 +321,6 @@ export const DAEMON_PLANE_CLASS = {
   // so this correction is entity truth rather than a lossy live-stream hint.
   runtimeQueueDrainAbandoned: 'control.entity',
   runtimeLifecycleResult: 'control.command',
-  runtimeAnswerResult: 'control.command',
   /**
    * DURABLE-SYNCED, and W1's argument for it is now backed by a durable row
    * (POD-2023). "A blocking ask nobody recovers is exactly the stuck session §4

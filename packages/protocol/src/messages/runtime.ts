@@ -21,11 +21,7 @@ import {
   TranscriptItemRef,
 } from '@podium/model'
 import { z } from 'zod'
-import {
-  InteractionAnswerOutcome,
-  InteractionEvent,
-  PendingInteraction,
-} from './runtime-interactions'
+import { InteractionEvent, PendingInteraction } from './runtime-interactions'
 import { ObservationInputOrigin, ObservationProvenance, ProviderCursor } from './runtime-state'
 import { AccessField } from './session-access'
 
@@ -913,16 +909,6 @@ export type RuntimeStageAttachmentRequestMessage = z.infer<
   typeof RuntimeStageAttachmentRequestMessage
 >
 
-export const RuntimeAnswerRequestMessage = z.object({
-  type: z.literal('runtimeAnswerRequest'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  interactionId: z.string().min(1),
-  principal: z.object({ kind: z.enum(['user', 'agent', 'system']), ref: z.string() }).optional(),
-  answer: z.record(z.string(), z.unknown()),
-})
-export type RuntimeAnswerRequestMessage = z.infer<typeof RuntimeAnswerRequestMessage>
-
 export const RuntimeLifecycleRequestMessage = z.object({
   type: z.literal('runtimeLifecycleRequest'),
   requestId: z.string(),
@@ -1095,7 +1081,6 @@ export type RuntimeWatchMessage = z.infer<typeof RuntimeWatchMessage>
 export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   RuntimeStageAttachmentRequestMessage,
   RuntimeSendRequestMessage,
-  RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
@@ -1227,14 +1212,6 @@ export const RuntimeLifecycleResultMessage = z.object({
 })
 export type RuntimeLifecycleResultMessage = z.infer<typeof RuntimeLifecycleResultMessage>
 
-export const RuntimeAnswerResultMessage = z.object({
-  type: z.literal('runtimeAnswerResult'),
-  requestId: z.string(),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  outcome: InteractionAnswerOutcome,
-})
-export type RuntimeAnswerResultMessage = z.infer<typeof RuntimeAnswerResultMessage>
-
 /**
  * daemon → server: the ask that opens an interaction's durable life.
  *
@@ -1278,7 +1255,6 @@ export const RuntimeDaemonMessage = z.discriminatedUnion('type', [
   RuntimeSendResultMessage,
   RuntimeQueueDrainAbandonedMessage,
   RuntimeLifecycleResultMessage,
-  RuntimeAnswerResultMessage,
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
@@ -1303,7 +1279,6 @@ export type RuntimeMessage = z.infer<typeof RuntimeMessage>
 export const RUNTIME_FRAME_TYPES = [
   'runtimeStageAttachmentRequest',
   'runtimeSendRequest',
-  'runtimeAnswerRequest',
   'runtimeLifecycleRequest',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
@@ -1312,7 +1287,6 @@ export const RUNTIME_FRAME_TYPES = [
   'runtimeSendResult',
   'runtimeQueueDrainAbandoned',
   'runtimeLifecycleResult',
-  'runtimeAnswerResult',
   'runtimeInteractionAsked',
   'runtimeEvent',
   'runtimeFineEvent',

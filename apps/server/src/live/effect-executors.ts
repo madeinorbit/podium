@@ -14,6 +14,7 @@ import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import { registerDiscoveryEffects } from '../modules/fleet/discovery-effects'
 import { registerServerMoveEffect } from '../modules/fleet/server-move-effect'
 import { registerMachineUpdateEffect } from '../modules/fleet/update-effect'
+import { awaitAnswerSettled } from '../modules/interactions/answer-command'
 import {
   type DeliverMenuText,
   registerSessionAnswerEffect,
@@ -72,6 +73,9 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
     store,
     users: store.users,
     deliverMenuText: deps.deliverMenuText,
+    // The wait on a `session.answer` command's end (POD-8064): its question row's change.
+    awaitAnswer: async (rowId, timeoutMs, signal) =>
+      await awaitAnswerSettled(store, rowId, timeoutMs, signal),
   })
   // Moving a session to another machine (POD-6422).
   registerSessionHandoffEffect({ modules, users: store.users, store })

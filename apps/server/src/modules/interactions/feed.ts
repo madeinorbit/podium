@@ -30,7 +30,8 @@
  * ---------------------------------------------------------------------------
  * THE OPEN SET IS A QUERY, NOT A MEMORY (POD-6766, design POD-6253 §1)
  * ---------------------------------------------------------------------------
- * What the feed carries is `status = 'asked'` in `pending_interactions`, the
+ * What the feed carries is `status = 'asked'` in `pending_interactions`, and an
+ * answer still `ordered` (its `session.answer` command has not ended, POD-8064), the
  * same read the record builder streams. The publisher keeps no copy of it: a
  * row that changed is named, and the Authority builds an open ask as an
  * `upsert` and a closed ask as a `remove`. The repository captures every change
@@ -57,13 +58,20 @@ export interface InteractionFeedDeps {
   readonly ledger: Pick<LedgerWriter, 'commit'>
 }
 
+/**
+ * Whether the row is a record of the feed: an open ask, or an answer that waits for its
+ * `session.answer` command (POD-8064). The record source's `rows` says the same in SQL.
+ */
+export const onFeed = (row: Pick<InteractionRow, 'status' | 'deliveredVia'>): boolean =>
+  row.status === 'asked' || (row.status === 'answered' && row.deliveredVia === 'ordered')
+
 /** The feed's records for these rows: the open ones, keyed by row id. */
 export function openInteractionRecords(
   rows: readonly InteractionRow[],
   toWire: (row: InteractionRow) => PendingInteractionWire,
 ): { id: string; value: PendingInteractionWire }[] {
   return rows
-    .filter((row) => row.status === 'asked')
+    .filter((row) => onFeed(row))
     .map((row) => ({ id: interactionRowId(row.sessionId, row.id), value: toWire(row) }))
 }
 

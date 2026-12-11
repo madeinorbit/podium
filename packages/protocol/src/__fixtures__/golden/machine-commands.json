@@ -2352,6 +2352,182 @@
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
     },
     {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "policy",
+        "answer": {},
+        "principal": {
+          "kind": "user",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "user",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": null
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"policy\",\"answer\":{},\"principal\":{\"kind\":\"user\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":null}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "policy",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "user",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "user",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"policy\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"user\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "superagent",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "agent",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "agent",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {
+        "answeredBy": {
+          "wire": "superagent",
+          "parsed": "agent"
+        }
+      },
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"agent\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"agent\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm2",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "human",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "system",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "machine",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"human\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"system\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandBody",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "interactionId": "interactionId",
+        "rowId": "rowId",
+        "answeredAt": "answeredAt",
+        "answeredBy": "agent",
+        "answer": {
+          "answer.key": {
+            "unknownFixture": "answer.answer.key"
+          }
+        },
+        "principal": {
+          "kind": "system",
+          "ref": "principal.ref"
+        },
+        "attribution": {
+          "actor": {
+            "kind": "system",
+            "job": "attribution.actor.job"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"interactionId\":\"interactionId\",\"rowId\":\"rowId\",\"answeredAt\":\"answeredAt\",\"answeredBy\":\"agent\",\"answer\":{\"answer.key\":{\"unknownFixture\":\"answer.answer.key\"}},\"principal\":{\"kind\":\"system\",\"ref\":\"principal.ref\"},\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "SessionAnswerCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "SessionAnswerCommandResult",
+      "variant": "full",
+      "wire": {
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"detail\":\"detail\"}"
+    },
+    {
       "schema": "SessionCompactCommandBody",
       "variant": "minimal",
       "wire": {

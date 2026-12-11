@@ -3681,18 +3681,6 @@ export class SessionRegistry {
       // `hasBoundDriver` (POD-3739).
       contractRouted: async (sessionId) =>
         sessionsSvc.sessions.get(sessionId)?.hasBoundDriver === true,
-      // STRUCTURED DELIVERY (POD-2023): the reply over the driver's own protocol.
-      deliverStructured: async (input) =>
-        await sessionsSvc.inbox.deliverInteractionAnswer(
-          { ...input, writer: sessionsSvc.serverWriter },
-          () =>
-            sessionsSvc.runtimeGateway.answer({
-              sessionId: input.sessionId,
-              interactionId: input.interactionId,
-              principal: { kind: input.principal.kind, ref: input.principal.principalRef },
-              answer: input.answer as unknown as Record<string, unknown>,
-            }),
-        ),
       // Tray answer delivery (issue #53): the shared answer_question matching path, with text
       // fallback (POD-4846). The caller's reach was checked from rows before this.
       answerSessionQuestion: async (writer, sessionId, answer, caller) => {

@@ -4,7 +4,7 @@ import { deadLetterDeliveryLine, isMessageRecordAttention } from '@podium/model'
 import { machinePathBasename } from '@podium/model/browser'
 import { omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
-import { pendingInteractionCard } from './notice-card'
+import { answerSentNote, isAnswerSent, pendingInteractionCard } from './notice-card'
 import type { NoticeRows } from './notice-schema'
 import type { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
@@ -54,7 +54,10 @@ export class NoticeMessage implements MessageNotice {
 }
 export class NoticeInteraction implements PendingInteractionCard {
   readonly id: string
-  constructor(readonly interaction: PendingInteractionModel) {
+  constructor(
+    readonly interaction: PendingInteractionModel,
+    private readonly pool?: MobxPool,
+  ) {
     this.id = interaction.id
   }
   @lazy private get card() {
@@ -76,6 +79,17 @@ export class NoticeInteraction implements PendingInteractionCard {
     return this.card.actions
   }
   @lazy get note() {
+    // An answer on its way (POD-8064) waits for the session's machine while that machine is known
+    // to be offline; the session is read once it is here.
+    if (isAnswerSent(this.interaction) && this.pool !== undefined) {
+      const id = this.interaction.sessionId
+      if (this.pool.resident('session', id) === 'resident') {
+        const session = this.pool.sessionObject(id)
+        return answerSentNote(
+          session.reconnecting ? (session.machineName ?? 'its machine') : undefined,
+        )
+      }
+    }
     return this.card.note
   }
   @lazy get surface() {
@@ -86,7 +100,7 @@ class Notices {
   constructor(private readonly pool: MobxPool) {}
   readonly message = companion((message: MessageModel) => new NoticeMessage(message, this.pool))
   readonly interaction = companion(
-    (interaction: PendingInteractionModel) => new NoticeInteraction(interaction),
+    (interaction: PendingInteractionModel) => new NoticeInteraction(interaction, this.pool),
   )
 }
 export function noticeCompanions(pool: MobxPool) {
@@ -152,7 +166,8 @@ export function noticeInteractions(pool: MobxPool, sessionId: string) {
     for (const id of index.interactions) {
       const row = omitGone(pool.model('pendingInteraction', id))
       if (row === LOADING) pending++
-      else if (row?.status === 'asked') rows.push(row)
+      // An open ask, or an answer on its way to the machine (POD-8064).
+      else if (row?.status === 'asked' || (row !== undefined && isAnswerSent(row))) rows.push(row)
     }
   // Notice cards previously started in ID order; keep that timestamp tie rule
 

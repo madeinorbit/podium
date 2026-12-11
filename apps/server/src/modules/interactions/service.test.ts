@@ -10,7 +10,9 @@
 import {
   type AgentRuntimeState,
   asIssueId,
+  asMachineId,
   asSessionId,
+  type MachineId,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -22,8 +24,9 @@ import { type InteractionRow, InteractionsRepository } from '../../store/interac
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
 import { stageASeam } from '../../test-support/stage-a-seam'
-import type { InboxPrincipalReference } from '../sessions/inbox'
 import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
+import type { InboxPrincipalReference } from '../sessions/inbox'
+import { driverInteractionId } from './identity'
 import { InteractionService } from './service'
 
 /** A literal rather than the exported `SYSTEM_INBOX_PRINCIPAL`: importing that
@@ -93,7 +96,7 @@ function harness(
   options: {
     delivery?: (answer: string) => AnswerDeliveryResult
     transcript?: unknown[]
-    /** Wire a structured delivery route — the seam a protocol driver fills. */
+    /** Wire the driver's answers (`session.answer` commands, POD-8064): each order is recorded. */
     structured?: boolean
     /** Sessions whose delivery is routed through the runtime contract, as the
      *  composition root answers it (POD-3986, universal since POD-4280). */
@@ -137,17 +140,7 @@ function harness(
     ...(options.driverFamily !== undefined
       ? { driverFamilyForSession: () => options.driverFamily }
       : {}),
-    ...(options.structured
-      ? {
-          deliverStructured: async (input: { interactionId: string; answer: unknown }) => {
-            answeredThroughContract.push({
-              interactionId: input.interactionId,
-              answer: input.answer,
-            })
-            return { ok: true as const }
-          },
-        }
-      : {}),
+    ...(options.structured ? { driverAnswers: orderedAnswers(answeredThroughContract) } : {}),
     ...(options.contractRouted !== undefined
       ? { contractRouted: () => options.contractRouted === true }
       : {}),
@@ -165,6 +158,23 @@ function harness(
       : {}),
   })
   return { svc, store, published, delivered, typedAtMenu, answeredThroughContract }
+}
+
+/**
+ * The driver's answers as the composition wires them, minus the store: every session runs on
+ * `m-1`, and each order (the claim's `session.answer` command) is recorded with the driver's id.
+ */
+function orderedAnswers(
+  orders: Array<{ interactionId: string; answer: unknown }>,
+  opts: { machine?: MachineId | undefined; refuse?: Error } = { machine: asMachineId('m-1') },
+): NonNullable<ConstructorParameters<typeof InteractionService>[0]['driverAnswers']> {
+  return {
+    machineOf: async () => opts.machine,
+    order: async (input) => {
+      if (opts.refuse) throw opts.refuse
+      orders.push({ interactionId: driverInteractionId(input.row), answer: input.answer })
+    },
+  }
 }
 
 const answerAs = async (svc: InteractionService, id: string, text: string) =>
@@ -574,11 +584,13 @@ describe('InteractionService — the default answer table', () => {
       answeredBy: 'policy',
       principal: PRINCIPAL,
     })
-    expect(outcome).toEqual({ ok: true })
+    // Ordered, not confirmed (POD-8064): the driver applies it as a machine command.
+    expect(outcome).toEqual({ ok: true, ordered: true })
     expect(await svc.get('ixn_recovery')).toMatchObject({
       status: 'answered',
       answeredBy: 'policy',
       answer: { choice: 'full-resume' },
+      deliveredVia: 'ordered',
     })
   })
 
@@ -870,51 +882,116 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     expect(delivered).toEqual(['Continue where you left off.'])
   })
 
-  it('a PROVEN structured refusal reopens the ask instead of dropping it', async () => {
-    // P1/4. The driver said it did not apply the answer, so its request is
-    // still open — leaving the row resolved hides a session that is blocked.
+  it("a driver's answer is ORDERED: the claim and its command, nothing awaited", async () => {
+    // POD-8064. What the driver then says is the command's end (`answer-command.test.ts`): a
+    // proven refusal reopens the row there, exactly as the old round trip did here.
+    const { svc: service, answeredThroughContract: orders } = harness({ structured: true })
+    await service.ask({
+      interaction: {
+        id: 'ixn_structured',
+        sessionId: S,
+        kind: 'question',
+        payload: { v: 1, questions: [] },
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    })
+    const answer = { kind: 'question' as const, selections: [{ optionIndices: [1] }] }
+    expect(
+      await service.answer({
+        id: 'ixn_structured',
+        answer,
+        answeredBy: 'human',
+        principal: PRINCIPAL,
+      }),
+    ).toEqual({ ok: true, ordered: true })
+    expect(orders).toEqual([{ interactionId: 'ixn_structured', answer }])
+    expect(await service.get('ixn_structured')).toMatchObject({
+      status: 'answered',
+      deliveredVia: 'ordered',
+    })
+    // A second answer loses the claim and orders nothing.
+    expect(
+      await service.answer({
+        id: 'ixn_structured',
+        answer,
+        answeredBy: 'human',
+        principal: PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: 'already-answered' })
+    expect(orders).toHaveLength(1)
+  })
+
+  it('an order the mechanism refuses rolls the claim back: the ask stays open', async () => {
     const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let clock = 0
-    const published: InteractionRow[] = []
+    const queries = legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
+    const store = new InteractionsRepository(queries)
     const service = new InteractionService({
       store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async (row) => {
-        published.push(row)
-      },
+      now: () => '2026-08-14T00:00:10.000Z',
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => ({ items: [] }),
       policyPrincipal: () => PRINCIPAL,
-      deliverStructured: async () => ({ ok: false, reason: 'not-yet-supported' }),
+      transact: async (work) => await queries.createOrJoinTransaction(work),
+      driverAnswers: orderedAnswers([], {
+        machine: asMachineId('m-1'),
+        refuse: new Error('16 commands already wait in session:ses_1'),
+      }),
     })
     await service.ask({
       interaction: {
-        id: 'ixn_structured_refused',
+        id: 'ixn_refused',
         sessionId: S,
-        kind: 'permission',
-        payload: { v: 1, toolName: 'edit', canAlwaysAllow: false },
+        kind: 'question',
+        payload: { v: 1, questions: [] },
         source: 'protocol',
         answerable: 'structured',
       },
     })
     const outcome = await service.answer({
-      id: 'ixn_structured_refused',
-      answer: { kind: 'permission', decision: 'allow-once' },
+      id: 'ixn_refused',
+      answer: { kind: 'question', selections: [{ optionIndices: [1] }] },
       answeredBy: 'human',
       principal: PRINCIPAL,
     })
-    expect(outcome.ok).toBe(false)
-    // The DRIVER'S OWN reason, not one word for every refusal (POD-2414
-    // re-verdict, P0/1): a surface renders a permanent limitation differently
-    // from a lost reply, and only one of the two is worth retrying.
-    expect(outcome.ok === false && outcome.reason).toBe('not-yet-supported')
-    expect(await service.get('ixn_structured_refused')).toMatchObject({ status: 'asked' })
-    expect(published.at(-1)).toMatchObject({ status: 'asked' })
+    expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
+    expect(outcome.ok === false && outcome.detail).toContain('16 commands already wait')
+    expect(await service.get('ixn_refused')).toMatchObject({ status: 'asked' })
   })
 
+  it('a session that runs nowhere: the claim retires `expired`, as the old delivery said', async () => {
+    const { store } = harness()
+    const service = new InteractionService({
+      store,
+      now: () => '2026-08-14T00:00:10.000Z',
+      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
+      readTranscript: async () => ({ items: [] }),
+      policyPrincipal: () => PRINCIPAL,
+      driverAnswers: orderedAnswers([], { machine: undefined }),
+    })
+    await service.ask({
+      interaction: {
+        id: 'ixn_nowhere',
+        sessionId: S,
+        kind: 'question',
+        payload: { v: 1, questions: [] },
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    })
+    expect(
+      await service.answer({
+        id: 'ixn_nowhere',
+        answer: { kind: 'question', selections: [{ optionIndices: [1] }] },
+        answeredBy: 'human',
+        principal: PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: 'expired' })
+    expect(await service.get('ixn_nowhere')).toMatchObject({
+      status: 'expired',
+      deliveredVia: 'unverified',
+    })
+  })
   it('a slow question read cannot strand a card on a session that moved on', async () => {
     // THE INTERLEAVING, DRIVEN (POD-2414 re-verdict, P1/5). Synthesizing a
     // question awaits the transcript, and the bus that calls this discards the
@@ -1062,37 +1139,12 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     ])
   })
 
-  it('a policy answer overtaken by a turn boundary does NOT reopen', async () => {
-    // P1/5. The row is `answered` while delivery is in flight, so no closer can
-    // supersede it; without the in-flight guard the reopen put a blocked card
-    // back on a session that had demonstrably moved on.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let clock = 0
-    let service!: InteractionService
-    service = new InteractionService({
-      store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async () => {},
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      // The turn boundary lands WHILE this delivery is in flight, and the
-      // round-trip then THROWS — an unproven failure, which is the one that
-      // reaches the policy reopen. (A typed refusal is proven and reopens on
-      // its own path; that is the test above.)
-      deliverStructured: async () => {
-        await service.onTurnEvent({
-          sessionId: S,
-          at: '2026-08-14T00:00:30.000Z',
-          ev: { ev: 'started', turnEpoch: 2, origin: 'human' },
-        })
-        throw new Error('the reply never came back')
-      },
-    })
-    await service.ask({
+  it('a turn boundary marks an ordered policy answer overtaken, so its failure cannot reopen it', async () => {
+    // P1/5, with no memory (POD-8064). The row is `answered` while its command is out, so no
+    // closer can supersede it; the closer MARKS it (`expiredAt`) and the command's end reads the
+    // mark (`answer-command.test.ts`). A restart loses nothing.
+    const { svc, store, answeredThroughContract } = harness({ structured: true })
+    await svc.ask({
       interaction: {
         id: 'ixn_overtaken',
         sessionId: S,
@@ -1102,10 +1154,48 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
         answerable: 'structured',
       },
     })
-    expect(await service.get('ixn_overtaken')).toMatchObject({ status: 'answered' })
-    expect(await service.listOpen()).toHaveLength(0)
+    expect(answeredThroughContract).toHaveLength(1)
+    expect((await store.get('ixn_overtaken'))?.expiredAt).toBeNull()
+    await svc.onTurnEvent({
+      sessionId: S,
+      at: '2026-08-14T00:00:30.000Z',
+      ev: { ev: 'started', turnEpoch: 2, origin: 'human' },
+    })
+    const row = await store.get('ixn_overtaken')
+    expect(row).toMatchObject({ status: 'answered', deliveredVia: 'ordered' })
+    expect(row?.expiredAt).not.toBeNull()
+    expect(await svc.listOpen()).toHaveLength(0)
   })
 
+  it('a closer that does not own the row leaves its mark off', async () => {
+    const { svc, store } = harness({ structured: true })
+    await svc.ask({
+      interaction: {
+        id: 'ixn_question_out',
+        sessionId: S,
+        kind: 'question',
+        payload: { v: 1, questions: [] },
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    })
+    await svc.answer({
+      id: 'ixn_question_out',
+      answer: { kind: 'question', selections: [{ optionIndices: [1] }] },
+      answeredBy: 'human',
+      principal: PRINCIPAL,
+    })
+    // A turn boundary resolves only `login` and `recovery` asks.
+    await svc.onTurnEvent({
+      sessionId: S,
+      at: '2026-08-14T00:00:30.000Z',
+      ev: { ev: 'completed', turnEpoch: 2, verdict: 'done' },
+    })
+    expect((await store.get('ixn_question_out'))?.expiredAt).toBeNull()
+    // The session's exit passes every row.
+    await svc.onSessionExited(S)
+    expect((await store.get('ixn_question_out'))?.expiredAt).not.toBeNull()
+  })
   it('a session with a CAUSAL stream does not mint from the errored shadow', async () => {
     // REPLACES the arrival-order mechanism (POD-2414 re-verdict, P2/7). A driver
     // reports `turn/failed` with a real disposition and then the SAME failure
@@ -1170,27 +1260,11 @@ describe('InteractionService — STARTING recovery (POD-2414)', () => {
 
   it('a STRUCTURED resume-time recovery auto-answers over its own protocol', async () => {
     // The kind the spec is about: asked while the handle is STARTING, answered
-    // by replying to the driver holding it. The keystroke form of the same ask
-    // has no such route and is refused — see the review-round block above.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let clock = 0
-    const structured: unknown[] = []
-    const service = new InteractionService({
-      store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async () => {},
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      deliverStructured: async (input) => {
-        structured.push(input.answer)
-        return { ok: true }
-      },
-    })
-    await service.ask({
+    // by replying to the driver holding it (its `session.answer` command). The
+    // keystroke form of the same ask has no such route and is refused — see the
+    // review-round block above.
+    const { svc, answeredThroughContract } = harness({ structured: true })
+    await svc.ask({
       interaction: {
         id: 'ixn_starting',
         sessionId: S,
@@ -1200,53 +1274,11 @@ describe('InteractionService — STARTING recovery (POD-2414)', () => {
         answerable: 'structured',
       },
     })
-    expect(structured).toEqual([{ kind: 'recovery', choice: 'full-resume' }])
-    expect(await service.listOpen()).toHaveLength(0)
+    expect(answeredThroughContract.map((each) => each.answer)).toEqual([
+      { kind: 'recovery', choice: 'full-resume' },
+    ])
+    expect(await svc.listOpen()).toHaveLength(0)
   })
-
-  it('an UNDELIVERABLE policy answer reopens the ask instead of swallowing it', async () => {
-    // The deadlock POD-2414 closes: the default claimed the row, delivery
-    // failed, and the row left `listOpen` and the feed — so a session stalled at
-    // startup became a session stalled with nothing on any surface.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let clock = 0
-    const published: InteractionRow[] = []
-    const service = new InteractionService({
-      store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async (row) => {
-        published.push(row)
-      },
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      // Accepted by the port, then reported as UNDELIVERED — the case that used
-      // to leave the row answered and off every surface.
-      deliverStructured: async () => ({ ok: false, reason: 'delivery-failed' }),
-    })
-    await service.ask({
-      interaction: {
-        id: 'ixn_cache-miss',
-        sessionId: S,
-        kind: 'recovery',
-        payload: { v: 1, reason: 'cache-miss', prompt: 'Resume?', offered: ['full-resume'] },
-        source: 'protocol',
-        answerable: 'structured',
-      },
-    })
-    expect(await service.get('ixn_cache-miss')).toMatchObject({
-      status: 'asked',
-      policyVerdict: 'escalated',
-    })
-    expect(await service.listOpen()).toHaveLength(1)
-    // The surfaces saw it open, then answered, then open again — the last word
-    // is what a replica keeps.
-    expect(published.at(-1)).toMatchObject({ status: 'asked' })
-  })
-
   it('a THROWN keystroke send stays resolved, because it may have landed', async () => {
     // THE LINE THIS PAIR DRAWS (POD-2414 third pass). This test used to feed a
     // REFUSAL and conclude that keystroke failures are unprovable in general.
@@ -1406,52 +1438,6 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
     await answerAs(svc, row!.id, 'Postgres')
     expect(typedAtMenu).toEqual([])
     expect(delivered).toEqual(['1'])
-  })
-})
-
-describe('InteractionService — a policy answer whose delivery THREW (POD-2414)', () => {
-  it('hands the ask back to a human instead of leaving it answered and hidden', async () => {
-    // THE HOLE THIS CLOSES. `answer()` claims the row before delivering, so a
-    // delivery that throws afterwards leaves it `answered`/`unverified` — off
-    // `listOpen` and off the feed. The escalation below used to be reached
-    // because a failed delivery reported `ok: true`; once that was corrected to
-    // `ok: false`, an early return on the boolean caught it first and the row
-    // stayed swallowed. What the row ACTUALLY is decides, not the boolean.
-    const db = openMigratedTestDatabase()
-    const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
-    )
-    let clock = 0
-    const published: InteractionRow[] = []
-    const service = new InteractionService({
-      store,
-      now: () => `2026-08-14T00:00:${String(clock++).padStart(2, '0')}.000Z`,
-      publish: async (row) => {
-        published.push(row)
-      },
-      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
-      readTranscript: async () => ({ items: [] }),
-      policyPrincipal: () => PRINCIPAL,
-      deliverStructured: async () => {
-        throw new Error('relay died mid-send')
-      },
-    })
-    await service.ask({
-      interaction: {
-        id: 'ixn_thrown',
-        sessionId: S,
-        kind: 'recovery',
-        payload: { v: 1, reason: 'cache-miss', prompt: 'Resume?', offered: ['full-resume'] },
-        source: 'protocol',
-        answerable: 'structured',
-      },
-    })
-    expect(await service.get('ixn_thrown')).toMatchObject({
-      status: 'asked',
-      policyVerdict: 'escalated',
-    })
-    expect(await service.listOpen()).toHaveLength(1)
-    expect(published.at(-1)).toMatchObject({ status: 'asked' })
   })
 })
 
@@ -1697,7 +1683,7 @@ describe('InteractionService — a contract session answers through its driver (
       principal: PRINCIPAL,
     })
 
-    expect(outcome).toEqual({ ok: true })
+    expect(outcome).toEqual({ ok: true, ordered: true })
     // The DRIVER was asked, by the ask's own id — the identity it answers through.
     expect(answeredThroughContract).toEqual([
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
@@ -1803,7 +1789,7 @@ it('keeps admitted runtime identity on the gateway after the session delivery mo
       choices: [{ optionIndices: [1] }],
       principal: PRINCIPAL,
     }),
-  ).toEqual({ ok: true })
+  ).toEqual({ ok: true, ordered: true })
   expect(h.answeredThroughContract).toHaveLength(1)
   expect(h.typedAtMenu).toEqual([])
   expect(h.delivered).toEqual([])
@@ -1889,7 +1875,7 @@ describe('a driver ask id another session owns (POD-7763)', () => {
       answeredBy: 'human',
       principal: PRINCIPAL,
     })
-    expect(outcome).toEqual({ ok: true })
+    expect(outcome).toEqual({ ok: true, ordered: true })
     expect(answeredThroughContract.map((each) => each.interactionId)).toEqual(['0'])
   })
 

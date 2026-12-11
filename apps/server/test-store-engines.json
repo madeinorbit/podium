@@ -199,6 +199,7 @@
     "apps/server/src/modules/hibernation/hibernation-settings.test.ts": "Saved-record parking facts (POD-7848): session attachment refresh still reaches the machine on both engines.",
     "apps/server/src/modules/hosts/processes-topic.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/inference/complete.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/interactions/answer-command.test.ts": "The answer command's claim and every end write the question row through new statements (POD-8064); they must hold on Postgres.",
     "apps/server/src/modules/interactions/answers.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/interactions/feed.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/interactions/native-menu-delivery.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

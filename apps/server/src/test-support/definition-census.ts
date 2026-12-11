@@ -131,7 +131,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/automations.ts:liveRunsOfIds', SIZES],
   // The windowed kinds' reads (POD-6766).
   ['apps/server/src/store/messages.ts:confirmedChatTail', ['live|1', 'live|4', 'any|1', 'any|4']],
-  ['apps/server/src/store/interactions.ts:openInteractionsOfIds', SIZES],
+  ['apps/server/src/store/interactions.ts:onFeedInteractionsOfIds', SIZES],
 
   ['apps/server/src/store/sessions.ts:pinsOfUsers', SIZES],
   // The change capture's mappings (POD-6920): a captured row to its records.

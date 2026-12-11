@@ -1,10 +1,5 @@
 import type { MachineId, MutationId, SessionId } from '@podium/model'
-import type {
-  AccessField,
-  InteractionAnswerOutcome,
-  ObservationInputOrigin,
-  SessionPosture,
-} from '@podium/protocol'
+import type { AccessField, ObservationInputOrigin, SessionPosture } from '@podium/protocol'
 import {
   isRuntimeFineEvent,
   type Refusal,
@@ -128,15 +123,6 @@ export interface RuntimeDaemonRpcPort {
     },
     machineId: MachineId,
   ): Promise<TurnReceipt>
-  runtimeAnswer(
-    input: {
-      sessionId: SessionId
-      interactionId: string
-      principal?: { kind: 'user' | 'agent' | 'system'; ref: string }
-      answer: Record<string, unknown>
-    },
-    machineId: MachineId,
-  ): Promise<InteractionAnswerOutcome>
 }
 
 export interface SessionRuntimeGatewayPorts {
@@ -307,17 +293,6 @@ export class SessionRuntimeGateway {
       return { outcome: 'refused', refusal: { reason: 'not_running', detail: 'no machine' } }
     }
     return await this.ports.rpc.runtimeSend(input, machineId)
-  }
-
-  async answer(input: {
-    sessionId: SessionId
-    interactionId: string
-    principal?: { kind: 'user' | 'agent' | 'system'; ref: string }
-    answer: Record<string, unknown>
-  }): Promise<InteractionAnswerOutcome> {
-    const machineId = this.ports.machineOf(input.sessionId)
-    if (!machineId) return { ok: false, reason: 'unknown-interaction' }
-    return await this.ports.rpc.runtimeAnswer(input, machineId)
   }
 
   // -- the inbound stream ---------------------------------------------------

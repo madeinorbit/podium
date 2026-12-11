@@ -176,8 +176,6 @@ export interface AnswerPorts {
   readonly deliverNativeMenu: NonNullable<InteractionServiceDeps['deliverNativeMenu']>
   /** Whether a runtime binding owns the ask (the resident session's bound driver). */
   readonly contractRouted: NonNullable<InteractionServiceDeps['contractRouted']>
-  /** A structured ask's answer over the session's driver protocol. */
-  readonly deliverStructured: NonNullable<InteractionServiceDeps['deliverStructured']>
   /** The tray's answer to an issue member's question (`issues.answer`). */
   readonly answerSessionQuestion: NonNullable<IssueCommandDeps['answerSessionQuestion']>
 }
@@ -270,7 +268,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       deliver: true,
       deliverNativeMenu: true,
       contractRouted: true,
-      deliverStructured: true,
       answerSessionQuestion: true,
     }),
     modelCalls: openPorts<ModelCallPorts>('modelCalls', workspaceId, { complete: true }),
@@ -526,13 +523,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'contractRouted',
     'POD-8064',
     'the resident session: whether its driver is bound (interactions)',
-    'an answer record the machine process delivers',
-  ),
-  row(
-    'answers',
-    'deliverStructured',
-    'POD-8064',
-    'the runtime gateway: a structured answer over the driver protocol (interactions)',
     'an answer record the machine process delivers',
   ),
   row(

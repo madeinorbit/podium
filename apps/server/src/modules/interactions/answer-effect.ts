@@ -21,6 +21,7 @@ import {
 import { rowSessionTarget, type SessionGateStore } from '../sessions/session-gate-rows'
 import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
 
+import { type AnswerSettlement, answerOutcomeOf } from './answer-command'
 import { SESSION_ANSWER_KIND } from './answer-submit'
 
 export {
@@ -82,7 +83,19 @@ export interface SessionAnswerEffectDeps {
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
   deliverMenuText: DeliverMenuText
+  /**
+   * The question row once the `session.answer` command that applies an ordered answer ended, or
+   * as it stands after `timeoutMs` (`awaitAnswerSettled`, POD-8064).
+   */
+  awaitAnswer(rowId: string, timeoutMs: number, signal: AbortSignal): Promise<AnswerSettlement>
 }
+
+/**
+ * How long the `interaction` arm waits for an ordered answer's command to end (POD-8064): within
+ * the caller's own wait (`SESSION_ANSWER_WAIT_MS`), so the old routes still read the
+ * delivery's reply. After it the record says the answer is ordered; the row says the rest.
+ */
+export const ANSWER_ORDER_WAIT_MS = 45_000
 
 const failed = (code: string, message: string, result?: unknown): EffectOutcome => ({
   status: 'failed',
@@ -231,7 +244,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           : failed('not-delivered', outcome.reason ?? 'the answer was not delivered', outcome)
       }
       case 'interaction': {
-        const outcome = await modules.interactions.answer({
+        const asked = await modules.interactions.answer({
           id: input.interactionId,
           ...(input.text !== undefined ? { text: input.text } : {}),
           ...(input.answer !== undefined
@@ -242,6 +255,15 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           // answered is the record's writer.
           principal: SYSTEM_INBOX_PRINCIPAL,
         })
+        // ORDERED, NOT CONFIRMED (POD-8064): the driver applies it as a machine command. Wait for
+        // its end through the question's row, at most ANSWER_ORDER_WAIT_MS, and answer the row's
+        // state; nothing here holds the command.
+        const outcome =
+          asked.ok && asked.ordered === true
+            ? answerOutcomeOf(
+                await deps.awaitAnswer(input.interactionId, ANSWER_ORDER_WAIT_MS, ctx.signal),
+              )
+            : asked
         return outcome.ok
           ? { status: 'succeeded', result: outcome }
           : failed(outcome.reason, outcome.detail ?? outcome.reason, outcome)
@@ -288,6 +310,10 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           'interrupted',
           'The server restarted before the answer was sent; nothing was typed.',
         )
+      }
+      // Ordered: its machine command applies it, and its end writes the row (POD-8064).
+      if (row?.status === 'answered' && row.deliveredVia === 'ordered') {
+        return { status: 'succeeded', result: { ok: true, ordered: true } }
       }
       if (row?.status === 'answered' && row.deliveredVia !== 'unverified') {
         return { status: 'succeeded', result: { ok: true } }

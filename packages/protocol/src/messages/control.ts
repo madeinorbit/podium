@@ -24,7 +24,6 @@ import {
 } from './machine-settings'
 import { OauthLoopbackCallbackAckMessage } from './oauth-loopback'
 import {
-  RuntimeAnswerRequestMessage,
   RuntimeEventAckMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
@@ -93,7 +92,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   // unflagged session.
   RuntimeStageAttachmentRequestMessage,
   RuntimeSendRequestMessage,
-  RuntimeAnswerRequestMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,

@@ -3,14 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import { type DaemonMessage, SessionAnswerCommandBody } from '@podium/protocol/daemon'
+import { describe, expect, it, vi } from 'vitest'
 import { createAgentStateOwner } from '../../../daemon/src/agent-state/owner'
-import type { DaemonContext } from '../../../daemon/src/control/context'
 import { openAgentStateStore } from '../../../daemon/src/db'
 import { closeTestReportStore, testReportStore } from '../../../daemon/src/fixtures/report-store'
 import { createFrameSink } from '../../../daemon/src/frame-sink'
-import { runtimeHandlers } from '../../../daemon/src/runtime/handlers'
+import { sessionAnswerCommand } from '../../../daemon/src/runtime/answer-command'
 import { createTerminalRuntime, type TerminalHostPorts } from '../../../daemon/src/runtime/host'
 import { terminalProfileFor } from '../../../daemon/src/runtime/registry'
 import { driverSlotsOver } from '../../../daemon/src/session/driver-slots.js'
@@ -22,6 +21,7 @@ import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
 import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { messageTestWriter } from '../test-support/message-writer'
 import { openTestStore } from '../test-support/open-test-store'
@@ -88,7 +88,7 @@ describe('production terminal answer identity', () => {
       undefined,
       driverSlotsOver(new DaemonSessionRegistry()),
     )
-    const daemon = { agentRuntime: runtime, send } as unknown as DaemonContext
+    let answering = Promise.resolve()
     try {
       await store.machines.upsertMachine({
         id: store.hostMachine!.id,
@@ -98,8 +98,32 @@ describe('production terminal answer identity', () => {
         ownerUserId: firstAdminMemberId(),
         assignment: { server: true, agentExecution: true },
       })
-      await registry.gateway.attachDaemon(store.hostMachine!.id, (msg) => {
-        if (msg.type === 'runtimeAnswerRequest') runtimeHandlers.runtimeAnswerRequest(daemon, msg)
+      // The daemon's `session.answer` kind (POD-8064) over this runtime: each answer the server
+      // orders is run by the driver and its result reported, in order.
+      const answerKind = sessionAnswerCommand({ handle: (id) => runtime.handleFor(id) })
+      /** The answer's command ended and its end wrote the question row. */
+      const answerEnded = async (rowId: string) => {
+        await vi.waitFor(async () => {
+          await answering
+          expect((await store.interactions.get(rowId))?.deliveredVia).not.toBe('ordered')
+        })
+        await ingress
+      }
+      await attachCommandDaemon(registry, store.hostMachine!.id, (msg) => {
+        if (msg.type !== 'machineCommand' || msg.kind !== 'session.answer') return
+        answering = answering.then(async () => {
+          const outcome = await answerKind.run(SessionAnswerCommandBody.parse(msg.body), {
+            commandId: msg.id,
+            partition: msg.partition,
+            signal: new AbortController().signal,
+            repeated: false,
+          } as never)
+          await reportToServer(registry, store.hostMachine!.id, 'machineCommandResult', {
+            epoch: msg.epoch,
+            id: msg.id,
+            ...outcome,
+          } as never)
+        })
       })
       const { sessionId } = await registry.modules.sessions.createSession({
         agentKind: 'claude-code',
@@ -191,7 +215,8 @@ describe('production terminal answer identity', () => {
           interactionId: first.id,
           choices: [{ optionIndices: [1], previewLayout: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(first.id)
       await ingress
       expect(writes).toEqual(['1', '\r'])
       expect(await registry.modules.interactions.listOpen(sessionId)).toEqual([])
@@ -248,7 +273,12 @@ describe('production terminal answer identity', () => {
         { sessionId, answer: 'Two', principal: inboxPrincipalFromCommand(principal) },
       )
       expect(result).toMatchObject({ ok: true, via: 'menu' })
-      expect(writes).toEqual(['1', '\r', '2', '\r'])
+      // Ordered (POD-8064): the driver presses it when its command runs.
+      await vi.waitFor(async () => {
+        await answering
+        expect(writes).toEqual(['1', '\r', '2', '\r'])
+      })
+      await ingress
       host.readHistory = async () => ({
         items: [
           {
@@ -290,7 +320,8 @@ describe('production terminal answer identity', () => {
           interactionId: enriched.id,
           choices: [{ optionIndices: [1, 2], multiSelect: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(enriched.id)
       expect(writes.slice(-4)).toEqual(['1', '2', '\t', '\r'])
       await observe('skip')
       const skipped = (await handle.interactions())[0]!
@@ -300,7 +331,8 @@ describe('production terminal answer identity', () => {
           interactionId: skipped.id,
           skip: true,
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(skipped.id)
       expect(writes.at(-1)).toBe('\x1b')
       // The older matching transcript is multi-select; it must not overwrite
       // a replacement menu whose current observation says preview layout.
@@ -312,9 +344,11 @@ describe('production terminal answer identity', () => {
           interactionId: notes.id,
           choices: [{ freeText: 'Custom note', otherIndex: 3, previewLayout: true }],
         }),
-      ).toEqual({ ok: true })
+      ).toMatchObject({ ok: true })
+      await answerEnded(notes.id)
       expect(writes.slice(-3)).toEqual(['n', 'Custom note', '\r'])
     } finally {
+      await answering
       runtime.dispose()
       await ingress
       await registry.dispose()

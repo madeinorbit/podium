@@ -33,6 +33,8 @@ import {
   runEnded,
   runStarted,
 } from '../../test-support/session-run'
+import { answerCommandDetail, answerCommandId } from '../interactions/answer-command'
+import { getMachineCommand } from '../machine-commands'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -74,7 +76,7 @@ const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
  * A queued send leaves as ONE `session.deliver` machine command keyed by the queue row
  * (POD-8062; the row id is the turn id, 99ef2c33b), its text a command file the daemon reads; a
  * stop as a `session.interrupt` machine command (POD-7675); an answer as a
- * `runtimeAnswerRequest`. Custody is the delivery's end; only the driver's `delivery` runtime
+ * `session.answer` machine command (POD-8064). Custody is the delivery's end; only the driver's `delivery` runtime
  * event settles a durable row (4bd403fed).
  */
 const durableSends = (daemon: ControlMessage[], sessionId: SessionId) =>
@@ -91,9 +93,20 @@ const interruptRequests = (daemon: ControlMessage[], sessionId: SessionId) =>
       m.kind === 'session.interrupt' &&
       (m.body as { sessionId?: string }).sessionId === sessionId,
   )
-type AnswerRequest = Extract<ControlMessage, { type: 'runtimeAnswerRequest' }>
+type AnswerCommand = Extract<ControlMessage, { type: 'machineCommand' }>
+/** The body of a `session.answer` command: what the driver is asked to apply. */
+type AnswerRequest = {
+  sessionId: string
+  interactionId: string
+  principal: { kind: string; ref: string }
+  answer: Record<string, unknown>
+}
+const answerCommands = (daemon: ControlMessage[]): AnswerCommand[] =>
+  daemon.filter(
+    (m): m is AnswerCommand => m.type === 'machineCommand' && m.kind === 'session.answer',
+  )
 const answerRequests = (daemon: ControlMessage[]): AnswerRequest[] =>
-  daemon.filter((m): m is AnswerRequest => m.type === 'runtimeAnswerRequest')
+  answerCommands(daemon).map((m) => m.body as AnswerRequest)
 
 type Oracle = Awaited<ReturnType<typeof makeOracle>>
 
@@ -211,8 +224,8 @@ async function openAsk(
 }
 
 /**
- * Answer through the public command, and answer the resulting
- * `runtimeAnswerRequest` the way the driver does (`outcome`, default ok).
+ * Answer through the public command (ordered: its `session.answer` machine command, POD-8064),
+ * and end that command the way the driver's daemon does (`outcome`, default ok).
  */
 async function answerThroughDriver(
   o: Oracle,
@@ -222,17 +235,25 @@ async function answerThroughDriver(
   result: Awaited<ReturnType<Oracle['call']['sessions']['answerAskUserQuestion']>>
   request: AnswerRequest
 }> {
-  const pending = o.call.sessions.answerAskUserQuestion(input)
-  await waitFor(() => answerRequests(o.daemon).length > 0, 'the answer to reach the driver')
+  const result = await o.call.sessions.answerAskUserQuestion(input)
+  await waitFor(
+    () => answerCommands(o.daemon).length > 0,
+    `the answer to reach the driver (it answered ${JSON.stringify(result)})`,
+  )
   // biome-ignore lint/style/noNonNullAssertion: waited for above.
-  const request = answerRequests(o.daemon).at(-1)!
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeAnswerResult',
-    requestId: request.requestId,
-    sessionId: request.sessionId,
-    outcome,
+  const command = answerCommands(o.daemon).at(-1)!
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+    epoch: command.epoch,
+    id: command.id,
+    ...(outcome.ok
+      ? { state: 'succeeded' as const }
+      : {
+          state: 'failed' as const,
+          reason: outcome.reason,
+          ...(outcome.detail === undefined ? {} : { result: { detail: outcome.detail } }),
+        }),
   })
-  return { result: await pending, request }
+  return { result, request: command.body as AnswerRequest }
 }
 type AnswerResultOutcome =
   | { ok: true }
@@ -1154,8 +1175,8 @@ describe('oracle: answerAskUserQuestion', () => {
    * (digits one per write, Tab off a multi-select, a closing CR, 'n' for a
    * preview's Notes field, Esc for skip) and the 'human' stamp on them. The
    * server no longer types menu keys: an answer goes to the driver that owns
-   * the menu (`deps.contractAnswer` → the interactions aggregate →
-   * `runtimeAnswerRequest`), addressed by the ask's interaction id, as the
+   * the menu (`deps.contractAnswer` → the interactions aggregate → a
+   * `session.answer` machine command, POD-8064), addressed by the ask's interaction id, as the
    * contract's question answer. The script moved to the terminal driver
    * (`menuScriptFor` / `questionScriptFor`, apps/daemon/src/runtime/
    * terminal-driver.ts); the multi-select Tab+CR, preview digit+CR, preview
@@ -1240,7 +1261,8 @@ describe('oracle: answerAskUserQuestion', () => {
       choices: [{ optionIndices: [2] }],
     })
 
-    expect(result).toEqual({ ok: true })
+    // Ordered, not confirmed (POD-8064): the driver's end writes the row.
+    expect(result).toEqual({ ok: true, ordered: true })
     expect(request).toMatchObject({
       sessionId,
       interactionId,
@@ -1272,7 +1294,7 @@ describe('oracle: answerAskUserQuestion', () => {
 
     const { result, request } = await answerThroughDriver(o, { sessionId, interactionId, choices })
 
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, ordered: true })
     // EXACT: the whole answer, not a subset — an added or reordered selection
     // is a different answer.
     expect(request.answer).toEqual({ kind: 'question', selections })
@@ -1293,7 +1315,7 @@ describe('oracle: answerAskUserQuestion', () => {
       skip: true,
     })
 
-    expect(result).toEqual({ ok: true })
+    expect(result).toEqual({ ok: true, ordered: true })
     expect(request.answer).toEqual({ kind: 'question', skip: true, selections: [] })
     expect(inputs(o.daemon)).toEqual([])
   })
@@ -1370,11 +1392,14 @@ describe('oracle: answerAskUserQuestion', () => {
       },
     )
 
-    expect(result).toEqual({
-      ok: false,
-      reason: 'not-yet-supported',
-      detail: 'question 2: a preview question cannot be multi-select',
-    })
+    // Ordered (POD-8064); the refusal comes back as itself on the answer's command, and its end
+    // puts the ask back.
+    expect(result).toEqual({ ok: true, ordered: true })
+    const ended = await getMachineCommand(o.reg.sessionStore, answerCommandId(interactionId))
+    expect(ended).toMatchObject({ state: 'failed', reason: 'not-yet-supported' })
+    expect(answerCommandDetail(ended!)).toBe(
+      'question 2: a preview question cannot be multi-select',
+    )
     expect(inputs(o.daemon)).toEqual([])
     expect((await o.reg.modules.interactions.listOpen(sessionId)).map((row) => row.id)).toEqual([
       interactionId,

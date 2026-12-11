@@ -330,13 +330,15 @@ const pendingInteraction: Builder = {
     const interactionIds = parsed(ids, parseInteractionRowId).map((key) => key.interactionId)
     if (interactionIds.length === 0) return []
     return openInteractionRecords(
-      await store.interactions.openOfIds(unique(interactionIds)),
+      await store.interactions.onFeedOfIds(unique(interactionIds)),
       interactionWireOf,
     )
   },
   streamAll: ({ store }) =>
     pagesOf(
-      store.interactions.listOpen().then((rows) => openInteractionRecords(rows, interactionWireOf)),
+      store.interactions
+        .listOnFeed()
+        .then((rows) => openInteractionRecords(rows, interactionWireOf)),
     ),
 }
 

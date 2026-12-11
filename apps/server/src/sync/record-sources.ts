@@ -901,13 +901,17 @@ export const RECORD_SOURCES: RecordSources = {
   memoryFact: ROW_RECORDS.memoryFact.sources,
 
   pendingInteraction: [
-    // An ask is on the feed while it is open: its answering takes it off,
-    // and what is written to it afterwards reaches no record.
+    // An ask is on the feed while it is open, and while the answer to it waits for its
+    // `session.answer` command (POD-8064: `ordered`, shown as "Answer sent, waiting for
+    // <machine>"); the command's end takes it off, and what is written to it afterwards
+    // reaches no record.
     own(
       pendingInteractions,
       [pendingInteractions.sessionId, pendingInteractions.id],
       (key) => interactionRowId(str(key[0]), str(key[1])),
-      { rows: `{row}.${pendingInteractions.status.name} = 'asked'` },
+      {
+        rows: `({row}.${pendingInteractions.status.name} = 'asked' OR ({row}.${pendingInteractions.status.name} = 'answered' AND {row}.${pendingInteractions.deliveredVia.name} = 'ordered'))`,
+      },
     ),
   ],
   message: [

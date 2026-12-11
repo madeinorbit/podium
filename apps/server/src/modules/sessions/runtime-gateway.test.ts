@@ -48,7 +48,6 @@ function makeGateway(
         at: '2026-08-14T00:00:00.000Z',
       } satisfies TurnReceipt
     },
-    runtimeAnswer: async () => ({ ok: true }),
   }
   const enqueued: Parameters<RuntimeDurableQueuePort['enqueue']>[0][] = []
   const queue: RuntimeDurableQueuePort = {

@@ -323,7 +323,9 @@ describe('machine scope and the writer class', () => {
     // (POD-8163): `transcriptReadResult`, `usageResult` and `runtimeContextReadResult` are gone.
     // 9 once a ChatGPT sign-in's listener became the machine command `chatgpt.listen` (POD-8189):
     // `oauthLoopbackResult` is gone and the relayed return goes to the machine-commands port.
-    expect(rpcFrames.length).toBe(9)
+    // 8 once an answer the driver applies became the machine command `session.answer`
+    // (POD-8064): the answer's reply is gone.
+    expect(rpcFrames.length).toBe(8)
     for (const gone of [
       'transcriptReadResult',
       'usageResult',

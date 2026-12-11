@@ -235,7 +235,6 @@ export const runtimeHandlers: Pick<
   ControlHandlers,
   | 'runtimeStageAttachmentRequest'
   | 'runtimeSendRequest'
-  | 'runtimeAnswerRequest'
   | 'runtimeLifecycleRequest'
   | 'runtimeQueueDrainAbandonedAck'
   | 'runtimeEventAck'
@@ -311,37 +310,6 @@ export const runtimeHandlers: Pick<
         receipt,
       })
     })
-  },
-
-  runtimeAnswerRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    if (!handle) {
-      ctx.send({
-        type: 'runtimeAnswerResult',
-        requestId: msg.requestId,
-        sessionId: msg.sessionId,
-        outcome: { ok: false, reason: 'unknown-interaction' },
-      })
-      return
-    }
-    void handle
-      .answer(msg.interactionId, msg.answer, { principal: msg.principal })
-      .then((outcome) => {
-        ctx.send({
-          type: 'runtimeAnswerResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          outcome,
-        })
-      })
-      .catch(() => {
-        ctx.send({
-          type: 'runtimeAnswerResult',
-          requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          outcome: { ok: false, reason: 'unknown-interaction' },
-        })
-      })
   },
 
   runtimeLifecycleRequest: (ctx, msg) => {

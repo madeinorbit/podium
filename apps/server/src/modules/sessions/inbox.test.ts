@@ -274,9 +274,6 @@ function harness(
     },
     attention: {
       stateChanged: attentionStateChanged,
-      answered: async (input) => {
-        answered.push(input)
-      },
       promptFailed,
     },
     now: () => Date.now(),

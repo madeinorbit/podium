@@ -2340,6 +2340,7 @@ type Output_interactions_answer = ({
     detail?: string;
 } & {
     ok: true;
+    ordered?: true | undefined;
 });
 type Output_issues_action = {
     issue: _podium_model.IssueUserOverlay & Omit<{

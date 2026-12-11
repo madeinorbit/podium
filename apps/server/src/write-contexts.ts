@@ -91,6 +91,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a workspace fetch's record between two machines (POD-8073): written with its first machine command by the agent's request, and ended in the transaction that ended its last one, in any server role",
     kind: 'server',
   },
+  'interactions.answer': {
+    what: "a driver's answer to a question, claimed with its session.answer machine command: the snoozes it ends and the offer it moves past, written by the request in any server role (POD-8064)",
+    kind: 'server',
+  },
   'approvals.results': {
     what: "an approved machine operation's approval record, settled in the transaction that ended its machine command, in any server role (POD-8076)",
     kind: 'server',

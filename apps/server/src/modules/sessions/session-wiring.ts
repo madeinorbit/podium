@@ -646,14 +646,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     attention: {
       stateChanged: (input) => bag.bus.emit('session.stateChanged', input),
-      answered: async ({ ownerUserId, sessionId, attribution }) => {
-        await store.events.appendEvent({
-          ts: new Date(bag.now()).toISOString(),
-          kind: 'session.inbox.answered',
-          subject: sessionId,
-          payload: { sessionId, ownerUserId, attribution },
-        })
-      },
       promptFailed: async ({
         ownerUserId,
         sessionId,

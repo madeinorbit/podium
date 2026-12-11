@@ -36,7 +36,7 @@ import {
   InteractionStatus,
   type PendingInteractionWire,
 } from '@podium/protocol'
-import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import type { pendingInteractions } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
@@ -221,8 +221,29 @@ const openInteractions = prepared((db, t) =>
     .prepare(),
 )
 
-/** The open asks among these ids, keyed by the IN list's bucketed size. */
-const openInteractionsOfIds = preparedFamily((db, t, size: number) =>
+/**
+ * The answers that wait for their `session.answer` command (POD-8064), in no order: the rest of
+ * the feed's set. Through the `(status, asked_at)` index's `answered` range, which the prune of
+ * resolved rows bounds.
+ */
+const orderedInteractions = prepared((db, t) =>
+  db
+    .select()
+    .from(t.pendingInteractions)
+    .where(
+      inWorkspace(
+        t.pendingInteractions,
+        and(
+          eq(t.pendingInteractions.status, 'answered'),
+          eq(t.pendingInteractions.deliveredVia, 'ordered'),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+/** The rows of the feed's set among these ids (POD-8064), keyed by the IN list's bucketed size. */
+const onFeedInteractionsOfIds = preparedFamily((db, t, size: number) =>
   db
     .select()
     .from(t.pendingInteractions)
@@ -231,7 +252,13 @@ const openInteractionsOfIds = preparedFamily((db, t, size: number) =>
         t.pendingInteractions,
         and(
           inListOf(t.pendingInteractions.id, size, 'ids'),
-          eq(t.pendingInteractions.status, 'asked'),
+          or(
+            eq(t.pendingInteractions.status, 'asked'),
+            and(
+              eq(t.pendingInteractions.status, 'answered'),
+              eq(t.pendingInteractions.deliveredVia, 'ordered'),
+            ),
+          ),
         ),
       ),
     )
@@ -269,6 +296,35 @@ const openInteractionsOfSession = prepared((db, t) =>
         and(
           eq(t.pendingInteractions.status, 'asked'),
           eq(t.pendingInteractions.sessionId, param(t.pendingInteractions.sessionId, 'sessionId')),
+        ),
+      ),
+    )
+    .orderBy(asc(t.pendingInteractions.askedAt), asc(t.pendingInteractions.id))
+    .prepare(),
+)
+
+/**
+ * A session's open asks AND its answered rows a closer has not passed yet whose delivery is not
+ * proven (`ordered`, `unverified`), oldest first (POD-8064): what a closer reads, so it closes
+ * the first and marks the second in one read. Through the session's own index.
+ */
+const openOrUnsettledOfSession = prepared((db, t) =>
+  db
+    .select()
+    .from(t.pendingInteractions)
+    .where(
+      inWorkspace(
+        t.pendingInteractions,
+        and(
+          eq(t.pendingInteractions.sessionId, param(t.pendingInteractions.sessionId, 'sessionId')),
+          or(
+            eq(t.pendingInteractions.status, 'asked'),
+            and(
+              eq(t.pendingInteractions.status, 'answered'),
+              isNull(t.pendingInteractions.expiredAt),
+              inArray(t.pendingInteractions.deliveredVia, ['ordered', 'unverified']),
+            ),
+          ),
         ),
       ),
     )
@@ -318,6 +374,98 @@ const recordInteractionDelivery = prepared((db, t) =>
   ).prepare(),
 )
 
+/** The claim a `session.answer` command serves (POD-8064): answered, `ordered`, at this time. */
+const orderedClaim = (t: StoreTables) =>
+  and(
+    idIs(t),
+    eq(t.pendingInteractions.status, 'answered'),
+    eq(t.pendingInteractions.deliveredVia, 'ordered'),
+    eq(t.pendingInteractions.answeredAt, param(t.pendingInteractions.answeredAt, 'answeredAt')),
+  )
+
+const settleOrderedInteraction = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.pendingInteractions)
+      .set({ deliveredVia: sql.placeholder('deliveredVia') })
+      .where(inWorkspace(t.pendingInteractions, orderedClaim(t)))
+      .returning(),
+  ).prepare(),
+)
+
+const retireOrderedInteraction = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.pendingInteractions)
+      .set({ status: sql.placeholder('status'), expiredAt: sql.placeholder('at') })
+      .where(inWorkspace(t.pendingInteractions, orderedClaim(t)))
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * The ask back on the list after its `session.answer` command proved the answer did not land
+ * (POD-8064): only the claim the command serves, and only when no closer passed it.
+ */
+const reopenOrderedInteraction = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.pendingInteractions)
+      .set({
+        status: 'asked',
+        answerJson: null,
+        answeredBy: null,
+        deliveredVia: null,
+        answeredAt: null,
+        policyVerdict: 'escalated',
+      })
+      .where(
+        inWorkspace(
+          t.pendingInteractions,
+          orderedClaim(t),
+          isNull(t.pendingInteractions.expiredAt),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/** A closer passed an answered row whose delivery is not proven (POD-8064). */
+const overtakeAnsweredInteraction = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.pendingInteractions)
+      .set({ expiredAt: sql.placeholder('at') })
+      .where(
+        inWorkspace(
+          t.pendingInteractions,
+          idIs(t),
+          eq(t.pendingInteractions.status, 'answered'),
+          isNull(t.pendingInteractions.expiredAt),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+const overtakeAnsweredOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.pendingInteractions)
+      .set({ expiredAt: sql.placeholder('at') })
+      .where(
+        inWorkspace(
+          t.pendingInteractions,
+          eq(t.pendingInteractions.sessionId, param(t.pendingInteractions.sessionId, 'sessionId')),
+          eq(t.pendingInteractions.status, 'answered'),
+          isNull(t.pendingInteractions.expiredAt),
+          inArray(t.pendingInteractions.deliveredVia, ['ordered', 'unverified']),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
 const answeredBy = (t: StoreTables) =>
   eq(t.pendingInteractions.answeredBy, param(t.pendingInteractions.answeredBy, 'answeredBy'))
 
@@ -341,6 +489,8 @@ const reopenInteraction = prepared((db, t) =>
           idIs(t),
           eq(t.pendingInteractions.status, 'answered'),
           answeredBy(t),
+          // A closer passed it while it was being delivered (POD-8064): the session is past it.
+          isNull(t.pendingInteractions.expiredAt),
         ),
       )
       .returning(),
@@ -521,6 +671,14 @@ export class InteractionsRepository {
     return rows.map(toRow)
   }
 
+  /**
+   * A session's open asks and its answered rows whose delivery is not proven and that no closer
+   * passed yet (POD-8064), oldest first: what a closer reads.
+   */
+  async openOrUnsettled(sessionId: SessionId): Promise<InteractionRow[]> {
+    return (await openOrUnsettledOfSession(this.db).all({ sessionId })).map(toRow)
+  }
+
   /** The open asks of each of these sessions, counted in SQL: one read per
    *  500 sessions. A session with none is absent. */
   async openCountsOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, number>> {
@@ -537,15 +695,26 @@ export class InteractionsRepository {
     return out
   }
 
-  /** The open asks among these ids, in no particular order: one read per
-   *  500 ids, by primary key. */
-  async openOfIds(ids: readonly string[]): Promise<InteractionRow[]> {
+  /**
+   * The feed's set (POD-8064): every open ask, then every answer that waits for its
+   * `session.answer` command.
+   */
+  async listOnFeed(): Promise<InteractionRow[]> {
+    const open = await openInteractions(this.db).all()
+    const ordered = await orderedInteractions(this.db).all()
+    return [...open, ...ordered].map(toRow)
+  }
+
+  /** The rows of the feed's set among these ids, in no particular order: one read per 500 ids. */
+  async onFeedOfIds(ids: readonly string[]): Promise<InteractionRow[]> {
     const unique = [...new Set(ids)]
     const out: InteractionRow[] = []
     for (let at = 0; at < unique.length; at += 500) {
       const chunk = unique.slice(at, at + 500)
       const size = inListSize(chunk.length)
-      const rows = await openInteractionsOfIds(this.db, size).all(inListValues(chunk, size, 'ids'))
+      const rows = await onFeedInteractionsOfIds(this.db, size).all(
+        inListValues(chunk, size, 'ids'),
+      )
       out.push(...rows.map(toRow))
     }
     return out
@@ -657,6 +826,68 @@ export class InteractionsRepository {
   ): Promise<boolean> {
     const res = await retireClaimedInteraction(this.db).run({ id, status, at, answeredBy })
     return res.changes > 0
+  }
+
+  /**
+   * HOW A `session.answer` COMMAND ENDED, ON ITS CLAIM (POD-8064). Each writes only while the
+   * row is still the claim the command serves: answered, `ordered`, claimed at `answeredAt`. A
+   * row another answer, a reopen or an earlier end moved writes nothing and returns false.
+   */
+  async settleOrdered(
+    id: string,
+    answeredAt: string,
+    deliveredVia: Exclude<NonNullable<PendingInteractionWire['deliveredVia']>, 'ordered'>,
+  ): Promise<boolean> {
+    const rows = await this.write(
+      async () => await settleOrderedInteraction(this.db).all({ id, answeredAt, deliveredVia }),
+    )
+    return rows.length > 0
+  }
+
+  /**
+   * The ask back on the list: the driver proved the answer did not land (`delivery-failed`,
+   * `not-yet-supported`), or a default answer could not be applied. Not when a closer passed it.
+   */
+  async reopenOrdered(id: string, answeredAt: string): Promise<boolean> {
+    const rows = await this.write(
+      async () => await reopenOrderedInteraction(this.db).all({ id, answeredAt }),
+    )
+    return rows.length > 0
+  }
+
+  /** The driver said the ask is gone: superseded (answered first) or expired. */
+  async retireOrdered(
+    id: string,
+    answeredAt: string,
+    status: 'expired' | 'superseded',
+    at: string,
+  ): Promise<boolean> {
+    const rows = await this.write(
+      async () => await retireOrderedInteraction(this.db).all({ id, answeredAt, status, at }),
+    )
+    return rows.length > 0
+  }
+
+  /**
+   * A CLOSER PASSED AN ANSWER WHOSE DELIVERY IS NOT PROVEN (POD-8064). Closers close `asked`
+   * rows only; an answered row whose delivery is `ordered` or `unverified` gets `expired_at`, the
+   * moment the session moved past the question. A failed delivery then never reopens it: the
+   * session is not blocked on it any more. This replaces the in-memory set of default answers in
+   * flight that a restart lost.
+   */
+  async overtake(id: string, at: string): Promise<boolean> {
+    const rows = await this.write(
+      async () => await overtakeAnsweredInteraction(this.db).all({ id, at }),
+    )
+    return rows.length > 0
+  }
+
+  /** {@link overtake} for every such row of the session (it ended). */
+  async overtakeSession(sessionId: SessionId, at: string): Promise<number> {
+    const rows = await this.write(
+      async () => await overtakeAnsweredOfSession(this.db).all({ sessionId, at }),
+    )
+    return rows.length
   }
 
   /**

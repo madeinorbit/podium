@@ -20,7 +20,6 @@ import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage } from './oauth-loopback'
 import {
-  RuntimeAnswerResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
   RuntimeInteractionAskedMessage,
@@ -96,7 +95,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   RuntimeSendResultMessage,
   RuntimeQueueDrainAbandonedMessage,
   RuntimeLifecycleResultMessage,
-  RuntimeAnswerResultMessage,
   // The driver's protocol asks reach the interactions aggregate here.
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,

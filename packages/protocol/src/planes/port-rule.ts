@@ -71,8 +71,6 @@ export const HOST_EDGE_FRAMES = [
   'runtimeQueueDrainAbandoned',
   'runtimeQueueDrainAbandonedAck',
   'runtimeEventAck',
-  'runtimeAnswerRequest',
-  'runtimeAnswerResult',
   'runtimeLifecycleRequest',
   'runtimeLifecycleResult',
   'runtimeInteractionAsked',

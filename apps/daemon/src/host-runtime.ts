@@ -225,6 +225,7 @@ import { MachineQuotaReporting } from './quota-reporting'
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
+import { sessionAnswerCommand } from './runtime/answer-command'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
@@ -1640,6 +1641,12 @@ export async function createDaemonHostRuntime(args: {
     args.machineCommandKinds.register(
       'session.retract',
       sessionRetractCommand({ handle: sessionHandle }),
+    )
+    // An answer to an agent's question reaches the session's driver as a machine command
+    // (POD-8064).
+    args.machineCommandKinds.register(
+      'session.answer',
+      sessionAnswerCommand({ handle: sessionHandle }),
     )
   }
   // The Podium home of each harness (managed installs §4.3): filled from the

@@ -19,11 +19,13 @@ import { seedSessionRow, seedSessionRows } from '../../test-support/session-row-
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { concertmasterRecordDelivered } from '../concertmaster/reactions'
 import { effectPublication } from '../effects/published-input'
+import { answerCommandId, orderAnswerCommand, settleAnswer } from '../interactions/answer-command'
 import { interactionsCloseForEndedSession } from '../interactions/reactions'
 import { InteractionService } from '../interactions/service'
 import { createJobKinds, jobKinds } from '../jobs/kinds'
 import { heldJobStores, JobRunner } from '../jobs/runner'
 import { locksReleaseForEndedSession } from '../lock/reactions'
+import { getMachineCommand } from '../machine-commands'
 import { activityCloseForEndedSession } from '../sessions/reactions'
 import { createReactionRegistry, type Reaction } from './define'
 import { serverReactions } from './server-reactions'
@@ -298,22 +300,11 @@ describe('session end follow-ups without a relay', () => {
   })
 
   it('does not reopen an unanswered policy delivery after the worker ended its session', async () => {
-    let release!: () => void
-    let entered!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const delivering = new Promise<void>((resolve) => {
-      entered = resolve
-    })
+    // POD-8064: the default answer is ORDERED (its `session.answer` command); the worker's close
+    // marks it passed, and the command's failure that follows leaves it answered/unverified.
     const service = new InteractionService({
       store: store.interactions,
       now: () => new Date().toISOString(),
-      sessionWrite: async (id, write) =>
-        await store.transact(async () => {
-          const row = await store.sessions.getSession(id)
-          return await write(row === undefined || row.status === 'exited')
-        }),
       deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
       readTranscript: async () => ({ items: [] }),
       policyPrincipal: () => ({
@@ -322,13 +313,15 @@ describe('session end follow-ups without a relay', () => {
         principalRef: 'follow-ups',
         delegation: null,
       }),
-      deliverStructured: async () => {
-        entered()
-        await gate
-        return { ok: false, reason: 'delivery-failed' }
+      transact: async (work) => await store.transact(work),
+      driverAnswers: {
+        machineOf: async () => MACHINE,
+        order: async (input) => {
+          await orderAnswerCommand(store, { ...input, now: Date.now() })
+        },
       },
     })
-    const asking = service.ask({
+    await service.ask({
       interaction: {
         id: 'policy-recovery',
         sessionId: SESSION,
@@ -338,11 +331,20 @@ describe('session end follow-ups without a relay', () => {
         answerable: 'structured',
       },
     })
-    await delivering
+    expect(await store.interactions.get('policy-recovery')).toMatchObject({
+      status: 'answered',
+      deliveredVia: 'ordered',
+    })
     await endSession()
     await expectReactionsSettle(store)
-    release()
-    await asking
+    const command = await getMachineCommand(store, answerCommandId('policy-recovery'))
+    expect(command?.state).toBe('waiting')
+    await settleAnswer(store, {
+      ...command!,
+      state: 'failed',
+      reason: 'delivery-failed',
+      endedAt: Date.now(),
+    })
     expect(await store.interactions.listOpen(SESSION)).toEqual([])
     expect(await store.interactions.get('policy-recovery')).toMatchObject({
       status: 'answered',

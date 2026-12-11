@@ -102,7 +102,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeStageAttachmentResult: ['rpc'],
   runtimeSendResult: ['rpc'],
   runtimeLifecycleResult: ['rpc'],
-  runtimeAnswerResult: ['rpc'],
 
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],

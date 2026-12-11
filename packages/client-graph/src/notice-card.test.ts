@@ -2,7 +2,7 @@ import { pendingInteractionCard as coreCard } from '@podium/client-core/values'
 import { asSessionId } from '@podium/model'
 import type { PendingInteractionWire, QuestionPrompt } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { pendingInteractionCard as graphCard } from './notice-card'
+import { answerSentNote, pendingInteractionCard as graphCard, isAnswerSent } from './notice-card'
 
 const question: QuestionPrompt = {
   question: 'Which database?',
@@ -105,4 +105,33 @@ describe.each([
       expect(card.note).toContain('could not read')
     })
   }
+})
+
+describe('an answer on its way (POD-8064)', () => {
+  const asked: PendingInteractionWire = {
+    id: 'per_1',
+    sessionId: asSessionId('ses-answer'),
+    kind: 'permission',
+    payload: { v: 1, toolName: 'bash', inputSummary: 'ls', canAlwaysAllow: false },
+    askedAt: '2026-12-11T12:00:00.000Z',
+    source: 'protocol',
+    answerable: 'structured',
+    status: 'asked',
+  } as PendingInteractionWire
+
+  it('shows the ask with nothing to press while its command is out', () => {
+    const card = graphCard({
+      ...asked,
+      status: 'answered',
+      deliveredVia: 'ordered',
+    } as PendingInteractionWire)
+    expect(card).toMatchObject({ detail: 'bash: ls', actions: [], note: 'Answer sent.' })
+  })
+
+  it('names the machine it waits for only while that machine is offline', () => {
+    expect(answerSentNote(undefined)).toBe('Answer sent.')
+    expect(answerSentNote('build-box')).toBe('Answer sent, waiting for build-box.')
+    expect(isAnswerSent({ status: 'answered', deliveredVia: 'structured' })).toBe(false)
+    expect(isAnswerSent({ status: 'asked' })).toBe(false)
+  })
 })
