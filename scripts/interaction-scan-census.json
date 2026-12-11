@@ -2412,76 +2412,76 @@
       "file": "apps/web/src/features/automations/automation-form.ts",
       "holder": "automationTargetChoices/sort:callback",
       "rule": "helper-consumer",
-      "tokens": "90a7445070af8ee13f6469c9afc5cb6f31a21417e3282e07a97988cbba444a1e",
+      "tokens": "110062786c035127a85a7ade60921e497572eb0538ee05d28e14b7342717895f",
       "gate": [],
       "origin": [
-        "cd78f0b02fdc469b4d198942de096d1c460d64d33f4be0ed9ab8f5d5f32d4fce"
+        "f4a01675df5cb2ad72fec79b81f9f48c3adadd72e638ab0bf74dd947bd7f5677"
       ],
-      "fingerprint": "51fc3f37cf924c053cb058258e0d9dc3f99a952dd5c70ad1a7ca3fea4a776e63",
+      "fingerprint": "0a433f6d49747a5317e44400d15f7e50dacdeaf90da3013da6daa1a5cf02e21d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of automationTargetChoices/sort:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/automations/automation-form.ts",
       "holder": "automationTargetChoices/sort:callback",
       "rule": "helper-consumer",
-      "tokens": "7276aa86c22d97abf6cf5dc343110282e62b2574d2ebb88bf644d41196a3ed9f",
+      "tokens": "e37950ed8ee24fe33479a098a3087482f7e67913b6b51bd6f6c51a0df9b74995",
       "gate": [],
       "origin": [
-        "cd78f0b02fdc469b4d198942de096d1c460d64d33f4be0ed9ab8f5d5f32d4fce"
+        "f4a01675df5cb2ad72fec79b81f9f48c3adadd72e638ab0bf74dd947bd7f5677"
       ],
-      "fingerprint": "87285f8c17e5105529e93e19075100ed5b138026187a0b749aa5a27881db2f11",
+      "fingerprint": "777e091b9e5f3fb7c0ebd2054427631bcbccc919bd1773105d6b4f39a727ba7a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of automationTargetChoices/sort:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/automations/automation-form.ts",
       "holder": "usageAt",
       "rule": "helper-consumer",
-      "tokens": "823ec5ff94580e066fa73db4ff63cb36df53720a8011ccb77301523f846af9ec",
+      "tokens": "5be7e7242f0753d0819dde570e2af517b51702148c1fcba8c4f52ce04c804c76",
       "gate": [
         "then:cad1a3e7240b04c8d2893c0c7a3acd28a5bd3d54e894bded55352cfdbd75ce76"
       ],
       "origin": [
-        "284bb3680bd5acc54a938049639a7c79a0a88b996ddb6a4392fe6cb9d0bb15e1"
+        "f4a01675df5cb2ad72fec79b81f9f48c3adadd72e638ab0bf74dd947bd7f5677"
       ],
-      "fingerprint": "6f4c1d6bcb6e5d5dd3986c836709a8c8e0771a556139948c037715e3c6b1b227",
+      "fingerprint": "0e18b4d604c9d2cd1827f699c8eb13122eb7373cf931ea64ed93e94fccd4eed6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of usageAt",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/automations/automation-form.ts",
       "holder": "usageAt",
       "rule": "helper-consumer",
-      "tokens": "823ec5ff94580e066fa73db4ff63cb36df53720a8011ccb77301523f846af9ec",
+      "tokens": "5be7e7242f0753d0819dde570e2af517b51702148c1fcba8c4f52ce04c804c76",
       "gate": [
         "then:cad1a3e7240b04c8d2893c0c7a3acd28a5bd3d54e894bded55352cfdbd75ce76"
       ],
       "origin": [
-        "cd78f0b02fdc469b4d198942de096d1c460d64d33f4be0ed9ab8f5d5f32d4fce"
+        "6acd31831e2c8427d1b17068279def21213f7da2205e5e2797ecc9af0d19fe7a"
       ],
-      "fingerprint": "c1dacb6574ce395fa7aaba56e6ae10998c981e98dbc7bf988b162b353f92a147",
+      "fingerprint": "61421af8057cde3167c095eec33e5df2b6ad678d77b049e5bbc01c38f834b270",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of usageAt",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -2493,15 +2493,15 @@
         "then:cad1a3e7240b04c8d2893c0c7a3acd28a5bd3d54e894bded55352cfdbd75ce76"
       ],
       "origin": [
-        "284bb3680bd5acc54a938049639a7c79a0a88b996ddb6a4392fe6cb9d0bb15e1"
+        "6acd31831e2c8427d1b17068279def21213f7da2205e5e2797ecc9af0d19fe7a"
       ],
-      "fingerprint": "edc7bdf4d1168894f034a528de5ea88849deb2d90174b1adef9a14e128fbf753",
+      "fingerprint": "19a4eae9fdb710cc956d9b216bebe7332bffc9754dd3ab6a1ea4d932f849a040",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of usageAt",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -3316,15 +3316,15 @@
         "exit:then:476157ca4f33fb87edfab13c14bd397a41789f151732aa97e6fde5a9d75ba2de"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "2893677289c3e3600366ae784b31b81e2ef53a72036efd2c03b38ecf50b5bacd",
+      "fingerprint": "14e17af3a05ca802b27d56cb957d64c9c07b4d79076cd20e44bf19e0afebba13",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "issueHandoffAvailability/agents",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -3396,15 +3396,15 @@
         "exit:then:476157ca4f33fb87edfab13c14bd397a41789f151732aa97e6fde5a9d75ba2de"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "0e4ec74a602e72b92f84412ec00cce9f5da88da313d0ec8ddb0f73908d089ae3",
+      "fingerprint": "547727ba3903de58c65364f957fd2f2560b9c8144441b071a34c10abe4b62922",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "issueHandoffAvailability/agents",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -3456,15 +3456,15 @@
         "exit:then:476157ca4f33fb87edfab13c14bd397a41789f151732aa97e6fde5a9d75ba2de"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "c50a6e6d86247b222945386e2ae737ebed1deb4d007f8cd8ec7459a10c3d86e7",
+      "fingerprint": "0bce74e5bbd5fd0cf931fa7ea9dbeaa9a5fe7b118bdb812614dfb0550f69c7d5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "issueHandoffAvailability/byId",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -3476,15 +3476,15 @@
         "exit:then:476157ca4f33fb87edfab13c14bd397a41789f151732aa97e6fde5a9d75ba2de"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "c35e0ef7dcf7471ef27349829de3b95f9ca6c55b5e20b397e1f37a1a6d6b3ef3",
+      "fingerprint": "22557f1bc87fd1c668ca61b94dbbc6230b5757c227845db4fd8e100d9f0bba25",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "issueHandoffAvailability/byId",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "materialize:Map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "materialize:Map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -3536,15 +3536,15 @@
         "&&:bd8f4d4b950d632c8d596312d4077e824cbfe5dec61b36207a06cbf11d1ec6f0"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "785a9de0dbcdc71c5ccfca10504795a18295ea20237ce98eda1620c485b9005c",
+      "fingerprint": "0ec902e8b168bbf3cca88e9245f06ef8a4b733af6ca28c7cf2252832134c267a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "issueMenuEligibility/canRestore",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:every carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:every carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4527,15 +4527,15 @@
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "921e7ff9143e1a90b536dac9ae95bd1418d3628d69d78073b2e0404d196f0d67",
+      "fingerprint": "53685b5591d827089b928cc30c1d9246d5321a8d68d4bc8805f03d9b1ed048f3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4547,15 +4547,15 @@
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "b05be50456ce0c6f016f0f8ca9cfb717719a632a847ea582a36c85f5cfc78c87",
+      "fingerprint": "6392e2fd8039e4d8ca29ebc7364b090b1d602a536d50a1543324bd77a4f6228a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4567,15 +4567,15 @@
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "a1aeafd818de3b4a8fa75fdb30ac3ac0471d2d5ff84350f23eea2d1deacd680d",
+      "fingerprint": "af89d27129226309c47be83ff97ba3c12cd6bd2704b4d6b021de9d86fd906a9c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/eligibility",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4587,15 +4587,15 @@
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "17de86319b4bc5d9f2fccc37e3500a887b72bb07f99f9881742ec983aa5704eb",
+      "fingerprint": "ea60af181ced9514f489961148914f591f3814d88a0ad3bd7b4f215bca788bc1",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/eligibility",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4608,36 +4608,36 @@
         "then:940ccc80ad5a0ccea57cb26eb5401a7e8ed5838be3938e83e65bc9a8b4e059fe"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "3052175bbcea771562e37a23f7046c12eb14f6265327da273a0c5ff96a6aaffd",
+      "fingerprint": "a8f56d64bb1d0675ad83ca49e22ccf08f303d68b2fc40c8788d7edec5ba6763a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/handoff",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
       "file": "apps/web/src/features/issues/issue-menu-palette.ts",
       "holder": "paletteIssueMenuData/repoViews",
       "rule": "helper-consumer",
-      "tokens": "4c9a3daa8e4b940683adf53b922d4139ead60873afaf46fd8bfeaf5fd39a5040",
+      "tokens": "c1b601cf82d6cf030ae3713f480ad2ac825d16e3bbe006dcf2e6cf0c3d2e4337",
       "gate": [
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302",
         "??:cc9a667cfe1472373ac74f4e63dacc3e92df5c26d3ddc93a9806b8ec2b3d4ab1"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "76928d1822dac25afbb0b2ada80a49b1d81bee1658e88b52b4f54fa60fad454b",
+      "fingerprint": "8a83b5a81ffdf413d3f3c3789d217641d2499ad1806e70fc2f7e920a21727e99",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/handoff",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4650,15 +4650,15 @@
         "then:940ccc80ad5a0ccea57cb26eb5401a7e8ed5838be3938e83e65bc9a8b4e059fe"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "06deb10dbd2392d13043aa27cbd3788607eb5964219993e01dfca5d13397c093",
+      "fingerprint": "b49d9851cd7da487768facd0cde35f0a2d6c81b9c77a3a089f9cb1c8206366dc",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/handoff",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7489 carries machine capabilities and the setup target through the existing menu projection; the retained operation keeps its source, trigger, bound and classification. The repository-view helper is now shared by handoff and capability selection. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4671,15 +4671,15 @@
         "then:940ccc80ad5a0ccea57cb26eb5401a7e8ed5838be3938e83e65bc9a8b4e059fe"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "e482d64aa875a8c845faa856f786bdd34ab18b57bf751fcbfc48b8d850198cc9",
+      "fingerprint": "1bc2a8f616354f072b0888c8cd0b03b702556ffdd9cfdafdfdd3cd586fc0b0d2",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/handoff",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4692,15 +4692,15 @@
         "then:583a4fc6961838bf9f56aa0b86776020f95ae69cab4ba968a5e6fe248aab9bb6"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "b3d6503200adebb492350bf973552472f786cad7ae836eebab69724d34c078d7",
+      "fingerprint": "061484b6f9a38232c6efab916dc36789d4adfe440bb3c9748b105231aa1fec3b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/handoff/options",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -4712,15 +4712,15 @@
         "then:555b411736f40368925a12aec5d61369adbf3debe7f10c70bc6af02e40d4ea13"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "478e8d13471ed90b18f4161378c10aba2c10921399a050b135aff76bef5ffe99",
+      "fingerprint": "83184a82f77c6eded146c39dac82a72de12fc4903b6b786eb8a08e7837344887",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "paletteIssueMenuData/issue",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Opening-answer tests and selected 1x/4x heartbeat render tests cover this reader; classification retained, not a scan repair claim."
     },
     {
@@ -8054,18 +8054,18 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/queries/activity/callback/usage",
       "rule": "helper-consumer",
-      "tokens": "eea5b5a4eb6f457cc0d17d51fa83383c7e08d2133bd3bbf4d2cfb524e1cd16d0",
+      "tokens": "83203af468975f758a83771f338bf0bea6588eee7e7144476e32932ac5949b00",
       "gate": [],
       "origin": [
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "4cb72a09ceca55de625512bdf323361705966749802fd01f0855147d9649d3f8",
+      "fingerprint": "5e7f836a5c188f72d4ce208e787fb0f9ea6493cccd796919c58bddb7eef3b7ad",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Hermetic mock reader invocation",
       "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path.",
+      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "apps/web/src/features/setup/ColdStartComposer.default-agent.test.tsx and ColdStartComposer.test.tsx; exact fingerprint remains monitored."
     },
     {
@@ -8250,18 +8250,18 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/queries/setupDefaultAgent/callback",
       "rule": "helper-consumer",
-      "tokens": "77af2d5374da1d472d8b43a1b05ddf747f273ef5061bb7229cf63043d5f8532c",
+      "tokens": "10e32bb652b240d3b5908bfa0394e5427adbf84e48c44ecfbb2fd27032fbcc94",
       "gate": [],
       "origin": [
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "733eff0856b636bb02fa5570c703b583a9bee0c2215841f95e6cfc00f19fb30b",
+      "fingerprint": "42e48c3660b0ff514bbd74446a717f5a5a2ff82799b3d7a4ea706f61e96c873a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Hermetic mock reader invocation",
       "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Predecessor: 5c082160f217123ef9a09be89af2bf4708a830d6aa59a49f47effec33e3b7973. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Predecessor: 5c082160f217123ef9a09be89af2bf4708a830d6aa59a49f47effec33e3b7973. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "apps/web/src/features/setup/ColdStartComposer.default-agent.test.tsx and ColdStartComposer.test.tsx; exact fingerprint remains monitored."
     },
     {
@@ -10780,54 +10780,54 @@
       "file": "packages/client-core/src/ui/ui-store.ts",
       "holder": "UiStore/openFile/worktreePath",
       "rule": "consume:filter",
-      "tokens": "ee90a913264a0391bd4fe6529b40c6e88ad4dc6e1d30ff821173c0520d901ac8",
+      "tokens": "149011c29e04278c9bdd5c6eeabe6647aae3fab12cd831c479d2c4dcb0907bd8",
       "gate": [],
       "origin": [
         "c811dc2cb6606caab63740b5eed28902442f11a549b3517f94f1764df28affc3"
       ],
-      "fingerprint": "61204160ee20399ae0a0248b9e0f201b8399cab387c10483a0c78f027d5f0584",
+      "fingerprint": "2f995f194aca442ce6c2e6fbaedc76f0a7f7c54bd6a4de038407a349989e9694",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createEngineActions/openFile/callback/worktreePath",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/ui/ui-store.ts",
       "holder": "UiStore/openFile/worktreePath",
       "rule": "consume:map",
-      "tokens": "35dcbfe55b1286b99a525631f8723cf8ab01f94b8912dc0218eaaa2d9ad798e2",
+      "tokens": "7f6708a07ec6d0485e5cbef13d4e4ae021d8cebe8de1f74a41ff67acfe7ec9cf",
       "gate": [],
       "origin": [
         "c811dc2cb6606caab63740b5eed28902442f11a549b3517f94f1764df28affc3"
       ],
-      "fingerprint": "1d1342df013d9ef26ed38925106939ef3116ffef818c5435748384c07c5e0836",
+      "fingerprint": "5466425f7f64ba9e88dace448d191378b06fb1a17d0868eb2be44a914199ae80",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createEngineActions/openFile/callback/worktreePath",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/ui/ui-store.ts",
       "holder": "UiStore/openFile/worktreePath",
       "rule": "consume:sort",
-      "tokens": "13c652479ee86aa221b9180fef3c10a7909bfe2d2af5a7d6f915c2f4fc2dc979",
+      "tokens": "9fbea79276f862e76b80c8d1dd9600f36c4fd5de03879ebe7bba85b0988cdbf2",
       "gate": [],
       "origin": [
         "c811dc2cb6606caab63740b5eed28902442f11a549b3517f94f1764df28affc3"
       ],
-      "fingerprint": "f40411ccb7a44446fafb118a1f5dcd3cc88f4f287643bd914abdffe7a819e6d2",
+      "fingerprint": "f72cc6d4d23dfa8ebfbaf65a817c855d82a526e4ff48ee351c923de6e65415d4",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createEngineActions/openFile/callback/worktreePath",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -11393,7 +11393,7 @@
       "file": "packages/client-core/src/runtime-root/services/follow-service.ts",
       "holder": "FollowService/worktreeFollow/plan",
       "rule": "helper-consumer",
-      "tokens": "8fffc12ae091a50f889f7c80d4f8e035cb669ee8b299d089e99aba67d0b56bba",
+      "tokens": "feee87c81d48fc3bf6ed3f03b8a54ec346543b03dca5c1d42f969c02195ac10a",
       "gate": [
         "exit:then:d1b1ca3ec67faa3f16e4d6e01ecc98fa68f077dd8ac24c9c3d6d355a55b5893a",
         "exit:then:ebd649d9caca2baa10f9d3461e0803b7590e7d43f558dfe5160f8c451f4d6bf5"
@@ -11401,20 +11401,20 @@
       "origin": [
         "c378aaa1f322ebf7116b12625bb313b9fc83842154b6de08cfcb9d05cbdd4e7f"
       ],
-      "fingerprint": "ddcc5d08691399a57c7433861bc7171570ee526edd48f83d8cf3c71a5e927b64",
+      "fingerprint": "8a3ca106c87014fd7c2e1b38ce07d2eaca6a392cf494c9850f2d937720d39bd6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of Reactions/worktreeFollow/plan",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved to its per-user service with the same collection bound; no scan repair claimed. Predecessor: d417fcadc07eb59e91402895371ac05ee62019088b201d6238558a595ba4188e.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved to its per-user service with the same collection bound; no scan repair claimed. Predecessor: d417fcadc07eb59e91402895371ac05ee62019088b201d6238558a595ba4188e. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "packages/client-core/src/runtime-root/services/services.test.ts"
     },
     {
       "file": "packages/client-core/src/runtime-root/services/follow-service.ts",
       "holder": "FollowService/worktreeFollow/plan",
       "rule": "reader-summary",
-      "tokens": "74e527708a704a3584dd70e4b1abf4a7b3cfc289ca8b73a5f3fe4322d8b2163f",
+      "tokens": "1b1275eb8250bccaf00f80220c0aa6b93b86c4f17fc4fa2fc53361043e68de07",
       "gate": [
         "exit:then:d1b1ca3ec67faa3f16e4d6e01ecc98fa68f077dd8ac24c9c3d6d355a55b5893a",
         "exit:then:ebd649d9caca2baa10f9d3461e0803b7590e7d43f558dfe5160f8c451f4d6bf5"
@@ -11422,13 +11422,13 @@
       "origin": [
         "c378aaa1f322ebf7116b12625bb313b9fc83842154b6de08cfcb9d05cbdd4e7f"
       ],
-      "fingerprint": "17b007c79c63d26acddc62a7fc779f4b357cadbedc3a5168691ca2d2df7a6f13",
+      "fingerprint": "88e27d3f12c0df93193f5a3449089acf7e2ff12fce40cebf572e0779a9bc1d89",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of Reactions/worktreeFollow/plan",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved to its per-user service with the same collection bound; no scan repair claimed. Predecessor: 2f8742a42c268bcb36a50c8d549cfb655284f785c6e236c418cf4f718f84b12f.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved to its per-user service with the same collection bound; no scan repair claimed. Predecessor: 2f8742a42c268bcb36a50c8d549cfb655284f785c6e236c418cf4f718f84b12f. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "packages/client-core/src/runtime-root/services/services.test.ts"
     },
     {
@@ -11709,54 +11709,54 @@
       "file": "packages/client-core/src/ui/session-link.ts",
       "holder": "sessionLinkSelection/registered",
       "rule": "consume:filter",
-      "tokens": "5b1033d63a86de5094005000daa3b559d116fab04332315b66b856e50830219f",
+      "tokens": "2e551a9f9d9a3e6218bb712e0b240d3c39151e6ab6fdcaba95ee4d7a292f75fe",
       "gate": [],
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "5e9900e3c7ed1f4be4428a80c33a2c4ddd682c097423fbbfb538553d921b4835",
+      "fingerprint": "417207a348c781a737c23e9c2c8fda55f82be6b77010cd67c55a6eac23c411b8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of sessionLinkSelection/registered",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/ui/session-link.ts",
       "holder": "sessionLinkSelection/registered",
       "rule": "consume:map",
-      "tokens": "9eca6d909d152c6c70099dd54bbc1bfb0cc8cb3676412c7546a36da36752b357",
+      "tokens": "64943d13ba57967281d946abe605054541047ae36eb8fd78b3fe674e497bf9a8",
       "gate": [],
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "8160f35c66c05ea189daa68d23b6457b07e8e64ae1b3f74246fa3560470cf84b",
+      "fingerprint": "9da807e174179c0fff8248a3a460702f3badbe7482a960cec01855a2b68b054e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of sessionLinkSelection/registered",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/ui/session-link.ts",
       "holder": "sessionLinkSelection/registered",
       "rule": "consume:sort",
-      "tokens": "de54e2ca8863ce21bd5995cf2c4434ba0a4063cf4cdbe660207c19998b0165ed",
+      "tokens": "f28b5e6cebc5839771eee7176955e19a1751d5abf2f15a59b9306363dfe89e4d",
       "gate": [],
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "50e92889f7582ef963dcce7a4db0f5b1234bc5b74fa5d16c1bfb29d8e4f720d1",
+      "fingerprint": "c02dfbb55517f58c83d25d05cb592c3b5292403ac84a5c4bd5c1f71ddc5901bd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of sessionLinkSelection/registered",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -14467,36 +14467,36 @@
       "file": "packages/client-core/src/values/compose/issues.ts",
       "holder": "issueNavList/views",
       "rule": "consume:map",
-      "tokens": "f3d2094e5dd933c0cc1225f9eae3e6a9d47db9ffbcc53842f598a8b939e2bc48",
+      "tokens": "8e4d4f23000a8cf352a49c9fae96d5f6f974867a0183cdffaa53ffd002f5f18f",
       "gate": [],
       "origin": [
         "cc6114f49f4d4263fe48ce79e36ae4ef7ad910652e60c67c2e121debb90a78b8"
       ],
-      "fingerprint": "2b6fc11fc77ccd322f040fcfd4ce4132fc5789cae69e14799046f1dc6c6a561d",
+      "fingerprint": "d918e021e37ba28b07cdaf2dfd7eaf838d1f6dd257d102f93eaeb1489df4129b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueNavList/views",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 6c720b358252e2245e5d673fbebd3f3a36957e3ff9b9bb80171dcdff9516592b (POD-6246: repo name joined from the server record; no traversal added). Predecessor: 24d6f71db9267c2f81eb19e711bd7845f926a3724d51dcb00b29cf4c37102058. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 6c720b358252e2245e5d673fbebd3f3a36957e3ff9b9bb80171dcdff9516592b (POD-6246: repo name joined from the server record; no traversal added). Predecessor: 24d6f71db9267c2f81eb19e711bd7845f926a3724d51dcb00b29cf4c37102058. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/compose/issues.ts",
       "holder": "issueNavList/views/map:callback/lastSession",
       "rule": "consume:reduce",
-      "tokens": "a2e4eaf7a98fdbad9a7b10c2b328763cc555252d337102bcd72fac9910ec8630",
+      "tokens": "8f3125b84d75d19fdf1205a0b78415d52183330f5455bf2582038a41e720d182",
       "gate": [],
       "origin": [
         "9d659bad3eab0207c98ae26b8b43d4a9e726e8c45aba6ead0be3deaee7eec503"
       ],
-      "fingerprint": "b3b9b5adfb96c7e51901f0a6e093652823a383504cbe46cb08732db0cd357c1e",
+      "fingerprint": "3b8a375f6848d43ef08d1228091172da4d3822610a1eb7c14f1df0793ca4c083",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueNavList/views/map:callback/lastSession",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:reduce carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:reduce carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -14863,18 +14863,18 @@
       "file": "packages/client-core/src/values/compose/machines/facts.ts",
       "holder": "repoUsageAt",
       "rule": "loop:for-of",
-      "tokens": "51939bcccde106fd8791ace649161d7e1ea472766365c11b4c7859662a764b62",
+      "tokens": "00de6c3161785c48b5d38b6e30690e641f2341c728bab4f250501ff8d3299faa",
       "gate": [],
       "origin": [
-        "0bdf1a9b5648b40e9bc91ea000c3e912a9dc8b228d9b14703a8fa9596909326f"
+        "badfc606ed7943b21a1aa22e445a83ef72b6ed9b97463f0654c3a3b9a3a4732c"
       ],
-      "fingerprint": "d769a9b25d9cc11990d613a231e3a2e97607658d32ac6e7cc1f26319c01d567d",
+      "fingerprint": "c2fa486f803e359c4041a14b2ccd8b02c5fb9e5ae95cf99ca53b3c2968dc934d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of repoUsageAt",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -14935,18 +14935,18 @@
       "file": "packages/client-core/src/values/compose/machines/facts.ts",
       "holder": "reposToViews/linkedWorktreePaths",
       "rule": "materialize:Set",
-      "tokens": "2b2a61f80cac0afd04f55130fe8cc0492a681d15aad5b580e2ea761ab79f2b5c",
+      "tokens": "46059598d23318aa384fed0fba6e13037a320952858fbbe7f541e8c61ecefe30",
       "gate": [],
       "origin": [
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "7bff5bb2f1734c26b66a1b8512b3183f2230374586b5c3a81a7ef8fc7236b884",
+      "fingerprint": "c128dad30765c52d911357afd02459ddc27739a6aa6e1af5d77aac5e14c162cd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of reposToViews/linkedWorktreePaths",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "materialize:Set carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "materialize:Set carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -15103,20 +15103,20 @@
       "file": "packages/client-core/src/values/compose/machines/placement.ts",
       "holder": "resolveDefaultAgent",
       "rule": "loop:for-of",
-      "tokens": "720992409f8bc17fc2e81070662b4cd850c4605e626f814622a43910177f3c93",
+      "tokens": "40da8a44971db20d0b7a1569b846670c6b3af7910957a79c6984d770af36e718",
       "gate": [
         "exit:then:5e5f9c65f18815599372b87f8701a684b0b986dfef0ea640552e2108bb054a3f"
       ],
       "origin": [
         "4cecda19f86ab1179b971574ce6933828d18b7640969000c4cb69be12a57f247"
       ],
-      "fingerprint": "7875a74549e698b128eb597cc85b948e7f4b4ea41ff92d03ddf966402f9ba4c9",
+      "fingerprint": "7666e7a65dfbd38a902acb4899e93a1373f715bef06f5749b3f99d82ff109ddb",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of resolveDefaultAgent",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: caa29b9cd90e9795378d970b046f8a131a8d003d9a6c11e2c91e3b17198152e4. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: caa29b9cd90e9795378d970b046f8a131a8d003d9a6c11e2c91e3b17198152e4. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -15458,20 +15458,20 @@
       "file": "packages/client-core/src/values/compose/terminal.ts",
       "holder": "pickPaneSession",
       "rule": "loop:for-of",
-      "tokens": "7715f241e3858702ebbe82ab87867e0af014a7d3c943bcabf046f5c43aa237dc",
+      "tokens": "b9def1f72be1f05aadcc20ee86dab1cef5e9ec40d213342455fd97ab637f92e3",
       "gate": [
         "exit:then:57f2a3f4c84efc4131bcc929a76b2b870080c8f4c1e30ddfb0e687b9bc1a4b0a"
       ],
       "origin": [
         "ff19b5097055b424900b72eca39705cfd954f7257b54bd41ee6bee2cb51d20d0"
       ],
-      "fingerprint": "5f00343994cb816a305cc4adfa951a1424564dfb21bcd363fc9b968f77fc7977",
+      "fingerprint": "cacaac4f0e2076f03be35653acd7389c066cfa13cfc1cbaff07f1da36059ff88",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of pickPaneSession",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -15496,36 +15496,36 @@
       "file": "packages/client-core/src/values/compose/terminal.ts",
       "holder": "taskOpenSeat",
       "rule": "reader-summary",
-      "tokens": "27ee0c8876cfe0c9a4ca9ae21aa297cc41f3e804fe3c64d6c4af71de37ebb1af",
+      "tokens": "fb110188f9ce6b1b18714a9f734e82955789e646adcebf1e9d78f3c4b52b6565",
       "gate": [],
       "origin": [
         "7681336f1f3e497c15fdad6510e73bfaae93d17ffcbd744431461ebec054c8d5"
       ],
-      "fingerprint": "5cfffee4ff61bbbc35d1aab60abcd2d5d7be461baabf46a6343a7eac4cc843f5",
+      "fingerprint": "50c03fc1942cf23afb18823b6a71338f279456471870219b99324b1362ecb24e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of taskOpenSeat",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries the members taint of pickPaneSession, which taskOpenSeat forwards to unchanged (POD-2432); a caller bound or an addressed replacement is still required.",
+      "reason": "reader-summary carries the members taint of pickPaneSession, which taskOpenSeat forwards to unchanged (POD-2432); a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/compose/terminal.ts",
       "holder": "taskOpenSeat",
       "rule": "helper-consumer",
-      "tokens": "27a93a4f67f6bda5f70af5a573152ab4e815914d6a4893290e1d39d9e7e8d061",
+      "tokens": "0f0af8a5e92f88ae7def87537afe466bdad8f7cd395d48bfce374cc9e79ebc8c",
       "gate": [],
       "origin": [
         "7681336f1f3e497c15fdad6510e73bfaae93d17ffcbd744431461ebec054c8d5"
       ],
-      "fingerprint": "fb77b12b7d9b672a9b020c029590c49fab1f963f604bfc8a93e30490d9bdf0f4",
+      "fingerprint": "2fdfd74adaccb4124e941ba450c4ed687fe1e440384acf7fddbdeb6430b82b19",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of taskOpenSeat",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries the members taint of pickPaneSession, which taskOpenSeat forwards to unchanged (POD-2432); a caller bound or an addressed replacement is still required.",
+      "reason": "helper-consumer carries the members taint of pickPaneSession, which taskOpenSeat forwards to unchanged (POD-2432); a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -16986,18 +16986,18 @@
       "file": "packages/client-core/src/values/dock-panel.ts",
       "holder": "resolveActiveWorktree",
       "rule": "loop:for-of",
-      "tokens": "1e57cc4b76126f9d28b53eb3d25b65ce400020ce55a2df30ff61e4827d4e1d87",
+      "tokens": "0dbb91605afac6db2792bbd22df7b168d9719f65ed6f1e64e83599316ff0fa67",
       "gate": [],
       "origin": [
         "b80775de2fa8ad190f8a262db083842312ce5511988855ca01ef9e9fdb7232df"
       ],
-      "fingerprint": "427afb58149f1a58f56b6bc3e6e2fe233c60c8bef5df4f05ee2ea84d6e7e88fe",
+      "fingerprint": "dcb701415f933375a49154ffc600652601b0f7e234d8a6bb2bfa0649d513539e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of resolveActiveWorktree",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -18401,20 +18401,20 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "computeMissionIssueIds",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "exit:then:6347bc57eb0943d14431feba9f90e91479ac812aa70155e5eeefc0c987f58b6f"
       ],
       "origin": [
         "904a71c860e0f77ac411dbd28b4dc919b79d55cee88ee80dabff146767d7d3b5"
       ],
-      "fingerprint": "8d649374a9650ec270805969cc1b61443ea077acc7cd254d3b9531526f051c65",
+      "fingerprint": "d8257e7d35a67c1e24ea7dd4d932e2cb6f54915f8078914682f8907cdd16abd8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of computeMissionIssueIds",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 6a1f86add5455a07bd635581ce388dba01c5838e499a93d1e4ce231080b0f6a7.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 6a1f86add5455a07bd635581ce388dba01c5838e499a93d1e4ce231080b0f6a7. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -18556,7 +18556,7 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "computeMissionRollup/index",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "exit:then:262abce382461bcb0e3aed3c74f027fcdb41e6d560369e624f0814ddfec07f20",
         "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
@@ -18564,13 +18564,13 @@
       "origin": [
         "b380ff6e76d05b42d0936b610ad147799a5dd6e533b5bac425b5eff87c17f798"
       ],
-      "fingerprint": "7cb9d7602075d5ccd5efb00b70690efc039133844c2bd3dfea82131d71de381e",
+      "fingerprint": "e73b1f257dc60d8eeb5ba2eb3b2c345fe316e3af760eaffaa4b1bfe00de79ec5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of computeMissionRollup/units/filter:callback/own",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 7a09f64f10668a3f7a2e0b8755e64d970d71b60ccd8b5be034129aa2acfb5b5e. Holder moved from computeMissionRollup/units/filter:callback/own in the POD-2237 leaf refactor; the existing index debt is unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 7a09f64f10668a3f7a2e0b8755e64d970d71b60ccd8b5be034129aa2acfb5b5e. Holder moved from computeMissionRollup/units/filter:callback/own in the POD-2237 leaf refactor; the existing index debt is unchanged. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -18907,18 +18907,18 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "indexMissionSessions",
       "rule": "loop:for-of",
-      "tokens": "cbc206fbc6393d681777f786f5e5e780940c12e23b5eb97bea30f82ad1dfc921",
+      "tokens": "4632671fa8618521013b5f29a5c0393e19553a0d9d89f20cfd9906d4866a0902",
       "gate": [],
       "origin": [
         "38b290a9bde06782e1a76a963de94815dccec0553083e51ea206051389ff517b"
       ],
-      "fingerprint": "bc9bacbe223c559b399cf73ed66a744075f552ae436a004937d26f51328057a4",
+      "fingerprint": "cf22fd71e6df5a1182a8ec278c2951f823e7a931cdef50cddf2c08e179d71bd7",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of indexMissionSessions",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 33e31503068b8ade247a889b5f1981ce7708b71470b9f9c0f667647961ac086d.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 33e31503068b8ade247a889b5f1981ce7708b71470b9f9c0f667647961ac086d. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -19194,18 +19194,18 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "issueNote/continuation",
       "rule": "helper-consumer",
-      "tokens": "1f0cde201ca5c440c0f87bfe752573632b162c8653708745aa51848240346fce",
+      "tokens": "ed762cbc37471c962e3f0516875af5b43cf51f9a8c2b3ece4824af50b09a325d",
       "gate": [],
       "origin": [
         "7492125789b7d6c2e02440ea4b7c598b3af9ab7df6e380b386efd241fa8238c4"
       ],
-      "fingerprint": "e0d1f3df36ed894fa59343acf6e99ab72018cba20177a4fae9b579603dd6e650",
+      "fingerprint": "d03a3fb3420ef06f96da1a3b0d96b8155aaee12374e241922e110d0b0f492c85",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueNote/continuation",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 15bba2246121dea070709a1a476151c3ab35e61be952d2ef31d27df1b0fc1383.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 15bba2246121dea070709a1a476151c3ab35e61be952d2ef31d27df1b0fc1383. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -19320,140 +19320,140 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "issueStaffed",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
-      "gate": [
-        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
-      ],
-      "origin": [
-        "587df1ec64a316301f25fac98ad19e66de46432c11fa5d339e2fadac9c7ab561"
-      ],
-      "fingerprint": "109c7f5ea3caa596e98d7c98b4648790f81b93a0be0aa2cd69304b42c79938ef",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of issueStaffed",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 36416fa785c9e6eae085d21214a9c0a07295f088e065a12f688402ed4193e4d7.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "issueStaffed",
-      "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
-      "gate": [
-        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
-      ],
-      "origin": [
-        "2731e6b678743e70b534a5d45e4072d1a9a7d01a478f5eca9f8fa18446354a1e"
-      ],
-      "fingerprint": "4b7f2eb148a4a2b1cb3a150bb9ca99acf288c42ff6f76fee7cca85f015fd8ae7",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of issueStaffed",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f50b2da09f81082b2ce7c12a4888db88462f0c464c6c1a8c97cfe14f3244037f.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "issueStaffed",
-      "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
-      "gate": [
-        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
-      ],
-      "origin": [
-        "f178a610276738631f10f35a4c41a7a15864af206af9abfed400e7d668c048a4"
-      ],
-      "fingerprint": "7fbc40931002614f4c18eaf905f0067871c1cbd7f04259c63f17f360c8ce5e1e",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of issueStaffed",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 564fe8b00ca9abf6df502ce1ad3966bd9ed606b186785492d0f5ca16798a7c6d.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "issueStaffed",
-      "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
       ],
       "origin": [
         "47d1126fc7d26550e334dd0511f48edb38ddf5eed372d35dd4e3acb243f72f74"
       ],
-      "fingerprint": "99b902b8b5f4199086e9e464014e281840340cdc4dda6d62b505c458c347725f",
+      "fingerprint": "1f66c34344fb1c5c77e9367828bdf032e80e7650212d01be7ddb0d1e701c66db",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueStaffed",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 3f8b7ba25506b4afafc92513f80d1ffed6486db6cc5e55a6795ccbfef4d2ed95.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 36416fa785c9e6eae085d21214a9c0a07295f088e065a12f688402ed4193e4d7. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "issueStaffed",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
       ],
       "origin": [
-        "5d0ea4b35c90ffd393a0c56e93b5eec98abac1997a6fabb473391d8d306682f7"
+        "2731e6b678743e70b534a5d45e4072d1a9a7d01a478f5eca9f8fa18446354a1e"
       ],
-      "fingerprint": "b185283daa851a65fe24b3e32f8c434f8818430f50020a042f152ba3c4af9e8e",
+      "fingerprint": "5748bd623f15f081a4f4e43b988592975f7b172290c396884c9a7143bcbdba6a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueStaffed",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 474b98efa37988143a23f7366f1046ae02a23c43ffecde38b252f16b1c6ffc14.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f50b2da09f81082b2ce7c12a4888db88462f0c464c6c1a8c97cfe14f3244037f. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
-      "holder": "lastActiveAt/seen",
+      "holder": "issueStaffed",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
       ],
       "origin": [
         "5d0ea4b35c90ffd393a0c56e93b5eec98abac1997a6fabb473391d8d306682f7"
       ],
-      "fingerprint": "3dc20f42b77d9b1c6ec654a4248f277197e06024e0953eab088f99a92358b1d3",
+      "fingerprint": "7cd8f882432ef9ff477a32dc88a31f4728308adf19547992b755e7e5ade96829",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of lastActiveAt/seen",
+      "trigger": "Invocation of issueStaffed",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 316cece3645d3fa99e3a01398d52e98432e75e458696f5401bffc464c6dba735.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 564fe8b00ca9abf6df502ce1ad3966bd9ed606b186785492d0f5ca16798a7c6d. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "issueStaffed",
+      "rule": "helper-consumer",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
+      "gate": [
+        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
+      ],
+      "origin": [
+        "587df1ec64a316301f25fac98ad19e66de46432c11fa5d339e2fadac9c7ab561"
+      ],
+      "fingerprint": "7cde23f7462471e9a9f60095c9d01951285d001c793ff46f8f80e1c67fd55281",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of issueStaffed",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 3f8b7ba25506b4afafc92513f80d1ffed6486db6cc5e55a6795ccbfef4d2ed95. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "issueStaffed",
+      "rule": "helper-consumer",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
+      "gate": [
+        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
+      ],
+      "origin": [
+        "f178a610276738631f10f35a4c41a7a15864af206af9abfed400e7d668c048a4"
+      ],
+      "fingerprint": "94124648836fe4dc4b07da2786dab94bbe79c7e6de43649a13437cf601cbd8ad",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of issueStaffed",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 474b98efa37988143a23f7366f1046ae02a23c43ffecde38b252f16b1c6ffc14. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "lastActiveAt/seen",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [
         "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
       ],
       "origin": [
         "6670f0ddbeb7fae2e76b54ad60266eae14316367f7351def2782f51b6ab05b3c"
       ],
-      "fingerprint": "f018e96523b3b81464fc9efb7758b0a4b92ec8f47a8d92774de5fa01ee3b5a0b",
+      "fingerprint": "1fff49fb3f25920cd8adc030a19b01fde46a12d6c10a1a03d71e6cb74ea8ccb1",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of lastActiveAt/seen",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: a32918baa3c98ffb61a3b0d719e1e7bbab18b5975e07ecb889d167d144d20aed.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 316cece3645d3fa99e3a01398d52e98432e75e458696f5401bffc464c6dba735. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "lastActiveAt/seen",
+      "rule": "helper-consumer",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
+      "gate": [
+        "??:59b4a87f61448022b77b69b1e4d338ce87b87bee51d9109dddf16da39333c0d7"
+      ],
+      "origin": [
+        "5d0ea4b35c90ffd393a0c56e93b5eec98abac1997a6fabb473391d8d306682f7"
+      ],
+      "fingerprint": "f942bb32422f57edd7d57ec5e80f629e0d9dd08dd8d0fc4d3920b91984f1785b",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of lastActiveAt/seen",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: a32918baa3c98ffb61a3b0d719e1e7bbab18b5975e07ecb889d167d144d20aed. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -20066,200 +20066,200 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionSessionIndex/index",
       "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
-      "gate": [
-        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
-      ],
-      "origin": [
-        "2731e6b678743e70b534a5d45e4072d1a9a7d01a478f5eca9f8fa18446354a1e"
-      ],
-      "fingerprint": "33a509e7d49676731cf74eab54145104dcd26a133813d77462ae2ebefd302b86",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of missionSessionIndex/index",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 88bc8fb4225a92ea9677af203c01eac49d8c309a62fb7f3a29e9153725cbe9ff.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "missionSessionIndex/index",
-      "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
-      "gate": [
-        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
-      ],
-      "origin": [
-        "f178a610276738631f10f35a4c41a7a15864af206af9abfed400e7d668c048a4"
-      ],
-      "fingerprint": "3d7ed44b1be5654f5b192c2888b8c656da9d4cb008bd2543596e4d3c40227a92",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of missionSessionIndex/index",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f28e1d763994f43329aae23f93330d4baa1311d2a0d6e78418a8c1c203b05569.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "missionSessionIndex/index",
-      "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
-      "gate": [
-        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
-      ],
-      "origin": [
-        "b380ff6e76d05b42d0936b610ad147799a5dd6e533b5bac425b5eff87c17f798"
-      ],
-      "fingerprint": "46e31b0a75f3a21815b729467636a1bc6a0e9d066f93c89ef282c76e6e765ebf",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of missionSessionIndex/index",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 9729c3d2b6d8ef912f82162e2603e1a965ce165b76a52a553ef6b87ffd0ade5c.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "missionSessionIndex/index",
-      "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
-      "gate": [
-        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
-      ],
-      "origin": [
-        "904a71c860e0f77ac411dbd28b4dc919b79d55cee88ee80dabff146767d7d3b5"
-      ],
-      "fingerprint": "704c7144faa4f896e3675b9f4b270662aec16702f28d2fbe6161d86bba765235",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of missionSessionIndex/index",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 83bfa19ca4642af29e8c4fd01e2a3f562203f07a751c275fc96e1f103087489f.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "missionSessionIndex/index",
-      "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
       "gate": [
         "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
       ],
       "origin": [
         "6670f0ddbeb7fae2e76b54ad60266eae14316367f7351def2782f51b6ab05b3c"
       ],
-      "fingerprint": "a00910f6a49de1dcb4c9611a21649891d9491c5c460a1eea791e80b4840281f3",
+      "fingerprint": "0a2192e899e48d38bd040c39bccd6a319e38059b10d39d5507734288cb08986c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionSessionIndex/index",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 03bba075ab04489220566f631848492c05296bf29258eda35a1ddc03ed148581.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 88bc8fb4225a92ea9677af203c01eac49d8c309a62fb7f3a29e9153725cbe9ff. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionSessionIndex/index",
       "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
       "gate": [
         "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
       ],
       "origin": [
-        "5d0ea4b35c90ffd393a0c56e93b5eec98abac1997a6fabb473391d8d306682f7"
+        "f178a610276738631f10f35a4c41a7a15864af206af9abfed400e7d668c048a4"
       ],
-      "fingerprint": "a722c9b8d36bed41a84336e1c715909681a5e59c89cd3d4898bf931c26919a93",
+      "fingerprint": "112b8764506e5d435c846ab19ec90788feecabf777abdf3cc2e5aafa87f9d473",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionSessionIndex/index",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 5f8227f2d0418d0efd6bde19d01e5b5b1eb29a160cc15cc7688bb907b06b3e78.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f28e1d763994f43329aae23f93330d4baa1311d2a0d6e78418a8c1c203b05569. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionSessionIndex/index",
       "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
       "gate": [
         "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
       ],
       "origin": [
-        "d822c8fd9df10df33392591d2c5d26376d18fd4666dc76aa72053f562981beaa"
+        "b380ff6e76d05b42d0936b610ad147799a5dd6e533b5bac425b5eff87c17f798"
       ],
-      "fingerprint": "a98f83eb0b28da2c828543cc5d0667e29e996d7f64c9752db6c483556b5e4a68",
+      "fingerprint": "3181303c3b867d2294d900e8aa857bf104b5cc26fe4c4616a2b652147423d683",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionSessionIndex/index",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 3852d0711d887565cf56009657a13c76a519ad717450e8638f957391b7c955f9.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 9729c3d2b6d8ef912f82162e2603e1a965ce165b76a52a553ef6b87ffd0ade5c. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionSessionIndex/index",
       "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
       "gate": [
         "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
       ],
       "origin": [
         "6ca4d2ae9518f0b79a70d53d50bd80c4d1b3c43867acb1b64423f78d50f857fa"
       ],
-      "fingerprint": "c11ff964fe82abe6e6e508c91a68a9879d1e7c2eb1bce1649bda029adddfa6a5",
+      "fingerprint": "414e5bcc9cd406223bea6ad60f708113fffcdc52ddef0c464331f32c8431abd0",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionSessionIndex/index",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: a8f78697bb68720d215ff87726187c4c71fef81cda109695a376b391e8bcf213.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 83bfa19ca4642af29e8c4fd01e2a3f562203f07a751c275fc96e1f103087489f. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "missionSessionIndex/index",
       "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
-      "gate": [
-        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
-      ],
-      "origin": [
-        "47d1126fc7d26550e334dd0511f48edb38ddf5eed372d35dd4e3acb243f72f74"
-      ],
-      "fingerprint": "ddbda488aafcb8e07fb3789002720445a89d1c450b7230e43f28d3c7bb742ddc",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of missionSessionIndex/index",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 1da3a8a129e2ae97f4a8415ac16d585252218ba716e32d9a41ad61439a1e1b72.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/mission.ts",
-      "holder": "missionSessionIndex/index",
-      "rule": "helper-consumer",
-      "tokens": "43f9251b5bbff2042694106affa78a3d9debd738eb16eacf2ca71ca762c374ba",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
       "gate": [
         "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
       ],
       "origin": [
         "587df1ec64a316301f25fac98ad19e66de46432c11fa5d339e2fadac9c7ab561"
       ],
-      "fingerprint": "ec69aa9680e507b9aabc565c6a125fd3fb734b219c9973ac4f39f4398c29b3f0",
+      "fingerprint": "7ce46598597da1ed0635219911337c6d0efdbe160e70cce0a1c014d3f78bc635",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of missionSessionIndex/index",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 44f38e8817115aa08547d0ce4d77e9d776eb8e66f3e2431412a7f9593f78742f.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 03bba075ab04489220566f631848492c05296bf29258eda35a1ddc03ed148581. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "missionSessionIndex/index",
+      "rule": "helper-consumer",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
+      "gate": [
+        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
+      ],
+      "origin": [
+        "5d0ea4b35c90ffd393a0c56e93b5eec98abac1997a6fabb473391d8d306682f7"
+      ],
+      "fingerprint": "8517079a774085c7649a6eb31039456f4407d635f3ba75f4e0f189f415c86634",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of missionSessionIndex/index",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 5f8227f2d0418d0efd6bde19d01e5b5b1eb29a160cc15cc7688bb907b06b3e78. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "missionSessionIndex/index",
+      "rule": "helper-consumer",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
+      "gate": [
+        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
+      ],
+      "origin": [
+        "904a71c860e0f77ac411dbd28b4dc919b79d55cee88ee80dabff146767d7d3b5"
+      ],
+      "fingerprint": "9ba949a57ee5d089d0c31d48470432a569b240fd6282bc768f27ceb9f6e1bd23",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of missionSessionIndex/index",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 3852d0711d887565cf56009657a13c76a519ad717450e8638f957391b7c955f9. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "missionSessionIndex/index",
+      "rule": "helper-consumer",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
+      "gate": [
+        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
+      ],
+      "origin": [
+        "d822c8fd9df10df33392591d2c5d26376d18fd4666dc76aa72053f562981beaa"
+      ],
+      "fingerprint": "b171b8d616c977eca037f2d0e5c72317dab79f422ac885d247b4d35c73ec7c94",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of missionSessionIndex/index",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: a8f78697bb68720d215ff87726187c4c71fef81cda109695a376b391e8bcf213. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "missionSessionIndex/index",
+      "rule": "helper-consumer",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
+      "gate": [
+        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
+      ],
+      "origin": [
+        "47d1126fc7d26550e334dd0511f48edb38ddf5eed372d35dd4e3acb243f72f74"
+      ],
+      "fingerprint": "c0af7165f07fb0004bbac7704aa4c8a94d5f3e3756699e3bb4faeccdfd588a32",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of missionSessionIndex/index",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 1da3a8a129e2ae97f4a8415ac16d585252218ba716e32d9a41ad61439a1e1b72. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/values/mission.ts",
+      "holder": "missionSessionIndex/index",
+      "rule": "helper-consumer",
+      "tokens": "9dc77078a2842b9d5c119417fb4a3894c9aa97ac0d47215745fb7f3e3d5dd7a5",
+      "gate": [
+        "exit:then:20aba40a100d587b33abe8783fe94cd6fcd1c3240df4efc7b49dd4072378969e"
+      ],
+      "origin": [
+        "2731e6b678743e70b534a5d45e4072d1a9a7d01a478f5eca9f8fa18446354a1e"
+      ],
+      "fingerprint": "e5dd9483951ee0df4140700d5eb68bd27a8a22755a9e4ff655780d4ff84047d2",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of missionSessionIndex/index",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 44f38e8817115aa08547d0ce4d77e9d776eb8e66f3e2431412a7f9593f78742f. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -20631,7 +20631,7 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "presenceNote/continuation",
       "rule": "helper-consumer",
-      "tokens": "642007cf477489d61490ffdaf65fe729f76b10ce2673949b8b64b2ac5df35daf",
+      "tokens": "a3916b73a820588313a0d4b9325b96d23f752176a2f1a436b739d1a8a0ce78ea",
       "gate": [
         "exit:then:3164f975eb866c44d34e30971887dc419ee25d7b81a791a305a78b397adbc596",
         "exit:then:fd29920c44d1eef63f5da6a2593cb21329e2309f5ce5e2e5ebfbe999b518d97f"
@@ -20640,13 +20640,13 @@
         "587df1ec64a316301f25fac98ad19e66de46432c11fa5d339e2fadac9c7ab561",
         "73468f66da640b334f7fd5bc3358965e41eeea4fd6c833a1cc53a1467d7ce3b0"
       ],
-      "fingerprint": "7f7b6b15f01cb1ca672485dfb41e0e2cd8e5167f8e8e1faedaf95a5f46fbfa5c",
+      "fingerprint": "655e57b190cd4c1b217716f1ab75a0a66598622457524619651a7a208b1c4d1c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of presenceNote/continuation",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 073f86b58104cbe1f9c6edc36de24b58b474d91f66020a579da5425048984352.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 073f86b58104cbe1f9c6edc36de24b58b474d91f66020a579da5425048984352. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -20944,18 +20944,18 @@
       "file": "packages/client-core/src/values/mission.ts",
       "holder": "sessionsOnIssue",
       "rule": "helper-consumer",
-      "tokens": "8d71daddc2b0a2b3feceea834c4b4c2224c3be2d047f39ef9c5131545578fba0",
+      "tokens": "f72276636a0798efd9b3c4cc390e20189bd2922f929ca75484870c7026a854fc",
       "gate": [],
       "origin": [
         "d822c8fd9df10df33392591d2c5d26376d18fd4666dc76aa72053f562981beaa"
       ],
-      "fingerprint": "7456a05abbaeb52daada7fe1ce77f21be7fed89f116f126ac1a2bc7ba6d0c70f",
+      "fingerprint": "d2ed0f038aa0965332932df22a9313504d1aa838004b85c774f7edb5c4a90ee6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of sessionsOnIssue",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 581071585a74f52496103c0762d3983f86b1879a5b40952b12d21f467b28837b.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 581071585a74f52496103c0762d3983f86b1879a5b40952b12d21f467b28837b. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -21543,20 +21543,20 @@
       "file": "packages/client-core/src/values/repository-usage.ts",
       "holder": "createRepositoryUsageSelector/select/callback",
       "rule": "loop:for-of",
-      "tokens": "9261e38bfd52aaa6e0e7e7e925bebf02f30693ef746242a424c81bc2ffd54586",
+      "tokens": "27ff5bf36c118b0c9d3cb4997f9dbc18622cf34c85e0a035c2283067e4ed70d2",
       "gate": [
         "exit:then:8c8054398596c3301f453358d78875add11d9c813e54cd3e005ec9351d417ed6"
       ],
       "origin": [
         "84bc959650a76188e5b7502c55c507626177ab49c4ac781d6bf73e684ef4ae3b"
       ],
-      "fingerprint": "a4dd90322c0b96b51c561d552af72cf8c23b20f8ecbe7c284e263a93ab63fc4f",
+      "fingerprint": "00eaa131943da3b45ba1129a6ab661b07ae49780752f4bc83dd8bc5086184f83",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createRepositoryUsageSelector/select/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -25708,18 +25708,18 @@
       "file": "packages/client-graph/src/command-launch-views.ts",
       "holder": "CommandPaletteView/open/take/callback",
       "rule": "helper-consumer",
-      "tokens": "5f272d47c8edf860bad792d2c9fb8076f68c5b36b987d3b67366dcf4fd72e587",
+      "tokens": "9571f805ea9f8ade1921a3bfa34836f3c864a3d488dc2f65b2121174b792d7ec",
       "gate": [],
       "origin": [
         "6cbf7a4bbbe381f53e7f6bc181d6425c5f898069b37dbc56e9c2502ebe6bce34"
       ],
-      "fingerprint": "7e8f5658cd125b73e86176f79e22efc2d045b0eb211dc11e4046340d8a554caa",
+      "fingerprint": "0b932f8d7f993fb020e4ee6d9ec265fd973656eca365fa568054c2485e6649e8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5833",
       "trigger": "CommandPaletteView/open/take/callback",
       "bound": "Opening catalog or repository choices; no cardinality cap is claimed.",
-      "reason": "This path retains declared catalog traversal. Moving it into the opening action does not establish an addressed or capped acquisition. Predecessor: be07d9a557e78bfc2ce813b23e3f86816956a1ab589809a309e35aa65c3c0d1d. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "This path retains declared catalog traversal. Moving it into the opening action does not establish an addressed or capped acquisition. Predecessor: be07d9a557e78bfc2ce813b23e3f86816956a1ab589809a309e35aa65c3c0d1d. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "ColdStartComposer.order.test.tsx and CommandPalette.runtime.test.tsx prove frozen opening order, live visible labels and closed-view isolation; this entry makes no scan repair claim."
     },
     {
@@ -25746,18 +25746,18 @@
       "file": "packages/client-graph/src/command-launch-views.ts",
       "holder": "CommandPaletteView/open/take/callback",
       "rule": "loop:for-of",
-      "tokens": "fa4472dba848d0e4a0c37235fdde153edd4525131538b7d3a15f3849fb8c46a9",
+      "tokens": "bb01f8a34e6ff394e9ef6bbf97fc7ef7f597e8425b4511f1baaaab6ba2550ac2",
       "gate": [],
       "origin": [
         "6cbf7a4bbbe381f53e7f6bc181d6425c5f898069b37dbc56e9c2502ebe6bce34"
       ],
-      "fingerprint": "5771d319903df979223f374fe434e8a47479e1b2c6fec438d7e09ab899395120",
+      "fingerprint": "36c5870e669db6b1ee6ba4cbdde2f8b1d01cfe5005448b8daeee7b0794ae9a7c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of CommandPaletteView/open/take/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work. Picker capture/reopen and 1x/4x heartbeat isolation are checked in picker-order.test.ts and CommandPalette.runtime.test.tsx; this entry retains its prior classification."
     },
     {
@@ -27530,18 +27530,18 @@
       "file": "packages/client-graph/src/mission-view.ts",
       "holder": "newestSession",
       "rule": "loop:for-of",
-      "tokens": "e3cf2bf3b881c7f890336703ebcfe1fb79d167fea122b711f9c173e127285eea",
+      "tokens": "c28030f3f5d0c30c29cebcc62cec28ae380961492605831feebf2154747e297c",
       "gate": [],
       "origin": [
         "b45040f9563117a882b5cf52d72bacd62b1859eb72466a8418282393e3d85182"
       ],
-      "fingerprint": "953f9071e9c44192915b1b33f3b15b5b6454a59e37ae6b32c31553a4ebbf9668",
+      "fingerprint": "f1ad4e824b16ce864414248bbcc81f5e9b761f496ba254bf999bf7e2c407decb",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of newestSession",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -31039,7 +31039,7 @@
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueContextMenu/IssueContextMenu/handoff",
       "rule": "helper-consumer",
-      "tokens": "d199512937a545b8d07c7097c10702848b11ea85b4465d0ffced729149ac3f6d",
+      "tokens": "4950a7a534b42c01aca65b4d56f79554b02285ae4a2636d1fc27140f51620f78",
       "gate": [
         "exit:then:c6f4dae444f8a54d4e095bf0f49d5e62cda06c9f73521f138f21e11eadb25806",
         "exit:then:5d2f098af2a49949ea47cd1995ace016f9748b9b92eebaf4f7d6775c60d5e819",
@@ -31049,20 +31049,20 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "57a71ec8df512325a64731fb225cc4ac8e4799c2bfb724ed1e14c40c723c3d70",
+      "fingerprint": "947b835f2e6f6774140e05d1b80c5f77e30b5e1d07d35d53501ea4f74d6d752e",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-5866 pilot reconciliation preserves the classification while moving opening ownership or adopting the landed model reader; predecessor: 77feba7e32fbada353406649e6f2b83fe5288f98f6f32e63d387fbc15d8eb2a1.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-5866 pilot reconciliation preserves the classification while moving opening ownership or adopting the landed model reader; predecessor: 77feba7e32fbada353406649e6f2b83fe5288f98f6f32e63d387fbc15d8eb2a1. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueContextMenu/IssueContextMenu/handoff",
       "rule": "reader-summary",
-      "tokens": "4ac6e00fdd36ef4218aa91d30c61b30c0f143d569573126b13baae1302a5e326",
+      "tokens": "331324d0f58b4731c6a1b45290eb3b0f1f567d8cfeb0cde144d4474dfe83ce6b",
       "gate": [
         "exit:then:c6f4dae444f8a54d4e095bf0f49d5e62cda06c9f73521f138f21e11eadb25806",
         "exit:then:5d2f098af2a49949ea47cd1995ace016f9748b9b92eebaf4f7d6775c60d5e819",
@@ -31072,13 +31072,13 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "affc89bc0138505411c1e689ca889de031cef1c9e5184337d06e270cd692b7c0",
+      "fingerprint": "32bbff017b447f2a850a3d3d8ab779cbf73f0c5129e2ed92ebe3038c65d3dfef",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-5866 pilot reconciliation preserves the classification while moving opening ownership or adopting the landed model reader; predecessor: 5182f86d33bdcf7f479e9f76cb0219a102d483af20a9fb8f16464a68d2826b38.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-5866 pilot reconciliation preserves the classification while moving opening ownership or adopting the landed model reader; predecessor: 5182f86d33bdcf7f479e9f76cb0219a102d483af20a9fb8f16464a68d2826b38. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
@@ -31530,40 +31530,40 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useLayoutEffect:callback",
       "rule": "helper-consumer",
-      "tokens": "274a1829cae1ddfe6c6abc3a053f4246b86896c985e62a4f011cc58cd93a5da3",
+      "tokens": "48273579c9d139f8c56df6344cfe0279621b5632fc03e7139f56c3307edb54e5",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "e1e2f21bf31c6611fdfce8933d7dd7c9d71cbc5edbe497d0d396d1b6c1e36d8f",
+      "fingerprint": "4e60b21f7c7594d02cfa58f835111a1c49c191a23c4ce7f1012dafe454f1c82c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5872",
       "trigger": "A provider-free screen fixture mounts or publishes its synthetic snapshot.",
       "bound": "Only the finite synthetic record arrays supplied by the mounted test fixture; this module has no production import caller.",
-      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: 6aff5326a747c4ab30f3da9567923d060be724b3378c4e1dca35f272e81e28a6. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards. POD-8050: the live fixture it reaches gained `sessionActivity`, the saved terminal activity with its state and time.",
+      "reason": "The fixture adapter publishes its existing input into the real pool so warm services keep canonical session identities. The copied snapshot and publication are test-only setup. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 840d1564f2c4885f340c3a03323dff9ded81cf83256fb7591a372343b43b4323. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 9af5ef01ec1845af8a5e6824679ab380ac708170d33628b24c7c43f04d38cb32, 18ce29d94b37ccfbfb7d7f8369f1615a4cdfdee3363eda65ee4abcfbc23401f5. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 98855960fae31a521f495c82dcfc7b612b247d21e38f47942251654fdff1d5ee. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: 6aff5326a747c4ab30f3da9567923d060be724b3378c4e1dca35f272e81e28a6. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards. POD-8050: the live fixture it reaches gained `sessionActivity`, the saved terminal activity with its state and time. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "apps/web/src/features/chat/ChatView.test.tsx preserves all 37 original assertions; production build excludes the Vitest fixture. Exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/records/callback",
       "rule": "helper-consumer",
-      "tokens": "80ab333430dd42b63c8ad2a44909b5eb4dacd8f1c222bdc0ce7f86f73584f328",
+      "tokens": "730f54fc5b187ff599dd925def20651ba842863f32b6ad9640cf7d8cda133496",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "eea0403cef2804805f333e6400cb30f3f74f12717ca1b7fb75d123e653b29f96",
+      "fingerprint": "533ea8107bdf783b6c8a1fafecd682c9731609457eedfa7ac02d488938f7ad9d",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5888",
       "trigger": "Provider-free screen fixtures load their declared synthetic records.",
       "bound": "The component suite supplies the complete synthetic snapshot; this test-only bridge seeds the real fixture pool.",
-      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: d78206758e938174a3522785f51dab4787bc9dae312238f05d13f6fb41621917. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards. POD-8050: the live fixture it reaches gained `sessionActivity`, the saved terminal activity with its state and time.",
+      "reason": "Fixture normalization belongs to the test ingestion boundary; board and detail consumers exercise real models and readers. POD-6400: a helper it reaches now formats issue refs through issueRefText; its enumeration is unchanged. Predecessor: 789ed0db44187b00a33b30a0c8ef8d7ec384269af8cdae0694a319ddb2e08661. POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 57eb98f67be2c257b0fdf375436baf462eafa96e74b5d9f19d6974691112a730, 73b783a52bd4861a2cc6fc2338c89088ec8080d4f90d73d2381581e920e9e9fe. POD-6764: the live fixture it reaches gained the two session reading setters; its enumeration is unchanged. Predecessor: 24b69e01dbdba201e64398981955dde517b8bbaca71b72050c5601537954512c. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7196: the reachable fixture publisher now attaches the pool and binds its row feed atomically, keeping this existing setup/ingestion classification and bound. POD-8250 removes retired branches without changing this retained scan's classification. Predecessor: d78206758e938174a3522785f51dab4787bc9dae312238f05d13f6fb41621917. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards. POD-8050: the live fixture it reaches gained `sessionActivity`, the saved terminal activity with its state and time. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Focused IssuesView.bulk-close and IssuePanelView.subissue-nav component suites; this helper is test-support only."
     },
     {
@@ -33556,19 +33556,19 @@
       "file": "packages/client-graph/src/mission-screen.ts",
       "holder": "MissionScreen/repoViews",
       "rule": "helper-consumer",
-      "tokens": "049c495eb74fb1536aefb1b9b000661ccede94c9d4f89e5684cda98ae6164a30",
+      "tokens": "347bbb6d8ad1c7c5aeaa213bffbda737799873e628ff9705a5f0c52855fe8c36",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "355ba78bb72b0e9eff2ef8350cd2a49254209b1fa48813e747f4375d19982363",
+      "fingerprint": "6f42d32e486be0f0c6758a63e13a263f04d20d1bed08cf8b7595c58c00407610",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of MissionScreen/repoViews",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-5827 moves the existing read to the opening or model field; its collection classification is unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-5827 moves the existing read to the opening or model field; its collection classification is unchanged. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -34942,19 +34942,19 @@
       "file": "apps/web/src/app/Workspace.tsx",
       "holder": "Workspace/allWorktrees",
       "rule": "helper-consumer",
-      "tokens": "3820dc4ec0e348f73bb99fe649787cdad842436d74d05fc03c1551af57a9f58a",
+      "tokens": "22ce6e88bca3ee57509638ea270123e5a7f0208bf5a3c0304dea4c6c1f08ef28",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "53e54e19a52794bc47e4dfce94cac71aaf9500953598b87390b03bd4e7be9078",
+      "fingerprint": "2a2cc5d5f76acc0a1a380c003810aea2ec2d5d724f2744192398bcda522207cc",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
@@ -36546,7 +36546,7 @@
       "file": "apps/web/src/app/FlightDeck.tsx",
       "holder": "FlightDeckContent/FlightDeckContent",
       "rule": "reader-summary",
-      "tokens": "d6292b60d8cb8f1838005aa9eae424a9fbec23c3fdc81e77198b77ce9ae0b009",
+      "tokens": "017a2ba954aed90f8e85e38a0d09a59086c92896bba4102486a03d1db3871e4f",
       "gate": [],
       "origin": [
         "0fb31e5229538bac876cb197c9ffc49d9e50b09c0f5581543cf2afa0c1425ae8",
@@ -36554,56 +36554,56 @@
         "bc4e95813f4df70be47fac2aa65c8854df48001bb81f165732c66d98b9d61a0d",
         "fe92520c2aafa647161630f3f249da1f1ad301b0e01d44e0b729a50e935e1d2e"
       ],
-      "fingerprint": "0553380200b867d7d4aa29ad993b19cfef79fb6f23c2c9fe229302c018b62b49",
+      "fingerprint": "aff6bff874e7433b2e5e0e6463a2bd6ed037ebae1e235e0f421352b3045389a0",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
       "trigger": "Invocation of FlightDeckContent/FlightDeckContent",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
+      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
       "file": "apps/web/src/app/FlightDeck.tsx",
       "holder": "FlightDeckContent/FlightDeckContent/selectIssue/callback/target",
       "rule": "reader-summary",
-      "tokens": "ab4f1b262a9820f2f6bc2ea8c0c86495bc242cf2172a6c0561382ccbf0e81a59",
+      "tokens": "5d2207cff75fdf52bbc5a80da9b422503f55b9fd1fc424905e410b41a45100d2",
       "gate": [],
       "origin": [
         "f6adaafb1785440dd3919d7aad77e2db4beb2f4a5bfd251f31102b9925902c40"
       ],
-      "fingerprint": "2a2b2c62eb9d4097fc64a3848e0c6743d4c0c16f7d27bcd114d817c879b02b5f",
+      "fingerprint": "eeb53ffbdc1c39d67bd16fccc42c08754dd60640dcd3e4a02acdaa932520927a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of selectIssue",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 0117e0b2e224c25f23dccbf51de5791eb04a6cf06d44edbae3881d3aed5a0f67.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 0117e0b2e224c25f23dccbf51de5791eb04a6cf06d44edbae3881d3aed5a0f67. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/app/FlightDeck.tsx",
       "holder": "FlightDeckContent/FlightDeckContent/selectIssue/callback/target",
       "rule": "helper-consumer",
-      "tokens": "d961ff6d76bba23db61e4ddcdb79f04ce86268bc86ea8c6e5756ec03d89efa53",
+      "tokens": "fca34affbbdfc811082be912151f4587b50c5b1be4543935f5fa6dd146c5bbd6",
       "gate": [],
       "origin": [
         "f6adaafb1785440dd3919d7aad77e2db4beb2f4a5bfd251f31102b9925902c40"
       ],
-      "fingerprint": "74c9a465404d05b4d848b142559f2bc663b20dc15af39026f6dbede62a6147cf",
+      "fingerprint": "f7fd434397cbbc7f16dc58285b2e01a20bfdec7e935ab297755970b86ad708dd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of selectIssue",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 0117e0b2e224c25f23dccbf51de5791eb04a6cf06d44edbae3881d3aed5a0f67.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 0117e0b2e224c25f23dccbf51de5791eb04a6cf06d44edbae3881d3aed5a0f67. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/app/MovedConversationPane.tsx",
       "holder": "MovedConversation/MovedConversation",
       "rule": "reader-summary",
-      "tokens": "d6292b60d8cb8f1838005aa9eae424a9fbec23c3fdc81e77198b77ce9ae0b009",
+      "tokens": "017a2ba954aed90f8e85e38a0d09a59086c92896bba4102486a03d1db3871e4f",
       "gate": [],
       "origin": [
         "0fb31e5229538bac876cb197c9ffc49d9e50b09c0f5581543cf2afa0c1425ae8",
@@ -36611,13 +36611,13 @@
         "bc4e95813f4df70be47fac2aa65c8854df48001bb81f165732c66d98b9d61a0d",
         "fe92520c2aafa647161630f3f249da1f1ad301b0e01d44e0b729a50e935e1d2e"
       ],
-      "fingerprint": "ba3778af9f724a64838cccb592160344700ce2d16b6447a42156fa5126867534",
+      "fingerprint": "518e8bdf26ac81ccd74051ca82615adb82577bce77b772534db86d58f88407e3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
       "trigger": "Invocation of MovedConversation/MovedConversation",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
+      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
@@ -40272,15 +40272,15 @@
         "then:ccf5abdce8078eb34d489b5fe11989db510fd95fbb189811c439ec05516176a6"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "0156a07083197beb510dff8a85ae594b07576bc06668a2ae69e49d342def5d72",
+      "fingerprint": "f63ac26c053eb9ff91e03d9e2f3804337a5cb22743fb1487e8cd1ce35ff86aa2",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7489",
       "trigger": "An opened command palette projects the selected issue's agent commands.",
       "bound": "The palette's existing instance machine fleet and registered repository views, the same sources used by POD-7475; no session or issue history is acquired.",
-      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu.",
+      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "CommandPalette.tsx mounts PaletteDialog only while paletteOpen. issue-menu-config.test.ts covers pinned and repository host filtering plus one unfocused setup command; header-source.test.ts and command-launch-data.pool.test.tsx guard the existing record sources."
     },
     {
@@ -40294,15 +40294,15 @@
         "then:cad1a3e7240b04c8d2893c0c7a3acd28a5bd3d54e894bded55352cfdbd75ce76"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "1d300d50ccb854d97672d4672007a7a7221912562cd9cfd216edd07c20b541ff",
+      "fingerprint": "c428e1f93ebf1a9eda79b3ec3c40d2ac0347de897d1250fd43fdb82ef1bcb347",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7489",
       "trigger": "An opened command palette projects the selected issue's agent commands.",
       "bound": "The palette's existing instance machine fleet and registered repository views, the same sources used by POD-7475; no session or issue history is acquired.",
-      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu.",
+      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "CommandPalette.tsx mounts PaletteDialog only while paletteOpen. issue-menu-config.test.ts covers pinned and repository host filtering plus one unfocused setup command; header-source.test.ts and command-launch-data.pool.test.tsx guard the existing record sources."
     },
     {
@@ -40314,15 +40314,15 @@
         "exit:then:4e83d6ec988459cc6cd5b27d35905c83d45b86939b8786ff127a71af3ee9a302"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "629d3e9c26e6092fc8edaaf031dd07f261c92e6b3b5fa7a9512d85ce44b220be",
+      "fingerprint": "dbecd50f5b01f02d47eb41146cb38a710e0ad27f3faba01c4fc178fea85209d0",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7489",
       "trigger": "An opened command palette projects the selected issue's agent commands.",
       "bound": "The palette's existing instance machine fleet and registered repository views, the same sources used by POD-7475; no session or issue history is acquired.",
-      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu.",
+      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "CommandPalette.tsx mounts PaletteDialog only while paletteOpen. issue-menu-config.test.ts covers pinned and repository host filtering plus one unfocused setup command; header-source.test.ts and command-launch-data.pool.test.tsx guard the existing record sources."
     },
     {
@@ -40335,15 +40335,15 @@
         "??:ccf5abdce8078eb34d489b5fe11989db510fd95fbb189811c439ec05516176a6"
       ],
       "origin": [
-        "da842288cc961ad8862187641c354f5ed4888e80716779b6bb7195145dcc82e6"
+        "23948610a25dadc8bb00fc4058b7da8f567b6819e7a2d65d0ffb170fc059b8f6"
       ],
-      "fingerprint": "2a32a54b1cb9f7e0a255becbb286afb941019f366edd7079c13128715994e2e2",
+      "fingerprint": "bfac5e4aefc65cb7c4792bc0bd6e273cf196f8b777e8609413739c9721bbee3c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7489",
       "trigger": "An opened command palette projects the selected issue's agent commands.",
       "bound": "The palette's existing instance machine fleet and registered repository views, the same sources used by POD-7475; no session or issue history is acquired.",
-      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu.",
+      "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "CommandPalette.tsx mounts PaletteDialog only while paletteOpen. issue-menu-config.test.ts covers pinned and repository host filtering plus one unfocused setup command; header-source.test.ts and command-launch-data.pool.test.tsx guard the existing record sources."
     },
     {
@@ -40945,20 +40945,20 @@
       "file": "packages/client-graph/src/mission-seat.ts",
       "holder": "defaultSeat",
       "rule": "consume:sort",
-      "tokens": "2bb9b089d46b9d924eea7be6ed11a28c5c5d84c2d8b991112ee31fd8a9b79920",
+      "tokens": "50266f4845fa9a86100b93e178796649c82cb962e0e27b5d0cc968aaae9ffb0d",
       "gate": [
         "??:7b36fa18ac401a3227d26b994be66182b249e4f26158975f0d59bee348cf8ee6"
       ],
       "origin": [
         "738c4f7e74628a24d05825e1e207b6079d5039eb923ce7db43ec95de54b97f67"
       ],
-      "fingerprint": "89441d464e47af91b311c14f5b564aba5b403fcdd8f6c1ff81dc5f28cda839b5",
+      "fingerprint": "b11f8bf3fe71dbcb8f78d0315c5ffe4c752ff85128844462c779f93d1f664928",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of defaultSeat",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 62fba40ca3bf6eb25b3a8fd450fcbe0f70ce1d7301394a6e4ef168b170e5a783.",
+      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 62fba40ca3bf6eb25b3a8fd450fcbe0f70ce1d7301394a6e4ef168b170e5a783. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -41021,20 +41021,20 @@
       "file": "packages/client-graph/src/mission-seat.ts",
       "holder": "defaultSeat",
       "rule": "consume:sort",
-      "tokens": "2bb9b089d46b9d924eea7be6ed11a28c5c5d84c2d8b991112ee31fd8a9b79920",
+      "tokens": "50266f4845fa9a86100b93e178796649c82cb962e0e27b5d0cc968aaae9ffb0d",
       "gate": [
         "??:7b36fa18ac401a3227d26b994be66182b249e4f26158975f0d59bee348cf8ee6"
       ],
       "origin": [
         "f6adaafb1785440dd3919d7aad77e2db4beb2f4a5bfd251f31102b9925902c40"
       ],
-      "fingerprint": "ed4eec35c36db8a34505d1c7c24d51e7bdf20cdfeadd4b0706e93a3c8a92d1ac",
+      "fingerprint": "edcf52abb08ff7fafdb00a44951b719d078364b3eacedffb5503ada61bfc817c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of defaultSeat",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 9fee75fbfbaee07b9f03b5debf3fb0774540947ced6091c98bed76084c55f0f7.",
+      "reason": "consume:sort carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved into the shared defaultSeat helper (POD-2381). Predecessor: 9fee75fbfbaee07b9f03b5debf3fb0774540947ced6091c98bed76084c55f0f7. POD-8048: list orders and most-recent picks read the activity time (sessionActivityAt); the fingerprint moved, the operation and its bound are unchanged.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -42415,6 +42415,24 @@
       "trigger": "Invocation of IssueModel/missionWorking",
       "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
       "reason": "Canonical sessions naming exposes an operation already present through the former missionSessions relation. The complete mission outputs equal the integration base; collection demand was not repaired. POD-8286 owns establishing its bound or maintained answer.",
+      "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/models.ts",
+      "holder": "IssueModel/tipActivityAt",
+      "rule": "loop:for-of",
+      "tokens": "c7a305ae1ec5bc988765debf01168136b5ec1883205fb97b2738a316e13921e2",
+      "gate": [],
+      "origin": [
+        "f0361f15b73f0e3dba39d6b75919ed7711e2f2ddd5a612b7e4e6655fe176b9c7"
+      ],
+      "fingerprint": "6053e13f951489e9a939283ac728e2300b21d05ddac8e0da72cea189d5554ee6",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-8286",
+      "trigger": "Invocation of IssueModel/tipActivityAt",
+      "bound": "No demonstrated cardinality cap for this existing per-issue roster consumption.",
+      "reason": "POD-8048: the spin-off tip time raises the feed maximum by the activity time of the issue's sessions in memory, the same per-issue roster missionWorking reads. Collection demand is not repaired here; POD-8286 owns establishing the roster's bound or a maintained answer.",
       "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
     },
     {

@@ -236,7 +236,7 @@ export class ReaderQueries {
       observe(live.sessionActivityFeed, (change) => {
         const id = change.name
         if (!this.pool.tables.session.has(id)) return
-        // untracked-read: reader-resident-maintenance
+        // untracked-read: reader-activity-refile
         const row = untracked(() => this.pool.tables.session.get(id)) as
           | Readonly<Record<string, unknown>>
           | undefined
@@ -267,7 +267,7 @@ export class ReaderQueries {
     row: Readonly<Record<string, unknown>> | undefined,
   ): Readonly<Record<string, unknown>> | undefined {
     if (!row) return row
-    // untracked-read: reader-resident-maintenance
+    // untracked-read: reader-activity-filing
     const activityAt = untracked(() => this.pool.sessionObject(id).activityAt)
     return activityAt && activityAt !== row.lastActiveAt
       ? { ...row, lastActiveAt: activityAt }
