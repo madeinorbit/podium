@@ -7,6 +7,7 @@
  */
 
 import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
@@ -14,6 +15,7 @@ import type { MessageRow } from '../store/types'
 import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
 import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
 import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
+import { ISSUE_CLOSE_SCENARIOS } from './issue-close-scenarios'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
@@ -23,13 +25,28 @@ import { seedMessage } from './seed-message'
 import { seedSessionRow } from './session-row-seed'
 import { UPLOAD_MOVE_SCENARIOS } from './upload-move-scenarios'
 
+/** What a data step may reach in its Core process besides the store. */
+export interface EffectOnceDataContext {
+  /** The process's request services: a process with the `api` role holds them. */
+  readonly services?: ApiServices
+  /**
+   * The process's own HTTP route, signed in as the workspace's first administrator: a trigger
+   * that is a request from a client app sends it here, so it runs the real route.
+   */
+  readonly request?: { readonly url: string; readonly headers: Readonly<Record<string, string>> }
+}
+
 /** One guard's scenario: each step runs inside a Core process. */
 export interface EffectOnceScenario {
   /** Optional store-only steps for a process with no live composition. */
   readonly data?: {
-    seed(store: SessionStore, input: { machineId: MachineId }): Promise<void>
-    trigger(store: SessionStore): Promise<unknown>
-    count(store: SessionStore): Promise<number>
+    seed(
+      store: SessionStore,
+      input: { machineId: MachineId },
+      context: EffectOnceDataContext,
+    ): Promise<void>
+    trigger(store: SessionStore, context: EffectOnceDataContext): Promise<unknown>
+    count(store: SessionStore, context: EffectOnceDataContext): Promise<number>
   }
   /** Write the rows the trigger needs. Runs in one process, before any trigger. */
   seed(registry: SessionRegistry, input: { machineId: MachineId }): Promise<void>
@@ -190,4 +207,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...CREDENTIAL_IDENTITY_SCENARIOS,
   // One ChatGPT renewal call per sign-in (POD-8106).
   ...CHATGPT_RENEW_SCENARIOS,
+  // One park per session when two api processes close one issue (POD-8114).
+  ...ISSUE_CLOSE_SCENARIOS,
 }

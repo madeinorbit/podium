@@ -51,6 +51,7 @@ import {
 import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
+import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import { coreTestApiAlone } from './core-test-api-alone'
 import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
@@ -87,7 +88,7 @@ import {
   runWorkspaceOp,
   watchHostDrops,
 } from './core-test-workspaces'
-import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
+import { EFFECT_ONCE_SCENARIOS, type EffectOnceDataContext } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
   seedHousekeepingAutomation,
@@ -993,18 +994,39 @@ process.on('message', (command: CoreTestCommand) => {
   )
 })
 
+/** A data step's reach in this core: its request services and its own signed-in route. */
+function effectOnceDataContext(): EffectOnceDataContext {
+  const services = server.permanent?.data.services
+  return {
+    ...(services ? { services } : {}),
+    ...(server.roles.has('api')
+      ? {
+          request: {
+            url: `http://127.0.0.1:${server.port}`,
+            headers: {
+              'x-forwarded-proto': 'https',
+              [WORKSPACE_ID_HEADER]: store.workspaceId,
+              ...(cookie ? { cookie } : {}),
+            },
+          },
+        }
+      : {}),
+  }
+}
+
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'effectOnce') return
   const run = async (): Promise<unknown> => {
     const scenario = EFFECT_ONCE_SCENARIOS[command.scenario]
     if (!scenario) throw new Error(`no effect-once scenario '${command.scenario}'`)
     if (scenario.data) {
+      const context = effectOnceDataContext()
       if (command.op === 'seed') {
-        await scenario.data.seed(store, { machineId: asMachineId(command.machineId) })
+        await scenario.data.seed(store, { machineId: asMachineId(command.machineId) }, context)
         return null
       }
-      if (command.op === 'trigger') return (await scenario.data.trigger(store)) ?? null
-      return await scenario.data.count(store)
+      if (command.op === 'trigger') return (await scenario.data.trigger(store, context)) ?? null
+      return await scenario.data.count(store, context)
     }
     if (command.op === 'seed') {
       await scenario.seed(server.registry, { machineId: asMachineId(command.machineId) })
@@ -1232,7 +1254,8 @@ process.once('SIGTERM', () => {
   )
 })
 
-let cookie: string | undefined
+// The cluster's sign-in when an earlier core made it; this core then makes none of its own.
+let cookie: string | undefined = process.env.PODIUM_CORE_TEST_COOKIE || undefined
 // Only a core with the `api` role holds an identity to sign in with (POD-8102).
 if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1' && server.permanent?.data !== undefined) {
   const firstAdmin = await store.users.earliestAdmin()

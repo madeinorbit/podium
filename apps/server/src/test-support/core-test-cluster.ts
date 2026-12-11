@@ -560,6 +560,8 @@ function spawnCore(
         PODIUM_DATABASE_URL: databaseUrl,
         PODIUM_CORE_TEST_EFFECTS: effectMode,
         PODIUM_CORE_TEST_SIGN_IN: signIn.cookie === undefined ? '1' : '0',
+        // The cluster's one sign-in, for a request a process sends to its own route.
+        ...(signIn.cookie === undefined ? {} : { PODIUM_CORE_TEST_COOKIE: signIn.cookie }),
         PODIUM_MODE: 'all-in-one',
         PODIUM_HOST: '127.0.0.1',
         PODIUM_NO_RELAY: '1',
