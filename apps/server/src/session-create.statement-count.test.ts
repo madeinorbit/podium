@@ -11,6 +11,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
+import { withOperation } from './store/executor/operation-scope'
 import { OPERATOR } from './test-support/capabilities'
 import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -218,8 +219,12 @@ const plantPerSession = (f: Fixture): (() => void) => {
 describe('session create: pinned statement counts at 5 and 200', { timeout: 90_000 }, () => {
   const draft = pin(
     'createSession (draft, no issue)',
+    // In one operation, as production runs it (a tRPC call or the launch effect, POD-8378).
     async (f) =>
-      await f.reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/repo/new' }),
+      await withOperation(
+        async () =>
+          await f.reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/repo/new' }),
+      ),
   )
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
@@ -310,11 +315,14 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       pin(
         'createSession (on an issue)',
         async (f) =>
-          await f.reg.modules.sessions.createSession({
-            agentKind: 'codex',
-            cwd: '/repo/w0',
-            issueId: f.issueId,
-          }),
+          await withOperation(
+            async () =>
+              await f.reg.modules.sessions.createSession({
+                agentKind: 'codex',
+                cwd: '/repo/w0',
+                issueId: f.issueId,
+              }),
+          ),
       ),
       // POD-6890: the credential resolver removes the old accounts environment read: 46 -> 45.
       // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
@@ -383,7 +391,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
-  const trpcStatements = 165
+  const trpcStatements = 156
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -408,6 +416,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // record reads go (-4), and the launch's run is no longer driven inside the request's read
     // scope, so its owner, issue, preference and workspace-setting reads are its own (+15):
     // 154 -> 165, constant at both sizes.
+    // POD-8378: the launch effect runs as one operation of its own, so its per-operation memos
+    // (the repo registry, read once rather than as a held copy, and the account, grant and
+    // settings loaders) are shared across its phases: 165 -> 156.
     await expectConstantStatements(trpc, trpcStatements)
   })
 
@@ -434,7 +445,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-8045 (a97808d0d8, 440b557c89): the net draft-time read adds one round trip: 200 -> 201.
       // POD-8238: the five statements, less the parking-facts transaction: 201 -> 204.
       // POD-8365: the same eleven statements as above, one round trip each: 204 -> 215.
-      await expectConstantRoundTrips(trpc, 215)
+      // POD-8378: the same nine statements, one round trip each: 215 -> 206.
+      await expectConstantRoundTrips(trpc, 206)
     },
     60_000,
   )

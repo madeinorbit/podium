@@ -193,7 +193,9 @@ describe('steward subscription matching (POD-6208)', () => {
     // commit drains its capture (one statement) and builds the records the
     // write reached, after it: 83 at 9e858cc535 -> 77.
     // POD-6934: re-measured on integrate/6253-sync-log 46735ff09a and on the merge: 77 -> 76.
-    await expectConstantStatements(pin, 76)
+    // POD-8378: one poll is one operation; its per-operation memos (the repo registry among
+    // them) read once per poll: 76 -> 74.
+    await expectConstantStatements(pin, 74)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -202,7 +204,8 @@ describe('steward subscription matching (POD-6208)', () => {
   // each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('makes a fixed number of round trips', async () => {
     // POD-7030: independent report joins share batches; all 76 statements remain.
-    await expectConstantRoundTrips(pin, 53)
+    // POD-8378: the same two statements, one round trip each: 53 -> 51.
+    await expectConstantRoundTrips(pin, 51)
   }, 60_000)
 
   it('reads the same subscription rows, however many cannot match', async () => {

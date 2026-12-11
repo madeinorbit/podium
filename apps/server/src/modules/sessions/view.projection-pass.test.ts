@@ -412,11 +412,12 @@ describe('one projection pass', () => {
         await f.store.close()
       }
     }
-    // Repo registry is warm from fixture creation. Three physical reads: issues,
-    // queue counts and draft times (POD-8045: the draft time is the table's, not
-    // a session field); no grant read (sessions are private, POD-6283) and no
-    // personal overlays. Calibration accounts for POD-3852 double recording.
-    expect(counts[0]).toBe(3)
+    // Five physical reads: issues, queue counts and draft times (POD-8045: the draft time
+    // is the table's, not a session field), and the repo registry's two tables, read once
+    // per pass since no read is held between operations (POD-8378: 3 -> 5); no grant read
+    // (sessions are private, POD-6283) and no personal overlays. Calibration accounts for
+    // POD-3852 double recording.
+    expect(counts[0]).toBe(5)
     expect(counts).toEqual([counts[0], counts[0], counts[0]])
   })
 
@@ -521,6 +522,7 @@ describe('one projection pass', () => {
       teardown: async (f) => await f.store.close(),
     })
 
+    // POD-8378: each pass also reads the repo registry once (repos, repo_prefixes): 3 -> 5.
     it('list: issues, queue counts and draft times', async () => {
       await expectConstantStatements(
         pin(
@@ -528,7 +530,7 @@ describe('one projection pass', () => {
           (f) => f.view.list(principal, 'rpc'),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        3,
+        5,
       )
     })
 
@@ -543,7 +545,7 @@ describe('one projection pass', () => {
             ),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        3,
+        5,
       )
     })
 
@@ -554,7 +556,7 @@ describe('one projection pass', () => {
           (f) => f.view.listForIssue(null, asIssueId('projection-issue'), principal),
           (rows, size) => expect(rows).toHaveLength(size / 5),
         ),
-        3,
+        5,
       )
     })
 
@@ -565,7 +567,7 @@ describe('one projection pass', () => {
           (f) => f.view.byId(f.rows[3]!.sessionId, principal),
           (row) => expect(row).toMatchObject({ refSeq: 1, refLetter: 'b', queuedMessageCount: 1 }),
         ),
-        3,
+        5,
       )
     })
   })

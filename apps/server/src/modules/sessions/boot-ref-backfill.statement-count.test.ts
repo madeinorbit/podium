@@ -274,9 +274,11 @@ describe('boot ref backfill (POD-6222)', () => {
         ),
         check: (rows) => expect(rows, 'rows the second boot read').toBe(0),
       },
-      1,
+      // POD-8378: `prefixedPlaces` reads the repo registry (repos, repo_prefixes) instead of a
+      // read held since boot: 1 -> 3.
+      3,
     )
-    expect(counts.large.statements).toBe(1)
+    expect(counts.large.statements).toBe(3)
   })
 
   it('CONTROL: the read-everything backfill reads every never-named row on every boot', async () => {

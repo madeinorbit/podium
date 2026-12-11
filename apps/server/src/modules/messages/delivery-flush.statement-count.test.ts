@@ -52,8 +52,10 @@ const SENDER = asSessionId('sFrom')
  *  pass waits for its recipient (-1): such rows have no time, and the pass wrote none of them.
  *  POD-8045: 7, the session projection reads the members' draft times from the table (+1).
  *  POD-8162: 10, the delivery reads its sessions from rows, never from a resident object (+3): an
- *  id read of the members, their offers and their observation checkpoints, once a pass. */
-const PASS_STATEMENTS = 10
+ *  id read of the members, their offers and their observation checkpoints, once a pass.
+ *  POD-8378: 12, the projection reads the repo registry once a pass (repos, repo_prefixes), where
+ *  a read held between operations answered (+2). */
+const PASS_STATEMENTS = 12
 
 const row = (
   id: string,

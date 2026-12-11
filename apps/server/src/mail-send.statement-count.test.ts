@@ -363,7 +363,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-8372 (statement diff against 2467825cd6): the turn to the running agent is queued from
   // its row in any process, which reads the session row where the machine read its resident
   // session: +1. 139 -> 140.
-  const trpcSessionStatements = 140
+  // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
+  // a read held between operations answered: +2. 140 -> 142.
+  const trpcSessionStatements = 142
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -442,7 +444,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8162: the statements above (+22): 163 -> 185.
       // VM baseline 2a64444d3c makes 165 (the 163 pin had drifted): 185 -> 187.
       // POD-8372: the session row read the queued turn makes: 187 -> 188.
-      188,
+      // POD-8378: the repo registry read (+2): 188 -> 190.
+      190,
     )
   })
 
@@ -554,7 +557,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8045: one draft-time read per session projection pass: 19 -> 20.
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints: +3) and who is connected from machine_links (+2): 20 -> 25.
-      25,
+      // POD-8378: the repo registry read (+2): 25 -> 27.
+      27,
     )
   })
 
@@ -585,7 +589,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // from machine_links twice: 95 -> 125.
   // VM baseline 2a64444d3c runs 97 (the 95 pin had drifted): 125 -> 127.
   // POD-8372: as over tRPC, the session row read the queued turn makes: 127 -> 128.
-  const relaySessionStatements = 128
+  // POD-8378: the session projection reads the repo registry once (repos, repo_prefixes) where
+  // a read held between operations answered: +2. 128 -> 130.
+  const relaySessionStatements = 130
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -621,7 +627,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-8162: the statements above (+30): 137 -> 167.
     // VM baseline 2a64444d3c makes 139 (the 137 pin had drifted): 167 -> 169.
     // POD-8372: the session row read the queued turn makes: 169 -> 170.
-    await expectConstantRoundTrips(relayToSession, 170)
+    // POD-8378: the repo registry read (+2): 170 -> 172.
+    await expectConstantRoundTrips(relayToSession, 172)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -637,7 +644,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8045: one draft-time read per session projection pass: 26 -> 27.
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints: +3) and who is connected from machine_links (+2): 27 -> 32.
-      32,
+      // POD-8378: the repo registry read (+2): 32 -> 34.
+      34,
     )
   })
 
@@ -656,7 +664,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8045: one draft-time read per session projection pass: 23 -> 24.
       // POD-8162: the members' sessions are read from rows (an id read, their offers, their
       // observation checkpoints): 24 -> 27.
-      27,
+      // POD-8378: the repo registry read (+2): 27 -> 29.
+      29,
     )
   })
 })
