@@ -81,7 +81,7 @@ import type { SendDisposition } from '../messages/service'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { type AnswerChoice, type InterruptOutcome, inboxPrincipalFromCommand } from './inbox'
 import type { SessionLifecycle } from './lifecycle'
-import type { LifecycleOutcome } from './lifecycle-controller'
+import type { LifecycleOutcome } from './lifecycle-wish'
 import type { ConfigureOutcome } from './runtime-gateway'
 import {
   ambiguousSessionPrefixMessage,

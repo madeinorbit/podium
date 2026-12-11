@@ -58,6 +58,8 @@ export function plainRoute<In = unknown, Out = unknown>(
     async (call) => {
       let reply: Awaited<ReturnType<typeof registry.run>>
       try {
+        // The workspace from the data composition and the modules when a handler reads them
+        // (POD-8158): a command that needs no live state (`cloud.stop`) runs in an api process.
         reply = await registry.run(name, {
           principal: call.ctx.principal,
           workspaceId: call.ctx.workspace?.id ?? call.ctx.registry.workspaceId,

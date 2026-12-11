@@ -59,7 +59,6 @@ import type {
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import type { Capability } from '../../issue-authz'
 import type { SessionStore } from '../../store'
-import { NO_LIFECYCLE } from '../../store/types'
 import type { EventBus } from '../bus'
 import { credentialIdForRef } from '../credentials/credential-ref'
 import type { WriteFunnel } from '../funnel'
@@ -72,7 +71,7 @@ import type { SessionDaemonProjection } from './daemon-projection'
 import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
-import type { LifecycleSnapshot } from './lifecycle-controller'
+import { type LifecycleSnapshot, snapshotOf } from './lifecycle-wish'
 import type { ReceiptSender, ReceiptSendInput, ReceiptSendVia } from './receipt-send'
 import type { RuntimeEventGate } from './runtime-event-gate'
 import type { SessionRuntimeGateway } from './runtime-gateway'
@@ -850,83 +849,40 @@ export class SessionLifecycle {
    * session has none.
    */
   async desiredStateOf(sessionId: SessionId): Promise<LifecycleSnapshot | undefined> {
-    const row = await this.store.sessions.getSession(sessionId)
-    if (!row || row.deletedAt) return undefined
-    return {
-      sessionId,
-      machineId: row.machineId,
-      status: row.status,
-      lifecycle: row.lifecycle ?? NO_LIFECYCLE,
-    }
+    return snapshotOf(await this.store.sessions.getSession(sessionId))
   }
   /**
-   * EDIT WHAT THE SESSION SHOULD BE (ADR 12 D5 E1, POD-6356): the spec half of
-   * its lifecycle, one spec revision further. `force` qualifies a `stopped`
-   * edit only, and an edit that omits it clears it, so a force never outlives
-   * the stop it was given for. The previous refusal goes: it answered the
-   * revision this edit supersedes. Runs inside the caller's unit of work (the
-   * entry point's); the controller acts after it commits. `writer` is recorded
-   * with the revision: before it STARTS anything for it, the controller
-   * re-checks that this writer may still use the machine. Returns the new
-   * revision, or undefined when the session is gone.
+   * The controller's acknowledgement of one revision (POD-6356): done, or refused with
+   * `failure`. ONE STATEMENT (POD-8158), with no read of the row or the object: it writes WHERE
+   * the row's `revision` is still the one acted on, on the machine it was acted on, and not
+   * already acknowledged. A newer wish (from any process, whether or not this process has seen
+   * it yet) leaves it `condition-failed`: that newer revision is what the controller acts on
+   * next. The first acknowledgement of a revision stands.
    */
-  editDesiredState(
+  async acknowledgeDesiredState(
     writer: SessionWriter,
     sessionId: SessionId,
-    desired: SessionDesired,
-    force: boolean,
-    by: { readonly user: UserId | null; readonly agent: SessionId | null },
-  ): Promise<number | undefined> {
-    return this.leased(sessionId, 'editDesiredState', async () => {
-      if (!this.sessions.has(sessionId)) return undefined
-      let revision: number | undefined
-      await this.sessionMetaOps.mutateSessionMeta(writer, sessionId, (draft) => {
-        revision = draft.lifecycle.revision + 1
-        draft.lifecycle = {
-          desired,
-          force: desired === 'stopped' && force,
-          revision,
-          observedRevision: draft.lifecycle.observedRevision,
-          failure: null,
-          byUser: by.user,
-          byAgent: by.agent,
-        }
-      })
-      return revision
+    ack: {
+      readonly revision: number
+      readonly machineId: MachineId
+      readonly failure?: string
+    },
+  ): Promise<'acknowledged' | 'moved'> {
+    const { revision, machineId, failure } = ack
+    const written = await writer.commit({
+      write: async (scope) =>
+        await this.store.sessions.updateColumns(
+          scope,
+          sessionId,
+          {
+            observedRevision: revision,
+            lifecycleFailure:
+              failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
+          },
+          { revision, machineId, observedRevision: { not: revision } },
+        ),
     })
-  }
-  /**
-   * The controller's acknowledgement of one revision (POD-6356): done, or
-   * refused with `failure`. Nothing is written when the record has moved past
-   * `revision` (a newer edit is what the controller answers next) or already
-   * says this.
-   */
-  acknowledgeDesiredState(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    revision: number,
-    failure?: string,
-  ): Promise<void> {
-    return this.store.transact(async () => {
-      const row = await this.store.sessions.getSession(sessionId)
-      const current = row?.lifecycle
-      if (!row || row.deletedAt || !current || current.revision !== revision) return
-      if (current.observedRevision === revision && current.failure?.reason === failure) return
-      await writer.commit({
-        write: async (scope) => {
-          await this.store.sessions.updateColumns(
-            scope,
-            sessionId,
-            {
-              observedRevision: revision,
-              lifecycleFailure:
-                failure === undefined ? null : JSON.stringify({ revision, reason: failure }),
-            },
-            { revision, machineId: row.machineId },
-          )
-        },
-      })
-    })
+    return written.result.kind === 'updated' ? 'acknowledged' : 'moved'
   }
   async stopSession(
     input: {
@@ -936,6 +892,8 @@ export class SessionLifecycle {
       closing?: boolean
       stopReason?: 'self' | 'parent' | 'forced'
       principal?: CommandPrincipal
+      /** Who asked, when it is not `principal` (the lifecycle controller: the wish's author). */
+      askedBy?: { actor: string; onBehalfOf: UserId | null }
       keepWorktree?: boolean
       notifyOwner?: boolean
       processEnded?: boolean

@@ -1,18 +1,22 @@
 /**
  * The lifecycle controller's level rules (POD-6356), over fake ports: what is
- * pending, when it acts, what it acknowledges, and how passes coalesce. The
- * composed behaviour (sync.submit, the daemon) is `desired-state.test.ts`.
+ * pending, when it acts, what it acknowledges, how passes coalesce, and the self-stop
+ * marks (POD-8158). The composed behaviour (sync.submit, the daemon) is
+ * `desired-state.test.ts`; across processes, `lifecycle-wish-across-processes.test.ts`.
  */
 
-import { asMachineId, type SessionDesired, type SessionId } from '@podium/model'
+import { asMachineId, asUserId, type SessionDesired, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { SessionLifecycleRow, SessionStatusPersisted } from '../../store'
 import {
-  type LifecycleControllerPorts,
   type LifecycleOutcome,
   type LifecycleSnapshot,
-  SessionLifecycleController,
   satisfied,
+} from '../modules/sessions/lifecycle-wish'
+import type { SessionLifecycleRow, SessionStatusPersisted } from '../store'
+import {
+  type LifecycleControllerPorts,
+  SessionLifecycleController,
+  type WishAuthor,
 } from './lifecycle-controller'
 
 const M = asMachineId('m1')
@@ -28,8 +32,8 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
   /** The session's open `session.run` command, by session (POD-7680). */
   const open: Record<string, string | undefined> = {}
   const cancelled: string[] = []
-  /** The `selfStop` each stop was asked with, in order (POD-6422). */
-  const selfStops: boolean[] = []
+  /** The author each stop was asked with, in order. */
+  const authors: (WishAuthor | undefined)[] = []
   const acks: { id: string; revision: number; failure?: string }[] = []
   let answer: (verb: string) => Promise<LifecycleOutcome> = async () => ({ ok: true })
   const act = (verb: string, id: SessionId) => {
@@ -48,8 +52,8 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
         .filter(([, r]) => r.lifecycle.revision > r.lifecycle.observedRevision)
         .map(([id]) => id as SessionId),
     connected: () => opts.connected ?? true,
-    stop: async (id, _force, _principal, selfStop) => {
-      selfStops.push(selfStop === true)
+    stop: async (id, _force, author) => {
+      authors.push(author)
       return await act('stop', id)
     },
     hibernate: async (id) => await act('hibernate', id),
@@ -61,7 +65,7 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
     cancelRun: async (command) => {
       cancelled.push(command)
     },
-    acknowledge: async (id, revision, failure) => {
+    acknowledge: async (id, { revision, failure }) => {
       acks.push({ id, revision, ...(failure ? { failure } : {}) })
       const row = rows[id]
       if (row && row.lifecycle.revision === revision) {
@@ -76,7 +80,7 @@ function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) 
   return {
     controller: new SessionLifecycleController(ports),
     calls,
-    selfStops,
+    authors,
     acks,
     open,
     cancelled,
@@ -206,7 +210,6 @@ describe('SessionLifecycleController', () => {
     // The stop's acknowledgement of revision 2 was a no-op: 3 had landed.
     expect(f.acks.map((a) => a.revision)).toEqual([2, 3])
     expect(target.lifecycle.observedRevision).toBe(3)
-    expect(f.controller.outcomeFor(S, 3)).toEqual({ ok: true })
   })
 
   describe('running is one session.run command (POD-7680)', () => {
@@ -303,58 +306,80 @@ describe('SessionLifecycleController', () => {
     expect(f.calls).toHaveLength(2)
   })
 
-  describe('a session stopping itself (POD-6422)', () => {
-    /** A stop at `revision` written by `byAgent`. */
-    const stopBy = (byAgent: SessionId | null, revision = 2): Row => {
-      const r = row('live', 'stopped', revision, revision - 1)
-      return { ...r, lifecycle: { ...r.lifecycle, byAgent } }
-    }
-
-    it('defers the kill on a commit’s pass when the session’s own agent wrote the stop', async () => {
-      const f = fixture({ [S]: stopBy(S) })
-      await f.controller.reconcile(S)
-      expect(f.calls).toEqual(['stop:s1:2'])
-      expect(f.selfStops).toEqual([true])
+  it('names the wish’s author to the stop, for its audit trail', async () => {
+    const r = row('live', 'stopped', 2, 1)
+    const f = fixture({
+      [S]: {
+        ...r,
+        lifecycle: { ...r.lifecycle, byAgent: 'agent' as SessionId, byUser: asUserId('u1') },
+      },
+      t: { ...r, lifecycle: { ...r.lifecycle, byUser: asUserId('u1') } },
+      n: r,
     })
+    await f.controller.reconcile(S)
+    await f.controller.reconcile('t' as SessionId)
+    await f.controller.reconcile('n' as SessionId)
+    expect(f.authors).toEqual([
+      { actor: 'session:agent', onBehalfOf: 'u1' },
+      { actor: 'u1', onBehalfOf: 'u1' },
+      undefined,
+    ])
+  })
 
-    it('stops and kills as any stop when another agent or a person wrote it', async () => {
-      const f = fixture({ [S]: stopBy('other' as SessionId), t: stopBy(null) })
-      await f.controller.reconcile(S)
-      await f.controller.reconcile('t' as SessionId)
-      expect(f.selfStops).toEqual([false, false])
-    })
+  describe('a session stopping itself: the self-stop mark (POD-6422, POD-8158 D)', () => {
+    const stopAt = (revision: number): Row => row('live', 'stopped', revision, revision - 1)
 
-    it('a reconnect’s pass answers nobody, so it kills even the agent’s own stop', async () => {
-      const f = fixture({ [S]: stopBy(S) })
-      await f.controller.reconcileMachine(M)
-      expect(f.calls).toEqual(['stop:s1:2'])
-      expect(f.selfStops).toEqual([false])
-    })
-
-    it('a reconnect queued behind a commit’s request still answers the commit', async () => {
-      const rows = { [S]: row('live', 'hibernated', 2, 1) }
+    it('leaves the session alone while the wish is written, and its revision after', async () => {
+      const rows: Record<string, Row> = { [S]: row('live', 'running', 1, 1) }
       const f = fixture(rows)
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => {
-        release = resolve
+      const mark = f.controller.take(S)
+      // The wish commits; its nudge's pass runs before the arm learns the revision.
+      rows[S] = stopAt(2)
+      expect(await f.controller.reconcile(S)).toEqual({
+        kind: 'waiting',
+        revision: 2,
+        why: 'self-stop',
       })
-      f.answerWith(async (verb) => {
-        if (verb === 'hibernate') await gate
-        return { ok: true }
+      mark.wrote(2)
+      await f.controller.reconcileMachine(M)
+      expect(f.calls).toEqual([])
+      expect(f.acks).toEqual([])
+    })
+
+    it('stops the session once the reply is out, as any stop', async () => {
+      const rows: Record<string, Row> = { [S]: stopAt(2) }
+      const f = fixture(rows)
+      f.controller.take(S).wrote(2)
+      await f.controller.reconcile(S)
+      expect(f.calls).toEqual([])
+      expect(await f.controller.finishSelfStop(S)).toMatchObject({
+        kind: 'acknowledged',
+        revision: 2,
       })
-      const first = f.controller.reconcile(S)
-      while (f.calls.length === 0) await new Promise((resolve) => setTimeout(resolve, 0))
-      // The agent's own stop commits while the hibernate runs, and its machine
-      // reconnects before the next pass starts.
-      const target = rows[S]
-      if (!target) throw new Error('fixture row')
-      target.lifecycle = { ...target.lifecycle, desired: 'stopped', revision: 3, byAgent: S }
-      const commit = f.controller.reconcile(S)
-      const reconnect = f.controller.reconcile(S, { reconnect: true })
-      release()
-      await Promise.all([first, commit, reconnect])
-      expect(f.calls).toEqual(['hibernate:s1:2', 'stop:s1:3'])
-      expect(f.selfStops).toEqual([true])
+      expect(f.calls).toEqual(['stop:s1:2'])
+      expect(f.acks).toEqual([{ id: S, revision: 2 }])
+    })
+
+    it('a newer wish than the marked one is acted on at once', async () => {
+      const rows: Record<string, Row> = { [S]: stopAt(2) }
+      const f = fixture(rows)
+      f.controller.take(S).wrote(2)
+      rows[S] = row('live', 'hibernated', 3, 1)
+      await f.controller.reconcile(S)
+      expect(f.calls).toEqual(['hibernate:s1:3'])
+    })
+
+    it('a write that did not happen releases the mark and acts on what is pending', async () => {
+      const rows: Record<string, Row> = { [S]: row('live', 'hibernated', 2, 1) }
+      const f = fixture(rows)
+      const mark = f.controller.take(S)
+      await f.controller.reconcile(S)
+      expect(f.calls).toEqual([])
+      mark.release()
+      // Released: a later `wrote` names nothing.
+      mark.wrote(2)
+      await f.controller.reconcile(S)
+      expect(f.calls).toEqual(['hibernate:s1:2'])
     })
   })
 })

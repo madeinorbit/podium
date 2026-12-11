@@ -105,6 +105,7 @@ import { LockService } from './modules/lock/service'
 import type { LogIngestService } from './modules/logs/service'
 import { WorkspaceLogIngest } from './modules/logs/service'
 import { machineCommandKinds } from './modules/machine-commands'
+import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
@@ -128,8 +129,13 @@ import { MemoryPrompt } from './modules/person-memory/prompt'
 import { PersonMemoryService } from './modules/person-memory/service'
 import { memorySettingsOf } from './modules/person-memory/settings'
 import { registerRecordCommands } from './modules/records/register'
+import {
+  registerSessionLifecycleRecord,
+  SessionRecordLiveSlot,
+} from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
+import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { SessionRecords } from './modules/sessions/records'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
@@ -242,6 +248,18 @@ export interface ApiServices {
    * output re-arms unread, an ended turn clears the snoozes) use it too.
    */
   readonly sessionUserState: SessionUserState
+  /**
+   * A session's lifecycle wish through `records.session.edit`, and the old routes' answer read
+   * from the row (POD-8158): stop, hibernate and resume from any process.
+   */
+  readonly lifecycleWishes: LifecycleWishes
+  /**
+   * What `records.session.*` still does through a registry (archived, work state, kill): empty
+   * in a process without the machine role, where those answer 503 `machine_role_required`.
+   */
+  readonly sessionRecordLive: SessionRecordLiveSlot
+  /** Whether a machine's link row is still true, asked of the holder it names (POD-8158). */
+  readonly linkProbe: LinkProbe
   /** Who a capability is and who owns a session, from rows (POD-8187). */
   readonly sessionPrincipals: SessionPrincipals
   /** THE workspace's one dedup ledger (POD-382): a second would be a second in-flight map. */
@@ -312,7 +330,7 @@ export interface ApiServiceParts {
   /** This process's pipe to the link holders (POD-8030), for a query without a link here. */
   readonly machineQueryPipe?: {
     readonly holder: string
-    readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo'>
+    readonly pipe: Pick<LinkHolderPipe, 'call' | 'privateTo' | 'holds'>
   }
   /** The server's own install, or null when it has no machine. */
   readonly hostMachine: SessionStore['hostMachine']
@@ -340,6 +358,9 @@ export const API_SYNC_REGISTRATIONS = [
   'snoozes.clear',
   'records.sessionUserState.edit',
   'records.sessionUserState.remove',
+  // A session's lifecycle wish, by row (POD-8158); its remove (kill) still reaches a registry.
+  'records.session.edit',
+  'records.session.remove',
 ] as const
 
 /** No session is resident where these services read: the records come from rows. */
@@ -1487,10 +1508,26 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
   })
 
+  const linkProbe = new LinkProbe({
+    links: store.machineLinks,
+    workspaceId: store.workspaceId,
+    ...(parts.machineQueryPipe === undefined
+      ? {}
+      : { relay: { holder: parts.machineQueryPipe.holder, pipe: parts.machineQueryPipe.pipe } }),
+  })
+  const sessionRecordLive = new SessionRecordLiveSlot()
   const services: ApiServices = {
     sessionRows: new SessionRows(store),
     sessionRecords,
     sessionUserState: new SessionUserState({ store, now }),
+    lifecycleWishes: new LifecycleWishes({
+      store,
+      syncWrite,
+      linkProbe,
+      linkedHere: (machineId) => sessionRecordLive.linkedHere(machineId),
+    }),
+    sessionRecordLive,
+    linkProbe,
     sessionPrincipals,
     mutations,
     syncWrite,
@@ -1534,6 +1571,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   registerSessionTitle(syncWrite.registry, services)
   registerSessionUserStateCommands(syncWrite.registry, services)
   registerSessionUserStateRecord(syncWrite.registry, services)
+  registerSessionLifecycleRecord(syncWrite.registry, {
+    store,
+    services,
+    live: sessionRecordLive,
+    linkProbe,
+  })
   // EVERY SYNCED WRITE, FAMILY BY FAMILY (ADR 12 D2, POD-8187): registered here, so every
   // process that serves the workspace has them. A family reads the services; what it still
   // reads of the registry goes through the `registry` port, `machine_role_required` without M.

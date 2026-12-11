@@ -17,9 +17,18 @@
  * POD-8186 wires these to the registrations; tasks 5 to 10 of the design add methods.
  */
 
-import type { CredentialId, IssueId, RepoId, SessionId } from '@podium/model'
+import type {
+  CredentialId,
+  IssueId,
+  MachineId,
+  RepoId,
+  SessionDesired,
+  SessionId,
+  UserId,
+} from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import type { SessionRow, SessionStore } from '../../store'
+import { type NudgeStore, nudgeMachine } from '../machine-nudges'
 import {
   type ConversationMove,
   conversationMoveJson,
@@ -30,7 +39,20 @@ import {
 export type Absent = 'absent'
 
 /** The store half the row writes use. */
-export type SessionRowsStore = Pick<SessionStore, 'sessions' | 'issues' | 'repos'>
+export type SessionRowsStore = Pick<SessionStore, 'sessions' | 'issues' | 'repos'> & NudgeStore
+
+/**
+ * THE NUDGE TOPIC OF A LIFECYCLE WISH (POD-8158): raised in the wish's transaction for the
+ * session's machine. The process holding that machine's link runs the lifecycle controller's
+ * pass over the machine's pending sessions (`live/lifecycle-controller.ts`).
+ */
+export const SESSION_LIFECYCLE_NUDGE = 'session-lifecycle'
+
+/** Who asked for a wish: the person it is made for, and the agent session when an agent wrote it. */
+export interface WishBy {
+  readonly user: UserId | null
+  readonly agent: SessionId | null
+}
 
 /** The birth a ref is allocated from: the letter of an issue, or the draft number of a repo. */
 export type RefBirth = { readonly issueId: IssueId } | { readonly repoId: RepoId }
@@ -158,6 +180,32 @@ export class SessionRows {
       if (result.kind === 'absent') return 'absent'
     }
     throw new Error(`switchCredential: the move of ${id} kept changing under the switch`)
+  }
+
+  /**
+   * WHAT THE SESSION SHOULD BE (ADR 12 D5 E1; POD-8158): `desired` one spec revision further
+   * (`revision = revision + 1`), its `force` (a stop's only; any other wish clears it) and who
+   * asked, in ONE statement in the caller's transaction, and in the same transaction a
+   * `session-lifecycle` nudge for the session's machine: the process that holds the machine's
+   * link acts on it. Nothing acts here, in any process. The answer is the revision written and
+   * the machine, or `absent`.
+   */
+  async wish(
+    scope: WriteScope,
+    id: SessionId,
+    desired: SessionDesired,
+    by: WishBy,
+    options: { readonly force?: boolean } = {},
+  ): Promise<{ readonly revision: number; readonly machineId: MachineId } | Absent> {
+    const saved = await this.store.sessions.wish(scope, id, {
+      desired,
+      force: options.force === true,
+      byUser: by.user,
+      byAgent: by.agent,
+    })
+    if (saved === undefined) return 'absent'
+    await nudgeMachine(this.store, saved.machineId, SESSION_LIFECYCLE_NUDGE)
+    return saved
   }
 
   /** A new session's row, whole: the one write of its `creation` columns. */

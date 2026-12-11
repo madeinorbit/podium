@@ -343,10 +343,15 @@ export class AgentRelayGate {
         reply({ ok: false, error: `no such procedure: ${msg.router}.${msg.proc}` })
         return
       }
-      // Reply FIRST so the agent CLI observes success before any self-stop kill.
-      reply({ ok: true, result: value })
-      const done = submittedCommand(msg, value)
-      if (done !== undefined) this.deps.afterSuccessfulReply?.(done.msg, done.result)
+      // Reply FIRST so the agent CLI observes success before any self-stop kill. The hook runs
+      // even when the reply could not be sent: the command succeeded, and a self-stop's mark in
+      // the lifecycle controller ends only here (POD-8158).
+      try {
+        reply({ ok: true, result: value })
+      } finally {
+        const done = submittedCommand(msg, value)
+        if (done !== undefined) this.deps.afterSuccessfulReply?.(done.msg, done.result)
+      }
     } catch (err) {
       // THE ONLY RECORD THIS FAILURE LEAVES, and until POD-3805 there was none
       // at all: the agent got a reply and the server logged nothing, so a day of

@@ -3,7 +3,7 @@
  * of the same family) ended. Database only, so an end handler in any process reads it.
  */
 import type { MachineCommandView } from '../machine-commands'
-import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 
 export function runFailureText(command: Pick<MachineCommandView, 'state' | 'reason'>): string {
   const reason = command.reason ?? undefined

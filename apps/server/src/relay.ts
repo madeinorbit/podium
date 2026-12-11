@@ -185,6 +185,7 @@ import './modules/machines/refresh-query'
 import './modules/machines/small-queries'
 import './modules/machines/login-queries'
 import './modules/hibernation/settings'
+import { SessionLifecycleController } from './live/lifecycle-controller'
 import { countLiveConstruction, liveConstructions } from './live/live-census'
 import { SessionFollower } from './live/session-follower'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
@@ -250,6 +251,7 @@ import type { MemoryPrompt } from './modules/person-memory/prompt'
 import type { PersonMemoryService } from './modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaReports } from './modules/quota-history/reports'
+import { sessionRecordLiveFor } from './modules/records/session-record-live'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
@@ -260,9 +262,10 @@ import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import {
+  type LifecycleWishes,
   NO_LONGER_ALLOWED,
-  SessionLifecycleController,
-} from './modules/sessions/lifecycle-controller'
+  snapshotOf,
+} from './modules/sessions/lifecycle-wish'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
@@ -279,6 +282,7 @@ import {
   registerSessionLaunchEffect,
   settledSpawnLaunch,
 } from './modules/sessions/session-launch-effect'
+import { SESSION_LIFECYCLE_NUDGE } from './modules/sessions/session-rows'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
@@ -655,6 +659,8 @@ export interface RegistryModules {
    * commands on `syncWrite.registry`.
    */
   syncWrite: SyncWriteEntry
+  /** A session's lifecycle wish, by row (POD-8158): the api services' own. */
+  lifecycleWishes: LifecycleWishes
   shellImageUploads: ReturnType<typeof shellImageUploads>
   /** Server-owned dock-shell mapping (POD-4436) — per user, per worktree → shell session. */
   dockShells: DockShellService
@@ -939,6 +945,7 @@ export class SessionRegistry {
   private readonly now: () => number
   private localDaemonPortableState: LocalPortableStateControl | undefined
   private unsubscribeAccessChanges: (() => void) | undefined
+  private uninstallSessionRecordLive: (() => void) | undefined
   /** Disposer for the runtime's config-write seam bridged onto the bus (POD-3840). */
   private readonly configChangedBridge: () => void
 
@@ -2931,23 +2938,23 @@ export class SessionRegistry {
     // event arriving after the revival's delivery would erase the deadline that
     // delivery set. A deadline for a session that is not running does nothing.
 
-    // THE SESSION LIFECYCLE CONTROLLER (ADR 12 D5 E1, POD-6356): makes a
-    // session's desired state true through the daemon channel, after each edit
-    // commits and again whenever that session's machine reconnects.
-    // Counted here, not in its class: the data composition loads the class's module.
+    // THE SESSION LIFECYCLE CONTROLLER (ADR 12 D5 E1, POD-6356; POD-8158): makes a
+    // session's desired state true through the daemon channel, on the machine's
+    // `session-lifecycle` nudge (raised by the wish in any process; the hub's
+    // handler is registered with the hub below) and whenever the machine attaches.
+    // Counted here, not in its class (the census counts where relay.ts builds).
     countLiveConstruction('SessionLifecycleController')
     const sessionLifecycleController = new SessionLifecycleController({
-      read: async (sessionId) => await sessionsSvc.desiredStateOf(sessionId),
+      // From the ROW (POD-8158): a nudge may arrive before this process has seen its wish.
+      read: async (sessionId) => snapshotOf(await this.store.sessions.getSession(sessionId)),
       pending: async (machineId) => await this.store.sessions.lifecyclePending(machineId),
       connected: (machineId) => machines.hasDaemon(machineId),
-      stop: async (sessionId, force, principal, selfStop) =>
+      // The wish's author names the stop in the freed worktree's audit trail (POD-1344).
+      stop: async (sessionId, force, author) =>
         await issueSessionLifecycle.stopSession({
           sessionId,
           ...(force ? { force: true } : {}),
-          ...(principal ? { principal } : {}),
-          // An agent stopping itself (POD-6422): park and free now; its process
-          // ends after the reply (the hook below, or `finishSelfStop`).
-          ...(selfStop ? { selfStop: true } : {}),
+          ...(author ? { askedBy: author } : {}),
         }),
       hibernate: async (sessionId) => await sessionsSvc.hibernateSession({ sessionId }),
       // RUNNING IS ONE `session.run` COMMAND (POD-7680): created whether the machine is online
@@ -2975,13 +2982,13 @@ export class SessionRegistry {
             write: async (scope) => await endStartWait(this.store, scope, sessionId),
           })
         ).result,
-      acknowledge: async (sessionId, revision, failure) =>
+      acknowledge: async (sessionId, ack) => {
         await sessionsSvc.acknowledgeDesiredState(
           writes.system('sessions.lifecycle'),
           sessionId,
-          revision,
-          failure,
-        ),
+          ack,
+        )
+      },
     })
     // The server's half of a run (POD-7680): the hand-over's setup and the end's settle, for
     // this process's store; the issue workflow and the reactions it needs.
@@ -3730,6 +3737,7 @@ export class SessionRegistry {
       settings,
       layout,
       syncWrite,
+      lifecycleWishes: this.services.lifecycleWishes,
       shellImageUploads: shellImageUploads({
         store: this.store,
         submit: async (principal, input) =>
@@ -3917,6 +3925,14 @@ export class SessionRegistry {
         HOST_COMMANDS_TRPC.reclaimInventory.handler(processReadState, { machineId: id }),
       fallback: (id) => machineQueries.ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, id, {}),
     })
+    // `records.session.*` is the api services' (POD-8158); what it still does through this
+    // registry (archived, work state, kill) is installed for as long as the registry lives.
+    this.uninstallSessionRecordLive = data.services.sessionRecordLive.install(
+      sessionRecordLiveFor(
+        () => this.modules,
+        (machineId) => this.modules.machines.hasDaemon(machineId),
+      ),
+    )
     // The effect kinds (POD-6394..6396): each family registers its executors.
     registerIssueGitEffects({ modules: () => this.modules })
     // The issue commands that act on machines (POD-6414).
@@ -4075,7 +4091,11 @@ export class SessionRegistry {
           void finishSelfStop(this.modules, msg.sessionId, self.force === true).catch(() => {})
           return
         }
-        void sessionsSvc.finalizeDeferredStopKill(msg.sessionId).catch(() => {})
+        // `sessions.stop` of its own session (POD-8158 D): the wish was written under the
+        // controller's self-stop mark; the reply is out, so it is stopped now.
+        void this.modules.sessionLifecycleController
+          .finishSelfStop(msg.sessionId)
+          .catch((err: unknown) => log.warn('a self-stop could not be finished', { err }))
       },
     })
     // The durable queued-row pass runs in `hydrate`. Called here it
@@ -4281,6 +4301,11 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
+    // A LIFECYCLE WISH, written in any process (POD-8158): the machine's pending sessions, from
+    // the rows. The only trigger besides the machine's attach.
+    machineNudges.on(SESSION_LIFECYCLE_NUDGE, async (machineId) => {
+      await this.modules.sessionLifecycleController.reconcileMachine(machineId)
+    })
     // A sign-in or a native login whose terminal exited 0 waits for the machine's inventory
     // (POD-8117): asked for here, where the machine's link is, as each waiting attempt's person.
     machineNudges.on(SIGN_IN_REPORT_NUDGE, async (machineId) => {
@@ -4528,6 +4553,7 @@ export class SessionRegistry {
     this.stopping = true
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
+    this.uninstallSessionRecordLive?.()
     await this.memberAccess.close()
     // FIRST, and before store.close() further down the shutdown's persist list:
     // the memory service owns paced loops (transcript mirror + FTS indexer) that

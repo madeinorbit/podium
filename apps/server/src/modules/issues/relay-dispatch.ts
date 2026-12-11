@@ -579,12 +579,12 @@ export function makeAgentRelayDispatch(
       // No id → self-stop (the calling session). Outside subtree needs
       // --outside-scope; self / same-issue siblings / subtree are free.
       //
-      // BY DESIRED STATE (POD-6422): the arm keeps its scope gates and its
-      // answer, and writes `desired: stopped` through `records.session.edit` as
-      // the agent; the lifecycle controller acts after the commit and the arm
-      // answers with what it did. A self-stop is the agent's own revision, so the
-      // controller parks and frees but leaves the process alive, and the
-      // relay's after-reply hook ends it once this answer is on the wire.
+      // BY DESIRED STATE (POD-6422, POD-8158): the arm keeps its scope gates and
+      // writes `desired: stopped` through `records.session.edit` as the agent; this
+      // machine process's lifecycle controller acts on the nudge, and the arm
+      // answers from the row. A self-stop takes the controller's mark first, so no
+      // pass acts on it, and answers `deferredKill`: the relay's after-reply hook
+      // hands the revision to the controller once this answer is on the wire.
       if (proc === 'stop') {
         return await (async () => {
           const raw = (input ?? {}) as Record<string, unknown>

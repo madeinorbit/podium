@@ -49,7 +49,7 @@ import { cancelMove } from './handoff/move'
 import { openMove } from './handoff/move-open'
 import { HANDOFF_UNKNOWN_SESSION, type HandoffCaller, type HandoffResult } from './handoff/ports'
 import { HandoffRefusalError, handoffRefusalOf } from './handoff/refusal'
-import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 
 export const SESSION_HANDOFF_KIND = 'session.handoff'
 

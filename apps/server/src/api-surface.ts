@@ -156,6 +156,12 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'sync:workflows.create',
   'sync:notices.markRead',
   'sync:notices.markAllRead',
+  // A session's lifecycle wish, by row (POD-8158).
+  'trpc:sessions.stop',
+  'trpc:sessions.hibernate',
+  'trpc:sessions.resurrect',
+  'trpc:cloud.stop',
+  'sync:records.session.edit',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -181,7 +187,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['setArchived', 'setWorkState', 'dismissOffer'], spec('b', 'POD-8156')],
     // A person's read mark, by row, in every process (POD-8157).
     [['markRead', 'markUnread'], A],
-    [['stop', 'hibernate', 'resurrect'], spec('b', 'POD-8158')],
+    // A lifecycle wish, by row; the machine link's holder acts on it (POD-8158).
+    [['stop', 'hibernate', 'resurrect'], A],
     [['kill'], spec('c', 'POD-8066')],
     [['create', 'resume', 'continue', 'switchCredential'], spec('c', 'POD-8161', 'POD-8068')],
     [['interrupt'], spec('c', 'POD-8016')],
@@ -303,7 +310,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('cloud', [
     [['capabilities', 'runtime', 'createMachine'], A],
     [['createAgent', 'wake', 'moveSession'], spec('c', 'POD-8068', 'POD-8072', 'POD-8161')],
-    [['stop'], spec('b', 'POD-8158')],
+    // A provider call, no session object (POD-8158).
+    [['stop'], A],
   ]),
   ...procedures('desktop', [
     [['act'], spec('c', 'POD-8123')],
@@ -456,7 +464,9 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.machine.edit', spec('b', 'POD-8188')],
   ['records.pin.create', A],
   ['records.pin.remove', A],
-  ['records.session.edit', spec('b', 'POD-8158')],
+  // A lifecycle wish and the name label by row (POD-8158); archiving and a work state answer
+  // 503 in an api process until POD-8156.
+  ['records.session.edit', A],
   ['records.session.remove', spec('c', 'POD-8066')],
   // By row, in every process (POD-8157).
   ['records.sessionUserState.edit', A],

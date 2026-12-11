@@ -23,6 +23,12 @@ import { wakeUpPollMsFromEnvironment } from '../../store/workspace-wake-up'
 
 const log = createLogger('server:machine-nudges')
 
+/** What raising a nudge needs of the store: any composition has it. */
+export type NudgeStore = Pick<
+  SessionStore,
+  'transact' | 'machineNudges' | 'database' | 'workspaceId'
+>
+
 /** Called in the process holding `machineId`'s socket when a nudge of its topic arrived. */
 export type MachineNudgeHandler = (machineId: MachineId) => void | Promise<void>
 
@@ -31,7 +37,7 @@ export type MachineNudgeHandler = (machineId: MachineId) => void | Promise<void>
  * caller's transaction (or one of its own): the nudge exists exactly when the write does.
  */
 export async function nudgeMachine(
-  store: SessionStore,
+  store: NudgeStore,
   machineId: MachineId,
   topic: string,
   now: number = Date.now(),

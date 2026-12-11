@@ -75,6 +75,7 @@ import {
   sessionStateInputs,
 } from '@podium/commands'
 
+import type { SessionId } from '@podium/model'
 import { TRPCError, type TRPCMutationProcedure } from '@trpc/server'
 import type { z } from 'zod'
 import type { SnoozeMap } from '../../store/types'
@@ -95,6 +96,7 @@ import {
   QUEUED_SEND_COMMANDS,
   QUEUED_SESSION_STATE_COMMANDS,
 } from './sync-write'
+import { WISH_PLANE_COMMANDS, type WishPlaneCommand, wishPlaneRoute } from './wish-routes'
 
 // ---------------------------------------------------------------------------
 // Durable session-state class
@@ -334,16 +336,29 @@ function planeProcedure<K extends SessionCommandKey>(key: K): PlaneProcedure<K> 
   if (registration === undefined) {
     throw new Error(`sessions.${key}: no registration serves this plane command's route`)
   }
+  const wish = (WISH_PLANE_COMMANDS as readonly string[]).includes(key)
   const built = syncRoute({
     command: { name: `sessions.${key}`, def: sessionCommandPlane.defs[key] },
     registration,
     input: schema,
-    run: async ({ ctx, input }): Promise<unknown> =>
-      await dispatchSessionCommand(
+    run: async ({ ctx, input }): Promise<unknown> => {
+      // Stop, hibernate and resume by row, in any process (POD-8158).
+      if (wish) {
+        const state = familyState(ctx)
+        return await wishPlaneRoute(
+          { store: state.store, services: state.services },
+          ctx.principal,
+          ctx.overrideScope,
+          key as WishPlaneCommand,
+          input as { sessionId: SessionId; force?: boolean },
+        )
+      }
+      return await dispatchSessionCommand(
         await sessionCommandCtx(familyState(ctx).modules, ctx.capability, ctx.overrideScope),
         key,
         input,
-      ),
+      )
+    },
   })
   // The precise type is asserted ONCE, here, from the same tables the runtime uses:
   // `PlaneProcedure<K>` reads its input off `sessionCommandPlaneInputs[K]` and its

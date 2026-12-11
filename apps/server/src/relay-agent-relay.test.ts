@@ -737,12 +737,15 @@ describe('sessions.stop relay authz', () => {
     })
     const r = await reply
     expect(r.ok).toBe(true)
-    // Self-stop must not kill inside stopSession; the gate arms kill only after
-    // this agentRelayResult is sent (finalizeDeferredStopKill).
+    // The wish is written and marked; the controller stops the session only once this
+    // agentRelayResult is sent (`finishSelfStop`, POD-8158 D).
     expect(r.result).toMatchObject({ ok: true, deferredKill: true })
-    expect((await registry.sessionStore.sessions.getSession(asSessionId(sA)))?.status).toMatch(
-      /hibernated|exited/,
-    )
+    let status: string | undefined
+    for (let i = 0; i < 200 && status !== 'hibernated' && status !== 'exited'; i++) {
+      status = (await registry.sessionStore.sessions.getSession(asSessionId(sA)))?.status
+      if (status === 'live') await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(status).toMatch(/hibernated|exited/)
   })
 
   /**
@@ -791,7 +794,7 @@ describe('sessions.stop relay authz', () => {
     }
   }
 
-  it('a self-stop is its own desired state: parked before the reply, ended only after it (POD-6422)', async () => {
+  it('a self-stop is its own desired state: marked before the reply, stopped only after it (POD-6422, POD-8158)', async () => {
     const entry = vi.spyOn(registry.modules.syncWrite, 'submitDetailed')
     const service = vi.spyOn(registry.modules.issueSessionLifecycle, 'stopSession')
     const seen = await recordUntilReply(sA)
@@ -813,9 +816,9 @@ describe('sessions.stop relay authz', () => {
     expect(
       (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle,
     ).toMatchObject({ desired: 'stopped', byAgent: sA })
-    expect(service).toHaveBeenCalledWith(expect.objectContaining({ sessionId: sA, selfStop: true }))
-    // Nothing reached the process before the answer; the after-reply hook stores its one
-    // park command (POD-7756), and no stop request or kill frame travels the link.
+    // Nothing reached the process before the answer; the after-reply hook hands the revision to
+    // the controller, whose stop stores its one park command (POD-7756), and no stop request or
+    // kill frame travels the link.
     expect(seen.replyAt()).toBeGreaterThanOrEqual(0)
     let parks: string[] = []
     for (let i = 0; i < 200 && parks.length === 0; i++) {
@@ -824,7 +827,68 @@ describe('sessions.stop relay authz', () => {
     }
     expect(parks).toHaveLength(1)
     expect(seen.retiredAt()).toBe(-1)
+    expect(service).toHaveBeenCalledTimes(1)
+    expect(service.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: sA,
+      askedBy: { actor: `session:${sA}` },
+    })
+    expect(service.mock.calls[0]?.[0]).not.toHaveProperty('selfStop')
   })
+
+  it('a self-stop whose reply is slow is never stopped before it: 20 of 20 (POD-8158 D)', async () => {
+    const controller = registry.modules.sessionLifecycleController
+    const finish = controller.finishSelfStop.bind(controller)
+    // The after-reply hook runs 200 ms late, as a reply that takes that long to go out: the
+    // wish's nudge and every pass in between must leave the marked revision alone.
+    vi.spyOn(controller, 'finishSelfStop').mockImplementation(async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return await finish(id)
+    })
+    await attachRelayDaemon(registry, machineId, () => {})
+    for (let run = 0; run < 20; run++) {
+      const self = (
+        await registry.modules.sessions.createSession({
+          cwd: wtA,
+          agentKind: 'shell',
+          issueId: asIssueId(A.id),
+        })
+      ).sessionId
+      await registry.gateway.routeDaemonFrame(machineId, {
+        type: 'bind',
+        sessionId: asSessionId(self),
+        cmd: 'sh',
+        cwd: wtA,
+        agentKind: 'shell',
+        geometry: { cols: 80, rows: 24 },
+      })
+      const reply = captureReply(registry, machineId)
+      registry.gateway.routeDaemonFrame(machineId, {
+        type: 'agentRelayRequest',
+        requestId: `stop-self-slow-${run}`,
+        sessionId: asSessionId(self),
+        router: 'sessions',
+        proc: 'stop',
+        input: {},
+      })
+      const r = await reply
+      expect(r.result).toMatchObject({ ok: true, deferredKill: true })
+      const machine = asMachineId(
+        String((await registry.modules.sessions.sessionById(asSessionId(self)))?.machineId),
+      )
+      // Within the hook's delay: written, not acted on.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(await openParkCommands(registry.sessionStore, asSessionId(self), machine)).toEqual([])
+      expect((await registry.sessionStore.sessions.getSession(asSessionId(self)))?.status).toBe(
+        'live',
+      )
+      let parks: string[] = []
+      for (let i = 0; i < 200 && parks.length === 0; i++) {
+        parks = await openParkCommands(registry.sessionStore, asSessionId(self), machine)
+        if (parks.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(parks).toHaveLength(1)
+    }
+  }, 60_000)
 
   it('a self-stop over unsaved work succeeds and leaves removal to the machine (POD-8069)', async () => {
     const rpc = (
@@ -846,12 +910,19 @@ describe('sessions.stop relay authz', () => {
     })
     const r = await seen.reply
     expect(r.ok).toBe(true)
-    expect(r.result).toMatchObject({ ok: true, worktreeFreed: 'asked' })
-    const lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
+    expect(r.result).toMatchObject({ ok: true, deferredKill: true })
+    let lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
+    for (let i = 0; i < 200 && lifecycle && lifecycle.observedRevision < lifecycle.revision; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      lifecycle = (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle
+    }
+    expect(lifecycle?.observedRevision).toBe(lifecycle?.revision)
     expect(lifecycle?.failure).toBeNull()
   })
 
   it('a peer stop is the sibling’s desired state, written by the agent; never a direct stop (POD-6422)', async () => {
+    // The machine's link is held here: the link holder acts on the wish (POD-8158).
+    attachRelayDaemon(registry, machineId, () => {})
     const sibling = (
       await registry.modules.sessions.createSession({
         cwd: wtA,
@@ -879,10 +950,12 @@ describe('sessions.stop relay authz', () => {
       desired: 'stopped',
       byAgent: sA,
     })
-    expect(service).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(service).toHaveBeenCalledTimes(1))
     expect(service.mock.calls[0]?.[0]).not.toHaveProperty('selfStop')
-    expect((await registry.sessionStore.sessions.getSession(sibling))?.status).toMatch(
-      /hibernated|exited/,
+    await vi.waitFor(async () =>
+      expect((await registry.sessionStore.sessions.getSession(sibling))?.status).toMatch(
+        /hibernated|exited/,
+      ),
     )
   })
 

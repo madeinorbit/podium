@@ -89,6 +89,10 @@ export const BACKGROUND_ROWS: Readonly<
     row: (row) => row.actor === 'system:repo-discovery.connect-scan',
     why: "the connect-scans job (POD-7303) starts a linked machine's scan on its own clock",
   },
+  sync_access_moves: {
+    row: (row) => row.human_id === '#through',
+    why: "the recorded-through mark (POD-7585) is a change-log position, moved by whichever process records the log's access moves",
+  },
 }
 
 /** A snapshot row as the comparison sees it: background columns dropped, background rows gone. */

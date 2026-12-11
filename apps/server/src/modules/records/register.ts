@@ -24,7 +24,6 @@ import { registerIssueRecord } from './issue-record'
 import { registerIssueUserStateRecord } from './issue-user-state-record'
 import { registerMachineRecord } from './machine-record'
 import { registerRetiredCursor } from './retired-cursor'
-import { registerSessionLifecycleRecord } from './session-lifecycle-record'
 
 export interface RecordCommandDeps {
   /** The composed modules, read per call (composed after the entry point). */
@@ -39,7 +38,7 @@ export function registerRecordCommands(registry: SyncWriteRegistry, deps: Record
   registerRetiredCursor(registry)
   registerIssueRecord(registry, deps)
   registerIssueUserStateRecord(registry, deps)
-  registerSessionLifecycleRecord(registry, deps)
+  // `records.session.*` is the api services' (POD-8158, `api-services.ts`).
   registerUserRecords(registry, {
     sessions: () => deps.store().sessions,
     settings: () => deps.modules().settings,

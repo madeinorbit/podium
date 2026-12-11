@@ -1471,11 +1471,8 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     o.daemon.length = 0
     expect((await o.meta(sessionId)).readAt).not.toBeNull()
 
-    expect(await o.call.sessions.stop({ sessionId })).toEqual({
-      ok: true,
-      worktreeFreed: false,
-      deferredKill: false,
-    })
+    // The route answers from the row once the machine acknowledged its wish (POD-8158).
+    expect(await o.call.sessions.stop({ sessionId })).toEqual({ ok: true })
 
     const row = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)
     expect(row).toMatchObject({ status: 'hibernated', stopReason: 'parent' })

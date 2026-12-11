@@ -54,7 +54,7 @@ async function caller(
   })
   await attachHostDaemon(registry, onDaemon)
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   // The operator as the edge of this registry's workspace mints it (POD-7558):
   // its first admin, who owns the sessions a test starts without naming an owner.
   const admin = asUserId(
@@ -610,8 +610,8 @@ describe('cloud failures keep internal details in the server log', () => {
     if (path === 'inferFromPath') {
       vi.spyOn(repos, 'inferFromPath').mockRejectedValue(detail)
     } else if (path === 'hibernate') {
-      // desire's first store read happens only after the provider succeeds.
-      vi.spyOn(registry.modules.sessions, 'desiredStateOf').mockRejectedValue(detail)
+      // The wish is asked for only after the provider succeeds.
+      vi.spyOn(registry.modules.lifecycleWishes, 'desire').mockRejectedValue(detail)
     } else {
       vi.spyOn(repos, 'inferFromPath').mockImplementation(async () => {
         // The session gate also reads repo rows; fail only the inference reads
@@ -670,7 +670,7 @@ describe('cloud failures keep internal details in the server log', () => {
   ])('identifies the created runtime after a failed hibernation: %s', async (reason) => {
     const { call, cloud, registry, sessionId } = await world()
     const detail = new Error(reason)
-    vi.spyOn(registry.modules.sessionLifecycleController, 'outcomeFor').mockReturnValue({
+    vi.spyOn(registry.modules.lifecycleWishes, 'desire').mockResolvedValue({
       ok: false,
       reason: detail.message,
     })
@@ -1030,7 +1030,6 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
 
     // Each person on a machine of their own: custody grants them `use` there.
     const sessionOf = new Map<UserId, SessionId>()
@@ -1291,7 +1290,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     const sessionOf = new Map<UserId, SessionId>()
     for (const id of [ADMIN, ALICE]) {
       const machineId = asMachineId(`machine-${id}`)

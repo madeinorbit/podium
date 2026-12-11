@@ -78,7 +78,7 @@ import {
   SESSION_LAUNCH_WAIT_MS,
 } from './launch-submit'
 import type { SessionWriter } from './lifecycle'
-import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import { NO_LONGER_ALLOWED } from './lifecycle-wish'
 import type { SessionSpawnResult } from './session-start'
 
 export { launchErrorOfRecord } from './launch-error'

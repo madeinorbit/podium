@@ -10,15 +10,9 @@
 
 import { randomUUID } from 'node:crypto'
 import type { TransportTag } from '@podium/commands'
-import type {
-  Capability,
-  MachineId,
-  MachineUseDecision,
-  SessionDesired,
-  SessionId,
-} from '@podium/model'
-import { asMutationId, mintDeviceId } from '@podium/model'
-import type { SyncSubmitRefusal, SyncSubmitReply } from '@podium/protocol'
+import type { Capability, MachineId, MachineUseDecision, SessionId } from '@podium/model'
+import { mintDeviceId } from '@podium/model'
+import type { SyncSubmitReply } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { refusalKindCode } from '../../client-refusal'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
@@ -47,7 +41,7 @@ import {
   SESSION_LAUNCH_KIND,
 } from './launch-submit'
 import type { SessionWriter } from './lifecycle'
-import type { LifecycleOutcome, ReconcileResult } from './lifecycle-controller'
+import { refusedEdit, routeMutationId } from './lifecycle-wish'
 import { asyncSessionIssueAccess } from './session-access'
 import { sessionPrincipal } from './session-principal'
 
@@ -206,68 +200,8 @@ export async function sessionCommandCtx(
   return new SessionCommandCtx(deps, principal, overrideScope)
 }
 
-/** One route call as one envelope: a fresh id, because the route's own
- *  mutationId (if any) is already held by its dedup envelope around this call. */
-const routeMutationId = () => asMutationId(`mut_route_${randomUUID()}`)
-
-/** How often a lifecycle route re-reads the revision after a concurrent edit. */
+/** How often a kill re-reads the revision after a concurrent edit. */
 const REVISION_ATTEMPTS = 3
-
-/** The lifecycle primitives' pinned not-found answer (POD-379). */
-const UNKNOWN_SESSION: LifecycleOutcome = { ok: false, reason: 'unknown session' }
-
-/** A refused lifecycle edit, in the routes' `{ ok, reason }` shape. */
-function refusedEdit(refusal: SyncSubmitRefusal): LifecycleOutcome & { reason: string } {
-  switch (refusal.kind) {
-    // The route's own gate passed a moment ago; a refusal now means the session
-    // went away or out of reach meanwhile, which reads as an unknown one.
-    case 'unauthorized':
-    case 'target-not-found':
-      return { ok: false, reason: 'unknown session' }
-    case 'conflict':
-      return { ok: false, reason: 'the session kept changing; try again' }
-    case 'confirmation-required':
-      return { ok: false, reason: 'outside your scope; re-run with --outside-scope to confirm' }
-    case 'invalid':
-      return { ok: false, reason: refusal.message ?? 'invalid lifecycle edit' }
-  }
-}
-
-/**
- * THE ROUTE'S ANSWER WHEN THE CONTROLLER TOOK NO ACTION for this edit. The edit
- * is committed either way; what the route says is what the record now shows.
- *
- *  - Already so (the pass acknowledged without acting): a hibernate of a
- *    session that is not running keeps the refusal it always had (POD-379);
- *    a resume of a running one is the idempotent `ok` `resurrectSession` gives.
- *  - Waiting for its machine: accepted, and done when the daemon attaches
- *    (ADR 12 D5 E1: "if the daemon is offline, nothing is lost").
- *  - A transient failure: the session stays pending for the next trigger.
- *
- * Never a service call: the controller is the only thing that acts.
- */
-function answerWithoutAction(desired: SessionDesired, pass: ReconcileResult): LifecycleOutcome {
-  if (pass.kind === 'waiting') {
-    // A start was asked for (POD-7680): one `session.run` command, whose end the record shows.
-    if (pass.why === 'running') return { ok: true, requested: true }
-    if (pass.why === 'cancelling') {
-      return { ok: true, pending: true, reason: 'its start is being cancelled first' }
-    }
-    return pass.why === 'offline'
-      ? {
-          ok: true,
-          pending: true,
-          reason: 'its machine is offline; this happens when it reconnects',
-        }
-      : {
-          ok: false,
-          pending: true,
-          reason:
-            'the session could not be reached; this is tried again when its machine reconnects',
-        }
-  }
-  return desired === 'hibernated' ? { ok: false, reason: 'not running' } : { ok: true }
-}
 
 /** The lifecycle edits as `principal` (`records.session` on the entry point):
  *  for the routes here, and `cloud.moveSession`'s local hibernate (POD-6417). */
@@ -278,7 +212,6 @@ export function lifecycleEditsFor(
   /** The send's own writer, for the wake record it creates in its unit. */
   writer?: SessionWriter,
 ): LifecycleEditsPort {
-  const controller = modules.sessionLifecycleController
   const submit = async (command: string, input: unknown) =>
     (
       await modules.syncWrite.submitDetailed(
@@ -313,22 +246,12 @@ export function lifecycleEditsFor(
     return reply
   }
   return {
-    desire: async (sessionId, desired, force) => {
-      const reply = await submitAtRevision(sessionId, 'records.session.edit', (revision) => ({
-        id: sessionId,
-        patch: { desired, ...(force ? { force: true } : {}) },
-        expectedRevision: revision,
-      }))
-      if (reply === undefined) return UNKNOWN_SESSION
-      if (reply.outcome !== 'applied') return refusedEdit(reply.refusal)
-      const revision = (reply.result as { revision?: unknown } | null)?.revision
-      if (typeof revision !== 'number') {
-        throw new Error('records.session.edit answered without a revision')
-      }
-      // Joins the pass the commit already started, and waits for its action.
-      const pass = await controller.reconcile(sessionId, { principal })
-      return controller.outcomeFor(sessionId, revision) ?? answerWithoutAction(desired, pass)
-    },
+    // A wish, by row (POD-8158): written here, acted on by the process that holds the
+    // session's machine link. In this process the controller's self-stop mark is taken first.
+    desire: async (sessionId, desired, force) =>
+      await modules.lifecycleWishes.desire(principal, overrideScope, sessionId, desired, force, {
+        selfStops: modules.sessionLifecycleController,
+      }),
     kill: async (sessionId) => {
       const reply = await submitAtRevision(sessionId, 'records.session.remove', (revision) => ({
         id: sessionId,

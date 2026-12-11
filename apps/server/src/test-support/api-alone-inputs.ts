@@ -154,7 +154,58 @@ const workflowCreates = (via: string): readonly ApiAloneCase[] => [
   { name: 'a blank name', input: () => ({ scope: 'global', name: '   ' }) },
 ]
 
+/** A lifecycle route on a session that does not exist: the plane's pinned answer, no write. */
+const ABSENT_LIFECYCLE: readonly ApiAloneCase[] = [
+  { name: 'a session that does not exist', input: () => ({ sessionId: ABSENT_SESSION }) },
+]
+
 export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>> = {
+  // A session's lifecycle wish, by row (POD-8158). The fixture daemon answers nothing, so a
+  // driven stop or hibernate of the live session would only time out: those are driven against
+  // real machines in `lifecycle-wish-across-processes.test.ts`. A resume of the live session is
+  // acknowledged without an action by the process holding the link (M for A, C for itself), and
+  // the route answers after that acknowledgement, so its rows are settled when compared.
+  'trpc:sessions.stop': [
+    ...ABSENT_LIFECYCLE,
+    {
+      name: 'a forced stop of a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, force: true }),
+    },
+  ],
+  'trpc:sessions.hibernate': ABSENT_LIFECYCLE,
+  'trpc:sessions.resurrect': [
+    ...ABSENT_LIFECYCLE,
+    {
+      name: 'a resume of the live session',
+      input: (fixtures) => ({ sessionId: fixtures.sessionId }),
+    },
+  ],
+  // A provider call (no wish): with no hosted-runtime provider, the same refusal everywhere.
+  'trpc:cloud.stop': [
+    { name: 'a runtime that does not exist', input: () => ({ id: 'rt-absent' }) },
+  ],
+  'sync:records.session.edit': [
+    {
+      name: 'a session that does not exist',
+      input: () => ({ id: ABSENT_SESSION, patch: { desired: 'stopped' }, expectedRevision: 0 }),
+    },
+    {
+      name: 'a stop against a stale revision',
+      input: (fixtures) => ({
+        id: fixtures.sessionId,
+        patch: { desired: 'stopped' },
+        expectedRevision: 999,
+      }),
+    },
+    {
+      name: 'a wish without a desired state',
+      input: (fixtures) => ({
+        id: fixtures.sessionId,
+        patch: { force: true },
+        expectedRevision: 0,
+      }),
+    },
+  ],
   // The session's name, by row (POD-8186).
   // The route mints a mutation id when the input carries none, each process its own: the
   // cases carry one, as an app's outbox does, so both processes record the same.

@@ -793,6 +793,34 @@ const claimRefOfSession = prepared((db, t) =>
   ).prepare(),
 )
 
+/**
+ * THE LIFECYCLE WISH, ONE STATEMENT (POD-8158): what the session should be, one spec revision
+ * further, and who asked, on a row that is not a tombstone. Request-owned columns only
+ * (`session-columns.ts`): the acknowledgement (`observed_revision`, `lifecycle_failure`) is the
+ * machine's. Answers the revision it wrote and the session's machine, the nudge's address.
+ */
+const wishOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({
+        desired: sql.placeholder('desired'),
+        desiredForce: sql.placeholder('force'),
+        revision: sql`${t.sessions.revision} + 1`,
+        desiredByUser: sql.placeholder('byUser'),
+        desiredByAgent: sql.placeholder('byAgent'),
+      } as unknown as Partial<SessionInsert>)
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+          isNull(t.sessions.deletedAt),
+        ),
+      )
+      .returning({ revision: t.sessions.revision, machineId: t.sessions.machineId }),
+  ).prepare(),
+)
+
 /** Whether a session row is there to write: present and not a tombstone. */
 const liveSessionRow = prepared((db, t) =>
   db
@@ -2454,6 +2482,39 @@ export class SessionsRepository {
    */
   async claimRef(_scope: WriteScope, id: SessionId): Promise<boolean> {
     return (await claimRefOfSession(this.db).all({ id })).length > 0
+  }
+
+  /**
+   * WRITE A LIFECYCLE WISH (POD-8158): `desired` one spec revision further, with its `force`
+   * (only a stop keeps one) and who asked, in the caller's transaction. `undefined` when the row
+   * is gone or a tombstone. No read before it: two wishes at the same moment, from any
+   * processes, are two revisions.
+   */
+  async wish(
+    _scope: WriteScope,
+    id: SessionId,
+    wish: {
+      readonly desired: SessionDesired
+      readonly force: boolean
+      readonly byUser: UserId | null
+      readonly byAgent: SessionId | null
+    },
+  ): Promise<{ readonly revision: number; readonly machineId: MachineId } | undefined> {
+    let saved: { revision: number; machineId: string }[] = []
+    await this.writeSessionRows(async () => {
+      saved = await wishOfSession(this.db).all({
+        id,
+        desired: wish.desired,
+        force: wish.desired === 'stopped' && wish.force,
+        byUser: wish.byUser,
+        byAgent: wish.byAgent,
+      })
+      if (saved.length > 0) this.rowsWritten()
+    })
+    const row = saved[0]
+    return row === undefined
+      ? undefined
+      : { revision: Number(row.revision), machineId: row.machineId as MachineId }
   }
 
   /** Tombstone sessions without destroying their metadata or UI satellites.

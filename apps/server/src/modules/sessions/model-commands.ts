@@ -31,8 +31,8 @@
  * process's report, in a cancel, in a machine's removal, and in the background worker's expiry.
  * It reads and writes rows only, and never throws for an end it can expect.
  */
-import type { EffectTarget, MachineId, SessionId } from '@podium/model'
-import { asIssueId, asSessionId } from '@podium/model'
+import type { EffectTarget, SessionId } from '@podium/model'
+import { asSessionId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import {
   commandReasonText,
@@ -47,11 +47,9 @@ import {
 import type { WriteScope } from '@podium/sync'
 import { z } from 'zod'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
-import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionRow, SessionStore } from '../../store'
 import { withWriteProvenance } from '../../write-provenance'
-import { DurableIssueAccessIndex } from '../issues/access-index'
 import {
   type CommandEndedContext,
   defineCommandKind,
@@ -62,12 +60,12 @@ import {
   type RequestedCommand,
 } from '../machine-commands'
 import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
+import { assertMayCommandSession, resolveSessionTarget } from './session-access'
 import {
-  assertMayCommandSession,
-  resolveSessionTarget,
-  type SessionAccessDeps,
-  type SessionTargetRow,
-} from './session-access'
+  liveSessionRow as liveRow,
+  mayUseMachineByRows as mayUseMachine,
+  rowSessionAccess as rowAccess,
+} from './session-gate-rows'
 
 export const SESSION_CONFIGURE_KIND = 'session.configure' as const
 export const SESSION_COMPACT_KIND = 'session.compact' as const
@@ -94,52 +92,6 @@ export type SessionCompactInput = z.infer<typeof SessionCompactInput>
 export const sessionPartition = (sessionId: string): string => `session:${sessionId}`
 
 const conflict = (message: string): SyncSubmitRefusal => ({ kind: 'conflict', message })
-
-/** The session's row, unless it is a tombstone. */
-async function liveRow(store: SessionStore, id: string): Promise<SessionRow | undefined> {
-  const row = await store.sessions.getSession(asSessionId(id))
-  return row === undefined || row.deletedAt ? undefined : row
-}
-
-const targetRowOf = (row: SessionRow): SessionTargetRow =>
-  ({
-    sessionId: row.id,
-    cwd: row.cwd,
-    ...(row.issueId ? { issueId: row.issueId } : {}),
-    ...(row.spawnedBy ? { spawnedBy: row.spawnedBy } : {}),
-    status: row.status,
-    archived: row.archived,
-    agentKind: row.agentKind,
-  }) as SessionTargetRow
-
-/** The session gate of the session commands, on rows: what `sessions.configure` checks. */
-function rowAccess(store: SessionStore): SessionAccessDeps {
-  const issues = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
-  return {
-    ownerOf: async (id) => (await liveRow(store, id))?.ownerUserId,
-    sessionById: async (id) => {
-      const row = await liveRow(store, id)
-      return row === undefined ? undefined : targetRowOf(row)
-    },
-    issues: {
-      has: async (id) => await issues.has(asIssueId(id)),
-      ancestorIds: async (id) => await issues.ancestorIds(asIssueId(id)),
-      issueForCwd: async (cwd) => await issues.issueForCwd(cwd),
-    },
-  }
-}
-
-async function mayUseMachine(
-  store: SessionStore,
-  principal: CommandPrincipal,
-  machineId: MachineId,
-): Promise<boolean> {
-  const ownership = await ownershipSnapshotFromMachines({
-    ownershipRows: async () => await store.machines.listMachines(),
-    grantsForMachines: async (ids) => await store.grants.listForResources('machine', ids),
-  })
-  return checkMachineUse(principal, machineId, ownership) === undefined
-}
 
 /**
  * May `principal` command this session, by its rows: the owner gate, an agent's issue scope

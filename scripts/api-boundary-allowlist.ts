@@ -70,6 +70,12 @@ export const API_LIVE_REACH_ALLOWLIST: readonly ApiLiveReachEntry[] = [
   },
   {
     from: 'relay.ts',
+    to: 'live/lifecycle-controller.ts',
+    owner: 'POD-8167',
+    why: 'the registry builds the lifecycle controller (POD-8158) as it builds the session follower; relay.ts moves under live/',
+  },
+  {
+    from: 'relay.ts',
     to: 'live/live-census.ts',
     owner: 'POD-8167',
     why: 'SessionRegistry and its MemberAccessFollower count themselves; relay.ts moves under live/',
