@@ -32,8 +32,11 @@ const wire = (bus: EventBus) =>
 
 const priorStateDir = process.env.PODIUM_STATE_DIR!
 
+/** The emitter records after reading consent: let every record the bus started finish. */
+const recorded = () => new Promise<void>((resolve) => setImmediate(resolve))
+
 describe('off = no collection, however hard the bus is driven', () => {
-  it('counts by default when usage was never chosen (opt-out, POD-5922)', () => {
+  it('counts by default when usage was never chosen (opt-out, POD-5922)', async () => {
     saveConfig({ mode: 'all-in-one' })
     const bus = new EventBus()
     const t = wire(bus)
@@ -44,21 +47,23 @@ describe('off = no collection, however hard the bus is driven', () => {
       })
       bus.emit('issue.updated', { issue: { id: `i${i}` } as never })
     }
+    await recorded()
     expect(readWindow(dir)).toMatchObject({ sessions: { 'claude-code': 50 }, features: ['issues'] })
     expect(readQueue(dir)).toEqual([])
     t.stop()
   })
 
-  it('records nothing when usage is explicitly off', () => {
+  it('records nothing when usage is explicitly off', async () => {
     saveConfig({ mode: 'all-in-one', telemetry: { usage: 'off', crash: 'off' } })
     const bus = new EventBus()
     const t = wire(bus)
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s1'), agentKind: 'codex' })
+    await recorded()
     expect(readWindow(dir)).toBeUndefined()
     t.stop()
   })
 
-  it('records nothing under DO_NOT_TRACK even with consent stored', () => {
+  it('records nothing under DO_NOT_TRACK even with consent stored', async () => {
     process.env.DO_NOT_TRACK = '1'
     try {
       saveConfig({
@@ -68,6 +73,7 @@ describe('off = no collection, however hard the bus is driven', () => {
       const bus = new EventBus()
       const t = wire(bus)
       bus.emit('session.startHandedOver', { sessionId: asSessionId('s1'), agentKind: 'codex' })
+      await recorded()
       expect(readWindow(dir)).toBeUndefined()
       t.stop()
     } finally {
@@ -88,26 +94,28 @@ describe('with consent', () => {
     })
   })
 
-  it('counts sessions per harness kind', () => {
+  it('counts sessions per harness kind', async () => {
     const bus = new EventBus()
     const t = wire(bus)
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s1'), agentKind: 'claude-code' })
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s2'), agentKind: 'claude-code' })
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s3'), agentKind: 'codex' })
+    await recorded()
     expect(readWindow(dir)?.sessions).toEqual({ 'claude-code': 2, codex: 1 })
     t.stop()
   })
 
-  it('marks the issues feature from any issue mutation, and only once', () => {
+  it('marks the issues feature from any issue mutation, and only once', async () => {
     const bus = new EventBus()
     const t = wire(bus)
     bus.emit('issue.updated', { issue: { id: 'i1' } as never })
     bus.emit('issue.updated', { issue: { id: 'i2' } as never })
+    await recorded()
     expect(readWindow(dir)?.features).toEqual(['issues'])
     t.stop()
   })
 
-  it('builds a report whose machines gauge is read at build time, not cached', () => {
+  it('builds a report whose machines gauge is read at build time, not cached', async () => {
     let machines = 1
     const bus = new EventBus()
     const t = wireTelemetry({
@@ -116,17 +124,18 @@ describe('with consent', () => {
       stateDir: dir,
       installRoot: '/opt/podium',
     })
-    expect(t.emitter.buildUsageReport()).toMatchObject({ machines: '1' })
+    expect(await t.emitter.buildUsageReport()).toMatchObject({ machines: '1' })
     machines = 9
-    expect(t.emitter.buildUsageReport()).toMatchObject({ machines: '6-20' })
+    expect(await t.emitter.buildUsageReport()).toMatchObject({ machines: '6-20' })
     t.stop()
   })
 
-  it('stop() unsubscribes — a stopped emitter counts nothing', () => {
+  it('stop() unsubscribes — a stopped emitter counts nothing', async () => {
     const bus = new EventBus()
     const t = wire(bus)
     t.stop()
     bus.emit('session.startHandedOver', { sessionId: asSessionId('s1'), agentKind: 'codex' })
+    await recorded()
     expect(readWindow(dir)?.sessions ?? {}).toEqual({})
   })
 })

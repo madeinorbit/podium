@@ -33,6 +33,7 @@ import { type CoreWorkspaceOp, ON_DEMAND_WORKSPACES_ENV } from './core-test-on-d
 import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { CoreSavedReadingsOp } from './core-test-saved-readings'
+import type { CoreSettingsOp } from './core-test-settings'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -314,6 +315,8 @@ export type CoreTestCommand =
   /** One named workspace of a Core that loads its workspaces on demand (POD-8102). */
   | ({ type: 'workspace'; id: number } & CoreWorkspaceOp)
   | ({ type: 'savedReadings'; id: number } & CoreSavedReadingsOp)
+  /** The workspace's deployment settings in one process (POD-8387): a write, or its readers. */
+  | ({ type: 'settings'; id: number } & CoreSettingsOp)
   /** The api-alone harness's operations (POD-8185): see `core-test-api-alone.ts`. */
   | ({ type: 'apiAlone'; id: number } & CoreApiAloneOp)
 export type CoreTestReply =
@@ -343,6 +346,7 @@ export type CoreTestReply =
   | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
   | { type: 'workspaceDone'; id: number; value?: unknown; error?: string }
   | { type: 'savedReadingsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'settingsDone'; id: number; value?: unknown; error?: string }
   | { type: 'apiAloneDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
@@ -975,6 +979,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async settings(op: CoreSettingsOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'settingsDone' }> =>
+          reply.type === 'settingsDone' && reply.id === id,
+        () => describe('running a settings operation'),
+        10_000,
+      )
+      child.send({ type: 'settings', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async memoryRefresh(op: CoreMemoryRefreshOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1558,6 +1576,10 @@ export async function startCoreTestCluster(
     /** The saved reading `session.activity` through process `index`'s module (POD-8050). */
     async savedReadings(index: number, op: CoreSavedReadingsOp): Promise<unknown> {
       return await coreAt(index).savedReadings(op)
+    },
+    /** The workspace's deployment settings through process `index` (POD-8387). */
+    async settings(index: number, op: CoreSettingsOp): Promise<unknown> {
+      return await coreAt(index).settings(op)
     },
     /** The api-alone harness's operations in process `index` (POD-8185). */
     async apiAlone(index: number, op: CoreApiAloneOp): Promise<unknown> {

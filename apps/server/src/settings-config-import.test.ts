@@ -126,7 +126,7 @@ describe('one-time config settings import', () => {
     expect(() => importConfigSettings(db, SELF_HOSTED_WORKSPACE_ID, root)).toThrow()
     expect(db.prepare('SELECT * FROM meta').all()).toEqual([])
   })
-  it('UI writes reach the existing row and synchronous consumers, survive reopen, and leave the file unchanged', async () => {
+  it('UI writes reach the existing row and the next read, survive reopen, and leave the file unchanged', async () => {
     const { root, path } = fixture()
     const raw = JSON.stringify({ mode: 'server', port: 19991 })
     writeFileSync(path, raw)
@@ -138,9 +138,15 @@ describe('one-time config settings import', () => {
       await service.setChannel('edge')
       await service.setConsent({ usage: 'on', crash: 'off' })
       await store.settings.updateDeployment({ connectEnabled: false })
-      expect(store.settings.resolve('updateChannel')).toEqual({ value: 'edge', source: 'settings' })
-      expect(store.settings.resolve('connectEnabled')).toEqual({ value: false, source: 'settings' })
-      expect(service.telemetryState()).toMatchObject({
+      expect(await store.settings.resolve('updateChannel')).toEqual({
+        value: 'edge',
+        source: 'settings',
+      })
+      expect(await store.settings.resolve('connectEnabled')).toEqual({
+        value: false,
+        source: 'settings',
+      })
+      expect(await service.telemetryState()).toMatchObject({
         usage: 'on',
         crash: 'off',
         installId: expect.any(String),
@@ -149,11 +155,12 @@ describe('one-time config settings import', () => {
       await expect(
         store.transact(async () => {
           await store.settings.updateDeployment({ updateChannel: 'dev' })
-          expect(store.settings.resolve('updateChannel').value).toBe('edge')
+          // Inside the write, its own value; nobody else sees it before the commit.
+          expect((await store.settings.resolve('updateChannel')).value).toBe('dev')
           throw new Error('rollback')
         }),
       ).rejects.toThrow('rollback')
-      expect(store.settings.resolve('updateChannel').value).toBe('edge')
+      expect((await store.settings.resolve('updateChannel')).value).toBe('edge')
       expect((await store.settings.getSettings()).deployment.updateChannel).toBe('edge')
       const storedId = (await store.settings.getSettings()).deployment.telemetryInstallId
       writeFileSync(
@@ -164,15 +171,18 @@ describe('one-time config settings import', () => {
         }),
       )
       forgetConfig(path)
-      expect(service.provenance().telemetryInstallId).toEqual({ source: 'file' })
+      expect((await service.provenance()).telemetryInstallId).toEqual({ source: 'file' })
       await expect(service.resetInstallId()).rejects.toThrow(/config.json/)
       expect((await store.settings.getSettings()).deployment.telemetryInstallId).toBe(storedId)
       writeFileSync(path, before)
       forgetConfig(path)
       await store.close()
       store = await openTestStore(join(root, 'podium.db'))
-      expect(store.settings.resolve('updateChannel')).toEqual({ value: 'edge', source: 'settings' })
-      expect(store.settings.telemetryConfig().telemetry.usage).toBe('on')
+      expect(await store.settings.resolve('updateChannel')).toEqual({
+        value: 'edge',
+        source: 'settings',
+      })
+      expect((await store.settings.telemetryConfig()).telemetry.usage).toBe('on')
     } finally {
       await store.close()
     }
@@ -222,15 +232,17 @@ describe('telemetry on the one-time import', () => {
     try {
       forgetConfig(path)
       // No usage value was imported: usage takes its default.
-      expect(store.settings.telemetryConfig().telemetry.usage).toBeUndefined()
+      expect((await store.settings.telemetryConfig()).telemetry.usage).toBeUndefined()
       const service = new InstanceService({ settings: store.settings })
-      expect(service.telemetryState().usage).toBe('absent')
+      expect((await service.telemetryState()).usage).toBe('absent')
       await service.setConsent({ usage: 'off' })
       await store.close()
       store = await openTestStore(join(root, 'podium.db'))
       forgetConfig(path)
-      expect(store.settings.telemetryConfig().telemetry.usage).toBe('off')
-      expect(new InstanceService({ settings: store.settings }).telemetryState().usage).toBe('off')
+      expect((await store.settings.telemetryConfig()).telemetry.usage).toBe('off')
+      expect((await new InstanceService({ settings: store.settings }).telemetryState()).usage).toBe(
+        'off',
+      )
     } finally {
       await store.close()
     }
@@ -259,7 +271,7 @@ describe('ensureTelemetryIdentity', () => {
     const { root, store } = await open({})
     let reopened: Awaited<ReturnType<typeof openTestStore>> | undefined
     try {
-      expect(store.settings.telemetryConfig().telemetry.installId).toBeUndefined()
+      expect((await store.settings.telemetryConfig()).telemetry.installId).toBeUndefined()
       expect(await store.settings.ensureTelemetryIdentity(1_700_000_000_000)).toBe(true)
       const { deployment } = await store.settings.getSettings()
       expect(deployment.telemetryInstallId).toMatch(/^[0-9a-f-]{36}$/)
@@ -270,7 +282,7 @@ describe('ensureTelemetryIdentity', () => {
       await store.close()
       reopened = await openTestStore(join(root, 'podium.db'))
       expect(await reopened.settings.ensureTelemetryIdentity()).toBe(false)
-      expect(reopened.settings.telemetryConfig().telemetry.installId).toBe(
+      expect((await reopened.settings.telemetryConfig()).telemetry.installId).toBe(
         deployment.telemetryInstallId,
       )
     } finally {
@@ -307,9 +319,9 @@ describe('ensureTelemetryIdentity', () => {
     try {
       const service = new InstanceService({ settings: store.settings })
       await service.setConsent({ usage: 'off' })
-      expect(service.telemetryState().installId).toBeUndefined()
+      expect((await service.telemetryState()).installId).toBeUndefined()
       await service.setConsent({ usage: 'on' })
-      expect(service.telemetryState().installId).toMatch(/^[0-9a-f-]{36}$/)
+      expect((await service.telemetryState()).installId).toMatch(/^[0-9a-f-]{36}$/)
     } finally {
       await store.close()
     }

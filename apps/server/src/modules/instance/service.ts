@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { HostMachine } from '../../host-machine'
-import type { SettingsRepository } from '../../store/settings'
+import { resolveAboveDatabase, type SettingsRepository } from '../../store/settings'
 import type { UserAccountRow } from '../../store/users'
 
 /**
@@ -155,7 +155,7 @@ export interface InstanceDeps {
   readonly tunnelHealth?:
     | (() => import('@podium/runtime/tunnel-health').TunnelHealth | null)
     | undefined
-  readonly stableLink?: (() => string | undefined) | undefined
+  readonly stableLink?: (() => Promise<string | undefined>) | undefined
   /**
    * Live readiness, for `setup.activate` (POD-2766). READ AT APPLY, not captured
    * at construction: the whole point of the command is that it refuses an
@@ -243,8 +243,8 @@ export class InstanceService {
   }
 
   /** Resolve workspace preferences without consulting the shared host's file or environment. */
-  private workspaceSetting<K extends WorkspaceSetupKey>(key: K) {
-    const resolved = resolveSetting(key, {}, {}, this.deps.settings?.layeredSettings())
+  private async workspaceSetting<K extends WorkspaceSetupKey>(key: K) {
+    const resolved = resolveSetting(key, {}, {}, await this.deps.settings?.layered())
     const source: WorkspaceSettingSource = resolved.source === 'settings' ? 'settings' : 'default'
     return { value: resolved.value, source }
   }
@@ -258,7 +258,7 @@ export class InstanceService {
    */
   async info() {
     if (!this.hostSetup) {
-      const transcriptLake = this.workspaceSetting('transcriptLake')
+      const transcriptLake = await this.workspaceSetting('transcriptLake')
       return {
         scope: 'workspace',
         transcriptLake: transcriptLake.value,
@@ -297,7 +297,7 @@ export class InstanceService {
        * bookmark that follows this server when its address changes. `null`
        * when Connect publishing is off or this box is not a server.
        */
-      stableLink: this.deps.stableLink?.() ?? null,
+      stableLink: (await this.deps.stableLink?.()) ?? null,
       ...(c.networkOption === 'cloudflare-tunnel'
         ? { tunnelHealth: this.deps.tunnelHealth?.() ?? null }
         : {}),
@@ -327,9 +327,9 @@ export class InstanceService {
    * channel the fleet is not actually on. `envForced` is what lets the UI say so
    * instead of offering a mutation that cannot take effect.
    */
-  channel() {
+  async channel() {
     if (!this.hostSetup) {
-      const resolved = this.workspaceSetting('updateChannel')
+      const resolved = await this.workspaceSetting('updateChannel')
       return {
         scope: 'workspace',
         channel: resolved.value,
@@ -339,8 +339,8 @@ export class InstanceService {
       } satisfies HostedSetupChannel
     }
     const config = loadConfig()
-    const resolved =
-      this.deps.settings?.resolve('updateChannel') ?? resolveSetting('updateChannel', config)
+    const layered = await this.deps.settings?.layered()
+    const resolved = resolveSetting('updateChannel', config, process.env, layered)
     const channel = resolved.value
     const scope = resolveSetting('updateScope', config)
     return {
@@ -350,8 +350,7 @@ export class InstanceService {
       // drift apart. The field, its name and the UI it drives are unchanged.
       envForced: resolved.source === 'env' || resolved.source === 'file',
       channelSource: resolved.source,
-      configured:
-        this.deps.settings?.layeredSettings().updateChannel ?? config.updateChannel ?? 'stable',
+      configured: layered?.updateChannel ?? config.updateChannel ?? 'stable',
       /**
        * WHO REPLACES THIS SERVER'S BINARY (PDM-26). Under `fleet-only` the
        * Updates section hides the server-update affordance instead of offering
@@ -375,19 +374,20 @@ export class InstanceService {
    * NAMES, NEVER VALUES: it reports the variable a key reads and which layer
    * won, not what any of them contain.
    */
-  provenance():
-    | HostedSetupProvenance
-    | Record<LayeredKey, { source: SettingSource; env?: string }> {
+  async provenance(): Promise<
+    HostedSetupProvenance | Record<LayeredKey, { source: SettingSource; env?: string }>
+  > {
     if (!this.hostSetup) {
       const out = {} as HostedSetupProvenance
       for (const key of WORKSPACE_SETUP_KEYS)
-        out[key] = { source: this.workspaceSetting(key).source }
+        out[key] = { source: (await this.workspaceSetting(key)).source }
       return out
     }
     const config = loadConfig()
+    const layered = await this.deps.settings?.layered()
     const out = {} as Record<LayeredKey, { source: SettingSource; env?: string }>
     for (const key of LAYERED_KEYS) {
-      const resolved = this.deps.settings?.resolve(key) ?? resolveSetting(key, config)
+      const resolved = resolveSetting(key, config, process.env, layered)
       out[key] = resolved.env
         ? { source: resolved.source, env: resolved.env }
         : { source: resolved.source }
@@ -403,7 +403,8 @@ export class InstanceService {
    * shape, one sentence, and it always names the variable to unset.
    */
   private assertNotForced(key: LayeredKey, thing: string, remedy = `the ${thing}`): void {
-    const resolved = this.deps.settings?.resolve(key) ?? resolveSetting(key)
+    // Only the layers above the database can force a key: no settings read.
+    const resolved = resolveAboveDatabase(key)
     if (
       resolved.source !== 'env' &&
       !(resolved.source === 'file' && LAYERED_SCOPES[key] === 'instance')
@@ -563,7 +564,7 @@ export class InstanceService {
     // loaded and broadcast — the caller's returned channel and the clients'
     // projection then describe the same moment (POD-1882).
     await this.deps.onFleetChannelChanged?.(channel)
-    return this.channel()
+    return await this.channel()
   }
 
   /**
@@ -688,7 +689,7 @@ export class InstanceService {
       ...policy,
       hostLocalRequest: this.deps.hostLocalRequest === true,
       loginPolicySource: (
-        this.deps.settings?.resolve('authOpenMode') ?? resolveSetting('authOpenMode')
+        (await this.deps.settings?.resolve('authOpenMode')) ?? resolveSetting('authOpenMode')
       ).source,
       hasOwnCredential: await this.callerHasPassword(),
       canManageInstance:
@@ -847,8 +848,8 @@ export class InstanceService {
     await this.requireSettings().updateDeployment(values, firstConsentIdentity)
   }
 
-  telemetryState() {
-    return readTelemetryState(this.deps.settings?.telemetryConfig() ?? loadConfig())
+  async telemetryState() {
+    return readTelemetryState((await this.deps.settings?.telemetryConfig()) ?? loadConfig())
   }
 
   async setConsent(input: { usage?: 'on' | 'off' | undefined; crash?: 'on' | 'off' | undefined }) {
@@ -862,28 +863,29 @@ export class InstanceService {
       },
       { installId: randomUUID(), since: Date.now() },
     )
-    return this.telemetryState()
+    return await this.telemetryState()
   }
 
   async resetInstallId() {
     this.assertNotForced('telemetryInstallId', 'telemetry identity')
     this.assertNotForced('telemetrySince', 'telemetry identity clock')
     await this.updateDeployment({ telemetryInstallId: randomUUID(), telemetrySince: Date.now() })
-    return this.telemetryState()
+    return await this.telemetryState()
   }
 
   /** One showing or click of the GitHub star card. Silent with no emitter. */
-  recordGithubStar(input: { event: TelemetryStarEvent; surface: TelemetryStarSurface }): {
-    ok: true
-  } {
-    this.deps.emitter?.recordGithubStar(input.event, input.surface)
+  async recordGithubStar(input: {
+    event: TelemetryStarEvent
+    surface: TelemetryStarSurface
+  }): Promise<{ ok: true }> {
+    await this.deps.emitter?.recordGithubStar(input.event, input.surface)
     return { ok: true }
   }
 
   /** The example report the Privacy page shows — rendered from the REAL emitter
    *  where one exists, so what the user is shown cannot drift from what is sent;
    *  null while there is no install id (every tier off, or a kill switch set). */
-  previewReport() {
-    return this.deps.emitter?.buildUsageReport() ?? null
+  async previewReport() {
+    return (await this.deps.emitter?.buildUsageReport()) ?? null
   }
 }

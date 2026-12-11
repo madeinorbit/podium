@@ -82,6 +82,7 @@ import {
 import { CORE_TEST_PLUGIN_ENV, corePlugin } from './core-test-plugin'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestSavedReadings } from './core-test-saved-readings'
+import { coreTestSettings } from './core-test-settings'
 import {
   countIntervals,
   failHydrate,
@@ -1221,6 +1222,19 @@ process.on('message', (command: CoreTestCommand) => {
     (error: unknown) =>
       process.send?.({
         type: 'savedReadingsDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'settings') return
+  void coreTestSettings(store)(command).then(
+    (value) =>
+      process.send?.({ type: 'settingsDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'settingsDone',
         id: command.id,
         error: error instanceof Error ? error.message : String(error),
       } satisfies CoreTestReply),

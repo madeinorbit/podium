@@ -93,7 +93,7 @@ export function updateProcedures() {
             // invisible machines are removed before any supervisor is probed.
             canSee: (id) => canSeeMachine(ctx.principal, id, ownership),
             target: (channel) => state.modules.updates.target(channel),
-            fleetChannel: state.modules.updates.fleetDefaultChannel(),
+            fleetChannel: await state.modules.updates.fleetDefaultChannel(),
             placement: serverPlacementOf(ctx),
             check: async (machineId, target, fingerprint) => {
               const estimate = await state.modules.machines.checkUpdateSpace(

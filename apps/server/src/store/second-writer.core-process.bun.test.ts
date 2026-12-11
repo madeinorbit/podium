@@ -611,9 +611,9 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     expect(await server.repos.listRepoPaths(machineId)).toEqual(['/repo/one'])
   })
 
-  test('the settings snapshot: a value the other writer set is read again', async () => {
+  test('the settings: a value the other writer set is served at the next read', async () => {
     const { server, writer } = await pair()
-    expect(server.settings.layeredSettings().updateChannel).toBeUndefined()
+    expect((await server.settings.layered()).updateChannel).toBeUndefined()
     const onWriter = ledgerOver(writer, 'second-writer.writer')
     const before = await writer.settings.getSettings()
     await onWriter.ledger.commit(onWriter.scope, {
@@ -623,21 +623,8 @@ describe('6: caches that assumed one writer drop what the other writer changed',
           deployment: { ...before.deployment, updateChannel: 'edge' },
         }),
     })
-    // The server's next lease or the notice of that commit is where the server sees it; the
-    // snapshot is read again right after, outside that lease. Here the lease is a WRITE
-    // transaction, the case where a read joining the lease's scope would fail.
-    const onServer = ledgerOver(server, 'second-writer.server')
-    await writeLayoutKeys(server, onServer.ledger, onServer.scope, {
-      userId: 'settings',
-      prefix: secondWriterKeyPrefix('settings'),
-      count: 1,
-      batch: 1,
-    })
-    const until = performance.now() + 2_000
-    while (server.settings.layeredSettings().updateChannel !== 'edge') {
-      if (performance.now() > until) throw new Error('the server still serves the old settings')
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    // Nothing is held between reads (POD-8387): the server's next read is the file's.
+    expect((await server.settings.layered()).updateChannel).toBe('edge')
   })
 })
 

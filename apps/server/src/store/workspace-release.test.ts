@@ -93,28 +93,6 @@ async function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
   return settled
 }
 
-/**
- * Count the listeners stores hold on `database.onForeignCommit`, the one subscription a
- * workspace's store makes on the database (store.ts, `forgetForeignWrites`).
- */
-function countForeignCommitListeners(database: StoreDatabase): { live(): number } {
-  let live = 0
-  const subscribe = database.onForeignCommit.bind(database)
-  database.onForeignCommit = (listener) => {
-    live++
-    const off = subscribe(listener)
-    let ended = false
-    return () => {
-      if (!ended) {
-        ended = true
-        live--
-      }
-      off()
-    }
-  }
-  return { live: () => live }
-}
-
 describe('StoreDatabase.releaseWorkspace', () => {
   it("drops the workspace's store, and a later open makes a fresh one that works", async () => {
     const [boot, a, b] = await threeWorkspaces()
@@ -175,7 +153,6 @@ describe('StoreDatabase.releaseWorkspace', () => {
   }, async () => {
     const [boot] = await threeWorkspaces()
     const database = boot.database
-    const listeners = countForeignCommitListeners(database)
     await database.effectsSettled()
     const before = database.workspaceDiagnostics
     const ids: WorkspaceId[] = []
@@ -185,10 +162,8 @@ describe('StoreDatabase.releaseWorkspace', () => {
       const store = await database.workspace(id)
       await write(store)
       await database.releaseWorkspace(id)
-      expect(listeners.live()).toBe(0)
     }
     expect(database.workspaceDiagnostics).toEqual(before)
-    expect(listeners.live()).toBe(0)
     // Every workspace still opens fresh and kept what it wrote.
     const last = await database.workspace(ids[299] as WorkspaceId)
     expect(await read(last)).toBeGreaterThan(0)

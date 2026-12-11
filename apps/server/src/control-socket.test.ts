@@ -105,8 +105,8 @@ describe('server control socket', () => {
       socketPath,
       controlSocketHandler({
         tunnelHealth: (report) => health.report(report),
-        diagnostics: () => ({
-          connect: publisher.diagnostics(),
+        diagnostics: async () => ({
+          connect: await publisher.diagnostics(),
           tunnelHealth: health.read(loadConfig().publicUrl),
         }),
         publishConnect: () => publisher.republish(),

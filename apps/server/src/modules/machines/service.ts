@@ -377,7 +377,7 @@ export interface MachinesDeps {
    * service stays free of config I/O and a fixture can state a fleet default.
    * Absent behaves as 'stable', the same floor config resolution uses.
    */
-  fleetUpdateChannel?: () => UpdateChannel
+  fleetUpdateChannel?: () => UpdateChannel | Promise<UpdateChannel>
   store: SessionStore
   /** Recovery transport must never refresh durable presence. */
   recoveryOnly?: boolean
@@ -1651,7 +1651,7 @@ export class MachinesService extends MachineReads {
 
   /** Capture the resolved deployment input at boot and on settings publication. */
   async storeRecordChannel(): Promise<boolean> {
-    const channel = this.fleetChannel()
+    const channel = await this.fleetChannel()
     await this.deps.store.machines.recordContext.setServerMoveAvailable(
       this.deps.hostMachine !== null,
     )

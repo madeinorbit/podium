@@ -36,7 +36,7 @@ const instanceService = (state: {
   handOffActivation?: (() => Promise<'handed-off' | 'unavailable'>) | undefined
   caller: { userId: UserId }
   tunnelHealth?: (() => import('@podium/runtime/tunnel-health').TunnelHealth | null) | undefined
-  connect?: { publicUrlChanged(): void; stableLink?(): string | undefined } | undefined
+  connect?: { publicUrlChanged(): void; stableLink?(): Promise<string | undefined> } | undefined
   services?:
     | {
         hostSetup: {
@@ -80,7 +80,9 @@ const instanceService = (state: {
     onPublicUrlChanged: state.connect ? () => state.connect?.publicUrlChanged() : undefined,
     // POD-5921: Settings → Access shows the bookmarkable link beside the address.
     tunnelHealth: state.tunnelHealth,
-    stableLink: state.connect?.stableLink ? () => state.connect?.stableLink?.() : undefined,
+    stableLink: state.connect?.stableLink
+      ? async () => await state.connect?.stableLink?.()
+      : undefined,
     // POD-4179: setup.complete records the host machine's grantee.
     grantHostMachine: state.services
       ? async (ownerUserId) =>

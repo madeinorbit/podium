@@ -16,12 +16,13 @@ import { TelemetryEmitter } from '@podium/telemetry'
 import type { EventBus } from './modules/bus'
 
 export interface TelemetryWiringDeps {
-  loadConfig?: (() => import('@podium/runtime/config').PodiumConfig) | undefined
+  /** Consent and identity, read per record and per flush: the settings row, never held. */
+  loadConfig?: (() => Promise<import('@podium/runtime/config').PodiumConfig>) | undefined
   bus: EventBus
   /** Read at FLUSH time only — never retained between flushes. */
   machineCount: () => number
   /** Enabled Labs flag ids. Read when a report is built, never retained. */
-  labs?: () => readonly string[]
+  labs?: () => Promise<readonly string[]>
   /** Injected in tests; defaults to the real state dir / install root. */
   stateDir?: string
   installRoot?: string
@@ -67,14 +68,18 @@ export function wireTelemetry(deps: TelemetryWiringDeps): TelemetryWiring {
   })
 
   const unsubscribes = [
-    deps.bus.on('session.startHandedOver', ({ agentKind }) => emitter.recordSession(agentKind)),
+    deps.bus.on('session.startHandedOver', ({ agentKind }) => {
+      void emitter.recordSession(agentKind)
+    }),
     // 'issues' = the tracker was used this window. Any issue mutation is proof
     // enough; the payload records only that the surface was touched, never by
     // whom, on what, or with what text.
-    deps.bus.on('issue.updated', () => emitter.markFeature('issues')),
+    deps.bus.on('issue.updated', () => {
+      void emitter.markFeature('issues')
+    }),
   ]
 
-  emitter.start()
+  void emitter.start()
 
   return {
     emitter,

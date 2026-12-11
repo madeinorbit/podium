@@ -530,7 +530,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const machineRows = new MachineRows({
     store,
     hostMachine: parts.hostMachine,
-    fleetUpdateChannel: () => store.settings.resolve('updateChannel').value,
+    fleetUpdateChannel: async () => (await store.settings.resolve('updateChannel')).value,
     linkProbe,
   })
   const machineWriteAnswers: ApiMachineWrites = {

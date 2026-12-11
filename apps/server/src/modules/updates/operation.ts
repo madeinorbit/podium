@@ -3114,7 +3114,7 @@ export async function admissibleDeferredPlaces(
     if (!machine?.online) continue
     if (!isPackagedRolloutTarget(machine)) continue
     if (machine.version === details.target.version) continue
-    if (updates.channelOf(machine) !== details.channel) continue
+    if ((await updates.channelOf(machine)) !== details.channel) continue
     if (!machineCanUseTargetTrust(machine, published.trust)) continue
     if (deliveries.length > 0 && !machineCanTakeDelivery(machine, deliveries)) continue
     admitted.push({
@@ -3207,11 +3207,19 @@ export async function planInputFrom(context: UpdateOperationContext): Promise<Up
       code: 'PRECONDITION_FAILED',
       message: `no ${context.channel} update target is published`,
     })
+  const fleet = await context.updates.fleet()
+  // Each machine's channel, resolved once for the plan: the planner asks synchronously.
+  const channels = new Map<string, UpdateChannel>()
+  for (const machine of fleet) channels.set(machine.id, await context.updates.channelOf(machine))
   return {
     target,
     channel: context.channel,
-    fleet: await context.updates.fleet(),
-    channelOf: (machine) => context.updates.channelOf(machine),
+    fleet,
+    channelOf: (machine) => {
+      const channel = channels.get(machine.id)
+      if (channel === undefined) throw new Error(`update plan: ${machine.id} is not in its fleet`)
+      return channel
+    },
     appVersion: context.appVersion(),
     sourceDigest: context.sourceDigest?.(),
     ...(context.serverInstallKind ? { serverInstallKind: context.serverInstallKind } : {}),

@@ -956,7 +956,7 @@ describe('fleet default channel refresh ordering', () => {
         onFleetChannelChanged,
       })
 
-      expect(service.channel()).toMatchObject({ channel: 'dev', envForced: true })
+      expect(await service.channel()).toMatchObject({ channel: 'dev', envForced: true })
       await expect(service.setChannel('stable')).rejects.toThrow(/PODIUM_UPDATE_CHANNEL/)
       // A refused write must not have re-broadcast anything either.
       expect(onFleetChannelChanged).not.toHaveBeenCalled()
@@ -977,32 +977,32 @@ describe('instance provenance', () => {
     vi.unstubAllEnvs()
   })
 
-  it('names a layer for every layered key', () => {
-    const provenance = new InstanceService({}).provenance()
+  it('names a layer for every layered key', async () => {
+    const provenance = await new InstanceService({}).provenance()
     for (const key of LAYERED_KEYS) {
       expect(provenance[key]).toBeDefined()
       expect(['env', 'file', 'default']).toContain(provenance[key]?.source)
     }
   })
 
-  it('reports env AND the variable to unset when one is set', () => {
+  it('reports env AND the variable to unset when one is set', async () => {
     vi.stubEnv('PODIUM_UPDATE_CHANNEL', 'edge')
     vi.stubEnv('PODIUM_MODE', 'server')
-    const provenance = new InstanceService({}).provenance()
+    const provenance = await new InstanceService({}).provenance()
     expect(provenance.updateChannel).toEqual({ source: 'env', env: 'PODIUM_UPDATE_CHANNEL' })
     expect(provenance.mode).toEqual({ source: 'env', env: 'PODIUM_MODE' })
   })
 
-  it('reports file when config.json answered, and never leaks the value', () => {
+  it('reports file when config.json answered, and never leaks the value', async () => {
     saveConfig({ ...loadConfig(), updateChannel: 'edge' })
-    const provenance = new InstanceService({}).provenance()
+    const provenance = await new InstanceService({}).provenance()
     expect(provenance.updateChannel).toEqual({ source: 'file' })
   })
 
-  it('channel() derives envForced from file provenance and reports the update scope', () => {
+  it('channel() derives envForced from file provenance and reports the update scope', async () => {
     saveConfig({ ...loadConfig(), updateChannel: 'edge' })
     vi.stubEnv('PODIUM_UPDATE_SCOPE', 'fleet-only')
-    expect(new InstanceService({}).channel()).toMatchObject({
+    expect(await new InstanceService({}).channel()).toMatchObject({
       envForced: true,
       channelSource: 'file',
       updateScope: 'fleet-only',

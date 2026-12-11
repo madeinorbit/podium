@@ -96,7 +96,7 @@ export function registerMachineUpdateEffect(deps: MachineUpdateEffectDeps): void
         return { status: 'failed', error: { code: 'not-found', message: 'machine not found' } }
       await ctx.stage('resolving')
       await updates.targets.refreshTarget(
-        resolveMachineChannel(machine.updateChannel, updates.fleetDefaultChannel()),
+        resolveMachineChannel(machine.updateChannel, await updates.fleetDefaultChannel()),
       )
       await ctx.stage('granting')
       // The outcome is what this machine's row will say. Callers must not infer

@@ -63,12 +63,12 @@ const FAILED: ReadonlySet<ConvergenceState> = new Set(['rejected', 'stuck'])
  * could still be counted into the authority wave the dialog reports on.
  * `channelOf` is now the single resolution site for everyone.
  */
-function isOnChannel(
+async function isOnChannel(
   updates: UpdatesService,
   machine: WaveMachine,
   channel: UpdateChannel,
-): boolean {
-  return updates.channelOf(machine) === channel
+): Promise<boolean> {
+  return (await updates.channelOf(machine)) === channel
 }
 
 /**
@@ -225,9 +225,13 @@ export async function fleetSnapshot(
    * It stays in `allMachines`, which is the Settings inventory — the same split
    * a source checkout gets. This is about what may be OFFERED.
    */
+  // Each machine's channel, asked once: the offer and the blockers below count the same set.
+  const onChannel = new Set<string>()
+  for (const machine of allMachines)
+    if (await isOnChannel(updates, machine, channel)) onChannel.add(machine.id)
   const machines = allMachines.filter(
     (machine) =>
-      isOnChannel(updates, machine, channel) &&
+      onChannel.has(machine.id) &&
       isPackagedRolloutTarget(machine) &&
       (target === undefined ||
         (machineCanUseTargetTrust(machine, target.trust) &&
@@ -239,7 +243,7 @@ export async function fleetSnapshot(
       ? allMachines
           .filter(
             (machine) =>
-              isOnChannel(updates, machine, channel) &&
+              onChannel.has(machine.id) &&
               isPackagedRolloutTarget(machine) &&
               machine.version !== targetVersion &&
               !machineCanUseTargetTrust(machine, target.trust),

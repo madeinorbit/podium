@@ -104,7 +104,7 @@ const MAX_PENDING_RECORDS = 5000
  *  nothing else. Narrow on purpose: the ingestion path has no business reading
  *  consent, building a usage report, or flushing the queue. */
 export interface CrashTelemetry {
-  recordCrash(err: unknown): void
+  recordCrash(err: unknown): Promise<void>
 }
 
 /**
@@ -307,11 +307,10 @@ export class LogIngestService {
     // `Other`. Since `crashSignature` is `errorType@topFrame` and doubles as
     // the rate-limit key, that would let unrelated crash families suppress each
     // other through the cooldown.
-    try {
-      telemetry?.recordCrash(input.err)
-    } catch (err) {
+    // Not awaited: the crash tier reads its consent, and ingestion does not wait for it.
+    telemetry?.recordCrash(input.err).catch((err: unknown) => {
       log.warn('telemetry crash hop failed', { err })
-    }
+    })
     // THE BUS HOP, for a composition root that publishes crashes (podium-cloud's
     // analytics plugin). Same shape as the telemetry hop above it and for the
     // same reasons: best-effort, after the durable write, isolated, and the wire

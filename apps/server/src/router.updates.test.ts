@@ -203,8 +203,10 @@ afterEach(async () => {
 describe('read-only update space RPC', () => {
   it.each([
     5, 200,
-  ])('scopes %i previews with one directory and one grouped grant read', async (size) => {
-    const { registry, caller } = await harness()
+  ])('scopes %i previews with one directory, one grouped grant read and the fleet default', async (size) => {
+    // No update receiver: its `machine.connected` drift report lists the fleet in the
+    // background, and those reads are not this request's.
+    const { registry, caller } = await harness({ hostUpdateReceiver: false })
     try {
       const store = registry.sessionStore
       for (let index = 0; index < size; index++)
@@ -227,7 +229,9 @@ describe('read-only update space RPC', () => {
       const counted = await countStatements(store, () =>
         caller.updates.checkSpace({ scope: 'all' }),
       )
-      expect(counted.statements, JSON.stringify([...counted.byQuery])).toBe(2)
+      // The machines directory, the grouped grant read, and the settings row for the fleet
+      // default channel: read per operation since POD-8387, no longer from a held snapshot.
+      expect(counted.statements, JSON.stringify([...counted.byQuery])).toBe(3)
       expect(counted.result.machines).toHaveLength(size + 1)
       expect(check).toHaveBeenCalledTimes(size + 1)
     } finally {
@@ -394,7 +398,7 @@ describe('one default channel', () => {
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
     expect(machine).toBeDefined()
-    expect(registry.modules.updates.channelOf(machine as never)).toBe('edge')
+    expect(await registry.modules.updates.channelOf(machine as never)).toBe('edge')
 
     await pinMachineChannel(caller, 'unpinned', null)
     await caller.machines.applyUpdate({ id: 'unpinned' })
@@ -414,7 +418,7 @@ describe('one default channel', () => {
       .mockResolvedValue(true)
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'unpinned')
-    expect(registry.modules.updates.channelOf(machine as never)).toBe('dev')
+    expect(await registry.modules.updates.channelOf(machine as never)).toBe('dev')
 
     await caller.machines.applyUpdate({ id: 'unpinned' })
 
@@ -464,7 +468,7 @@ describe('one default channel', () => {
       .mockResolvedValue(true)
 
     const machine = (await registry.modules.updates.fleet()).find((row) => row.id === 'pinned')
-    expect(registry.modules.updates.channelOf(machine as never)).toBe('stable')
+    expect(await registry.modules.updates.channelOf(machine as never)).toBe('stable')
 
     await caller.machines.applyUpdate({ id: 'pinned' })
 

@@ -697,15 +697,19 @@ describe('UpdatesService', () => {
       const machines = [
         m('a', { presenceSource: 'supervisor', deliveryCaps: ['update.delivery.feed'] }),
       ]
+      // The transport is not awaited by the grant: the test waits for its own report.
+      let reported: Promise<void> | undefined
       const { svc } = make(machines, {
         recovery,
-        send: async (_id, grant) => {
+        send: (_id, grant) => {
           expect(recovery.read()?.grants[0]?.[1]).toMatchObject({
             grantId: grant.grantId,
             issuedAt: grant.issuedAt,
           })
-          await svc.onStatus(asMachineId('a'), { ...confirmed, grantId: grant.grantId })
-          expect(recovery.read()?.machines[0]?.[1].state).toBe('current')
+          reported = (async () => {
+            await svc.onStatus(asMachineId('a'), { ...confirmed, grantId: grant.grantId })
+            expect(recovery.read()?.machines[0]?.[1].state).toBe('current')
+          })()
         },
       })
       await svc.targets.setTarget({
@@ -714,6 +718,7 @@ describe('UpdatesService', () => {
         artifacts: { headless: { delivery: 'feed', platforms: {} } },
       })
       await svc.authorize()
+      await reported
       expect(recovery.read()?.machines[0]?.[1].state).toBe('current')
     })
 
@@ -1832,9 +1837,11 @@ describe('channel resolution', () => {
   ]
 
   for (const { name, pin, fleetDefault, expected } of cases) {
-    it(name, () => {
+    it(name, async () => {
       const svc = build(pin ? { channel: pin } : {}, fleetDefault)
-      expect(svc.channelOf({ ...m('a'), ...(pin ? { channel: pin } : {}) } as never)).toBe(expected)
+      expect(await svc.channelOf({ ...m('a'), ...(pin ? { channel: pin } : {}) } as never)).toBe(
+        expected,
+      )
     })
   }
 
@@ -1848,8 +1855,8 @@ describe('channel resolution', () => {
   })
 
   it('the fleet default is the channel an unpinned machine lands on', async () => {
-    expect(build({}, 'edge').fleetDefaultChannel()).toBe('edge')
-    expect(build({}).fleetDefaultChannel()).toBe(DEFAULT_FLEET_UPDATE_CHANNEL)
+    expect(await build({}, 'edge').fleetDefaultChannel()).toBe('edge')
+    expect(await build({}).fleetDefaultChannel()).toBe(DEFAULT_FLEET_UPDATE_CHANNEL)
   })
 
   /**
@@ -1860,8 +1867,8 @@ describe('channel resolution', () => {
    */
   it('resolves an unpinned machine identically through the service and the shared helper', async () => {
     const svc = build({}, 'edge')
-    expect(svc.channelOf(m('a') as never)).toBe(resolveMachineChannel(undefined, 'edge'))
-    expect(svc.channelOf(m('a') as never)).toBe(svc.fleetDefaultChannel())
+    expect(await svc.channelOf(m('a') as never)).toBe(resolveMachineChannel(undefined, 'edge'))
+    expect(await svc.channelOf(m('a') as never)).toBe(await svc.fleetDefaultChannel())
   })
 })
 
@@ -2498,7 +2505,7 @@ describe('UpdatesService.operationChannel', () => {
     const host = m('host', { channel: 'stable' })
     const svc = shipped([host], 'dev')
     expect(await svc.operationChannel({ kind: 'fleet', machineId: 'host' })).toBe(
-      svc.channelOf(host as never),
+      await svc.channelOf(host as never),
     )
   })
 })

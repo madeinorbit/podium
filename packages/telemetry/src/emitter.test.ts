@@ -77,11 +77,11 @@ const onBoth: PodiumConfig = {
 describe('no collection while a tier is off (D4)', () => {
   it('absent usage counts as ON (POD-5922): reported once an install id exists', async () => {
     const h = harness({ telemetry: { installId: INSTALL_ID, since: 1_700_000_000_000 } })
-    h.emitter.recordSession('codex')
+    await h.emitter.recordSession('codex')
     // A crash with a Podium frame — it WOULD be reported if the tier were on.
     const err = new TypeError('x')
     err.stack = ['TypeError: x', `    at run (${INSTALL}/apps/server/src/router.ts:9:1)`].join('\n')
-    h.emitter.recordCrash(err)
+    await h.emitter.recordCrash(err)
     await h.emitter.flush()
     // Absent crash is still OFF: only the usage report went out.
     expect(h.posted).toEqual([
@@ -91,9 +91,9 @@ describe('no collection while a tier is off (D4)', () => {
 
   it('sends NOTHING while there is no install id, even with usage on by default', async () => {
     const h = harness({})
-    h.emitter.recordSession('claude-code')
-    h.emitter.recordSession('codex')
-    h.emitter.markFeature('issues')
+    await h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('codex')
+    await h.emitter.markFeature('issues')
     await h.emitter.flush()
     expect(h.posted).toEqual([])
     expect(readQueue(dir)).toEqual([])
@@ -101,7 +101,7 @@ describe('no collection while a tier is off (D4)', () => {
 
   it('counts nothing while usage is explicitly off', async () => {
     const h = harness({ telemetry: { usage: 'off', crash: 'off' } })
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     await h.emitter.flush()
     expect(h.posted).toEqual([])
   })
@@ -121,8 +121,8 @@ describe('no collection while a tier is off (D4)', () => {
         return new Response('', { status: 200 })
       }) as unknown as typeof globalThis.fetch,
     })
-    emitter.recordSession('claude-code')
-    emitter.recordCrash(new TypeError('x'))
+    await emitter.recordSession('claude-code')
+    await emitter.recordCrash(new TypeError('x'))
     await emitter.flush()
     expect(posted).toEqual([])
     expect(readQueue(dir)).toEqual([])
@@ -133,8 +133,8 @@ describe('no collection while a tier is off (D4)', () => {
     // The explicit rejection of Go's local-collect default: turning telemetry on
     // must not ship what happened while it was off.
     const h = harness({ telemetry: { usage: 'off' } })
-    h.emitter.recordSession('claude-code')
-    h.emitter.recordSession('codex')
+    await h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('codex')
     h.setConfig(onUsage)
     await h.emitter.flush()
     expect(h.posted).toEqual([expect.objectContaining({ sessions: {}, features: {} })])
@@ -144,10 +144,10 @@ describe('no collection while a tier is off (D4)', () => {
 describe('usage report', () => {
   it('sends the design-doc shape once a day', async () => {
     const h = harness(onUsage)
-    h.emitter.recordSession('claude-code')
-    h.emitter.recordSession('claude-code')
-    h.emitter.recordSession('codex')
-    h.emitter.markFeature('issues')
+    await h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('codex')
+    await h.emitter.markFeature('issues')
     await h.emitter.flush()
     expect(h.posted).toEqual([
       {
@@ -166,7 +166,7 @@ describe('usage report', () => {
 
   it('resets the counters after a flush (a window is a window)', async () => {
     const h = harness(onUsage)
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     await h.emitter.flush()
     await h.emitter.flush()
     expect(h.posted).toHaveLength(2)
@@ -175,14 +175,14 @@ describe('usage report', () => {
 
   it('records what was actually sent, for `podium telemetry show`', async () => {
     const h = harness(onUsage)
-    h.emitter.recordSession('codex')
+    await h.emitter.recordSession('codex')
     await h.emitter.flush()
     expect(readLastSent(dir)?.report).toMatchObject({ sessions: { codex: 1 } })
   })
 
-  it('cannot build a report without an installId', () => {
+  it('cannot build a report without an installId', async () => {
     const h = harness({ telemetry: { usage: 'on' } })
-    expect(h.emitter.buildUsageReport()).toBeUndefined()
+    expect(await h.emitter.buildUsageReport()).toBeUndefined()
   })
 
   it('survives a gauge that throws', async () => {
@@ -223,12 +223,12 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
       arch: 'x64',
     })
 
-  it('counters accumulate ACROSS restarts instead of being lost', () => {
+  it('counters accumulate ACROSS restarts instead of being lost', async () => {
     const posted: unknown[] = []
-    restart(onUsage, 1_000, posted).recordSession('claude-code')
-    restart(onUsage, 2_000, posted).recordSession('codex')
-    restart(onUsage, 3_000, posted).recordSession('claude-code')
-    expect(restart(onUsage, 4_000, posted).buildUsageReport()).toMatchObject({
+    await restart(onUsage, 1_000, posted).recordSession('claude-code')
+    await restart(onUsage, 2_000, posted).recordSession('codex')
+    await restart(onUsage, 3_000, posted).recordSession('claude-code')
+    expect(await restart(onUsage, 4_000, posted).buildUsageReport()).toMatchObject({
       sessions: { 'claude-code': 2, codex: 1 },
     })
   })
@@ -236,19 +236,19 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
   it('a restart does NOT restart the day — the flush stays due when it was due', async () => {
     const posted: unknown[] = []
     const first = restart(onUsage, 1_000, posted)
-    first.recordSession('claude-code')
+    await first.recordSession('claude-code')
     // A server that reboots more often than once a day would never flush if
     // each boot armed a fresh 24h timer. The due time is persisted, so it does.
     const dueAt = readWindow(dir)?.nextFlushAt
     expect(dueAt).toBe(1_000 + FLUSH_INTERVAL_MS)
-    restart(onUsage, 5_000, posted).recordSession('codex')
+    await restart(onUsage, 5_000, posted).recordSession('codex')
     expect(readWindow(dir)?.nextFlushAt).toBe(dueAt)
   })
 
   it('the window is cleared after a flush, and the next day is armed', async () => {
     const posted: unknown[] = []
     const e = restart(onUsage, 1_000, posted)
-    e.recordSession('claude-code')
+    await e.recordSession('claude-code')
     await e.flush()
     expect(readWindow(dir)).toMatchObject({
       sessions: {},
@@ -260,7 +260,7 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
   it('leaves no window behind when usage is off at flush time', async () => {
     const posted: unknown[] = []
     const e = restart(onUsage, 1_000, posted)
-    e.recordSession('claude-code')
+    await e.recordSession('claude-code')
     const off = restart({ telemetry: { usage: 'off', installId: INSTALL_ID } }, 2_000, posted)
     await off.flush()
     // Counters gathered while it was on do not linger after it is off.
@@ -272,7 +272,7 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
     try {
       const posted: unknown[] = []
       const e = restart(onUsage, 1_000, posted)
-      e.start()
+      await e.start()
       await vi.advanceTimersByTimeAsync(BOOT_FLUSH_DELAY_MS)
       e.stop()
       expect(posted).toHaveLength(1)
@@ -280,7 +280,7 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
       // The flush armed the daily clock, so the next boot honours it.
       expect(readWindow(dir)?.nextFlushAt).toBe(1_000 + FLUSH_INTERVAL_MS)
       const again = restart(onUsage, 2_000, posted)
-      again.start()
+      await again.start()
       await vi.advanceTimersByTimeAsync(BOOT_FLUSH_DELAY_MS)
       again.stop()
       expect(posted).toHaveLength(1)
@@ -294,14 +294,14 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
     try {
       const posted: unknown[] = []
       const e = restart({ telemetry: { usage: 'on' } }, 1_000, posted)
-      e.start()
+      await e.start()
       await vi.advanceTimersByTimeAsync(BOOT_FLUSH_DELAY_MS)
       e.stop()
       expect(posted).toHaveLength(0)
       // Still no window: the next boot, with an id, gets the early report.
       expect(readWindow(dir)).toBeUndefined()
       const withId = restart(onUsage, 2_000, posted)
-      withId.start()
+      await withId.start()
       await vi.advanceTimersByTimeAsync(BOOT_FLUSH_DELAY_MS)
       withId.stop()
       expect(posted).toHaveLength(1)
@@ -315,7 +315,7 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
     try {
       const posted: unknown[] = []
       const e = restart({ telemetry: { usage: 'off', installId: INSTALL_ID } }, 1_000, posted)
-      e.start()
+      await e.start()
       await vi.advanceTimersByTimeAsync(BOOT_FLUSH_DELAY_MS)
       e.stop()
       expect(posted).toHaveLength(0)
@@ -324,12 +324,12 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
     }
   })
 
-  it('ignores a corrupt window file rather than crashing a boot', () => {
+  it('ignores a corrupt window file rather than crashing a boot', async () => {
     mkdirSync(join(dir, 'telemetry'), { recursive: true })
     writeFileSync(join(dir, 'telemetry', 'window.json'), '{"nextFlushAt": "tomorrow"}')
     const posted: unknown[] = []
     const e = restart(onUsage, 1_000, posted)
-    expect(() => e.recordSession('codex')).not.toThrow()
+    await expect(e.recordSession('codex')).resolves.toBeUndefined()
     expect(readWindow(dir)?.sessions).toEqual({ codex: 1 })
   })
 })
@@ -337,7 +337,7 @@ describe('the window survives restarts ("one report a DAY", not per uptime)', ()
 describe('consent read fresh at flush (D9)', () => {
   it('turning usage off mid-run means the next flush sends nothing', async () => {
     const h = harness(onUsage)
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     // `podium telemetry off` while the server runs — no restart.
     h.setConfig({ telemetry: { usage: 'off', installId: INSTALL_ID } })
     await h.emitter.flush()
@@ -346,7 +346,7 @@ describe('consent read fresh at flush (D9)', () => {
 
   it('DROPS a report already queued for a tier that is now off — off means off', async () => {
     const h = harness(onUsage)
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     h.setResponse(new Response('', { status: 503 }))
     await h.emitter.flush() // queued, relay down (this attempt is in h.posted)
     expect(readQueue(dir)).toHaveLength(1)
@@ -363,9 +363,9 @@ describe('consent read fresh at flush (D9)', () => {
 
   it('turning usage on mid-run starts sending with no restart', async () => {
     const h = harness({ telemetry: { usage: 'off', installId: INSTALL_ID, since: 1 } })
-    h.emitter.recordSession('claude-code') // not counted — off
+    await h.emitter.recordSession('claude-code') // not counted — off
     h.setConfig(onUsage)
-    h.emitter.recordSession('codex') // counted
+    await h.emitter.recordSession('codex') // counted
     await h.emitter.flush()
     expect(h.posted).toEqual([expect.objectContaining({ sessions: { codex: 1 } })])
   })
@@ -383,7 +383,7 @@ describe('crash tier', () => {
 
   it('queues a scrubbed report with no message anywhere in it', async () => {
     const h = harness(onBoth)
-    h.emitter.recordCrash(crash(412))
+    await h.emitter.recordCrash(crash(412))
     await h.emitter.flush()
     expect(h.posted).toContainEqual({
       schema: 1,
@@ -400,21 +400,21 @@ describe('crash tier', () => {
 
   it('never records a crash while the crash tier is off, even with usage on', async () => {
     const h = harness(onUsage)
-    h.emitter.recordCrash(crash(412))
+    await h.emitter.recordCrash(crash(412))
     await h.emitter.flush()
     expect(readQueue(dir).filter((r) => 'errorType' in r)).toEqual([])
   })
 
   it('rate-limits a crash LOOP to one report per signature', async () => {
     const h = harness(onBoth)
-    for (let i = 0; i < 50; i++) h.emitter.recordCrash(crash(412))
+    for (let i = 0; i < 50; i++) await h.emitter.recordCrash(crash(412))
     await h.emitter.flush()
     expect(h.posted.filter((p) => (p as { errorType?: string }).errorType)).toHaveLength(1)
   })
 
   it('caps novel signatures per window too', async () => {
     const h = harness(onBoth)
-    for (let i = 1; i <= 20; i++) h.emitter.recordCrash(crash(i))
+    for (let i = 1; i <= 20; i++) await h.emitter.recordCrash(crash(i))
     await h.emitter.flush()
     expect(h.posted.filter((p) => (p as { errorType?: string }).errorType)).toHaveLength(5)
   })
@@ -423,7 +423,7 @@ describe('crash tier', () => {
     const h = harness(onBoth)
     const err = new TypeError('boom')
     err.stack = 'TypeError: boom\n    at userCode (/home/alice/acme/app.ts:1:1)'
-    h.emitter.recordCrash(err)
+    await h.emitter.recordCrash(err)
     expect(readQueue(dir)).toEqual([])
   })
 })
@@ -442,7 +442,7 @@ describe('failure is silent and free', () => {
         throw new Error('ENOTFOUND pulse.podium.do/v1/u')
       }) as unknown as typeof globalThis.fetch,
     })
-    emitter.recordSession('claude-code')
+    await emitter.recordSession('claude-code')
     await expect(emitter.flush()).resolves.toBeUndefined()
     expect(readQueue(dir)).toHaveLength(1)
     void config
@@ -451,7 +451,7 @@ describe('failure is silent and free', () => {
   it('retries a queued report on the next flush (bounded, no storm)', async () => {
     const h = harness(onUsage)
     h.setResponse(new Response('', { status: 503 }))
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     await h.emitter.flush()
     expect(readQueue(dir)).toHaveLength(1)
     h.setResponse(new Response('', { status: 200 }))
@@ -466,7 +466,7 @@ describe('failure is silent and free', () => {
   it('does NOT re-send forever when the relay rejects the body (4xx)', async () => {
     const h = harness(onUsage)
     h.setResponse(new Response('bad request', { status: 400 }))
-    h.emitter.recordSession('claude-code')
+    await h.emitter.recordSession('claude-code')
     await h.emitter.flush()
     expect(readQueue(dir)).toEqual([])
   })
@@ -481,13 +481,13 @@ describe('failure is silent and free', () => {
         throw new Error('config.json is corrupt')
       },
     })
-    expect(() => emitter.recordSession('claude-code')).not.toThrow()
+    await expect(emitter.recordSession('claude-code')).resolves.toBeUndefined()
     await expect(emitter.flush()).resolves.toBeUndefined()
   })
 
-  it('the flush timer never holds the process open', () => {
+  it('the flush timer never holds the process open', async () => {
     const h = harness(onUsage)
-    h.emitter.start()
+    await h.emitter.start()
     // unref'd: node/bun exit with this pending. stop() is still idempotent.
     h.emitter.stop()
     h.emitter.stop()
@@ -495,26 +495,26 @@ describe('failure is silent and free', () => {
 })
 
 describe('the GitHub star counters', () => {
-  it('drops shows and clicks while usage sharing is off, with no backlog on opt-in', () => {
+  it('drops shows and clicks while usage sharing is off, with no backlog on opt-in', async () => {
     const h = harness({ telemetry: { usage: 'off', installId: INSTALL_ID, since: 1 } })
-    h.emitter.recordGithubStar('shown', 'finished_task')
-    h.emitter.recordGithubStar('clicked', 'new_prompt')
+    await h.emitter.recordGithubStar('shown', 'finished_task')
+    await h.emitter.recordGithubStar('clicked', 'new_prompt')
     h.setConfig(onUsage)
-    expect(h.emitter.buildUsageReport()).not.toHaveProperty('githubStar')
-    h.emitter.recordGithubStar('shown', 'new_prompt')
-    expect(h.emitter.buildUsageReport()?.githubStar).toEqual({
+    expect(await h.emitter.buildUsageReport()).not.toHaveProperty('githubStar')
+    await h.emitter.recordGithubStar('shown', 'new_prompt')
+    expect((await h.emitter.buildUsageReport())?.githubStar).toEqual({
       shown: { new_prompt: 1 },
       clicked: {},
     })
   })
 
-  it('reports shown and clicked per surface, and nothing until the card acts', () => {
+  it('reports shown and clicked per surface, and nothing until the card acts', async () => {
     const { emitter } = harness({ telemetry: { usage: 'on', installId: INSTALL_ID, since: 1 } })
-    expect(emitter.buildUsageReport()).not.toHaveProperty('githubStar')
-    emitter.recordGithubStar('shown', 'finished_task')
-    emitter.recordGithubStar('clicked', 'finished_task')
-    emitter.recordGithubStar('shown', 'new_prompt')
-    const report = emitter.buildUsageReport()
+    expect(await emitter.buildUsageReport()).not.toHaveProperty('githubStar')
+    await emitter.recordGithubStar('shown', 'finished_task')
+    await emitter.recordGithubStar('clicked', 'finished_task')
+    await emitter.recordGithubStar('shown', 'new_prompt')
+    const report = await emitter.buildUsageReport()
     expect(report?.githubStar).toEqual({
       shown: { finished_task: 1, new_prompt: 1 },
       clicked: { finished_task: 1 },
@@ -522,10 +522,10 @@ describe('the GitHub star counters', () => {
     expect(UsageReport.safeParse(report).success).toBe(true)
   })
 
-  it('stops counting at the cap, so repeat calls cannot fail the report', () => {
+  it('stops counting at the cap, so repeat calls cannot fail the report', async () => {
     const { emitter } = harness({ telemetry: { usage: 'on', installId: INSTALL_ID, since: 1 } })
-    for (let i = 0; i < 1_001; i++) emitter.recordGithubStar('clicked', 'new_prompt')
-    const report = emitter.buildUsageReport()
+    for (let i = 0; i < 1_001; i++) await emitter.recordGithubStar('clicked', 'new_prompt')
+    const report = await emitter.buildUsageReport()
     expect(report?.githubStar?.clicked.new_prompt).toBe(1_000)
     expect(UsageReport.safeParse(report).success).toBe(true)
   })
@@ -536,7 +536,7 @@ describe('Labs flags', () => {
     const h = harness(onBoth, () => ['podium-development', 'not-a-flag', 'workflows'])
     const err = new TypeError('x')
     err.stack = ['TypeError: x', `    at run (${INSTALL}/apps/server/src/router.ts:9:1)`].join('\n')
-    h.emitter.recordCrash(err)
+    await h.emitter.recordCrash(err)
     await h.emitter.flush()
     expect(h.posted).toHaveLength(2)
     for (const report of h.posted) {
@@ -544,13 +544,13 @@ describe('Labs flags', () => {
     }
   })
 
-  it('sends an empty list when no flag is on, and no field when the host does not say', () => {
-    expect(harness(onUsage, () => []).emitter.buildUsageReport()?.labs).toEqual([])
-    expect(harness(onUsage).emitter.buildUsageReport()).not.toHaveProperty('labs')
+  it('sends an empty list when no flag is on, and no field when the host does not say', async () => {
+    expect((await harness(onUsage, () => []).emitter.buildUsageReport())?.labs).toEqual([])
+    expect(await harness(onUsage).emitter.buildUsageReport()).not.toHaveProperty('labs')
   })
 
-  it('a failing Labs read costs the field, not the report', () => {
-    const report = harness(onUsage, () => {
+  it('a failing Labs read costs the field, not the report', async () => {
+    const report = await harness(onUsage, () => {
       throw new Error('settings unavailable')
     }).emitter.buildUsageReport()
     expect(report).toBeDefined()

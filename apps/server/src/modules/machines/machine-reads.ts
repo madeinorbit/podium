@@ -78,8 +78,8 @@ export interface MachineReadDeps {
   readonly store: SessionStore
   /** The server's own install, or null when it has no machine. */
   readonly hostMachine: HostMachine
-  /** The fleet default update channel, read per call (POD-1882). */
-  readonly fleetUpdateChannel?: () => UpdateChannel
+  /** The fleet default update channel, read per call (POD-1882) from the settings row. */
+  readonly fleetUpdateChannel?: () => UpdateChannel | Promise<UpdateChannel>
 }
 
 export function deriveServerMoveEligibility(input: {
@@ -553,8 +553,8 @@ export abstract class MachineReads {
    * The fleet default every unpinned machine follows (POD-1882). Injected so this
    * service never reads config directly and tests can state a fleet default.
    */
-  protected fleetChannel(): UpdateChannel {
-    return resolveMachineChannel(undefined, this.deps.fleetUpdateChannel?.())
+  protected async fleetChannel(): Promise<UpdateChannel> {
+    return resolveMachineChannel(undefined, await this.deps.fleetUpdateChannel?.())
   }
 
   /**
@@ -565,7 +565,7 @@ export abstract class MachineReads {
   async updateChannel(machineId: MachineId): Promise<UpdateChannel | undefined> {
     const machine = await this.deps.store.machines.getMachine(machineId)
     if (!machine) return undefined
-    return resolveMachineChannel(machine.updateChannelOverride, this.fleetChannel())
+    return resolveMachineChannel(machine.updateChannelOverride, await this.fleetChannel())
   }
 
   /**
@@ -633,7 +633,7 @@ export abstract class MachineReads {
     // instance.json behind it — and asking per machine put it on the wire path
     // for every row of every listing. The answer cannot differ between two rows
     // of the same listing, so there was never a reason to ask twice.
-    const fleetChannel = this.fleetChannel()
+    const fleetChannel = await this.fleetChannel()
     const presence = await this.presenceNow()
     const channelTarget = await this.channelTargets()
     const listings: MachineListing[] = []
@@ -747,7 +747,7 @@ export abstract class MachineReads {
    */
 
   async factsSnapshot(): Promise<MachineFactsSnapshot> {
-    const fleetChannel = this.fleetChannel()
+    const fleetChannel = await this.fleetChannel()
     const presence = await this.presenceNow()
     const byId = new Map<
       string,

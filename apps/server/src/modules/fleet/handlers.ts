@@ -495,7 +495,7 @@ export const machinePairingCodeHandler = async ({
       )
     : await machines.mintPairingCode(grant)
 
-  return { code, joinCommand: pairingJoinCommand({ ctx, input, ports }, code) }
+  return { code, joinCommand: await pairingJoinCommand({ ctx, input, ports }, code) }
 }
 
 /**
@@ -503,15 +503,15 @@ export const machinePairingCodeHandler = async ({
  * from the mint because the port is the router's (`router.ts`): the plain
  * registration mints, and its route adds the line (POD-6593).
  */
-export function pairingJoinCommand(
+export async function pairingJoinCommand(
   { ctx, input, ports }: FleetArgs<{ podiumManaged?: boolean } | undefined>,
   code: string,
-): string | null {
+): Promise<string | null> {
   return ports.joinCommand(
     code,
     input?.podiumManaged ?? true,
     ctx.workspaceId,
-    mods(ctx).updates.fleetDefaultChannel(),
+    await mods(ctx).updates.fleetDefaultChannel(),
   )
 }
 

@@ -79,7 +79,7 @@ export interface UpdatesDeps {
    * it). Absent only in tests that state no fleet default; see
    * `resolveMachineChannel`.
    */
-  fleetChannel?(): UpdateChannel
+  fleetChannel?(): UpdateChannel | Promise<UpdateChannel>
   /**
    * IS THIS SERVER'S OWN BINARY OURS TO REPLACE? (PDM-26, `updateScope`)
    *
@@ -691,7 +691,7 @@ export class UpdatesService {
     for (const [machineId, message] of this.terminalStatusesBeforeMachine) {
       const machine = machines.find((candidate) => candidate.id === machineId)
       if (!machine) continue
-      const target = this.target(this.channelOf(machine))
+      const target = this.target(await this.channelOf(machine))
       if (!target) continue
       this.terminalStatusesBeforeMachine.delete(machineId)
       if (message.targetVersion === target.version) {
@@ -715,8 +715,8 @@ export class UpdatesService {
    * machine that cares about it on a boot-time target.
    */
   async channelsInUse(): Promise<UpdateChannel[]> {
-    const inUse = new Set<UpdateChannel>([this.fleetDefaultChannel()])
-    for (const machine of await this.deps.machines()) inUse.add(this.channelOf(machine))
+    const inUse = new Set<UpdateChannel>([await this.fleetDefaultChannel()])
+    for (const machine of await this.deps.machines()) inUse.add(await this.channelOf(machine))
     return CHANNEL_ORDER.filter((channel) => inUse.has(channel))
   }
 
@@ -776,7 +776,7 @@ export class UpdatesService {
       log.warn('update status dropped', { machineId, because: 'unknown-machine', ...reported })
       return
     }
-    const channel = this.channelOf(machine)
+    const channel = await this.channelOf(machine)
     const target = this.target(channel)
     const existing = this.machineStates.get(machineId)
     // An idle supervisor can refuse its daemon without an update grant or target.
@@ -1189,7 +1189,7 @@ export class UpdatesService {
     const machine = (await this.project()).machines.find((candidate) => candidate.id === machineId)
     if (!machine) return { result: 'unknown-machine' }
     if (!isPackagedRolloutTarget(machine)) return { result: 'source-checkout' }
-    const channel = this.channelOf(machine)
+    const channel = await this.channelOf(machine)
     const target = this.target(channel)
     if (!target) {
       return {
@@ -1247,7 +1247,7 @@ export class UpdatesService {
     const machine = (await this.project()).machines.find((candidate) => candidate.id === machineId)
     if (!machine) return { result: 'unknown-machine' }
     if (!isPackagedRolloutTarget(machine)) return { result: 'source-checkout' }
-    const channel = this.channelOf(machine)
+    const channel = await this.channelOf(machine)
     const target = this.target(channel)
     if (!target) {
       return {
@@ -1285,7 +1285,9 @@ export class UpdatesService {
     // {@link project} is the same computation with that continuation removed,
     // which is what makes this method the only thing granting on this path.
     const { machines } = await this.project()
-    const channelMachines = machines.filter((machine) => this.channelOf(machine) === channel)
+    const channelMachines: WaveMachine[] = []
+    for (const machine of machines)
+      if ((await this.channelOf(machine)) === channel) channelMachines.push(machine)
     const decision = decideWave({
       machines: channelMachines,
       targetVersion: target.version,
@@ -1484,7 +1486,7 @@ export class UpdatesService {
     // Order is preserved, which is what WaveMachine[] requires.
     const fleet: WaveMachine[] = await Promise.all(
       (await this.deps.machines()).map(async (machine) => {
-        const channel = this.channelOf(machine)
+        const channel = await this.channelOf(machine)
         const targetVersion = this.target(channel)?.version
         const state = this.machineStates.get(machine.id)
         const currentState = state?.channel === channel ? state : undefined
@@ -1600,7 +1602,7 @@ export class UpdatesService {
     for (const machineId of machineIds) {
       const machine = machines.find((candidate) => candidate.id === machineId)
       if (!machine || !IN_FLIGHT_STATES.has(machine.state)) continue
-      const channel = this.channelOf(machine)
+      const channel = await this.channelOf(machine)
       const previous = this.machineStates.get(machineId)
       const lastAt = previous?.lastReportAt ?? this.pendingGrants.get(machineId)?.issuedAt
       const silence =
@@ -1660,14 +1662,17 @@ export class UpdatesService {
     // and then re-grants what it selects. Reading through `fleet()` would let
     // the read's own wave continuation hand a machine its first grant and this
     // method immediately cancel and re-issue it.
-    const candidates = (await this.project()).machines.filter(
-      (machine) =>
-        this.channelOf(machine) === channel &&
+    const candidates: WaveMachine[] = []
+    for (const machine of (await this.project()).machines) {
+      if (
         isPackagedRolloutTarget(machine) &&
         machine.online &&
         IN_FLIGHT_STATES.has(machine.state) &&
-        (machineIds === undefined || machineIds.includes(machine.id)),
-    )
+        (machineIds === undefined || machineIds.includes(machine.id)) &&
+        (await this.channelOf(machine)) === channel
+      )
+        candidates.push(machine)
+    }
     const target = this.target(channel)
     if (!target || candidates.length === 0) return []
 
@@ -1722,7 +1727,7 @@ export class UpdatesService {
     this.assertPersistence()
     const machine = (await this.deps.machines()).find((candidate) => candidate.id === machineId)
     if (machine?.online !== true || machine.version !== targetVersion) return false
-    const channel = this.channelOf(machine)
+    const channel = await this.channelOf(machine)
     const state = this.machineStates.get(machineId)
     if (state?.channel !== channel) return !state?.requiresExecutionConfirmation
     if (machine.presenceSource !== 'supervisor' && !state.requiresExecutionConfirmation) return true
@@ -1927,7 +1932,7 @@ export class UpdatesService {
     const selected = await this.deps.channelFor?.(machineId)
     if (selected) return selected
     const machine = (await this.deps.machines()).find((candidate) => candidate.id === machineId)
-    return machine ? this.channelOf(machine) : undefined
+    return machine ? await this.channelOf(machine) : undefined
   }
 
   /**
@@ -1936,13 +1941,16 @@ export class UpdatesService {
    * a machine with no pin could be counted into the dev wave here and resolved
    * to `stable` by the handler that grants it.
    */
-  channelOf(machine: WaveMachine): UpdateChannel {
-    return resolveMachineChannel(machine.channel, this.deps.fleetChannel?.())
+  async channelOf(machine: WaveMachine): Promise<UpdateChannel> {
+    // The fleet default is read only for a machine without a channel of its own: the
+    // directory's rows already carry the resolved one (`MachinesService.listMachines`).
+    if (machine.channel !== undefined) return resolveMachineChannel(machine.channel, undefined)
+    return await this.fleetDefaultChannel()
   }
 
-  /** The channel an unpinned machine follows. */
-  fleetDefaultChannel(): UpdateChannel {
-    return resolveMachineChannel(undefined, this.deps.fleetChannel?.())
+  /** The channel an unpinned machine follows: the settings row, read now (POD-8387). */
+  async fleetDefaultChannel(): Promise<UpdateChannel> {
+    return resolveMachineChannel(undefined, await this.deps.fleetChannel?.())
   }
 
   /**
@@ -1978,7 +1986,7 @@ export class UpdatesService {
             (candidate) => candidate.id === serverPlacement.machineId,
           )
         : undefined
-    return host ? this.channelOf(host) : this.fleetDefaultChannel()
+    return host ? await this.channelOf(host) : await this.fleetDefaultChannel()
   }
 
   /**

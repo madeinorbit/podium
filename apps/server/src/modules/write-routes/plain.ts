@@ -75,7 +75,7 @@ export function plainRoute<In = unknown, Out = unknown>(
         throw spec.failed(error, call)
       }
       if (reply.outcome === 'applied') {
-        return spec.answer === undefined ? reply.result : spec.answer(reply.result, call)
+        return spec.answer === undefined ? reply.result : await spec.answer(reply.result, call)
       }
       if (spec.refused !== undefined) return await spec.refused(reply.refusal, call)
       throw plainRefusalAsTrpcError(name, reply.refusal)

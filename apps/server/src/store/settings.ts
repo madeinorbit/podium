@@ -101,6 +101,27 @@ function needsTelemetryIdentity(
   return on('usage', deployment.telemetryUsage) || on('crash', deployment.telemetryCrash)
 }
 
+/** The layered view of a settings blob: its deployment values and the transcript lake. */
+function layeredOf({ deployment, transcripts }: PodiumSettings): LayeredSettings {
+  return {
+    ...deployment,
+    transcriptLake:
+      transcripts.mirror === undefined ? undefined : transcripts.mirror ? 'on' : 'off',
+  }
+}
+
+/**
+ * One layered setting as the layers ABOVE the database answer it: the environment, then
+ * config.json, then the default. Pure: no database read, so a boot fact or a read before a
+ * transaction opens.
+ */
+export function resolveAboveDatabase<K extends LayeredKey>(
+  key: K,
+  config: PodiumConfig = loadConfig(),
+) {
+  return resolveSetting(key, config, process.env, {})
+}
+
 // Every query this repository runs, prepared once per store [POD-6147].
 
 /** The workspace key holding the hibernation policy's revision (POD-7681). */
@@ -208,7 +229,6 @@ export type InstancePreferencesFeedCapture = (
 ) => Promise<void>
 
 export class SettingsRepository {
-  private committed = normalizeSettings(undefined)
   readonly committedRows: CommittedRows<typeof workspaceMeta.$inferSelect>
   private instanceFeedCapture: InstancePreferencesFeedCapture | undefined
 
@@ -220,45 +240,37 @@ export class SettingsRepository {
     }
   }
 
-  async initializeSnapshot(): Promise<void> {
-    this.committed = await this.getSettings()
+  /**
+   * THE DEPLOYMENT'S LAYERED VALUES, READ NOW (POD-8387). Nothing is held between
+   * operations: inside one operation the blob is read once ({@link getSettings}), and the
+   * next operation reads it again, so a write by any process (an api process, the machine
+   * process, a second writer on SQLite) is seen at the next read.
+   */
+  async layered(): Promise<LayeredSettings> {
+    return layeredOf(await this.getSettings())
   }
 
-  /** The last committed settings, for synchronous runtime consumers. */
-  committedSettings(): PodiumSettings {
-    return this.committed
+  /** One layered setting: the environment, then config.json, then the database, then the default. */
+  async resolve<K extends LayeredKey>(key: K, config: PodiumConfig = loadConfig()) {
+    return resolveSetting(key, config, process.env, await this.layered())
   }
 
-  /** Read-only projection of the existing row for synchronous runtime consumers. */
-  layeredSettings(): LayeredSettings {
-    const { deployment, transcripts } = this.committed
-    return {
-      ...deployment,
-      transcriptLake:
-        transcripts.mirror === undefined ? undefined : transcripts.mirror ? 'on' : 'off',
-    }
-  }
-
-  resolve<K extends LayeredKey>(
-    key: K,
-    config: PodiumConfig = loadConfig(),
-    layered: LayeredSettings = this.layeredSettings(),
-  ) {
-    return resolveSetting(key, config, process.env, layered)
-  }
-
-  telemetryConfig(layered: LayeredSettings = this.layeredSettings()) {
+  /** The telemetry configuration every layer resolves to, read now. */
+  async telemetryConfig() {
     const config = loadConfig()
-    const usage = this.resolve('telemetryUsage', config, layered).value
-    const crash = this.resolve('telemetryCrash', config, layered).value
+    const layered = await this.layered()
+    const resolve = <K extends LayeredKey>(key: K) =>
+      resolveSetting(key, config, process.env, layered).value
+    const usage = resolve('telemetryUsage')
+    const crash = resolve('telemetryCrash')
     return {
       ...config,
       telemetry: {
         ...config.telemetry,
         usage: usage === 'absent' ? undefined : usage,
         crash: crash === 'absent' ? undefined : crash,
-        installId: this.resolve('telemetryInstallId', config, layered).value,
-        since: this.resolve('telemetrySince', config, layered).value,
+        installId: resolve('telemetryInstallId'),
+        since: resolve('telemetrySince'),
       },
     }
   }
@@ -274,7 +286,7 @@ export class SettingsRepository {
     const above = <K extends 'telemetryUsage' | 'telemetryCrash' | 'telemetryInstallId'>(
       key: K,
     ) => {
-      const resolved = this.resolve(key, config, {})
+      const resolved = resolveAboveDatabase(key, config)
       return resolved.source === 'env' || resolved.source === 'file' ? resolved.value : undefined
     }
     return {
@@ -534,9 +546,6 @@ export class SettingsRepository {
       const capture = this.instanceFeedCapture
       if (capture === undefined) await write()
       else await capture(write, next)
-      applyAfterCommit(() => {
-        this.committed = next
-      }, 'settings-snapshot')
     })
   }
 

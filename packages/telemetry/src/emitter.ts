@@ -85,9 +85,11 @@ export interface EmitterDeps {
   gauges: () => TelemetryGauges
   /** The Labs flag ids enabled right now, read when a report is built. Unknown
    *  ids are dropped; absent means the host does not report Labs flags. */
-  labs?: () => readonly string[]
+  labs?: () => readonly string[] | Promise<readonly string[]>
   env?: EnvSource
-  loadConfig?: () => PodiumConfig
+  /** The configuration consent is read from: per record and per flush, never held (D9). The
+   *  server answers it from its settings row, so it may be a read. */
+  loadConfig?: () => PodiumConfig | Promise<PodiumConfig>
   now?: () => number
   random?: () => number
   fetch?: typeof globalThis.fetch
@@ -127,9 +129,9 @@ export class TelemetryEmitter {
   }
 
   /** Fresh read — never a boot-time cache (D9). */
-  private tierOn(tier: 'usage' | 'crash'): boolean {
+  private async tierOn(tier: 'usage' | 'crash'): Promise<boolean> {
     try {
-      return isTierOn(tier, this.deps.loadConfig(), this.deps.env)
+      return isTierOn(tier, await this.deps.loadConfig(), this.deps.env)
     } catch {
       // An unreadable/corrupt config means we do not know we have consent,
       // and "we don't know" resolves to "no".
@@ -158,8 +160,8 @@ export class TelemetryEmitter {
    * per call is deliberate (D4/D9: no cached consent, no collection while off)
    * and sessions are human-paced, so it costs nothing that matters.
    */
-  recordSession(kind: AgentKind): void {
-    if (!this.tierOn('usage')) return
+  async recordSession(kind: AgentKind): Promise<void> {
+    if (!(await this.tierOn('usage'))) return
     const window = this.window()
     window.sessions[kind] = (window.sessions[kind] ?? 0) + 1
     writeWindow(this.deps.stateDir, window)
@@ -168,17 +170,19 @@ export class TelemetryEmitter {
   /** A feature surface was touched this window. Idempotent per window, so a
    *  chatty caller (every issue mutation) costs one write per window, not one
    *  per event — the read short-circuits before any config or disk write. */
-  markFeature(feature: TelemetryFeature): void {
+  async markFeature(feature: TelemetryFeature): Promise<void> {
+    if (this.window().features.includes(feature)) return
+    if (!(await this.tierOn('usage'))) return
+    // Read again after the consent read: a record in between wrote the window.
     const window = this.window()
     if (window.features.includes(feature)) return
-    if (!this.tierOn('usage')) return
     window.features.push(feature)
     writeWindow(this.deps.stateDir, window)
   }
 
   /** The GitHub star card appeared or was clicked. Human-paced: once per account. */
-  recordGithubStar(event: TelemetryStarEvent, surface: TelemetryStarSurface): void {
-    if (!this.tierOn('usage')) return
+  async recordGithubStar(event: TelemetryStarEvent, surface: TelemetryStarSurface): Promise<void> {
+    if (!(await this.tierOn('usage'))) return
     const window = this.window()
     const star = (window.githubStar ??= { shown: {}, clicked: {} })
     // The card shows once per person. Any member can call this, so stay far below
@@ -195,16 +199,17 @@ export class TelemetryEmitter {
    * A report with no surviving frames is dropped entirely: an errorType alone
    * cannot be actioned and still costs a request.
    */
-  recordCrash(err: unknown): void {
-    if (!this.tierOn('crash')) return
-    if (this.crashesThisWindow >= MAX_CRASHES_PER_WINDOW) return
+  async recordCrash(err: unknown): Promise<void> {
+    // Scrubbed before any await: the stack is read where the crash was recorded.
     const scrubbed = scrubError(err, this.deps.installRoot)
     if (scrubbed.frames.length === 0) return
+    if (!(await this.tierOn('crash'))) return
+    if (this.crashesThisWindow >= MAX_CRASHES_PER_WINDOW) return
     const signature = crashSignature(scrubbed)
     const now = this.deps.now()
     const last = this.crashSignatures.get(signature)
     if (last !== undefined && now - last < CRASH_SIGNATURE_COOLDOWN_MS) return
-    const identity = this.identity()
+    const identity = await this.identity()
     if (!identity) return
     const report: CrashReport = {
       schema: TELEMETRY_SCHEMA_VERSION,
@@ -220,7 +225,7 @@ export class TelemetryEmitter {
   /** The identity fields both reports share, or undefined when we have no
    *  installId — the server mints one once a tier is on, so none means nothing
    *  may be built. */
-  private identity():
+  private async identity(): Promise<
     | {
         installId: string
         version: string
@@ -228,24 +233,25 @@ export class TelemetryEmitter {
         arch: ReturnType<typeof normalizeArch>
         labs?: TelemetryLabsFlag[]
       }
-    | undefined {
-    const installId = this.deps.loadConfig().telemetry?.installId
+    | undefined
+  > {
+    const installId = (await this.deps.loadConfig()).telemetry?.installId
     if (!installId) return undefined
     return {
       installId,
       version: this.deps.version,
       os: normalizeOs(this.deps.platform),
       arch: normalizeArch(this.deps.arch),
-      ...this.labs(),
+      ...(await this.labs()),
     }
   }
 
   /** The enabled Labs flags, or nothing when the host does not say or its read
    *  fails: a broken read must cost the field, never the report. */
-  private labs(): { labs?: TelemetryLabsFlag[] } {
+  private async labs(): Promise<{ labs?: TelemetryLabsFlag[] }> {
     if (!this.deps.labs) return {}
     try {
-      return { labs: normalizeLabs(this.deps.labs()) }
+      return { labs: normalizeLabs(await this.deps.labs()) }
     } catch {
       return {}
     }
@@ -256,10 +262,10 @@ export class TelemetryEmitter {
    * Public so `telemetry.preview` / `podium telemetry show` render the REAL
    * thing rather than a hand-written example that can drift from the code.
    */
-  buildUsageReport(): UsageReport | undefined {
-    const identity = this.identity()
+  async buildUsageReport(): Promise<UsageReport | undefined> {
+    const identity = await this.identity()
     if (!identity) return undefined
-    const config = this.deps.loadConfig()
+    const config = await this.deps.loadConfig()
     const since = config.telemetry?.since ?? this.deps.now()
     const window = this.window()
     const sessions: Partial<Record<AgentKind, number>> = { ...window.sessions }
@@ -300,19 +306,26 @@ export class TelemetryEmitter {
    * window, so taking the early path without one (a recovery boot, a failed mint)
    * would push the first report a day out instead of pulling it in.
    */
-  start(): void {
-    if (this.timer) return
-    if (this.isFirstReportableWindow()) {
-      this.scheduleNext(BOOT_FLUSH_DELAY_MS)
-      return
+  async start(): Promise<void> {
+    if (this.timer || this.starting) return
+    this.starting = true
+    try {
+      const delay = (await this.isFirstReportableWindow())
+        ? BOOT_FLUSH_DELAY_MS
+        : Math.max(this.window().nextFlushAt - this.deps.now(), BOOT_FLUSH_DELAY_MS)
+      if (!this.stopped) this.scheduleNext(delay)
+    } finally {
+      this.starting = false
     }
-    this.scheduleNext(Math.max(this.window().nextFlushAt - this.deps.now(), BOOT_FLUSH_DELAY_MS))
   }
 
-  private isFirstReportableWindow(): boolean {
-    if (readWindow(this.deps.stateDir) !== undefined || !this.tierOn('usage')) return false
+  /** A {@link start} is reading consent and has not armed its timer yet. */
+  private starting = false
+
+  private async isFirstReportableWindow(): Promise<boolean> {
+    if (readWindow(this.deps.stateDir) !== undefined || !(await this.tierOn('usage'))) return false
     try {
-      return this.identity() !== undefined
+      return (await this.identity()) !== undefined
     } catch {
       return false
     }
@@ -356,18 +369,18 @@ export class TelemetryEmitter {
   }
 
   private async flushInner(): Promise<void> {
-    const usageOn = this.tierOn('usage')
+    const usageOn = await this.tierOn('usage')
     if (usageOn) {
-      const report = this.buildUsageReport()
+      const report = await this.buildUsageReport()
       if (report) enqueueReport(this.deps.stateDir, report)
     }
     // The window is over either way: counters reset even when the report could
     // not be built, so a missing installId can't make them accumulate forever.
-    this.resetWindow()
+    await this.resetWindow()
 
     const pending = readQueue(this.deps.stateDir)
     if (pending.length === 0) return
-    const config = this.deps.loadConfig()
+    const config = await this.deps.loadConfig()
     const endpoint = resolveTelemetryEndpoint(config, this.deps.env)
 
     // Walk from the front; the queue is FIFO and dropFromQueue removes a prefix.
@@ -391,10 +404,10 @@ export class TelemetryEmitter {
    * while a tier was on after the user turns it off — local data from a decision
    * they reversed does not get to sit around.
    */
-  private resetWindow(): void {
+  private async resetWindow(): Promise<void> {
     clearWindow(this.deps.stateDir)
     this.crashesThisWindow = 0
-    if (this.tierOn('usage')) {
+    if (await this.tierOn('usage')) {
       writeWindow(this.deps.stateDir, {
         nextFlushAt: this.nextFlushAt(),
         sessions: {},

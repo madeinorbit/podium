@@ -530,7 +530,7 @@ export async function startInstallation(
     }),
     identity: () => installationIdentity,
     publicUrl: () => process.claimedPublicUrl(),
-    enabled: () => store.settings.resolve('connectEnabled').value,
+    enabled: async () => (await store.settings.resolve('connectEnabled')).value,
     log: createLogger('server:connect'),
     baseUrl: resolveConnectBaseUrl(process.config, env),
   })
@@ -701,11 +701,11 @@ async function wireInstallationTelemetry(
     machineCount: () => telemetryMachineCount,
     // Labs flags let reports from Podium's own development and test installs
     // (Podium development on) be told apart from everyone else's.
-    labs: () =>
-      getFeatureStates(store.settings.committedSettings())
+    labs: async () =>
+      getFeatureStates(await store.settings.getSettings())
         .flags.filter((flag) => flag.enabled)
         .map((flag) => flag.id),
-    loadConfig: () => store.settings.telemetryConfig(),
+    loadConfig: async () => await store.settings.telemetryConfig(),
   })
 }
 
@@ -1422,8 +1422,8 @@ export async function startLiveInstallation(
                     }
                   : {}),
                 tunnelHealth: (report) => installation.tunnelHealth.report(report),
-                diagnostics: () => ({
-                  connect: connect.diagnostics(),
+                diagnostics: async () => ({
+                  connect: await connect.diagnostics(),
                   tunnelHealth: installation.readTunnelHealth(),
                 }),
                 publishConnect: () => connect.republish(),

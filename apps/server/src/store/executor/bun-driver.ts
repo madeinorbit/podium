@@ -82,15 +82,11 @@ export interface BunDriverOptions {
  *    transactions ends before it begins the next, longer than the server's longest retry
  *    delay, so a waiting server always finds the lock free in that gap. Its wait for the
  *    lock is then one transaction of the other writer and one retry delay.
- * 3. IT SEES THE OTHER WRITER'S COMMITS. `checkForeignCommit` reads `PRAGMA data_version`,
- *    which moves when another connection committed to the file, and only then. The driver
- *    calls it when a lease opens and again once a write transaction holds the lock (no other
- *    commit can land after that until it ends), before the lease's body runs: memory derived
- *    from the database (a write hint, a declared cache) forgets what it holds there.
+ *
+ * Nothing on the connection remembers rows between operations (POD-8387), so neither writer
+ * needs to know when the other committed: every read reads the file.
  */
 export interface SqliteWriterOptions {
-  /** Read `data_version`, and tell the store's listeners when another connection committed. */
-  readonly checkForeignCommit: () => void
   /**
    * Run once a write transaction holds the lock, before its body: a second writer checks
    * there that the file still takes its writes (`secondWriterGuard`). A throw rolls the
@@ -235,7 +231,6 @@ export function createBunSqliteDriver(options: BunDriverOptions): StoreDriver<Qu
         const waiting = writer.pause()
         if (waiting !== undefined) await waiting
       }
-      writer.checkForeignCommit()
       const exclusive = lane === 'exclusive'
       if (exclusive) options.database.exec(`PRAGMA busy_timeout = ${EXCLUSIVE_BUSY_TIMEOUT_MS}`)
       return session(
@@ -285,9 +280,8 @@ function writerLimits(writer: SqliteWriterOptions): DriverLimits {
   }
 }
 
-/** What a writer connection's sessions share: its foreign-commit check and its gap. */
+/** What a writer connection's sessions share: its lock check and its gap. */
 interface WriterState {
-  checkForeignCommit(): void
   readonly insideLock?: () => void
   /**
    * A background writer: wait out the gap since its last write transaction ended. Undefined
@@ -304,7 +298,6 @@ function writerState(options: BunDriverOptions): WriterState {
   const gap = writer.pauseBetweenTransactionsMs ?? 0
   let endedAt = Number.NEGATIVE_INFINITY
   return {
-    checkForeignCommit: writer.checkForeignCommit,
     ...(writer.insideLock === undefined ? {} : { insideLock: writer.insideLock }),
     pause() {
       if (gap <= 0) return undefined
@@ -315,25 +308,6 @@ function writerState(options: BunDriverOptions): WriterState {
     ended() {
       if (gap > 0) endedAt = performance.now()
     },
-  }
-}
-
-/**
- * The foreign-commit check of a SQLite connection (POD-7704): `PRAGMA data_version`, which
- * moves when ANOTHER connection committed to the file since this one last read it, and only
- * then. Returns the check: it calls `onForeignCommit` when the value moved. Prepared once on
- * the connection and never through a session: the statement probe counts what repositories
- * run, and this is the store's own bookkeeping.
- */
-export function foreignCommitCheck(database: SqlDatabase, onForeignCommit: () => void): () => void {
-  const dataVersion = database.prepare('PRAGMA data_version')
-  const read = (): number => Number((dataVersion.get() as { data_version: number }).data_version)
-  let seen = read()
-  return () => {
-    const now = read()
-    if (now === seen) return
-    seen = now
-    onForeignCommit()
   }
 }
 
@@ -378,8 +352,8 @@ function session(
   /**
    * Take the write lock: `BEGIN IMMEDIATE`. On a writer connection a held lock fails at
    * once (busy, retried above the transaction by the scheduler). Once the lock is held, no
-   * other connection can commit until it is released, so this is where a foreign commit is
-   * seen for the whole transaction.
+   * other connection can commit until it is released, so this is where a second writer checks
+   * that the file still takes its writes.
    *
    * SYNCHRONOUS ON PURPOSE. The statement probe counts a statement by the synchronous body
    * of `execute` and `executeBatch` (`statement-probe.ts`), so the lock and the statements
@@ -389,7 +363,6 @@ function session(
   const beginImmediate = (): void => {
     db.exec('BEGIN IMMEDIATE')
     try {
-      writer?.checkForeignCommit()
       writer?.insideLock?.()
     } catch (error) {
       db.exec('ROLLBACK')

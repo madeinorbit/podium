@@ -1363,7 +1363,7 @@ export class SessionRegistry {
       // POD-1882: read per call, not captured — Settings → Updates writes the fleet
       // default into the settings store, and an unpinned machine must follow the CURRENT
       // value rather than whatever it was when this server booted.
-      fleetUpdateChannel: () => this.store.settings.resolve('updateChannel').value,
+      fleetUpdateChannel: async () => (await this.store.settings.resolve('updateChannel')).value,
       // ONE READER of `<stateDir>/machine.id`: the composition root passes the id to
       // the store, and every consumer takes the store's copy. A second `readOrCreate*`
       // call anywhere in the process would be a second opinion about who this host is.
@@ -1493,7 +1493,7 @@ export class SessionRegistry {
       // Read per call for the same reason `MachinesService` reads it per call:
       // Settings → Updates writes the fleet default into the settings store, and an
       // unpinned machine must follow the CURRENT value (POD-1882).
-      fleetChannel: () => this.store.settings.resolve('updateChannel').value,
+      fleetChannel: async () => (await this.store.settings.resolve('updateChannel')).value,
       // Read per call: a version published while an update is running is queued
       // as `nextTarget` instead of mutating the running wave (POD-2098, §3.2).
       exclusiveOperationActive: async () =>

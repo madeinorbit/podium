@@ -177,19 +177,18 @@ describe('the cache table of design 2.8, each row with the same key in both work
     expect((await holdsOf('b')).holds(SID, null)).toBe(true)
   })
 
-  it('the settings snapshot is the repository’s: each workspace serves its own blob', async () => {
+  it('the layered settings are the repository’s: each workspace reads its own blob', async () => {
     const blob = (mirror: boolean) => normalizeSettings({ transcripts: { mirror } })
     await stores.a.settings.setSettings(blob(true))
     await stores.b.settings.setSettings(blob(false))
-    for (const tag of TAGS) await stores[tag].settings.initializeSnapshot()
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('on')
-    expect(stores.b.settings.layeredSettings().transcriptLake).toBe('off')
-    // A write in A moves A's snapshot only.
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('on')
+    expect((await stores.b.settings.layered()).transcriptLake).toBe('off')
+    // A write in A moves A's answer only.
     await stores.a.settings.setSettings(blob(false))
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('off')
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('off')
     await stores.b.settings.setSettings(blob(true))
-    expect(stores.b.settings.layeredSettings().transcriptLake).toBe('on')
-    expect(stores.a.settings.layeredSettings().transcriptLake).toBe('off')
+    expect((await stores.b.settings.layered()).transcriptLake).toBe('on')
+    expect((await stores.a.settings.layered()).transcriptLake).toBe('off')
   })
 
   it('model catalog snapshots: one catalog per workspace’s settings, by machine id', async () => {

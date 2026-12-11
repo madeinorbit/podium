@@ -77,7 +77,7 @@ export function registerMachineRecord(registry: SyncWriteRegistry, deps: Machine
         // fleet default (POD-1882), asked of the release feed once committed.
         const fleetDefault = resolveMachineChannel(
           undefined,
-          deps.store().settings.resolve('updateChannel').value,
+          (await deps.store().settings.resolve('updateChannel')).value,
         )
         const channel = resolveMachineChannel(pin, fleetDefault)
         ctx.afterCommit(async () => {

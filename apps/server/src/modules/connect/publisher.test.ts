@@ -209,6 +209,10 @@ describe('ConnectPublisher', () => {
     h.publisher.start()
     // The reboot race: the first tick has read the old URL and is mid-request when the
     // tunnel reports its new one.
+    for (let turn = 0; !h.calls.includes('register'); turn++) {
+      if (turn > 100) throw new Error('the first tick never reached registration')
+      await Promise.resolve()
+    }
     h.setPublicUrl('https://new.trycloudflare.com')
     h.publisher.publicUrlChanged()
     await h.publisher.settled
@@ -289,15 +293,17 @@ describe('the stable link (POD-5921)', () => {
       ...(baseUrl ? { baseUrl } : {}),
     })
 
-  it('is the Connect /to link for this installation while publishing is on', () => {
+  it('is the Connect /to link for this installation while publishing is on', async () => {
     let on = true
     const publisher = make(() => on, 'https://connect.podium.do/')
-    expect(publisher.stableLink()).toBe(`https://connect.podium.do/to/${identity.installationId}`)
+    expect(await publisher.stableLink()).toBe(
+      `https://connect.podium.do/to/${identity.installationId}`,
+    )
     on = false
-    expect(publisher.stableLink()).toBeUndefined()
+    expect(await publisher.stableLink()).toBeUndefined()
   })
 
-  it('is absent without a Connect origin', () => {
-    expect(make(() => true).stableLink()).toBeUndefined()
+  it('is absent without a Connect origin', async () => {
+    expect(await make(() => true).stableLink()).toBeUndefined()
   })
 })

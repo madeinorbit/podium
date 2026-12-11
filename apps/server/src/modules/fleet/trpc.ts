@@ -231,11 +231,11 @@ function buildProcedure(name: FleetCommandName, ports: FleetPorts): unknown {
 function pairingCodeProcedure(ports: FleetPorts, use: readonly RouteMiddleware[]): unknown {
   return plainRoute('machines.pairingCode', {
     use,
-    answer: (result, { ctx, input }) => {
+    answer: async (result, { ctx, input }) => {
       const { code } = result as { code: string }
       return {
         code,
-        joinCommand: pairingJoinCommand(
+        joinCommand: await pairingJoinCommand(
           { ctx, input: input as { podiumManaged?: boolean } | undefined, ports },
           code,
         ),

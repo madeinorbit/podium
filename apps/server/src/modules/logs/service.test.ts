@@ -379,7 +379,7 @@ describe('crash events', () => {
   it('keeps the durable event when the telemetry hop throws', () => {
     const ingest = service()
     const telemetry = {
-      recordCrash: vi.fn(() => {
+      recordCrash: vi.fn(async () => {
         throw new Error('emitter exploded')
       }),
     }
@@ -421,7 +421,7 @@ describe('crash events', () => {
     // unrecognised client error type as `Error` — an accepted member of the
     // closed enum — and poison the crash-signature cooldown.
     const ingest = service()
-    const telemetry = { recordCrash: vi.fn() }
+    const telemetry = { recordCrash: vi.fn(async () => {}) }
     const input = crashInput()
 
     ingest.crash(input, telemetry)
@@ -455,10 +455,14 @@ describe('the crash tier hop', () => {
     },
   })
 
-  it('queues a scrubbed crash report when the crash tier is on', () => {
+  /** The emitter records after reading consent: let the records the hop started finish. */
+  const recorded = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  it('queues a scrubbed crash report when the crash tier is on', async () => {
     const ingest = service()
 
     ingest.crash(crashInput(), emitterFor(consent('on')))
+    await recorded()
 
     const queued = readQueue(dir).filter((r) => 'errorType' in r)
     expect(queued).toEqual([
@@ -472,7 +476,7 @@ describe('the crash tier hop', () => {
     expect(JSON.stringify(queued)).not.toContain('alice')
   })
 
-  it('keeps the client’s own error TYPE rather than flattening it to Error', () => {
+  it('keeps the client’s own error TYPE rather than flattening it to Error', async () => {
     // What the serialized-crash widening buys, observed at the queue: a client
     // TypeError arrives as a TypeError, and an application error the enum does
     // not know folds to 'Other' instead of colonising the 'Error' signature.
@@ -490,6 +494,7 @@ describe('the crash tier hop', () => {
       }),
       emitter,
     )
+    await recorded()
 
     expect(readQueue(dir).flatMap((r) => ('errorType' in r ? [r.errorType] : []))).toEqual([
       'TypeError',
@@ -497,10 +502,11 @@ describe('the crash tier hop', () => {
     ])
   })
 
-  it('queues nothing when the crash tier is off — but still stores the event', () => {
+  it('queues nothing when the crash tier is off — but still stores the event', async () => {
     const ingest = service()
 
     ingest.crash(crashInput(), emitterFor(consent('off')))
+    await recorded()
 
     expect(readQueue(dir).filter((r) => 'errorType' in r)).toEqual([])
     expect(createCrashStore({ dir: join(dir, 'crashes') }).list()).toHaveLength(1)

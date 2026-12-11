@@ -208,7 +208,7 @@ export function controlSocketHandler(deps: ControlSocketDeps): RequestListener {
         }
       }
       if (req.method === 'GET' && req.url === '/v1/diagnostics' && deps.diagnostics) {
-        reply(res, 200, deps.diagnostics())
+        reply(res, 200, await deps.diagnostics())
         return
       }
       const route = req.url

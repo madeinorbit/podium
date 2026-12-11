@@ -38,7 +38,7 @@ export class UpdateReconciler {
     if (await this.deps.operationActive()) return
     for (const machine of await this.deps.updates.observedFleet()) {
       if (machineId !== undefined && machine.id !== machineId) continue
-      const selectedChannel = this.deps.updates.channelOf(machine)
+      const selectedChannel = await this.deps.updates.channelOf(machine)
       if (channel !== undefined && selectedChannel !== channel) continue
       const withdrawn = this.deps.updates.targets.withdrawnTarget(selectedChannel)
       const target = this.deps.updates.target(selectedChannel) ?? withdrawn

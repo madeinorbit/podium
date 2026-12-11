@@ -61,7 +61,6 @@ import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
-import { runAtRoot } from './store/executor/context'
 import { dialectOf } from './store/executor/dialect-prepared'
 import {
   type RootStoreExecutor,
@@ -593,23 +592,10 @@ export class StoreDatabase {
       })
       transport = this.localWakeUps
     }
-    // A notice from another writer is also the moment to see its commit: memory derived
-    // from rows (a write hint, a declared cache) forgets what it holds before anyone reads.
-    const checkForeignCommit = () => lifecycle.checkForeignCommit()
-    const notified: WakeUpTransport = {
-      kind: transport.kind,
-      listen: (receive, onReady) =>
-        transport.listen((key, signal) => {
-          checkForeignCommit()
-          receive(key, signal)
-        }, onReady),
-      send: (keys, signal) => transport.send(keys, signal),
-      close: () => transport.close(),
-    }
     this.jobs = new JobsRepository(this.queries)
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
-      transport: notified,
+      transport,
       read: async (ids, machines) => await wakeUpPollOf(fleet, ids, machines),
       ...(wakeUp.pollIntervalMs === undefined ? {} : { pollIntervalMs: wakeUp.pollIntervalMs }),
     })
@@ -633,18 +619,6 @@ export class StoreDatabase {
    */
   readonly jobs: JobsRepository
   readonly memberWindowPresence: MemberWindowPresenceRepository
-
-  /**
-   * Run `listener` when ANOTHER connection committed to this database since this store's
-   * connection last looked (POD-7704: a SQLite file's second writer, or the server seen
-   * from that writer). It runs when a lease opens and when a write transaction takes the
-   * lock, before the lease's body, and when a wake-up notice arrives: memory derived from
-   * the database (a write hint, a declared cache) forgets what it holds there. A Postgres store never calls it. Returns the
-   * unsubscribe.
-   */
-  onForeignCommit(listener: () => void): () => void {
-    return this.lifecycle.onForeignCommit(listener)
-  }
 
   /**
    * WHAT EVERY REPOSITORY IS BOUND TO [POD-3254, spec §3.1]: the executor's
@@ -859,9 +833,9 @@ export class StoreDatabase {
   /**
    * `workspaceId`'s store: its repositories over this database, made on the
    * first call and the same object on every later one. The first call runs the
-   * workspace's boot steps (the settings snapshot, the identity refusals and
-   * repairs, the global thread). It provisions nothing: a workspace is
-   * provisioned by whoever creates it ({@link provisionWorkspace}).
+   * workspace's boot steps (the identity refusals and repairs, the global thread). It
+   * provisions nothing: a workspace is provisioned by whoever creates it
+   * ({@link provisionWorkspace}).
    *
    * NO SQLITE SEARCH HERE, ON PURPOSE (POD-7022's note, decided in POD-7024). Only
    * the boot workspace opens the FTS5 index (`ensureFts` in the boot above).
@@ -1580,11 +1554,6 @@ export class SessionStore {
     })
     this.grants = new GrantsRepository(this.queries)
     this.settings = new SettingsRepository(this.queries, this.grants.machineRecordWrites)
-    // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
-    // rows forgets it when another connection committed to the file. See
-    // `forgetForeignWrites`, and `docs/agents/server-data.md` ("Caching") for each rule.
-    // Unsubscribed when the store is released (POD-8089).
-    this.stopForeignCommits = database.onForeignCommit(() => this.forgetForeignWrites())
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)
@@ -1779,48 +1748,11 @@ export class SessionStore {
   }
 
   /**
-   * ANOTHER CONNECTION COMMITTED TO THE FILE (POD-7704): a second writer on SQLite. What this
-   * workspace's repositories hold of rows that writer may have changed goes: the settings
-   * snapshot is read again, after the lease that saw the commit, at the ROOT scope: this
-   * runs inside that lease, often a write transaction, and the read must not join it. One
-   * read at a time; a commit seen while one is pending is covered by it. (The repos
-   * registry holds nothing between operations since POD-8378.)
-   *
-   * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
-   */
-  private forgetForeignWrites(): void {
-    if (this.snapshotRereadPending) return
-    this.snapshotRereadPending = true
-    this.snapshotReread = setImmediate(() => {
-      this.snapshotReread = undefined
-      void runAtRoot(async () => {
-        this.snapshotRereadPending = false
-        try {
-          await this.settings.initializeSnapshot()
-        } catch (err) {
-          log.warn('reading the settings snapshot again after a second writer failed', { err })
-        }
-      })
-    })
-  }
-
-  /** A settings snapshot read for a second writer's commit is scheduled and not yet begun. */
-  private snapshotRereadPending = false
-  /** The scheduled re-read, cleared when it begins; cancelled by {@link release}. */
-  private snapshotReread: ReturnType<typeof setImmediate> | undefined
-  /** Ends this store's listener on the database's foreign commits. */
-  private readonly stopForeignCommits: () => void
-
-  /**
    * End what this workspace's store left running on the database (POD-8089): write its
-   * grouped event appends, stop listening for another writer's commits, cancel a settings
-   * re-read not yet begun. Called by {@link StoreDatabase.releaseWorkspace} only, after the
+   * grouped event appends. Called by {@link StoreDatabase.releaseWorkspace} only, after the
    * workspace's post-commit effects settled.
    */
   async release(): Promise<void> {
-    this.stopForeignCommits()
-    if (this.snapshotReread !== undefined) clearImmediate(this.snapshotReread)
-    this.snapshotReread = undefined
     await this.events.settleGroupedAppends()
   }
 
@@ -1833,9 +1765,8 @@ export class SessionStore {
   }
 
   /**
-   * The workspace's first boot steps, ahead of every reader of its rows: the
-   * settings snapshot, then the identity refusals and the remaining data heals
-   * — never schema DDL.
+   * The workspace's first boot steps, ahead of every reader of its rows: the identity
+   * refusals, then the remaining data heals — never schema DDL.
    *
    * THE IDENTITY REFUSALS RUN FIRST, ahead of every reader in the process. The
    * one-time rewrites they replaced ran here for a reason that outlived them
@@ -1857,7 +1788,6 @@ export class SessionStore {
    * pointer when it is cleared.
    */
   async refuseAndRepair(): Promise<void> {
-    await this.settings.initializeSnapshot()
     await this.refuseLegacyIdentities()
     await this.backfillLegacyWorktreeMachines(this.hostMachine?.id)
   }

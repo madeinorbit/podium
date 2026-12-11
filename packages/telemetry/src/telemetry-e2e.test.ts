@@ -88,14 +88,14 @@ describe('opt in → flush → the wire', () => {
     setConsent({ usage: 'on' })
 
     const e = emitter()
-    e.recordSession('claude-code')
-    e.recordSession('claude-code')
-    e.recordSession('codex')
-    e.markFeature('issues')
+    await e.recordSession('claude-code')
+    await e.recordSession('claude-code')
+    await e.recordSession('codex')
+    await e.markFeature('issues')
 
     // What `podium telemetry show` would print as pending, captured BEFORE the
     // flush, straight from the same builder the CLI reads.
-    const pending = e.buildUsageReport()
+    const pending = await e.buildUsageReport()
 
     await e.flush()
 
@@ -111,7 +111,7 @@ describe('opt in → flush → the wire', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('codex')
+    await e.recordSession('codex')
     await e.flush()
     expect(TelemetryReport.safeParse(JSON.parse(relay.bodies[0] as string)).success).toBe(true)
   })
@@ -121,7 +121,7 @@ describe('opt in → flush → the wire', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('claude-code')
+    await e.recordSession('claude-code')
     await e.flush()
     const sent = JSON.parse(relay.bodies[0] as string)
     expect(Object.keys(sent).sort()).toEqual([
@@ -145,7 +145,7 @@ describe('opt in → flush → the wire', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('codex')
+    await e.recordSession('codex')
     await e.flush()
     expect(readQueue(dir)).toEqual([])
   })
@@ -156,8 +156,8 @@ describe('the negative case, end to end', () => {
     saveConfig({ mode: 'all-in-one', telemetry: { usage: 'off', crash: 'off' } })
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     const e = emitter()
-    e.recordSession('claude-code')
-    e.markFeature('issues')
+    await e.recordSession('claude-code')
+    await e.markFeature('issues')
     await e.flush()
     expect(relay.bodies).toEqual([])
   })
@@ -167,13 +167,13 @@ describe('the negative case, end to end', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('claude-code')
+    await e.recordSession('claude-code')
     await e.flush()
     expect(relay.bodies).toHaveLength(1)
 
     // The CLI writes config.json; the running emitter must notice with no restart.
     setConsent({ usage: 'off' })
-    e.recordSession('codex')
+    await e.recordSession('codex')
     await e.flush()
     expect(relay.bodies).toHaveLength(1) // still 1 — nothing new went out
   })
@@ -185,7 +185,7 @@ describe('the negative case, end to end', () => {
     process.env.DO_NOT_TRACK = '1'
     try {
       const e = emitter()
-      e.recordSession('claude-code')
+      await e.recordSession('claude-code')
       await e.flush()
       expect(relay.bodies).toEqual([])
     } finally {
@@ -199,7 +199,7 @@ describe('the negative case, end to end', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = 'http://127.0.0.1:1/'
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('codex')
+    await e.recordSession('codex')
     await expect(e.flush()).resolves.toBeUndefined()
     expect(readQueue(dir)).toHaveLength(1)
   })
@@ -211,7 +211,7 @@ describe('what the wire actually carries', () => {
     process.env.PODIUM_TELEMETRY_ENDPOINT = relay.url
     setConsent({ usage: 'on' })
     const e = emitter()
-    e.recordSession('claude-code')
+    await e.recordSession('claude-code')
     await e.flush()
     const body = relay.bodies[0] as string
     expect(body).not.toContain('/home')
@@ -233,9 +233,9 @@ describe('what the wire actually carries', () => {
       'pi',
       'shell',
     ] as const) {
-      e.recordSession(kind)
+      await e.recordSession(kind)
     }
-    e.markFeature('issues')
+    await e.markFeature('issues')
     await e.flush()
     expect((relay.bodies[0] as string).length).toBeLessThan(500)
   })

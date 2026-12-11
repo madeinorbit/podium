@@ -437,7 +437,7 @@ export function registerVersionRoute(
      * Connect publishing is on. Public like the id it is built from; `podium
      * status` and setup print it for the operator to bookmark.
      */
-    stableLink?: () => string | undefined
+    stableLink?: () => Promise<string | undefined>
     /**
      * The grade of the visibility policy this server actually runs (POD-376).
      * ON THE PRE-BOOT PROBE, and that placement is the decision. The client must
@@ -576,6 +576,7 @@ export function registerVersionRoute(
       web = undefined
     }
     const sourceDigest = deps.sourceDigest?.()
+    const stableLink = await deps.stableLink?.()
     noteServed(
       deps.appVersion?.() ?? process.env.PODIUM_APP_VERSION ?? 'dev',
       sourceDigest,
@@ -617,7 +618,7 @@ export function registerVersionRoute(
         ? { installationPublicKey: deps.installationPublicKey }
         : {}),
       ...(deps.appUrl?.() ? { appUrl: deps.appUrl() } : {}),
-      ...(deps.stableLink?.() ? { stableLink: deps.stableLink() } : {}),
+      ...(stableLink ? { stableLink } : {}),
       ...(deps.visibilityGrade ? { feedScoping: deps.visibilityGrade() } : {}),
       ...(daemonConnected === undefined ? {} : { daemonConnected }),
       components,
@@ -1427,7 +1428,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     ...(hosted
       ? {}
       : { installationId: installationIdentity.installationId, installationPublicKey }),
-    ...(hosted ? {} : { stableLink: () => installation?.connect.stableLink() }),
+    ...(hosted ? {} : { stableLink: async () => await installation?.connect.stableLink() }),
     appUrl: () => resolveAppUrl(loadConfig(), process.env),
     appVersion: () => appVersion,
     sourceDigest: serverBuildSourceDigest,

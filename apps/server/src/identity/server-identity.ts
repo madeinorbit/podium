@@ -162,7 +162,7 @@ export async function openServerIdentity(
     sameMachine:
       store.hostMachine === null
         ? null
-        : { waived: () => store.settings.resolve('authOpenMode').value },
+        : { waived: async () => (await store.settings.resolve('authOpenMode')).value },
     passwordHashing: {
       hash: hashPassword,
       verify: ({ password, hash }) => verifyPasswordHash(password, hash),

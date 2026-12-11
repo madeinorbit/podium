@@ -91,6 +91,7 @@ import { composeReading, type LedgerCompositionOptions as ReadingOptions } from 
 import type { SessionStore, StoreDatabase } from './store'
 import { changeLogCommit } from './store/change-log-commit'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
+import { resolveAboveDatabase } from './store/settings'
 import { installSessionSourceWrites } from './sync/session-source-writes'
 import { type Hosted, WorkspaceHost } from './workspace-host'
 import { WriteContexts } from './write-contexts'
@@ -352,7 +353,7 @@ function installStoreWriteHooks(
   )
   // Configuration above the database is resolved at boot. A settings write supplies its own
   // stored channel inside the transaction.
-  const channelAboveSettings = store.settings.resolve('updateChannel', undefined, {})
+  const channelAboveSettings = resolveAboveDatabase('updateChannel')
   const fixedFleetChannel =
     channelAboveSettings.source === 'default' ? undefined : channelAboveSettings.value
   store.settings.setInstanceFeedCapture(async (write, next) => {
