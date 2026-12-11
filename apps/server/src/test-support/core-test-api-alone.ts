@@ -24,6 +24,7 @@
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
 import {
+  asAutomationId,
   asIssueId,
   asMachineId,
   asMutationId,
@@ -34,6 +35,7 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
+import { userCommandPrincipal } from '../command-principal'
 import type { MemberOfRequest } from '../identity/member-of-request'
 import { liveOf } from '../live/live-bridge'
 import type { LiveComposition } from '../live/live-composition'
@@ -84,6 +86,17 @@ export type CoreApiAloneOp =
   | { op: 'commandRecord'; effectId: string; machineId: string; sessionId: string; ended: boolean }
   /** End a pending record `succeeded`, as its machine's report does (POD-8164). */
   | { op: 'endEffect'; effectId: string }
+  /**
+   * Seed a one-off automation of the administrator in `repoPath`, armed for `runAt`, fresh
+   * sessions (POD-8400). Its job is not run: the harness fires it with `automationFire`.
+   */
+  | { op: 'automation'; repoPath: string; runAt: string }
+  /**
+   * Fire the automation's due occurrence through this process's own api services, as its
+   * housekeeping job does, at a moment just after it is due (POD-8400): the run's session is a
+   * launch record the machine process runs.
+   */
+  | { op: 'automationFire'; automationId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -204,6 +217,41 @@ export function coreTestApiAlone(deps: {
     }
   }
   /** An issue as a person creates it, from the services; deleted after when asked. */
+  async function seedAutomation(op: Extract<CoreApiAloneOp, { op: 'automation' }>) {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('the core has no administrator')
+    const created = await services.automations.create(
+      services.issues.reports.store.serverWriter,
+      {
+        name: 'api-alone fresh run',
+        scheduleKind: 'once',
+        runAt: op.runAt,
+        agentKind: 'claude-code',
+        prompt: 'api-alone automation prompt',
+        enabled: true,
+        repoPath: op.repoPath,
+        sessionMode: 'fresh',
+      },
+      userCommandPrincipal(store.workspaceId, asUserId(owner.id), 'admin'),
+    )
+    return created.id
+  }
+
+  async function fireAutomation(automationId: string) {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const automation = await store.automations.get(automationId)
+    if (!automation?.nextRunAt) throw new Error('the fixture automation is not armed')
+    const applied = await services.automations.applyObservedOccurrence({
+      automationId: asAutomationId(automationId),
+      enabled: true,
+      nextRunAt: automation.nextRunAt,
+      liveSessionIds: new Set(),
+      now: new Date(Date.parse(automation.nextRunAt) + 1_000),
+    })
+    return { applied, runs: await store.automations.listRuns(asAutomationId(automationId)) }
+  }
+
   async function seedIssue(op: Extract<CoreApiAloneOp, { op: 'issue' }>): Promise<string> {
     if (services === undefined) throw new Error('this core holds no data composition')
     const writer = services.issues.reports.store.serverWriter
@@ -359,6 +407,10 @@ export function coreTestApiAlone(deps: {
       }
       case 'endEffect':
         return (await endEffect(op.effectId)) ?? null
+      case 'automation':
+        return await seedAutomation(op)
+      case 'automationFire':
+        return await fireAutomation(op.automationId)
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

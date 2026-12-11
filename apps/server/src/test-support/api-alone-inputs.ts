@@ -44,6 +44,9 @@ export interface ApiAloneFixtures {
   /** A hibernated claude-code agent of that machine with no conversation to resume, on the issue
    *  `wakeSpawn`: a wake spawns a fresh agent in its place (POD-8388). */
   readonly unresumableAgentId: string
+  /** An enabled one-off automation of the person in `/srv/repo`, fresh sessions, armed for
+   *  {@link API_ALONE_AUTOMATION_RUN_AT}; the harness fires it (POD-8400). */
+  readonly automationId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -426,6 +429,36 @@ const throughRoute = (cases: readonly ApiAloneCase[], tag: string): ApiAloneCase
     }),
   }))
 
+/**
+ * AN ISSUE'S SESSION IS A LAUNCH RECORD (POD-8400): its start or add-session writes one
+ * `session.launch` with the issue, carrying the issue's part (the vetted selection; the issue's
+ * own start also what it wrote, which a failure puts back), and the machine process runs it.
+ */
+const issueLaunch =
+  (firstStart: boolean): NonNullable<ApiAloneCase['expect']> =>
+  ({ answer, added }) => {
+    const launches = (added.effects ?? [])
+      .map((row) => JSON.parse(row) as Record<string, unknown>)
+      .filter((row) => row.kind === 'session.launch')
+    const launch = launches[0]
+    const raw = launch?.input_json
+    const input = (typeof raw === 'string' ? JSON.parse(raw) : raw) as
+      | {
+          spawnAgent?: {
+            issueSession?: { launchSelection?: unknown; issueWorktree?: { issueStart?: true } }
+          }
+        }
+      | undefined
+    const issue = input?.spawnAgent?.issueSession
+    return answer.status === 200 &&
+      launches.length === 1 &&
+      launch?.status === 'succeeded' &&
+      issue?.launchSelection !== undefined &&
+      (issue.issueWorktree?.issueStart === true) === firstStart
+      ? []
+      : [`the issue's session was not one launch record that ran: ${JSON.stringify(launches)}`]
+  }
+
 /** The former shared failure, retained once as an explicit driverless-machine case. */
 export const NO_TERMINAL_DRIVER: ApiAloneCase = {
   name: 'a machine with no advertised terminal runtime driver',
@@ -455,6 +488,51 @@ export const NO_TERMINAL_DRIVER: ApiAloneCase = {
 /** The person's row of a session as a generic record: its id names the person and the session. */
 const rowId = ({ userId, sessionId }: ApiAloneFixtures) =>
   sessionUserStateRowId(asUserId(userId), asSessionId(sessionId))
+
+/** When the fixture automation is armed for: far enough ahead that no job fires it. */
+export const API_ALONE_AUTOMATION_RUN_AT = '2031-01-01T09:00:00.000Z'
+
+/**
+ * AN AUTOMATION RUN'S SESSION IS A LAUNCH RECORD (POD-8400): the fixture automation's occurrence,
+ * fired through each process's own api services as its job does. The run's session is one
+ * `session.launch` naming the run's prompt, which the machine process runs; the prompt is the new
+ * session's first turn, queued for it at the start.
+ */
+export const AUTOMATION_FRESH_RUN: ApiAloneCase = {
+  name: "a due one-off's fresh run",
+  starts: 1,
+  input: ({ automationId }) => automationId,
+  expect: ({ answer, added }) => {
+    const body = answer.body as { applied?: string; runs?: { outcome?: string }[] } | null
+    const launches = (added.effects ?? [])
+      .map((row) => JSON.parse(row) as Record<string, unknown>)
+      .filter((row) => row.kind === 'session.launch')
+    const raw = launches[0]?.input_json
+    const input = (typeof raw === 'string' ? JSON.parse(raw) : raw) as
+      | { spawnAgent?: { wakeMessageId?: string } }
+      | undefined
+    const promptId = input?.spawnAgent?.wakeMessageId
+    const prompts = (added.messages ?? []).filter((row) => promptId && row.includes(promptId))
+    return [
+      ...(answer.status === 200 &&
+      body?.applied === 'applied' &&
+      body.runs?.[0]?.outcome === 'spawned'
+        ? []
+        : [`the occurrence did not spawn: ${JSON.stringify(answer)}`]),
+      ...(launches.length === 1 && launches[0]?.status === 'succeeded' && promptId !== undefined
+        ? []
+        : [`expected one launch that ran, naming the prompt: ${JSON.stringify(launches)}`]),
+      ...(prompts.length === 1
+        ? []
+        : [`expected the run's prompt stored once: ${JSON.stringify(added.messages ?? [])}`]),
+      ...((added.queued_messages ?? []).length === 1
+        ? []
+        : [
+            `expected the prompt queued for the new session: ${JSON.stringify(added.queued_messages ?? [])}`,
+          ]),
+    ]
+  },
+}
 
 /** An automation's creation: a cron one, a one-off, and a schedule the service refuses. */
 const AUTOMATION_CREATES: readonly ApiAloneCase[] = [
@@ -1340,14 +1418,14 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   // own; the harness names them by creation order, so a later read compares them too. A start
   // that answers before its record ran is compared after M (and C) ran it.
   'trpc:issues.start': [
-    { ...byId('start', 'start'), starts: 1 },
+    { ...byId('start', 'start'), starts: 1, expect: issueLaunch(true) },
     // Started already: the projection, nothing spawned again.
     { ...byId('start', 'start_again'), starts: 0 },
     { ...byId('startProposed', 'start_proposed'), starts: 1 },
     { name: 'a task that does not exist', input: () => ({ id: ABSENT_ISSUE }) },
   ],
   'trpc:issues.addSession': [
-    { ...byId('start', 'add_session'), starts: 1 },
+    { ...byId('start', 'add_session'), starts: 1, expect: issueLaunch(false) },
     byId('unstarted', 'add_session_unstarted'),
   ],
   'trpc:issues.addShell': [

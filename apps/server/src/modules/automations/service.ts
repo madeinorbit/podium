@@ -55,9 +55,13 @@ export interface AutomationsDeps {
    * (ADR 12 D9, POD-6594), passed per call.
    */
   ledger: Pick<LedgerWriter, 'commit'>
-  /** SessionLifecycle.createSession, narrowed to what a scheduled spawn needs.
-   *  NOT the `sessions.create` tRPC procedure — that stamps spawnedBy 'user'. */
-  createSession(input: {
+  /**
+   * A FRESH RUN'S SESSION (POD-8400): a `session.launch` record the machine process runs, with
+   * the run's prompt stored as its owner's message ALREADY handed to the session it targets, in
+   * one commit; the start queues the prompt as the session's first turn. Answers the session id
+   * at once. NOT the `sessions.create` tRPC procedure: that stamps spawnedBy 'user'.
+   */
+  spawnSession(input: {
     cwd: string
     machineId: MachineId
     agentKind?: AgentKind
@@ -67,7 +71,8 @@ export interface AutomationsDeps {
     title?: string
     issueId?: IssueId
     ownerUserId: UserId
-  }): Promise<{ sessionId: SessionId }> | { sessionId: SessionId }
+    prompt: { automationId: AutomationId; runId: string; text: string }
+  }): Promise<{ sessionId: SessionId }>
   /** Deliver a run's prompt to a session as its owner's message
    *  ({@link automationPromptSender}, POD-4846). `resume` answers 'unknown
    *  session' / 'no resume ref' without storing anything, so the run falls back
@@ -629,7 +634,9 @@ export class AutomationsService {
    * Both modes deliver the prompt as the owner's message (POD-4846) rather than
    * as an initialPrompt, so every harness gets the turn through the durable
    * queue. Its id derives from the run id and the session, so a replayed run
-   * stores and types it once.
+   * stores and types it once. A fresh session's prompt is stored with its
+   * launch record (POD-8400) and queued by the start, so nothing waits for the
+   * machine here; a launch that does not start fails the message.
    */
   private async spawn(automation: AutomationRow, runId: string): Promise<SessionId> {
     const principal = await this.deps.principalForOwner(automation.ownerUserId)
@@ -657,7 +664,6 @@ export class AutomationsService {
           runId,
           sessionId: previousSessionId,
           text: automation.prompt,
-          resume: true,
         })
         if (resumed.ok) return previousSessionId
         const reason = resumed.reason ?? 'unknown resume failure'
@@ -706,7 +712,7 @@ export class AutomationsService {
       createdByActor: `automation:${automation.id}`,
       createdByOnBehalfOf: automation.ownerUserId,
     })
-    const { sessionId } = await this.deps.createSession({
+    const { sessionId } = await this.deps.spawnSession({
       cwd,
       machineId,
       agentKind,
@@ -716,21 +722,8 @@ export class AutomationsService {
       title: automation.name,
       issueId: issue.id,
       ownerUserId: automation.ownerUserId,
+      prompt: { automationId: automation.id, runId, text: automation.prompt },
     })
-    const queued = await this.deps.deliverPrompt({
-      automationId: automation.id,
-      ownerUserId: automation.ownerUserId,
-      runId,
-      sessionId,
-      text: automation.prompt,
-      resume: false,
-    })
-    if (!queued.ok) {
-      throw new AutomationSpawnError(
-        `session ${sessionId} spawned but the prompt was rejected: ${queued.reason}`,
-        sessionId,
-      )
-    }
     return sessionId
   }
 }

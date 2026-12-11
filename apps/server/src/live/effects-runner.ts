@@ -141,6 +141,8 @@ export class EffectsRunner {
   private readonly live = new Map<string, LiveRun>()
   /** Every dispatch and recovery in flight, so `idle()` can wait for them. */
   private readonly work = new Set<Promise<void>>()
+  /** Each dispatch in flight by record id, so `runNow` joins the one already under way. */
+  private readonly dispatching = new Map<string, Promise<void>>()
   private stopTimer: (() => void) | undefined
   private unsubscribe: (() => void) | undefined
   private sweeping: Promise<void> | undefined
@@ -251,6 +253,17 @@ export class EffectsRunner {
     await Promise.all(runs)
   }
 
+  /**
+   * Run one pending record now, or join its dispatch already under way; resolves once that
+   * dispatch ended. For a run that wrote the record and settles after it (POD-8400: an issue's
+   * start and its session's launch), so the two end in the same order in every process.
+   */
+  async runNow(id: string): Promise<void> {
+    const run = this.dispatch(id)
+    this.track(run)
+    await run
+  }
+
   /** The recovery path. One sweep at a time; a sweep asked for during one joins it. */
   async sweep(): Promise<void> {
     if (this.stopped) return
@@ -344,7 +357,15 @@ export class EffectsRunner {
   }
 
   /** Claim one record and run it. Safe to call any number of times for one id. */
-  private async dispatch(id: string): Promise<void> {
+  private dispatch(id: string): Promise<void> {
+    const inFlight = this.dispatching.get(id)
+    if (inFlight !== undefined) return inFlight
+    const run = this.dispatchOnce(id).finally(() => this.dispatching.delete(id))
+    this.dispatching.set(id, run)
+    return run
+  }
+
+  private async dispatchOnce(id: string): Promise<void> {
     if (this.live.has(id) || this.stopped) return
     const live: LiveRun = { abort: new AbortController(), stop: new AbortController() }
     // Held from before the claim, so a second dispatch in the same tick returns.

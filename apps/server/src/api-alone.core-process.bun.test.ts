@@ -37,6 +37,7 @@ import {
 } from './test-support/api-alone'
 import {
   type ApiAloneFixtures,
+  AUTOMATION_FRESH_RUN,
   NO_TERMINAL_DRIVER,
   WAIT_RECORDS,
 } from './test-support/api-alone-inputs'
@@ -172,6 +173,22 @@ function agentRows(): DrivenRow[] {
       },
     ]),
   ]
+}
+
+/**
+ * POD-8400: an automation's due occurrence fired through each process's own api services, as its
+ * job fires it in the machine process: A's run writes the launch record and its prompt, which M
+ * runs, as C runs its own.
+ */
+function automationRow(): DrivenRow {
+  return {
+    entry: 'job:automation-fires',
+    cases: [AUTOMATION_FRESH_RUN],
+    send: async (to, input) => ({
+      status: 200,
+      body: await to.op({ op: 'automationFire', automationId: String(input) }),
+    }),
+  }
 }
 
 /**
@@ -663,12 +680,16 @@ for (const engine of ENGINES) {
       // POD-8187: an agent of a running session, through A as through C.
       const agentFailures = await harness.drive(agentRows())
       for (const failure of agentFailures) console.info(JSON.stringify(failure))
+      // POD-8400: an automation run's session, from A as from C.
+      const automationFailures = await harness.drive([automationRow()])
+      for (const failure of automationFailures) console.info(JSON.stringify(failure))
       // POD-8164: a record's wait through A ends when the record ends in M, as C's in C.
       const waitAnsweredMs: number[] = []
       const waitFailures = await harness.drive([effectEndsWhileWaiting(harness, waitAnsweredMs)])
       for (const failure of waitFailures) console.info(JSON.stringify(failure))
       expect(drivenFailures).toEqual([])
       expect(agentFailures).toEqual([])
+      expect(automationFailures).toEqual([])
       expect(waitFailures).toEqual([])
       // Each answer came from the change notice, well inside the wake-up's 5 s heal poll.
       expect(waitAnsweredMs).toHaveLength(2)

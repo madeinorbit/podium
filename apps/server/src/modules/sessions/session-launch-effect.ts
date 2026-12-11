@@ -37,6 +37,7 @@
 
 import { type DraftIssueArtifactInput, sessionCommandPlaneInputs } from '@podium/commands'
 import {
+  asMachineId,
   asUserId,
   credentialRefusalCode,
   type MachineId,
@@ -46,11 +47,14 @@ import {
 import { isClientRefusal } from '../../client-error-diagnostics'
 import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { credentialRefusalIn } from '../credentials/refusal-error'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import { applyIssueWorktreeEnd } from '../issues/issue-worktree-end'
 import { sessionCommandCtx } from './command-ctx'
 import { type CreateInput, createSessionNow, resumeSessionNow } from './command-plane'
 import { LAUNCH_FAULT, LAUNCH_REFUSED } from './launch-error'
@@ -63,6 +67,8 @@ export interface SessionLaunchEffectDeps {
   modules(): RegistryModules
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
+  /** Where an issue's session that did not start puts its issue back (POD-8400). */
+  store: SessionStore
 }
 
 export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void {
@@ -181,32 +187,64 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
   }
 
   /**
-   * A WAKE'S SPAWN THAT DID NOT START (POD-8388): the message that woke it was handed to this
-   * session when the record was created. Ended failed or cancelled, the message fails with the
-   * launch's reason. A start queues it in its own commit (`spawnAgentNow`).
+   * A SPAWN THAT DID NOT START (POD-8388, POD-8400). The message handed to this session when the
+   * record was created (a wake's, or an automation run's prompt) fails with the launch's reason;
+   * a start queues it in its own commit (`spawnAgentNow`). An issue's session puts back what the
+   * issue's start wrote, as a start whose work folder was never reached.
    */
-  const settleWake = async (
+  const settleSpawn = async (
     record: EffectRow,
     input: SessionLaunchInput,
     outcome: EffectOutcome,
   ): Promise<EffectOutcome> => {
+    const reason =
+      outcome.status === 'failed'
+        ? outcome.error.message
+        : outcome.status === 'cancelled'
+          ? 'its start was cancelled'
+          : undefined
+    if (reason === undefined) return outcome
     const messageId = input.spawnAgent?.wakeMessageId
-    if (messageId === undefined) return outcome
-    const sessionId = record.target.id as SessionId
-    const messages = deps.modules().messages
-    if (outcome.status === 'failed')
-      await messages.onWakeSpawnFailed(messageId, sessionId, outcome.error.message)
-    else if (outcome.status === 'cancelled')
-      await messages.onWakeSpawnFailed(messageId, sessionId, 'its start was cancelled')
+    if (messageId !== undefined) {
+      await deps
+        .modules()
+        .messages.onWakeSpawnFailed(messageId, record.target.id as SessionId, reason)
+    }
+    // An issue's session always names its machine: the issue's start placed it.
+    const issueWorktree = input.spawnAgent?.issueSession?.issueWorktree
+    const machineId = input.machineId
+    if (
+      issueWorktree !== undefined &&
+      machineId !== undefined &&
+      !(await sessionExists(record.target.id))
+    ) {
+      const writer = deps.modules().sessions.serverWriter
+      await asSystemWrite(
+        async () =>
+          await writer.commit({
+            write: async () =>
+              await applyIssueWorktreeEnd(deps.store, {
+                command: { id: record.id, machineId },
+                write: issueWorktree,
+                end: { kind: 'not-reached' },
+                otherOpenSessions: false,
+                now: new Date().toISOString(),
+              }),
+          }),
+      )
+    }
     return outcome
   }
 
   const executor: EffectExecutor<SessionLaunchInput> = {
     kind: SESSION_LAUNCH_KIND,
-    ready: (_record, input) => reachable(input.machineId),
-    run: async (ctx) => await settleWake(ctx.record, ctx.input, await run(ctx.record, ctx.input)),
+    // An issue's session was placed by the issue's start (POD-8068, POD-8400): its run is a
+    // `session.run` that waits for the machine itself, so it starts the row at once.
+    ready: (_record, input) =>
+      input.spawnAgent?.issueSession !== undefined || reachable(input.machineId),
+    run: async (ctx) => await settleSpawn(ctx.record, ctx.input, await run(ctx.record, ctx.input)),
     recover: async (ctx) =>
-      await settleWake(ctx.record, ctx.input, await recoverLaunch(ctx.record, ctx.input)),
+      await settleSpawn(ctx.record, ctx.input, await recoverLaunch(ctx.record, ctx.input)),
   }
   effects.executors.register(executor)
 
@@ -257,6 +295,7 @@ async function spawnAgentNow(
   input: SessionLaunchInput,
   spawn: NonNullable<SessionLaunchInput['spawnAgent']>,
 ): Promise<SessionSpawnResult> {
+  const issue = spawn.issueSession
   return await modules.sessions.createSession({
     requestTerminalDriver: true,
     sessionId,
@@ -268,6 +307,7 @@ async function spawnAgentNow(
     ...(input.effort !== undefined ? { effort: input.effort } : {}),
     ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
     ...(input.issueId !== undefined ? { issueId: input.issueId } : {}),
+    ...(input.title !== undefined ? { title: input.title } : {}),
     spawnedBy: spawn.spawnedBy,
     ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
     ...(spawn.name !== undefined ? { name: spawn.name } : {}),
@@ -276,6 +316,25 @@ async function spawnAgentNow(
     ...(spawn.agentProfileId !== undefined ? { agentProfileId: spawn.agentProfileId } : {}),
     ...(spawn.credentialId !== undefined ? { credentialId: spawn.credentialId } : {}),
     ...(spawn.concertmaster ? { concertmaster: true } : {}),
+    // AN ISSUE'S SESSION (POD-8400): placed and vetted by the issue's start or add-session.
+    ...(issue !== undefined
+      ? {
+          launchSelection: issue.launchSelection,
+          ...(issue.workFolder !== undefined ? { workFolder: issue.workFolder } : {}),
+          ...(issue.issueWorktree !== undefined ? { issueWorktree: issue.issueWorktree } : {}),
+          ...(issue.transfer !== undefined
+            ? {
+                transfer: {
+                  ...issue.transfer,
+                  sourceRepo: {
+                    ...issue.transfer.sourceRepo,
+                    machineId: asMachineId(issue.transfer.sourceRepo.machineId),
+                  },
+                },
+              }
+            : {}),
+        }
+      : {}),
     // A WAKE'S SPAWN (POD-8388): the message that woke it is the session's first turn, queued in
     // the start's own commit with the row and its run, as a spawn's task is. One it cannot take
     // fails the start, and with it the message.

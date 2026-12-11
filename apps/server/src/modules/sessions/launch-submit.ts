@@ -19,12 +19,19 @@ import {
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { RecordServices } from '../effects/record-services'
 import type { PendingUploadStore } from '../issues/pending-uploads'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import type { CreateInput, ResumeInput } from './command-plane'
 import type { SessionWriter } from './lifecycle'
 import { SESSION_LAUNCH_KIND, type SessionLaunchInput } from './session-launch-kind'
+
+/** An issue's part of a launch, as the record holds it. */
+export type IssueSessionLaunch = NonNullable<
+  NonNullable<SessionLaunchInput['spawnAgent']>['issueSession']
+>
 
 /**
  * What a start answers at once (POD-8365): the session id its `session.launch` record targets,
@@ -191,6 +198,8 @@ export async function createSpawnLaunchInUnit(
 
 /** What a direct spawn names (`MessageGateDeps.spawnSession`): the child as the spawner set it. */
 export interface DirectSpawn {
+  /** The session id the record targets, when the caller minted it: a fresh one otherwise. */
+  readonly sessionId?: SessionId
   readonly ownerUserId: UserId
   readonly cwd: string
   readonly agentKind?: string
@@ -202,13 +211,20 @@ export interface DirectSpawn {
   readonly spawnedBy?: string
   readonly machineId?: string
   readonly name?: string
+  /** The session's title (an automation's name). */
+  readonly title?: string
   readonly workflowRunId?: string
   readonly workflowStepId?: string
   readonly agentProfileId?: string
   readonly credentialId?: CredentialId | null
   readonly concertmaster?: boolean
-  /** The message whose wake spawned it (POD-8388): handed to it, and queued once it starts. */
+  /**
+   * The message handed to it, queued once it starts: a wake's (POD-8388), or an automation run's
+   * prompt (POD-8400).
+   */
   readonly wakeMessageId?: string
+  /** An issue's session (POD-8400): what the issue's start or add-session placed and vetted. */
+  readonly issueSession?: IssueSessionLaunch
 }
 
 /**
@@ -223,7 +239,7 @@ export async function spawnThroughLaunchRecord(
   writer: SessionWriter,
   spawn: DirectSpawn,
 ): Promise<LaunchAccepted> {
-  const sessionId = randomUUID() as SessionId
+  const sessionId = spawn.sessionId ?? (randomUUID() as SessionId)
   const effectId = mintDeviceId('eff_')
   await effects.createInUnit(writer, {
     id: effectId,
@@ -232,6 +248,7 @@ export async function spawnThroughLaunchRecord(
     input: {
       ...(spawn.agentKind ? { agentKind: spawn.agentKind } : {}),
       cwd: spawn.cwd,
+      ...(spawn.title ? { title: spawn.title } : {}),
       ...(spawn.initialPrompt ? { initialPrompt: spawn.initialPrompt } : {}),
       ...(spawn.model ? { model: spawn.model } : {}),
       ...(spawn.effort ? { effort: spawn.effort } : {}),
@@ -248,6 +265,7 @@ export async function spawnThroughLaunchRecord(
         ...(spawn.agentProfileId ? { agentProfileId: spawn.agentProfileId } : {}),
         ...(spawn.credentialId !== undefined ? { credentialId: spawn.credentialId } : {}),
         ...(spawn.wakeMessageId ? { wakeMessageId: spawn.wakeMessageId } : {}),
+        ...(spawn.issueSession ? { issueSession: spawn.issueSession } : {}),
       },
     },
     createdBy: spawn.ownerUserId,
@@ -255,4 +273,45 @@ export async function spawnThroughLaunchRecord(
     actor: spawn.spawnedBy?.startsWith('session:') ? spawn.spawnedBy : spawn.ownerUserId,
   })
   return { sessionId, effectId }
+}
+
+/**
+ * WHETHER A SESSION'S START WAS ASKED FOR (POD-8400), from rows: its row exists, or a
+ * `session.launch` record targets it, in any state. An issue's start and add-session write the
+ * record in their own transaction, and its run writes the row; a record that ended failed was
+ * still asked for (its end put the issue back).
+ */
+export async function sessionStartAsked(
+  store: Pick<SessionStore, 'sessions' | 'effects'>,
+  sessionId: string,
+): Promise<boolean> {
+  if ((await store.sessions.getSession(sessionId as SessionId)) !== undefined) return true
+  return (await sessionLaunchOf(store, sessionId)) !== undefined
+}
+
+/** The id of the `session.launch` record that targets a session, in any state, if one does. */
+export async function sessionLaunchOf(
+  store: Pick<SessionStore, 'effects'>,
+  sessionId: string,
+): Promise<string | undefined> {
+  const onTarget = await store.effects.liveOnTargets([{ kind: 'session', id: sessionId }])
+  if (onTarget.length === 0) return undefined
+  const records = await store.effects.getMany(onTarget.map((record) => record.id))
+  return records.find((record) => record.kind === SESSION_LAUNCH_KIND)?.id
+}
+
+/**
+ * RUN AN ISSUE SESSION'S LAUNCH BEFORE THE START THAT WROTE IT SETTLES (POD-8400). An issue's
+ * start, add-session and filing-with-start write their session's launch record in their own
+ * run; that run then runs it here (or joins its dispatch already under way) before it returns.
+ * The start's record so ends after its session's row exists, and the two records end in that
+ * order in every process.
+ */
+export async function runSessionLaunchNow(
+  deps: { modules(): RegistryModules; store: Pick<SessionStore, 'effects'> },
+  sessionId: string,
+): Promise<void> {
+  const runner = deps.modules().effects?.runner
+  const launch = await sessionLaunchOf(deps.store, sessionId)
+  if (runner !== undefined && launch !== undefined) await runner.runNow(launch)
 }

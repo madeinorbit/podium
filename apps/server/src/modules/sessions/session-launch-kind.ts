@@ -13,7 +13,14 @@
  */
 
 import { draftIssueArtifactInput, sessionCommandPlaneInputs } from '@podium/commands'
-import { CredentialIdField, NewSessionId, type SessionId } from '@podium/model'
+import {
+  CredentialIdField,
+  MachineIdField,
+  NewSessionId,
+  RepoIdField,
+  type SessionId,
+} from '@podium/model'
+import { IssueWorkFolderPlan, IssueWorktreeWrite } from '@podium/protocol/daemon'
 import { z } from 'zod'
 import { checkMachineUse, machineAccessMessage } from '../../machine-access'
 import { defineEffectKind } from '../effects/kinds'
@@ -21,6 +28,43 @@ import { NO_TARGET } from '../sync-write/registry'
 import { rowSessionTarget, storedMachineOwnership } from './session-gate-rows'
 
 export const SESSION_LAUNCH_KIND = 'session.launch'
+
+/**
+ * THE ISSUE'S PART OF A LAUNCH (POD-8400): the issue workflow already placed the session and
+ * vetted its selection, so the run takes these as they are. `StartTransfer` and the work-folder
+ * types are the ones `SessionStart.create` takes.
+ */
+const IssueSessionLaunch = z
+  .object({
+    /** The model and effort the issue resolved, a deliberate `auto` included. */
+    launchSelection: z
+      .object({ model: z.string().min(1), effort: z.string().min(1), forced: z.boolean() })
+      .strict(),
+    /** The issue's planned worktree: the run's first step makes it (POD-8068). */
+    workFolder: IssueWorkFolderPlan.optional(),
+    /** What the issue's start wrote, for the run's end (POD-8068). */
+    issueWorktree: IssueWorktreeWrite.optional(),
+    /** The issue's branch comes from another machine first (POD-8071). */
+    transfer: z
+      .object({
+        sourceRepo: z
+          .object({
+            machineId: MachineIdField,
+            path: z.string().min(1),
+            originUrl: z.string().nullable(),
+            repoId: RepoIdField.nullable(),
+            prefix: z.string().nullable(),
+          })
+          .strict(),
+        commit: z.string().min(1),
+        candidates: z.array(z.string()),
+        targetRepoPath: z.string().min(1).optional(),
+        startByMs: z.number().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
 
 /**
  * The launch input: `sessions.create`'s own schema, without the id (the
@@ -104,6 +148,12 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
          * created; the start queues it as the session's first turn in its own commit.
          */
         wakeMessageId: z.string().min(1).optional(),
+        /**
+         * AN ISSUE'S SESSION (POD-8400): what the issue's start or add-session decided and wrote
+         * in its own transaction with this record. The run starts the session with it; a launch
+         * that ends failed or cancelled puts the issue's worktree columns back.
+         */
+        issueSession: IssueSessionLaunch.optional(),
       })
       .strict()
       .optional(),

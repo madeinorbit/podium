@@ -1,17 +1,46 @@
 import { actorSystem, type SessionId, type SessionMeta, type UserId } from '@podium/model'
 import { automationPromptMessageId } from '../../message-ids'
 import type { MessageDeliveryService } from '../messages/service'
+import type { MessageSender } from '../messages/types'
 import type { MessageWriter } from '../messages/writer'
 
-/** One run's prompt, to the session the run chose. */
+/** One run's prompt, to the session the run chose: the previous run's, woken if it is parked. */
 export interface AutomationPrompt {
   automationId: string
   ownerUserId: UserId
   runId: string
   sessionId: SessionId
   text: string
-  /** Resume mode: the previous run's session, woken if it is parked. */
-  resume: boolean
+}
+
+/** The owner's words, delivered by the automation (see {@link automationPromptSender}). */
+function automationSender(automationId: string, ownerUserId: UserId): MessageSender {
+  return {
+    kind: 'operator',
+    attribution: { actor: actorSystem(`automation:${automationId}`), onBehalfOf: ownerUserId },
+    delegationRef: null,
+  }
+}
+
+/**
+ * A FRESH RUN'S PROMPT (POD-8400), stored in its session's launch commit, ALREADY handed to the
+ * session the launch targets: the start queues it as the session's first turn. The same row a
+ * delivered prompt is (the owner's words, the automation's frame, one id per run and session).
+ */
+export async function recordAutomationLaunchPrompt(
+  deps: { messages: Pick<MessageDeliveryService, 'recordForLaunch'>; writer: MessageWriter },
+  prompt: AutomationPrompt,
+): Promise<string> {
+  return await deps.messages.recordForLaunch(
+    deps.writer,
+    automationSender(prompt.automationId, prompt.ownerUserId),
+    {
+      id: automationPromptMessageId(prompt.runId, prompt.sessionId),
+      sessionId: prompt.sessionId,
+      text: prompt.text,
+      lifecycle: 'wake',
+    },
+  )
 }
 
 export type DeliverAutomationPrompt = (
@@ -47,24 +76,15 @@ export function automationPromptSender(deps: {
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
 }): DeliverAutomationPrompt {
   return async (prompt) => {
-    if (prompt.resume) {
-      const session = await deps.sessionById(prompt.sessionId)
-      if (!session) return { ok: false, reason: 'unknown session' }
-      const parked = session.status === 'hibernated' || session.status === 'exited'
-      if (parked && session.agentKind !== 'shell' && !session.resumable) {
-        return { ok: false, reason: 'no resume ref' }
-      }
+    const session = await deps.sessionById(prompt.sessionId)
+    if (!session) return { ok: false, reason: 'unknown session' }
+    const parked = session.status === 'hibernated' || session.status === 'exited'
+    if (parked && session.agentKind !== 'shell' && !session.resumable) {
+      return { ok: false, reason: 'no resume ref' }
     }
     const r = await deps.messages.send(
       deps.writer,
-      {
-        kind: 'operator',
-        attribution: {
-          actor: actorSystem(`automation:${prompt.automationId}`),
-          onBehalfOf: prompt.ownerUserId,
-        },
-        delegationRef: null,
-      },
+      automationSender(prompt.automationId, prompt.ownerUserId),
       {
         messageId: automationPromptMessageId(prompt.runId, prompt.sessionId),
         to: { kind: 'session', id: prompt.sessionId },

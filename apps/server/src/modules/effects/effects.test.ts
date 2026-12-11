@@ -245,6 +245,58 @@ describe('the trigger runs a record exactly once', () => {
   })
 })
 
+describe('runNow (POD-8400)', () => {
+  it('runs a pending record and resolves once it settled', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    await runner.runNow(id)
+    expect(h.runs).toEqual([id])
+    expect(await statusOf(h, id)).toBe('succeeded')
+  })
+
+  it('joins the dispatch already under way: one run, and it resolves after that run settled', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    let finish: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    h.outcome = async () => {
+      await held
+      return { status: 'succeeded', result: { ok: 1 } }
+    }
+    const swept = runner.sweep()
+    await expect.poll(() => h.runs.length).toBe(1)
+    let joined = false
+    const now = runner.runNow(id).then(() => {
+      joined = true
+    })
+    // A runNow that did not join would have returned by now: the run is still held.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(joined).toBe(false)
+    finish()
+    await now
+    expect(await statusOf(h, id)).toBe('succeeded')
+    await swept
+    await runner.idle()
+    expect(h.runs).toEqual([id])
+  })
+
+  it('a record that already ended is not run again', async () => {
+    const h = await harness()
+    const runner = await manualRunner(h)
+    const id = newId()
+    appliedReply(await submit(h.o, createEnv(id)))
+    await runner.runNow(id)
+    await runner.runNow(id)
+    expect(h.runs).toEqual([id])
+  })
+})
+
 describe('the recovery sweep', () => {
   it('re-dispatches a pending record whose trigger was lost', async () => {
     const h = await harness()

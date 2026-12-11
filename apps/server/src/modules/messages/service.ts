@@ -2186,6 +2186,24 @@ export class MessageDeliveryService {
     )
   }
 
+  /**
+   * A MESSAGE FOR A SESSION ITS LAUNCH WILL START (POD-8400): an automation run's prompt, under
+   * its own id, from `from`. Stored ALREADY handed to the session the `session.launch` record
+   * targets, in the record's commit; the start queues it as the session's first turn
+   * ({@link handOnToSpawned}), and a launch that does not start fails it
+   * ({@link onWakeSpawnFailed}). A repeat stores nothing new.
+   */
+  async recordForLaunch(
+    writer: MessageWriter,
+    from: MessageSender,
+    input: { id: string; sessionId: SessionId; text: string; lifecycle: MessageLifecycle },
+  ): Promise<string> {
+    return await this.recordPrompt(writer, from, input.sessionId, input.text, undefined, {
+      id: input.id,
+      lifecycle: input.lifecycle,
+    })
+  }
+
   /** Store a session's task prompt from `from`, ALREADY handed to the session:
    *  the start path queues it itself, so the sweep must never push it again. */
   private async recordPrompt(
@@ -2194,8 +2212,12 @@ export class MessageDeliveryService {
     sessionId: SessionId,
     text: string,
     attachments?: readonly RuntimeAttachmentRef[],
+    as: { id: string; lifecycle: MessageLifecycle } = {
+      id: spawnPromptMessageId(sessionId),
+      lifecycle: 'wait',
+    },
   ): Promise<string> {
-    const id = spawnPromptMessageId(sessionId)
+    const { id } = as
     const authority = await this.authorityOf(from)
     const at = this.deps.now()
     const prompt: MessageRow = {
@@ -2212,7 +2234,7 @@ export class MessageDeliveryService {
       toId: sessionId,
       kind: 'message',
       urgency: 'next-turn',
-      lifecycle: 'wait',
+      lifecycle: as.lifecycle,
       body: text,
       ...(attachments?.length ? { attachments } : {}),
       expiresAt: null,

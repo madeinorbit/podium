@@ -93,6 +93,8 @@ async function settled(o: Oracle, id: string) {
     const status = (await o.store.effects.get(id))?.status
     return status !== undefined && status !== 'pending' && status !== 'running'
   }, `effect ${id} to settle`)
+  // The session it asked for is a `session.launch` record of its own (POD-8400): run it too.
+  await settledEffects(o.store, o.reg.modules.effects?.runner)
   return await o.store.effects.get(id)
 }
 
@@ -100,13 +102,9 @@ async function settled(o: Oracle, id: string) {
 async function reattach(o: Oracle): Promise<void> {
   const machineId = o.machineId
   o.reg.gateway.detachDaemon(machineId)
-  await attachCommandDaemon(
-    o.reg,
-    machineId,
-    (msg: ControlMessage) => {
-      o.daemon.push(msg)
-    },
-  )
+  await attachCommandDaemon(o.reg, machineId, (msg: ControlMessage) => {
+    o.daemon.push(msg)
+  })
   await reportInventory(o)
 }
 

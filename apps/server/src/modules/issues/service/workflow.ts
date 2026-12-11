@@ -343,7 +343,10 @@ export class IssueGitWorkflowModule {
 
   /**
    * Starting a started issue (a worktree and any session, live or not) is a
-   * deliberate no-op: its projection. But a caller who passed an explicit
+   * deliberate no-op: its projection. A start whose session's launch record still waits for
+   * its machine (POD-8400) has no session row yet; its planned worktree is pending until the
+   * run reports or the launch's failure puts the issue back, so the pending mark counts as
+   * started. But a caller who passed an explicit
    * --model/--effort asked for something this no-op will not do, and accepting
    * it in silence is the same failure one level up: the operator sees `started
    * #n` and believes the choice landed. Refuse, and name what does work.
@@ -353,7 +356,8 @@ export class IssueGitWorkflowModule {
     row: IssueRow,
     opts?: IssueStartOptions,
   ): Promise<IssueStartResult | undefined> {
-    if (!row.worktreePath || (await this.store.factsFor(row)).length === 0) return undefined
+    if (!row.worktreePath) return undefined
+    if (!row.worktreePendingSince && (await this.store.factsFor(row)).length === 0) return undefined
     if (opts?.model || opts?.effort || opts?.agentProfile || opts?.credential) {
       throw new IssueRefusal(
         `#${row.seq} is already started — --model/--effort/--profile/--credential apply only to the session start spawns. ` +

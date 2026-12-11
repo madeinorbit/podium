@@ -16,6 +16,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
+import { settledEffects } from '../../test-support/effects'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
@@ -81,9 +82,10 @@ async function newIssue(r: Reg, title = 'Planned'): Promise<IssueId> {
   return issue.id
 }
 
-/** Start the issue: the row write, the session and its run, nothing else. */
+/** Start the issue: the row write, the session's launch record run (POD-8400), and its run. */
 async function start(r: Reg, id: IssueId): Promise<{ sessionId: SessionId; runId: string }> {
   const started = await r.reg.modules.issues.gitWorkflow.start(id)
+  await settledEffects(r.store, r.reg.modules.effects?.runner)
   const sessionId = asSessionId(String((started as { agentId?: string }).agentId))
   return { sessionId, runId: firstStartRunId(sessionId) }
 }

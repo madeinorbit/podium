@@ -43,17 +43,18 @@ import {
   type MachineId,
   NewIssueId,
   NewSessionId,
-  type SessionId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import { runSessionLaunchNow, sessionStartAsked } from '../sessions/launch-submit'
 import { NO_LONGER_ALLOWED } from '../sessions/lifecycle-wish'
 import { NO_TARGET } from '../sync-write/registry'
 import type { IssueCaller } from './command-ctx'
@@ -117,6 +118,8 @@ export const issueStartKind = defineEffectKind<IssueStartInput>({
 export interface IssueStartEffectDeps {
   modules(): RegistryModules
   users: Pick<UsersRepository, 'get'>
+  /** Whether the agent's start was asked for: its session row, or its `session.launch` record. */
+  store: Pick<SessionStore, 'sessions' | 'effects'>
 }
 
 /** A definitive answer from the family's checks, not a fault. */
@@ -138,8 +141,9 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     const row = await deps.modules().issues.reports.getMeta(id)
     return row !== null && row.id === id
   }
-  const sessionExists = async (id: string) =>
-    await deps.modules().sessions.sessionRowExists(id as SessionId)
+  // The issue's start writes its agent's launch record in its transaction (POD-8400): the
+  // record, or the row its run wrote, means the agent was asked for.
+  const sessionExists = async (id: string) => await sessionStartAsked(deps.store, id)
 
   /** The writer as they are now, as the issue family's caller. */
   const writerOf = async (record: EffectRow): Promise<IssueCaller | undefined> => {
@@ -203,6 +207,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     if (!(await sessionExists(sessionId))) {
       return failed(ISSUE_START_PROPOSED, PROPOSED_MESSAGE)
     }
+    // Its agent's launch, written by the filing, ends before this record does.
+    await runSessionLaunchNow(deps, sessionId)
     const stageRefused = stage === undefined ? undefined : await moveTo(caller, issueId, stage)
     return {
       status: 'succeeded',

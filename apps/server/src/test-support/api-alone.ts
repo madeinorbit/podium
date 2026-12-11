@@ -62,6 +62,7 @@ import { appRouter } from '../router'
 import { startApiAloneCloud } from './api-alone-cloud'
 import { API_ALONE_FIRST_FRAMES, apiAloneDaemon } from './api-alone-daemon'
 import {
+  API_ALONE_AUTOMATION_RUN_AT,
   API_ALONE_INPUTS,
   API_ALONE_ISSUES,
   API_ALONE_OFFER_AT,
@@ -980,6 +981,12 @@ export async function startApiAlone(
         issueId: issues.wakeSpawn,
       },
     })
+    // A one-off automation the harness fires through each process's api services (POD-8400).
+    const automationId = (await world.apiAlone(M, {
+      op: 'automation',
+      repoPath: '/srv/repo',
+      runAt: API_ALONE_AUTOMATION_RUN_AT,
+    })) as string
     const columnSessionId = await live('ac')
     const onIssue = new Map<ApiAloneIssue, string>()
     for (const name of ISSUES_WITH_A_SESSION) onIssue.set(name, await live('ai', issues[name]))
@@ -1093,6 +1100,7 @@ export async function startApiAlone(
       mailShellId,
       parkedMailShellId,
       unresumableAgentId,
+      automationId,
       columnSessionId,
       movableSessionId,
       issues,

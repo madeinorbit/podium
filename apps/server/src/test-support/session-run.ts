@@ -16,6 +16,7 @@ import {
 } from '@podium/protocol/daemon'
 import { vi } from 'vitest'
 import { cancelMachineCommand, getMachineCommand } from '../modules/machine-commands'
+import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
 import type { SessionRegistry } from '../relay'
 import type { EffectRow } from '../store/effects'
 import { reportToServer } from './machine-reports'
@@ -376,6 +377,25 @@ export async function followIssueStart<A>(
   const row = await endOfStart(registry, effectId, timeoutMs)
   if (row.status !== 'succeeded') {
     throw new Error(row.error?.message ?? `the start ${effectId} ended ${row.status}`)
+  }
+  // The issue's session is a `session.launch` record of its own (POD-8400): followed too.
+  const started = row.result as { agentId?: unknown; sessionId?: unknown } | null
+  const sessionId =
+    started?.agentId ??
+    started?.sessionId ??
+    (row.input as { sessionId?: unknown } | null)?.sessionId
+  if (typeof sessionId === 'string') {
+    const store = registry.sessionStore
+    const onTarget = await store.effects.liveOnTargets([{ kind: 'session', id: sessionId }])
+    const launch = (await store.effects.getMany(onTarget.map((r) => r.id))).find(
+      (r) => r.kind === SESSION_LAUNCH_KIND,
+    )
+    if (launch !== undefined) {
+      const ended = await endOfStart(registry, launch.id, timeoutMs)
+      if (ended.status !== 'succeeded') {
+        throw new Error(ended.error?.message ?? `the launch ${launch.id} ended ${ended.status}`)
+      }
+    }
   }
   return { ...(answer as object), ...(row.result as object | null) } as A
 }

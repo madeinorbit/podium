@@ -57,13 +57,13 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
   // The effect kinds: each family registers its executors. An issue's git actions are machine
   // commands with no executor (POD-8067).
   // The issue commands that act on machines (POD-6414).
-  registerIssueWorkEffects({ modules, users: store.users })
+  registerIssueWorkEffects({ modules, users: store.users, store })
   // Adding, publishing and removing an issue's artifacts (POD-6420).
   registerIssueArtifactEffects({ modules, users: store.users })
   // Filing a task and starting its first agent at once (POD-6410).
-  registerIssueStartEffect({ modules, users: store.users })
+  registerIssueStartEffect({ modules, users: store.users, store })
   // Starting a session is an effect record too (POD-6398).
-  registerSessionLaunchEffect({ modules, users: store.users })
+  registerSessionLaunchEffect({ modules, users: store.users, store })
   // An agent's approval request is an effect record with a human gate (POD-6674).
   deps.executors.register(deps.approvals.executor())
   // Answering an agent's question, every way Podium answers (POD-6415).

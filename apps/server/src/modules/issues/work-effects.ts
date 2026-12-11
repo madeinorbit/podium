@@ -89,6 +89,7 @@ import {
   writerPrincipalNow,
   writingAgentOf,
 } from '../effects/writer'
+import { runSessionLaunchNow, sessionStartAsked } from '../sessions/launch-submit'
 import { storedMachineOwnership } from '../sessions/session-gate-rows'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller } from './command-ctx'
@@ -231,6 +232,8 @@ export interface IssueWorkEffectDeps {
   modules(): RegistryModules
   /** The writer's account as it is now. */
   readonly users: Pick<UsersRepository, 'get'>
+  /** Whether a spawn was asked for: its session row, or its `session.launch` record. */
+  readonly store: Pick<SessionStore, 'sessions' | 'effects'>
 }
 
 function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
@@ -282,7 +285,7 @@ async function requireIssueMachineUse(
  * Undefined when the writer may no longer act. Shared with the artifact effects.
  */
 export async function effectWriterOf(
-  deps: IssueWorkEffectDeps,
+  deps: Pick<IssueWorkEffectDeps, 'modules' | 'users'>,
   record: EffectRow,
 ): Promise<IssueCaller | undefined> {
   const principal = await writerPrincipalNow(deps.modules(), deps.users, record)
@@ -359,8 +362,9 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     }
   }
 
-  const sessionExists = async (id: string) =>
-    await deps.modules().sessions.sessionRowExists(id as SessionId)
+  // The start or add-session wrote the session's launch record in its transaction (POD-8400):
+  // the record, or the row its run wrote, means it got that far.
+  const sessionExists = async (id: string) => await sessionStartAsked(deps.store, id)
 
   /** Run one issue command's own handler as the writer, with the issue as its id. */
   const runHandler = async (
@@ -399,14 +403,17 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
     if (caller === undefined) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
     if (!(await mayUseIssueMachine(record, caller)))
       return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
-    return await runHandler(record, caller, name, input)
+    const outcome = await runHandler(record, caller, name, input)
+    // Its session's launch, written by that run, ends before this record does.
+    if (outcome.status === 'succeeded') await runSessionLaunchNow(deps, input.sessionId)
+    return outcome
   }
 
   const spawnRecover = async (sessionId: string): Promise<EffectOutcome> =>
     (await sessionExists(sessionId))
       ? { status: 'succeeded', result: { sessionId } }
-      : // The session row, its run and the issue's planned worktree are written in one
-        // transaction (POD-8068): no row means nothing was written.
+      : // The session's launch record and the issue's planned worktree are written in one
+        // transaction (POD-8068, POD-8400): neither means nothing was written.
         failed('interrupted', 'The server stopped before the session started; nothing was started.')
 
   const begin: EffectExecutor<IssueBeginInput> = {

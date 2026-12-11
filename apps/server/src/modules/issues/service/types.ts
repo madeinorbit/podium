@@ -223,9 +223,11 @@ export interface IssueDeps {
    *  instance's. Omitted means workspace defaults, with no member's personal
    *  overlay. Launches resolve their member through IssueStore.settingsFor. */
   getSettings(forUser?: UserId): Promise<PodiumSettings>
-  /** Spawn a session in the issue's worktree. `initialPrompt` hands the agent its
-   *  first prompt at spawn (argv for capable agents, draft-seed fallback otherwise —
-   *  resolved inside createSession), which is the race-free way to start the work.
+  /** Spawn a session in the issue's worktree: a `session.launch` record in the caller's
+   *  transaction (POD-8400), which the machine process runs; the answer names the session id
+   *  it targets and the machine. `initialPrompt` hands the agent its first prompt at spawn
+   *  (argv for capable agents, draft-seed fallback otherwise, resolved when the run starts
+   *  it), which is the race-free way to start the work.
    *  `spawnedBy` records provenance (issue #60): issue workflow calls preserve
    *  their exact initiating session/operator when known, with `issue:<id>` as the
    *  legacy direct-service fallback. */

@@ -21,7 +21,6 @@ import type { InteractionServiceDeps } from './modules/interactions/service'
 import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
 import type { MessageDeliveryDeps } from './modules/messages/service'
-import type { SessionLifecycle } from './modules/sessions/lifecycle'
 import type { RegistryModules } from './relay'
 
 /** The tasks that resolve a port (design POD-8105, section 8.1), and the owners outside it. */
@@ -112,9 +111,8 @@ export function openPorts<P extends PortGroup<P>>(
 // a group (or its rows) in one diff, and the machine process binds a group to one object.
 // ---------------------------------------------------------------------------
 
-/** Starting a session, and what a start reads of the machine process. */
+/** What a start reads of the machine process. A start itself is a `session.launch` record. */
 export interface SessionRunPorts {
-  readonly createSession: SessionLifecycle['createSession']
   /** The repository a machine already has at `repoPath` (the workspace service). */
   readonly findRepoOnMachine: NonNullable<IssueDeps['findRepoOnMachine']>
 }
@@ -175,7 +173,6 @@ export interface ApiPortGroups {
 export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
   return {
     sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
-      createSession: true,
       findRepoOnMachine: true,
     }),
     sessionInbox: openPorts<SessionInboxPorts>('sessionInbox', workspaceId, {
@@ -215,13 +212,6 @@ const row = (
  * without a row, or a row names no port.
  */
 export const API_PORTS: readonly ApiPortRow[] = [
-  row(
-    'sessionRuns',
-    'createSession',
-    'POD-8167',
-    'the session lifecycle: placement, the launch, the PTY. Reached only from the machine process since POD-8161: the issue start and add-session runs, a mail wake that spawns, an automation (issues, messages, automations)',
-    'a session.launch record the machine process runs',
-  ),
   row(
     'sessionRuns',
     'findRepoOnMachine',

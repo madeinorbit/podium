@@ -31,6 +31,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
+import { settledEffects } from '../../test-support/effects'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
@@ -154,9 +155,10 @@ async function newIssue(r: Reg, machineId: MachineId = TARGET): Promise<IssueId>
   return issue.id
 }
 
-/** Start the issue: rows only. */
+/** Start the issue: rows only, the session's launch record run (POD-8400). */
 async function start(r: Reg, id: IssueId): Promise<SessionId> {
   const started = await r.reg.modules.issues.gitWorkflow.start(id)
+  await settledEffects(r.store, r.reg.modules.effects?.runner)
   return asSessionId(String((started as { agentId?: string }).agentId))
 }
 

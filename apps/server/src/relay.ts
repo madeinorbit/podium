@@ -3560,7 +3560,6 @@ export class SessionRegistry {
     this.apiPorts = ports
     data.services.machineQueries.bindLive(machineQueries)
     ports.sessionRuns.bind({
-      createSession: (input) => sessionsSvc.createSession(input),
       findRepoOnMachine: async (repoPath, machineId) =>
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
     })

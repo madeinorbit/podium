@@ -6,6 +6,7 @@ import {
   BUILTIN_HARNESS_KINDS,
   firstAdminMemberId,
   type Inventory,
+  type UserId,
 } from '@podium/model'
 import { automationOccurrenceRunId } from '@podium/protocol'
 import { Ledger } from '@podium/sync'
@@ -196,7 +197,6 @@ async function harness(
   opts: {
     live?: string[]
     spawnThrows?: boolean
-    queueOk?: boolean
     resumeOk?: boolean
     resumeReason?: string
     homePath?: string | null
@@ -241,19 +241,33 @@ async function harness(
     now: () => clock.getTime(),
     transact: async (fn) => await store.transact(fn),
   })
-  const createSession = vi.fn(async (_input: { cwd: string }) => {
-    if (opts.spawnThrows) throw new Error('no daemon for that machine')
-    n += 1
-    return { sessionId: asSessionId(`sess_${n}`) }
-  })
-  // One port for both modes (POD-4846): a fresh run's prompt and a resume.
-  const deliverPrompt = vi.fn(async (p: AutomationPrompt) =>
-    p.resume
-      ? { ok: opts.resumeOk ?? true, ...(opts.resumeReason ? { reason: opts.resumeReason } : {}) }
-      : { ok: opts.queueOk ?? true, reason: 'no resume ref' },
+  // A fresh run's session and its prompt, in one launch (POD-8400).
+  const spawnSession = vi.fn(
+    async (_input: {
+      cwd: string
+      ownerUserId: UserId
+      prompt: Omit<AutomationPrompt, 'ownerUserId' | 'sessionId'>
+    }) => {
+      if (opts.spawnThrows) throw new Error('no daemon for that machine')
+      n += 1
+      return { sessionId: asSessionId(`sess_${n}`) }
+    },
   )
-  const prompts = (resume: boolean) =>
-    deliverPrompt.mock.calls.map(([p]) => p).filter((p) => p.resume === resume)
+  // A resume's prompt, to the previous run's session (POD-4846).
+  const deliverPrompt = vi.fn(async (_p: AutomationPrompt) => ({
+    ok: opts.resumeOk ?? true,
+    ...(opts.resumeReason ? { reason: opts.resumeReason } : {}),
+  }))
+  const freshPrompts = async (): Promise<AutomationPrompt[]> => {
+    const out: AutomationPrompt[] = []
+    for (const [index, [input]] of spawnSession.mock.calls.entries()) {
+      const spawned = spawnSession.mock.results[index]
+      if (spawned?.type !== 'return') continue
+      const { sessionId } = await spawned.value
+      out.push({ ...input.prompt, ownerUserId: input.ownerUserId, sessionId })
+    }
+    return out
+  }
   const createIssue = vi.fn((_input: { repoPath: string; machineId: typeof machineId }) => ({
     id: asIssueId(`iss_${++issueN}`),
   }))
@@ -263,7 +277,7 @@ async function harness(
       store: store.automations,
       machines,
       ledger: writer,
-      createSession,
+      spawnSession,
       deliverPrompt,
       createIssue,
       liveSessionIds: () => new Set((opts.live ?? []).map(asSessionId)),
@@ -279,10 +293,10 @@ async function harness(
     machineId,
     service,
     ledger,
-    createSession,
+    spawnSession,
     deliverPrompt,
-    freshPrompts: () => prompts(false),
-    resumePrompts: () => prompts(true),
+    freshPrompts,
+    resumePrompts: () => deliverPrompt.mock.calls.map(([p]) => p),
     createIssue,
     setNow: (d: Date) => {
       clock = d
@@ -434,12 +448,11 @@ describe('AutomationsService.tick — spawn', () => {
         runId: expect.stringMatching(/^arun_/),
         sessionId: asSessionId('sess_sleeping'),
         text: 'Continue the queued work.',
-        resume: true,
       },
     ])
     expect(h.createIssue).not.toHaveBeenCalled()
-    expect(h.createSession).not.toHaveBeenCalled()
-    expect(h.freshPrompts()).toEqual([])
+    expect(h.spawnSession).not.toHaveBeenCalled()
+    expect(await h.freshPrompts()).toEqual([])
     expect(await h.service.runs(a.id)).toHaveLength(1)
     expect((await h.service.runs(a.id))[0]).toMatchObject({
       outcome: 'spawned',
@@ -509,7 +522,7 @@ describe('AutomationsService.tick — spawn', () => {
     h.setNow(new Date(runAt.getTime() + 1_000))
     await h.service.tick()
 
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect(h.createIssue).not.toHaveBeenCalled()
     const [run] = await h.service.runs(a.id)
     expect(run).toMatchObject({ outcome: 'error', sessionId: null })
@@ -534,7 +547,7 @@ describe('AutomationsService.tick — spawn', () => {
     await h.service.tick()
 
     expect(h.createIssue).not.toHaveBeenCalled()
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect((await h.service.runs(a.id))[0]).toMatchObject({
       outcome: 'error',
       sessionId: asSessionId('sess_deleted'),
@@ -549,8 +562,8 @@ describe('AutomationsService.tick — spawn', () => {
     h.setNow(new Date(2026, 6, 15, 9, 0, 30)) // 30s after tomorrow's occurrence
     await h.service.tick()
 
-    expect(h.createSession).toHaveBeenCalledTimes(1)
-    const spawn = h.createSession.mock.calls[0]![0] as Record<string, unknown>
+    expect(h.spawnSession).toHaveBeenCalledTimes(1)
+    const spawn = h.spawnSession.mock.calls[0]![0] as Record<string, unknown>
     expect(spawn.cwd).toBe('/repos/podium')
     expect(spawn.spawnedBy).toBe(`automation:${a.id}`)
     expect(spawn.agentKind).toBe('claude-code')
@@ -569,10 +582,10 @@ describe('AutomationsService.tick — spawn', () => {
       createdByActor: `automation:${a.id}`,
       createdByOnBehalfOf: firstAdminMemberId(),
     })
-    // The prompt is NEVER handed to createSession: initialPrompt is argv-only and
-    // silently becomes a draft on opencode/cursor.
+    // The prompt is NEVER the session's initialPrompt: that is argv-only and silently
+    // becomes a draft on opencode/cursor. It is the owner's message, stored with the launch.
     expect(spawn.initialPrompt).toBeUndefined()
-    expect(h.freshPrompts()).toEqual([
+    expect(await h.freshPrompts()).toEqual([
       {
         automationId: a.id,
         ownerUserId: firstAdminMemberId(),
@@ -580,7 +593,6 @@ describe('AutomationsService.tick — spawn', () => {
         runId: expect.stringMatching(/^arun_/),
         sessionId: asSessionId('sess_1'),
         text: 'Run the test suite and report.',
-        resume: false,
       },
     ])
 
@@ -655,7 +667,7 @@ describe('AutomationsService.tick — spawn', () => {
       now: new Date(2026, 6, 15, 9, 0, 10),
     })
     expect(result).toBe('applied')
-    expect(h.createSession).toHaveBeenCalled()
+    expect(h.spawnSession).toHaveBeenCalled()
     const run = await h.store.automations.getRun(runId)
     expect(run?.outcome).toBe('spawned')
     expect(run?.detail).not.toBe('reserved')
@@ -672,7 +684,7 @@ describe('AutomationsService.tick — spawn', () => {
     await h.service.tick()
     await h.service.tick()
     expect(h.createIssue).not.toHaveBeenCalled()
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect(h.deliverPrompt).not.toHaveBeenCalled()
     expect(await h.service.runs(a.id)).toEqual([])
     expect((await h.store.automations.get(a.id))?.nextRunAt).toBe(armed)
@@ -711,7 +723,7 @@ describe('AutomationsService.tick — spawn', () => {
 
     expect(result).toBe('applied')
     expect(h.createIssue).not.toHaveBeenCalled()
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect(h.deliverPrompt).not.toHaveBeenCalled()
     expect(await h.store.automations.getRun(runId)).toMatchObject({
       outcome: 'error',
@@ -736,8 +748,8 @@ describe('AutomationsService.tick — spawn', () => {
     await h.service.tick()
 
     expect(h.createIssue).toHaveBeenCalledTimes(1)
-    expect(h.createSession).toHaveBeenCalledTimes(1)
-    expect(h.freshPrompts()).toHaveLength(1)
+    expect(h.spawnSession).toHaveBeenCalledTimes(1)
+    expect(await h.freshPrompts()).toHaveLength(1)
     expect(h.resumePrompts()).toMatchObject([
       {
         sessionId: asSessionId('sess_1'),
@@ -768,7 +780,7 @@ describe('AutomationsService.tick — spawn', () => {
 
     expect(h.resumePrompts()).toHaveLength(1)
     expect(h.createIssue).toHaveBeenCalledTimes(2)
-    expect(h.createSession).toHaveBeenCalledTimes(2)
+    expect(h.spawnSession).toHaveBeenCalledTimes(2)
     expect((await h.service.runs(a.id)).map((run) => run.sessionId)).toEqual(['sess_2', 'sess_1'])
   })
 
@@ -780,7 +792,7 @@ describe('AutomationsService.tick — spawn', () => {
     await daily(h, { repoPath: null })
     h.setNow(new Date(2026, 6, 15, 9, 1))
     await h.service.tick()
-    expect(h.createSession).toHaveBeenCalledWith(
+    expect(h.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: homePath, machineId: h.machineId }),
     )
     expect(h.createIssue).toHaveBeenCalledWith(
@@ -818,7 +830,7 @@ describe('AutomationsService.tick — spawn', () => {
       machineId: h.machineId,
     })
     await expect(home.mock.results[0]!.value).rejects.toBeInstanceOf(MachineHomeUnavailableError)
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect(h.createIssue).not.toHaveBeenCalled()
     expect((await h.service.runs(a.id))[0]).toMatchObject({
       outcome: 'error',
@@ -831,7 +843,7 @@ describe('AutomationsService.tick — spawn', () => {
     await daily(h)
     h.setNow(new Date(2026, 6, 14, 23, 0))
     await h.service.tick()
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect(await h.service.runs((await h.service.list())[0]!.id)).toEqual([])
   })
 })
@@ -854,7 +866,7 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
     h.setNow(new Date(2026, 6, 17, 9, 30))
     await h.service.tick()
     // The overdue occurrence is > 1h late → recorded as missed, NOT spawned.
-    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.spawnSession).not.toHaveBeenCalled()
     expect((await h.service.runs(a.id)).map((r) => r.outcome)).toEqual(['missed'])
     // …and it is re-armed to the very next occurrence (10:00 the same day).
     expect((await h.store.automations.get(a.id))!.nextRunAt).toBe(iso(new Date(2026, 6, 17, 10, 0)))
@@ -862,7 +874,7 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
     // The next tick, once that occurrence comes due, spawns exactly once.
     h.setNow(new Date(2026, 6, 17, 10, 0, 5))
     await h.service.tick()
-    expect(h.createSession).toHaveBeenCalledTimes(1)
+    expect(h.spawnSession).toHaveBeenCalledTimes(1)
     expect((await h.service.runs(a.id)).map((r) => r.outcome)).toEqual(['spawned', 'missed'])
   })
 
@@ -879,7 +891,7 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
       store: h.store.automations,
       machines: h.machines,
       ledger: testLedgerWriter(h.ledger),
-      createSession: live.createSession,
+      spawnSession: live.spawnSession,
       deliverPrompt: live.deliverPrompt,
       createIssue: live.createIssue,
       liveSessionIds: () => new Set([asSessionId('sess_1')]),
@@ -888,7 +900,7 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
       now: () => new Date(2026, 6, 16, 9, 0, 10),
     })
     await service.tick()
-    expect(live.createSession).not.toHaveBeenCalled()
+    expect(live.spawnSession).not.toHaveBeenCalled()
     const runs = await service.runs(a.id)
     expect(runs[0]).toMatchObject({ outcome: 'skipped_overlap', sessionId: null })
     expect(runs[0]!.detail).toContain('sess_1')
@@ -906,16 +918,6 @@ describe('AutomationsService.tick — the missed / overlap / error policy', () =
     expect(run!.detail).toContain('no daemon')
     // Still armed for tomorrow — an erroring run never disables the automation.
     expect((await h.store.automations.get(a.id))!.nextRunAt).toBe(iso(new Date(2026, 6, 16, 9, 0)))
-  })
-
-  it('a session that spawns but rejects the prompt is an error, not a silent success', async () => {
-    const h = await harness({ queueOk: false })
-    const a = await daily(h)
-    h.setNow(new Date(2026, 6, 15, 9, 0, 10))
-    await h.service.tick()
-    const [run] = await h.service.runs(a.id)
-    expect(run).toMatchObject({ outcome: 'error', sessionId: asSessionId('sess_1') })
-    expect(run!.detail).toContain('sess_1')
   })
 })
 

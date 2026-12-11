@@ -35,6 +35,7 @@ import {
   type MachineId,
   mintDeviceId,
   type SessionId,
+  terminalRuntimeDriver,
   type UpdateChannel,
   type UserId,
 } from '@podium/model'
@@ -70,7 +71,7 @@ import { MachineRoleRequired } from './machine-role-required'
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
-import { automationPromptSender } from './modules/automations/prompt'
+import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
@@ -940,36 +941,54 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     getSettings: async (forUser) =>
       forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
     complete: async (input) => await ports.modelCalls.call.complete(input),
-    spawnSession: async (o) =>
-      await ports.sessionRuns.call.createSession({
-        requestTerminalDriver: true,
+    // AN ISSUE'S SESSION IS A LAUNCH RECORD (POD-8400), written in the start's or add-session's
+    // own transaction with the issue: the machine process runs it, in no process the request.
+    spawnSession: async (o) => {
+      if (o.model === undefined || o.effort === undefined || o.machineId === undefined)
+        throw new Error('an issue session names its machine, model and effort')
+      // The start refuses, with the issue untouched, a machine that runs no terminal for the
+      // agent: the launch would fail on it (the machine row, as the launch reads it).
+      if (o.agentKind && o.agentKind !== 'shell') {
+        const machine = await store.machines.getMachine(o.machineId)
+        if (!terminalRuntimeDriver(machine, o.agentKind as AgentKind))
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `machine ${o.machineId} has no advertised terminal runtime driver for ${o.agentKind}`,
+          })
+      }
+      const spawned = await spawnThroughLaunchRecord(effects, writes.system('issues.server'), {
         ...(o.sessionId ? { sessionId: o.sessionId } : {}),
+        ownerUserId: o.ownerUserId ?? (await soleMemberFor(store.users, 'an issue session')),
         cwd: o.cwd,
-        agentKind: o.agentKind as AgentKind,
+        ...(o.agentKind ? { agentKind: o.agentKind } : {}),
         ...(o.issueId ? { issueId: o.issueId } : {}),
-        ...(o.model !== undefined ? { model: o.model } : {}),
-        ...(o.effort !== undefined ? { effort: o.effort } : {}),
-        // Issue workflow already resolved both fields, including deliberate auto.
-        ...(o.model !== undefined && o.effort !== undefined
-          ? {
-              launchSelection: {
-                model: o.model,
-                effort: o.effort,
-                forced: o.forceUnknownModel === true,
-              },
-            }
-          : {}),
+        model: o.model,
+        effort: o.effort,
         ...(o.forceUnknownModel ? { forceUnknownModel: true } : {}),
         ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
         ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
-        ...(o.machineId ? { machineId: o.machineId } : {}),
-        ...(o.ownerUserId ? { ownerUserId: o.ownerUserId } : {}),
+        machineId: o.machineId,
         ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
         ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
-        ...(o.workFolder ? { workFolder: o.workFolder } : {}),
-        ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
-        ...(o.transfer ? { transfer: o.transfer } : {}),
-      }),
+        issueSession: {
+          // The issue resolved both, a deliberate `auto` included.
+          launchSelection: {
+            model: o.model,
+            effort: o.effort,
+            forced: o.forceUnknownModel === true,
+          },
+          ...(o.workFolder ? { workFolder: o.workFolder } : {}),
+          ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
+          ...(o.transfer
+            ? { transfer: { ...o.transfer, candidates: [...o.transfer.candidates] } }
+            : {}),
+        },
+      })
+      return {
+        sessionId: spawned.sessionId,
+        machine: (await store.machines.getMachine(o.machineId))?.name ?? o.machineId,
+      }
+    },
     agentProfiles,
     // One machine query answers an issue's whole git state (POD-7677).
     gitState: async (target, machineId, at) => {
@@ -1612,8 +1631,23 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     machines,
     // The parking facts follow automation records in the machine process (POD-8187).
     ledger: writes.system('automations.schedule'),
-    createSession: async (o) =>
-      await ports.sessionRuns.call.createSession({ ...o, requestTerminalDriver: true }),
+    // A FRESH RUN'S SESSION (POD-8400): its launch record and its prompt, handed to the session
+    // the record targets, in one commit. The machine process runs the record.
+    spawnSession: async ({ prompt, ...o }) => {
+      const writer = writes.system('automations.schedule')
+      const sessionId = randomUUID() as SessionId
+      return await store.transact(async () => {
+        const wakeMessageId = await recordAutomationLaunchPrompt(
+          { messages, writer },
+          { ...prompt, ownerUserId: o.ownerUserId, sessionId },
+        )
+        return await spawnThroughLaunchRecord(effects, writer, {
+          ...o,
+          sessionId,
+          wakeMessageId,
+        })
+      })
+    },
     deliverPrompt: automationPromptSender({
       messages,
       writer: writes.system('automations.schedule'),
