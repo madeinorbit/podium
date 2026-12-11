@@ -12,7 +12,13 @@
 import { expect, test } from 'bun:test'
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { LiveCensus } from './live/live-census'
-import { API_ALONE_SCANNED, answerMachineQueries, liveProblems } from './test-support/api-alone'
+import {
+  API_ALONE_SCANNED,
+  type ApiAloneProcess,
+  answerMachineQueries,
+  liveProblems,
+  sendProcedure,
+} from './test-support/api-alone'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 
 const API = [0, 1] as const
@@ -72,11 +78,32 @@ for (const engine of ['sqlite', 'pg'] as const) {
       env: await pipeEnv(engine),
     })
     try {
-      const daemon = await cluster.enrollDaemon(MACHINE)
+      // Paired through the machine process, which serves no tRPC.
+      const { code } = (await cluster.session(MACHINE, { op: 'pairingCode' })) as { code: string }
+      const daemon = await cluster.pairDaemon(MACHINE, code)
       const socket = await cluster.connectDaemon(MACHINE, daemon, [CAP_MACHINE_QUERIES_V1])
       answerMachineQueries(socket)
+      // Unbatched, as a client app sends one request: a failure throws with its answer.
+      const call = async (
+        index: number,
+        name: string,
+        type: 'query' | 'mutation',
+        input?: unknown,
+      ): Promise<unknown> => {
+        const to: ApiAloneProcess = { name: 'A', route: cluster.route(index), op: async () => null }
+        const answer = await sendProcedure(to, name, type, input)
+        if (answer.status !== 200) {
+          throw new Error(
+            `${name} on process ${index}: ${answer.status} ${JSON.stringify(answer.body)}`,
+          )
+        }
+        const data = (answer.body as { result?: { data?: unknown } }).result?.data
+        return data !== null && typeof data === 'object' && 'json' in data
+          ? (data as { json: unknown }).json
+          : data
+      }
       const listed = async (path: string): Promise<RepoListing[]> =>
-        ((await cluster.client(0).repos.listDetailed.query()) as RepoListing[]).filter(
+        ((await call(0, 'repos.listDetailed', 'query')) as RepoListing[]).filter(
           (repo) => repo.path === path,
         )
 
@@ -84,7 +111,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const same = `${API_ALONE_SCANNED}/same`
       const adds = await Promise.allSettled(
         API.map((index) =>
-          cluster.client(index).repos.add.mutate({ path: same, machineId: daemon.machineId }),
+          call(index, 'repos.add', 'mutation', { path: same, machineId: daemon.machineId }),
         ),
       )
       expect(adds.map((add) => (add.status === 'rejected' ? String(add.reason) : 'ok'))).toEqual([
@@ -102,7 +129,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const offlineWithin = async (withinMs: number): Promise<boolean> => {
         const started = performance.now()
         while (performance.now() - started < withinMs) {
-          const listing = onlineOf(await cluster.client(0).machines.list.query(), daemon.machineId)
+          const listing = onlineOf(await call(0, 'machines.list', 'query'), daemon.machineId)
           if (listing === false) return true
           await new Promise((resolve) => setTimeout(resolve, 50))
         }
@@ -110,7 +137,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
       expect(await offlineWithin(5_000)).toBe(true)
       const offline = `${API_ALONE_SCANNED}/offline`
-      await cluster.client(1).repos.add.mutate({ path: offline, machineId: daemon.machineId })
+      await call(1, 'repos.add', 'mutation', { path: offline, machineId: daemon.machineId })
       const kept = await listed(offline)
       expect(kept).toHaveLength(1)
       expect(kept[0]?.originUrl ?? null).toBeNull()
