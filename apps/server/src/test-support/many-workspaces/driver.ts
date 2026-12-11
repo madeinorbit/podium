@@ -1,0 +1,818 @@
+/**
+ * THE LOAD DRIVER OF THE MANY-WORKSPACE HARNESS (POD-8183; design POD-8084, task 8a, DESIGN 3).
+ *
+ * For each provisioned workspace, everything goes through the test router, as a client app and a
+ * daemon reach a hosted deployment:
+ *
+ * - a FAKE DAEMON: it links with its machine key, enrolled at provisioning (the real handshake:
+ *   the server's challenge, signed). On the link it does what a daemon does after
+ *   a restart: its report handshake, its inventory, the list of sessions it holds (the workspace's
+ *   one session, running, with its bind), its command mark. When the server tells it that a
+ *   client attached the session (`sessionPriority`), it prints a MARKED byte stream that names its
+ *   workspace. It answers each machine command once (`session.park`: succeeded) and counts the
+ *   commands it received by id. It answers a `checkout.scan` query with an empty scan and refuses
+ *   any other kind (`unknown-kind`). With `keepLinked` it redials 0.5 to 5 s after a close it did not
+ *   ask for, as a daemon does.
+ * - a CLIENT: it signs in through the api pool (`/auth/login`, password), opens `/client` (the
+ *   request socket, on the workspace's machine process) and `/feed` (the Sync process), attaches
+ *   the session's terminal, renames the session through a web request an api process serves
+ *   (`sessions.rename`, tRPC) and reads the name back (`/sync/bootstrap`).
+ *
+ * Every text either of them receives is searched for the markers of other workspaces
+ * (`provision.ts`); each one found is counted in {@link Isolation}.
+ */
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  type BinaryEnvelopeHeader,
+  CAP_MACHINE_QUERIES_V1,
+  CAP_METADATA_DELTA,
+  CAP_SYNC_HTTP_V1,
+  CAP_TERMINAL_OUTPUT_BINARY_V1,
+  CLIENT_WIRE_VERSION,
+  createHandshakeDialer,
+  type DialerDeps,
+  decodeBinaryEnvelope,
+  encodeBinaryEnvelope,
+  MachineChallenge,
+  machineHelloTranscript,
+  PtyOutputBinaryMetadata,
+} from '@podium/protocol'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+  type DaemonMessage,
+  type MachineCommandMessage,
+} from '@podium/protocol/daemon'
+import { signWithMachine } from '@podium/runtime/machine-credential'
+import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import WebSocket from 'ws'
+import type { AppRouter } from '../../router'
+import { WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
+import { fixtureInventory } from '../daemon-inventory'
+import { daemonReportHistory, inventoryValueItems } from '../machine-reports'
+import { markersIn, type ProvisionedWorkspace } from './provision'
+
+const DAEMON_CAPS = [
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_QUERIES_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_MACHINE_REPORTS_V1,
+  CAP_TERMINAL_OUTPUT_BINARY_V1,
+]
+
+/** What the driver counted against isolation, for one workspace. */
+export interface Isolation {
+  /** Markers of another workspace in anything the client received (frames, feed, bodies). */
+  foreignRecords: number
+  /** Markers of another workspace in the terminal bytes the client received. */
+  foreignBytes: number
+  /** Markers of another workspace in a frame the daemon received. */
+  foreignDaemonFrames: number
+}
+
+type Frame = { type: string; [key: string]: unknown }
+
+/** Frames received on a socket, with waiters that wake when one arrives (no polling). */
+class FrameLog<T extends { type: string }> {
+  readonly frames: T[] = []
+  private readonly waiters = new Set<() => void>()
+  push(frame: T): void {
+    this.frames.push(frame)
+    for (const wake of [...this.waiters]) wake()
+  }
+  wake(): void {
+    for (const wake of [...this.waiters]) wake()
+  }
+  async waitFor<U extends T>(
+    matches: (frame: T) => frame is U,
+    timeoutMs = 20_000,
+    from = 0,
+  ): Promise<U> {
+    const find = () => this.frames.slice(from).find(matches)
+    const found = find()
+    if (found) return found
+    return await new Promise<U>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(wake)
+        reject(new Error(`no matching frame within ${timeoutMs} ms`))
+      }, timeoutMs)
+      const wake = () => {
+        const hit = find()
+        if (!hit) return
+        clearTimeout(timer)
+        this.waiters.delete(wake)
+        resolve(hit)
+      }
+      this.waiters.add(wake)
+    })
+  }
+  async until(check: () => boolean, what: string, timeoutMs = 20_000): Promise<void> {
+    if (check()) return
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(wake)
+        reject(new Error(`timed out after ${timeoutMs} ms waiting for ${what}`))
+      }, timeoutMs)
+      const wake = () => {
+        if (!check()) return
+        clearTimeout(timer)
+        this.waiters.delete(wake)
+        resolve()
+      }
+      this.waiters.add(wake)
+    })
+  }
+}
+
+const wsUrl = (routerUrl: string, path: string) => `${routerUrl.replace(/^http/, 'ws')}${path}`
+
+/** How a socket the server ended was closed. */
+export interface CloseRecord {
+  readonly code: number
+  readonly reason: string
+  readonly at: number
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fake daemon
+// ---------------------------------------------------------------------------------------------
+
+export class FakeDaemon {
+  private socket: WebSocket | undefined
+  private readonly log = new FrameLog<ControlMessage>()
+  private readonly reports
+  private commandEpoch = 0
+  private commandMark = 0
+  private printed = 0
+  private parked = false
+  private redial: Promise<void> | undefined
+  /** Redial after a close this daemon did not ask for. */
+  keepLinked = false
+  /** Machine commands received, by id: kind and how many times. */
+  readonly commands = new Map<string, { kind: string; count: number }>()
+  readonly closes: CloseRecord[] = []
+  /** Machine queries asked, by kind. */
+  readonly queries: Record<string, number> = {}
+  /** Frames received from the server, by type. */
+  readonly frameTypes: Record<string, number> = {}
+  /** Times the link was established (the first included). */
+  links = 0
+  /** When the last link was established. */
+  linkedAt = 0
+
+  constructor(
+    private readonly workspace: ProvisionedWorkspace,
+    private readonly routerUrl: () => string,
+    private readonly isolation: Isolation,
+  ) {
+    this.reports = daemonReportHistory(`mw-database-${workspace.marker}`)
+  }
+
+  get linked(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN
+  }
+
+  /** Open `/daemon` through the router and run the handshake to its end. */
+  private async dial(options: DialerDeps): Promise<{ socket: WebSocket; rest: string[] }> {
+    const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
+    const hello = dialer.hello()
+    const socket = new WebSocket(wsUrl(this.routerUrl(), '/daemon'), {
+      headers: { [WORKSPACE_ID_HEADER]: this.workspace.id },
+      perMessageDeflate: false,
+    })
+    const frames: string[] = []
+    let wake: (() => void) | undefined
+    let closed: string | undefined
+    socket.on('message', (raw, binary) => {
+      if (binary) return
+      frames.push(raw.toString())
+      wake?.()
+    })
+    socket.once('close', (code, reason) => {
+      closed = `${code} ${reason.toString()}`
+      wake?.()
+    })
+    socket.once('unexpected-response', (_request, response) => {
+      let body = ''
+      response.on('data', (chunk: Buffer) => {
+        body += chunk.toString()
+      })
+      response.on('end', () => {
+        closed = `${response.statusCode} ${body}`
+        wake?.()
+      })
+    })
+    socket.on('error', () => {})
+    socket.once('open', () => socket.send(JSON.stringify(hello)))
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      const raw = frames.shift()
+      if (raw === undefined) {
+        if (closed !== undefined) break
+        await new Promise<void>((resolve) => {
+          wake = resolve
+          setTimeout(resolve, 1_000)
+        })
+        continue
+      }
+      const challenge = MachineChallenge.safeParse(JSON.parse(raw))
+      if (challenge.success) {
+        if (hello.credential.kind !== 'machineKey') throw new Error('unexpected key challenge')
+        socket.send(
+          JSON.stringify({
+            ...hello,
+            credential: {
+              ...hello.credential,
+              proof: {
+                nonce: challenge.data.nonce,
+                installationId: challenge.data.installationId,
+                connectionId: challenge.data.connectionId,
+                signature: signWithMachine(
+                  this.workspace.key,
+                  machineHelloTranscript(challenge.data),
+                ),
+              },
+            },
+          }),
+        )
+        continue
+      }
+      const reply = dialer.receive(raw)
+      if (reply.action === 'established') {
+        socket.removeAllListeners('message')
+        // Frames the server sent right after its answer are the link's first.
+        return { socket, rest: frames }
+      }
+      socket.terminate()
+      throw new Error(`daemon handshake of ${this.workspace.id}: ${JSON.stringify(reply)}`)
+    }
+    socket.terminate()
+    throw new Error(`daemon of ${this.workspace.id} not linked: ${closed ?? 'timed out'}`)
+  }
+
+  /** Link with the machine key and run what a daemon runs on a new link. */
+  async connect(): Promise<void> {
+    const { socket, rest } = await this.dial({
+      credential: { kind: 'machineKey', machineHint: this.workspace.machineId },
+      caps: DAEMON_CAPS,
+    })
+    this.socket = socket
+    const from = this.log.frames.length
+    const receive = (text: string) => {
+      this.isolation.foreignDaemonFrames += markersIn(text).filter(
+        (index) => index !== this.workspace.index,
+      ).length
+      let frame: ControlMessage
+      try {
+        frame = JSON.parse(text) as ControlMessage
+      } catch {
+        return
+      }
+      this.frameTypes[frame.type] = (this.frameTypes[frame.type] ?? 0) + 1
+      this.log.push(frame)
+      this.onFrame(frame)
+    }
+    for (const text of rest) receive(text)
+    socket.on('message', (raw, binary) => {
+      if (!binary) receive(raw.toString())
+    })
+    socket.once('close', (code, reason) => {
+      this.closes.push({ code, reason: reason.toString(), at: Date.now() })
+      this.log.wake()
+      if (this.socket === socket) this.socket = undefined
+      if (this.keepLinked) this.scheduleRedial()
+    })
+    const link = {
+      send: (message: DaemonMessage) => socket.send(JSON.stringify(message)),
+      waitFor: <T extends ControlMessage>(
+        matches: (frame: ControlMessage) => frame is T,
+        timeoutMs?: number,
+      ) => this.log.waitFor(matches, timeoutMs, from),
+    }
+    await this.reports.attach(link)
+    await this.reports.send(inventoryValueItems(fixtureInventory()))
+    link.send({
+      type: 'machineCommandsReceived',
+      databaseId: `mw-database-${this.workspace.marker}`,
+      epoch: this.commandEpoch,
+      mark: this.commandMark,
+    })
+    this.links += 1
+    this.linkedAt = Date.now()
+  }
+
+  private scheduleRedial(): void {
+    if (this.redial) return
+    this.redial = (async () => {
+      let wait = 500
+      while (this.keepLinked && !this.linked) {
+        await delay(wait + Math.floor(Math.random() * 250))
+        try {
+          await this.connect()
+        } catch {
+          wait = Math.min(5_000, wait * 2)
+        }
+      }
+    })().finally(() => {
+      this.redial = undefined
+    })
+  }
+
+  private send(message: DaemonMessage): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
+  }
+
+  private onFrame(frame: ControlMessage): void {
+    if (frame.type === 'machineSessionsHeldRequest') {
+      const { sessionId, cwd } = this.workspace
+      this.send({
+        type: 'machineSessionsHeld',
+        requestId: frame.requestId,
+        sessions: this.parked
+          ? []
+          : [
+              {
+                sessionId,
+                durableLabel: `podium-${sessionId}`,
+                state: 'running',
+                bind: { cmd: 'shell', cwd, agentKind: 'shell', geometry: { cols: 80, rows: 24 } },
+              },
+            ],
+        otherDurableLabels: [],
+      })
+      return
+    }
+    if (
+      frame.type === 'sessionPriority' &&
+      frame.sessionId === this.workspace.sessionId &&
+      frame.attached === true
+    ) {
+      this.print()
+      return
+    }
+    if (frame.type === 'machineCommand') this.onCommand(frame as MachineCommandMessage)
+    if (frame.type === 'machineQuery') {
+      const query = frame as { id: string; kind: string }
+      this.queries[query.kind] = (this.queries[query.kind] ?? 0) + 1
+      // A checkout scan finds nothing on this machine; it runs no other kind.
+      this.send(
+        (query.kind === 'checkout.scan'
+          ? {
+              type: 'machineQueryAnswer',
+              id: query.id,
+              ok: true,
+              answer: { repositories: [], diagnostics: [] },
+            }
+          : {
+              type: 'machineQueryAnswer',
+              id: query.id,
+              ok: false,
+              reason: 'unknown-kind',
+            }) as DaemonMessage,
+      )
+    }
+  }
+
+  private onCommand(command: MachineCommandMessage): void {
+    const seen = this.commands.get(command.id)
+    this.commands.set(command.id, { kind: command.kind, count: (seen?.count ?? 0) + 1 })
+    this.commandEpoch = command.epoch
+    this.commandMark = Math.max(this.commandMark, command.seq)
+    this.send({
+      type: 'machineCommandsReceived',
+      databaseId: `mw-database-${this.workspace.marker}`,
+      epoch: this.commandEpoch,
+      mark: this.commandMark,
+    })
+    if (seen) return
+    if (command.kind === 'session.park') this.parked = true
+    void this.reports
+      .send([
+        {
+          kind: 'machineCommandResult',
+          body: {
+            epoch: command.epoch,
+            id: command.id,
+            state: command.kind === 'session.park' ? 'succeeded' : 'failed',
+            ...(command.kind === 'session.park'
+              ? { result: { wasRunning: true } }
+              : { reason: 'the harness daemon runs no other command' }),
+          },
+        },
+      ])
+      .catch(() => undefined)
+  }
+
+  /** Print one marked line to the session's terminal. */
+  print(): void {
+    this.printed += 1
+    const text = `${this.workspace.marker}bytes-${this.printed}\r\n`
+    if (this.socket?.readyState !== WebSocket.OPEN) return
+    this.socket.send(
+      encodeBinaryEnvelope(
+        {
+          v: 1,
+          type: 'ptyOutput',
+          sessionId: this.workspace.sessionId,
+          sourceFrames: 1,
+        } as BinaryEnvelopeHeader,
+        Buffer.from(text, 'latin1'),
+      ),
+    )
+  }
+
+  /** Close the link, as a daemon that stops does; no redial. */
+  async disconnect(): Promise<void> {
+    this.keepLinked = false
+    const socket = this.socket
+    if (!socket || socket.readyState === WebSocket.CLOSED) return
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()))
+    socket.close(1000, 'daemon stops')
+    await closed
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The client
+// ---------------------------------------------------------------------------------------------
+
+export class FakeClient {
+  cookie = ''
+  private socket: WebSocket | undefined
+  private feed: WebSocket | undefined
+  private readonly log = new FrameLog<Frame>()
+  private readonly feedLog = new FrameLog<Frame>()
+  private output = ''
+  private reopen: Promise<void> | undefined
+  /** Reopen both sockets and attach again after a close it did not ask for. */
+  keepOpen = false
+  /** Whether a reopen attaches the terminal again (false once the session is parked). */
+  wantsTerminal = true
+  /** The `/client` socket the terminal was last attached on. */
+  private attachedOn: WebSocket | undefined
+  readonly closes: CloseRecord[] = []
+  /** When the client last saw its own marked bytes. */
+  lastOwnBytesAt = 0
+  /** Sign-ins the per-address limit answered 429, and the time waited for them. */
+  signInWaits = 0
+  signInWaitMs = 0
+  /** Socket opens answered "come back" (503 `server_not_ready` or `workspace_loading`). */
+  retriedOpens = 0
+
+  constructor(
+    private readonly workspace: ProvisionedWorkspace,
+    private readonly routerUrl: () => string,
+    private readonly isolation: Isolation,
+  ) {}
+
+  private headers(): Record<string, string> {
+    return { [WORKSPACE_ID_HEADER]: this.workspace.id, cookie: this.cookie }
+  }
+
+  private countForeign(text: string, into: 'foreignRecords' | 'foreignBytes'): void {
+    this.isolation[into] += markersIn(text).filter((index) => index !== this.workspace.index).length
+  }
+
+  /**
+   * Sign in with the password, through the api pool. Every client of the harness comes from one
+   * address (the router's peer), so the sign-in library's limit per address answers 429 at
+   * times: the client waits its `retry-after` and tries again, and counts the wait.
+   */
+  async signIn(): Promise<void> {
+    const deadline = Date.now() + 10 * 60_000
+    for (;;) {
+      const response = await fetch(`${this.routerUrl()}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [WORKSPACE_ID_HEADER]: this.workspace.id },
+        body: JSON.stringify({ email: this.workspace.email, password: this.workspace.password }),
+      })
+      const body = await response.text()
+      this.countForeign(body, 'foreignRecords')
+      if (response.status === 429 && Date.now() < deadline) {
+        const retry = Number(response.headers.get('retry-after'))
+        const waitMs = (Number.isFinite(retry) && retry > 0 ? retry : 5) * 1_000
+        this.signInWaits += 1
+        this.signInWaitMs += waitMs
+        await delay(waitMs + Math.floor(Math.random() * 500))
+        continue
+      }
+      if (response.status !== 200) {
+        throw new Error(`sign-in of ${this.workspace.id}: ${response.status} ${body}`)
+      }
+      this.cookie = response.headers
+        .getSetCookie()
+        .map((cookie) => cookie.split(';')[0])
+        .join('; ')
+      if (!this.cookie) throw new Error(`sign-in of ${this.workspace.id} set no cookie`)
+      return
+    }
+  }
+
+  /**
+   * Open a socket, as a client app does: an answer that says to come back (`server_not_ready`,
+   * `workspace_loading`) is tried again after a short wait, for up to 30 s; each is counted.
+   */
+  private async open(path: string, log: FrameLog<Frame>, caps: string[]): Promise<WebSocket> {
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      try {
+        return await this.openOnce(path, log, caps)
+      } catch (error) {
+        const message = (error as Error).message
+        if (!/ 503 .*(server_not_ready|workspace_loading)/.test(message) || Date.now() > deadline) {
+          throw error
+        }
+        this.retriedOpens += 1
+        await delay(500)
+      }
+    }
+  }
+
+  private async openOnce(path: string, log: FrameLog<Frame>, caps: string[]): Promise<WebSocket> {
+    const socket = new WebSocket(wsUrl(this.routerUrl(), `${path}?cap=${CAP_SYNC_HTTP_V1}`), {
+      headers: this.headers(),
+      perMessageDeflate: false,
+    })
+    socket.on('error', () => {})
+    socket.on('message', (raw, binary) => {
+      if (binary) {
+        const decoded = decodeBinaryEnvelope(new Uint8Array(raw as Buffer), PtyOutputBinaryMetadata)
+        const text = Buffer.from(decoded.payload).toString('latin1')
+        this.countForeign(text, 'foreignBytes')
+        if (decoded.metadata.sessionId === this.workspace.sessionId) {
+          this.output += text
+          if (text.includes(`${this.workspace.marker}bytes-`)) this.lastOwnBytesAt = Date.now()
+        }
+        log.wake()
+        return
+      }
+      const text = raw.toString()
+      this.countForeign(text, 'foreignRecords')
+      try {
+        log.push(JSON.parse(text) as Frame)
+      } catch {
+        // Not a frame.
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      socket.once('open', () => resolve())
+      socket.once('unexpected-response', (_request, response) => {
+        let body = ''
+        response.on('data', (chunk: Buffer) => {
+          body += chunk.toString()
+        })
+        response.on('end', () =>
+          reject(new Error(`${path} of ${this.workspace.id}: ${response.statusCode} ${body}`)),
+        )
+      })
+      socket.once('close', (code) => reject(new Error(`${path} closed ${code} before it opened`)))
+    })
+    socket.send(
+      JSON.stringify({
+        type: 'hello',
+        clientId: '',
+        viewport: { cols: 80, rows: 24, dpr: 1 },
+        caps,
+        wireVersion: CLIENT_WIRE_VERSION,
+      }),
+    )
+    return socket
+  }
+
+  /** Open `/client` (the machine process) and `/feed` (the Sync process). */
+  async openSockets(): Promise<void> {
+    const clientFrom = this.log.frames.length
+    const client = await this.open('/client', this.log, [
+      CAP_TERMINAL_OUTPUT_BINARY_V1,
+      CAP_SYNC_HTTP_V1,
+    ])
+    this.socket = client
+    this.watchClose(client)
+    await this.log.waitFor((frame): frame is Frame => frame.type === 'welcome', 20_000, clientFrom)
+    const feedFrom = this.feedLog.frames.length
+    const feed = await this.open('/feed', this.feedLog, [CAP_SYNC_HTTP_V1, CAP_METADATA_DELTA])
+    this.feed = feed
+    this.watchClose(feed)
+    // A feed with no cursor may say nothing until a change: any first frame, or still open.
+    await this.feedLog
+      .waitFor((frame): frame is Frame => typeof frame.type === 'string', 2_000, feedFrom)
+      .catch(() => undefined)
+    if (feed.readyState !== WebSocket.OPEN) {
+      throw new Error(`/feed of ${this.workspace.id} closed at admission`)
+    }
+  }
+
+  private watchClose(socket: WebSocket): void {
+    socket.once('close', (code, reason) => {
+      this.closes.push({ code, reason: reason.toString(), at: Date.now() })
+      if (this.socket === socket) this.socket = undefined
+      if (this.feed === socket) this.feed = undefined
+      this.log.wake()
+      if (this.keepOpen) this.scheduleReopen()
+    })
+  }
+
+  private scheduleReopen(): void {
+    if (this.reopen) return
+    this.reopen = (async () => {
+      let wait = 500
+      while (this.keepOpen) {
+        await delay(wait + Math.floor(Math.random() * 250))
+        try {
+          if (!this.socketOpen || !this.feedOpen) {
+            this.closeSockets()
+            await this.openSockets()
+          }
+          // A parked session has no terminal to attach.
+          if (this.wantsTerminal && this.attachedOn !== this.socket) await this.attach()
+          return
+        } catch {
+          wait = Math.min(5_000, wait * 2)
+        }
+      }
+    })().finally(() => {
+      this.reopen = undefined
+    })
+  }
+
+  get socketOpen(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN
+  }
+  get feedOpen(): boolean {
+    return this.feed?.readyState === WebSocket.OPEN
+  }
+
+  /** Attach the session's terminal; the daemon then prints its marked bytes. */
+  async attach(timeoutMs = 20_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    const { sessionId } = this.workspace
+    const first = this.log.frames.length
+    for (;;) {
+      const from = this.log.frames.length
+      this.socket?.send(JSON.stringify({ type: 'attach', sessionId }))
+      try {
+        await this.log.waitFor(
+          (frame): frame is Frame => frame.type === 'attached' && frame.sessionId === sessionId,
+          3_000,
+          from,
+        )
+        this.attachedOn = this.socket
+        return
+      } catch (error) {
+        // The session is bound once the daemon's held list was applied: ask again.
+        if (Date.now() > deadline) {
+          const seen = new Map<string, number>()
+          for (const frame of this.log.frames.slice(first)) {
+            seen.set(frame.type, (seen.get(frame.type) ?? 0) + 1)
+          }
+          const answers = this.log.frames
+            .slice(first)
+            .filter((frame) => /attach|error|refus|outcome/i.test(frame.type))
+            .slice(-2)
+          throw new Error(
+            `attach of ${sessionId} not answered: ${(error as Error).message}; frames since: ` +
+              `${JSON.stringify(Object.fromEntries(seen))}; last answers: ${JSON.stringify(answers)}`,
+          )
+        }
+      }
+    }
+  }
+
+  /** Resolve once the client has its own daemon's marked bytes (received at or after `since`). */
+  async ownBytes(since = 0, timeoutMs = 20_000): Promise<void> {
+    await this.log.until(
+      () => this.lastOwnBytesAt >= since && this.lastOwnBytesAt > 0,
+      `${this.workspace.id}'s marked bytes`,
+      timeoutMs,
+    )
+  }
+
+  get terminalText(): string {
+    return this.output
+  }
+
+  private trpc() {
+    return createTRPCClient<AppRouter>({
+      links: [httpBatchLink({ url: `${this.routerUrl()}/trpc`, headers: () => this.headers() })],
+    })
+  }
+
+  /** Rename the session through the api pool; answers the name it wrote. */
+  async rename(): Promise<string> {
+    const name = `${this.workspace.marker}renamed-${Date.now()}`
+    const answer = await this.trpc().sessions.rename.mutate({
+      sessionId: this.workspace.sessionId,
+      name,
+    } as never)
+    this.countForeign(JSON.stringify(answer ?? null), 'foreignRecords')
+    return name
+  }
+
+  /** Archive the session through the api pool: its park is a machine command for the daemon. */
+  async archive(): Promise<unknown> {
+    const answer = await this.trpc().sessions.setArchived.mutate({
+      sessionId: this.workspace.sessionId,
+      archived: true,
+    } as never)
+    this.countForeign(JSON.stringify(answer ?? null), 'foreignRecords')
+    return answer
+  }
+
+  /**
+   * The workspace's saved data through the api pool, its selector as `?workspace=` (the router
+   * rewrites it): the whole body, searched for other workspaces' markers.
+   */
+  async bootstrap(): Promise<string> {
+    const response = await fetch(
+      `${this.routerUrl()}/sync/bootstrap?${WORKSPACE_QUERY}=${this.workspace.id}`,
+      { headers: { cookie: this.cookie } },
+    )
+    const body = await response.text()
+    this.countForeign(body, 'foreignRecords')
+    if (response.status !== 200) {
+      throw new Error(`/sync/bootstrap of ${this.workspace.id}: ${response.status} ${body}`)
+    }
+    return body
+  }
+
+  /** Resolve once the feed brought a change whose text holds `text`. */
+  async feedHas(text: string, timeoutMs = 20_000): Promise<void> {
+    await this.feedLog.waitFor(
+      (frame): frame is Frame => frame.type === 'feedDelta' && JSON.stringify(frame).includes(text),
+      timeoutMs,
+    )
+  }
+
+  private closeSockets(): void {
+    for (const socket of [this.socket, this.feed]) {
+      if (socket && socket.readyState !== WebSocket.CLOSED) socket.terminate()
+    }
+  }
+
+  /** Close both sockets, as a client app that is closed does; no reopen. */
+  async disconnect(): Promise<void> {
+    this.keepOpen = false
+    const sockets = [this.socket, this.feed].filter(
+      (socket): socket is WebSocket => socket !== undefined && socket.readyState === WebSocket.OPEN,
+    )
+    await Promise.all(
+      sockets.map(
+        (socket) =>
+          new Promise<void>((resolve) => {
+            socket.once('close', () => resolve())
+            socket.close(1000, 'client closes')
+          }),
+      ),
+    )
+  }
+}
+
+/** One workspace's daemon and client, and what was counted against isolation. */
+export class WorkspaceDriver {
+  readonly isolation: Isolation = { foreignRecords: 0, foreignBytes: 0, foreignDaemonFrames: 0 }
+  readonly daemon: FakeDaemon
+  readonly client: FakeClient
+
+  constructor(
+    readonly workspace: ProvisionedWorkspace,
+    routerUrl: () => string,
+  ) {
+    this.daemon = new FakeDaemon(workspace, routerUrl, this.isolation)
+    this.client = new FakeClient(workspace, routerUrl, this.isolation)
+  }
+
+  /**
+   * The whole first visit: link the daemon, sign in, open both sockets, attach, see the
+   * marked bytes, rename through the api pool and read the name back (bootstrap and feed).
+   */
+  async firstVisit(): Promise<{ renamed: string }> {
+    await this.daemon.connect()
+    await this.client.signIn()
+    await this.client.openSockets()
+    await this.client.attach()
+    await this.client.ownBytes()
+    const renamed = await this.client.rename()
+    const body = await this.client.bootstrap()
+    if (!body.includes(renamed)) {
+      throw new Error(`${this.workspace.id}: the rename is not in its bootstrap`)
+    }
+    await this.client.feedHas(renamed)
+    return { renamed }
+  }
+
+  /** Link again and open the client again (after a disconnect or a drop). */
+  async visitAgain(): Promise<void> {
+    const since = Date.now()
+    await this.daemon.connect()
+    await this.client.openSockets()
+    await this.client.attach()
+    await this.client.ownBytes(since)
+  }
+
+  async disconnect(): Promise<void> {
+    await this.client.disconnect()
+    await this.daemon.disconnect()
+  }
+}

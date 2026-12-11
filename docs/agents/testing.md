@@ -495,6 +495,27 @@ a three-sentence prose contract despite successful start, turn, and resume; that
 is stochastic instruction compliance, not evidence that the CLI transport works.
 The lexical response-contract behavior remains protected by deterministic tests.
 
+### The many-workspace harness
+
+`apps/server/src/test-support/many-workspaces/` (POD-8183) is a script, not a test file. It
+starts the hosted deployment shape on one Postgres database: `machine` processes, `api`
+processes, a Sync process and a worker-only process, with a test router in front (`router.ts`,
+the reference for the platform's router). Then it drives N provisioned workspaces through it,
+each with a fake daemon and a client. It prints `PASS`/`FAIL` lines and `NUMBER` lines, and it
+writes `<out>/result.json`. Run it only on an agent VM: at 50 workspaces it takes about seven
+minutes and eight server processes.
+
+```bash
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/run.ts hosted --workspaces=50 --out=/tmp/mw-out
+# The self-hosted control (one ordinary server, SQLite, one workspace):
+PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \
+  apps/server/src/test-support/many-workspaces/run.ts self-hosted --out=/tmp/mw-out-m
+```
+
+Options are `--machines=2`, `--apis=2`, `--commands=20` and `--idle-ms=<the servers' idle
+time>`. A failed run keeps its process logs and names their folder.
+
 
 ## The `@podium/server` lane is generated — regenerate it when you add a test
 
