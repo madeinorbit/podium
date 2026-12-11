@@ -15,6 +15,9 @@
  *   machine report sender sends them; the command's row goes once the server saved its result.
  * - CANCEL: before the start the command ends `cancelled`; while it runs, its signal is raised
  *   and whatever `run` returns is reported.
+ * - STEPS (POD-8017): `context.progress(stage)` sets the command's `machineCommandProgress`
+ *   value. It never throws and never waits; an unchanged step stores nothing, a step after the
+ *   end is dropped, and the sender sends at most one per command per 2 seconds, the newest.
  * - DAEMON START: every `received` command continues; a `running` one is handled by its kind's
  *   `onRestart`. Nothing is retried silently.
  *
@@ -29,6 +32,7 @@ import {
   type DaemonMessage,
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
+  MACHINE_COMMAND_STAGE_MAX_CHARS,
   MACHINE_COMMAND_UNKNOWN_KIND,
   type MachineCommandCancelMessage,
   type MachineCommandFileDataMessage,
@@ -43,7 +47,7 @@ import {
   type CommandKindDefinition,
   type CommandKinds,
   type CommandRunContext,
-  NO_COMMAND_FILES,
+  NO_COMMAND_LINK,
 } from './kinds'
 
 const log = createLogger('daemon:machine-commands')
@@ -66,7 +70,14 @@ export interface MachineCommandRunnerDeps {
 
 interface ActiveRun {
   readonly id: string
+  readonly epoch: number
   readonly abort: AbortController
+  /** The step last stored for it (POD-8017). */
+  stage: string | undefined
+  /** A step may be stored for it: one was reported, or the run is one found after a restart. */
+  progressed: boolean
+  /** Its end is stored, or a new epoch dropped it: a step now is dropped. */
+  ended: boolean
 }
 
 export class MachineCommandRunner {
@@ -130,7 +141,12 @@ export class MachineCommandRunner {
 
   onResume(message: MachineCommandsResumeMessage): void {
     const dropped = this.deps.store.resume(message.epoch, message.after)
-    for (const id of dropped) this.active.get(id)?.abort.abort()
+    for (const id of dropped) {
+      const run = this.active.get(id)
+      if (!run) continue
+      run.ended = true
+      run.abort.abort()
+    }
     if (dropped.length > 0) {
       log.warn('dropped machine commands of an older epoch', {
         epoch: message.epoch,
@@ -213,9 +229,19 @@ export class MachineCommandRunner {
 
   private async begin(command: HeldMachineCommand): Promise<void> {
     const abort = new AbortController()
-    this.active.set(command.id, { id: command.id, abort })
+    const recovered = command.state === 'running'
+    // A run found after a restart may have stored a step before it.
+    const run: ActiveRun = {
+      id: command.id,
+      epoch: command.epoch,
+      abort,
+      stage: undefined,
+      progressed: recovered,
+      ended: false,
+    }
+    this.active.set(command.id, run)
     try {
-      await this.carryOut(command, abort.signal)
+      await this.carryOut(command, run)
       const held = this.deps.store.get(command.id)
       const kind = this.deps.kinds.get(command.kind)
       // Cleanup cannot precede the durable result. A cleanup error cannot change that result.
@@ -227,8 +253,9 @@ export class MachineCommandRunner {
               commandId: command.id,
               partition: command.partition,
               signal: abort.signal,
-              repeated: command.state === 'running',
+              repeated: recovered,
               ...this.fileReads(command.id, abort.signal),
+              progress: (stage) => this.progress(run, stage),
             })
           } catch (error) {
             log.warn('machine command cleanup failed', { id: command.id, err: error })
@@ -244,7 +271,8 @@ export class MachineCommandRunner {
     }
   }
 
-  private async carryOut(command: HeldMachineCommand, signal: AbortSignal): Promise<void> {
+  private async carryOut(command: HeldMachineCommand, run: ActiveRun): Promise<void> {
+    const signal = run.abort.signal
     const kind = this.deps.kinds.get(command.kind)
     if (!kind) {
       this.finish(command.id, { state: 'failed', reason: MACHINE_COMMAND_UNKNOWN_KIND })
@@ -262,6 +290,7 @@ export class MachineCommandRunner {
       signal,
       repeated: command.state === 'running',
       ...this.fileReads(command.id, signal),
+      progress: (stage) => this.progress(run, stage),
     }
     if (command.state === 'running') {
       await this.recover(command, kind, body, context)
@@ -290,6 +319,32 @@ export class MachineCommandRunner {
     await this.run(command.id, kind, body, context)
   }
 
+  /**
+   * A step of a running command (POD-8017): never throws, never waits. An unchanged step, a
+   * step after the end and a step that is not a name of 1 to 64 characters store nothing.
+   */
+  private progress(run: ActiveRun, stage: string): void {
+    if (run.ended || stage === run.stage) return
+    if (
+      typeof stage !== 'string' ||
+      stage.length === 0 ||
+      stage.length > MACHINE_COMMAND_STAGE_MAX_CHARS
+    ) {
+      log.warn('dropped a machine command step that is not a step name', {
+        id: run.id,
+        length: typeof stage === 'string' ? stage.length : undefined,
+      })
+      return
+    }
+    try {
+      this.deps.store.progress(run, stage)
+      run.stage = stage
+      run.progressed = true
+    } catch (error) {
+      log.warn('could not store a machine command step', { id: run.id, err: error })
+    }
+  }
+
   /** A command's file reads, through the daemon's one file client. */
   private fileReads(
     commandId: string,
@@ -299,19 +354,19 @@ export class MachineCommandRunner {
     const either = (other: AbortSignal | undefined): AbortSignal =>
       other === undefined ? signal : AbortSignal.any([signal, other])
     return {
-      ...NO_COMMAND_FILES,
+      ...NO_COMMAND_LINK,
       writeFile: async (name, source, opts) => {
         if (this.deps.fileWriter === undefined)
-          return await NO_COMMAND_FILES.writeFile(name, source, opts)
+          return await NO_COMMAND_LINK.writeFile(name, source, opts)
         return await this.deps.fileWriter.write(commandId, name, source, either(opts?.signal))
       },
       writtenFile: async (name) => await this.deps.fileWriter?.writtenFile(commandId, name),
       readFile: async (name, opts) => {
-        if (files === undefined) return await NO_COMMAND_FILES.readFile(name, opts)
+        if (files === undefined) return await NO_COMMAND_LINK.readFile(name, opts)
         return await files.read(commandId, name, either(opts?.signal))
       },
       readFileTo: async (name, path, opts) => {
-        if (files === undefined) return await NO_COMMAND_FILES.readFileTo(name, path, opts)
+        if (files === undefined) return await NO_COMMAND_LINK.readFileTo(name, path, opts)
         const handle = await open(path, 'w')
         try {
           return await files.readTo(commandId, name, handle, either(opts?.signal))
@@ -373,7 +428,9 @@ export class MachineCommandRunner {
       jsonByteLength(end.result) > MACHINE_COMMAND_JSON_MAX_BYTES
         ? { state: 'failed' as const, reason: 'result-too-large' }
         : end
-    this.deps.store.finish(id, bounded)
+    const run = this.active.get(id)
+    this.deps.store.finish(id, bounded, { progressed: run?.progressed === true })
+    if (run) run.ended = true
   }
 }
 

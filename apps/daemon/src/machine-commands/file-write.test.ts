@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import type { FileWriteCommandBody } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { fileWriteCommand } from './file-write'
-import { type CommandRunContext, NO_COMMAND_FILES } from './kinds'
+import { type CommandRunContext, NO_COMMAND_LINK } from './kinds'
 
 const sig = (path: string) => {
   const st = statSync(path)
@@ -40,7 +40,7 @@ function context(
   const controller = new AbortController()
   if (opts.aborted) controller.abort()
   const ctx = {
-    ...NO_COMMAND_FILES,
+    ...NO_COMMAND_LINK,
     commandId: 'effect:eff_1',
     partition: 'file:/x',
     signal: controller.signal,

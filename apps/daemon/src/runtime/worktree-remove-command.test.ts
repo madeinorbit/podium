@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { WorktreeRemoveCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { withRepoLock } from '../git/repo-lock'
-import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
 import { localRepoOp } from '../repo-op-exec'
 import { worktreeFreeCommand } from './worktree-free-command'
 import { type WorktreeRemoveCommandDeps, worktreeRemoveCommand } from './worktree-remove-command'
@@ -29,7 +29,7 @@ const context = (): CommandRunContext => ({
   partition: `worktree:${wt}`,
   signal: new AbortController().signal,
   repeated: false,
-  ...NO_COMMAND_FILES,
+  ...NO_COMMAND_LINK,
 })
 const kind = (extra: Partial<WorktreeRemoveCommandDeps> = {}) =>
   worktreeRemoveCommand({

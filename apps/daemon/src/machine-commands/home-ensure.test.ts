@@ -17,7 +17,7 @@ import {
   homeEnsureCommand,
   registerHomeEnsureCommandKind,
 } from './home-ensure'
-import { type CommandRunContext, createCommandKinds, NO_COMMAND_FILES } from './kinds'
+import { type CommandRunContext, createCommandKinds, NO_COMMAND_LINK } from './kinds'
 import { MachineCommandRunner } from './runner'
 
 const CRED = 'cred_eeeeeeee-0000-4000-8000-000000000007'
@@ -34,7 +34,7 @@ const run = (signal = new AbortController().signal): CommandRunContext => ({
   partition: `home:m:${HOME}`,
   signal,
   repeated: false,
-  ...NO_COMMAND_FILES,
+  ...NO_COMMAND_LINK,
 })
 
 beforeEach(() => {

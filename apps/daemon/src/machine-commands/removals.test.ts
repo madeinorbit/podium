@@ -17,7 +17,7 @@ import { HomeRegistry } from '../homes/registry'
 import '../control/desktop-sign-ins'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { machineQueryKinds, type QueryRunContext } from '../machine-queries/kinds'
-import { type CommandRunContext, createCommandKinds, NO_COMMAND_FILES } from './kinds'
+import { type CommandRunContext, createCommandKinds, NO_COMMAND_LINK } from './kinds'
 import {
   desktopClearSignInsCommand,
   homeRemoveCommand,
@@ -52,7 +52,7 @@ const run = (commandId = 'effect:login-remove:x:1'): CommandRunContext => ({
   partition: 'p',
   signal: new AbortController().signal,
   repeated: false,
-  ...NO_COMMAND_FILES,
+  ...NO_COMMAND_LINK,
 })
 
 /** A Claude Code login in the person's own directory, as propagation leaves it. */

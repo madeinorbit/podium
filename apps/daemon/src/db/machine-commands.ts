@@ -6,7 +6,10 @@
  * - RECEIVING stores the command and raises the mark. A command at or below the mark is a
  *   repeat; one whose `after` is not the mark is a gap. Neither changes anything.
  * - STARTING sets `running` and queues the `machineCommandStarted` report.
- * - FINISHING stores the end state and queues the `machineCommandResult` report.
+ * - A STEP of a running command sets its `machineCommandProgress` value (POD-8017).
+ * - FINISHING stores the end state and queues the `machineCommandResult` report. A command that
+ *   reported a step has it forgotten there, with a report of it that still waits: a step goes
+ *   before its command's result or not at all. A new epoch's drop does the same.
  * - The server SAVING a result report removes the command's row (`report-kinds.ts`).
  *
  * The reports are machine reports (POD-7725): event kinds whose `report` joins the transaction
@@ -16,6 +19,7 @@ import { createLogger } from '@podium/logger'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
+import { reportValueKey } from './machine-reports'
 import { machineReportsOf } from './report-kinds'
 import type { ReportStore } from './reports'
 
@@ -91,8 +95,18 @@ export interface MachineCommandStore {
   get(id: string): HeldMachineCommand | undefined
   /** `received` → `running` with its started report. False when the command is not `received`. */
   start(id: string, nowMs?: number): boolean
-  /** Store the end state with its result report. False when the command has already ended. */
-  finish(id: string, end: MachineCommandEnd, nowMs?: number): boolean
+  /**
+   * Store the end state with its result report. False when the command has already ended.
+   * `progressed`: the command may have reported a step, which is forgotten in the same
+   * transaction; a command that never did costs no statement for it.
+   */
+  finish(
+    id: string,
+    end: MachineCommandEnd,
+    opts?: { readonly nowMs?: number; readonly progressed?: boolean },
+  ): boolean
+  /** The step a running command is at (POD-8017): its progress value, for the server. */
+  progress(command: Pick<HeldMachineCommand, 'id' | 'epoch'>, stage: string): void
   /** Note that the server asked to stop the command. The command as it is now, or `undefined`. */
   requestCancel(id: string): HeldMachineCommand | undefined
 }
@@ -151,7 +165,11 @@ export function openMachineCommandStore(
   opts: { readonly now?: () => number } = {},
 ): MachineCommandStore {
   const declared = machineReportsOf(reports).kinds
-  const kinds = { started: declared.machineCommandStarted, result: declared.machineCommandResult }
+  const kinds = {
+    started: declared.machineCommandStarted,
+    progress: declared.machineCommandProgress,
+    result: declared.machineCommandResult,
+  }
   const { sql } = connectionOf(db)
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
@@ -189,6 +207,11 @@ export function openMachineCommandStore(
     const row = selectMark.get() as { epoch: number; mark: number } | undefined
     return row ? { epoch: row.epoch, mark: row.mark } : { epoch: 0, mark: 0 }
   }
+  /** A command's step goes: its value, and a report of it that still waits. */
+  const forgetProgress = (id: string): void => {
+    kinds.progress.remove(id)
+    reports.removeWaitingUnder(reportValueKey(kinds.progress.kind, id))
+  }
   const get = (id: string): HeldMachineCommand | undefined => {
     const row = selectById.get(id) as CommandRow | undefined
     return row ? toCommand(row) : undefined
@@ -225,6 +248,7 @@ export function openMachineCommandStore(
     resume(epoch, after) {
       return reports.transaction(() => {
         const dropped = (deleteOpen.all() as { id: string }[]).map((row) => row.id)
+        for (const id of dropped) forgetProgress(id)
         upsertMark.run(epoch, after, now())
         return dropped
       })
@@ -241,7 +265,7 @@ export function openMachineCommandStore(
         return true
       })
     },
-    finish(id, end, nowMs = now()) {
+    finish(id, end, opts = {}) {
       return reports.transaction(() => {
         const command = get(id)
         if (!command) return false
@@ -249,10 +273,11 @@ export function openMachineCommandStore(
           end.state,
           end.reason ?? null,
           end.result === undefined ? null : JSON.stringify(end.result),
-          nowMs,
+          opts.nowMs ?? now(),
           id,
         )
         if (moved.changes === 0) return false
+        if (opts.progressed === true) forgetProgress(id)
         kinds.result.report({
           epoch: command.epoch,
           id,
@@ -262,6 +287,9 @@ export function openMachineCommandStore(
         } as MachineReportBody<'machineCommandResult'>)
         return true
       })
+    },
+    progress(command, stage) {
+      kinds.progress.set({ epoch: command.epoch, id: command.id, stage })
     },
     requestCancel(id) {
       return reports.transaction(() => {

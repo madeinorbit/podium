@@ -32,7 +32,7 @@ import {
   type CommandRunContext,
   type CommandRunOutcome,
   createCommandKinds,
-  NO_COMMAND_FILES,
+  NO_COMMAND_LINK,
 } from './kinds'
 import { MachineCommandRunner } from './runner'
 
@@ -115,7 +115,7 @@ function context(id = 'effect:eff_clone_1'): CommandRunContext & { cancel(): voi
     partition: 'path:m:/x',
     signal: controller.signal,
     repeated: false,
-    ...NO_COMMAND_FILES,
+    ...NO_COMMAND_LINK,
     cancel: () => controller.abort(),
   }
 }

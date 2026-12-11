@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DaemonMessage, MachineCommandMessage } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   daemonDatabaseIdentity,
   type MachineCommandStore,
@@ -25,13 +25,20 @@ import {
   testReportStore,
 } from '../fixtures/report-store'
 import { MachineReportSender } from '../machine-reports'
-import { type CommandKindDefinition, type CommandRestartRule, createCommandKinds } from './kinds'
+import {
+  type CommandKindDefinition,
+  type CommandRestartRule,
+  type CommandRunContext,
+  createCommandKinds,
+} from './kinds'
 import { MachineCommandRunner } from './runner'
 
 interface Body {
   n: number
   block?: boolean
   fail?: boolean
+  /** Steps it reports as it starts (POD-8017). */
+  steps?: string[]
 }
 
 const bodySchema = {
@@ -55,6 +62,8 @@ interface Harness {
   /** Whether the fake server answers report batches; turned on, it answers the held ones. */
   readonly answerReports: (on: boolean) => void
   readonly runs: string[]
+  /** The run context of each command, as its last run got it. */
+  readonly contexts: Map<string, CommandRunContext>
   readonly release: (id: string) => void
   linked: boolean
   liveTurn: string
@@ -69,6 +78,7 @@ function harness(
   const sent: ReceivedFrame[] = []
   const reportServer = fakeReportServerState()
   const runs: string[] = []
+  const contexts = new Map<string, CommandRunContext>()
   const gates = new Map<string, () => void>()
   const kinds = createCommandKinds()
   const h: Harness = {
@@ -77,6 +87,7 @@ function harness(
     store,
     sent,
     runs,
+    contexts,
     linked: true,
     liveTurn: 'turn-1',
     release: (id) => gates.get(id)?.(),
@@ -95,6 +106,8 @@ function harness(
     schema: bodySchema,
     run: async (body, context) => {
       runs.push(context.commandId)
+      contexts.set(context.commandId, context)
+      for (const step of body.steps ?? []) context.progress(step)
       if (body.block) {
         const outcome = await new Promise<'released' | 'aborted'>((resolve) => {
           gates.set(context.commandId, () => resolve('released'))
@@ -417,5 +430,181 @@ describe('the machine-command runner', () => {
     h.runner.onCommand(command(h, 11, 'c11', { n: 11 }, { after: 10 }))
     await settle(h)
     expect(endOf(h, 'c11')?.state).toBe('succeeded')
+  })
+})
+
+describe('the steps of a running command (POD-8017)', () => {
+  const PROGRESS = 'machineCommandProgress'
+  const progressOf = (h: Harness) => ofType(h.sent, PROGRESS)
+  const waitingSteps = (h: Harness) =>
+    h.reports.listOf([PROGRESS]).map((row) => (JSON.parse(row.body) as { stage: string }).stage)
+  const storedSteps = (h: Harness) => machineReportsOf(h.reports).kinds.machineCommandProgress
+  /** Let one blocked command start and its start report be saved. */
+  const running = async (h: Harness, id: string, body: Omit<Body, 'n'> = {}) => {
+    h.runner.onCommand(command(h, 1, id, { n: 1, block: true, ...body }))
+    for (let i = 0; i < 20 && h.contexts.get(id) === undefined; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    return h.contexts.get(id)!
+  }
+
+  /** Let the report sender send what waits, while a command may still block. */
+  const flush = async (h: Harness) => {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await h.reportSender.idle()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('fifty steps within one second wait as one report, the newest', async () => {
+    const h = harness()
+    const context = await running(h, 'c1')
+    for (let i = 0; i < 50; i++) context.progress(`step-${i}`)
+    // Stored in the same turn; the sender takes them in a microtask: one waits.
+    expect(waitingSteps(h)).toEqual(['step-49'])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(progressOf(h)).toEqual([
+      expect.objectContaining({ epoch: 0, id: 'c1', stage: 'step-49' }),
+    ])
+    h.release('c1')
+    await settle(h)
+    expect(progressOf(h)).toHaveLength(1)
+    expect(endOf(h, 'c1')?.state).toBe('succeeded')
+  })
+
+  it('sends at most one step per command per 2 seconds; a newer one replaces the one that waits', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const h = harness()
+    const context = await running(h, 'c1')
+    context.progress('downloading')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(progressOf(h).map((r) => r.stage)).toEqual(['downloading'])
+    // Within the gap: each waits, and replaces the one before it.
+    vi.advanceTimersByTime(500)
+    context.progress('unpacking')
+    context.progress('installing')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(progressOf(h).map((r) => r.stage)).toEqual(['downloading'])
+    expect(waitingSteps(h)).toEqual(['installing'])
+    // The same step again stores nothing.
+    context.progress('installing')
+    expect(waitingSteps(h)).toEqual(['installing'])
+    vi.advanceTimersByTime(1499)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(progressOf(h)).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(progressOf(h).map((r) => r.stage)).toEqual(['downloading', 'installing'])
+    h.release('c1')
+    await settle(h)
+    expect(endOf(h, 'c1')?.state).toBe('succeeded')
+  })
+
+  it('with the link down the steps collapse to the newest, which goes after the reconnect and before the result', async () => {
+    const h = harness()
+    const context = await running(h, 'c1')
+    h.linked = false
+    h.reportSender.linkDown()
+    context.progress('downloading')
+    context.progress('installing')
+    context.progress('verifying')
+    expect(waitingSteps(h)).toEqual(['verifying'])
+    h.sent.length = 0
+    h.linked = true
+    h.linkUp()
+    await flush(h)
+    expect(progressOf(h).map((r) => r.stage)).toEqual(['verifying'])
+    h.release('c1')
+    await settle(h)
+    const kinds = h.sent
+      .filter((frame) => frame.type === PROGRESS || frame.type === 'machineCommandResult')
+      .map((frame) => frame.type)
+    expect(kinds).toEqual([PROGRESS, 'machineCommandResult'])
+  })
+
+  it('drops a step on the daemon once its command ended: one that waits, and one asked after', async () => {
+    const h = harness()
+    const context = await running(h, 'c1')
+    h.linked = false
+    h.reportSender.linkDown()
+    context.progress('downloading')
+    expect(waitingSteps(h)).toEqual(['downloading'])
+    h.release('c1')
+    await settle(h)
+    expect(h.store.get('c1')?.state).toBe('succeeded')
+    // The end forgot the step: nothing waits, and no value is left to report again.
+    expect(waitingSteps(h)).toEqual([])
+    expect(storedSteps(h).values()).toEqual([])
+    context.progress('late')
+    expect(waitingSteps(h)).toEqual([])
+    h.sent.length = 0
+    h.linked = true
+    h.linkUp()
+    await settle(h)
+    expect(progressOf(h)).toEqual([])
+    expect(endOf(h, 'c1')?.state).toBe('succeeded')
+  })
+
+  it('never throws for a step that is not a step name, and stores nothing for it', async () => {
+    const h = harness()
+    const context = await running(h, 'c1')
+    expect(() => context.progress('')).not.toThrow()
+    expect(() => context.progress('x'.repeat(65))).not.toThrow()
+    expect(waitingSteps(h)).toEqual([])
+    h.release('c1')
+    await settle(h)
+  })
+
+  it('a kind that never reports a step costs no statement for steps', async () => {
+    const h = harness()
+    const removeWaiting = vi.spyOn(h.reports, 'removeWaitingUnder')
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
+    await settle(h)
+    expect(endOf(h, 'c1')?.state).toBe('succeeded')
+    // The report handshake clears marks of its own; no call is about a step.
+    const aboutSteps = removeWaiting.mock.calls.filter(([key]) => key.startsWith(`${PROGRESS}:`))
+    expect(aboutSteps).toEqual([])
+    expect(progressOf(h)).toEqual([])
+    expect(storedSteps(h).values()).toEqual([])
+  })
+
+  it('a `repeat` command run again after a restart reports its steps again without error', async () => {
+    const first = harness({ onRestart: 'repeat' })
+    first.linked = false
+    first.reportSender.linkDown()
+    first.runner.onCommand(command(first, 1, 'c1', { n: 1, block: true, steps: ['downloading'] }))
+    for (let i = 0; i < 20 && first.contexts.get('c1') === undefined; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    expect(first.store.get('c1')?.state).toBe('running')
+    expect(waitingSteps(first)).toEqual(['downloading'])
+    first.runner.close()
+    closeTestReportStore(first.reports)
+    const second = harness({ dir: first.dir, onRestart: 'repeat' })
+    second.runner.start()
+    for (let i = 0; i < 20 && second.contexts.get('c1') === undefined; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    const context = second.contexts.get('c1')!
+    expect(context.repeated).toBe(true)
+    // The run again reported the step it was at (stored already: nothing new); now the next.
+    expect(() => context.progress('installing')).not.toThrow()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    // Sent, or waiting out the gap behind the step sent after the reconnect.
+    expect([...progressOf(second).map((r) => r.stage), ...waitingSteps(second)]).toContain(
+      'installing',
+    )
+    expect(storedSteps(second).values()).toEqual([
+      expect.objectContaining({ id: 'c1', stage: 'installing' }),
+    ])
+    second.release('c1')
+    await settle(second)
+    expect(endOf(second, 'c1')?.state).toBe('succeeded')
+    expect(waitingSteps(second)).toEqual([])
+    expect(storedSteps(second).values()).toEqual([])
   })
 })

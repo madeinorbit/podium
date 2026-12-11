@@ -10,7 +10,7 @@
 import type { SessionId } from '@podium/model'
 import type { SessionRemoveCommandBody } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import { type CommandRunContext, NO_COMMAND_FILES } from '../machine-commands/kinds'
+import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
 import { type SessionRemoveCommandDeps, sessionRemoveCommand } from './session-remove-command'
 
 const SESSION = 'session-remove-command' as SessionId
@@ -27,7 +27,7 @@ function context(opts: { aborted?: boolean; repeated?: boolean } = {}): CommandR
     partition: `session:${SESSION}`,
     signal: controller.signal,
     repeated: opts.repeated ?? false,
-    ...NO_COMMAND_FILES,
+    ...NO_COMMAND_LINK,
   }
 }
 

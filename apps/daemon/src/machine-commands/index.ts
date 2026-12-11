@@ -20,7 +20,7 @@ export {
   type CommandRunOutcome,
   createCommandKinds,
   machineCommandKinds,
-  NO_COMMAND_FILES,
+  NO_COMMAND_LINK,
   registerCommandKind,
 } from './kinds'
 export {

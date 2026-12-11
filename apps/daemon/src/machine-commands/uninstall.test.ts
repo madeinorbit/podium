@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { UninstallEditOutcome } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { COMMAND_MARKERS_FOLDER } from './clone'
-import { type CommandRunContext, machineCommandKinds, NO_COMMAND_FILES } from './kinds'
+import { type CommandRunContext, machineCommandKinds, NO_COMMAND_LINK } from './kinds'
 import {
   type MachineUninstallDeps,
   machineUninstallCommand,
@@ -57,7 +57,7 @@ function context(aborted = false): CommandRunContext {
     partition: 'machine:m1',
     signal: controller.signal,
     repeated: false,
-    ...NO_COMMAND_FILES,
+    ...NO_COMMAND_LINK,
   }
 }
 

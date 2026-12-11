@@ -48,6 +48,7 @@ function context(
     partition: `session:${SESSION}`,
     signal,
     repeated: false,
+    progress: () => {},
     reads,
     readFile: async (name) => {
       reads.push(name)

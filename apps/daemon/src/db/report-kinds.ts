@@ -12,6 +12,9 @@
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
  * The machine command result's report takes the command's row with it once the server saved it.
+ * `machineCommandProgress` (POD-8017) keeps the step of each running command that reported one
+ * in the generic table, keyed by the command id, at most one send per 2 seconds; the command's
+ * end forgets it and drops a report of it that still waits (`machine-commands.ts`).
  * `foundConversation` reads the worker-owned disk index in pages, with removals (POD-8013);
  * `conversationScanDiagnostics` keeps the last scan diagnostics in the generic table.
  * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
@@ -38,6 +41,7 @@ import { type AgentRuntimeState, recordOf } from '@podium/model'
 import {
   equalMachineQuota,
   gitRefTipKey,
+  MACHINE_COMMAND_PROGRESS_MIN_GAP_MS,
   MACHINE_QUOTA_MIN_GAP_MS,
   MACHINE_REPORT_KINDS,
   type MachineReportBody,
@@ -78,6 +82,7 @@ export interface DaemonReportKinds {
   readonly sessionProviderRebound: ReportEvent<MachineReportBody<'sessionProviderRebound'>>
   readonly sessionEnded: ReportEvent<MachineReportBody<'sessionEnded'>>
   readonly machineCommandStarted: ReportEvent<MachineReportBody<'machineCommandStarted'>>
+  readonly machineCommandProgress: ReportValue<MachineReportBody<'machineCommandProgress'>>
   readonly machineCommandResult: ReportEvent<MachineReportBody<'machineCommandResult'>>
   readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
@@ -224,6 +229,11 @@ function declareDaemonReportKinds(
     sessionProviderRebound: store.event(kinds.sessionProviderRebound),
     sessionEnded: store.event(kinds.sessionEnded),
     machineCommandStarted: store.event(kinds.machineCommandStarted),
+    // The newest step of a running command (POD-8017): an unchanged step stores nothing.
+    machineCommandProgress: store.value(kinds.machineCommandProgress, {
+      key: (body) => body.id,
+      minGapMs: MACHINE_COMMAND_PROGRESS_MIN_GAP_MS,
+    }),
     machineCommandResult: store.event(kinds.machineCommandResult, {
       // The command's row goes with its saved result (POD-7688).
       onSaved: (body) => {

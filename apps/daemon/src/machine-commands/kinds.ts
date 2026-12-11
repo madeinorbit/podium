@@ -36,6 +36,13 @@ export interface CommandRunContext {
   ): Promise<WrittenCommandFile>
   /** A restart check's durable evidence that the server acknowledged the whole file. */
   writtenFile(name: string): Promise<WrittenCommandFile | undefined>
+  /**
+   * The step the command is at now ("downloading", "installing"), a name its kind's status
+   * declares in `stages` (POD-8017); at most 64 characters. It never throws and never waits.
+   * Only the newest step goes to the server, at most one per 2 seconds; a call after the
+   * command ended, or with the step it is already at, does nothing.
+   */
+  progress(stage: string): void
 }
 
 export interface CommandFileReadOptions {
@@ -43,10 +50,13 @@ export interface CommandFileReadOptions {
   readonly signal?: AbortSignal
 }
 
-/** The file reads of a context with no link to read through (a test of a kind with no files). */
-export const NO_COMMAND_FILES: Pick<
+/**
+ * What a context with no link to the server does (a test of a kind): it reads and writes no
+ * file, and its steps go nowhere.
+ */
+export const NO_COMMAND_LINK: Pick<
   CommandRunContext,
-  'readFile' | 'readFileTo' | 'writeFile' | 'writtenFile'
+  'readFile' | 'readFileTo' | 'writeFile' | 'writtenFile' | 'progress'
 > = {
   readFile: async (name) => {
     throw new Error(`this command cannot read its file '${name}' here`)
@@ -58,6 +68,7 @@ export const NO_COMMAND_FILES: Pick<
     throw new Error(`this command cannot write its file '${name}' here`)
   },
   writtenFile: async () => undefined,
+  progress: () => {},
 }
 
 /**

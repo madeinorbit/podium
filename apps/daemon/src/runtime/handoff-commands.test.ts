@@ -80,6 +80,7 @@ function context(files: Files, extra: Partial<CommandRunContext> = {}): CommandR
     partition: `session:${SESSION}`,
     signal: new AbortController().signal,
     repeated: false,
+    progress: () => {},
     readFile: async (name) => {
       const bytes = files.get(name)
       if (!bytes) throw new Error('no-such-file')

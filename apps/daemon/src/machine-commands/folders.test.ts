@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { daemonDatabaseIdentity, openMachineCommandStore } from '../db'
 import { releaseTestReportStores, testReportStore } from '../fixtures/report-store'
 import { folderCommand, folderMarkerPath } from './folders'
-import { type CommandRunContext, createCommandKinds, NO_COMMAND_FILES } from './kinds'
+import { type CommandRunContext, createCommandKinds, NO_COMMAND_LINK } from './kinds'
 import { MachineCommandRunner } from './runner'
 
 const roots: string[] = []
@@ -51,7 +51,7 @@ function fixture(op: 'createFolder' | 'renameFolder' | 'createRepo') {
     partition: `path:m:${parent}`,
     signal: new AbortController().signal,
     repeated: false,
-    ...NO_COMMAND_FILES,
+    ...NO_COMMAND_LINK,
   }
   const marker = folderMarkerPath(stateDir, ctx.commandId)
   const target = join(parent, 'new')
