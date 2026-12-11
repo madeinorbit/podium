@@ -14,11 +14,15 @@
  */
 import { expect, test } from 'bun:test'
 import {
+  type ApiAloneAnswer,
   type ApiAloneHarness,
   type DrivenRow,
   drivenRows,
+  sendProcedure,
   startApiAlone,
 } from './test-support/api-alone'
+import type { ApiAloneFixtures } from './test-support/api-alone-inputs'
+import type { AgentCall } from './test-support/core-test-api-alone'
 
 const ENGINES = ['sqlite', 'pg'] as const
 
@@ -31,6 +35,109 @@ const planted = (name: 'noop' | 'rowRead' | 'notRunning' | 'swallowedLiveOf'): D
     body: await to.op({ op: 'planted', name, sessionId: String(input) }),
   }),
 })
+
+/**
+ * THE AGENT OF THE FIXTURE SESSION (a running one) through each process's api services, as its
+ * relay call reaches them (POD-8187 acceptance 0 and 2): its lock, a person's acquire of the lock
+ * it holds (the holder's session is running by its row), its release; a workflow it creates, and
+ * one in a task scope its session is not on (the caller's authorization reads the session).
+ */
+function agentRows(): DrivenRow[] {
+  const agent = (
+    entry: string,
+    cases: readonly {
+      name: string
+      call: (fixtures: ApiAloneFixtures) => AgentCall
+      /** Whose agent calls: the fixture session's unless named. */
+      as?: (fixtures: ApiAloneFixtures) => string
+    }[],
+  ): DrivenRow => ({
+    entry: `agent:${entry}`,
+    cases: cases.map((which) => ({
+      name: which.name,
+      input: (fixtures) => ({
+        sessionId: which.as?.(fixtures) ?? fixtures.sessionId,
+        call: which.call(fixtures),
+      }),
+    })),
+    send: async (to, input): Promise<ApiAloneAnswer> => {
+      const { sessionId, call } = input as { sessionId: string; call: AgentCall }
+      return { status: 200, body: await to.op({ op: 'agent', sessionId, call }) }
+    },
+  })
+  const LOCK = { repoPath: '/srv/repo', name: 'api-alone-agent-lock' }
+  return [
+    agent('lock.acquire', [
+      { name: 'a free lock', call: () => ({ kind: 'lock', proc: 'acquire', input: LOCK }) },
+      {
+        name: 'a lock another running session holds',
+        call: () => ({ kind: 'lock', proc: 'acquire', input: LOCK }),
+        as: (fixtures) => fixtures.otherSessionId,
+      },
+    ]),
+    {
+      entry: 'trpc:lock.acquire',
+      cases: [{ name: 'a lock a running session holds', input: () => LOCK }],
+      send: async (to, input) => await sendProcedure(to, 'lock.acquire', 'mutation', input),
+    },
+    agent('lock.release', [
+      { name: 'the lock it holds', call: () => ({ kind: 'lock', proc: 'release', input: LOCK }) },
+    ]),
+    agent('workflows.create', [
+      {
+        name: 'a global workflow',
+        call: () => ({
+          kind: 'sync',
+          command: 'workflows.create',
+          mutationId: 'mut_api_alone_agent_workflow',
+          input: { scope: 'global', name: 'agent flow' },
+        }),
+      },
+      {
+        name: 'a task its session is not on',
+        call: () => ({
+          kind: 'sync',
+          command: 'workflows.create',
+          mutationId: 'mut_api_alone_agent_task_workflow',
+          input: { scope: 'task', scopeRef: 'iss_api_alone_absent', name: 'task flow' },
+        }),
+      },
+    ]),
+  ]
+}
+
+/** What A answers for an entry that meets an open port: 503, the port named, logged. */
+async function openPortAnswer(
+  harness: ApiAloneHarness,
+  name: string,
+  type: 'query' | 'mutation',
+  input: unknown,
+): Promise<ApiAloneAnswer> {
+  return await sendProcedure(harness.a, name, type, input)
+}
+
+/** An issue the machine process creates as the fixture session's agent; its id. */
+async function seededIssue(harness: ApiAloneHarness): Promise<string> {
+  const created = (await harness.machineOp({
+    op: 'agent',
+    sessionId: harness.fixtures.sessionId,
+    call: {
+      kind: 'sync',
+      command: 'issues.create',
+      mutationId: 'mut_api_alone_open_port_issue',
+      input: {
+        title: 'an issue for the open ports',
+        repoPath: '/core-test',
+        machineId: harness.fixtures.machineId,
+        startNow: false,
+      },
+    },
+  })) as { ok?: { outcome?: string; result?: unknown }; error?: unknown }
+  const id = JSON.stringify(created.ok?.result ?? null).match(/"id":"([^"]+)"/)?.[1]
+  if (created.ok?.outcome !== 'applied' || id === undefined)
+    throw new Error(`the machine process created no issue: ${JSON.stringify(created)}`)
+  return id
+}
 
 async function machineRuns(harness: ApiAloneHarness): Promise<void> {
   const census = await harness.machineCensus()
@@ -69,8 +176,75 @@ for (const engine of ENGINES) {
 
       // The driven set: every row answers on A as on C.
       const rows = drivenRows()
-      expect(await harness.drive(rows)).toEqual([])
+      const drivenFailures = await harness.drive(rows)
+      for (const failure of drivenFailures) console.info(JSON.stringify(failure))
+      // POD-8187: an agent of a running session, through A as through C.
+      const agentFailures = await harness.drive(agentRows())
+      for (const failure of agentFailures) console.info(JSON.stringify(failure))
+      expect(drivenFailures).toEqual([])
+      expect(agentFailures).toEqual([])
       const drivenSetMs = performance.now() - started
+
+      // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming
+      // the port, and A's log names it. One of each kind: a session fact, a session write, a
+      // machine link read. The issue is the machine process's write (its create is c).
+      const issueId = await seededIssue(harness)
+      for (const [name, type, input, port] of [
+        ['issues.get', 'query', { id: issueId }, 'sessionFacts.listSessionsForIssue'],
+        [
+          'issues.attachSession',
+          'mutation',
+          { sessionId: harness.fixtures.sessionId, targetId: issueId },
+          'issueSessions.attachSession',
+        ],
+        ['models.catalog', 'query', {}, 'machineLinks.defaultMachine'],
+      ] as const) {
+        const answer = await openPortAnswer(harness, name, type, input)
+        const error = (answer.body as { error?: { message?: string; data?: { code?: string } } })
+          .error
+        expect({
+          name,
+          status: answer.status,
+          code: error?.data?.code,
+          message: error?.message,
+        }).toEqual({
+          name,
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          message: `machine_role_required: ${port} needs the machine process of workspace ${harness.fixtures.workspaceId}`,
+        })
+        expect(harness.apiOutput()).toContain(`an open port was called`)
+        expect(harness.apiOutput()).toContain(`port=${port}`)
+      }
+
+      // POD-8187 acceptance 6: M restarts while A serves. A answers its rows with M down, and
+      // again once M is back with the daemon linked to it.
+      // The agent takes the lock in A alone; the other agent's ask is answered from the holder's
+      // session row; the lock shows its holder, before and after M is back.
+      await harness.stopMachine()
+      const lock = { repoPath: '/srv/repo', name: 'api-alone-restart-lock' }
+      const asAgent = async (sessionId: string, proc: string) =>
+        (await harness.a.op({
+          op: 'agent',
+          sessionId,
+          call: { kind: 'lock', proc, input: lock },
+        })) as { ok?: unknown; error?: unknown }
+      const { sessionId, otherSessionId } = harness.fixtures
+      expect(await asAgent(sessionId, 'acquire')).toMatchObject({ ok: { granted: true } })
+      // Its sibling in the same worktree is refused by the holder's running row.
+      const asked = await asAgent(otherSessionId, 'acquire')
+      expect(String(asked.error)).toContain(`sibling ${sessionId}`)
+      expect(String(asked.error)).toContain("already holds lock 'api-alone-restart-lock'")
+      const whileDown = await openPortAnswer(harness, 'lock.status', 'query', lock)
+      expect(whileDown).toMatchObject({ status: 200 })
+      expect(JSON.stringify(whileDown.body)).toContain(sessionId)
+      await harness.startMachine()
+      const afterRestart = await openPortAnswer(harness, 'lock.status', 'query', lock)
+      // The same lock and holder (its lease's seconds left have run on).
+      expect(afterRestart.status).toBe(200)
+      expect(JSON.stringify(afterRestart.body)).toContain(sessionId)
+      expect((await asAgent(sessionId, 'release')).error).toBeUndefined()
+      expect(harness.liveProblems(await harness.census())).toEqual([])
 
       // Acceptance 5 and 5a: the planted rows. The noop and the row read pass.
       const failures = await harness.drive([

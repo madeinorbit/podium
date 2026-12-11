@@ -14,9 +14,13 @@
  *   `rowRead` answers the same from the session's row, `swallowedLiveOf` reaches the live
  *   bridge in a fire-and-forget callback after its commit and swallows the throw (review 1),
  *   `noop` answers and writes nothing.
+ * - `agent`: a call of the agent of a session, through this process's api services as its relay
+ *   call reaches them (POD-8187): a lock command (`LockCommandDispatcher.dispatch`) or a synced
+ *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
-import { asSessionId } from '@podium/model'
+import { asMutationId, asSessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
+import type { ApiServices } from '../api-services'
 import type { MemberOfRequest } from '../identity/member-of-request'
 import { liveOf } from '../live/live-bridge'
 import type { LiveComposition } from '../live/live-composition'
@@ -37,6 +41,13 @@ export type CoreApiAloneOp =
     }
   /** This process's resident copy of a session, if it holds one (POD-8186). */
   | { op: 'resident'; sessionId: string }
+  /** The agent of `sessionId` calls a lock command or a synced write (POD-8187). */
+  | { op: 'agent'; sessionId: string; call: AgentCall }
+
+/** An agent's call through the api services, as its relay call reaches them. */
+export type AgentCall =
+  | { kind: 'lock'; proc: string; input: unknown }
+  | { kind: 'sync'; command: string; mutationId: string; input: unknown }
 
 /** A database as the harness compares it: each table's rows as sorted JSON, and the log's head. */
 export interface CoreSnapshot {
@@ -64,8 +75,46 @@ function stableJson(value: unknown): string {
 export function coreTestApiAlone(deps: {
   readonly store: SessionStore
   readonly live: LiveComposition | undefined
+  /** The data composition's services; absent in a core without one (worker only). */
+  readonly services: ApiServices | undefined
 }) {
-  const { store, live } = deps
+  const { store, live, services } = deps
+
+  /** The agent's call: its answer, or the error it met (the same words in every process). */
+  async function asAgent(id: string, call: AgentCall): Promise<unknown> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const sessionId = asSessionId(id)
+    try {
+      const capability = await services.sessionPrincipals.capabilityForSession(sessionId)
+      const principal = async () => await services.sessionPrincipals.principalFor(capability)
+      if (call.kind === 'lock') {
+        return {
+          ok: await services.lockCommands.dispatch(
+            { capability },
+            call.proc,
+            call.input,
+            principal,
+          ),
+        }
+      }
+      return {
+        ok: await services.syncWrite.submit(
+          {
+            mutationId: asMutationId(call.mutationId),
+            command: call.command,
+            version: 1,
+            input: call.input,
+          },
+          await principal(),
+          'relay',
+        ),
+      }
+    } catch (error) {
+      return {
+        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      }
+    }
+  }
   const raw = storeSql(store)
   const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
 
@@ -148,6 +197,8 @@ export function coreTestApiAlone(deps: {
         ).map((row) => JSON.parse(stableJson(row)) as CoreChangeRow)
       case 'planted':
         return await planted(op.name, op.sessionId)
+      case 'agent':
+        return await asAgent(op.sessionId, op.call)
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

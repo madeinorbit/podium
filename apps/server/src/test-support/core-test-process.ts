@@ -1113,7 +1113,7 @@ process.on('message', (command: CoreTestCommand) => {
     )
 })
 // The api-alone harness (POD-8185): settle, snapshots, the change log, its planted entry points.
-const apiAlone = coreTestApiAlone({ store, live })
+const apiAlone = coreTestApiAlone({ store, live, services: server.permanent?.data.services })
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'apiAlone') return
   void apiAlone(command).then(

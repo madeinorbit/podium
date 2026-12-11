@@ -310,6 +310,10 @@ const ID_LIKE = /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_:.-]{7,}$/
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** {@link normalize} with `known`: every string the process's database held before the request. */
+/** A UUID and an ISO time inside a longer string. */
+const ISO_TIME_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+
 export function normalize(value: unknown, known: (text: string) => boolean, key = ''): unknown {
   if (typeof value === 'string') {
     if (ISO_TIME.test(value)) return '<time>'
@@ -320,8 +324,16 @@ export function normalize(value: unknown, known: (text: string) => boolean, key 
         // Not JSON.
       }
     }
+    // A sealed secret and a record's own id the process minted (a crash's short id): each
+    // process draws its own.
+    if (value.startsWith('vault:v1:') || key === 'wrapped_data_key') return '<sealed>'
     if (ID_LIKE.test(value) && !known(value)) return '<new>'
+    if (key === 'id' && !known(value)) return '<new>'
+    // A fault's sentence names its log reference and the times of the row it tried, fresh in
+    // each process (POD-7617).
     return value
+      .replace(UUID_IN_TEXT, (id) => (known(id) ? id : '<new>'))
+      .replace(ISO_TIME_IN_TEXT, '<time>')
   }
   if (typeof value === 'number') {
     if (key === 'seq') return '<seq>'
@@ -408,6 +420,14 @@ export interface ApiAloneHarness {
   liveProblems(census: LiveCensus): string[]
   /** Drive rows; every failure, by entry and case. */
   drive(rows: readonly DrivenRow[]): Promise<RowFailure[]>
+  /** The last output of process A (its log). */
+  apiOutput(): string
+  /** Stop process M, the machine process (POD-8187 acceptance 6: A serves on). */
+  stopMachine(): Promise<void>
+  /** Start process M again, and link the daemon to it. */
+  startMachine(): Promise<void>
+  /** An op on the machine process (M), which holds every service: a fixture A cannot write. */
+  machineOp(op: CoreApiAloneOp): Promise<unknown>
   close(): Promise<void>
 }
 
@@ -479,6 +499,14 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       op: 'seed',
       row: { sessionId, machineId: daemon.machineId, status: 'live' },
     })
+    // A second running session on it: an agent that asks for a lock the first one holds.
+    const otherSessionId = `sess-api-alone-${mintDeviceId('ab_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: { sessionId: otherSessionId, machineId: daemon.machineId, status: 'live' },
+    })
+    // A repository on it: the lock rows take their lock in it.
+    await world.session(M, { op: 'addRepo', machineId: daemon.machineId, path: '/srv/repo' })
     // Its owner is the person the harness signs in: the per-person rows are theirs (POD-8157).
     const seeded = (await world.sessionRow(M, { op: 'read', sessionId })) as {
       ownerUserId?: string
@@ -509,6 +537,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       workspaceId,
       machineId: daemon.machineId,
       sessionId,
+      otherSessionId,
       userId,
     }
     const ref = reference
@@ -596,12 +625,25 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       c,
       census: () => censusOf(a.route),
       machineCensus: () => censusOf(world.route(M)),
+      apiOutput: () => world.output(A),
+      async stopMachine() {
+        await world.stop(M)
+      },
+      async startMachine() {
+        await world.start(M)
+        sockets.push(await world.connectDaemon(M, daemon))
+      },
+      machineOp: (op) => world.apiAlone(M, op),
       liveProblems,
       async drive(rows) {
         const failures: RowFailure[] = []
         for (const row of rows) {
           for (const which of row.cases) {
-            const problems = await driveCase(row, which)
+            // A case that throws (its input cannot be built, a request that never answers) fails
+            // by name like any other, and the rows after it are still driven.
+            const problems = await driveCase(row, which).catch((error: unknown) => [
+              `the case threw: ${error instanceof Error ? error.message : String(error)}`,
+            ])
             if (problems.length > 0) failures.push({ entry: row.entry, case: which.name, problems })
           }
         }

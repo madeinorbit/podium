@@ -25,6 +25,8 @@ export interface ApiAloneFixtures {
   readonly machineId: string
   /** A session of that machine whose row says `live`; its `last_active_at` is 2026-12-01. */
   readonly sessionId: string
+  /** A second session of that machine whose row says `live` (POD-8187: a lock's other agent). */
+  readonly otherSessionId: string
   /** The person the harness signs in: the session's owner. */
   readonly userId: string
 }
@@ -107,6 +109,51 @@ const throughRoute = (cases: readonly ApiAloneCase[], tag: string): ApiAloneCase
 const rowId = ({ userId, sessionId }: ApiAloneFixtures) =>
   sessionUserStateRowId(asUserId(userId), asSessionId(sessionId))
 
+/** An automation's creation: a cron one, a one-off, and a schedule the service refuses. */
+const AUTOMATION_CREATES: readonly ApiAloneCase[] = [
+  {
+    name: 'a daily cron automation',
+    input: () => ({
+      name: 'api-alone daily',
+      cron: '0 9 * * *',
+      agentKind: 'claude-code',
+      prompt: 'Summarize yesterday.',
+    }),
+  },
+  {
+    name: 'a one-off',
+    input: () => ({
+      name: 'api-alone once',
+      scheduleKind: 'once',
+      runAt: '2030-01-01T09:00:00.000Z',
+      agentKind: 'claude-code',
+      prompt: 'Once.',
+    }),
+  },
+  {
+    name: 'a schedule below the floor',
+    input: () => ({
+      name: 'api-alone every minute',
+      cron: '* * * * *',
+      agentKind: 'claude-code',
+      prompt: 'Too often.',
+    }),
+  },
+]
+
+/** A person's workflow: global, a task scope that names no task, a blank name. */
+const ABSENT_CREDENTIAL = 'cred_00000000-0000-4000-8000-000000000000'
+
+/** The workflow creates, named per transport: one name is one active workflow per scope. */
+const workflowCreates = (via: string): readonly ApiAloneCase[] => [
+  { name: 'a global workflow', input: () => ({ scope: 'global', name: `${via} flow` }) },
+  {
+    name: 'a task scope that names no task',
+    input: () => ({ scope: 'task', scopeRef: 'iss_api_alone_absent', name: `${via} task flow` }),
+  },
+  { name: 'a blank name', input: () => ({ scope: 'global', name: '   ' }) },
+]
+
 export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>> = {
   // The session's name, by row (POD-8186).
   // The route mints a mutation id when the input carries none, each process its own: the
@@ -163,4 +210,149 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: (fixtures) => ({ id: rowId({ ...fixtures, sessionId: ABSENT_SESSION }) }),
     },
   ],
+  // ---- The database services on the data composition (POD-8187) ----
+  // An automation: a cron one, a one-off, a bad schedule, and the three edits of one that is
+  // not there (an automation's id is minted per process, so an edit names none both hold).
+  'trpc:automations.create': AUTOMATION_CREATES,
+  'sync:automations.create': AUTOMATION_CREATES,
+  'trpc:automations.update': [
+    {
+      name: 'an automation that is not there',
+      input: () => ({ id: 'auto_api_alone_absent', patch: { name: 'Renamed' } }),
+    },
+  ],
+  'trpc:automations.setEnabled': [
+    {
+      name: 'an automation that is not there',
+      input: () => ({ id: 'auto_api_alone_absent', enabled: false }),
+    },
+  ],
+  'trpc:automations.remove': [
+    { name: 'an automation that is not there', input: () => ({ id: 'auto_api_alone_absent' }) },
+  ],
+  // The person's layout: a key set, a key that is not a layout key, then the key cleared.
+  'trpc:layout.set': [
+    {
+      name: 'a layout key',
+      input: () => ({ values: { 'tips.enabled': false }, mutationId: 'mut_api_alone_layout_set' }),
+    },
+    {
+      name: 'a key that is not a layout key',
+      input: () => ({ values: { nope: 1 }, mutationId: 'mut_api_alone_layout_bad' }),
+    },
+  ],
+  'trpc:layout.clear': [
+    {
+      name: 'the key cleared',
+      input: () => ({ keys: ['tips.enabled'], mutationId: 'mut_api_alone_layout_clear' }),
+    },
+  ],
+  // Login required: a wrong current password, and open mode without the acknowledgement.
+  'trpc:auth.setLoginRequired': [
+    {
+      name: 'a wrong current password',
+      input: () => ({ required: true, current: 'not-the-password' }),
+    },
+    {
+      name: 'open mode without the acknowledgement',
+      input: () => ({ required: false, current: 'not-the-password' }),
+    },
+  ],
+  // Telemetry consent (each process's own config) and its id.
+  'trpc:telemetry.set': [
+    { name: 'usage off', input: () => ({ usage: 'off' }) },
+    { name: 'crash reports on', input: () => ({ crash: 'on' }) },
+    { name: 'neither named', input: () => ({}) },
+  ],
+  'trpc:telemetry.resetId': [{ name: 'a new id', input: () => ({}) }],
+  // Setup's completion: without a password and without the acknowledgement (refused), and
+  // with the acknowledgement (the host machine's enrollment by rows).
+  'trpc:setup.complete': [
+    {
+      name: 'no password and no acknowledgement',
+      input: () => ({ publicUrl: 'https://podium.example.test' }),
+    },
+    {
+      name: 'no password, acknowledged',
+      input: () => ({ publicUrl: 'https://podium.example.test', acknowledgeNoPassword: true }),
+    },
+  ],
+  // A person's locks: acquired, renewed, stolen, released, a wait cancelled, a bad name.
+  'trpc:lock.acquire': [
+    { name: 'a free lock', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock' }) },
+    {
+      name: 'the same lock again (renewed)',
+      input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock', ttlSeconds: 600 }),
+    },
+    { name: 'a bad name', input: () => ({ repoPath: '/srv/repo', name: '' }) },
+  ],
+  'trpc:lock.renew': [
+    { name: 'a held lock', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock' }) },
+    { name: 'a lock not held', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-none' }) },
+  ],
+  'trpc:lock.steal': [
+    { name: 'a held lock', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock' }) },
+  ],
+  'trpc:lock.cancel': [
+    { name: 'no wait to leave', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock' }) },
+  ],
+  'trpc:lock.release': [
+    { name: 'a held lock', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-lock' }) },
+    { name: 'a lock not held', input: () => ({ repoPath: '/srv/repo', name: 'api-alone-none' }) },
+  ],
+  // A person's workflow: global, a task scope that names no task, a blank name.
+  'trpc:workflows.create': workflowCreates('trpc'),
+  'sync:workflows.create': workflowCreates('sync'),
+  // A client crash: stored, and a data event.
+  'trpc:logs.crash': [
+    {
+      name: 'a crash with no snapshot',
+      input: () => ({
+        origin: { role: 'web', v: '0.0.0-test' },
+        err: { name: 'Error', message: 'api-alone crash' },
+      }),
+    },
+  ],
+  // Which server secrets are set: no input (its schema is not one the sampler reads).
+  'trpc:settings.secretPresence': [{ name: 'every key', input: () => ({}) }],
+  // A server secret: set, cleared, and cleared again.
+  'trpc:settings.setSecret': [
+    { name: 'a key', input: () => ({ key: 'integrations.linearApiKey', value: 'lin_api_test' }) },
+  ],
+  'trpc:settings.clearSecret': [
+    { name: 'a key that is set', input: () => ({ key: 'integrations.linearApiKey' }) },
+    { name: 'a key that is not set', input: () => ({ key: 'integrations.linearApiKey' }) },
+  ],
+  // A credential that is not there: renamed, and shared with a person and with all members.
+  'trpc:credentials.rename': [
+    {
+      name: 'a credential that is not there',
+      input: () => ({ credentialId: ABSENT_CREDENTIAL, label: 'renamed' }),
+    },
+  ],
+  'trpc:credentials.share': [
+    {
+      name: 'with all members',
+      input: () => ({
+        credentialId: ABSENT_CREDENTIAL,
+        grantee: 'all-members',
+        verb: 'use',
+        acknowledgeDisclosure: true,
+      }),
+    },
+    {
+      name: 'with a person, undisclosed',
+      input: () => ({
+        credentialId: ABSENT_CREDENTIAL,
+        grantee: { userId: 'mem_api_alone_absent' },
+        verb: 'manage',
+        acknowledgeDisclosure: false,
+      }),
+    },
+  ],
+  // A person's notices: one that is not there, and all of them.
+  'sync:notices.markRead': [
+    { name: 'a notice that is not there', input: () => ({ id: 'ntc_api_alone_absent' }) },
+  ],
+  'sync:notices.markAllRead': [{ name: 'every notice', input: () => ({}) }],
 }
