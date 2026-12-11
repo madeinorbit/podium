@@ -128,6 +128,7 @@ const nativePin: StatementPin<Fixture> = {
           store: f.store,
           callerUserId: f.viewer,
           health: undefined as never,
+          stops: undefined as never,
           native: {
             store: f.store,
             machineService: {

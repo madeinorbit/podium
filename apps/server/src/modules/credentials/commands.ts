@@ -42,6 +42,7 @@ import type { GrantRow } from '../../store/grants'
 import type { PlainTargetCheck } from '../plain-command/entry'
 import { SignInRefused } from './chatgpt-plan/authorize'
 import { type ChatgptPlanService, LoopbackUnavailable } from './chatgpt-plan/service'
+import type { DurableStops } from './durable-stops'
 import { type CredentialEvent, recordCredentialEvent } from './events'
 import { pastedIdentity } from './fingerprint'
 import type { CredentialHealth } from './health'
@@ -62,6 +63,11 @@ export interface CredentialsState {
   readonly callerUserId: UserId
   /** Verification, renewal follow-up, removal everywhere and share notices (Task 13). */
   readonly health: CredentialHealth
+  /**
+   * The stops of the sessions a withdrawn grant or machine ends (POD-7591), judged from their
+   * rows and saved in the withdrawing write's own transaction (POD-8188): any process serves it.
+   */
+  readonly stops: Pick<DurableStops, 'credentialAccessWithdrawn'>
   /** Sign in with ChatGPT and its keeper (Task 14). Absent: not offered here. */
   readonly chatgpt?: ChatgptPlanService
   /**
@@ -497,7 +503,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     handler: (async (state, input) => {
       // One write, check included, as for share (POD-7605); both verbs go
       // together or not at all.
-      const { record, removed } = await state.store.transact(async () => {
+      const { removed } = await state.store.transact(async () => {
         const { record } = await writable(state, input.credentialId)
         const grantee = describeGrantee(input.grantee)
         const ended: GrantRow[] = []
@@ -519,11 +525,12 @@ export const CREDENTIAL_COMMANDS_TRPC = {
             credentialId: record.id,
             detail: `${input.verb ?? 'use and manage'} from ${grantee}${endedWith(ended)}`,
           })
+          // A session that ran on the grant stops at once, its turn cut (POD-7591): its stop
+          // commits with the grant's removal (POD-8188).
+          await state.stops.credentialAccessWithdrawn(record.id)
         }
-        return { record, removed }
+        return { removed }
       })
-      // A session that ran on the grant stops at once, its turn cut (POD-7591).
-      if (removed) await state.health.afterWithdraw(record)
       return { ok: true as const, removed }
     }) satisfies CredentialHandler<In<'unshare'>, unknown>,
   },
@@ -553,17 +560,19 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     contract: CREDENTIAL_CONTRACTS.disallowMachine,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      const { record } = await writable(state, input.credentialId)
-      await state.store.credentials.disallowMachine(record.id, input.machineId)
-      await event(state, {
-        kind: 'unshare',
-        credentialId: record.id,
-        machineId: input.machineId as MachineId,
-        detail: 'no longer allowed on machine',
+      await state.store.transact(async () => {
+        const { record } = await writable(state, input.credentialId)
+        await state.store.credentials.disallowMachine(record.id, input.machineId)
+        await event(state, {
+          kind: 'unshare',
+          credentialId: record.id,
+          machineId: input.machineId as MachineId,
+          detail: 'no longer allowed on machine',
+        })
+        // A session running on it there stops at its next turn boundary (POD-7591): a machine
+        // withdrawn is `machine-not-allowed`, not a taken-back grant. Saved with the change.
+        await state.stops.credentialAccessWithdrawn(record.id)
       })
-      // A session running on it there stops at its next turn boundary (POD-7591):
-      // a machine withdrawn is `machine-not-allowed`, not a taken-back grant.
-      await state.health.afterWithdraw(record)
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'disallowMachine'>, unknown>,
   },

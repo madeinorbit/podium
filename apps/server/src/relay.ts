@@ -2739,12 +2739,6 @@ export class SessionRegistry {
             row !== undefined && !row.deletedAt && row.pendingConversationMoveJson !== undefined
           )
         },
-        // Judged as a launch is, from the durable row: no secret is read
-        // (POD-7591). The credential and driver are the ones a revival reads.
-        accessOf: async (sessionId) => {
-          const row = await this.store.sessions.getSession(sessionId)
-          return row ? await judgeSessionAccess(this.store, row) : { ok: true }
-        },
         // A hold that ended without a stop: what it kept queued goes out now,
         // not at the next sweep.
         inputReleased: (sessionId) => {

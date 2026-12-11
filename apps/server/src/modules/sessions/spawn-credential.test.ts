@@ -64,6 +64,7 @@ import {
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/access'
 import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
+import { DurableStops } from '../credentials/durable-stops'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
@@ -1306,7 +1307,12 @@ describe('after the daemon reconnects (Task 5)', () => {
       // Bob's sessions run on Alice's host: he uses it (POD-7758).
       await grantMachineUse(store, host, BOB, alice)
       const as = (callerUserId: UserId) =>
-        ({ store, callerUserId, health: reg.modules.credentialHealth }) as const
+        ({
+          store,
+          callerUserId,
+          health: reg.modules.credentialHealth,
+          stops: new DurableStops({ store }),
+        }) as const
       const sessionOf = async (ownerUserId: UserId, credentialId: CredentialId) => {
         const { sessionId } = await reg.modules.sessions.createSession({
           agentKind: 'claude-code',
@@ -1363,7 +1369,10 @@ describe('after the daemon reconnects (Task 5)', () => {
       // when the daemon says the process ended.
       for (const sessionId of [idle, busy]) {
         expect(await stopsOf(store, sessionId)).toHaveLength(1)
-        expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(true)
+        // Held by the process holding the machine's link once it reads the saved stop.
+        await vi.waitFor(() =>
+          expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(true),
+        )
         await vi.waitFor(async () =>
           expect(await flags(store, sessionId, 'anthropic.api-key')).toHaveLength(1),
         )
@@ -1751,7 +1760,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       })
       // A saved stop for the end of the turn (POD-7880), flagged as the machine takes it.
       expect(await stopsOf(store, busy)).toHaveLength(1)
-      expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true)
+      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true))
       await vi.waitFor(async () =>
         expect(await flags(store, busy, 'anthropic.api-key')).toHaveLength(1),
       )

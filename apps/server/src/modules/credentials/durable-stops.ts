@@ -43,7 +43,12 @@ import {
 } from '../sessions/access-stop-command'
 import { credentialNamedBy } from '../sessions/launch-config'
 import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
-import { type DurableStopOutcome, type DurableStopPort, TURN_STOP_CEILING_MS } from './health'
+import {
+  type DurableStopOutcome,
+  type DurableStopPort,
+  standingOf,
+  TURN_STOP_CEILING_MS,
+} from './health'
 import { judgeSessionAccess } from './session-judgment'
 import { unflagOwnerLeft, unflagWithdrawn } from './stop-flags'
 
@@ -94,6 +99,35 @@ export class DurableStops implements DurableStopPort {
     if (!row || !isRunning(row)) return 'not-running'
     const ordered = await this.stop(row, { credential: credentialId, refusal }, mode)
     return ordered.saved ? 'saved' : ordered.reason
+  }
+
+  /**
+   * A grant on the credential was taken back or a machine withdrawn from it
+   * (`credentials.unshare`, `credentials.disallowMachine`; POD-7591, POD-8188). Each session
+   * running on it is judged again from its row, as a launch would judge it; a withdrawal saves
+   * its stop: now when the grant was taken back, at the end of its turn when a machine was
+   * withdrawn (`STOPS_AT_ONCE`). A session that does not run holds no secret: its next revival
+   * is judged then.
+   *
+   * Runs in the caller's transaction, so the stops commit with the change that withdrew the
+   * access, in whichever process served it. Nothing here is held in memory: the process holding
+   * the machine's link holds the session's input from the saved stop (`AccessStopHolds`).
+   */
+  async credentialAccessWithdrawn(credentialId: CredentialId): Promise<void> {
+    const ids = await this.store.sessions.liveSessionIdsOnCredential(credentialId)
+    if (ids.length === 0) return
+    const rows = await this.store.sessions.getSessions(ids)
+    for (const id of ids) {
+      const row = rows.get(id)
+      if (!row || !isRunning(row) || standingOf(row) === 'not-running') continue
+      const access = await judgeSessionAccess(this.store, row)
+      if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) continue
+      await this.stop(
+        row,
+        { credential: access.credentialId, refusal: access.refusal },
+        STOPS_AT_ONCE.has(access.refusal) ? 'now' : 'at-turn-end',
+      )
+    }
   }
 
   /** The member was removed or disabled, and the change committed. */

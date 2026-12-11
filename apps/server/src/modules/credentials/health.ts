@@ -163,16 +163,6 @@ export interface CredentialSessionPort {
    * the row, so a switch any process saved restarts the session at its turn's end.
    */
   conversationMovePending(sessionId: SessionId): Promise<boolean>
-  /**
-   * Judge a running session's credential again for its owner and machine, as a
-   * launch would: no secret is read and nothing is delivered. A refusal is
-   * recorded on the trail by the resolver, and names the credential the session
-   * runs on, read as a revival reads it (its account for a headless session or
-   * one from before credentials, POD-7594). A session on no credential is `ok`.
-   */
-  accessOf(
-    sessionId: SessionId,
-  ): Promise<{ ok: true } | { ok: false; refusal: AccessRefusal; credentialId: CredentialId }>
   /** The session's input hold ended without a stop: deliver what waited for it. */
   inputReleased(sessionId: SessionId): void
 }
@@ -182,7 +172,6 @@ export const NO_SESSIONS: CredentialSessionPort = {
   standing: async () => 'not-running',
   restartWithResume: async () => ({ ok: false, reason: 'no session runtime' }),
   conversationMovePending: async () => false,
-  accessOf: async () => ({ ok: true }),
   inputReleased: () => {},
 }
 
@@ -434,8 +423,8 @@ type StopKey = CredentialId
 type StopMode = 'now' | 'at-turn-end'
 
 /** Now when the credential is gone or its grant was taken back; otherwise at the turn's end. */
-const modeOf = (refusal: AccessRefusal, stops?: 'at-turn-end'): StopMode =>
-  stops !== 'at-turn-end' && STOPS_AT_ONCE.has(refusal) ? 'now' : 'at-turn-end'
+const modeOf = (refusal: AccessRefusal): StopMode =>
+  STOPS_AT_ONCE.has(refusal) ? 'now' : 'at-turn-end'
 
 /** What asking for a restart came to (POD-7759). */
 export interface RestartAnswer {
@@ -637,59 +626,6 @@ export class CredentialHealth {
     }
     // Saved, so a session on an offline machine stops when it connects (POD-7880).
     await this.durableStops?.credentialRemoved(credentialId)
-  }
-
-  /**
-   * A grant on the credential ended or a machine was withdrawn from it
-   * (`credentials.unshare`, `credentials.disallowMachine`), POD-7591. Each
-   * session running on it is judged again; one the resolver now refuses with a
-   * withdrawal is flagged and stopped: at once when the grant was taken back,
-   * at its next turn boundary when a machine was withdrawn.
-   * A session that does not run holds no secret: its next revival is judged
-   * then.
-   */
-  async afterWithdraw(record: Pick<CredentialRecord, 'id' | 'label'>): Promise<void> {
-    for (const sessionId of await this.sessions.liveSessionIds(record.id)) {
-      await this.judgeRunning(sessionId, record)
-    }
-  }
-
-  /**
-   * Judge one running session's credential again and stop it on a withdrawal.
-   * When the credential is known, the session is held from before the first
-   * await (review N-b), and the hold is released when the judgement passes or
-   * the saved stop holds it, unless someone else held it first. A thrown error
-   * is logged and leaves the process (fail-open: its next revival is judged).
-   */
-  private async judgeRunning(
-    sessionId: SessionId,
-    expected?: Pick<CredentialRecord, 'id'> & Partial<Pick<CredentialRecord, 'label'>>,
-    /** `at-turn-end`: let the current turn finish even for an at-once refusal. */
-    stops?: 'at-turn-end',
-    /** The caller already held it for this judgement (review F5). */
-    opts: { preHeld?: boolean } = {},
-  ): Promise<void> {
-    const heldHere =
-      opts.preHeld === true || (expected !== undefined && !this.holding.has(sessionId))
-    if (heldHere && expected) this.holding.set(sessionId, expected.id)
-    try {
-      if ((await this.sessions.standing(sessionId)) === 'not-running') return
-      const access = await this.sessions.accessOf(sessionId)
-      if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) return
-      await this.saveStop(
-        sessionId,
-        access.credentialId,
-        access.refusal,
-        modeOf(access.refusal, stops),
-      )
-    } catch (err) {
-      log.warn('could not judge a running session after its access was withdrawn', {
-        err,
-        sessionId,
-      })
-    } finally {
-      if (heldHere && expected) this.releaseHold(sessionId, expected.id)
-    }
   }
 
   /**
