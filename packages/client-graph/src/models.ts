@@ -56,6 +56,8 @@ import {
   type CommandStatusText,
   commandStatusOf,
   commandStatusText,
+  worktreeFreeStatus,
+  worktreeRemoveStatus,
 } from '@podium/protocol/command-status'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { featureEnabled } from './instance-preferences'
@@ -736,11 +738,28 @@ export class IssueModel extends EntityModel {
   }
   /** The machine commands about this issue a person sees, newest first (POD-8015). */
   @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
-    return commandRecordsOf(this.effects.ready)
+    return commandStripRecordsOf(this.effects.ready)
   }
   /** The newest record of one machine command kind about this issue (`worktree.free`). */
   commandStatus(kind: string): EffectModel | undefined {
-    return this.commandStatuses.find((record) => record.kind === kind)
+    return commandRecordsOf(this.effects.ready).find((record) => record.kind === kind)
+  }
+  /** A closed issue's own worktree can be removed; the repository's folder cannot. */
+  @lazy get canRemoveWorktree(): boolean {
+    return (
+      isFinished(this) &&
+      !this.deletedAt &&
+      this.worktreePath != null &&
+      this.worktreePath !== this.repoPath
+    )
+  }
+  /** A removal is already waiting or running, including a locally queued ask. */
+  @lazy get removingWorktree(): boolean {
+    return this.commandStatuses.some(
+      (record) =>
+        (record.kind === worktreeFreeStatus.kind || record.kind === worktreeRemoveStatus.kind) &&
+        record.inFlight,
+    )
   }
   /** The kind of the issue action still on its way (`issue.stop`, …), if any. */
   @lazy get workPending(): string | undefined {
@@ -1494,11 +1513,11 @@ export class SessionModel extends EntityModel {
   }
   /** The machine commands about this session a person sees, newest first (POD-8015). */
   @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
-    return commandRecordsOf(this.effects.ready)
+    return commandStripRecordsOf(this.effects.ready)
   }
   /** The newest record of one machine command kind about this session. */
   commandStatus(kind: string): EffectModel | undefined {
-    return this.commandStatuses.find((record) => record.kind === kind)
+    return commandRecordsOf(this.effects.ready).find((record) => record.kind === kind)
   }
   /** A Stop is on its way: waiting to start, or waiting for its turn to end. */
   @lazy get interrupting(): boolean {
@@ -2271,6 +2290,14 @@ export class EffectModel extends EntityModel {
     const machine = this.machine
     return machine === null || machine === LOADING ? undefined : machine
   }
+  /** The command's machine name, when its record is available. */
+  @lazy get commandMachineName(): string | undefined {
+    return this.commandMachine?.name
+  }
+  /** An ended command can be put away, as on the web app. */
+  @lazy get canDismiss(): boolean {
+    return !this.inFlight
+  }
   /** Whether the command's machine is online now; `undefined` while that is not known. */
   @lazy private get machineOnline(): boolean | undefined {
     const machine = this.commandMachine
@@ -2354,13 +2381,23 @@ export class EffectModel extends EntityModel {
 }
 
 /**
- * The machine command records among an owner's effects, newest first (POD-8015): what the
- * issue, session and machine models show as `commandStatuses`.
+ * The machine command records among an owner's effects, newest first (POD-8015). Commands
+ * awaiting an answer need ended records too; strip visibility is a separate shared rule.
  */
 export function commandRecordsOf(effects: Iterable<EffectModel>): EffectModel[] {
   return [...effects]
     .filter((effect) => effect.isCommand)
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+}
+
+/** Issue and session strips show the newest per kind; success hides itself and older trouble. */
+export function commandStripRecordsOf(effects: Iterable<EffectModel>): EffectModel[] {
+  const seen = new Set<string>()
+  return commandRecordsOf(effects).filter((record) => {
+    if (seen.has(record.kind)) return false
+    seen.add(record.kind)
+    return record.status !== 'succeeded'
+  })
 }
 
 /** What an approval record asks for (`ApprovalEffectInput`, read structurally). */
