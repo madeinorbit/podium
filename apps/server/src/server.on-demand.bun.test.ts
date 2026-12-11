@@ -549,9 +549,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
         if (!live) throw new Error('this process has no live host')
         const held = await live.acquire(A, 'client-socket')
         const acquire = live.acquire.bind(live)
-        let liveAcquires = 0
+        // The holds a caller takes. The workspace's own work holds (`effect`, `recovery`) are not
+        // a caller's: an effect record an earlier case left in A is run by the runner's sweep,
+        // which may land inside this window.
+        const callerHolds: string[] = []
         live.acquire = async (...args) => {
-          liveAcquires += 1
+          if (args[1] !== 'effect' && args[1] !== 'recovery') callerHolds.push(args[1])
           return await acquire(...args)
         }
         try {
@@ -561,7 +564,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           live.acquire = acquire
           held.release({ linger: false })
         }
-        expect(liveAcquires).toBe(0)
+        expect(callerHolds).toEqual([])
         await until(() => live.loaded(A) === undefined, 'A is dropped')
         await until(() => server.hosts.data.loaded(A) === undefined, 'A data is dropped')
       })
