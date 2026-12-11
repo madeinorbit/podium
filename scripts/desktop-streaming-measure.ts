@@ -105,11 +105,12 @@ const manager = new DesktopManager({
 const desktopService = new DesktopService({
   enabled: () => true,
   isConcertmaster: async () => true,
-  live: (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
-  supports: () => true,
-  supportsStream: () => true,
-  picture: () => newest,
-  run: async (_session, action) => await manager.handle(sessionId, action),
+  live: async (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
+  picture: async () => newest,
+  act: async (_machineId, request) => ({
+    status: 'answered',
+    answer: await manager.handle(sessionId, request.action),
+  }),
 })
 const relay = new DesktopStreamTransport({
   service: desktopService,

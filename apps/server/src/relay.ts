@@ -141,6 +141,7 @@ import {
 import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { desktopFrameRead } from './modules/desktop/live-control'
+import type { DesktopService } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import type { awaitEffectSettled } from './modules/effects/await'
 import type { EffectExecutorRegistry } from './modules/effects/registry'

@@ -137,12 +137,13 @@
         "request": {
           "unknownFixture": "request"
         },
-        "timeoutMs": 1
+        "timeoutMs": 1,
+        "seq": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineQuery\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"kind\":\"kind\",\"request\":{\"unknownFixture\":\"request\"},\"timeoutMs\":1}"
+      "encoded": "{\"type\":\"machineQuery\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"kind\":\"kind\",\"request\":{\"unknownFixture\":\"request\"},\"timeoutMs\":1,\"seq\":1}"
     },
     {
       "schema": "MachineQueryReason",

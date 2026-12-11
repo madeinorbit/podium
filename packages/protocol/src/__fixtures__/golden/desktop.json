@@ -169,6 +169,161 @@
       "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1,\"streaming\":\"video\"},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\",\"stream\":{\"status\":200,\"contentType\":\"stream.contentType\",\"body\":\"stream.body\"}}"
     },
     {
+      "schema": "DesktopActRequest",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "action": {
+          "kind": "status"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"action\":{\"kind\":\"status\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm0",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "status"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"status\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "start"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"start\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm2",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "stop"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"stop\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "screenshot"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"screenshot\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm4",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "click",
+          "x": 5,
+          "y": 5,
+          "button": "right",
+          "count": 3,
+          "modifiers": "action.modifiers"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"click\",\"x\":5,\"y\":5,\"button\":\"right\",\"count\":3,\"modifiers\":\"action.modifiers\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm5",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "move",
+          "x": 6,
+          "y": 6
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"move\",\"x\":6,\"y\":6}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm6",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "drag",
+          "fromX": 7,
+          "fromY": 7,
+          "toX": 7,
+          "toY": 7,
+          "button": "right"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"drag\",\"fromX\":7,\"fromY\":7,\"toX\":7,\"toY\":7,\"button\":\"right\"}}"
+    },
+    {
+      "schema": "DesktopActRequest",
+      "variant": "full/arm7",
+      "wire": {
+        "sessionId": "sessionId",
+        "cwd": "cwd",
+        "person": "member-1",
+        "action": {
+          "kind": "type",
+          "text": "action.text"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"type\",\"text\":\"action.text\"}}"
+    },
+    {
       "schema": "DesktopBrowserState",
       "variant": "minimal",
       "wire": "ready",
@@ -387,237 +542,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "\"member-1\""
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "action": {
-          "kind": "status"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"action\":{\"kind\":\"status\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm0",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "status"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"status\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm1",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "start"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"start\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm2",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "stop"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"stop\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm3",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "screenshot"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"screenshot\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm4",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "click",
-          "x": 5,
-          "y": 5,
-          "button": "right",
-          "count": 3,
-          "modifiers": "action.modifiers"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"click\",\"x\":5,\"y\":5,\"button\":\"right\",\"count\":3,\"modifiers\":\"action.modifiers\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm5",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "move",
-          "x": 6,
-          "y": 6
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"move\",\"x\":6,\"y\":6}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm6",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "drag",
-          "fromX": 7,
-          "fromY": 7,
-          "toX": 7,
-          "toY": 7,
-          "button": "right"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"drag\",\"fromX\":7,\"fromY\":7,\"toX\":7,\"toY\":7,\"button\":\"right\"}}"
-    },
-    {
-      "schema": "DesktopRequestMessage",
-      "variant": "full/arm7",
-      "wire": {
-        "type": "desktopRequest",
-        "requestId": "requestId",
-        "sessionId": "sessionId",
-        "cwd": "cwd",
-        "person": "member-1",
-        "action": {
-          "kind": "type",
-          "text": "action.text"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"type\",\"text\":\"action.text\"}}"
-    },
-    {
-      "schema": "DesktopResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "ok": true,
-        "desktop": {
-          "state": "stopped"
-        },
-        "type": "desktopResult",
-        "requestId": "requestId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"ok\":true,\"desktop\":{\"state\":\"stopped\"},\"type\":\"desktopResult\",\"requestId\":\"requestId\"}"
-    },
-    {
-      "schema": "DesktopResultMessage",
-      "variant": "full",
-      "wire": {
-        "ok": true,
-        "error": "error",
-        "desktop": {
-          "state": "stopped",
-          "reason": "desktop.reason",
-          "display": "desktop.display",
-          "xauthority": "desktop.xauthority",
-          "width": 1,
-          "height": 1,
-          "startedAt": 1,
-          "takenOver": true,
-          "revision": 1,
-          "streaming": "video"
-        },
-        "screenshot": {
-          "path": "screenshot.path",
-          "width": 1,
-          "height": 1
-        },
-        "cursor": {
-          "x": 1,
-          "y": 1
-        },
-        "pid": 1,
-        "log": "log",
-        "stream": {
-          "status": 200,
-          "contentType": "stream.contentType",
-          "body": "stream.body"
-        },
-        "type": "desktopResult",
-        "requestId": "requestId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1,\"streaming\":\"video\"},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\",\"stream\":{\"status\":200,\"contentType\":\"stream.contentType\",\"body\":\"stream.body\"},\"type\":\"desktopResult\",\"requestId\":\"requestId\"}"
     },
     {
       "schema": "DesktopState",
