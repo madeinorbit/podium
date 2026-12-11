@@ -108,8 +108,8 @@ describe("a stop's texts", () => {
     expect(
       text('succeeded', { result: { ended: 'requested', requested: 'retraction' } }).line,
     ).toBe('The queued message was pulled back')
-    expect(text('failed', { error: { code: 'shell', message: 'shell' } }).line).toBe(
-      'Failed: A shell has no turn to stop. Press Ctrl-C in its terminal.',
+    expect(text('failed', { error: { code: 'not-running', message: 'not-running' } }).line).toBe(
+      'Failed: The session is not running, so there is no turn to stop.',
     )
     expect(text('failed', { error: { code: 'refused', message: 'unsupported' } }).line).toBe(
       'Failed: unsupported',

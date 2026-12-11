@@ -358,7 +358,7 @@ describe("the stop's work on rows, in the create's unit of work", () => {
     expect(await getMachineCommand(o.store, commandIdOfEffect(id))).toBeUndefined()
   })
 
-  it('a shell has no turn to stop: refused with its own words, and nothing is stored', async () => {
+  it('a shell: the same command, which its daemon ends once it typed the abort key; the server types nothing', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await o.reg.gateway.routeDaemonFrame(machineOf(o), {
@@ -369,11 +369,15 @@ describe("the stop's work on rows, in the create's unit of work", () => {
       agentKind: 'shell',
       geometry: { cols: 80, rows: 24 },
     })
-    const { id, reply } = await press(o, sessionId, {})
-    expect(reply).toMatchObject({ outcome: 'rejected' })
-    expect(JSON.stringify(reply)).toContain('Ctrl-C')
-    expect(await effectOf(o, id)).toBeUndefined()
-    expect(stopCommands(o, sessionId)).toEqual([])
+    const id = await interrupt(o, sessionId, {})
+    const command = await handedOver(o, sessionId)
+    expect(command).toMatchObject({ id: `effect:${id}`, body: { sessionId } })
+    expect(o.daemon.filter((m) => m.type === 'input')).toEqual([])
+    await result(o, command, 'succeeded', 'stopped')
+    expect(await settled(o, id)).toMatchObject({
+      status: 'succeeded',
+      result: { ended: 'stopped' },
+    })
   })
 })
 

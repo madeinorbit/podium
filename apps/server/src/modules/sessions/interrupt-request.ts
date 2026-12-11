@@ -20,9 +20,8 @@
  *   deliveries), the turn, the daemon's wait, and a latest start 5 s away: a stop the machine
  *   has not taken by then expires and is never delivered late.
  *
- * A SHELL has no turn and no driver: its stop was the abort key typed into its terminal, which
- * only the process holding the daemon link can type. It is refused here; the terminal takes
- * Ctrl-C itself.
+ * A SHELL has no turn and no driver: its stop is the same command, and the daemon, which holds
+ * its terminal, types its abort key (the record is done once it is typed).
  *
  * A session that is not running has no turn to stop: refused, unless a send was pulled back,
  * which is the whole stop (answered at once, no command).
@@ -75,7 +74,7 @@ export const SessionInterruptInput = z.object({
 })
 export type SessionInterruptInput = z.infer<typeof SessionInterruptInput>
 
-const conflict = (reason: 'shell' | 'not-running' | 'handoff-open'): SyncSubmitRefusal => ({
+const conflict = (reason: 'not-running' | 'handoff-open'): SyncSubmitRefusal => ({
   kind: 'conflict',
   message: commandReasonText(sessionInterruptStatus, reason) ?? reason,
 })
@@ -114,7 +113,6 @@ export async function buildSessionInterrupt(
   if (target.kind !== 'session') return { kind: 'target-not-found' }
   const row = await liveSessionRow(store, target.id)
   if (row === undefined) return { kind: 'target-not-found' }
-  if (row.agentKind === 'shell') return conflict('shell')
   const retracted = await pullBack(context, row, input)
   const running = row.status === 'live' || row.status === 'starting'
   if (!running || row.handoffTargetMachineId) {

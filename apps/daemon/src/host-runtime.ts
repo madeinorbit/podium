@@ -10,6 +10,7 @@ import {
   harnessAccount,
   harnessDetectLogin,
   harnessInstallationFor,
+  harnessInterrupt,
   harnessLoginReadEnv,
   harnessRoots,
   harnessSupportsHandoff,
@@ -1601,6 +1602,12 @@ export async function createDaemonHostRuntime(args: {
         handle: (sessionId) => ctx.agentRuntime?.handleFor(sessionId),
         state: (sessionId) => agentStateOwner.current(sessionId),
         onStateChange: (listener) => agentStateOwner.onChange(listener),
+        shellAbort: async (sessionId) => {
+          if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
+          if (sessions.get(sessionId)?.terminal?.kind !== 'headed') return 'no-terminal'
+          writeHeadedPty(sessionId, harnessInterrupt('shell').bytes)
+          return 'typed'
+        },
       }),
     )
   }

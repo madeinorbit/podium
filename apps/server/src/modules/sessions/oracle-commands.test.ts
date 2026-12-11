@@ -834,21 +834,27 @@ describe('oracle: sendText / resumeAndSend', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  // POD-8016: a stop is a record any process creates on rows, and only the machine's process
-  // could type a shell's abort key, so a shell's stop is refused in words that say what to do.
-  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell is refused, types nothing and asks the machine nothing`, async () => {
+  // POD-8016: a shell's stop is the same `session.interrupt` command; its daemon, which holds
+  // the terminal, types the abort key. The server types nothing.
+  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell is one session.interrupt command, and the server types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
     await goLiveShell(o, sessionId)
     o.daemon.length = 0
 
-    expect(await o.call.sessions.interrupt({ sessionId })).toEqual({
-      ok: false,
-      reason: 'A shell has no turn to stop. Press Ctrl-C in its terminal.',
+    const answer = o.call.sessions.interrupt({ sessionId })
+    await vi.waitFor(() => expect(interruptRequests(o.daemon, sessionId)).toHaveLength(1))
+    const [command] = interruptRequests(o.daemon, sessionId)
+    if (!command) throw new Error('no stop command')
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: command.epoch,
+      id: command.id,
+      state: 'succeeded',
+      result: { ended: 'stopped' },
     })
+    expect(await answer).toEqual({ ok: true, requested: 'protocol' })
     expect(ptyFrames(o.daemon)).toEqual([])
-    expect(interruptRequests(o.daemon, sessionId)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: sendText to a live agent reports a disposition and is handed on as ONE durable send stamped 'controller' (operator via substrate), not 'human' — never typed`, async () => {

@@ -51,7 +51,7 @@ const judgedOf = (command: CommandEndView): string | undefined => {
 
 export const sessionInterruptStatus = defineCommandStatus<
   SessionInterruptResult,
-  'deadline' | 'unreachable' | 'lost' | 'shell' | 'not-running' | 'handoff-open'
+  'deadline' | 'unreachable' | 'lost' | 'not-running' | 'handoff-open'
 >({
   kind: 'session.interrupt',
   title: 'Stop',
@@ -67,7 +67,6 @@ export const sessionInterruptStatus = defineCommandStatus<
     deadline: 'The agent did not stop in time. It may still be working.',
     unreachable: UNREACHABLE,
     lost: '{machine} lost track of the stop; it may or may not have happened.',
-    shell: 'A shell has no turn to stop. Press Ctrl-C in its terminal.',
     'not-running': 'The session is not running, so there is no turn to stop.',
     'handoff-open': 'The session is moving to another machine; try again when it is there.',
   },
@@ -103,7 +102,9 @@ export const sessionInterruptStatus = defineCommandStatus<
           ? RETRACTION_DONE
           : failed('refused', commandReasonText(undefined, 'skipped', machineName) ?? 'skipped')
       case 'expired':
-        return retracted ? RETRACTION_DONE : failed('unreachable', withMachine(UNREACHABLE, machineName))
+        return retracted
+          ? RETRACTION_DONE
+          : failed('unreachable', withMachine(UNREACHABLE, machineName))
       case 'unknown':
         return {
           status: 'unknown',

@@ -61,6 +61,10 @@ interface Daemon {
   readonly interrupt: ReturnType<typeof vi.fn>
   /** The driver handle is there while this is true: false is the session's process gone. */
   holding: boolean
+  /** The session is a shell: with a terminal here (`headed`) or without one. */
+  shell?: 'headed' | 'no-terminal'
+  /** The bytes typed into the shell's terminal. */
+  readonly typed: string[]
   /** The process dies: its run stops where it is and writes nothing, its database closes. */
   die(): void
 }
@@ -92,6 +96,7 @@ function daemon(
     sent,
     interrupt,
     holding: true,
+    typed: [],
     runner: undefined as unknown as MachineCommandRunner,
     die() {
       death.abort()
@@ -103,6 +108,12 @@ function daemon(
     handle: () => (d.holding ? { interrupt } : undefined),
     state: (sessionId) => state.current(sessionId),
     onStateChange: opts.unheard ? () => () => undefined : (listener) => state.onChange(listener),
+    shellAbort: async () => {
+      if (d.shell === undefined) return undefined
+      if (d.shell === 'no-terminal') return 'no-terminal'
+      d.typed.push('\x03')
+      return 'typed'
+    },
     processCheckMs: opts.processCheckMs ?? 20,
   })
   kinds.register('session.interrupt', {
@@ -201,6 +212,32 @@ describe('the session.interrupt machine command on the daemon', () => {
     d.runner.onCommand(stop(d, 1, { turn: T0 }))
     await d.runner.idle()
     expect(d.interrupt).not.toHaveBeenCalled()
+    expect(d.store.get('effect:eff_1')).toMatchObject({
+      state: 'failed',
+      reason: 'not_running',
+      result: { ended: 'refused' },
+    })
+  })
+
+  it('a shell: its abort key is typed into its terminal, and the stop succeeded with nothing to wait for', async () => {
+    const d = daemon()
+    d.shell = 'headed'
+    d.runner.onCommand(stop(d, 1, {}))
+    await d.runner.idle()
+    expect(d.typed).toEqual(['\x03'])
+    expect(d.interrupt).not.toHaveBeenCalled()
+    expect(d.store.get('effect:eff_1')).toMatchObject({
+      state: 'succeeded',
+      result: { ended: 'stopped' },
+    })
+  })
+
+  it('a shell with no terminal here: `refused`, nothing typed', async () => {
+    const d = daemon()
+    d.shell = 'no-terminal'
+    d.runner.onCommand(stop(d, 1, {}))
+    await d.runner.idle()
+    expect(d.typed).toEqual([])
     expect(d.store.get('effect:eff_1')).toMatchObject({
       state: 'failed',
       reason: 'not_running',
