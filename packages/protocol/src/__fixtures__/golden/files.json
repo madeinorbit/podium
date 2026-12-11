@@ -27,40 +27,9 @@
       "encoded": "{\"name\":\"name\",\"isDir\":true}"
     },
     {
-      "schema": "DirListRequestMessage",
+      "schema": "DirListAnswer",
       "variant": "minimal",
       "wire": {
-        "type": "dirListRequest",
-        "requestId": "requestId",
-        "root": "root",
-        "path": "path"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"dirListRequest\",\"requestId\":\"requestId\",\"root\":\"root\",\"path\":\"path\"}"
-    },
-    {
-      "schema": "DirListRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "dirListRequest",
-        "requestId": "requestId",
-        "root": "root",
-        "path": "path",
-        "repoRoot": "repoRoot"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"dirListRequest\",\"requestId\":\"requestId\",\"root\":\"root\",\"path\":\"path\",\"repoRoot\":\"repoRoot\"}"
-    },
-    {
-      "schema": "DirListResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "dirListResult",
-        "requestId": "requestId",
         "ok": true,
         "path": "path"
       },
@@ -69,14 +38,12 @@
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"dirListResult\",\"requestId\":\"requestId\",\"ok\":true,\"path\":\"path\",\"entries\":[]}"
+      "encoded": "{\"ok\":true,\"path\":\"path\",\"entries\":[]}"
     },
     {
-      "schema": "DirListResultMessage",
+      "schema": "DirListAnswer",
       "variant": "full",
       "wire": {
-        "type": "dirListResult",
-        "requestId": "requestId",
         "ok": true,
         "path": "path",
         "entries": [
@@ -90,7 +57,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"dirListResult\",\"requestId\":\"requestId\",\"ok\":true,\"path\":\"path\",\"entries\":[{\"name\":\"entries[0].name\",\"isDir\":true}],\"error\":\"error\"}"
+      "encoded": "{\"ok\":true,\"path\":\"path\",\"entries\":[{\"name\":\"entries[0].name\",\"isDir\":true}],\"error\":\"error\"}"
     },
     {
       "schema": "FileReadAnswer",

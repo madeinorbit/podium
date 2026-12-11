@@ -31,9 +31,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   sessionAccessRefresh: 'queue',
   // Small settings. Deleted by inventory group I (POD-7996).
   sessionPriority: 'queue',
-  // Ends a headless turn's journal on the machine. Nothing sends it again after a
-  // connect, and the daemon checks the turn's identity, so a late copy is safe.
-  // Deleted with the legacy headless frames (POD-4279).
   // The update path, the one path kept as it is: a supervisor or the in-process
   // participant takes it first, and a granted machine is not granted again.
   updateGrant: 'queue',

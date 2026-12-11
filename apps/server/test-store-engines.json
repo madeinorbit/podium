@@ -182,7 +182,6 @@
     "apps/server/src/modules/credentials/server-ai-status.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/sign-in.test.ts": "Sign-in attempt rows, their partial unique index under two starts at once, home.ensure ends and the attempt job must hold on both store engines (POD-8117).",
     "apps/server/src/modules/credentials/vault.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/daemon-request.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/effects/effects.statement-count.test.ts": "The complete effect run and idle sweep keep fixed statement budgets on both database engines.",
     "apps/server/src/modules/effects/effects.test.ts": "Effect lifecycle and bounded backlog cleanup must hold on both database engines.",
     "apps/server/src/modules/effects/published-input.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
