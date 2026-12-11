@@ -319,7 +319,6 @@ describe('the switch (api role, rows only)', () => {
       },
       conversationMovePending: async (sessionId) =>
         (await h.store.sessions.getSession(sessionId))?.pendingConversationMoveJson !== undefined,
-      accessOf: async () => ({ ok: true }),
       inputReleased: () => {},
     }
     // A new process: nothing in memory but its store.

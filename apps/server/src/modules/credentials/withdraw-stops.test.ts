@@ -8,8 +8,8 @@
  * it pins that the rule of WHICH sessions stop did not change when the judgement moved into the
  * write's own transaction, read from rows (`DurableStops.credentialAccessWithdrawn`).
  *
- * The `health` of the state is wired as the machine process wires it (`relay.ts`): it is what the
- * old path used, and nothing the new one reads.
+ * The `health` of the state is wired as the machine process wires it (`relay.ts`); the stops
+ * read none of it.
  */
 import {
   asCredentialId,
@@ -35,7 +35,6 @@ import { CREDENTIAL_COMMANDS_TRPC, type CredentialsState } from './commands'
 import { DurableStops } from './durable-stops'
 import { CredentialHealth, standingOf } from './health'
 import { CREDENTIAL_RESOURCE_KIND } from './may-use'
-import { judgeSessionAccess } from './session-judgment'
 
 const BOB = asUserId('user:withdraw-bob')
 const CAROL = asUserId('user:withdraw-carol')
@@ -80,10 +79,6 @@ function stateOf(callerUserId: UserId): CredentialsState {
       },
       restartWithResume: async () => ({ ok: true }),
       conversationMovePending: async () => false,
-      accessOf: async (sessionId) => {
-        const row = await store.sessions.getSession(sessionId)
-        return row ? await judgeSessionAccess(store, row) : { ok: true }
-      },
       inputReleased: () => {},
     },
   })

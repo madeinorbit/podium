@@ -170,7 +170,6 @@ async function world() {
         return { ok: true }
       },
       conversationMovePending: async () => false,
-      accessOf: async () => ({ ok: true }),
       inputReleased: () => {},
     },
   })
