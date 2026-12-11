@@ -36,7 +36,7 @@ export class PairingManager {
   private readonly store: PairingCodeStore
   private readonly randomCode: () => string
   private readonly ttlMs: number
-  private readonly installationId?: string
+  private readonly installationId?: string | (() => Promise<string | undefined>)
   private readonly now: () => number
   private readonly minted = new Map<string, { start: number; count: number }>()
   private attempts = { start: 0, count: 0 }
@@ -51,7 +51,8 @@ export class PairingManager {
     store: PairingCodeStore
     randomCode?: () => string
     ttlMs?: number
-    installationId?: string
+    /** The installation a code names; read at each mint when given as a function. */
+    installationId?: string | (() => Promise<string | undefined>)
     now?: () => number
   }) {
     this.store = opts.store
@@ -73,9 +74,11 @@ export class PairingManager {
         message: 'pairing code rate limit exceeded',
       })
     }
+    const installationId =
+      typeof this.installationId === 'function' ? await this.installationId() : this.installationId
     const grantJson = JSON.stringify({
       ...grant,
-      ...(this.installationId === undefined ? {} : { installationId: this.installationId }),
+      ...(installationId === undefined ? {} : { installationId }),
     })
     // A collision with a saved code (40 bits, ten minutes) gets one more code.
     for (let attempt = 0; attempt < 2; attempt++) {

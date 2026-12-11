@@ -108,16 +108,24 @@ import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import { ClientLogLevels } from './modules/logs/level-director'
 import type { LogIngestService } from './modules/logs/service'
 import { WorkspaceLogIngest } from './modules/logs/service'
-import { machineCommandKinds } from './modules/machine-commands'
+import { endCommandsOfDeletedMachine, machineCommandKinds } from './modules/machine-commands'
 import { nudgeMachine } from './modules/machine-nudges'
 import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
+import {
+  adoptMachine,
+  type MachineWriteHost,
+  mintClientRegistrationCode,
+  transferMachineOwnership,
+} from './modules/machines/enrollment'
 import { HostSetup } from './modules/machines/host-setup'
 import { repoHostRefusal } from './modules/machines/repo-host'
-import type { MachinesService } from './modules/machines/service'
+import type { MachinesService, PairingCodes } from './modules/machines/service'
+import { supersedeMachine } from './modules/machines/supersession'
+import * as machineWriteRows from './modules/machines/writes'
 import { MemoryService } from './modules/memory/service'
 import { readMessageRecords } from './modules/message-feed/records'
 import { MessageContextRegistry } from './modules/messages/context-providers'
@@ -173,6 +181,7 @@ import { soleMemberFor } from './sole-member'
 import type { SessionStore } from './store'
 import type { EffectRow } from './store/effects'
 import { spanOpen } from './store/executor/executor'
+import type { SettingsAuditRow } from './store/settings-audit'
 import { systemIssueNoticeInTransaction } from './system-notices'
 
 const log = createLogger('server:api-services')
@@ -189,6 +198,25 @@ export interface ApiMachines extends MachineLinkPorts {
   requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void>
   machineName(machineId: MachineId): Promise<string>
   effectiveOwner: MachinesService['effectiveOwner']
+  // THE MACHINE WRITES, FROM ROWS (POD-8188; `modules/machines/writes.ts`).
+  shareMachine: MachinesService['shareMachine']
+  unshareMachine: MachinesService['unshareMachine']
+  transferMachineOwnership: MachinesService['transferMachineOwnership']
+  adoptMachine: MachinesService['adoptMachine']
+  supersedeMachine: MachinesService['supersedeMachine']
+  revokeMachine(
+    id: MachineId,
+    opts?: { attribution?: Pick<SettingsAuditRow, 'actorKind' | 'actorId' | 'onBehalfOf'> },
+  ): Promise<void>
+  changeAssignment: MachinesService['changeAssignment']
+  renameMachine: MachinesService['renameMachine']
+  setUpdateChannel: MachinesService['setUpdateChannel']
+  mintPairingCode: MachinesService['mintPairingCode']
+  mintReplacementPairingCode: MachinesService['mintReplacementPairingCode']
+  mintClientRegistrationCode: MachinesService['mintClientRegistrationCode']
+  ownerAuthzGeneration: MachinesService['ownerAuthzGeneration']
+  /** The workspace's pairing codes, when this process serves the hub role; the live composition's too. */
+  readonly pairing: PairingCodes | undefined
 }
 
 export interface ApiEffects {
@@ -361,6 +389,11 @@ export interface ApiServiceParts {
   readonly hostMachine: SessionStore['hostMachine']
   /** The installation's id, which a host setup enrollment names; undefined: setup refuses. */
   readonly installationId: () => Promise<string | undefined>
+  /** The hub's pairing codes for this workspace (`ServerProcess.pairingCodes`); absent: none. */
+  readonly pairingCodes?: (
+    store: Pick<SessionStore, 'machinePairingCodes'>,
+    installationId: () => Promise<string | undefined>,
+  ) => PairingCodes
   readonly memberCredentials?: MemberCredentials
   /** Bounded-wait seams of `podium mail` (tests). */
   readonly mailAwait?: { readonly pollMs?: number; readonly sleep?: (ms: number) => Promise<void> }
@@ -409,6 +442,17 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const ports = openApiPorts(store.workspaceId)
   const facts = ports.sessionFacts.call
   const machineLinks = ports.machineLinks.call
+  // The machine writes (POD-8188): rows and the store's hooks, no daemon link.
+  const pairing = parts.pairingCodes?.(store, parts.installationId)
+  const machineWrites: MachineWriteHost = {
+    deps: {
+      store,
+      userExists: async (userId) => (await store.users.get(userId)) !== undefined,
+      compareMachineRecords: async (write, writer) =>
+        await store.grants.machineRecordWrites.compare(write, writer),
+      ...(pairing ? { pairing } : {}),
+    },
+  }
   // The machine rows' own answers (POD-8187); the daemon links stay the machine process's.
   const machines: ApiMachines = {
     ...machineLinks,
@@ -429,6 +473,37 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       (await store.machines.getMachine(machineId))
         ? await store.machines.custodian(machineId)
         : undefined,
+    shareMachine: async (id, grantee, verb, attribution) =>
+      await machineWriteRows.shareMachine(machineWrites, id, grantee, verb, attribution),
+    unshareMachine: async (id, grantee, verb, owner, context) =>
+      await machineWriteRows.unshareMachine(machineWrites, id, grantee, verb, owner, context),
+    transferMachineOwnership: async (id, newOwner, actor, context) =>
+      await transferMachineOwnership(machineWrites, id, newOwner, actor, context),
+    adoptMachine: async (id, newOwner, actor, context) =>
+      await adoptMachine(machineWrites, id, newOwner, actor, context),
+    supersedeMachine: async (id, replacementId, actor, context) =>
+      await supersedeMachine(machineWrites, id, replacementId, actor, context),
+    // A revoked machine's commands end in the revoking transaction (POD-7688), from the rows;
+    // its connections close in the process that holds them, on the local refresh of its row.
+    revokeMachine: async (id, opts = {}) =>
+      await machineWriteRows.revokeMachine(machineWrites, id, {
+        ...(opts.attribution ? { attribution: opts.attribution } : {}),
+        onRevoked: async (machineId) => await endCommandsOfDeletedMachine(store, machineId, now()),
+      }),
+    changeAssignment: async (id, assignment, requestId) =>
+      await machineWriteRows.changeAssignment(machineWrites, id, assignment, requestId),
+    renameMachine: async (id, name, writer) =>
+      await machineWriteRows.renameMachine(machineWrites, id, name, writer),
+    setUpdateChannel: async (id, channel, writer) =>
+      await machineWriteRows.setUpdateChannel(machineWrites, id, channel, writer),
+    mintPairingCode: async (grant) => await machineWriteRows.mintPairingCode(machineWrites, grant),
+    mintReplacementPairingCode: async (id, grant, byAdmin) =>
+      await machineWriteRows.mintReplacementPairingCode(machineWrites, id, grant, byAdmin),
+    mintClientRegistrationCode: async (request, actor) =>
+      await mintClientRegistrationCode(machineWrites, request, actor),
+    ownerAuthzGeneration: async (owner) =>
+      await machineWriteRows.ownerAuthzGeneration(machineWrites, owner),
+    pairing,
   }
   const legacyReceiptOwner = await store.settings.retiredSoloMemberId()
   const legacyReceiptCutoff = await store.settings.legacyMutationReceiptCutoff(now())

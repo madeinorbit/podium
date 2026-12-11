@@ -24,6 +24,7 @@ import type { InstallationChildren } from './installation'
 import type { BuildInstallationServices } from './installation-services'
 import type { ConvertingLake } from './migrations/lake-parts-conversion'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
+import type { PairingCodes } from './modules/machines/service'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
@@ -33,7 +34,7 @@ import type { ProcessLogWriters } from './process-log-writers'
 import type { ServerRoleConfig } from './roles'
 import type { ServerCapabilities } from './server-mode'
 import type { StartServerOptions } from './server-options'
-import type { StoreDatabase } from './store'
+import type { SessionStore, StoreDatabase } from './store'
 
 /** The parts this process runs (POD-7332): each listener, timer and loop asks these. */
 export interface ProcessRuns {
@@ -102,6 +103,15 @@ export interface ServerProcess {
    * rehearsal start.
    */
   readonly machineQueryPipe: MachineQueryPipe | undefined
+  /**
+   * A workspace's pairing codes (POD-8188): the hub's `PairingManager`, which core never
+   * imports (`roles.ts`), built by the composition root when this process serves the hub role.
+   * Absent: inbound pairing is disabled, and minting a code refuses.
+   */
+  readonly pairingCodes?: (
+    store: Pick<SessionStore, 'machinePairingCodes'>,
+    installationId: () => Promise<string | undefined>,
+  ) => PairingCodes
   readonly options: StartServerOptions
   readonly config: PodiumConfig
   readonly database: StoreDatabase

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { systemPrincipal } from './command-principal'
 import { machineVerbsFor, ownershipSnapshotFromMachines } from './machine-access'
 import { MachinesService } from './modules/machines/service'
+import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { openTestStore } from './test-support/open-test-store'
@@ -170,6 +171,42 @@ describe('desired assignment and observed availability', () => {
       await expect(service.changeAssignment(id, combinations[3]!, 'server-add')).rejects.toThrow(
         'server transfer',
       )
+    } finally {
+      service.dispose()
+      await store.close()
+    }
+  })
+
+  // POD-8188: the write is rows; the daemon hears it from the process that holds its link.
+  it('an assignment change raises a machine nudge with the row; the link holder sends the row', async () => {
+    const { store, service } = await fixture(combinations[2]!)
+    try {
+      const send = vi.fn()
+      await service.attachSupervisor(id, send, {}, [])
+      send.mockClear()
+      const nudges = async () =>
+        (await store.machineNudges.ofMachines([id])).filter(
+          (row) => row.topic === MACHINE_ASSIGNMENT_NUDGE,
+        )
+      await service.changeAssignment(id, combinations[0]!, 'remove-1')
+      expect((await nudges()).map((row) => row.version)).toEqual([1])
+      // Nothing is pushed by the write itself.
+      expect(send).not.toHaveBeenCalled()
+      await service.sendServiceAssignment(id)
+      expect(send).toHaveBeenCalledWith({
+        type: 'serviceAssignment',
+        assignment: combinations[0],
+      })
+      // A refused change writes neither the row nor a nudge.
+      await expect(service.changeAssignment(id, combinations[3]!, 'server-add')).rejects.toThrow(
+        'server transfer',
+      )
+      expect((await nudges()).map((row) => row.version)).toEqual([1])
+      // No supervisor link here: nothing to send.
+      await service.detachSupervisor(id, send)
+      send.mockClear()
+      await service.sendServiceAssignment(id)
+      expect(send).not.toHaveBeenCalled()
     } finally {
       service.dispose()
       await store.close()

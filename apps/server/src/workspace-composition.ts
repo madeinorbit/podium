@@ -97,6 +97,7 @@ export type DataProcess = Pick<
   | 'rehearsal'
   | 'logWriters'
   | 'machineQueryPipe'
+  | 'pairingCodes'
   | 'installation'
   | 'role'
 >
@@ -187,6 +188,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     capabilities: process.capabilities,
     logIngest: process.logWriters.logs,
     ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
+    ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
     hostMachine: store.hostMachine,
     servesHub: process.role.hub,
     // The installation's id where this workspace is the installation's, as the live

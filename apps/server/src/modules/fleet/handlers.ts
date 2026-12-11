@@ -30,6 +30,7 @@ import {
   mintDeviceId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { failureTextLogged, typedRefusal } from '../../client-error-diagnostics'
 import type { CommandPrincipal } from '../../command-principal'
 import { attributionOf, onBehalfOfUser } from '../../command-principal'
@@ -117,6 +118,8 @@ export type FleetHandler<In, Out> = (args: FleetArgs<In>) => Out | Promise<Out>
  */
 export interface FleetWriteEnv {
   readonly modules: RegistryModules
+  /** The machines from rows (`ApiServices.machines`, POD-8188): the machine writes and their answer. */
+  readonly machines: ApiMachines
   readonly principal: CommandPrincipal
   readonly authz: FleetAuthzDeps
   readonly repos: RepoRegistry
@@ -137,7 +140,7 @@ export type FleetSyncHandler<In, Out> = (args: FleetSyncArgs<In>) => Out | Promi
 /** The caller's view of the fleet, which every machine write answers with: read
  *  after the write, so it shows the grants the write changed. */
 const machinesFor = async (env: FleetWriteEnv) =>
-  await machinesForPrincipal(env.modules, env.principal)
+  await machinesForPrincipal({ machines: env.machines }, env.principal)
 
 /** A machine or repository write's failure as its caller gets it: a refusal
  *  (an unknown machine, a relative repo path, a taken prefix) with its own code
@@ -160,11 +163,7 @@ export const machineSetAssignmentHandler = async ({
   assignment: import('@podium/model').MachineServiceAssignment
   requestId: string
 }>) => {
-  await env.modules.machines.changeAssignment(
-    asMachineId(input.id),
-    input.assignment,
-    input.requestId,
-  )
+  await env.machines.changeAssignment(asMachineId(input.id), input.assignment, input.requestId)
   return await machinesFor(env)
 }
 
@@ -206,7 +205,7 @@ export const machineShareHandler = async ({
   if (attribution.onBehalfOf === null) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'machine sharing requires a human owner' })
   }
-  await env.modules.machines.shareMachine(asMachineId(input.id), input.grantee, input.verb, {
+  await env.machines.shareMachine(asMachineId(input.id), input.grantee, input.verb, {
     actor: attribution.actor,
     onBehalfOf: attribution.onBehalfOf,
     manage: fleetUsePredicate(authz, 'manage'),
@@ -225,16 +224,10 @@ export const machineUnshareHandler = async ({
   if (owner === null) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'machine sharing requires a human owner' })
   }
-  await env.modules.machines.unshareMachine(
-    asMachineId(input.id),
-    input.grantee,
-    input.verb,
-    owner,
-    {
-      manage: fleetUsePredicate(authz, 'manage'),
-      attribution: settingsAuditAttribution(authz.principal),
-    },
-  )
+  await env.machines.unshareMachine(asMachineId(input.id), input.grantee, input.verb, owner, {
+    manage: fleetUsePredicate(authz, 'manage'),
+    attribution: settingsAuditAttribution(authz.principal),
+  })
   return await machinesFor(env)
 }
 
@@ -261,7 +254,7 @@ export const machineTransferOwnershipHandler = async ({
     })
   }
   try {
-    await env.modules.machines.transferMachineOwnership(
+    await env.machines.transferMachineOwnership(
       asMachineId(input.id),
       input.newOwnerUserId,
       owner,
@@ -288,7 +281,7 @@ export const machineAdoptHandler = async ({
     throw new TRPCError({ code: 'FORBIDDEN', message: 'adoption requires a human recipient' })
   }
   try {
-    await env.modules.machines.adoptMachine(asMachineId(input.id), recipient, actor, {
+    await env.machines.adoptMachine(asMachineId(input.id), recipient, actor, {
       manage: fleetUsePredicate(authz, 'manage'),
       attribution: settingsAuditAttribution(authz.principal),
     })
@@ -310,7 +303,7 @@ export const machineSupersedeHandler = async ({
       message: 'supersession requires a human administrator',
     })
   try {
-    await env.modules.machines.supersedeMachine(input.id, input.replacementId, actor, {
+    await env.machines.supersedeMachine(input.id, input.replacementId, actor, {
       manage: fleetUsePredicate(authz, 'manage'),
       attribution: settingsAuditAttribution(authz.principal),
     })
@@ -321,7 +314,7 @@ export const machineSupersedeHandler = async ({
 }
 
 export const machineRevokeHandler = async ({ env, input }: FleetSyncArgs<{ id: string }>) => {
-  await env.modules.machines.revokeMachine(asMachineId(input.id), {
+  await env.machines.revokeMachine(asMachineId(input.id), {
     attribution: settingsAuditAttribution(env.principal),
   })
   return await machinesFor(env)
@@ -435,6 +428,8 @@ export const machinePairingCodeHandler = async ({
   // payload (ADR 3 D7). A code minted by nobody — a system principal, which has
   // no human — carries `null`, and a machine paired with it is owned by nobody
   // and usable by nobody, which is the fail-closed arm rather than a crash.
+  // The machines from rows (POD-8188): every process mints and checks a code.
+  const machines = familyState(ctx).services.machines
   const pairer = onBehalfOfUser((await fleetAuthzDeps(ctx)).principal)
   const principal = (await fleetAuthzDeps(ctx)).principal
   if (input?.clientRegistration) {
@@ -443,22 +438,21 @@ export const machinePairingCodeHandler = async ({
         code: 'FORBIDDEN',
         message: 'client registration requires an authenticated administrator login',
       })
-    const code = await mods(ctx).machines.mintClientRegistrationCode(
+    const code = await machines.mintClientRegistrationCode(
       { ...input.clientRegistration, machineId: asMachineId(input.clientRegistration.machineId) },
       pairer,
     )
     return { code, joinCommand: null }
   }
   if (input?.replaceMachineId) {
-    const row = (await mods(ctx).machines.ownershipRows()).find(
-      (m) => m.id === input.replaceMachineId,
+    const row = await familyState(ctx).store.machines.getMachine(
+      asMachineId(input.replaceMachineId),
     )
     const authorized =
       principal.kind !== 'system' &&
       (principal.capability.role === 'admin' ||
         (pairer !== null &&
-          (await mods(ctx).machines.effectiveOwner(asMachineId(input.replaceMachineId))) ===
-            pairer))
+          (await machines.effectiveOwner(asMachineId(input.replaceMachineId))) === pairer))
     if (!authorized)
       throw new TRPCError({
         code: 'FORBIDDEN',
@@ -482,7 +476,7 @@ export const machinePairingCodeHandler = async ({
   // The code is bound to the minter as they are now: any change to their
   // authority (disable, removal, role) ends it at redeem (`enrollment.ts`).
   const ownerAuthzGeneration =
-    pairer === null ? undefined : await mods(ctx).machines.ownerAuthzGeneration(pairer)
+    pairer === null ? undefined : await machines.ownerAuthzGeneration(pairer)
   const grant = {
     ...(pairer === null ? {} : { ownerUserId: pairer }),
     ...(ownerAuthzGeneration === undefined ? {} : { ownerAuthzGeneration }),
@@ -490,12 +484,12 @@ export const machinePairingCodeHandler = async ({
     podiumManaged: input?.podiumManaged ?? true,
   }
   const code = input?.replaceMachineId
-    ? await mods(ctx).machines.mintReplacementPairingCode(
+    ? await machines.mintReplacementPairingCode(
         asMachineId(input.replaceMachineId),
         grant,
         principal.capability.role === 'admin',
       )
-    : await mods(ctx).machines.mintPairingCode(grant)
+    : await machines.mintPairingCode(grant)
 
   return { code, joinCommand: pairingJoinCommand({ ctx, input, ports }, code) }
 }

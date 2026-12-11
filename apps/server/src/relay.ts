@@ -227,6 +227,7 @@ import { LoginPropagationService } from './modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/records'
 import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
+import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
 import { type MemoryService, transcriptLakeOf } from './modules/memory/service'
 import type { MessageGate } from './modules/messages/gate'
@@ -4250,6 +4251,10 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
+    // A SERVICE ASSIGNMENT, changed in any process (POD-8188): sent from the row.
+    machineNudges.on(MACHINE_ASSIGNMENT_NUDGE, async (machineId) => {
+      await machines.sendServiceAssignment(machineId)
+    })
     // A LIFECYCLE WISH, written in any process (POD-8158): the machine's pending sessions, from
     // the rows. The only trigger besides the machine's attach.
     machineNudges.on(SESSION_LIFECYCLE_NUDGE, async (machineId) => {

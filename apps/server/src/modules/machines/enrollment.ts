@@ -7,8 +7,16 @@ import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditRow } from '../../store/settings-audit'
 import type { MachinesDeps, PairingGrant } from './service'
 
+/**
+ * What a machine write needs (POD-8188): the store and the hooks any composition has. The
+ * custody transitions and the code mints take only this, so an api process runs them.
+ */
+export interface MachineWriteHost {
+  readonly deps: Pick<MachinesDeps, 'store' | 'userExists' | 'compareMachineRecords' | 'pairing'>
+}
+
 /** Database-owned machine credentials and custody transitions. */
-export interface EnrollmentHost {
+export interface EnrollmentHost extends MachineWriteHost {
   readonly deps: MachinesDeps
   hasSupervisor(machineId: MachineId): boolean
   retireIncarnation(machineId: MachineId): void
@@ -58,7 +66,7 @@ export interface DaemonAuthenticationOptions {
  * other process learns of the change from its local refresh of the machine rows.
  */
 export async function machineTransition(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   write: () => Promise<void>,
   outside: () => Promise<void>,
   label: string,
@@ -320,7 +328,7 @@ export interface MachineManagementContext {
 
 /** Owners and admins may change custody; a delegated manage grant alone cannot. */
 export async function transferMachineOwnership(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   id: MachineId,
   newOwnerUserId: UserId,
   actor: UserId,
@@ -381,7 +389,7 @@ export async function effectiveOwner(
 
 /** Adoption is a separate, admin-only transition from explicitly unowned custody. */
 export async function adoptMachine(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   id: MachineId,
   newOwnerUserId: UserId,
   actor: UserId,
@@ -429,7 +437,7 @@ export async function adoptMachine(
  * The row read, the decision and the code's insert are one write transaction; the
  * replacement incarnation the code carries fences its later redemption. */
 export async function mintClientRegistrationCode(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   request: { machineId: MachineId; publicKey?: string },
   actor: UserId,
 ): Promise<string> {

@@ -45,7 +45,6 @@ import { resolveTranscriptLake } from '@podium/runtime/config'
 import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
-import { PairingManager } from '../hub/pairing'
 import type { IdentityFollowing } from '../identity/identity-changes'
 import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
@@ -210,15 +209,11 @@ async function composeLiveIn(
     files,
     portableStateFence: process.fence,
     backgroundFileWork: process.children.backgroundFileWork,
-    // Inbound daemon pairing is a HUB capability, injected here (a composition
-    // root) so core (relay/machines) never imports hub/pairing — see roles.ts.
-    // Node role = no manager = `pair` handshakes rejected, minting throws; the
-    // local daemon's `hello` path is untouched.
-    ...(process.role.hub
-      ? {
-          pairing: new PairingManager({ store, installationId }),
-        }
-      : {}),
+    // Inbound daemon pairing is a HUB capability (roles.ts): the data composition's codes,
+    // built by the process's composition root when it serves the hub role (POD-8188), so a code
+    // minted by a request and one redeemed by a `pair` handshake share one manager. Node role:
+    // none, so `pair` handshakes are rejected and minting throws; `hello` is untouched.
+    ...(api.services.machines.pairing ? { pairing: api.services.machines.pairing } : {}),
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
     installationId,

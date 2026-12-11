@@ -17,6 +17,7 @@ import { TRPCError } from '@trpc/server'
 import { refusalKindCode } from '../../client-refusal'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import {
+  type AsyncMachineRowSource,
   canManageMachineCustody,
   canSeeMachine,
   isMachineOwner,
@@ -359,7 +360,10 @@ export async function visibleMachinesFor(
  * it. The router uses the wrapper; the wrapper is one line over this.
  */
 export async function machinesForPrincipal(
-  modules: Pick<RegistryModules, 'machines'>,
+  // The registry's machines or the api services' (POD-8188): the list and the ownership rows.
+  modules: {
+    readonly machines: Pick<RegistryModules['machines'], 'listMachines'> & AsyncMachineRowSource
+  },
   principal: CommandPrincipal,
   ownership?: MachineOwnershipIndex,
 ): Promise<Awaited<ReturnType<RegistryModules['machines']['listMachines']>>> {

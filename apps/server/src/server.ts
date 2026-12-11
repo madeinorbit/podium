@@ -101,6 +101,7 @@ import {
 import type { HostMachine } from './host-machine'
 import { podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
+import { PairingManager } from './hub/pairing'
 import {
   connectionFactsOf,
   type MemberOfRequest,
@@ -872,6 +873,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         }
   const serverProcess: ServerProcess = {
     machineQueryPipe,
+    // Inbound daemon pairing is a HUB capability, injected here (a composition root) so core
+    // never imports hub/pairing (`roles.ts`). Node role: no codes; `pair` handshakes refused,
+    // minting throws; the local daemon's `hello` path is untouched.
+    ...(role.hub
+      ? {
+          pairingCodes: (store, installationId) => new PairingManager({ store, installationId }),
+        }
+      : {}),
     options: opts,
     config,
     database,

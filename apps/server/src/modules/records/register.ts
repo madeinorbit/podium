@@ -29,7 +29,7 @@ export interface RecordCommandDeps {
   /** The composed modules, read per call (composed after the entry point). */
   modules(): RegistryModules
   /** The store, read per call: pins and tab orders are its rows (POD-6673). */
-  store(): Pick<SessionStore, 'sessions' | 'users'>
+  store(): Pick<SessionStore, 'sessions' | 'users' | 'settings'>
   /** The workspace's api services (POD-8186): a session's name label is a row write. */
   services(): ApiServices
 }

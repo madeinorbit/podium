@@ -1,10 +1,14 @@
 import type { MachineId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { type EnrollmentHost, type MachineManagementContext, machineTransition } from './enrollment'
+import {
+  type MachineManagementContext,
+  type MachineWriteHost,
+  machineTransition,
+} from './enrollment'
 
 /** An explicit admin decision; cancelling authority never grants it to a new identity. */
 export async function supersedeMachine(
-  host: EnrollmentHost,
+  host: MachineWriteHost,
   id: MachineId,
   replacementId: MachineId,
   actor: UserId,

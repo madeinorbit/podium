@@ -35,7 +35,6 @@ import {
   machineRejectionMessage,
   parseMachineAccessRowId,
   resolveMachineChannel,
-  SHARED_MACHINE_ACCOUNT_WARNING,
   type SyncedServiceReport,
   structuralEligibility,
   type UpdateChannel,
@@ -98,12 +97,7 @@ import { localRefreshOf } from '../local-refresh'
 import type { Send } from '../sessions/session'
 import { MACHINE_DIAGNOSTIC_JOB, machineDiagnosticJobKey } from './diagnostic-job-ref'
 import * as credentials from './enrollment'
-import {
-  type EnrollmentHost,
-  type MachineManagementContext,
-  machineTransition,
-  sha256,
-} from './enrollment'
+import { type EnrollmentHost, type MachineManagementContext, sha256 } from './enrollment'
 import {
   type InstallNoticeDeps,
   raiseInstallNotices,
@@ -113,10 +107,10 @@ import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { repoHostRefusal } from './repo-host'
-import { revokeMachineRows } from './revoke'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
 import { deriveVersionState } from './version-state'
+import * as writes from './writes'
 
 /** The credential lifecycle lives in `./enrollment.ts`; re-exported for the
  *  fixtures and durability tests that hash a token the way the store does. */
@@ -589,26 +583,26 @@ export class MachinesService {
     return write
   }
 
+  /** See {@link writes.changeAssignment}: the row and a nudge; the link holder sends it. */
   async changeAssignment(
     machineId: MachineId,
     assignment: MachineServiceAssignment,
     requestId: string,
   ): Promise<void> {
-    const result = await this.deps.store.machines.replaceExecutionAssignment(
-      machineId,
-      assignment,
-      { version: 1, source: 'admin-assignment', requestId },
-    )
-    if (result === 'missing') throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown machine' })
-    if (result === 'server-transfer-required')
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message: 'move the server through server transfer',
-      })
-    // The daemon is told once the assignment has committed (ADR 2 D10, POD-6417).
-    await this.outsideTheWrite(async () => {
-      this.supervisors.get(machineId)?.send({ type: 'serviceAssignment', assignment })
-    }, 'machines:assignment:push')
+    await writes.changeAssignment(this.enrollmentHost, machineId, assignment, requestId)
+  }
+
+  /**
+   * A machine's service assignment changed, in any process (POD-8188): sent from the row to
+   * its daemon when its supervisor link is in this process ({@link writes.MACHINE_ASSIGNMENT_NUDGE}).
+   */
+  async sendServiceAssignment(machineId: MachineId): Promise<void> {
+    const supervisor = this.supervisors.get(machineId)
+    if (!supervisor) return
+    supervisor.send({
+      type: 'serviceAssignment',
+      assignment: await this.serviceAssignment(machineId),
+    })
   }
 
   /**
@@ -1520,17 +1514,12 @@ export class MachinesService {
    *  Hub role only — without an injected pairing manager this server does not
    *  accept new machines, so minting is a caller error, surfaced loudly. */
   async mintPairingCode(grant: PairingGrant = {}): Promise<string> {
-    if (!this.deps.pairing)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'inbound pairing is disabled on this server',
-      })
-    return await this.deps.pairing.mint(grant)
+    return await writes.mintPairingCode(this.enrollmentHost, grant)
   }
 
   /** The minter's authorization generation, which a pairing code is bound to. */
   async ownerAuthzGeneration(owner: UserId): Promise<number | undefined> {
-    return await this.deps.store.users.authzGenerationOf(owner)
+    return await writes.ownerAuthzGeneration(this.enrollmentHost, owner)
   }
 
   async mintClientRegistrationCode(
@@ -1546,43 +1535,7 @@ export class MachinesService {
     grant: PairingGrant,
     byAdmin = false,
   ): Promise<string> {
-    // The row and incarnation read, the decision and the code's insert are one write
-    // transaction (`machine_pairing_codes` is a workspace table): a revoke or replacement
-    // that commits first is read here; one that commits after changes the incarnation the
-    // code is bound to, and the pair refuses it.
-    return await this.deps.store.transact(async () => {
-      const row = await this.deps.store.machines.getMachine(id)
-      if (!row?.revokedAt)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'replacement requires a revoked machine',
-        })
-      if (row.supersededBy)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'superseded machine identities cannot be re-enrolled',
-        })
-      if (
-        !byAdmin &&
-        (!grant.ownerUserId || (await this.deps.store.machines.custodian(id)) !== grant.ownerUserId)
-      ) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: 'replacement requires an administrator or the machine grantee',
-        })
-      }
-      const incarnation = await this.deps.store.machines.credentialIncarnation(id)
-      if (!incarnation)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'replacement credential is absent',
-        })
-      return await this.mintPairingCode({
-        ...grant,
-        replaceMachineId: id,
-        replaceIncarnation: incarnation,
-      })
-    })
+    return await writes.mintReplacementPairingCode(this.enrollmentHost, id, grant, byAdmin)
   }
 
   /**
@@ -2601,145 +2554,35 @@ export class MachinesService {
     channel: UpdateChannel | null,
     writer?: MachineRecordWriter,
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown or revoked machine '${id}'` })
-    await this.deps.store.machines.setUpdateChannel(id, channel, writer)
+    await writes.setUpdateChannel(this.enrollmentHost, id, channel, writer)
   }
 
+  /** See {@link writes.shareMachine}. */
   async shareMachine(
     id: MachineId,
     grantee: string,
     verb: MachineVerb,
-    attribution: {
-      actor: string
-      onBehalfOf: string
-      manage?: (machineId: MachineId) => boolean
-      /** `false` from a transport caller that has not acknowledged the
-       *  shared-machine warning; absent for in-process callers. */
-      acknowledgeSharedMachine?: boolean
-    },
+    attribution: Parameters<typeof writes.shareMachine>[4],
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
-    const custodian = await this.deps.store.machines.custodian(id)
-    if (
-      attribution.manage?.(id) === false ||
-      (custodian !== attribution.onBehalfOf &&
-        (await this.deps.store.users.roleOf(asUserId(attribution.onBehalfOf))) !== 'admin')
-    ) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: 'only the machine owner or an admin may change sharing',
-      })
-    }
-    // THE GRANT-TIME WARNING (POD-6300; design §2.4, Q1). Giving another
-    // person `use` puts their agents under this machine's one OS account beside
-    // the custodian's. There is no accept step, so the grantor is shown the
-    // warning and acknowledges it before the grant is written.
-    if (verb === 'use' && attribution.acknowledgeSharedMachine === false && custodian !== grantee) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `${SHARED_MACHINE_ACCOUNT_WARNING} Share again with the warning acknowledged to give this person use of the machine.`,
-      })
-    }
-    const actorKind = attribution.actor.startsWith('session:')
-      ? 'agent'
-      : attribution.actor.startsWith('system:')
-        ? 'system'
-        : 'user'
-    const actorId = attribution.actor.includes(':')
-      ? attribution.actor.slice(attribution.actor.indexOf(':') + 1)
-      : attribution.actor
-    const now = new Date().toISOString()
-    // The grant and its audit event commit together (POD-6700). Re-sharing an
-    // edge that exists writes neither: nothing about who may use it changed.
-    await this.deps.store.transact(async () => {
-      const existing = await this.deps.store.grants.loadForResource('machine', id)
-      if (existing.some((edge) => edge.grantee === grantee && edge.verb === verb)) return
-      await this.deps.store.grants.upsert({
-        resourceKind: 'machine',
-        resourceId: id,
-        grantee,
-        verb,
-        owner: attribution.onBehalfOf,
-        visibility: 'owned-compute',
-        createdAt: now,
-        actorKind,
-        actorId,
-        onBehalfOf: attribution.onBehalfOf,
-      })
-      await this.deps.store.settingsAudit.append({
-        command: 'machines.share',
-        outcome: 'applied',
-        actorKind,
-        // The whole actor, as every settings audit row names it.
-        actorId: attribution.actor,
-        onBehalfOf: attribution.onBehalfOf,
-        detail: { machineId: id, grantee, verb },
-        redactedPaths: [],
-        createdAt: now,
-      })
-    })
+    await writes.shareMachine(this.enrollmentHost, id, grantee, verb, attribution)
   }
 
-  /**
-   * Remove one person's grant (POD-6700). The grantee can start nothing new
-   * there from the commit on; a session already running is not stopped, and
-   * input queued to it is judged again at dispatch. Removing an absent edge is
-   * a no-op and records nothing.
-   */
+  /** See {@link writes.unshareMachine}. */
   async unshareMachine(
     id: MachineId,
     grantee: string,
     verb: MachineVerb,
     owner: string,
-    context: MachineManagementContext & {
-      attribution?: Pick<SettingsAuditRow, 'actorKind' | 'actorId' | 'onBehalfOf'>
-    } = {},
+    context: Parameters<typeof writes.unshareMachine>[5] = {},
   ): Promise<void> {
-    const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt)
-      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
-    const custodian = await this.deps.store.machines.custodian(id)
-    if (
-      context.manage?.(id) === false ||
-      (custodian !== owner && (await this.deps.store.users.roleOf(asUserId(owner))) !== 'admin')
-    ) {
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: 'only the machine owner or an admin may change sharing',
-      })
-    }
-    // The custodian's own edges come and go with custody (transfer, release),
-    // never through unshare.
-    if (grantee === custodian) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'the custodian’s own access cannot be removed; transfer custody instead',
-      })
-    }
-    await this.deps.store.transact(async () => {
-      if (!(await this.deps.store.grants.remove('machine', id, grantee, verb))) return
-      await this.deps.store.settingsAudit.append({
-        command: 'machines.unshare',
-        outcome: 'applied',
-        ...(context.attribution ?? {
-          actorKind: 'user' as const,
-          actorId: owner,
-          onBehalfOf: owner,
-        }),
-        detail: { machineId: id, grantee, verb },
-        redactedPaths: [],
-        createdAt: new Date().toISOString(),
-      })
-    })
+    await writes.unshareMachine(this.enrollmentHost, id, grantee, verb, owner, context)
   }
 
   /**
-   * Retain the audit identity, atomically remove grants and record revocation.
-   * Committed revocation retires transports and queued work before returning.
+   * See {@link writes.revokeMachine}. The local refresh of the machine rows retires the
+   * transports after the commit, in every process, the one holding the daemon's link
+   * included. The bus step only tells this process's listeners (the telemetry machine
+   * count); a process that dies before it loses nothing saved.
    *
    * `opts.skipRowDelete` is the crash-injection seam mirroring transfer's
    * `skipRowUpdate`; production callers never pass it.
@@ -2754,27 +2597,14 @@ export class MachinesService {
     } = {},
   ): Promise<void> {
     if (opts.skipRowDelete) return
-    await machineTransition(
-      this.enrollmentHost,
-      async () => {
-        await revokeMachineRows(this.deps.store, id, {
-          attribution: opts.attribution ?? {
-            actorKind: opts.by ? ('user' as const) : ('system' as const),
-            actorId: opts.by ?? 'system:machine-revoke',
-            onBehalfOf: opts.by ?? null,
-          },
-          onRevoked: async (machineId) => await this.deps.onMachineRevoked?.(machineId),
-        })
-      },
-      async () => {
-        // The local refresh of the machine rows retires the transports after the commit,
-        // in every process, the one holding the daemon's link included: this step does
-        // not. It only tells this process's listeners (the telemetry machine count); a
-        // process that dies before it loses nothing saved. A rollback never reaches it.
+    await writes.revokeMachine(this.enrollmentHost, id, {
+      ...(opts.by !== undefined ? { by: opts.by } : {}),
+      ...(opts.attribution ? { attribution: opts.attribution } : {}),
+      onRevoked: async (machineId) => await this.deps.onMachineRevoked?.(machineId),
+      outside: async () => {
         if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
       },
-      'machines:revoke:announce',
-    )
+    })
   }
 
   /** Explicit legacy-bearer fixture enrollment. Production setup uses completeHostSetup;

@@ -35,6 +35,7 @@ import {
 } from '@podium/commands/fleet-synced'
 import type { MachineId, UserId, UserRole } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { ApiMachines } from '../../api-services'
 import { typedRefusal } from '../../client-error-diagnostics'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
@@ -67,8 +68,11 @@ export const isFleetSyncCommand = isSyncedFleetCommand
 export interface FleetSyncDeps {
   /** The composed modules, read per call, only by a handler that still needs them. */
   modules(): RegistryModules
-  /** The machines the permission check reads (`ApiServices.machines`, POD-8196). */
-  machines(): FleetAuthzMachines
+  /**
+   * The machines from rows (`ApiServices.machines`): the permission check reads them (POD-8196),
+   * and the machine writes run in them and answer with them (POD-8188).
+   */
+  machines(): ApiMachines
   roleOf(user: UserId): Promise<UserRole | undefined>
   /** The repository registry over the store (stateless). */
   repos(): RepoRegistry
@@ -158,6 +162,7 @@ export function registerFleetCommands(registry: SyncWriteRegistry, deps: FleetSy
           get modules() {
             return deps.modules()
           },
+          machines: deps.machines(),
           principal: ctx.principal,
           authz: await authzFor(deps, ctx.principal),
           repos: deps.repos(),
