@@ -14,8 +14,8 @@
  */
 
 import { AGENT_PROFILE_RECORD } from '@podium/commands'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
 import { registerRecordKind } from '../records/generic'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET, refuseTarget, type SyncWriteRegistry } from '../sync-write/registry'
@@ -26,7 +26,7 @@ import {
 } from './service'
 
 export interface AgentProfileRecordDeps {
-  modules(): RegistryModules
+  services(): Pick<ApiServices, 'agentProfiles'>
 }
 
 /** Who writes: the human, and the agent session when one is the caller. */
@@ -49,7 +49,7 @@ export function registerAgentProfileRecord(
   registry: SyncWriteRegistry,
   deps: AgentProfileRecordDeps,
 ): void {
-  const profiles = () => deps.modules().agentProfiles
+  const profiles = () => deps.services().agentProfiles
   const callerOrGone = (principal: CommandPrincipal): AgentProfileCaller => {
     const caller = callerOf(principal)
     if (caller === undefined) throw new SyncWriteRefused({ kind: 'target-not-found' })
