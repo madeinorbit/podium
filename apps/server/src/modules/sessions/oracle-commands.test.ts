@@ -250,9 +250,6 @@ async function goLiveShell(o: Oracle, sessionId: SessionId): Promise<void> {
   })
 }
 
-/** A plain shell's abort key: Ctrl-C, its SIGINT (harness registry `harnessInterrupt`). */
-const SHELL_ABORT = '\x03'
-
 const confirmUserTurn = (
   o: Awaited<ReturnType<typeof makeOracle>>,
   sessionId: SessionId,
@@ -837,7 +834,9 @@ describe('oracle: sendText / resumeAndSend', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell sends one bare abort key to the PTY and no replacement text`, async () => {
+  // POD-8016: a stop is a record any process creates on rows, and only the machine's process
+  // could type a shell's abort key, so a shell's stop is refused in words that say what to do.
+  it(`${MUST_NOT_CHANGE}: interrupt of a plain shell is refused, types nothing and asks the machine nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -845,10 +844,10 @@ describe('oracle: sendText / resumeAndSend', () => {
     o.daemon.length = 0
 
     expect(await o.call.sessions.interrupt({ sessionId })).toEqual({
-      ok: true,
-      requested: 'keystroke',
+      ok: false,
+      reason: 'A shell has no turn to stop. Press Ctrl-C in its terminal.',
     })
-    expect(ptyFrames(o.daemon)).toEqual([{ inputOrigin: 'controller', data: SHELL_ABORT }])
+    expect(ptyFrames(o.daemon)).toEqual([])
     expect(interruptRequests(o.daemon, sessionId)).toEqual([])
   })
 

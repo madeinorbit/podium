@@ -198,7 +198,16 @@ async function commandRecordTarget(
 
 // The modules are read only when a kind's request check reads them: `machine_role_required`
 // without the machine process.
-const requestContext = (deps: Pick<EffectCommandDeps, 'store' | 'modules'>) => ({
+/**
+ * What a kind's request reads with. `modules` stays a getter: an api process has no live
+ * modules, and a request that never reads them must not ask for them. Never spread the result,
+ * which would read the getter; pass what else the build takes as `extra`.
+ */
+const requestContext = <T extends object = object>(
+  deps: Pick<EffectCommandDeps, 'store' | 'modules'>,
+  extra?: T,
+) => ({
+  ...(extra as T),
   store: deps.store,
   get modules() {
     return deps.modules()
@@ -264,12 +273,12 @@ async function createCommandRecord(
   if (request.stage !== undefined && !stagedByInput.has(input)) {
     throw new Error(`effects: the files of ${input.kind} were not staged before its unit of work`)
   }
-  const built = await request.build(parsed.data, input.target, ctx.principal, {
-    ...requestContext(deps),
-    staged,
-    writer: ctx.ledger,
-    now: deps.now(),
-  })
+  const built = await request.build(
+    parsed.data,
+    input.target,
+    ctx.principal,
+    requestContext(deps, { staged, writer: ctx.ledger, now: deps.now() }),
+  )
   if (isRefusal(built)) throw new SyncWriteRefused(built)
   const onBehalfOf = onBehalfOfUser(ctx.principal)
   if (isAnswered(built)) {

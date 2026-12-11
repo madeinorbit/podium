@@ -1052,16 +1052,14 @@ export const SESSION_COMMAND_HANDLERS = {
     // until it ends. It names the session by its full id, which the gate resolved from what may
     // have been a prefix. A context that composes no effect records cannot stop a turn.
     const edits = ctx.deps.lifecycleEdits
-    if (!edits) return { ok: false, reason: 'this server cannot stop turns' }
-    return await edits
-      .interrupt({
-        sessionId: target.sessionId,
-        ...(input.messageId ? { messageId: input.messageId } : {}),
-      })
-      .then((result) =>
-        // Reserving the not-yet-arrived send still completed the person's stop request.
-        reserved && !result.ok ? ({ ok: true, requested: 'retraction' } as const) : result,
-      )
+    const result: InterruptOutcome = edits
+      ? await edits.interrupt({
+          sessionId: target.sessionId,
+          ...(input.messageId ? { messageId: input.messageId } : {}),
+        })
+      : { ok: false, reason: 'this server cannot stop turns' }
+    // Reserving the not-yet-arrived send still completed the person's stop request.
+    return reserved && !result.ok ? { ok: true, requested: 'retraction' } : result
   },
 
   /**
