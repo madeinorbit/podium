@@ -3,13 +3,23 @@ import { randomUUID } from 'node:crypto'
 import { asMutationId, mintDeviceId, SESSION_INTERRUPT_KIND, type SessionId } from '@podium/model'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
-import type { InterruptOutcome } from './inbox'
 
 /**
  * How long the old route waits for the stop's record to end. A stop still interrupting after
  * it was asked for: the answer is that it was asked for.
  */
 export const SESSION_INTERRUPT_WAIT_MS = 15_000
+
+/**
+ * What `sessions.interrupt` answers (POD-2792). `ok` is "the stop was REQUESTED", never "the turn
+ * stopped": the turn's end comes later, on the stop's record. `requested` names what carried it:
+ * `protocol`, the `session.interrupt` machine command (POD-7675); `retraction`, the queued send
+ * was pulled back before it reached the agent. `reason` is user-facing: the chat composer prints
+ * it verbatim.
+ */
+export type InterruptOutcome =
+  | { ok: true; requested: 'protocol' | 'retraction'; reason?: undefined }
+  | { ok: false; reason: string; requested?: undefined }
 
 /** The old route's refusal when no turn was running to stop. */
 export const NO_TURN_RUNNING = 'no turn is running'
@@ -71,6 +81,7 @@ export async function interruptThroughEffect(
     return { ok: false, reason: row.error?.message ?? 'the interrupt failed' }
   }
   // Still with the machine, or waiting for it to take the stop: the stop was asked for.
-  if (row?.status === 'running' || row?.status === 'pending') return { ok: true, requested: 'protocol' }
+  if (row?.status === 'running' || row?.status === 'pending')
+    return { ok: true, requested: 'protocol' }
   return { ok: false, reason: `the interrupt is ${row?.status ?? 'unknown'}` }
 }

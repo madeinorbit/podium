@@ -14,7 +14,7 @@ import { asDelegationRef } from '@podium/protocol'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
-import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
+import { harnessInterrupt } from '../../harness-manifest'
 import { spawnPromptMessageId } from '../../message-ids'
 import { captureLogs } from '../../test-support/capture-logs'
 import { testClientPrincipal } from '../../test-support/client-principal'
@@ -70,10 +70,6 @@ function harness(
     driverId?: string
     /** No deliveries port: an agent's rows are never asked for (the bare-fixture shape). */
     noDeliveries?: boolean
-    /** What the fake runtime-interrupt port answers. Omitted entirely means the
-     *  port is ABSENT — the bare-fixture shape, and the case a server-family
-     *  session must refuse rather than confirm (POD-2792). */
-    contractInterrupt?: { ok: true } | { reason: string; detail?: string }
     /** What the fake driver-answer port answers. Omitted means ABSENT, and an
      *  answer without an authoritative interaction id fails closed (POD-4279). */
     contractAnswer?: { ok: true } | { ok: false; reason?: string }
@@ -97,7 +93,6 @@ function harness(
       return 'cancelled'
     },
   )
-  const contractInterrupts: SessionId[] = []
   const persist = vi.fn(async () => {})
   // The draft seam [POD-3330]. A real `persistDraft` commits the draft and then
   // installs it on the session, so a fixture reproduces the pair: the write is
@@ -296,7 +291,6 @@ function harness(
     // Which key aborts which CLI is the fact under test, and a stubbed table
     // would let the manifests drift from it.
     harnessInterrupt,
-    harnessName: harnessDisplayName,
     prepareSend: options.prepareSend ?? vi.fn(async () => {}),
     ownerOf: options.ownerOf ?? (async () => (options.owner === undefined ? ALICE : options.owner)),
     clearDraftIfText: async ({ text, sessionId }) => {
@@ -310,14 +304,6 @@ function harness(
       wake: await resurrect(row.sessionId, principal),
     }),
     onWakeUnavailable,
-    ...(options.contractInterrupt
-      ? {
-          contractInterrupt: (sessionId: SessionId) => {
-            contractInterrupts.push(sessionId)
-            return Promise.resolve(options.contractInterrupt as never)
-          },
-        }
-      : {}),
     ...(options.contractAnswer
       ? {
           contractAnswer: (input: {
@@ -358,7 +344,6 @@ function harness(
     contractCalls,
     ensured,
     withdraw,
-    contractInterrupts,
     persist,
     persistDraft,
     broadcast,
@@ -1327,87 +1312,6 @@ describe('SessionInbox authorization and identity', () => {
     expect(h.interrupted).not.toHaveBeenCalled()
   })
 
-  it('waits for physical retraction before resolving an interrupt', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working' })
-    await h.inbox.sendText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'cancel me',
-      sourceMessageId: 'm1',
-    })
-    let release!: () => void
-    const pending = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    h.interrupted.mockImplementationOnce(() => pending)
-    let settled = false
-    const result = h.inbox
-      .interruptTurn({ sessionId: SID, principal: agentPrincipal() })
-      .then((value) => {
-        settled = true
-        return value
-      })
-    await vi.waitFor(() => expect(h.interrupted).toHaveBeenCalled())
-    try {
-      expect(settled).toBe(false)
-    } finally {
-      release()
-      await result
-    }
-  })
-
-  it('propagates the exact physical retraction failure', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working' })
-    await h.inbox.sendText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'cancel me',
-      sourceMessageId: 'm1',
-    })
-    const failure = new Error('physical retraction write failed')
-    h.interrupted.mockRejectedValueOnce(failure)
-    await expect(
-      h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).rejects.toBe(failure)
-  })
-
-  it('waits for pending retraction before resolving an interrupt', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working' })
-    let release!: () => void
-    const pending = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    h.interruptedPending.mockImplementationOnce(() => pending)
-    let settled = false
-    const result = h.inbox
-      .interruptTurn({ sessionId: SID, principal: agentPrincipal() })
-      .then((value) => {
-        settled = true
-        return value
-      })
-    await vi.waitFor(() => expect(h.interruptedPending).toHaveBeenCalled())
-    try {
-      expect(settled).toBe(false)
-    } finally {
-      release()
-      await result
-    }
-  })
-
-  it('propagates the pending retraction failure before confirming an interrupt', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working' })
-    h.interruptedPending.mockRejectedValueOnce(new Error('pending retraction write failed'))
-    await expect(
-      h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).rejects.toThrow('pending retraction write failed')
-  })
-
   it('logs a failed native pending retraction while forwarding Escape immediately', async () => {
     vi.useFakeTimers()
     const h = harness({ agentKind: 'codex', phase: 'working' })
@@ -1563,29 +1467,6 @@ describe('SessionInbox authorization and identity', () => {
     ])
   })
 
-  // Agent stops go through the driver contract (POD-4279); only plain-terminal
-  // shells keep the raw abort key (POD-4278) — they have no driver to call.
-  // ONE keystroke, and WHICH keystroke is the harness's fact, not a constant
-  // (POD-1214). Codex moved from Ctrl-C in 0.147.0 to Esc in 0.150.1; keeping
-  // this table manifest-backed makes that provider change explicit.
-  it('interrupt sends a shell its own abort key with the authenticated principal attribution', async () => {
-    const h = harness({ agentKind: 'shell', phase: 'working' })
-    const principal = agentPrincipal()
-
-    expect(await h.inbox.interruptTurn({ sessionId: SID, principal })).toEqual({
-      ok: true,
-      requested: 'keystroke',
-    })
-
-    expect(h.sent).toEqual([
-      expect.objectContaining({
-        bytes: Buffer.from('\x03'),
-        attribution: principal.attribution,
-      }),
-    ])
-    expect(h.answered).toEqual([])
-  })
-
   // Arms exemption site 1 (interruptText): a working shell's interrupt-urgency
   // send types Ctrl-C and then the follow-up. Flip the site to always-contract
   // and this answers {ok:false} from the unwired driver port with nothing typed.
@@ -1612,272 +1493,6 @@ describe('SessionInbox authorization and identity', () => {
     }
   })
 
-  it.each([
-    'claude-code',
-    'grok',
-    'codex',
-  ] as const)('interrupt routes a working %s stop through the driver contract, typing nothing', async (agentKind) => {
-    const h = harness({ agentKind, phase: 'working', contractInterrupt: { ok: true } })
-    const principal = agentPrincipal()
-
-    expect(await h.inbox.interruptTurn({ sessionId: SID, principal })).toEqual({
-      ok: true,
-      requested: 'protocol',
-    })
-
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
-    expect(h.answered).toEqual([])
-  })
-
-  it('refuses a working agent stop it has no runtime connection to deliver', async () => {
-    // The port ABSENT — an agent session on a server that cannot reach the
-    // daemon. Typing an abort key here used to answer ok:true; failing closed
-    // names the stop that did not happen.
-    const h = harness({ agentKind: 'codex', phase: 'working' })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    expect(result.ok).toBe(false)
-    expect(h.sent).toEqual([])
-    expect(h.contractInterrupts).toEqual([])
-  })
-
-  // POD-4666: the server's phase is a lagging copy of the daemon's; a stop it
-  // gated on that copy was refused while the agent was really running. The
-  // driver owns the idle guard (no key typed at an idle CLI), so the server
-  // hands it every stop and returns the driver's answer.
-  it('hands a stop to the driver even when the server believes the agent is idle', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'idle', contractInterrupt: { ok: true } })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    expect(result).toEqual({ ok: true, requested: 'protocol' })
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
-  })
-
-  it("returns the driver's refusal for a stop the server believes is idle", async () => {
-    const h = harness({
-      agentKind: 'codex',
-      phase: 'idle',
-      contractInterrupt: { reason: 'not_running', detail: 'no driver handle' },
-    })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: false,
-      reason: 'not_running: no driver handle',
-    })
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
-  })
-
-  it('lets stop retract a queued prompt even when idle codex has no turn to abort', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'idle' })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'cancel before delivery',
-      sourceMessageId: 'message-not-yet-injected',
-      principal: agentPrincipal(),
-    })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'retraction',
-    })
-    expect(h.sent).toEqual([])
-    expect(h.rows).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledWith({
-      sourceMessageId: 'message-not-yet-injected',
-      sessionId: SID,
-    })
-  })
-
-  it('withdraws the named queued prompt, never an earlier one, without asking a daemon that never had it', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working', contractInterrupt: { ok: true } })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'keep first',
-      sourceMessageId: 'message-keep',
-      principal: agentPrincipal(),
-    })
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'cancel second',
-      sourceMessageId: 'message-cancel',
-      principal: agentPrincipal(),
-    })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        sourceMessageId: 'message-cancel',
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({ ok: true, requested: 'protocol' })
-
-    expect(h.rows.map((row) => row.sourceMessageId)).toEqual(['message-keep'])
-    // No daemon ever held the row: it is withdrawn here, so nothing past the server can type it.
-    expect(h.withdraw).toHaveBeenCalledTimes(1)
-    expect(h.withdraw.mock.calls[0]?.[1]).toMatchObject({ sourceMessageId: 'message-cancel' })
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
-    expect(h.interrupted).toHaveBeenCalledWith({
-      sourceMessageId: 'message-cancel',
-      sessionId: SID,
-    })
-  })
-
-  // Arms exemption site 3 (cancelInterruptedDelivery): a shell retracts even a
-  // daemon-custodied row locally, never through a `session.retract` — it has no
-  // driver whose custody could desync. Flip the site to always ask the machine
-  // and the row survives the stop.
-  it('a shell retracts a daemon-custodied row locally, never asking a machine', async () => {
-    const h = harness({ agentKind: 'shell', phase: 'working' })
-    h.rows.push({
-      delivery: 'when-ready',
-      id: 'shell-row',
-      sessionId: SID,
-      queuedAt: 1,
-      text: 'shell send',
-      attempts: 1,
-      deliveryOwner: 'daemon',
-      inputOrigin: 'controller',
-      principal: agentPrincipal(),
-      sourceMessageId: 'm-shell',
-    })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'keystroke',
-    })
-    expect(h.rows).toEqual([])
-    expect(h.withdraw).not.toHaveBeenCalled()
-    expect(h.sent).toHaveLength(1)
-    expect(h.interrupted).toHaveBeenCalledWith({
-      sourceMessageId: 'm-shell',
-      sessionId: SID,
-    })
-  })
-
-  // An idle agent has no turn to cut into, so the stop is a refusal, never a
-  // keystroke: Esc is inert at an idle prompt and needs no guard dance here —
-  // the driver owns the idle guard.
-  it('hands an idle-looking Esc-harness stop to the driver, typing nothing', async () => {
-    const h = harness({ agentKind: 'claude-code', phase: 'idle', contractInterrupt: { ok: true } })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'protocol',
-    })
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
-  })
-
-  // The delayed-submit race still exists for the remaining direct-typing
-  // population (shells): the 90ms paste-to-CR submit must lose to a stop.
-  // Agent submit verification nudges moved to the driver's injection proof.
-  it('stops the delayed shell submit after the chat stop control retracts the prompt', async () => {
-    vi.useFakeTimers()
-    const h = harness({ agentKind: 'shell', phase: 'idle' })
-
-    await h.inbox.sendText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'do not send this',
-      principal: agentPrincipal(),
-    })
-    await vi.advanceTimersByTimeAsync(7_000)
-    expect(
-      h.sent
-        .map((message) => Buffer.from((message as { bytes: Uint8Array }).bytes).toString())
-        .filter((text) => text === '\r'),
-    ).toHaveLength(1)
-
-    // Idle shell with nothing queued: the stop is the shell's own Ctrl-C (harmless
-    // at an idle prompt — a fresh prompt line), which also deletes the submit
-    // generation so no further CR follows.
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'keystroke',
-    })
-    await vi.advanceTimersByTimeAsync(5_000)
-
-    expect(
-      h.sent
-        .map((message) => Buffer.from((message as { bytes: Uint8Array }).bytes).toString())
-        .filter((text) => text === '\r'),
-    ).toHaveLength(1)
-  })
-
-  it('a shell stop retracts the queued row while still typing its abort key', async () => {
-    vi.useFakeTimers()
-    // Queued while parked, so the row is still queued (not already sent and
-    // settled) when the stop lands on the live shell. Shells have no driver
-    // retraction: the row is deleted locally AND the shell's own Ctrl-C is
-    // typed (harmless at an idle prompt). Agents retract through the contract
-    // instead.
-    const h = harness({ agentKind: 'shell', phase: 'idle', status: 'hibernated' })
-
-    await h.inbox.queueText({
-      writer: messageTestWriter(),
-      sessionId: SID,
-      text: 'cancel immediately',
-      principal: agentPrincipal(),
-    })
-    expect(h.rows).toHaveLength(1)
-    h.setStatus('live')
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'keystroke',
-    })
-    await vi.advanceTimersByTimeAsync(5_000)
-
-    // The row is gone and the drain never typed it: only the abort key exists.
-    const decoded = h.sent.map((m) => Buffer.from((m as { bytes: Uint8Array }).bytes).toString())
-    expect(decoded).toEqual(['\x03'])
-    expect(h.rows).toEqual([])
-  })
-
   // POD-4795: an agent's interrupt is the interrupt MODE of one durable row.
   // The server sends no stop of its own and reads no phase (POD-4666): the
   // daemon's queue puts the row first, cuts a running turn, and types it.
@@ -1891,7 +1506,6 @@ describe('SessionInbox authorization and identity', () => {
         agentKind: 'codex',
         phase,
         hasBoundDriver: true,
-        contractInterrupt: { ok: true },
       })
 
       expect(
@@ -1904,8 +1518,6 @@ describe('SessionInbox authorization and identity', () => {
         }),
       ).toEqual({ ok: true, queued: true })
       await vi.advanceTimersByTimeAsync(500)
-
-      expect(h.contractInterrupts).toEqual([])
       expect(h.sent).toEqual([])
       expect(h.rows).toEqual([expect.objectContaining({ id: 'msg-urgent', delivery: 'interrupt' })])
       // Delivered under the message id, in the interrupt mode: its delivery is asked for.
@@ -1927,7 +1539,6 @@ describe('SessionInbox authorization and identity', () => {
     expect(await h.inbox.interruptText(send)).toEqual({ ok: true, queued: true })
     expect(await h.inbox.interruptText(send)).toEqual({ ok: true, queued: true })
     expect(h.rows).toHaveLength(1)
-    expect(h.contractInterrupts).toEqual([])
   })
 
   it('writes no raw abort bytes for a contract-routed session', async () => {
@@ -1936,7 +1547,6 @@ describe('SessionInbox authorization and identity', () => {
       const h = harness({
         agentKind: 'opencode',
         phase: 'working',
-        contractInterrupt: { ok: true },
       })
 
       await h.inbox.interruptText({
@@ -1954,118 +1564,6 @@ describe('SessionInbox authorization and identity', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('refuses to interrupt a session that is not running', async () => {
-    const h = harness({ status: 'exited' })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: false,
-      reason: 'session not running',
-    })
-    expect(h.sent).toEqual([])
-  })
-
-  /**
-   * THE STOP BUTTON ON A SESSION WITH NO TERMINAL (POD-2792).
-   *
-   * These four are the pins the driver-capability catalogue's `interrupt` row
-   * did not have. It read WIRED on all four drivers and PINNED on none, and the
-   * gap that column exists to warn about is exactly what happened: every server
-   * driver implements `interrupt()`, the daemon has a handler for the frame, the
-   * gateway has a method that sends it — and no caller anywhere reached it. The
-   * stop button went down the terminal path on every session, so for a
-   * server-family one the daemon logged `discarding input bytes for a bridgeless
-   * contract session` and this method had already answered `{ ok: true }`.
-   * Measured on the opencode headless arm as "the interrupt returns ok and the
-   * turn runs on".
-   *
-   * Each test below fails on the code as it was: the first three could not even
-   * be written (no port existed), and the fourth passed for the wrong reason —
-   * it typed a keystroke into nothing and called that success.
-   */
-  it('interrupts a server-family session through the runtime contract, typing nothing', async () => {
-    const h = harness({
-      agentKind: 'opencode',
-      phase: 'working',
-      contractInterrupt: { ok: true },
-    })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    expect(result).toEqual({ ok: true, requested: 'protocol' })
-    expect(h.contractInterrupts).toEqual([SID])
-    // THE HALF THAT WOULD HAVE CAUGHT THE BUG. A keystroke here is a keystroke
-    // into a bridge that does not exist; the daemon drops it and says nothing
-    // this side can read.
-    expect(h.sent).toEqual([])
-  })
-
-  it('reports a driver that refused the interrupt instead of confirming it', async () => {
-    const h = harness({
-      agentKind: 'opencode',
-      phase: 'working',
-      contractInterrupt: { reason: 'not_running', detail: 'no machine' },
-    })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    // The driver's own vocabulary, carried verbatim: the chat composer prints
-    // this string, and 'not_running: no machine' tells an operator more than a
-    // sentence this layer invented would.
-    expect(result).toEqual({ ok: false, reason: 'not_running: no machine' })
-    expect(h.sent).toEqual([])
-  })
-
-  it('refuses a server-family stop it has no runtime connection to deliver', async () => {
-    // The port ABSENT — a server-family session on a server that cannot reach
-    // the daemon. Confirming here is the same lie by a different route.
-    const h = harness({ agentKind: 'opencode', phase: 'working' })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.reason).toContain('could not be delivered')
-    expect(h.sent).toEqual([])
-  })
-
-  /**
-   * WHAT `ok: true` IS ALLOWED TO MEAN, pinned as a property rather than left to
-   * a comment. `interrupt()` REQUESTS a fence; the fence is a provider-confirmed
-   * terminal turn event that arrives later on the causal stream. So the reply
-   * comes back with the session still `working`, and `requested` — not `ok` — is
-   * what a caller reads to learn which delivery carried it. A future edit that
-   * made this wait for the turn to end, or that answered `stopped`, breaks here.
-   */
-  it('answers that the interrupt was requested, not that the turn stopped', async () => {
-    const h = harness({
-      agentKind: 'opencode',
-      phase: 'working',
-      contractInterrupt: { ok: true },
-    })
-
-    const result = await h.inbox.interruptTurn({
-      sessionId: SID,
-      principal: agentPrincipal(),
-    })
-
-    expect(result).toEqual({ ok: true, requested: 'protocol' })
-    // Still working: nothing here waited for a fence, and nothing here claimed one.
-    expect(h.session.agentState?.phase).toBe('working')
   })
 
   it('free-text via Other routes through the driver instead of scheduling keystrokes', async () => {
@@ -2988,7 +2486,6 @@ describe('offer retirement before inbox admission', () => {
     const h = harness({
       prepareSend: () => retirement,
       contractAnswer: { ok: true },
-      contractInterrupt: { ok: true },
     })
     const pending = begin(h, mode)
     await vi.advanceTimersByTimeAsync(500)
@@ -3008,7 +2505,6 @@ describe('offer retirement before inbox admission', () => {
       prepareSend: async () => {
         throw new Error('offer retirement refused')
       },
-      contractInterrupt: { ok: true },
     })
     await expect(begin(h, mode)).rejects.toThrow('offer retirement refused')
     await vi.advanceTimersByTimeAsync(500)
@@ -3411,27 +2907,6 @@ describe('agent drain via the runtime contract', () => {
     })
     expect(await h.inbox.retract(SID, 'held')).toBe('waiting')
     expect(h.rows).toHaveLength(1)
-  })
-
-  // There is one route (POD-4427): agent rows forward through the contract
-  // whether or not the session has bound yet, and nothing is ever typed for
-  // them. `routesThroughContract` and the server path it gated are deleted;
-  // the never-types guard in inbox-gateway-delivery.test.ts pins this boundary
-  // through the inbox delivery itself, including the unbound case.
-  it('sends headed interrupts through the contract', async () => {
-    const h = harness({
-      agentKind: 'codex',
-      phase: 'working',
-      hasBoundDriver: true,
-      driverId: 'generic-pty',
-      contractInterrupt: { ok: true },
-    })
-    expect(await h.inbox.interruptTurn({ sessionId: SID })).toEqual({
-      ok: true,
-      requested: 'protocol',
-    })
-    expect(h.contractInterrupts).toEqual([SID])
-    expect(h.sent).toEqual([])
   })
 })
 

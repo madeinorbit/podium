@@ -15,9 +15,7 @@ import {
   type TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
-import { MachineCommandRefusedError } from '../machine-commands'
 import type { InboxPrincipalReference, QueuedDelivery } from './inbox'
-import type { CreateInterruptCommandInput } from './interrupt-command'
 import {
   isBatchableRuntimeEvent,
   type RuntimeEventGate,
@@ -157,8 +155,6 @@ export interface SessionRuntimeGatewayPorts {
   systemPrincipal(): InboxPrincipalReference
   /** Which machine holds this session, or undefined when nothing does. */
   machineOf(sessionId: SessionId): MachineId | undefined
-  /** Create a `session.interrupt` machine command (POD-7675); returns its id. */
-  createInterruptCommand?(input: CreateInterruptCommandInput): Promise<{ readonly id: string }>
   now(): number
   /** The one durable coarse-event application gate. */
   events: Pick<RuntimeEventGate, 'record' | 'ready' | 'recent' | 'replayBoardProjection'> &
@@ -327,30 +323,6 @@ export class SessionRuntimeGateway {
     const machineId = this.ports.machineOf(input.sessionId)
     if (!machineId) return { reason: 'not_running', detail: 'no machine' }
     return (await this.ports.rpc.runtimeStageAttachment(input, machineId)).result
-  }
-
-  /**
-   * STOP THE TURN: create the `session.interrupt` machine command (POD-7675). `ok` says the
-   * command exists, nothing more; the daemon judges, stops, waits and reports the one result,
-   * which ends the command (`commandId`).
-   */
-  async interrupt(
-    sessionId: SessionId,
-    opts: Omit<CreateInterruptCommandInput, 'sessionId' | 'machineId'> = {},
-  ): Promise<{ ok: true; commandId: string } | Refusal> {
-    const machineId = this.ports.machineOf(sessionId)
-    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
-    const create = this.ports.createInterruptCommand
-    if (!create) return { reason: 'not_running', detail: 'this server cannot stop turns' }
-    try {
-      const command = await create({ ...opts, sessionId, machineId })
-      return { ok: true, commandId: command.id }
-    } catch (error) {
-      if (error instanceof MachineCommandRefusedError) {
-        return { reason: 'not_running', detail: error.message }
-      }
-      throw error
-    }
   }
 
   async answer(input: {

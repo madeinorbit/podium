@@ -79,7 +79,8 @@ import type { IssueSessionLifecycle } from '../issue-session-lifecycle'
 import type { MachineUseResolver } from '../machines/service'
 import type { SendDisposition } from '../messages/service'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
-import { type AnswerChoice, type InterruptOutcome, inboxPrincipalFromCommand } from './inbox'
+import { type AnswerChoice, inboxPrincipalFromCommand } from './inbox'
+import type { InterruptOutcome } from './interrupt-submit'
 import type { SessionLifecycle } from './lifecycle'
 import type { LifecycleOutcome } from './lifecycle-wish'
 import type { ConfigureOutcome } from './runtime-gateway'
@@ -112,7 +113,6 @@ export type SessionCommandServices = Pick<
   | 'createSession'
   | 'workspace'
   | 'hibernateSession'
-  | 'interruptTurn'
   | 'continueSession'
   // POD-6415: a send's explicit wake choice, checked before anything is queued.
   | 'explicitWakeSelection'
@@ -1048,30 +1048,20 @@ export const SESSION_COMMAND_HANDLERS = {
           )
         ).outcome === 'applied'
       : false
-    // A `session.interrupt` effect record (POD-6397): every device sees the stop
-    // until the turn ends. It names the session by its full id, which the gate
-    // resolved from what may have been a prefix. The direct call serves only
-    // the plane's hand-built test contexts, which compose no effects.
+    // A `session.interrupt` effect record (POD-6397, POD-8016): every client app sees the stop
+    // until it ends. It names the session by its full id, which the gate resolved from what may
+    // have been a prefix. A context that composes no effect records cannot stop a turn.
     const edits = ctx.deps.lifecycleEdits
-    // AWAITED: a server-family session's stop goes down the runtime contract and
-    // answers asynchronously, so reading `.ok` off the return value would be
-    // reading it off a Promise (POD-2792).
-    return await Promise.resolve(
-      edits
-        ? edits.interrupt({
-            sessionId: target.sessionId,
-            ...(input.messageId ? { messageId: input.messageId } : {}),
-          })
-        : ctx.sessions.interruptTurn({
-            sessionId: input.sessionId,
-            ...(input.messageId ? { sourceMessageId: input.messageId } : {}),
-            principal: inboxPrincipalFromCommand(ctx.principal),
-          }),
-    ).then((result) =>
-      // The CLI may have no safe idle abort key, but reserving the not-yet-arrived
-      // send still completed the operator's stop request.
-      reserved && !result.ok ? ({ ok: true, requested: 'retraction' } as const) : result,
-    )
+    if (!edits) return { ok: false, reason: 'this server cannot stop turns' }
+    return await edits
+      .interrupt({
+        sessionId: target.sessionId,
+        ...(input.messageId ? { messageId: input.messageId } : {}),
+      })
+      .then((result) =>
+        // Reserving the not-yet-arrived send still completed the person's stop request.
+        reserved && !result.ok ? ({ ok: true, requested: 'retraction' } as const) : result,
+      )
   },
 
   /**

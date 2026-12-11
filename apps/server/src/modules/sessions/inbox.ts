@@ -37,7 +37,7 @@ import {
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef } from '@podium/protocol'
-import type { MessageFailedCause, Refusal, RuntimeAttachmentRef } from '@podium/protocol/daemon'
+import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { CommandPrincipal } from '../../command-principal'
@@ -53,37 +53,6 @@ import type { ViewportRequest } from './terminal'
 /** A session write's writer (the same shape as `SessionWriter`), named here
  *  without importing the lifecycle's types (POD-6602). */
 type SessionWriter = Pick<LedgerWriter, 'commit'>
-
-/**
- * What `sessions.interrupt` answers, and what each half of it means (POD-2792).
- *
- * `ok` is "the interrupt was REQUESTED", never "the turn stopped" — see
- * {@link SessionInbox.interruptTurn} for why nothing synchronous can say the
- * second. `requested` names the delivery that carried it, so a caller reading
- * only this object can tell a keystroke typed at a TUI from a request a driver
- * accepted over its protocol; they are different proofs and collapsing them is
- * how the two paths came to look alike while only one of them worked.
- *
- * `reason` is user-facing: the chat composer prints it verbatim.
- */
-export type InterruptOutcome =
-  /** WHICH delivery carried the stop (POD-2792). `retraction` is the third one
-   *  the merge with dev/mw added: the operator's stop was completed by pulling
-   *  the queued send back before it ever reached the agent, so no key was typed
-   *  and no driver was called — and saying `keystroke` there would name a
-   *  delivery that did not happen. `protocol`: the `session.interrupt` machine
-   *  command exists (POD-7675); its result comes later. */
-  | { ok: true; requested: 'keystroke' | 'protocol' | 'retraction'; reason?: undefined }
-  | { ok: false; reason: string; requested?: undefined }
-
-/** What the stop of an agent's turn names when it creates its machine command (POD-7675). */
-export interface InterruptCommandRequest {
-  /** The turn the stop is for; absent, whatever turn runs when the daemon asks. */
-  readonly turn?: string
-  /** The command's id: an effect record's stop uses one derived from the record. */
-  readonly commandId?: string
-  readonly onBehalfOf?: UserId
-}
 
 const log = createLogger('server:session-inbox')
 
@@ -478,8 +447,6 @@ export interface SessionInboxDeps {
   /** Which key aborts this harness's running turn, and whether it is safe to
    *  press outside one — see {@link SessionInbox.abortKeyFor}. */
   harnessInterrupt(agentKind: AgentKind): HarnessInterrupt
-  /** The harness's human-facing name, for a refusal an operator will read. */
-  harnessName(agentKind: AgentKind): string
   prepareSend(
     writer: SessionWriter,
     sessionId: SessionId,
@@ -517,19 +484,6 @@ export interface SessionInboxDeps {
     skip?: boolean
     principal: InboxPrincipalReference
   }): Promise<{ ok: boolean; reason?: string }>
-
-  /**
-   * STOP THE TURN: create the `session.interrupt` machine command (POD-7675) —
-   * the only delivery an agent session has. `ok` says the command exists; the
-   * daemon judges, stops, waits and reports its one result on the command.
-   *
-   * Optional only as a fixture affordance, and the missing case REFUSES rather
-   * than confirming: a stop that cannot be delivered must say so.
-   */
-  contractInterrupt?(
-    sessionId: SessionId,
-    opts?: InterruptCommandRequest,
-  ): Promise<{ ok: true; commandId?: string } | Refusal>
 }
 
 /**
@@ -826,123 +780,6 @@ export class SessionInbox {
     }
     this.sendShellText(session, { ...input, principal })
     return { ok: true }
-  }
-
-  /**
-   * Interrupt the active native turn without injecting a replacement prompt.
-   *
-   * WHAT `ok: true` CLAIMS, SAID EXACTLY, because the difference is the whole
-   * bug (POD-2792). It claims the interrupt was REQUESTED — the abort key went
-   * to the terminal, or the driver accepted the request — and `requested` names
-   * which of those two happened. It does NOT claim the turn stopped. Nothing
-   * synchronous can: the contract models `interrupt()` as a request for a fence,
-   * and the fence is a provider-confirmed terminal turn event that arrives later
-   * on the causal stream. A reply that said "stopped" would be a claim this
-   * server cannot check, which is the shape of lie this issue is about.
-   *
-   * TWO PATHS, BECAUSE THERE ARE TWO KINDS OF SESSION, and routing every stop
-   * down the terminal one is what made the button lie. A server-family session
-   * has no PTY: the daemon finds no bridge for its `input` frame, logs
-   * `discarding input bytes for a bridgeless contract session` and drops the
-   * abort key on the floor — while this method had already answered `ok: true`.
-   * That is POD-2291's vanish, reached through the stop button instead of
-   * through a queued row, and it was measured on the opencode headless arm as
-   * "the interrupt returns ok and the turn runs on". The contract branch below
-   * is the delivery those sessions actually have; every server driver
-   * implements `interrupt()` and none of them was ever called.
-   */
-  async interruptTurn(
-    // A stop writes no session row of its own: it takes no writer.
-    input: Omit<InboxSendInput, 'text' | 'writer'> & {
-      /** The turn the stop is for (POD-6397): the daemon stops only that turn. */
-      turn?: string
-    },
-  ): Promise<InterruptOutcome | Promise<InterruptOutcome>> {
-    const session = this.deps.getSession(input.sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { ok: false, reason: 'session not running' }
-    }
-    // Contract-only stops for agents (POD-4279). Plain-terminal shells
-    // (POD-4278) keep the raw abort path below — they have no driver to call.
-    if (session.agentKind !== 'shell') {
-      const cancelled = await this.retractForInterrupt(input)
-      // NO PHASE GATE (POD-4666): only the daemon knows whether a turn is
-      // running, and the server's copy lags it. The stop is a machine command
-      // the daemon judges (POD-7675); a refusal to create it after a
-      // retraction still completed the operator's stop.
-      const interruption = await this.requestInterruptCommand(input.sessionId, {
-        ...(input.turn !== undefined ? { turn: input.turn } : {}),
-      })
-      if ('ok' in interruption) return { ok: true, requested: 'protocol' }
-      if (cancelled) return { ok: true, requested: 'retraction' }
-      return { ok: false, reason: this.interruptRefusalReason(session.agentKind, interruption) }
-    }
-    const cancelledDelivery = await this.cancelInterruptedDelivery(
-      input.sessionId,
-      true,
-      input.sourceMessageId,
-    )
-    const abort = this.abortKeyFor(session)
-    // REFUSED, not skipped: unlike interruptText there is nothing else this call
-    // does, so a silent `{ ok: true }` would be the lie POD-1214 set out to fix —
-    // the operator pressed stop and would be told it worked. The reason is
-    // user-facing (the chat composer prints it verbatim).
-    if (!abort) {
-      if (cancelledDelivery) return { ok: true, requested: 'retraction' }
-      return {
-        ok: false,
-        reason: `${this.deps.harnessName(session.agentKind)} only takes an interrupt while it is working, and it is not working right now`,
-      }
-    }
-    const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
-    this.sendInput(session, abort, input.inputOrigin ?? 'controller', principal.attribution)
-    return { ok: true, requested: 'keystroke' }
-  }
-
-  /**
-   * THE FIRST HALF OF AN AGENT'S STOP: pull the queued send back before it
-   * reaches the agent. A stop for a named turn pulls back only the send it
-   * names: the head of the queue may be the NEXT turn's message (POD-6397).
-   * True when a send was pulled back.
-   */
-  async retractForInterrupt(input: {
-    sessionId: SessionId
-    sourceMessageId?: string
-    turn?: string
-  }): Promise<boolean> {
-    if (input.turn !== undefined && input.sourceMessageId === undefined) return false
-    return await this.cancelInterruptedDelivery(input.sessionId, true, input.sourceMessageId)
-  }
-
-  /**
-   * THE SECOND HALF: the `session.interrupt` machine command (POD-7675). The
-   * unwired case refuses rather than confirming — a fixture without the port is
-   * still a stop that did not happen.
-   */
-  async requestInterruptCommand(
-    sessionId: SessionId,
-    request: InterruptCommandRequest = {},
-  ): Promise<{ ok: true; commandId?: string } | Refusal | { reason: 'unwired' }> {
-    const session = this.deps.getSession(sessionId)
-    if (!session || (session.status !== 'live' && session.status !== 'starting')) {
-      return { reason: 'not_running', detail: 'session not running' }
-    }
-    const request_ = this.deps.contractInterrupt
-    if (!request_) return { reason: 'unwired' }
-    return await request_(sessionId, request)
-  }
-
-  /**
-   * The reason travels back VERBATIM where the driver gave one: the chat
-   * composer prints this string, and 'not_running' with the driver's own detail
-   * tells an operator more than a sentence this layer invented would.
-   */
-  interruptRefusalReason(agentKind: AgentKind, refusal: Refusal | { reason: 'unwired' }): string {
-    if (refusal.reason === 'unwired') {
-      return `${this.deps.harnessName(agentKind)} is running headless and this server has no runtime connection to it, so the stop could not be delivered`
-    }
-    const detail = 'detail' in refusal ? refusal.detail : undefined
-    return detail ? `${refusal.reason}: ${detail}` : refusal.reason
   }
 
   /** Apply the same cancellation when the operator used the native CLI instead

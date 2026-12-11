@@ -58,7 +58,6 @@ export function sessionCommandServices(modules: RegistryModules): SessionCommand
     // the routes kill through `records.session.remove`.
     killSession: (input) => sessions.killSession(sessions.serverWriter, input),
     hibernateSession: sessions.hibernateSession.bind(sessions),
-    interruptTurn: sessions.interruptTurn,
     // A hand-built context's writes are the composition's; a command's context
     // binds its own writer (sessionCommandCtx), POD-6602.
     answerAskUserQuestion: (input) =>

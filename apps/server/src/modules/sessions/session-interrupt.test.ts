@@ -162,8 +162,9 @@ describe('a session.interrupt record', () => {
       status: 'succeeded',
       result: { ended: 'stopped', requested: 'protocol' },
     })
-    // Nothing but the one command, no repeat.
+    // Nothing but the one command, no repeat, and no key typed at the terminal (POD-2792).
     expect(stopCommands(o, sessionId)).toHaveLength(1)
+    expect(o.daemon.filter((m) => m.type === 'input')).toEqual([])
   })
 
   it('a turn the daemon says is over succeeds as already ended', async () => {

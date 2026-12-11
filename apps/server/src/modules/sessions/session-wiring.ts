@@ -22,7 +22,7 @@ import { AutoContinueController } from '../../auto-continue'
 import { userCommandPrincipal } from '../../command-principal'
 import { BrowserOpenGateway } from '../../gateway/browser-open'
 import { ClientRegistry } from '../../gateway/client-registry'
-import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
+import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
 import { SessionActivityHistory } from './activity-history'
@@ -46,7 +46,6 @@ import {
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
-import { createInterruptCommand } from './interrupt-command'
 import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import { inboxRowOf, type QueuedMessageRow } from './queued-row'
@@ -710,7 +709,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     persistDraft: (writer, session, draft) => life.repository.persistDraft(writer, session, draft),
     broadcast: () => bag.broadcastSessions(),
     harnessInterrupt,
-    harnessName: harnessDisplayName,
     prepareSend: (writer, sessionId, attribution, kind, origin) =>
       life.prepareInboxSend(writer, sessionId, attribution, kind, origin),
     ownerOf: async (sessionId) => (await ownership.sessionOwner(sessionId))?.owner,
@@ -765,8 +763,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     contractAnswer: (input) =>
       bag.interactionAnswer?.(input) ??
       Promise.resolve({ ok: false, reason: 'unknown-interaction' }),
-    // Stop is a machine command (POD-7675), for headed sessions too.
-    contractInterrupt: (sessionId, opts) => bag.runtimeGateway.interrupt(sessionId, opts),
   })
   // The sender check at a delivery's hand-over (POD-8062): this process holds the machine's
   // socket where it hands commands over.
@@ -783,7 +779,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.sendText = (input: any) =>
     leased(input.sessionId, 'sendText', () => bag.inbox.sendText(input))
   bag.interruptText = (input: any) => bag.inbox.interruptText(input)
-  bag.interruptTurn = (input: any) => bag.inbox.interruptTurn(input)
   bag.queueText = (input: any) =>
     leased(input.sessionId, 'queueText', () => bag.inbox.queueText(input))
   bag.retractQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
@@ -1097,8 +1092,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     rpc: bag.rpc,
     queue: durableQueue,
     machineOf: (sessionId: SessionId) => bag.sessions.get(sessionId)?.machineId,
-    // Stopping a turn is a machine command (POD-7675), on the machine commands' own clock.
-    createInterruptCommand: async (input) => await createInterruptCommand(bag.store, input),
     // The one place "an unattributed turn acts as the system" is written down.
     systemPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     now: () => bag.now(),

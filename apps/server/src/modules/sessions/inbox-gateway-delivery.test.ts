@@ -1,15 +1,16 @@
 /**
  * POD-4427 — THE SERVER NEVER TYPES AT A HARNESS.
  *
- * Every send, interrupt, answer and initial prompt for an agent session goes
- * to its machine: a queued row as a `session.deliver` machine command (the
- * `deliveries` dep, POD-8062), an answer and an interrupt through the runtime
- * gateway (`contractAnswer` / `contractInterrupt`).
+ * Every send, answer and initial prompt for an agent session goes to its
+ * machine: a queued row as a `session.deliver` machine command (the
+ * `deliveries` dep, POD-8062), an answer through the runtime gateway
+ * (`contractAnswer`). A stop is a `session.interrupt` record (POD-8016,
+ * `session-interrupt.test.ts`).
  * The legacy delivery machine — typing bytes into the PTY, polling readiness,
  * polling the transcript, retrying with backoff — is deleted. These tests pin
  * the surviving boundary:
  *
- *   - the guard: for a harness session, sendText/answer/interruptTurn never
+ *   - the guard: for a harness session, sendText/answer never
  *     call `daemon.sendInput`, and each reaches the machine's path once;
  *   - shells keep the raw transport.
  */
@@ -18,7 +19,7 @@ import { actorAgent, asAgentIdentityId, asSessionId, asUserId, type SessionId } 
 import { asDelegationRef } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
-import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
+import { harnessInterrupt } from '../../harness-manifest'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { type InboxPrincipalReference, type QueuedInboxMessage, SessionInbox } from './inbox'
@@ -46,7 +47,6 @@ function harness(
   const sent: unknown[] = []
   const ensured: SessionId[] = []
   const contractAnswers: unknown[] = []
-  const contractInterrupts: SessionId[] = []
   const promptFailed: unknown[] = []
   const rejected: unknown[] = []
   const applied: unknown[] = []
@@ -135,7 +135,6 @@ function harness(
     persistDraft: vi.fn(async () => {}),
     broadcast: vi.fn(),
     harnessInterrupt,
-    harnessName: harnessDisplayName,
     prepareSend: vi.fn(async () => {}),
     ownerOf: async () => ALICE,
     clearDraftIfText: async ({ text }: { text: string }) => {
@@ -156,10 +155,6 @@ function harness(
       },
       withdraw: async () => 'waiting' as const,
     },
-    contractInterrupt: async (sessionId: SessionId) => {
-      contractInterrupts.push(sessionId)
-      return { ok: true as const }
-    },
   }
   const inbox = new SessionInbox(deps)
   return {
@@ -169,7 +164,6 @@ function harness(
     sent,
     ensured,
     contractAnswers,
-    contractInterrupts,
     promptFailed,
     rejected,
     applied,
@@ -219,23 +213,6 @@ describe('the server never types at a harness (POD-4427)', () => {
     expect(h.sent).toEqual([])
     expect(h.contractAnswers).toHaveLength(1)
     expect(h.contractAnswers[0]).toMatchObject({ sessionId: SID, interactionId: 'ixn_menu' })
-  })
-
-  it('interruptTurn interrupts through the gateway without touching PTY bytes', async () => {
-    const h = harness({ phase: 'working' })
-
-    expect(
-      await h.inbox.interruptTurn({
-        sessionId: SID,
-        principal: agentPrincipal(),
-      }),
-    ).toEqual({
-      ok: true,
-      requested: 'protocol',
-    })
-
-    expect(h.sent).toEqual([])
-    expect(h.contractInterrupts).toEqual([SID])
   })
 
   it('a controller keystroke still reaches the PTY (the raw transport shells keep)', async () => {

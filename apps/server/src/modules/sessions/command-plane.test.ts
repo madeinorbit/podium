@@ -1370,10 +1370,8 @@ describe('chat interrupt ordering', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
     const ctx = await ctxFor(o, human(firstAdminMemberId()))
-    vi.spyOn(o.reg.modules.sessions, 'interruptTurn').mockResolvedValue({
-      ok: false,
-      reason: 'no active turn',
-    })
+    // The hand-built context composes no effect records: the stop itself is refused, and the
+    // reserved send still completes it.
 
     expect(
       await dispatchSessionCommand(ctx, 'interrupt', {
