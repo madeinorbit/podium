@@ -31,6 +31,27 @@ export const MessageRecordAttachment = z.object({
 })
 export type MessageRecordAttachment = z.infer<typeof MessageRecordAttachment>
 
+/**
+ * WHERE ITS SESSION'S QUEUE HOLDS IT (POD-8292), while a queued row carries it to the agent's
+ * machine. Present exactly while that row exists: absent, the message is not in a session's
+ * queue (not queued yet, or settled).
+ */
+export const MessageRecordQueue = z.object({
+  /** A delivery handed it to the session's machine, which holds it: "sent to <machine>". Absent:
+   *  it waits on the server for its turn or for the machine. */
+  atMachine: z.literal(true).optional(),
+  /** Why its delivery waits: the server could not hand it on yet (`partition-backlog-full`,
+   *  `machine-backlog-full`, `machine-unknown`, ...). */
+  waitingReason: z.string().optional(),
+  /**
+   * Where a withdraw asked of the machine stands: its command waits for the machine
+   * (`waiting`), was handed over (`sent`), or ended with no withdraw (`failed`: it could not be
+   * withdrawn). Read tolerantly: a value a newer server added reads as none.
+   */
+  retract: z.enum(['waiting', 'sent', 'failed']).optional().catch(undefined),
+})
+export type MessageRecordQueue = z.infer<typeof MessageRecordQueue>
+
 export const MessageRecordWire = z.object({
   /** The id the sender minted; the outbox entry that sent it carries the same. */
   id: z.string().min(1),
@@ -55,6 +76,8 @@ export const MessageRecordWire = z.object({
    *  retract won; beside a pending status it is still on its way to the agent's
    *  machine; beside `typing`/`typed`/`accepted`/`confirmed` it came too late. */
   retractRequestedAt: z.string().optional(),
+  /** Where its session's queue holds it, while it does (POD-8292). */
+  queue: MessageRecordQueue.optional(),
   /** When its sender dismissed its notice. The feed lets a dismissed message
    *  go, so only a read by id (`mail.records`, POD-4811) ever carries it. */
   noticeDismissedAt: z.string().optional(),

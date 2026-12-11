@@ -527,8 +527,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const freshness = transcript.freshness
   const itemCount = transcript.ids.length
   const pendingTurns = useMemo<LocalPendingTurn[]>(
-    () => conversation.bubbles.map(pendingTurnOf),
-    [conversation.bubbles],
+    () => conversation.bubbles.map((bubble) => pendingTurnOf(bubble, homeName || undefined)),
+    [conversation.bubbles, homeName],
   )
   const pendingSeedSession = useRef<SessionView['sessionId'] | null>(
     initialPendingText ? sessionId : null,

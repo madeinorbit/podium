@@ -21,7 +21,7 @@ const record = (status: string, over: Partial<MessageRecordWire> = {}): MessageR
 })
 
 /** The phone's line for a message whose record says `status`. */
-function lineFor(status: string, over: Partial<MessageRecordWire> = {}): string {
+function lineFor(status: string, over: Partial<MessageRecordWire> = {}, machine?: string): string {
   const [bubble] = projectConversation({
     turns: [],
     records: [record(status, over)],
@@ -30,7 +30,7 @@ function lineFor(status: string, over: Partial<MessageRecordWire> = {}): string 
     hidden: new Set(),
   })
   if (!bubble) throw new Error(`no bubble for a ${status} record`)
-  return pendingMetaLine(pendingTurnOf(bubble))
+  return pendingMetaLine(pendingTurnOf(bubble, machine))
 }
 
 describe('the line under a phone bubble', () => {
@@ -51,6 +51,25 @@ describe('the line under a phone bubble', () => {
     expect(lineFor('accepted', { retractRequestedAt: '2026-09-29T10:00:01.000Z' })).toBe(
       'too late to retract — already typed',
     )
+  })
+
+  it('says where a queued message stands, naming the machine (POD-8292)', () => {
+    expect(lineFor('dispatched', { queue: {} }, 'studio')).toBe('waiting its turn')
+    expect(
+      lineFor('dispatched', { queue: { waitingReason: 'partition-backlog-full' } }, 'studio'),
+    ).toBe('waiting · studio has too much waiting')
+    expect(lineFor('dispatched', { queue: { atMachine: true } }, 'studio')).toBe('sent to studio')
+    expect(lineFor('dispatched', { queue: { atMachine: true } })).toBe('sent to its machine')
+    const asked = { retractRequestedAt: '2026-09-29T10:00:01.000Z' }
+    expect(
+      lineFor('dispatched', { ...asked, queue: { atMachine: true, retract: 'waiting' } }, 'studio'),
+    ).toBe('withdrawing, waiting for studio')
+    expect(
+      lineFor('dispatched', { ...asked, queue: { atMachine: true, retract: 'sent' } }, 'studio'),
+    ).toBe('retracting…')
+    expect(
+      lineFor('dispatched', { ...asked, queue: { atMachine: true, retract: 'failed' } }, 'studio'),
+    ).toBe('could not be withdrawn')
   })
 
   it('reads a status this build does not know as sent, and does not throw', () => {

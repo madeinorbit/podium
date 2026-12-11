@@ -193,6 +193,57 @@ describe('ensureDeliverCommands, on the store', () => {
     expect((await store.sync.listQueuedMessages(sessionId)).map((row) => row.id)).toEqual(['row-2'])
     expect((await store.machineCommands.get('deliver:row-1:1'))?.state).toBe('cancelled')
   })
+
+  /** What the message record reads of a row (POD-8292). */
+  const delivery = async (rowId: string) => (await store.sync.queuedDeliveryOf([rowId])).get(rowId)
+
+  it('a held row reads where its withdraw stands: waiting for the machine, then could not be withdrawn', async () => {
+    const sessionId = await seed('live-a', 'live', 1)
+    await ensureDeliverCommands(store, sessionId)
+    // The hand-over's reservation: the machine holds the row ("sent to <machine>").
+    await store.sync.reserveQueuedDelivery('row-1')
+    expect(await delivery('row-1')).toMatchObject({ deliveryOwner: 'daemon', retractState: null })
+    const [raw] = await store.sync.listQueuedMessages(sessionId)
+    const session = { id: sessionId, machineId: asMachineId('machine-a') }
+    expect(await withdrawQueuedRow(store, session, inboxRowOf(raw!))).toBe('waiting')
+    // Its retract waits for the machine, which has not taken it.
+    expect((await store.machineCommands.get('retract:row-1:1'))?.state).toBe('waiting')
+    expect(await delivery('row-1')).toMatchObject({ retractState: 'waiting' })
+    // It ends with no answer (here a cancel): the row stays, and it could not be withdrawn.
+    await cancelMachineCommand(store, 'retract:row-1:1')
+    expect(await delivery('row-1')).toMatchObject({
+      deliveryOwner: 'daemon',
+      retractState: 'failed',
+    })
+    // Asked again: it waits again.
+    expect(await withdrawQueuedRow(store, session, inboxRowOf(raw!))).toBe('waiting')
+    expect((await store.machineCommands.get('retract:row-1:2'))?.state).toBe('waiting')
+    expect(await delivery('row-1')).toMatchObject({ retractState: 'waiting' })
+  })
+
+  it('a withdraw the server cannot ask of the machine could not be withdrawn', async () => {
+    const sessionId = await seed('live-a', 'live', 1)
+    await store.sync.reserveQueuedDelivery('row-1')
+    for (let i = 0; i < 16; i++) {
+      await createMachineCommand(store, {
+        id: `retract:other-${i}:1`,
+        machineId: asMachineId('machine-a'),
+        kind: 'session.retract',
+        partition: `session:${sessionId}`,
+        body: { sessionId, rowId: `other-${i}` },
+      })
+    }
+    const [raw] = await store.sync.listQueuedMessages(sessionId)
+    expect(
+      await withdrawQueuedRow(
+        store,
+        { id: sessionId, machineId: asMachineId('machine-a') },
+        inboxRowOf(raw!),
+      ),
+    ).toBe('waiting')
+    expect(await store.machineCommands.get('retract:row-1:1')).toBeUndefined()
+    expect(await delivery('row-1')).toMatchObject({ retractState: 'failed' })
+  })
 })
 
 describe('deliverEndAction: what each end of a delivery does with its row', () => {
@@ -436,11 +487,25 @@ describe('a delivery through the machine', () => {
     const [pull, late] = await waitFor(2)
     expect(pull?.id).toBe('retract:row-1:1')
     expect(late?.id).toBe('retract:row-2:1')
+    // Handed over (POD-8292): no longer waiting for the machine.
+    const states = async () =>
+      [...(await f.store.sync.queuedDeliveryOf(['row-1', 'row-2'])).values()].map((row) => [
+        row.id,
+        row.retractState,
+      ])
+    expect(await states()).toEqual(
+      expect.arrayContaining([
+        ['row-1', 'sent'],
+        ['row-2', 'sent'],
+      ]),
+    )
     await endRetract(f.reg, f.machineId, pull!, { withdrawn: true })
     await endRetract(f.reg, f.machineId, late!, { withdrawn: false, tooLate: 'typing' })
     expect((await f.store.sync.listQueuedMessages(f.sessionId)).map((row) => row.id)).toEqual([
       'row-2',
     ])
+    // Too late: the row stays, and it could not be withdrawn.
+    expect(await states()).toEqual([['row-2', 'failed']])
   })
 })
 

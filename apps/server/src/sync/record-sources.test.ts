@@ -192,6 +192,20 @@ async function buildCorpus(): Promise<Corpus> {
     '2026-11-17T00:00:00.000Z',
   )
   await store.messages.addMessage(fixtureWriteScope(), chat('msg_open', sessionId, owner, 2))
+  // The queued row that carries it (POD-8292), with every column the message record reads set,
+  // so a change of each is one the sweep below must find named.
+  await seedRows(store, async () => {
+    await store.sync.enqueueMessage({
+      id: 'msg_open',
+      sessionId,
+      text: 'queued',
+      queuedAt: 2,
+      sourceMessageId: 'msg_open',
+    })
+    await store.sync.reserveQueuedDelivery('msg_open')
+    await store.sync.markQueuedWaiting('msg_open', 'partition-backlog-full')
+    await store.sync.markQueuedRetract('msg_open', 'waiting')
+  })
   const writes = (reg as unknown as { writes: WriteContexts }).writes
   await reg.modules.automations.create(
     writes.sync(asMutationId('m-6920-automation')),

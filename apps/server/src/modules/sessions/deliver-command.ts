@@ -376,6 +376,13 @@ defineCommandKind<SessionRetractCommandBody>({
   kind: SESSION_RETRACT_KIND,
   schema: SessionRetractCommandBody,
   recheck: false,
+  // The machine has the withdraw now (POD-8292): the row reads "withdrawing", no longer waiting
+  // for its machine. A row settled meanwhile is gone, and the update writes nothing.
+  prepare: async (command, store) => {
+    const parsed = SessionRetractCommandBody.safeParse(command.body)
+    if (parsed.success) await store.sync.markQueuedRetract(parsed.data.rowId, 'sent')
+    return command.body
+  },
 })
 
 // ---------------------------------------------------------------------------
@@ -763,6 +770,8 @@ export async function withdrawQueuedRow(
         },
         { now },
       )
+      // It waits for the machine until its hand-over (POD-8292): "withdrawing, waiting for it".
+      await store.sync.markQueuedRetract(row.id, 'waiting')
     } catch (error) {
       if (!(error instanceof MachineCommandRefusedError)) throw error
       log.warn('a withdraw could not be asked of the machine', {
@@ -770,6 +779,8 @@ export async function withdrawQueuedRow(
         rowId: row.id,
         reason: error.refusal,
       })
+      // Nothing will ask the machine: the row keeps its state and could not be withdrawn.
+      await store.sync.markQueuedRetract(row.id, 'failed')
     }
     return 'waiting'
   })
@@ -788,7 +799,9 @@ export async function openRetractOf(
 /**
  * How a retract ended. `withdrawn`: the row and the message are withdrawn (`cancelled`) and the
  * next row may go. `tooLate: 'typing'`: the message is on its way in. Anything else (already
- * delivered, failed, unknown, cancelled): the row keeps its state; it could not be withdrawn.
+ * delivered, failed, unknown, cancelled): the row keeps its state; it could not be withdrawn,
+ * which the row says (`retract_state = 'failed'`, POD-8292) until it settles or is withdrawn
+ * again.
  */
 onCommandEnded(SESSION_RETRACT_KIND, async (command, ctx) => {
   const parsed = SessionRetractCommandBody.safeParse(command.body)
@@ -796,9 +809,12 @@ onCommandEnded(SESSION_RETRACT_KIND, async (command, ctx) => {
   const { store } = ctx
   const sessionId = asSessionId(parsed.data.sessionId)
   try {
-    if (command.state !== 'succeeded') return
-    const result = SessionRetractCommandResult.safeParse(command.result)
-    if (!result.success) return
+    const result =
+      command.state === 'succeeded' ? SessionRetractCommandResult.safeParse(command.result) : null
+    if (!result?.success || !result.data.withdrawn) {
+      await store.sync.markQueuedRetract(parsed.data.rowId, 'failed')
+    }
+    if (!result?.success) return
     if (result.data.withdrawn) {
       const row = await store.sync.claimQueuedMessage(parsed.data.rowId)
       if (row?.sourceMessageId)

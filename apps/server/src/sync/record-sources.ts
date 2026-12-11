@@ -384,6 +384,28 @@ async function confirmedTailIds(
   })
 }
 
+/** The chat records of the messages these queued rows carry (POD-8292). */
+async function carriedMessageIds(
+  messageIds: readonly string[],
+  reads: RecordReads,
+): Promise<string[]> {
+  if (messageIds.length === 0) return []
+  const rows = await reads.store.messages.getMessages(unique(messageIds))
+  return rows.flatMap((row) => {
+    if (row.fromKind !== 'operator' || row.toKind !== 'session') return []
+    const key = chatKey([
+      row.id,
+      row.toId,
+      row.attribution?.actor?.kind ?? null,
+      row.attribution?.actor && 'id' in row.attribution.actor ? row.attribution.actor.id : null,
+      row.attribution?.onBehalfOf ?? null,
+      row.deliveryStatus,
+      row.createdAt,
+    ])
+    return key?.recordId ? [key.recordId] : []
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Joined reads
 // ---------------------------------------------------------------------------
@@ -912,6 +934,21 @@ export const RECORD_SOURCES: RecordSources = {
       [],
       async (changes, reads) => await confirmedTailIds(firstKeys(changes), reads),
       { derived: [LIVE_CONVERSATION], pg: { derived: [LIVE_CONVERSATION_PG] } },
+    ),
+    // Where the session's queue holds the message (POD-8292): the queued row that carries it
+    // (its id is the message's), its hand-over to the machine, why it waits and where a
+    // withdraw stands. Last, so the sources above keep their numbers.
+    via(
+      queuedMessages,
+      [queuedMessages.sourceMessageId],
+      [
+        queuedMessages.id,
+        queuedMessages.deliveryOwner,
+        queuedMessages.deliveryWaitingReason,
+        queuedMessages.retractState,
+      ],
+      async (changes, reads) => await carriedMessageIds(firstKeys(changes), reads),
+      { rows: `{row}.${queuedMessages.sourceMessageId.name} IS NOT NULL` },
     ),
   ],
   session: [

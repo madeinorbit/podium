@@ -88,6 +88,7 @@ const schema = {
           reason: 'string',
           transcriptItem: 'object',
           retractRequestedAt: 'isoDate',
+          queue: 'object',
           noticeDismissedAt: 'isoDate',
         },
         {
@@ -99,6 +100,7 @@ const schema = {
             'reason',
             'transcriptItem',
             'retractRequestedAt',
+            'queue',
             'noticeDismissedAt',
           ],
         },
@@ -231,6 +233,7 @@ const CHAT_OPTIONAL = [
   'reason',
   'transcriptItem',
   'retractRequestedAt',
+  'queue',
   'noticeDismissedAt',
 ] as const
 const LEDGER_OPTIONAL = [

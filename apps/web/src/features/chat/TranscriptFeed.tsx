@@ -1,4 +1,10 @@
-import type { TurnPreview } from '@podium/client-core/conversation'
+import {
+  type ConversationRetract,
+  retractLine,
+  sentToMachineLine,
+  type TurnPreview,
+  waitingReasonLine,
+} from '@podium/client-core/conversation'
 import type { SessionView } from '@podium/client-core/session-values'
 import { dayMarksByPosition } from '@podium/client-core/transcript-time'
 import type {
@@ -220,9 +226,28 @@ export function queuedDeliveryLabel(
 }
 
 /** What a bubble says about a retract of it (POD-4776): asked and on its way
- *  to the agent's machine, or answered too late — typing had started. */
-export function retractCaption(retract: 'requested' | 'too-late'): string {
-  return retract === 'requested' ? 'retracting…' : 'too late to retract — already typed'
+ *  to the agent's machine, waiting for that machine, answered too late — typing
+ *  had started — or ended with no answer (POD-8292). */
+export function retractCaption(
+  retract: ConversationRetract,
+  session: SessionView | SessionModel | undefined,
+): string {
+  return retractLine(retract, session?.machineName)
+}
+
+/** What a waiting bubble says (POD-8292): why the server cannot hand it on yet,
+ *  when it knows, else where the session stands. */
+export function waitingCaption(
+  p: Pick<PendingItem, 'record' | 'queuePosition' | 'waitingReason'>,
+  session: SessionView | SessionModel | undefined,
+  resumeTimedOut: boolean,
+): string {
+  if (p.waitingReason && !queueIsBlocked(session)) {
+    return `pending · ${waitingReasonLine(p.waitingReason, session?.machineName)}${queuePositionSuffix(p.queuePosition)}`
+  }
+  return p.record || queueIsBlocked(session)
+    ? queuedDeliveryLabel(session, p.queuePosition, resumeTimedOut)
+    : `pending${queuePositionSuffix(p.queuePosition)}`
 }
 
 /** What a bubble says when the agent program has the message but its history
@@ -374,7 +399,9 @@ export const PendingBubbles = observer(function PendingBubbles({
     the feed is already the "this is happening" signal, and a second
     one under the card would be the same fact twice, competing with
     it. Only the states the tail cannot express get a caption —
-    waiting behind another turn, not arriving, and not knowing.
+    waiting behind another turn, not arriving, and not knowing; and,
+    since delivery is a machine command, which machine holds it
+    (POD-8292).
 
     The word is PENDING, not "queued" — one noun for every
     not-yet-delivered bubble, whatever parked it (a hibernated
@@ -387,13 +414,14 @@ export const PendingBubbles = observer(function PendingBubbles({
                 p.state !== 'unknown' &&
                 (waiting ||
                   p.state === 'accepted' ||
+                  p.atMachine ||
                   p.retractable ||
                   p.retract ||
                   p.retractError) ? (
                 <div className="msg-foot" data-side="right">
                   {p.retract ? (
                     <span className="transcript-delivery" data-testid="retract-state">
-                      {retractCaption(p.retract)}
+                      {retractCaption(p.retract, session)}
                     </span>
                   ) : p.state === 'accepted' ? (
                     // The agent program has it, its history not yet (POD-4885):
@@ -401,11 +429,15 @@ export const PendingBubbles = observer(function PendingBubbles({
                     <span className="transcript-delivery" data-testid="delivery-accepted">
                       {ACCEPTED_CAPTION}
                     </span>
+                  ) : p.atMachine ? (
+                    // Its session's machine holds it (POD-8292): the hop the
+                    // breath at the tail cannot name.
+                    <span className="transcript-delivery" data-testid="delivery-at-machine">
+                      {sentToMachineLine(session?.machineName)}
+                    </span>
                   ) : waiting ? (
                     <span className="transcript-delivery">
-                      {p.record || queueIsBlocked(session)
-                        ? queuedDeliveryLabel(session, p.queuePosition, resumeTimedOut)
-                        : `pending${queuePositionSuffix(p.queuePosition)}`}
+                      {waitingCaption(p, session, resumeTimedOut)}
                     </span>
                   ) : null}
                   {p.retractError && (
@@ -424,7 +456,7 @@ export const PendingBubbles = observer(function PendingBubbles({
                   </span>
                   {p.retract && (
                     <span className="transcript-delivery" data-testid="retract-state">
-                      {retractCaption(p.retract)}
+                      {retractCaption(p.retract, session)}
                     </span>
                   )}
                   {p.retractable && <RetractButton onRetract={() => void onRetractQueued(p.id)} />}

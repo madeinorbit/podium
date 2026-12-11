@@ -1572,6 +1572,11 @@ export const queuedMessages = sqliteTable(
     // (`partition-backlog-full`, `machine-unknown`, ...), written when the machine command
     // was refused and cleared when one is created. Null = not waiting for a refusal.
     deliveryWaitingReason: text('delivery_waiting_reason'),
+    // WHERE A WITHDRAW OF THE ROW STANDS (POD-8292): `waiting` while its `session.retract` waits
+    // for the machine, `sent` once handed over, `failed` when it ended without an answer or could
+    // not be created (the row keeps its state: "could not be withdrawn"). Written with the retract
+    // command, at its hand-over and at its end; a withdraw that won deletes the row. Null = none.
+    retractState: text('retract_state'),
     // REPORTED ONCE (POD-7911, design POD-7834 D3), epoch ms. Set by the guarded update
     // that writes the "input not delivered / unconfirmed" event in the same transaction:
     // whoever set it reports, a repeat in any process finds it set and does nothing.

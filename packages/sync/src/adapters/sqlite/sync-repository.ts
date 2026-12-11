@@ -646,6 +646,23 @@ export interface QueuedMessageRecord {
   failureReportedAt: number | null
 }
 
+/** Where a withdraw of a held row stands (POD-8292): its `session.retract` waits for the machine,
+ *  was handed over, or ended without an answer (or could not be created). */
+export type QueuedRetractState = 'waiting' | 'sent' | 'failed'
+
+const queuedRetractStateOf = (value: unknown): QueuedRetractState | null =>
+  value === 'waiting' || value === 'sent' || value === 'failed' ? value : null
+
+/** A queued row's delivery, as the message record reads it (POD-8292). */
+export interface QueuedDelivery {
+  readonly id: string
+  readonly sourceMessageId: string | null
+  /** `daemon`: a delivery handed the row to its machine, which holds it. */
+  readonly deliveryOwner: string | null
+  readonly deliveryWaitingReason: string | null
+  readonly retractState: QueuedRetractState | null
+}
+
 /**
  * Non-identity values stay unknown at the narrow structural port and are decoded here.
  * Branded identity columns name their data types in the port.
@@ -825,11 +842,34 @@ function serverTableQueries(
         .prepare(),
     ),
 
+    // THE MESSAGE RECORD READS THE ROW'S DELIVERY (POD-8292): who holds it, why it waits and
+    // where a withdraw of it stands. So each write of `delivery_owner`, `delivery_waiting_reason`
+    // or `retract_state` is a capture form: it moves what the sender's client apps show.
     markQueuedWaiting: prepared((db) =>
-      db
-        .update(queued)
-        .set({ deliveryWaitingReason: sql.placeholder('reason') })
+      captureWrite(db.update(queued).set({ deliveryWaitingReason: sql.placeholder('reason') }))
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
+        .prepare(),
+    ),
+
+    markQueuedRetract: prepared((db) =>
+      captureWrite(db.update(queued).set({ retractState: sql.placeholder('state') }))
+        .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
+        .prepare(),
+    ),
+
+    // The delivery of a set of rows, by id, as a portable `IN` list keyed by its prepared size
+    // ({@link inListSize}): the primary key.
+    queuedDeliveryOf: preparedFamily((db, _t, size: number) =>
+      db
+        .select({
+          id: queued.id,
+          sourceMessageId: queued.sourceMessageId,
+          deliveryOwner: queued.deliveryOwner,
+          deliveryWaitingReason: queued.deliveryWaitingReason,
+          retractState: queued.retractState,
+        })
+        .from(queued)
+        .where(inWorkspace(queued, inListOf(queued.id, size, 'ids')))
         .prepare(),
     ),
 
@@ -838,31 +878,35 @@ function serverTableQueries(
     // attempts already went somewhere, and where is not known.
     reserveQueuedDelivery: dialectPrepared()({
       sqlite: (db) =>
-        db
-          .update(queued)
-          .set({
+        captureWrite(
+          db.update(queued).set({
             deliveryOwner: 'daemon',
             attempts: sql`max(${queued.attempts}, 1)`,
             deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')} else null end`,
-          })
+          }),
+        )
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
       pg: (db) =>
-        db
-          .update(queued)
-          .set({
+        captureWrite(
+          db.update(queued).set({
             deliveryOwner: 'daemon',
             attempts: sql`greatest(${queued.attempts}, 1)`,
             deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')}::text else null end`,
-          })
+          }),
+        )
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
     }),
 
     releaseQueuedDelivery: prepared((db) =>
-      db
-        .update(queued)
-        .set({ deliveryOwner: null, deliveryJournal: null, attempts: sql.placeholder('attempts') })
+      captureWrite(
+        db.update(queued).set({
+          deliveryOwner: null,
+          deliveryJournal: null,
+          attempts: sql.placeholder('attempts'),
+        }),
+      )
         .where(
           inWorkspace(
             queued,
@@ -877,9 +921,7 @@ function serverTableQueries(
     // attempts and the journal stay, so the next delivery goes as a recovery the daemon's journal
     // answers.
     lapseQueuedCustody: prepared((db) =>
-      db
-        .update(queued)
-        .set({ deliveryOwner: null })
+      captureWrite(db.update(queued).set({ deliveryOwner: null }))
         .where(
           inWorkspace(
             queued,
@@ -892,9 +934,7 @@ function serverTableQueries(
 
     // A row handed on before is handed to a machine again: custody, and nothing else, changes.
     holdQueuedDelivery: prepared((db) =>
-      db
-        .update(queued)
-        .set({ deliveryOwner: 'daemon' })
+      captureWrite(db.update(queued).set({ deliveryOwner: 'daemon' }))
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
         .prepare(),
     ),
@@ -1523,6 +1563,37 @@ export class SyncRepository {
   /** Why the row waits: its delivery's creation was refused (POD-8062); `null` clears it. */
   async markQueuedWaiting(id: string, reason: string | null): Promise<void> {
     await this.serverTables.markQueuedWaiting(this.db).run({ id, reason })
+  }
+
+  /** Where a withdraw of the row stands (POD-8292); `null` clears it. */
+  async markQueuedRetract(id: string, state: QueuedRetractState | null): Promise<void> {
+    await this.serverTables.markQueuedRetract(this.db).run({ id, state })
+  }
+
+  /**
+   * THE DELIVERY OF THESE ROWS (POD-8292), by row id, for the message record: who holds each,
+   * why it waits, where a withdraw stands. One statement per 500 ids; an id with no row is
+   * absent from the answer.
+   */
+  async queuedDeliveryOf(ids: readonly string[]): Promise<Map<string, QueuedDelivery>> {
+    const out = new Map<string, QueuedDelivery>()
+    const unique = [...new Set(ids)]
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500)
+      const size = inListSize(chunk.length)
+      for (const r of await this.serverTables
+        .queuedDeliveryOf(this.db, size)
+        .all(inListValues(chunk, size, 'ids'))) {
+        out.set(r.id as string, {
+          id: r.id as string,
+          sourceMessageId: (r.sourceMessageId as string | null) ?? null,
+          deliveryOwner: (r.deliveryOwner as string | null) ?? null,
+          deliveryWaitingReason: (r.deliveryWaitingReason as string | null) ?? null,
+          retractState: queuedRetractStateOf(r.retractState),
+        })
+      }
+    }
+    return out
   }
 
   /** Reserve custody before the RPC. A crash after this commit is ambiguous,

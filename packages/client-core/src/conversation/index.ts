@@ -1,5 +1,6 @@
 export * from './contracts'
 export * from './projection'
+export * from './delivery-lines'
 export * from './connection'
 export * from './model'
 export * from './transcript-log'

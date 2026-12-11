@@ -15,6 +15,7 @@ export type ConversationMessage = Pick<
   | 'reason'
   | 'transcriptItem'
   | 'retractRequestedAt'
+  | 'queue'
   | 'noticeDismissedAt'
 >
 

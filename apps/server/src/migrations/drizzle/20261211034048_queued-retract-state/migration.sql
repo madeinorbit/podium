@@ -1,0 +1,1 @@
+ALTER TABLE `queued_messages` ADD `retract_state` text;

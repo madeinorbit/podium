@@ -42,6 +42,7 @@ import {
   isOpenChat,
   messageRecords,
   messageWindow,
+  queuedIdsOf,
 } from '../modules/message-feed/feed'
 import { SessionRecords } from '../modules/sessions/records'
 import { sessionProjectionPass, wireRecord } from '../modules/sessions/view'
@@ -348,15 +349,20 @@ const message: Builder = {
     const open = (
       await store.messages.getMessages(unique(keys.map((key) => key.messageId)))
     ).filter(isOpenChat)
+    // The queued rows that carry them (POD-8292): where the session's queue holds each.
+    const queued = await store.sync.queuedDeliveryOf(queuedIdsOf(open))
     const confirmed = await store.messages.confirmedChatTail(
       confirmedPerSession,
       unique(keys.map((key) => key.sessionId)),
       'live',
     )
-    return [...messageRecords([...open, ...confirmed])].map(([id, value]) => ({ id, value }))
+    return [...messageRecords([...open, ...confirmed], queued)].map(([id, value]) => ({
+      id,
+      value,
+    }))
   },
   async *streamAll({ store, confirmedPerSession }) {
-    const window = await messageWindow(store.messages, confirmedPerSession)
+    const window = await messageWindow(store.messages, store.sync, confirmedPerSession)
     yield* pagesOf([...window].map(([id, value]) => ({ id, value })))
   },
 }

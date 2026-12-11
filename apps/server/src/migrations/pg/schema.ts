@@ -2776,6 +2776,7 @@ export const queuedMessages = pgTable(
       textC('delivery_waiting_reason').$type<
         SqliteRow<'queuedMessages'>['deliveryWaitingReason']
       >(),
+    retractState: textC('retract_state').$type<SqliteRow<'queuedMessages'>['retractState']>(),
     failureReportedAt:
       int8('failure_reported_at').$type<SqliteRow<'queuedMessages'>['failureReportedAt']>(),
     workspaceId: textC('workspace_id')

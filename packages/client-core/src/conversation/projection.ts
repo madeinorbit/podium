@@ -3,6 +3,9 @@ import { deadLetterDeliveryLine, MessageDelivery, readDeliveryStatus } from '@po
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { ConversationFile, ConversationMessage } from './contracts'
 
+/** Where a retract of a bubble stands; see {@link ConversationBubble.retract}. */
+export type ConversationRetract = 'requested' | 'waiting-for-machine' | 'too-late' | 'failed'
+
 /**
  * A message this device is sending, from the composer until the server's
  * record of it arrives (POD-4764). After that the record says where it stands.
@@ -52,9 +55,10 @@ export interface ConversationPendingTurn {
 export type ConversationBubbleState =
   /** Leaving this device. */
   | 'sending'
-  /** The server holds it: waiting its turn, or for the session to wake. */
+  /** The server holds it: waiting its turn, for the session to wake, or for its machine. */
   | 'queued'
-  /** Handed on toward the agent, or confirmed and about to show in the history. */
+  /** Handed on toward the agent (its machine holds it, `atMachine`), or confirmed and about to
+   *  show in the history. */
   | 'sent'
   /** The agent program has it, but it is not yet in the agent's history
    *  (POD-4885): still on its way, and past retracting. */
@@ -80,11 +84,17 @@ export interface ConversationBubble extends Omit<ConversationPendingTurn, 'state
   retractable: boolean
   /**
    * Where a retract of it stands (POD-4776): asked and still on its way to the
-   * agent's machine (`requested`), or answered too late — the machine had
-   * already started typing it (`too-late`). A retract that won is the
+   * agent's machine (`requested`), asked and waiting for that machine to come
+   * back (`waiting-for-machine`, POD-8292), answered too late — the machine had
+   * already started typing it (`too-late`) — or ended with no answer
+   * (`failed`: it could not be withdrawn). A retract that won is the
    * `retracted` state. Absent when nobody asked.
    */
-  retract?: 'requested' | 'too-late'
+  retract?: ConversationRetract
+  /** Its session's machine holds it (POD-8292): "sent to <machine>". */
+  atMachine?: true
+  /** Why the server cannot hand it on yet (POD-8292), as the server named it. */
+  waitingReason?: string
   /** Why this device's retract of it did not go through. */
   retractError?: string
   /** A failed or unknown message the SERVER holds: the way on is "send again"
@@ -123,7 +133,12 @@ const LOCAL_RETRACTABLE = new Set<ConversationPendingTurn['state']>(['sending', 
 
 function retractOf(record: ConversationMessage): ConversationBubble['retract'] {
   if (!record.retractRequestedAt || record.status === 'cancelled') return undefined
-  if (statusAllowsRetract(record.status)) return 'requested'
+  if (statusAllowsRetract(record.status)) {
+    // Its queued row says where the machine's withdraw stands (POD-8292).
+    if (record.queue?.retract === 'failed') return 'failed'
+    if (record.queue?.retract === 'waiting') return 'waiting-for-machine'
+    return 'requested'
+  }
   if (
     record.status === 'typing' ||
     record.status === 'typed' ||
@@ -139,8 +154,11 @@ function retractOf(record: ConversationMessage): ConversationBubble['retract'] {
 function recordState(record: ConversationMessage): ConversationBubbleState {
   switch (record.status) {
     case 'stored':
-      return 'queued'
     case 'dispatched':
+      // In its session's queue (POD-8292): on the server until a delivery hands it to the
+      // machine. A handed-on message no queue carries is on its way.
+      if (record.queue) return record.queue.atMachine ? 'sent' : 'queued'
+      return record.status === 'stored' ? 'queued' : 'sent'
     case 'reached-machine':
     case 'typing':
     case 'typed':
@@ -222,6 +240,10 @@ function fromRecord(received: ConversationMessage): ConversationBubble {
     record,
     retractable: statusAllowsRetract(record.status) && !record.retractRequestedAt,
     ...(retractOf(record) ? { retract: retractOf(record) } : {}),
+    ...(state === 'sent' && record.queue?.atMachine ? { atMachine: true as const } : {}),
+    ...(state === 'queued' && record.queue?.waitingReason
+      ? { waitingReason: record.queue.waitingReason }
+      : {}),
     ...(state === 'failed' ? { notice: 'failed' as const, error: failureOf(record) } : {}),
     ...(state === 'unknown' ? { notice: 'unknown' as const } : {}),
   }

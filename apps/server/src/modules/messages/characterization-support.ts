@@ -455,7 +455,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
       messageRecords: async (userId, ids, transcriptSessionId) =>
         await readMessageRecords(
-          { messages: store.messages, sessions: store.sessions },
+          { messages: store.messages, sessions: store.sessions, queued: store.sync },
           userId,
           ids,
           transcriptSessionId,

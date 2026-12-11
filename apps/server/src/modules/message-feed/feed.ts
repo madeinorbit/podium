@@ -87,8 +87,8 @@
  * behind) is corrected or removed.
  */
 
-import { type MessageRecordWire, messageRecordRowId } from '@podium/model'
-import type { LedgerWriter } from '@podium/sync'
+import { type MessageRecordQueue, type MessageRecordWire, messageRecordRowId } from '@podium/model'
+import type { LedgerWriter, QueuedDelivery, SyncRepository } from '@podium/sync'
 import { spawnPromptMessageId } from '../../message-ids'
 import { changeLogCommit } from '../../store/change-log-commit'
 import type { MessageFeedCapture, MessagesRepository } from '../../store/messages'
@@ -105,8 +105,37 @@ export interface MessageFeedDeps {
   readonly ledger: Pick<LedgerWriter, 'commit'>
 }
 
+/** The queued rows that carry these messages, by row id (POD-8292). */
+export type QueuedDeliveries = ReadonlyMap<string, QueuedDelivery>
+
+/**
+ * WHERE THE SESSION'S QUEUE HOLDS A MESSAGE (POD-8292), read from its queued row: the row a
+ * person's chat message rides to the machine has the message's id and names it as its source.
+ * Every fact is a column of that row, written in the transaction that changed it (the hand-over's
+ * reservation, a refused creation, a withdraw's command and its end), so the record moves with
+ * them and no command row is published.
+ */
+export function messageQueueOf(
+  messageId: string,
+  delivery: QueuedDelivery | undefined,
+): MessageRecordQueue | undefined {
+  if (!delivery || delivery.sourceMessageId !== messageId) return undefined
+  return {
+    ...(delivery.deliveryOwner === 'daemon' ? { atMachine: true as const } : {}),
+    ...(delivery.deliveryWaitingReason ? { waitingReason: delivery.deliveryWaitingReason } : {}),
+    ...(delivery.retractState ? { retract: delivery.retractState } : {}),
+  }
+}
+
+/** The ids of the queued rows that may carry these rows: the open ones (POD-8292). */
+export const queuedIdsOf = (rows: Iterable<MessageRow>): string[] =>
+  [...rows].filter(isOpenChat).map((row) => row.id)
+
 /** The feed record for a row, or null when the row is not a person's chat message. */
-export function messageRecordOf(row: MessageRow): MessageRecordWire | null {
+export function messageRecordOf(
+  row: MessageRow,
+  queued: QueuedDeliveries = new Map(),
+): MessageRecordWire | null {
   if (row.fromKind !== 'operator' || row.toKind !== 'session' || !row.toId) return null
   // The person it was sent for — the same half of the attribution pair the
   // mail commands' sender check reads.
@@ -139,9 +168,13 @@ export function messageRecordOf(row: MessageRow): MessageRecordWire | null {
       : {}),
     ...(row.transcriptItem ? { transcriptItem: row.transcriptItem } : {}),
     ...(row.retractRequestedAt ? { retractRequestedAt: row.retractRequestedAt } : {}),
+    ...queueField(messageQueueOf(row.id, queued.get(row.id))),
     ...(row.noticeDismissedAt ? { noticeDismissedAt: row.noticeDismissedAt } : {}),
   }
 }
+
+const queueField = (queue: MessageRecordQueue | undefined): { queue?: MessageRecordQueue } =>
+  queue ? { queue } : {}
 
 /** Someone may still be typing into it: not exited, archived, deleted or purged. */
 export function isLiveConversation(
@@ -175,24 +208,29 @@ const rowIdOf = (record: MessageRecordWire): string =>
   })
 
 /** The feed rows for these table rows, keyed by row id (a later row wins). */
-export function messageRecords(rows: Iterable<MessageRow>): Map<string, MessageRecordWire> {
+export function messageRecords(
+  rows: Iterable<MessageRow>,
+  queued: QueuedDeliveries = new Map(),
+): Map<string, MessageRecordWire> {
   const out = new Map<string, MessageRecordWire>()
   for (const row of rows) {
-    const record = messageRecordOf(row)
+    const record = messageRecordOf(row, queued)
     if (record !== null) out.set(rowIdOf(record), record)
   }
   return out
 }
 
-/** The whole window, read from the tables: the open set, then every live
- *  session's newest {@link CONFIRMED_PER_SESSION} confirmed. */
+/** The whole window, read from the tables: the open set with the queued rows that carry it,
+ *  then every live session's newest {@link CONFIRMED_PER_SESSION} confirmed. */
 export async function messageWindow(
   messages: Pick<MessagesRepository, 'listOpenChat' | 'confirmedChatWindow'>,
+  queued: Pick<SyncRepository, 'queuedDeliveryOf'>,
   perSession = CONFIRMED_PER_SESSION,
 ): Promise<Map<string, MessageRecordWire>> {
   const open = await messages.listOpenChat()
+  const deliveries = await queued.queuedDeliveryOf(queuedIdsOf(open))
   const confirmed = await messages.confirmedChatWindow(perSession)
-  return messageRecords([...open, ...confirmed])
+  return messageRecords([...open, ...confirmed], deliveries)
 }
 
 export class MessageFeedPublisher {

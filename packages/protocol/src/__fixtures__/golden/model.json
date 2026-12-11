@@ -11944,6 +11944,28 @@
       "encoded": "{\"id\":\"id\",\"filename\":\"filename\",\"mediaType\":\"mediaType\",\"kind\":\"image\"}"
     },
     {
+      "schema": "MessageRecordQueue",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "MessageRecordQueue",
+      "variant": "full",
+      "wire": {
+        "atMachine": true,
+        "waitingReason": "waitingReason",
+        "retract": "waiting"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"atMachine\":true,\"waitingReason\":\"waitingReason\",\"retract\":\"waiting\"}"
+    },
+    {
       "schema": "MessageRecordWire",
       "variant": "minimal",
       "wire": {
@@ -11984,12 +12006,17 @@
           "cursor": "transcriptItem.cursor"
         },
         "retractRequestedAt": "retractRequestedAt",
+        "queue": {
+          "atMachine": true,
+          "waitingReason": "queue.waitingReason",
+          "retract": "waiting"
+        },
         "noticeDismissedAt": "noticeDismissedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"sessionId\":\"sessionId\",\"senderUserId\":\"senderUserId\",\"body\":\"body\",\"initialPrompt\":true,\"attachments\":[{\"id\":\"attachments[0].id\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}],\"createdAt\":\"createdAt\",\"status\":\"stored\",\"reason\":\"reason\",\"transcriptItem\":{\"id\":\"transcriptItem.id\",\"cursor\":\"transcriptItem.cursor\"},\"retractRequestedAt\":\"retractRequestedAt\",\"noticeDismissedAt\":\"noticeDismissedAt\"}"
+      "encoded": "{\"id\":\"id\",\"sessionId\":\"sessionId\",\"senderUserId\":\"senderUserId\",\"body\":\"body\",\"initialPrompt\":true,\"attachments\":[{\"id\":\"attachments[0].id\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}],\"createdAt\":\"createdAt\",\"status\":\"stored\",\"reason\":\"reason\",\"transcriptItem\":{\"id\":\"transcriptItem.id\",\"cursor\":\"transcriptItem.cursor\"},\"retractRequestedAt\":\"retractRequestedAt\",\"queue\":{\"atMachine\":true,\"waitingReason\":\"queue.waitingReason\",\"retract\":\"waiting\"},\"noticeDismissedAt\":\"noticeDismissedAt\"}"
     },
     {
       "schema": "ModelChoiceWire",

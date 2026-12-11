@@ -1089,7 +1089,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         (await store.sessions.getSession(sessionId))?.ownerUserId,
       messageRecords: async (userId, ids, transcriptSessionId) =>
         await readMessageRecords(
-          { messages: store.messages, sessions: store.sessions },
+          { messages: store.messages, sessions: store.sessions, queued: store.sync },
           userId,
           ids,
           transcriptSessionId,

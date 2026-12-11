@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "1b6aa770-969c-4151-8c3b-b55afb86ecd0",
+  "id": "952f90d1-fe05-405e-8d60-78e9edb439ed",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -13113,6 +13113,19 @@
       "generated": null,
       "identity": null,
       "name": "delivery_waiting_reason",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "queued_messages"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "retract_state",
       "entityType": "columns",
       "schema": "public",
       "table": "queued_messages"
