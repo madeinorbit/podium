@@ -1204,24 +1204,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // composition, as owned work after the start.
   if (!hosted && permanent?.live && !recoveryOnly && !rehearsal)
     void permanent.live.registry.runRecovery()
-  /**
-   * THE PERMANENT COMPOSITIONS (design point 9): only the one-workspace plugin hook's `modules`
-   * and `bus` still read them (POD-8095 removes it); every route reads its request's composition (POD-8090,
-   * POD-8091). In a process that has none they answer `503 route_not_converted`.
-   */
-  const permanentCompositions = (): {
-    readonly data: DataComposition
-    readonly live: LiveComposition | undefined
-  } => {
-    if (!permanent) throw new RouteNotConvertedError(undefined)
-    return permanent
-  }
-  /** The permanent live composition, for the plugin hooks. */
-  const permanentLive = (): LiveComposition => {
-    const { data, live: liveComposition } = permanentCompositions()
-    if (!liveComposition) throw new MachineRoleRequired(data.id)
-    return liveComposition
-  }
   const api = permanent?.data
   const machine = permanent?.live
   // THE INSTALLATION IDENTITY: one row of the database, whatever this process holds.
@@ -2001,11 +1983,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     await plugin.register({
       hono: app,
       // LEGACY(remove-after: 2027-03): the one-workspace plugin hook of today's hosted root; POD-8095 removes it
-      ...(permanent
-        ? {
-            modules: liveProxy(() => permanentLive().registry.modules),
-            bus: liveProxy(() => permanentLive().registry.bus),
-          }
+      ...(permanent?.live
+        ? { modules: permanent.live.registry.modules, bus: permanent.live.registry.bus }
         : {}),
       config,
       role,

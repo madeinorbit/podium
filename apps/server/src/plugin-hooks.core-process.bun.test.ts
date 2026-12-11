@@ -170,21 +170,22 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect((await hostsOf(cluster, P)).registriesConstructed).toBe(0)
 
       // The machine process: each workspace's bus hears its own daemon only.
-      await until(
-        async () => kinds(await traceOf(cluster, M), 'machine.connected').length >= 2,
-        'machine.connected in the machine process',
-      )
+      await until(async () => {
+        const heard = kinds(await traceOf(cluster, M), 'machine.connected')
+        return [A, B].every((id) =>
+          heard.some((entry) => (entry as { workspaceId: string }).workspaceId === id),
+        )
+      }, 'machine.connected in the machine process')
       const machine = await traceOf(cluster, M)
-      expect(
-        kinds(machine, 'machine.connected').sort((x, y) =>
-          (x as { workspaceId: string }).workspaceId.localeCompare(
-            (y as { workspaceId: string }).workspaceId,
-          ),
-        ),
-      ).toEqual([
-        { kind: 'machine.connected', workspaceId: A, machineId: linkA.daemon.machineId },
-        { kind: 'machine.connected', workspaceId: B, machineId: linkB.daemon.machineId },
-      ])
+      // A daemon's pairing handshake and its link each connect it: per workspace, its own only.
+      const connected = (id: string) =>
+        new Set(
+          kinds(machine, 'machine.connected')
+            .filter((entry) => (entry as { workspaceId: string }).workspaceId === id)
+            .map((entry) => (entry as { machineId: string }).machineId),
+        )
+      expect([...connected(A)]).toEqual([linkA.daemon.machineId])
+      expect([...connected(B)]).toEqual([linkB.daemon.machineId])
       // The data events of the api process's requests were never this process's.
       expect(kinds(machine, 'issue.created')).toEqual([])
       for (const call of kinds(machine, 'machineWorkspace'))
