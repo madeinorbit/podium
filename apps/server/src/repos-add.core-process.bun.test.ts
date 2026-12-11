@@ -102,8 +102,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
           ? (data as { json: unknown }).json
           : data
       }
-      // Listed by the process that wrote last: on Postgres another process serves its held
-      // repository list until it writes one itself (POD-8378).
+      // Listed by the OTHER api process: the next read sees a write another process committed
+      // (POD-8378).
       const listed = async (index: number, path: string): Promise<RepoListing[]> =>
         ((await call(index, 'repos.listDetailed', 'query')) as RepoListing[]).filter(
           (repo) => repo.path === path,
@@ -139,8 +139,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
       expect(await offlineWithin(5_000)).toBe(true)
       const offline = `${API_ALONE_SCANNED}/offline`
+      // Process 0 reads the registry first, so a list it held between requests would miss the add.
+      expect(await listed(0, offline)).toEqual([])
       await call(1, 'repos.add', 'mutation', { path: offline, machineId: daemon.machineId })
-      const kept = await listed(1, offline)
+      const kept = await listed(0, offline)
       expect(kept).toHaveLength(1)
       expect(kept[0]?.originUrl ?? null).toBeNull()
 

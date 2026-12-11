@@ -1,5 +1,5 @@
 /**
- * THE REPO LIST IS READ ONCE PER PASS, NOT ONCE PER CALLER (POD-1638).
+ * THE REPO LIST IS READ ONCE PER OPERATION, NOT ONCE PER CALLER (POD-1638, POD-8378).
  *
  * AGAINST THE REAL MIGRATED SCHEMA, and asserting the CONSERVED QUANTITY — the
  * number of times the statement reaches SQLite — not a duration. Duration moves
@@ -33,6 +33,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { probeStatements } from './executor'
+import { withOperation } from './executor/operation-scope'
 import { syncQueriesOver, workspaceQueries } from './executor/sync-drizzle'
 import { ReposRepository } from './repos'
 import { TableWrites } from './table-writes'
@@ -87,12 +88,14 @@ describe('repo reads under a projection pass', () => {
   it('resolves many paths without re-scanning repos per path', async () => {
     const paths = Array.from({ length: 50 }, (_, i) => `/home/u/alpha/.worktrees/w${i}`)
     const ids: Array<string | undefined> = []
-    for (const path of paths) ids.push(await repos.resolveRepoIdForPath(path))
-
-    // Correctness first: every worktree path resolves to alpha's stable repo id,
-    // so a cache that answered with a wrong (or empty) list would fail here.
-    expect(new Set(ids).size).toBe(1)
-    expect(ids[0]).toBe(await repos.resolveRepoIdForPath('/home/u/alpha'))
+    // One operation (a tRPC call, a daemon frame): the memo's lifetime.
+    await withOperation(async () => {
+      for (const path of paths) ids.push(await repos.resolveRepoIdForPath(path))
+      // Correctness first: every worktree path resolves to alpha's stable repo id,
+      // so a memo that answered with a wrong (or empty) list would fail here.
+      expect(new Set(ids).size).toBe(1)
+      expect(ids[0]).toBe(await repos.resolveRepoIdForPath('/home/u/alpha'))
+    })
 
     // 50 resolutions must not be 50 table scans — and must not be ZERO either.
     // `toBeLessThanOrEqual` alone is satisfied by a probe that counts nothing,
@@ -105,9 +108,11 @@ describe('repo reads under a projection pass', () => {
 
   it('resolves prefixes for many paths without re-scanning repo_prefixes per path', async () => {
     const prefixes: Array<string | null> = []
-    for (let i = 0; i < 50; i++) {
-      prefixes.push(await repos.prefixForPath(`/home/u/beta/.worktrees/w${i}`))
-    }
+    await withOperation(async () => {
+      for (let i = 0; i < 50; i++) {
+        prefixes.push(await repos.prefixForPath(`/home/u/beta/.worktrees/w${i}`))
+      }
+    })
 
     expect(new Set(prefixes)).toEqual(new Set(['BE']))
     expect(tableReads('repo_prefixes')).toBeLessThanOrEqual(2)
@@ -189,34 +194,45 @@ describe('registry cache vs writers that bypass the repository', () => {
    * involved and nothing about it this class could recognise if it were still
    * reading SQL text.
    */
-  it('a write announced to the store, from no repository at all, drops the held read', async () => {
-    // Hold the read, so there is something to go stale. Without this the assertion
-    // at the end passes against a cache that is simply empty.
-    expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
+  it('a write announced to the store, from no repository at all, drops the operation memo', async () => {
+    await withOperation(async () => {
+      // Memoise the read, so there is something to go stale. Without this the
+      // assertion at the end passes against a memo that is simply empty.
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
 
-    rawDb.prepare("UPDATE repos SET path = '/renamed' WHERE path = '/home/u/alpha'").run()
+      rawDb.prepare("UPDATE repos SET path = '/renamed' WHERE path = '/home/u/alpha'").run()
 
-    // Still stale, and that is the point: the ANNOUNCEMENT is what fixes this, not
-    // the write. Skipping this step would leave a test that passes against a
-    // repository holding no cache at all.
-    expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
+      // Still stale, and that is the point: the ANNOUNCEMENT is what fixes this, not
+      // the write. Skipping this step would leave a test that passes against a
+      // repository memoising nothing.
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
 
-    tableWrites.wrote('repos')
+      tableWrites.wrote('repos')
 
-    expect((await repos.listRepos()).map((r) => r.path)).toContain('/renamed')
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/renamed')
+    })
   })
 
-  it('announces per table, so an unrelated table does not drop the read', async () => {
+  it('announces per table, so an unrelated table does not drop the memo', async () => {
+    await withOperation(async () => {
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
+      rawDb.prepare("UPDATE repos SET path = '/renamed' WHERE path = '/home/u/alpha'").run()
+
+      // The counterfactual for the test above: if any announcement dropped the memo,
+      // that test would hold for any argument and would not be about `repos` at all.
+      tableWrites.wrote('sessions')
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
+
+      // The other subscribed table, because the prefix map is memoised with the rows.
+      tableWrites.wrote('repo_prefixes')
+      expect((await repos.listRepos()).map((r) => r.path)).toContain('/renamed')
+    })
+  })
+
+  it('outside an operation every read asks the database: an unannounced write is seen', async () => {
     expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
+    // Another server process's write: nothing announces it here (POD-8378).
     rawDb.prepare("UPDATE repos SET path = '/renamed' WHERE path = '/home/u/alpha'").run()
-
-    // The counterfactual for the test above: if any announcement dropped the read,
-    // that test would hold for any argument and would not be about `repos` at all.
-    tableWrites.wrote('sessions')
-    expect((await repos.listRepos()).map((r) => r.path)).toContain('/home/u/alpha')
-
-    // The other subscribed table, because the prefix map is held by the same read.
-    tableWrites.wrote('repo_prefixes')
     expect((await repos.listRepos()).map((r) => r.path)).toContain('/renamed')
   })
 })

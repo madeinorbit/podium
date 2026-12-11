@@ -638,22 +638,12 @@ export class StoreDatabase {
    * Run `listener` when ANOTHER connection committed to this database since this store's
    * connection last looked (POD-7704: a SQLite file's second writer, or the server seen
    * from that writer). It runs when a lease opens and when a write transaction takes the
-   * lock, before the lease's body, when a wake-up notice arrives, and at
-   * {@link checkForeignCommit}: memory derived from the database (a write hint, a declared
-   * cache) forgets what it holds there. A Postgres store never calls it. Returns the
+   * lock, before the lease's body, and when a wake-up notice arrives: memory derived from
+   * the database (a write hint, a declared cache) forgets what it holds there. A Postgres store never calls it. Returns the
    * unsubscribe.
    */
   onForeignCommit(listener: () => void): () => void {
     return this.lifecycle.onForeignCommit(listener)
-  }
-
-  /**
-   * Look now whether another connection committed, and run the {@link onForeignCommit}
-   * listeners if so: one `PRAGMA data_version` on SQLite, nothing on Postgres. For a cache
-   * that serves without opening a lease, before it serves.
-   */
-  checkForeignCommit(): void {
-    this.lifecycle.checkForeignCommit()
   }
 
   /**
@@ -1563,7 +1553,6 @@ export class SessionStore {
       this.queries,
       async (repoId, repoPath) => await this.issues.assignRepoIdToIssuesUnder(repoId, repoPath),
       this.tableWrites,
-      () => database.checkForeignCommit(),
     )
     this.checkouts = new CheckoutsRepository(this.queries)
     this.interactions = new InteractionsRepository(this.queries)
@@ -1791,17 +1780,15 @@ export class SessionStore {
 
   /**
    * ANOTHER CONNECTION COMMITTED TO THE FILE (POD-7704): a second writer on SQLite. What this
-   * workspace's repositories hold of rows that writer may have changed goes:
-   *
-   * - the repos registry drops its held read; it also checks before it serves.
-   * - the settings snapshot is read again, after the lease that saw the commit, at the
-   *   ROOT scope: this runs inside that lease, often a write transaction, and the read must
-   *   not join it. One read at a time; a commit seen while one is pending is covered by it.
+   * workspace's repositories hold of rows that writer may have changed goes: the settings
+   * snapshot is read again, after the lease that saw the commit, at the ROOT scope: this
+   * runs inside that lease, often a write transaction, and the read must not join it. One
+   * read at a time; a commit seen while one is pending is covered by it. (The repos
+   * registry holds nothing between operations since POD-8378.)
    *
    * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
    */
   private forgetForeignWrites(): void {
-    void this.repos.invalidateRegistry()
     if (this.snapshotRereadPending) return
     this.snapshotRereadPending = true
     this.snapshotReread = setImmediate(() => {

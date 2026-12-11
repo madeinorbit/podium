@@ -1,5 +1,5 @@
 /**
- * GOLDEN TESTS FOR THE REGISTRY CACHE DROP AND THE BATCH RESOLVER [POD-3395].
+ * GOLDEN TESTS FOR THE REGISTRY MEMO DROP AND THE BATCH RESOLVER [POD-3395].
  *
  * Both `invalidateRegistry` and `repoIdResolver` are measured by the coverage
  * census (POD-3244) as INDIRECTLY GUARDED ONLY: every lane executes them, no
@@ -33,6 +33,7 @@ import { deriveRepoId } from '../repo-id'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openPeopleStoreSlice, type PeopleStoreSlice } from '../test-support/people-store-slice'
 import { probeStatements } from './executor'
+import { withOperation } from './executor/operation-scope'
 import type { ReposRepository } from './repos'
 
 const HOST = asMachineId('machine-host')
@@ -68,58 +69,66 @@ afterEach(async () => {
 })
 
 describe('ReposRepository.invalidateRegistry', () => {
-  it('makes the next read go back to the database', async () => {
+  it('makes the next read of the operation go back to the database', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
-    await repos.listRepos()
-    counts.clear()
+    await withOperation(async () => {
+      await repos.listRepos()
+      counts.clear()
 
-    // The held read answers with no statement at all — the paired half, without
-    // which the assertion after the drop is satisfied by a repository that never
-    // caches.
-    await repos.listRepos()
-    expect(registryReads()).toBe(0)
+      // The operation's memo answers with no statement at all — the paired half,
+      // without which the assertion after the drop is satisfied by a repository
+      // that never memoises.
+      await repos.listRepos()
+      expect(registryReads()).toBe(0)
 
-    await repos.invalidateRegistry()
-    await repos.listRepos()
-    expect(registryReads()).toBe(1)
+      await repos.invalidateRegistry()
+      await repos.listRepos()
+      expect(registryReads()).toBe(1)
+    })
   })
 
-  it('is what lets a read see a write this repository never issued', async () => {
+  it('is what lets a read of the operation see a write this repository never issued', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
-    expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+    await withOperation(async () => {
+      expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
 
-    // A writer that goes straight to the connection: the shape every statement
-    // the query layer runs through the executor has, from this class's point of
-    // view. The read is STALE until something drops it, and saying so is the
-    // point — the seam is cooperative, not a guarantee (POD-3362).
-    // Inserted after alpha, so it is dated after alpha, as any insert is.
-    await slice.run(
-      sql`INSERT INTO repos (workspace_id, machine_id, path, origin_url, repo_name, repo_id, added_at) VALUES (${SELF_HOSTED_WORKSPACE_ID}, ${'machine-host'}, ${'/home/u/beta'}, ${null}, ${'beta'}, ${'repo_beta'}, ${new Date(Date.now() + 1).toISOString()})`,
-    )
+      // A writer that goes straight to the connection. Inside one operation the
+      // read is STALE until something drops it, and saying so is the point — the
+      // seam is cooperative, not a guarantee (POD-3362). Inserted after alpha, so
+      // it is dated after alpha, as any insert is.
+      await slice.run(
+        sql`INSERT INTO repos (workspace_id, machine_id, path, origin_url, repo_name, repo_id, added_at) VALUES (${SELF_HOSTED_WORKSPACE_ID}, ${'machine-host'}, ${'/home/u/beta'}, ${null}, ${'beta'}, ${'repo_beta'}, ${new Date(Date.now() + 1).toISOString()})`,
+      )
 
-    expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+      expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
 
-    await repos.invalidateRegistry()
+      await repos.invalidateRegistry()
 
-    expect((await repos.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha', '/home/u/beta'])
+      expect((await repos.listRepos()).map((r) => r.path)).toEqual([
+        '/home/u/alpha',
+        '/home/u/beta',
+      ])
+    })
   })
 
   it('drops the prefix half of the read as well as the rows', async () => {
     await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
-    const repoId = (await repos.listRepos())[0]?.repoId
-    expect(repoId).not.toBeNull()
+    await withOperation(async () => {
+      const repoId = (await repos.listRepos())[0]?.repoId
+      expect(repoId).not.toBeNull()
 
-    await slice.run(
-      sql`UPDATE repo_prefixes SET prefix = ${'ZZ'} WHERE repo_id = ${repoId as string}`,
-    )
+      await slice.run(
+        sql`UPDATE repo_prefixes SET prefix = ${'ZZ'} WHERE repo_id = ${repoId as string}`,
+      )
 
-    expect((await repos.listRepos())[0]?.prefix).toBe('AL')
+      expect((await repos.listRepos())[0]?.prefix).toBe('AL')
 
-    await repos.invalidateRegistry()
+      await repos.invalidateRegistry()
 
-    // Two reads are held behind one field; a conversion that re-reads the rows
-    // and keeps the prefix map would pass every assertion above this one.
-    expect((await repos.listRepos())[0]?.prefix).toBe('ZZ')
+      // Two reads are memoised behind one entry; a conversion that re-reads the
+      // rows and keeps the prefix map would pass every assertion above this one.
+      expect((await repos.listRepos())[0]?.prefix).toBe('ZZ')
+    })
   })
 
   it('is safe with nothing held', async () => {
@@ -127,6 +136,50 @@ describe('ReposRepository.invalidateRegistry', () => {
     await repos.invalidateRegistry()
 
     expect(await repos.listRepos()).toEqual([])
+  })
+})
+
+/**
+ * NOTHING IS HELD BETWEEN OPERATIONS (POD-8378). Another server process writes
+ * through its own repository, whose writes and announcements this one never
+ * hears: on Postgres nothing tells this process, so only a read that asks the
+ * database sees it. `slice.undrained.repos` is such a second repository over
+ * the same database, with its own table-write announcement.
+ */
+describe('ReposRepository, another process writing', () => {
+  it("sees another process's add and removal at the next read", async () => {
+    const other = slice.undrained.repos
+    expect(await other.listRepos()).toEqual([])
+
+    await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
+    expect((await other.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+    expect(await other.prefixForPath('/home/u/alpha/src')).toBe('AL')
+
+    await repos.removeRepo('/home/u/alpha', HOST)
+    expect(await other.listRepos()).toEqual([])
+    expect(await other.prefixForPath('/home/u/alpha/src')).toBeNull()
+  })
+
+  it("sees another process's write in the next operation, not later", async () => {
+    const other = slice.undrained.repos
+    await withOperation(async () => {
+      expect(await other.listRepos()).toEqual([])
+    })
+    await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
+    await withOperation(async () => {
+      expect((await other.listRepos()).map((r) => r.path)).toEqual(['/home/u/alpha'])
+    })
+  })
+
+  it('reads the registry once per operation, and again in the next one', async () => {
+    await repos.addRepo('/home/u/alpha', HOST, undefined, 'AL')
+    counts.clear()
+    for (let operation = 0; operation < 2; operation += 1) {
+      await withOperation(async () => {
+        for (let i = 0; i < 10; i += 1) await repos.resolveRepoIdForPath(`/home/u/alpha/w${i}`)
+      })
+    }
+    expect(registryReads()).toBe(2)
   })
 })
 
