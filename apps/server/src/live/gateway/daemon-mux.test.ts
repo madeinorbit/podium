@@ -333,8 +333,9 @@ describe('machine scope and the writer class', () => {
     // (POD-8064): the answer's reply is gone. 7 once an issue's rebase, pull request and merge
     // became machine commands (POD-8067): the git request's reply `repoOpResult` is gone.
     // 5 once a server move's ten legs went to its own transport (POD-8122): its two answers
-    // reach the `serverMove` port, not the correlator.
-    expect(rpcFrames.length).toBe(5)
+    // reach the `serverMove` port, not the correlator. 4 once a desktop action became the live
+    // control kind `desktop.act` (POD-8123): `desktopResult` is gone.
+    expect(rpcFrames.length).toBe(4)
     for (const gone of [
       'serverTransferResult',
       'serverEndpointResult',
