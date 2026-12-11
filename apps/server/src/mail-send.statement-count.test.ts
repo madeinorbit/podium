@@ -213,10 +213,10 @@ function expectTransactionRegistryReads(tally: StatementTally): void {
           total + (query.startsWith('select ') && query.includes(`from "${table}"`) ? count : 0),
         0,
       ),
-      // One per transaction unit (three), and one for the projection outside them, where a
-      // read held between operations answered before POD-8378.
-      `${table} reads across the send's three transaction units and its projection`,
-    ).toBe(4)
+      // One per transaction unit that reads it (two since POD-8383) and one for the projection
+      // outside them, where a read held between operations answered before POD-8378.
+      `${table} reads across the send's transaction units and its projection`,
+    ).toBe(3)
   }
 }
 
