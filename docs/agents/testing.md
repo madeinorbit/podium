@@ -243,8 +243,9 @@ the Core process output.
 `apps/server/src/api-alone.core-process.bun.test.ts` (POD-8185; harness in
 `apps/server/src/test-support/api-alone.ts`) runs, on both engines, a process A with only the
 `api` role, a process M with only the `machine` role holding the workspace with a daemon linked,
-and a combined reference process C on a copy of the database (copied once, after the fixtures
-are seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in the driven set
+a second api process B on the same database (a write in it must wake a wait on A), and a
+combined reference process C on a copy of the database (copied once, after the fixtures are
+seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in the driven set
 `API_DRIVEN` is sent to A and to C with the same input. The row fails when A's live census
 (`/version` `process.liveCensus`) shows a live constructor built or a `live/` timer armed before
 or after it, when A threw any `MachineRoleRequired` during the call or its after-commit work

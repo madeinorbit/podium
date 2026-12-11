@@ -8,12 +8,15 @@
  * - Every row of `API_SURFACE` in the driven set answers on A as on C (since POD-8186 a person's
  *   rename and the agent's title; each task that converts an entry point adds its rows).
  * - `perf.*` answers name the process that gave them, and a reset resets only it (POD-8164).
+ * - An agent's wait through A ends when the turn's end is written in M, or in a second api
+ *   process B, with M up or down; at its time limit otherwise (POD-8164).
  * - The harness says no: a planted entry point that answers from a process-local session object
  *   differs on A and C and fails by name; the same answer read from the row passes; a planted
  *   `liveOf` in a fire-and-forget after-commit callback whose error is swallowed is counted and
  *   fails by name.
  */
 import { expect, test } from 'bun:test'
+import type { AgentRuntimeState } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
@@ -123,6 +126,19 @@ function agentRows(): DrivenRow[] {
           input: {},
         }),
         as: (fixtures) => fixtures.columnSessionId,
+      },
+    ]),
+    // The claim an agent's await retires (POD-8164): the child's provenance is read from its row
+    // in every process. Another session than its own child: the gate's target check decides.
+    agent('mail.awaitObserved', [
+      {
+        name: 'a session it did not start',
+        call: (fixtures) => ({
+          kind: 'sync',
+          command: 'mail.awaitObserved',
+          mutationId: 'mut_api_alone_agent_await_observed',
+          input: { sessionId: fixtures.otherSessionId },
+        }),
       },
     ]),
     agent('workflows.create', [
@@ -365,6 +381,97 @@ async function levelWhileMachineDown(harness: ApiAloneHarness): Promise<void> {
   expect((await next(saved.until)).value).toEqual({ level: 'trace', until: saved.until })
 }
 
+/** A turn of an agent, and its end, as the session row holds them. */
+const TURN_WORKING: AgentRuntimeState = {
+  phase: 'working',
+  since: '2026-12-11T09:00:00.000Z',
+  nativeSubagentCount: 0,
+}
+const TURN_ENDED: AgentRuntimeState = {
+  phase: 'idle',
+  since: '2026-12-11T09:01:00.000Z',
+  nativeSubagentCount: 0,
+}
+
+interface AwaitAnswer {
+  readonly done: boolean
+  readonly result: string
+  readonly snapshot: { readonly sessionId?: string; readonly phase?: string } | null
+}
+
+let awaitedChildren = 0
+
+/** A running agent session of the fixture machine, its row written inside `on`. */
+async function runningChild(harness: ApiAloneHarness, on: 'M' | 'B'): Promise<string> {
+  awaitedChildren += 1
+  const sessionId = `sess-api-alone-await-${awaitedChildren}`
+  await harness.sessionRow(on, {
+    op: 'seed',
+    row: {
+      sessionId,
+      machineId: harness.fixtures.machineId,
+      status: 'live',
+      agentState: TURN_WORKING,
+    },
+  })
+  return sessionId
+}
+
+/**
+ * POD-8164 item C: `messages.awaitAgent` through A, begun before the agent's turn ends; the turn's
+ * end is written to the session row inside `on` (M, the machine process; B, a second api
+ * process). The wait re-reads the row at the change-log wake-up that commit sends, so it answers
+ * `done` well inside the wake-up's 5 s heal poll. Answers the ms from the write to the answer.
+ */
+async function waitEndsWhenTurnEnds(harness: ApiAloneHarness, on: 'M' | 'B'): Promise<number> {
+  const sessionId = await runningChild(harness, on)
+  const waiting = sendProcedure(harness.a, 'messages.awaitAgent', 'mutation', {
+    sessionId,
+    timeoutSeconds: 30,
+  })
+  // The wait has read the working row and subscribed (a turn's end before it is read at once).
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
+  const endedAt = performance.now()
+  await harness.sessionRow(on, {
+    op: 'seed',
+    row: {
+      sessionId,
+      machineId: harness.fixtures.machineId,
+      status: 'live',
+      agentState: TURN_ENDED,
+    },
+  })
+  const answer = await waiting
+  const ms = performance.now() - endedAt
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+  expect(dataOf<AwaitAnswer>(answer)).toMatchObject({
+    done: true,
+    result: 'done',
+    snapshot: { sessionId, phase: 'idle' },
+  })
+  expect(
+    ms,
+    `the wait on A answered ${Math.round(ms)} ms after the turn ended in ${on}`,
+  ).toBeLessThan(4_000)
+  return ms
+}
+
+/** POD-8164 item C: a wait through A whose agent keeps working answers `working` at its limit. */
+async function waitEndsAtItsLimit(harness: ApiAloneHarness): Promise<void> {
+  const sessionId = await runningChild(harness, 'M')
+  const started = performance.now()
+  const answer = await sendProcedure(harness.a, 'messages.awaitAgent', 'mutation', {
+    sessionId,
+    timeoutSeconds: 1,
+  })
+  expect(dataOf<AwaitAnswer>(answer)).toMatchObject({
+    done: false,
+    result: 'working',
+    snapshot: { sessionId, phase: 'working' },
+  })
+  expect(performance.now() - started).toBeGreaterThanOrEqual(900)
+}
+
 async function machineRuns(harness: ApiAloneHarness): Promise<void> {
   const census = await harness.machineCensus()
   // What a machine process holding the workspace, with a daemon linked, has built.
@@ -501,6 +608,12 @@ for (const engine of ENGINES) {
       await perfIsPerProcess(harness)
       // POD-8164 acceptance 1 (A): log levels set through A reach M's clients and daemon.
       await levelsReachMachine(harness)
+      // POD-8164 acceptance 1 and 2 (C): a wait through A ends when the agent's turn ends on M,
+      // and when the turn's end is written through a second api process B; at its limit otherwise.
+      const awaitOnM = await waitEndsWhenTurnEnds(harness, 'M')
+      const awaitOnB = await waitEndsWhenTurnEnds(harness, 'B')
+      await waitEndsAtItsLimit(harness)
+      expect(harness.liveProblems(await harness.census())).toEqual([])
 
       // POD-8187 acceptance 3 (an open port met in A answers 503 `machine_role_required` and A's
       // log names it) has no driven example left: the session and machine reads have no port
@@ -539,6 +652,12 @@ for (const engine of ENGINES) {
       const whileDown = await openPortAnswer(harness, 'lock.status', 'query', lock)
       expect(whileDown).toMatchObject({ status: 200 })
       expect(JSON.stringify(whileDown.body)).toContain(sessionId)
+      // POD-8164 acceptance 3 (C): with M down, a wait on A still ends when the turn's end is
+      // written through B.
+      const awaitWhileDown = await waitEndsWhenTurnEnds(harness, 'B')
+      console.info(
+        `awaitAgent (${engine}): answered ${Math.round(awaitOnM)} ms after a turn ended on M, ${Math.round(awaitOnB)} ms through B, ${Math.round(awaitWhileDown)} ms through B with M down`,
+      )
       // POD-8164 acceptance 3 (A): a level saved while M is down reaches the daemon once it is
       // linked to M again (this starts M).
       await levelWhileMachineDown(harness)

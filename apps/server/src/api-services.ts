@@ -1490,6 +1490,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       now: () => new Date(now()).toISOString(),
       ...(parts.mailAwait?.pollMs !== undefined ? { awaitPollMs: parts.mailAwait.pollMs } : {}),
       ...(parts.mailAwait?.sleep ? { sleep: parts.mailAwait.sleep } : {}),
+      // `awaitAgent` re-reads its rows at each change of the workspace's log, from any process
+      // (POD-8164).
+      changes: (listener) => store.database.wakeUps.subscribe(store.workspaceId, listener),
       // Parent-await consume-on-ack (POD-917/POD-923).
       retireNotificationFact: async (factKey, target) => {
         await store.notificationFacts.retire(factKey, target, new Date(now()).toISOString())

@@ -748,6 +748,33 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: ({ machineId }) => ({ level: null, target: { machineId } }),
     },
   ],
+  // An agent's wait (POD-8164): read from rows, then again at each change-log wake-up, until the
+  // session settles or the time limit. A person is not the parent, so no claim is retired.
+  'trpc:messages.awaitAgent': [
+    {
+      name: 'a session whose last turn errored (blocked at once)',
+      input: ({ erroredShellId }) => ({ sessionId: erroredShellId, timeoutSeconds: 1 }),
+    },
+    {
+      name: 'a running session (still working at its time limit)',
+      input: ({ sessionId }) => ({ sessionId, timeoutSeconds: 1 }),
+    },
+    {
+      name: 'a session no row has',
+      input: () => ({ sessionId: ABSENT_SESSION, timeoutSeconds: 1 }),
+    },
+  ],
+  // The claim an agent's await retires (POD-8164): only an agent retires it; a person's submit is
+  // refused before the handler.
+  'sync:mail.awaitObserved': [
+    {
+      name: 'a person submits it',
+      input: ({ sessionId }) => ({
+        mutationId: 'mut_api_alone_await_observed',
+        input: { sessionId },
+      }),
+    },
+  ],
   'trpc:logs.crash': [
     {
       name: 'a crash with no snapshot',

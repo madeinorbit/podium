@@ -50,8 +50,8 @@ export interface SurfaceRow {
 
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
- * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
- * log levels, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
+ * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics, the
+ * log levels and an agent's wait, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
  * context reads (their machine answers through `answerMachineQueries` in the harness), POD-8161
  * the session commands created from rows, POD-8364 the starts whose ids a later read shows.
  * Add a row here in the commit that converts it; a write's inputs go in
@@ -205,6 +205,9 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   // A client app's and a daemon's log level, by row (POD-8164).
   'trpc:logs.setLevel',
   'trpc:logs.setDaemonLevel',
+  // An agent's wait, woken by the change log of any process; its claim is a row (POD-8164).
+  'trpc:messages.awaitAgent',
+  'sync:mail.awaitObserved',
   // A session's transcript and its context, asked of the machine (POD-8163), and the usage
   // summary, whose machine check reads the ownership rows (POD-8162).
   'trpc:sessions.transcriptRead',
@@ -312,7 +315,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // The start is a record on rows (POD-8161); the mail gate's policy reads machine ownership from
     // rows (POD-8162).
     [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161')],
-    [['awaitAgent'], spec('b', 'POD-8164')],
+    // Re-read at each wake-up of the change log, from any process (POD-8164).
+    [['awaitAgent'], A],
     [['records'], A],
     // The mail gate's policy reads machine ownership from rows (POD-8162).
     [['inbox', 'dismiss', 'dismissNotice', 'show', 'status', 'ledger'], A],
@@ -568,7 +572,8 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['mail.ask', spec('c', 'POD-8062')],
   ['mail.cancel', spec('c', 'POD-8062')],
   ['mail.spawnAgent', spec('c', 'POD-8068', 'POD-8161')],
-  ['mail.awaitObserved', spec('b', 'POD-8164')],
+  // The parent's claim, a row; the child's provenance read from its row (POD-8164).
+  ['mail.awaitObserved', A],
   ['mail.dismiss', A],
   ['mail.dismissNotice', A],
   ['mail.inboxConsume', A],

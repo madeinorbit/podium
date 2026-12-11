@@ -34,9 +34,9 @@ import { type AnyCommandContract, type CommandDef, spawnAgentContract } from '@p
 import { asMutationId, isSpawnedBy, type MutationId, SessionIdField } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { checkIssueAccess } from '../../issue-authz'
-import type { RegistryModules } from '../../relay'
 import { withReadScope } from '../../store/executor/read-scope'
 import type { FrontDoorTransport } from '../front-door'
 import { commandAccess } from '../issues/command-ctx'
@@ -347,17 +347,21 @@ const awaitObservedDef = {
 export const parentNudgeFactKey = (child: string): string =>
   `sessionparentnudge:phase-reported:${child}`
 
+/**
+ * Served from the database services in every process (POD-8164): the child's provenance is its
+ * row, and the claim is a row of `notification_facts`.
+ */
 export function registerMailAwaitObserved(
   registry: SyncWriteRegistry,
-  deps: { modules(): RegistryModules },
+  deps: { services(): Pick<ApiServices, 'sessionRecords' | 'messageGate'> },
 ): void {
   registry.register({
     name: MAIL_AWAIT_OBSERVED,
     def: awaitObservedDef,
     target: async (input, { principal }) => {
       if (principal.kind !== 'agent') return undefined
-      const child = await deps.modules().sessions.sessionById(input.sessionId)
-      return isSpawnedBy(child?.spawnedBy, { kind: 'session', id: principal.agentSessionId })
+      const spawnedBy = await deps.services().sessionRecords.spawnedByOf(input.sessionId)
+      return isSpawnedBy(spawnedBy, { kind: 'session', id: principal.agentSessionId })
         ? NO_TARGET
         : undefined
     },
@@ -366,7 +370,7 @@ export function registerMailAwaitObserved(
       if (principal.kind !== 'agent')
         throw new Error('mail.awaitObserved reached its handler without an agent')
       await deps
-        .modules()
+        .services()
         .messageGate.retireParentNudge(
           parentNudgeFactKey(input.sessionId),
           principal.agentSessionId,

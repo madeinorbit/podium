@@ -68,6 +68,7 @@ import {
 } from './api-alone-inputs'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
 import {
+  type CoreSessionRowOp,
   type CoreTestDaemon,
   type CoreTestRoute,
   type FeedTestClient,
@@ -83,9 +84,13 @@ import {
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-/** The api process and the machine process of the world under test. */
+/**
+ * The api process and the machine process of the world under test, and a second api process on
+ * the same database (POD-8164 acceptance 2: a write through it wakes a wait on A).
+ */
 const A = 0
 const M = 1
+const B = 2
 
 /**
  * Tables a process writes on its own while the harness waits, whatever the request: left out of
@@ -598,6 +603,12 @@ export interface ApiAloneHarness {
   relinkDaemon(): Promise<void>
   /** An op on the machine process (M), which holds every service: a fixture A cannot write. */
   machineOp(op: CoreApiAloneOp): Promise<unknown>
+  /**
+   * A session row written (or read) inside the machine process M or the second api process B,
+   * committed with its change-log rows as every session write is (POD-8164: the turn end a wait
+   * on A is woken by).
+   */
+  sessionRow(on: 'M' | 'B', op: CoreSessionRowOp): Promise<unknown>
   close(): Promise<void>
 }
 
@@ -671,6 +682,7 @@ async function pipeEnv(
   await new Promise<void>((resolve) => probe.close(() => resolve()))
   return {
     [A]: { PODIUM_INTERNAL_SECRET: PIPE_SECRET },
+    [B]: { PODIUM_INTERNAL_SECRET: PIPE_SECRET },
     [M]: {
       PODIUM_INTERNAL_SECRET: PIPE_SECRET,
       PODIUM_INTERNAL_LISTEN: `127.0.0.1:${port}`,
@@ -742,10 +754,14 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
   let world: Cluster
   try {
     world = await startCoreTestCluster(engine, {
-      postgresProcesses: 2,
-      sqliteProcesses: 2,
-      roles: { [A]: 'api', [M]: 'machine' },
-      env: { [A]: { ...pipe?.[A], ...cloud.env }, [M]: { ...pipe?.[M], ...cloud.env } },
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { [A]: 'api', [M]: 'machine', [B]: 'api' },
+      env: {
+        [A]: { ...pipe?.[A], ...cloud.env },
+        [M]: { ...pipe?.[M], ...cloud.env },
+        [B]: { ...pipe?.[B], ...cloud.env },
+      },
     })
   } catch (error) {
     await cloud.close()
@@ -900,8 +916,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     const workspaceId = world.route(A).workspaceId
     cloud.seed(workspaceId)
 
-    // THE COPY: A and M stopped, so the database and the state folder are still.
+    // THE COPY: A, B and M stopped, so the database and the state folder are still.
     await world.stop(M)
+    await world.stop(B)
     await world.stop(A)
     const databaseUrl = engine === 'pg' ? await copyPgDatabase(world.databaseLocation) : undefined
     reference = await startCoreTestCluster(engine, {
@@ -911,6 +928,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       env: { 0: cloud.env },
     })
     await world.start(A)
+    await world.start(B)
     await world.start(M)
     // The same daemon linked to the machine process and to the reference: a fake one, which
     // says hello and answers the machine queries the driven rows ask, the same on both links.
@@ -1097,6 +1115,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         return client
       },
       machineOp: (op) => world.apiAlone(M, op),
+      sessionRow: (on, op) => world.sessionRow(on === 'M' ? M : B, op),
       liveProblems,
       async drive(rows) {
         const failures: RowFailure[] = []

@@ -184,9 +184,16 @@ export interface MessageGateDeps {
   mutations?: MutationLedgerPort
   /** Durable ledger for spawn events (best-effort). */
   appendEvent?(e: { ts: string; kind: string; subject: string; payload: unknown }): Promise<void>
-  /** await polling seam (tests inject a fake clock/sleep). */
+  /** `ask`'s polling seam (tests inject a fake clock/sleep). */
   sleep?(ms: number): Promise<void>
   awaitPollMs?: number
+  /**
+   * THE WORKSPACE'S CHANGE-LOG WAKE-UP (POD-8164; `WorkspaceWakeUps.subscribe`): `awaitAgent`
+   * re-reads the rows it waits on at each one, whichever process wrote them. Returns the
+   * unsubscribe. Absent (bare fixtures) = only the wait's own time limit ends a wait whose
+   * child has not settled when it starts.
+   */
+  changes?(listener: () => void): () => void
   now?(): string
   /**
    * Consume a notification_facts claim (POD-917/POD-923): when a parent

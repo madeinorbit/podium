@@ -430,7 +430,8 @@ interface SessionRegistryOptions {
   now?: () => number
   /**
    * The mail gate's BOUNDED-WAIT seam (`MessageGateDeps.awaitPollMs`/`sleep`),
-   * which `awaitAgent` and `ask` accept but nothing above them could reach.
+   * which `ask` accepts but nothing above it could reach. (`awaitAgent` polls
+   * nothing: the workspace wake-up wakes it, POD-8164.)
    * Absent — every production boot and nearly every test — means real timers
    * and the shipped poll interval. A send never waits on it [POD-4661].
    */
