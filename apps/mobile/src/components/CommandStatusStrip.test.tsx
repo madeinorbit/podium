@@ -1,8 +1,11 @@
 import { knownReading } from '@podium/client-core/live'
 import { asUserId } from '@podium/model'
-import { commandStatusText, worktreeFreeStatus } from '@podium/protocol/command-status'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { act } from 'react'
+import {
+  commandStatusText,
+  worktreeFreeStatus,
+  worktreeRemoveStatus,
+} from '@podium/protocol/command-status'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   commandEffect,
@@ -30,6 +33,7 @@ vi.mock('expo-haptics', () => ({
 const fixtures: ReturnType<typeof commandStatusFixture>[] = []
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   for (const fixture of fixtures.splice(0)) fixture.dispose()
 })
 function fixture(...args: Parameters<typeof commandStatusFixture>) {
@@ -122,7 +126,7 @@ describe('phone command status', () => {
             value: {
               ...commandEffect('queued'),
               issueId: 'task',
-              kind: 'worktree.remove',
+              kind: worktreeRemoveStatus.kind,
             },
           },
         ],
@@ -163,8 +167,18 @@ async function phone(target: 'issue' | 'session', state: 'queued' | 'failed' | '
     state === 'idle' ? [] : ([commandEffect(state, target)] as never),
   )
   replica.applySnapshot('messageRecords', [])
+  replica.applySnapshot('machines', [
+    { id: 'build-box', name: 'build-box', hostname: 'build-box' },
+  ] as never)
   replica.finishBootstrap()
-  const submit = vi.fn(async (_input: unknown) => ({ outcome: 'applied', result: null }))
+  let releaseCreate: (() => void) | undefined
+  const submit = vi.fn(async (envelope: { command: string }) => {
+    if (envelope.command === 'effects.create')
+      await new Promise<void>((resolve) => {
+        releaseCreate = resolve
+      })
+    return { outcome: 'applied', result: null }
+  })
   const view = await renderWithMobileStore(
     target === 'issue' ? (
       <IssueCommandStatus issueId="task" />
@@ -176,7 +190,7 @@ async function phone(target: 'issue' | 'session', state: 'queued' | 'failed' | '
       api: { sync: { submit: { mutate: submit } } },
     },
   )
-  return { ...view, submit }
+  return { ...view, submit, releaseCreate: () => releaseCreate?.() }
 }
 
 it.each([
@@ -199,6 +213,7 @@ it.each([
       expect.objectContaining({ command: 'effects.dismiss', input: { id: 'eff_free' } }),
     ),
   )
+  await act(async () => f.replica.applySnapshot('effects', []))
   await waitFor(() => expect(screen.queryByTestId('command-status-eff_free')).toBeNull())
 })
 
@@ -207,12 +222,8 @@ it.each([
   false,
 ])('queues removal and paints pending immediately with connection=%s', async (connected) => {
   const f = await phone('issue', 'idle')
-  // The transport boundary alone is disconnected; the outbox and paint stay real.
-  if (!connected)
-    Object.defineProperty(f.runtime.services.connection.hub, 'connected', {
-      configurable: true,
-      get: () => false,
-    })
+  // The browser connectivity probe is the platform edge; the outbox and paint stay real.
+  if (!connected) vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
   fireEvent.click(await screen.findByRole('button', { name: 'Remove worktree' }))
   await screen.findByText('Waiting for the machine')
   expect(
@@ -231,6 +242,7 @@ it.each([
         }),
       ),
     )
+    await act(async () => f.releaseCreate())
   } else {
     expect(f.submit).not.toHaveBeenCalled()
     expect(f.runtime.services.outbox.queue.pending()).toEqual(
@@ -250,9 +262,6 @@ it.each([
 it('the mounted phone changes its line from live machine presence without a server command', async () => {
   const f = await phone('issue')
   await act(async () => {
-    f.replica.applySnapshot('machines', [
-      { id: 'build-box', name: 'build-box', hostname: 'build-box' },
-    ] as never)
     f.runtime.live.applyTopic(
       'machine.condition',
       'build-box',
