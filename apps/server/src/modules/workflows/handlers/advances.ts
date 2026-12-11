@@ -117,6 +117,7 @@ export async function checkpointHandler(
     await deps.notifyCoordinator(
       run.coordinatorSessionId,
       `Workflow step "${step.title}" ${input.status}: ${input.summary || '(no summary)'}`,
+      ctx.writer,
     )
   }
   const message =

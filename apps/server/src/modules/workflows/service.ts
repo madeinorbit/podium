@@ -41,7 +41,11 @@ import {
   WorkflowRefusal,
 } from './handlers/context'
 import { assignHandler } from './handlers/library'
-import { committedWorkflowWrite, type WorkflowChangeWriter } from './records'
+import {
+  committedWorkflowWrite,
+  type WorkflowChangeWriter,
+  type WorkflowCommandWriter,
+} from './records'
 import { dispatchWorkflowCommand, type WORKFLOW_COMMANDS, type WorkflowProcName } from './registry'
 
 /**
@@ -131,8 +135,14 @@ export interface WorkflowServiceDeps {
    * composition root wires it to the message service's `sendInTransaction`, so the notice
    * commits with the checkpoint that caused it. PROMISE-TYPED BECAUSE IT WRITES THE STORE
    * [POD-3820]: `advances.ts` awaits it, so its savepoint closes inside the checkpoint's span.
+   * `writer` is the command's own: a write inside a client command belongs to the command,
+   * under its scope. Absent (no command), the notice is the server's own.
    */
-  notifyCoordinator?(sessionId: SessionId, text: string): Promise<void>
+  notifyCoordinator?(
+    sessionId: SessionId,
+    text: string,
+    writer: WorkflowCommandWriter | undefined,
+  ): Promise<void>
   /**
    * The feed's own writer (the `feed.workflows` mirror origin, POD-6676): an
    * operation no command's writer reaches (the run a spawn starts, inside
@@ -808,8 +818,9 @@ export class WorkflowService implements WorkflowEngine {
     rawInput: unknown,
     opts: {
       /** The command's writer: the operation's rows and their change entries
-       *  commit on it (POD-6676). Absent: the service's own. */
-      writer?: WorkflowChangeWriter
+       *  commit on it (POD-6676), and so does an advance's coordinator notice
+       *  (POD-8188). Absent: the service's own. */
+      writer?: WorkflowCommandWriter
     } = {},
   ): ReturnType<(typeof WORKFLOW_COMMANDS)[N]['handler']> {
     const ctx: WorkflowHandlerContext = {
@@ -817,6 +828,7 @@ export class WorkflowService implements WorkflowEngine {
       deps: this.deps,
       access: this.access,
       engine: this,
+      ...(opts.writer ? { writer: opts.writer } : {}),
     }
     return this.committed(
       opts.writer,

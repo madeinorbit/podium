@@ -1181,13 +1181,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       agentProfile: async (ref) => await agentProfiles.find(ref),
       changes: writes.system('feed.workflows'),
       // Saved in the checkpoint's transaction, in a savepoint of its own (POD-8188): a notice
-      // that cannot be saved is logged and leaves the checkpoint applied, as before.
-      notifyCoordinator: async (sessionId, text) => {
+      // that cannot be saved is logged and leaves the checkpoint applied, as before. Inside a
+      // command it is the command's write, on its writer; the server's own only outside one.
+      notifyCoordinator: async (sessionId, text, writer) => {
         try {
           await store.transact(
             async () =>
               await messages.sendInTransaction(
-                writes.system('messages.server'),
+                writer ?? writes.system('messages.server'),
                 { kind: 'system', name: 'workflow' },
                 {
                   to: { kind: 'session', id: sessionId },

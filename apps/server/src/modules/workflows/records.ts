@@ -25,7 +25,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WorkflowRunRecord, WorkflowRunStepWire } from '@podium/model'
-import type { LedgerCommitOp } from '@podium/sync'
+import type { LedgerCommitOp, LedgerWriter } from '@podium/sync'
 import type { WorkflowRunRow } from '../../store/workflows'
 
 /** Set while a workflow operation's commit is open, so a nested one joins it. */
@@ -36,6 +36,10 @@ const operationScope = new AsyncLocalStorage<true>()
 export interface WorkflowChangeWriter {
   commit<T>(op: LedgerCommitOp<T>): Promise<{ result: T }>
 }
+
+/** A command's own writer, whole: its rows commit on it, and so does the message an advance
+ *  saves for the coordinator (POD-8188). */
+export type WorkflowCommandWriter = Pick<LedgerWriter, 'commit'>
 
 /**
  * Run one workflow operation as one commit: its rows and the change entries of

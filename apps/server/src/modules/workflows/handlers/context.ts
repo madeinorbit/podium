@@ -59,6 +59,7 @@ import type {
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode, refusalKindCode } from '../../../client-refusal'
 import { attributionOf, onBehalfOfUser } from '../../../command-principal'
+import type { WorkflowCommandWriter } from '../records'
 import type { WorkflowCaller, WorkflowEngine, WorkflowServiceDeps } from '../service'
 
 // ---------------------------------------------------------------------------
@@ -262,6 +263,9 @@ export interface WorkflowHandlerContext {
    * POD-730's oracle, which is the one thing that must not happen.
    */
   engine: WorkflowEngine
+  /** The command's own writer, when a command runs the handler: a write outside the workflow
+   *  tables (the coordinator's notice, POD-8188) commits on it, under the command's scope. */
+  writer?: WorkflowCommandWriter
 }
 
 // ---------------------------------------------------------------------------
