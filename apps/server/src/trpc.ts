@@ -1,6 +1,12 @@
 import { createLogger, describeError, type Logger } from '@podium/logger'
-import { credentialRefusalCode, type ServerReadiness, type WorkspaceId } from '@podium/model'
-import type { MobileWebIdentity, ReleaseProposal } from '@podium/protocol'
+import {
+  credentialRefusalCode,
+  type LoopMinuteWire,
+  type MachineId,
+  type ServerReadiness,
+  type WorkspaceId,
+} from '@podium/model'
+import type { MobileWebIdentity, PerfProcess, ReleaseProposal } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { attribute } from '@podium/runtime/loop-accounting'
 import type { TelemetryEmitter } from '@podium/telemetry'
@@ -130,6 +136,16 @@ export interface Context {
    * whole `loop` section, which is the honest answer.
    */
   loopAccounting?: LoopAccountingHandle
+  /**
+   * THE PROCESS THAT ANSWERS (POD-8164): its id and roles, which `perf.*` names in its answers.
+   * A property of the process, like `loopAccounting`; absent only in a context a test builds.
+   */
+  answeringProcess?: PerfProcess
+  /**
+   * The newest loop minute of each daemon linked to THIS process, for `perf.snapshot`: none in
+   * a process that does not hold the workspace's machine links (POD-8164).
+   */
+  linkedLoopMinutes?: () => Record<MachineId, LoopMinuteWire>
   /** Source-host only: schedule the verified redeploy unit after an operator
    * authorizes a target newer than this server's boot identity. */
   requestCoordinatorRestart?: () => void | Promise<void>

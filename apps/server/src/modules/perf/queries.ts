@@ -9,7 +9,7 @@ import type { TransportTag } from '@podium/commands'
 import type { PerfSnapshot } from '@podium/protocol'
 import { z } from 'zod'
 import { workspaceWriteMetrics } from '../../store/executor/workspace-write-metrics'
-import type { PerfState } from './commands'
+import { answeredBy, type PerfState } from './commands'
 
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
@@ -41,6 +41,8 @@ export const PERF_QUERIES = {
     // already sees both halves of the answer.
     const accounting = state.loopAccounting?.snapshot()
     return {
+      // Every number below is THIS process's (POD-8164): the answer names it.
+      ...answeredBy(state),
       ...state.perf.snapshotForWorkspace(state.workspaceId, !state.hosted),
       workspaceWrites: workspaceWriteMetrics.snapshot(state.workspaceId),
       // ABSENT, not empty, when nothing is accounting: at level `off` no timer

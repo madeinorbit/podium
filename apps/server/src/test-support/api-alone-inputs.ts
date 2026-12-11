@@ -37,6 +37,13 @@ export interface ApiAloneCase {
   readonly input: (fixtures: ApiAloneFixtures) => unknown
   /** A `sync:` entry's contract version (`sync.submit`'s `version`); 1 when absent. */
   readonly version?: number
+  /**
+   * THE ANSWER'S PER-PROCESS VALUES (POD-8164: `perf.*`), by key of the answer's data: each one
+   * present is replaced by `<per-process>` in both answers before they are compared, so the
+   * harness compares everything but them (which keys are there, the status, the rows, the
+   * change log) and says which it left out, and why.
+   */
+  readonly perProcess?: { readonly keys: readonly string[]; readonly why: string }
 }
 
 /** A session id no row has. */
@@ -355,6 +362,50 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:workflows.create': workflowCreates('trpc'),
   'sync:workflows.create': workflowCreates('sync'),
   // A client crash: stored, and a data event.
+  // A process's own diagnostics (POD-8164): its rings, its counters, its id and roles.
+  'trpc:perf.report': [
+    {
+      name: "a client's switch trace",
+      input: ({ sessionId }) => ({
+        switchId: 'api-alone-switch',
+        startedAt: Date.now(),
+        sessionId,
+        mode: 'chat',
+        cold: false,
+        totalMs: 12,
+        timedOut: false,
+        marks: [{ name: 'painted', atMs: 12 }],
+      }),
+      perProcess: { keys: ['process'], why: 'the trace is kept in the ring of the process named' },
+    },
+  ],
+  'trpc:perf.snapshot': [
+    {
+      name: "the answering process's diagnostics",
+      input: () => undefined,
+      perProcess: {
+        keys: [
+          'process',
+          'rpc',
+          'phases',
+          'clientSwitches',
+          'sinceAt',
+          'byPrincipal',
+          'workspaceWrites',
+          'loop',
+        ],
+        why: "every number is the answering process's own: its rings, its counters, its daemons",
+      },
+    },
+  ],
+  'trpc:perf.reset': [
+    {
+      name: "the answering process's registry",
+      // `{}`, not undefined: a mutation without input is sent as `null`, which its input refuses.
+      input: () => ({}),
+      perProcess: { keys: ['process'], why: 'it resets the registry of the process named' },
+    },
+  ],
   'trpc:logs.crash': [
     {
       name: 'a crash with no snapshot',

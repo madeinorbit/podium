@@ -197,8 +197,23 @@ export interface PerfPrincipalSlice {
   clientSwitches: ClientSwitchTrace[]
 }
 
+/**
+ * THE SERVER PROCESS THAT ANSWERED (POD-8164). A workspace's requests are served by any number of
+ * server processes, and every number in a perf answer is that process's own: its rings, its
+ * counters, the daemons linked to it. The answer names the process so its reader knows which
+ * one they read; a reset resets only it.
+ */
+export interface PerfProcess {
+  /** A random id the process drew at its start, stable for its life. */
+  id: string
+  /** The roles it runs, sorted: `api`, `machine`, `worker`. */
+  roles: string[]
+}
+
 /** Snapshot returned by perf.snapshot: everything needed to read a switch. */
 export interface PerfSnapshot {
+  /** The process whose numbers these are (POD-8164). Absent only from a server a test builds. */
+  process?: PerfProcess
   /** Deployment timings, present only on a self-hosted server. */
   rpc?: Record<string, PerfOpSummary>
   /** Deployment phases, present only on a self-hosted server. */
@@ -285,9 +300,10 @@ export interface PerfLoopSection {
     minutes: LoopMinuteWire[]
   }
   /**
-   * The newest minute each daemon has reported, keyed by machine. IN MEMORY on
-   * the server and gone with the process: a minute record is a diagnostic about
-   * a running loop, and nothing in this feature is worth a table.
+   * The newest minute each daemon LINKED TO THIS PROCESS has reported, keyed by
+   * machine: none in a process without the `machine` role. IN MEMORY on the
+   * server and gone with the process: a minute record is a diagnostic about a
+   * running loop, and nothing in this feature is worth a table.
    *
    * A machine is absent until its daemon completes a minute AND pushes it, so an
    * absent machine means "nothing reported yet", never "an idle loop".

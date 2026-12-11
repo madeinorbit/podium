@@ -305,7 +305,7 @@ export class PerfRegistry {
  * The process-level registry every instrumentation site writes to. A singleton
  * (not per-SessionRegistry) so deep hot paths — the tRPC middleware, Session
  * replay, the broadcast pipeline — record without threading a dependency
- * through every constructor; relay.ts exposes this same instance as
- * `modules.perf` so router procs reach it through the normal module seam.
+ * through every constructor. Per process by nature: `perf.*` reads and resets
+ * this instance of the process that answers, and says which one (POD-8164).
  */
 export const perf = new PerfRegistry()

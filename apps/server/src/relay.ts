@@ -246,7 +246,6 @@ import {
 } from './modules/notify/service'
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
-import { type PerfRegistry, perf } from './modules/perf/registry'
 import type { MemoryPrompt } from './modules/person-memory/prompt'
 import type { PersonMemoryService } from './modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
@@ -726,9 +725,6 @@ export interface RegistryModules {
   pendingUploads: PendingUploadStore
   /** Total operational contract for every semantically asynchronous reaction. */
   reactions: readonly ReactionDefinition[]
-  /** Switch-latency perf registry [POD-701] — the process-level singleton,
-   *  exposed here so router procs reach it through the module seam. */
-  perf: PerfRegistry
   /** Client log + crash ingestion (chunk 3 of the logging strategy) — the
    *  door behind `logs.forward` / `logs.crash` to the process's one service (POD-8148). */
   logs: WorkspaceLogIngest
@@ -3769,7 +3765,6 @@ export class SessionRegistry {
       issueArtifacts,
       pendingUploads,
       automations: automationService,
-      perf,
       logs,
       sessionToolMounts,
       sessionToolTokens,

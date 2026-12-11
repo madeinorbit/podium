@@ -850,6 +850,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
   // `machine_links` this process writes (POD-8030); POD-8180's holder rows will.
   const holderId = randomUUID()
+  // THE PROCESS THAT ANSWERS, as `perf.*` names it (POD-8164): every number a perf answer holds
+  // is this process's own.
+  const answeringProcess = { id: holderId, roles: [...roles].sort() }
   // THE MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2). Every process can pass a
   // machine query to the process that holds the machine's link; a process with the `machine`
   // role listens (below, once its live host exists). The local adapter (a Unix socket in the
@@ -1920,6 +1923,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           // during listen — `perf.snapshot` then omits its `loop` section, which
           // is what "nothing was measured" has to look like.
           ...(loopAccounting ? { loopAccounting } : {}),
+          answeringProcess,
+          // The daemons linked to THIS process, when it holds the workspace live; none else.
+          linkedLoopMinutes: () =>
+            liveHost?.loaded(data.id)?.registry.modules.hostMetrics.loopMinutes() ?? {},
           // Only so telemetry.preview can show the REAL report;
           // consent lives in config.json and is never read through the context.
           ...(live ? { telemetry: live.telemetry } : {}),

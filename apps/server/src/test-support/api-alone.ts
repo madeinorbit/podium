@@ -30,6 +30,12 @@
  * comparison and named in {@link BACKGROUND_TABLES}; a process's own rows and stamps in a table
  * a request also writes, in {@link BACKGROUND_ROWS} and {@link BACKGROUND_COLUMNS}.
  *
+ * PER-PROCESS VALUES ARE LEFT OUT BY NAME: a case whose answer holds values that are the
+ * answering process's own (`perf.*`, POD-8164: its rings, counters, id and roles) names those keys
+ * in `perProcess` with its reason; {@link withoutPerProcess} replaces each by `<per-process>` in
+ * both answers, so everything else (the keys present, the status, the rows, the change log) is
+ * still compared.
+ *
  * A row that fails is reported by entry and case with every difference; the test fails. A row
  * is never re-marked silently: the census test holds `API_DRIVEN` to the inputs.
  */
@@ -404,6 +410,23 @@ const show = (value: unknown): string => {
   return text.length > 1500 ? `${text.slice(0, 1500)}…` : text
 }
 
+/**
+ * The answer with its per-process values (the case's `perProcess` keys of the tRPC answer's data)
+ * replaced by `<per-process>`: two processes cannot agree on them, and the comparison leaves
+ * them out by name (POD-8164: `perf.*`).
+ */
+export function withoutPerProcess(answer: ApiAloneAnswer, which: ApiAloneCase): ApiAloneAnswer {
+  const keys = which.perProcess?.keys
+  if (keys === undefined) return answer
+  const body = answer.body as { result?: { data?: unknown } } | null
+  const data = body?.result?.data
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return answer
+  const masked = Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, keys.includes(key) ? '<per-process>' : value]),
+  )
+  return { status: answer.status, body: { ...body, result: { ...body?.result, data: masked } } }
+}
+
 function isMachineRoleRequired(answer: ApiAloneAnswer): boolean {
   return answer.status === 503 && JSON.stringify(answer.body).includes('machine_role_required')
 }
@@ -601,8 +624,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       ])) as [CoreChangeRow[], CoreChangeRow[]]
       const knownA = knownIn(beforeA)
       const knownC = knownIn(beforeC)
-      const shownA = normalize(answerA, knownA)
-      const shownC = normalize(answerC, knownC)
+      const shownA = normalize(withoutPerProcess(answerA, which), knownA)
+      const shownC = normalize(withoutPerProcess(answerC, which), knownC)
       if (JSON.stringify(shownA) !== JSON.stringify(shownC)) {
         problems.push(`the answers differ: A ${show(shownA)} | C ${show(shownC)}`)
       }

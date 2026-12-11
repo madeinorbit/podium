@@ -267,7 +267,9 @@ bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts
 2. A write (a mutation or a `sync:` registration) also gets its cases in
    `apps/server/src/test-support/api-alone-inputs.ts`: one per branch that changes what it
    reaches (`startNow`, `archived: true`, a parent-branch change, a credential with running
-   sessions, a repository on an online machine), not only a minimal input.
+   sessions, a repository on an online machine), not only a minimal input. An answer that holds
+   the answering process's own values (`perf.*`: its rings, counters, id and roles) names those
+   keys in the case's `perProcess`, with the reason; the harness compares everything else.
 3. Run the file. A failing row is reported by entry and case with every difference; fix the
    conversion, never the row's mark. `api-surface.census.test.ts` fails when a driven write has
    no case, or a case names an entry that is not driven.

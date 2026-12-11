@@ -153,6 +153,10 @@ export interface FamilyState {
    * level `off` nothing is installed, so there is no handle to pass.
    */
   readonly loopAccounting?: Context['loopAccounting']
+  /** The process that answers, which `perf.*` names (POD-8164). */
+  readonly answeringProcess?: Context['answeringProcess']
+  /** The loop minutes of the daemons linked to this process, for `perf.snapshot` (POD-8164). */
+  readonly linkedLoopMinutes?: Context['linkedLoopMinutes']
   /**
    * WHO IS ASKING — IDENTITY ONLY, and the shape is narrow on purpose.
    *
@@ -466,6 +470,8 @@ export const familyState = (ctx: Context): FamilyState => ({
     : {}),
   ...(ctx.handOffActivation ? { handOffActivation: ctx.handOffActivation } : {}),
   ...(ctx.loopAccounting ? { loopAccounting: ctx.loopAccounting } : {}),
+  ...(ctx.answeringProcess ? { answeringProcess: ctx.answeringProcess } : {}),
+  ...(ctx.linkedLoopMinutes ? { linkedLoopMinutes: ctx.linkedLoopMinutes } : {}),
   ...(ctx.connect ? { connect: ctx.connect } : {}),
   ...(ctx.tunnelHealth ? { tunnelHealth: ctx.tunnelHealth } : {}),
   caller: {

@@ -183,6 +183,8 @@ async function until(check: () => boolean, timeoutMs = 15_000): Promise<void> {
 
 async function runArm(label: string): Promise<ArmReport> {
   const { SessionRegistry } = await import('../apps/server/src/relay')
+  // The process's own perf registry (POD-8164): no workspace registry holds one.
+  const { perf } = await import('../apps/server/src/modules/perf/registry')
   const { SessionStore } = await import('../apps/server/src/store')
   const store = await SessionStore.open(':memory:')
   await store.transact(async () => {
@@ -225,7 +227,7 @@ async function runArm(label: string): Promise<ArmReport> {
 
     // MEASURE FROM HERE. Everything above is fixture construction, and letting it
     // into the window is how a bench reports its own setup as switch cost.
-    registry.modules.perf.reset()
+    perf.reset()
     // The reset threw away the bootstrap's slice-size observation along with
     // everything else, so re-serve one connection to put a MEASURED slice size
     // back in the window. Without this the report would carry `samples: 0` and
@@ -258,7 +260,7 @@ async function runArm(label: string): Promise<ArmReport> {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
 
-    const snapshot = registry.modules.perf.snapshot()
+    const snapshot = perf.snapshot()
     return {
       label,
       at: new Date().toISOString(),

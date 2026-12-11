@@ -34,7 +34,7 @@ import {
 } from '@podium/commands'
 import { createLogger } from '@podium/logger'
 import type { LoopMinuteWire, MachineId, WorkspaceId } from '@podium/model'
-import type { Principal } from '@podium/protocol'
+import type { PerfProcess, Principal } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
@@ -51,6 +51,12 @@ const log = createLogger('server:perf')
  */
 export interface PerfState {
   readonly perf: PerfRegistry
+  /**
+   * THE PROCESS THAT ANSWERS (POD-8164): every answer of this family names it, because every
+   * number in it is that process's own and a reset resets only it. Absent only in a context a
+   * test builds.
+   */
+  readonly process?: PerfProcess
   /** The workspace of this /trpc call's store: a report's partition is keyed by it. */
   readonly workspaceId: WorkspaceId
   /** Hosted callers may read and reset diagnostics of this workspace only. */
@@ -64,21 +70,20 @@ export interface PerfState {
    */
   readonly loopAccounting?: LoopAccountingHandle
   /**
-   * The newest minute each DAEMON has reported, from the hosts service.
+   * The newest minute each DAEMON LINKED TO THIS PROCESS has reported, from the hosts service
+   * of the workspace's live composition when this process holds it; none otherwise (POD-8164).
    *
-   * REQUIRED, and a function rather than a value. Required because the hosts
-   * service always exists in a composed server: making it optional would mean a
-   * composition root that forgot to select it produces a snapshot whose
-   * `daemons` is empty, which is indistinguishable from a fleet that has
-   * reported nothing — a wiring bug that reads as data. A reader who has to
-   * supply a stub in a test is the price of that not being possible.
-   *
-   * A function because the map keeps changing after the bundle is built: every
-   * host metrics push updates it, and a value captured at service-selection time
-   * would be a snapshot of the wrong moment.
+   * REQUIRED, and a function rather than a value. Required so a test states what it stands
+   * in for. A function because the map keeps changing after the bundle is built: every host
+   * metrics push updates it, and a value captured at service-selection time would be a
+   * snapshot of the wrong moment.
    */
   readonly loopMinutes: () => Record<MachineId, LoopMinuteWire>
 }
+
+/** The answering process, as an answer of this family names it (POD-8164). */
+export const answeredBy = (state: Pick<PerfState, 'process'>): { process?: PerfProcess } =>
+  state.process ? { process: state.process } : {}
 
 export type PerfHandler<In, Out> = (state: PerfState, input: In) => Out
 
@@ -130,15 +135,17 @@ export const PERF_COMMANDS_TRPC = {
         timedOut: input.timedOut,
         ...(slowest ? { slowest } : {}),
       })
-      return { ok: true as const }
+      // Kept in THIS process's ring only (POD-8164): the answer names it.
+      return { ok: true as const, ...answeredBy(state) }
     }) satisfies PerfHandler<z.infer<(typeof PERF_CONTRACTS)['report']['input']>, unknown>,
   },
   reset: {
     contract: PERF_CONTRACTS.reset,
     handler: ((state) => {
+      // This process's registry only (POD-8164): the answer names the process it reset.
       if (state.hosted) state.perf.dropWorkspace(state.workspaceId)
       else state.perf.reset()
-      return { ok: true as const }
+      return { ok: true as const, ...answeredBy(state) }
     }) satisfies PerfHandler<z.infer<(typeof PERF_CONTRACTS)['reset']['input']>, unknown>,
   },
 } as const satisfies Record<PerfContractName, PerfCommand>

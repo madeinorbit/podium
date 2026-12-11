@@ -7,6 +7,7 @@
  *   shows what it runs.
  * - Every row of `API_SURFACE` in the driven set answers on A as on C (since POD-8186 a person's
  *   rename and the agent's title; each task that converts an entry point adds its rows).
+ * - `perf.*` answers name the process that gave them, and a reset resets only it (POD-8164).
  * - The harness says no: a planted entry point that answers from a process-local session object
  *   differs on A and C and fails by name; the same answer read from the row passes; a planted
  *   `liveOf` in a fire-and-forget after-commit callback whose error is swallowed is counted and
@@ -139,6 +140,63 @@ async function seededIssue(harness: ApiAloneHarness): Promise<string> {
   return id
 }
 
+interface PerfAnswer {
+  readonly process?: { readonly id: string; readonly roles: readonly string[] }
+  readonly sinceAt?: number
+  readonly clientSwitches?: readonly { readonly switchId: string }[]
+}
+
+const perfData = (answer: ApiAloneAnswer): PerfAnswer =>
+  (answer.body as { result?: { data?: PerfAnswer } }).result?.data ?? {}
+
+/** `perf.snapshot`, `perf.report` and `perf.reset` on A and C: each its own process (POD-8164). */
+async function perfIsPerProcess(harness: ApiAloneHarness): Promise<void> {
+  const snapshot = async (to: ApiAloneHarness['a']) =>
+    perfData(await sendProcedure(to, 'perf.snapshot', 'query', undefined))
+  const a0 = await snapshot(harness.a)
+  const c0 = await snapshot(harness.c)
+  expect(a0.process?.roles).toEqual(['api'])
+  expect(c0.process?.roles).toContain('machine')
+  expect(a0.process?.id).toBeString()
+  expect(a0.process?.id).not.toBe(c0.process?.id)
+  // A trace reported to A is in A's ring, named by A, and not in C's; one reported to C is C's.
+  const trace = (switchId: string) => ({
+    switchId,
+    startedAt: Date.now(),
+    sessionId: harness.fixtures.sessionId,
+    mode: 'chat',
+    cold: true,
+    totalMs: 5,
+    timedOut: false,
+    marks: [{ name: 'painted', atMs: 5 }],
+  })
+  const reported = perfData(
+    await sendProcedure(harness.a, 'perf.report', 'mutation', trace('api-alone-perf-h')),
+  )
+  expect(reported.process).toEqual(a0.process)
+  const toC = perfData(
+    await sendProcedure(harness.c, 'perf.report', 'mutation', trace('api-alone-perf-c')),
+  )
+  expect(toC.process).toEqual(c0.process)
+  const ids = (answer: PerfAnswer) => (answer.clientSwitches ?? []).map((each) => each.switchId)
+  expect(ids(await snapshot(harness.a))).toContain('api-alone-perf-h')
+  expect(ids(await snapshot(harness.a))).not.toContain('api-alone-perf-c')
+  expect(ids(await snapshot(harness.c))).not.toContain('api-alone-perf-h')
+  // A reset of A empties A's ring (a hosted workspace's part of it) and leaves C's; the id is
+  // A's for its whole life.
+  // `{}`: the body of a mutation without input is `null`, which the reset's input refuses.
+  const resetAnswer = await sendProcedure(harness.a, 'perf.reset', 'mutation', {})
+  expect(resetAnswer.status, JSON.stringify(resetAnswer.body)).toBe(200)
+  const reset = perfData(resetAnswer)
+  expect(reset.process).toEqual(a0.process)
+  const a1 = await snapshot(harness.a)
+  const c1 = await snapshot(harness.c)
+  expect(a1.process).toEqual(a0.process)
+  expect(ids(a1)).not.toContain('api-alone-perf-h')
+  expect(ids(c1)).toContain('api-alone-perf-c')
+  expect(c1.sinceAt).toBe(c0.sinceAt)
+}
+
 async function machineRuns(harness: ApiAloneHarness): Promise<void> {
   const census = await harness.machineCensus()
   // What a machine process holding the workspace, with a daemon linked, has built.
@@ -216,6 +274,10 @@ for (const engine of ENGINES) {
       expect(agentFailures).toEqual([])
       await duplicateWorkflowAnswers(harness)
       const drivenSetMs = performance.now() - started
+
+      // POD-8164 acceptance 1 (H): `perf.*` names the process that answers, and a reset resets
+      // only it.
+      await perfIsPerProcess(harness)
 
       // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming
       // the port, and A's log names it. One of each kind: a session fact, a session write, a
