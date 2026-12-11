@@ -414,7 +414,9 @@ describe('the target check is the fleet gate, before the handler', () => {
 })
 
 describe('work outside the database runs once after the commit, never after a rollback', () => {
-  it('rename: the bus hears it once after the commit, and a rollback leaves no record', async () => {
+  // POD-8188: a rename is rows only, in any process. No listener of this process's bus follows
+  // a rename (the telemetry count and the inventory logins do not change), so none is told.
+  it('rename: a rollback leaves no record, a commit leaves one, and no bus work follows', async () => {
     const o = await oracle()
     const heard: unknown[] = []
     o.reg.bus.on('machine.metadataChanged', (e) => heard.push(e))
@@ -434,7 +436,8 @@ describe('work outside the database runs once after the commit, never after a ro
     vi.restoreAllMocks()
     await submit(o, rename('committed', 'm-fleet-rb-2'))
     await settle()
-    expect(heard).toHaveLength(1)
+    expect(heard).toEqual([])
+    expect((await o.store.machines.getMachine(OFFLINE))?.name).toBe('committed')
     // The machine record's change carries the command's provenance.
     expect((await rowsOf(o, 'm-fleet-rb-2')).some((row) => row.entity === 'machine')).toBe(true)
   })

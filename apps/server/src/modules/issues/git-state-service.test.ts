@@ -254,7 +254,9 @@ describe('POD-98 git-state service wiring', () => {
     expect(state).toMatchObject({ shared: true, branch: 'main' })
   })
 
-  it('coalesces rapid turn ends and publishes one targeted final update', async () => {
+  // POD-8188: no coalescing window in memory. Each turn end probes; the save writes only facts
+  // that changed, so the same answer four times publishes one targeted update.
+  it('rapid turn ends each probe, and the same answer publishes one targeted update', async () => {
     const sessions: SessionMeta[] = []
     const { svc, repoOp, broadcast } = await harness(sessions, {
       statusProbe: '## main',
@@ -278,7 +280,8 @@ describe('POD-98 git-state service wiring', () => {
     expect(broadcast).not.toHaveBeenCalled()
 
     await svc.gitWorkflow.refreshGitState(id, '/repo')
-    expect(repoOp).toHaveBeenCalledTimes(4)
+    // Four probes of four repository reads each: three turn ends and the refresh.
+    await vi.waitFor(() => expect(repoOp).toHaveBeenCalledTimes(16))
     // One targeted update carries the observation; the projection is unchanged.
     expect(broadcast.mock.calls.map(([row]) => [row.entity, row.id, row.op])).toEqual([
       ['issueGitState', id, 'upsert'],

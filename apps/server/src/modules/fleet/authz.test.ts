@@ -702,7 +702,7 @@ describe('the derived fleet router actually calls the gate', () => {
     const guard =
       stage === 'service'
         ? vi
-            .spyOn(registry.modules.machines, 'revokeMachine')
+            .spyOn(registry.services.machines, 'revokeMachine')
             .mockRejectedValue(new Error('machine transition refused'))
         : undefined
     const id = stage === 'authorization' ? 'missing-machine' : 'm1'
