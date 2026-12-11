@@ -89,7 +89,6 @@ async function serverModules() {
   const { SessionStore } = await import('../apps/server/src/store')
   const { SessionRegistry } = await import('../apps/server/src/relay')
   const { appRouter } = await import('../apps/server/src/router')
-  const { RepoRegistry } = await import('../apps/server/src/repo-registry')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { NO_TARGET } = await import('../apps/server/src/modules/sync-write/registry')
@@ -103,7 +102,6 @@ async function serverModules() {
     SessionStore,
     SessionRegistry,
     appRouter,
-    RepoRegistry,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
@@ -122,7 +120,6 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     SessionStore,
     SessionRegistry,
     appRouter,
-    RepoRegistry,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
@@ -203,7 +200,7 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       await attachHostDaemon(registry)
       const owner = await model.firstAdminMemberId(store)
-      const repos = new RepoRegistry(registry, store)
+      const repos = registry.services.repos
       const call = appRouter.createCaller({
         registry,
         repos,
