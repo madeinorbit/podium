@@ -170,7 +170,6 @@ import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
 import {
-  type CommandRecordReadDeps,
   type CommandRecordReply,
   type EffectsListInput,
   type EffectsWaitInput,
@@ -4933,12 +4932,6 @@ export class SessionRegistry {
         log.warn('credential health on a session state change failed', { sessionId, err })
       })
     })
-    // A machine command's record, as the command line app reads it (POD-8015).
-    const commandRecordReads = (): CommandRecordReadDeps => ({
-      store: this.store,
-      modules: () => this.modules,
-      executors: effectExecutors,
-    })
     this.modules = {
       workspaceId: this.store.workspaceId,
       effects: {
@@ -4961,11 +4954,22 @@ export class SessionRegistry {
             actor: attributionOf(systemPrincipal(this.store.workspaceId, effect.job)).actor,
           }),
         createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
+        // A machine command's record, as the command line app reads it (POD-8015). The deps
+        // are built per call, inside this assignment, so `this.modules` is read after it is set.
         commandRecords: {
           wait: async (principal, input, signal) =>
-            await waitForRecord(commandRecordReads(), principal, input, signal),
+            await waitForRecord(
+              { store: this.store, modules: () => this.modules, executors: effectExecutors },
+              principal,
+              input,
+              signal,
+            ),
           list: async (principal, input) =>
-            await listCommandRecords(commandRecordReads(), principal, input),
+            await listCommandRecords(
+              { store: this.store, modules: () => this.modules, executors: effectExecutors },
+              principal,
+              input,
+            ),
         },
       },
       bus: this.bus,
