@@ -235,6 +235,51 @@ describe('the record of a server-asked free', () => {
     expect(rows).toHaveLength(1)
   })
 
+  it('a step report moves the running record; one of another epoch, or after the result, changes nothing (POD-8017)', async () => {
+    const r = await makeRegistry({ daemon: false })
+    const { id: issueId } = await issueWithWorktree(r, 'steps')
+    await setStage(r, issueId, 'done')
+    const id = await theFree(r)
+    const effectId = effectIdOfCommand(id)!
+    const row = await r.store.machineCommands.get(id)
+    const { epoch } = await r.store.machineCommands.heads(row!.machineId, Date.now())
+    await r.store.machineCommands.handOver({
+      id,
+      afterSeq: row!.seq - 1,
+      epoch,
+      bodyJson: row!.bodyJson,
+      now: Date.now(),
+    })
+    await reportBatchToServer(r.reg, row!.machineId, [
+      { kind: 'machineCommandStarted', body: { epoch, id } },
+    ])
+    await reportBatchToServer(r.reg, row!.machineId, [
+      { kind: 'machineCommandProgress', body: { epoch, id, stage: 'checking' } },
+    ])
+    expect(await recordOf(r, id)).toMatchObject({ status: 'running', stage: 'checking' })
+    const before = await r.store.sync.maxChangeSeq()
+    await reportBatchToServer(r.reg, row!.machineId, [
+      { kind: 'machineCommandProgress', body: { epoch: epoch + 1, id, stage: 'removing' } },
+    ])
+    expect((await recordOf(r, id))?.stage).toBe('checking')
+    await reportBatchToServer(r.reg, row!.machineId, [
+      {
+        kind: 'machineCommandResult',
+        body: { epoch, id, state: 'succeeded', result: { outcome: 'gone' } },
+      },
+      { kind: 'machineCommandProgress', body: { epoch, id, stage: 'removing' } },
+    ])
+    // The end clears the step; the one after it does not come back.
+    const ended = await recordOf(r, id)
+    expect(ended?.status).toBe('succeeded')
+    expect(ended?.stage).toBeUndefined()
+    const rows = (await r.store.sync.changesSince(before)).filter(
+      (change) => change.entity === 'effect' && change.entityId === effectId,
+    )
+    // Only the result's.
+    expect(rows).toHaveLength(1)
+  })
+
   it('a machine that connects and leaves without taking the free writes nothing for its record', async () => {
     const r = await makeRegistry({ daemon: false })
     const { id: issueId } = await issueWithWorktree(r, 'offline')

@@ -10,6 +10,7 @@
  * Every write here is in the command's own transaction, through the effects repository:
  * - the creation of an `always` command writes the record, `pending` ({@link insertCommandRecord});
  * - a start report that moved the command to `running` claims it ({@link commandStarted});
+ * - a step report of the running command moves its `stage` ({@link commandProgressed});
  * - every end of the command (a result, an expiry, a cancel of an unsent command, a deleted
  *   machine, a replaced daemon database) settles it ({@link commandEnded}), with the failure
  *   code and the text of the kind's declaration ({@link recordEndOf}).
@@ -342,6 +343,24 @@ export async function commandStarted(
   if (effectId === undefined) return
   await systemWrite(store, effectId, async (scope, now) =>
     store.effects.claimCommand(scope, effectId, now),
+  )
+}
+
+/**
+ * A step report of a running command (POD-8017): its record's `stage`. Only a record of the
+ * reporting machine that runs and is at another step moves, with one change-log row; anything
+ * else changes nothing. A command no record asked for is not looked up.
+ */
+export async function commandProgressed(
+  store: SessionStore,
+  machineId: MachineId,
+  commandId: string,
+  stage: string,
+): Promise<void> {
+  const effectId = effectIdOfCommand(commandId)
+  if (effectId === undefined) return
+  await systemWrite(store, effectId, async (scope, now) =>
+    store.effects.stageCommand(scope, effectId, machineId, stage, now),
   )
 }
 

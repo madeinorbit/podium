@@ -801,6 +801,33 @@ const claimCommandEffect = prepared((db, t) =>
 )
 
 /**
+ * A running command's step (POD-8017): the record's `stage`, only on a record of that machine
+ * that runs and is at another step. Nothing changes otherwise, and no change-log row is written.
+ */
+const stageCommandEffect = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.effects)
+      .set({
+        stage: P('stage'),
+        updatedAt: P('now'),
+        revision: sql`${t.effects.revision} + 1`,
+      })
+      .where(
+        inWorkspace(
+          t.effects,
+          idIs(t),
+          live(t),
+          eq(t.effects.machineId, param(t.effects.machineId, 'machineId')),
+          eq(t.effects.status, 'running'),
+          sql`(${t.effects.stage} IS NULL OR ${t.effects.stage} <> ${P('stage')})`,
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
  * A person's cancel of a command-backed record that has not ended: flagged only. The record
  * ends when its command does (a command never handed over ends in the same transaction).
  */
@@ -1219,6 +1246,22 @@ export class EffectsRepository {
    */
   async claimCommand(_scope: WriteScope, id: string, now: number): Promise<EffectRow | undefined> {
     return await this.one(async () => await claimCommandEffect(this.db).all({ id, now }))
+  }
+
+  /**
+   * The step a running command reported (POD-8017), on its record: `undefined` when the record
+   * is not `machineId`'s, does not run, or is at that step already.
+   */
+  async stageCommand(
+    _scope: WriteScope,
+    id: string,
+    machineId: MachineId,
+    stage: string,
+    now: number,
+  ): Promise<EffectRow | undefined> {
+    return await this.one(
+      async () => await stageCommandEffect(this.db).all({ id, machineId, stage, now }),
+    )
   }
 
   /**

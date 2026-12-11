@@ -555,6 +555,7 @@ describe('ownership over the whole registry (6)', () => {
       'conversationScanDiagnostics',
       'foundConversation',
       'gitRefTip',
+      'machineCommandProgress',
       'machineCommandResult',
       'machineCommandStarted',
       'machineDiagnostic',

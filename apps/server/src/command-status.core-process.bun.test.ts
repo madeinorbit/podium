@@ -1,5 +1,5 @@
 /**
- * A machine command's status across Core processes (POD-8015). A closed issue's worktree removal
+ * A machine command's status across Core processes (POD-8015), and its steps (POD-8017). A closed issue's worktree removal
  * is stored by the process that closed it, handed to a daemon connected to another process, and
  * a person waiting on its record (`effects.wait`) through yet another process is answered as soon
  * as the record ends: the record is in the database, written and moved in the command's
@@ -57,7 +57,10 @@ const isFree = (frame: ControlMessage): frame is MachineCommandMessage =>
   frame.type === 'machineCommand' && frame.kind === 'worktree.free'
 
 interface WaitReply {
-  readonly record: { readonly id: string; readonly effect: { readonly status: string } }
+  readonly record: {
+    readonly id: string
+    readonly effect: { readonly status: string; readonly stage?: string }
+  }
   readonly machineOnline: boolean | undefined
 }
 
@@ -110,6 +113,18 @@ test.each([
       now = await client.effects.wait.query({ id: effectId, waitMs: 0 })
     }
     expect(now.record.effect.status).toBe('running')
+
+    // A step of the running command (POD-8017), applied by the process holding the socket, not
+    // the one that created the command, moves the record as every process reads it.
+    await reports.send([
+      { kind: 'machineCommandProgress', body: { epoch: 0, id: command.id, stage: 'checking' } },
+    ])
+    const steppedBy = Date.now() + 10_000
+    while (now.record.effect.stage !== 'checking' && Date.now() < steppedBy) {
+      await delay(50)
+      now = await client.effects.wait.query({ id: effectId, waitMs: 0 })
+    }
+    expect(now.record.effect).toMatchObject({ status: 'running', stage: 'checking' })
 
     // A person waits through process 0; the result reaches the process holding the socket.
     const asked = Date.now()

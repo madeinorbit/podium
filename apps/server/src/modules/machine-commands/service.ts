@@ -52,7 +52,7 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
-import { commandStarted } from './command-status'
+import { commandProgressed, commandStarted, effectIdOfCommand } from './command-status'
 import {
   announceEnded,
   commandEndedContext,
@@ -202,6 +202,22 @@ export class MachineCommandService {
     if (started && opts.endsInBatch !== true) {
       await commandStarted(this.store, this.kinds.get(started.kind), started)
     }
+  }
+
+  /**
+   * A STEP REPORT (POD-8017: a machine report of form value, applied in the report batch's
+   * transaction): the running command's record takes the step as its `stage`. A command no record
+   * asked for costs no statement; a report of another epoch, of a command whose record does not
+   * run, or with the step it is at changes nothing.
+   */
+  async reportProgress(
+    machineId: MachineId,
+    report: MachineReportBody<'machineCommandProgress'>,
+  ): Promise<void> {
+    if (effectIdOfCommand(report.id) === undefined) return
+    const heads = await this.store.machineCommands.heads(machineId, this.now())
+    if (report.epoch !== heads.epoch) return
+    await commandProgressed(this.store, machineId, report.id, report.stage)
   }
 
   /**

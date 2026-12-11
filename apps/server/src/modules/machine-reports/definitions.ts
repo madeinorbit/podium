@@ -33,7 +33,10 @@ export interface MachineReportPorts extends SavedReadingPorts {
   readonly quota: QuotaReports
   readonly checkouts?: Pick<CheckoutsService, 'applyReport'>
   readonly sessions: SessionMachineReports
-  readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
+  readonly machineCommands: Pick<
+    MachineCommandService,
+    'reportStarted' | 'reportProgress' | 'reportResult'
+  >
   /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
   readonly gitRefs?: Pick<GitRefWatch, 'applyTip' | 'tipMoved'>
   /** The machine's own facts: its inventory and served harness descriptors (POD-8005). */
@@ -120,6 +123,13 @@ export const machineCommandStartedReport = define({
           (item.body as { readonly id?: unknown }).id === body.id,
       ),
     }),
+})
+
+/** The step a running command is at (POD-8017), on its effect record. */
+export const machineCommandProgressReport = define({
+  kind: K.machineCommandProgress,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machineCommands.reportProgress(ctx.machineId, body),
 })
 
 export const machineCommandResultReport = define({
@@ -295,6 +305,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionProviderReboundReport,
     sessionEndedReport,
     machineCommandStartedReport,
+    machineCommandProgressReport,
     machineCommandResultReport,
     sessionTitleReport,
     gitRefTipReport,
