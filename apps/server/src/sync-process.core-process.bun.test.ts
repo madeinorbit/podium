@@ -871,13 +871,18 @@ test.each(
 
     await cluster.session(1, { op: 'addRepo', machineId: daemon.machineId, path: '/core-test' })
     const issue = await client.issues.create.mutate({
-      repoPath: '/core-test', title: 'API records', startNow: false,
+      repoPath: '/core-test',
+      title: 'API records',
+      startNow: false,
     })
     await apply('records.issueUserState.edit', {
       id: issueUserStateRowId(userId, asIssueId(issue.id)),
       patch: { readAt: '2026-12-01T00:00:00.000Z' },
     })
-    for (const [kind, entityId] of [['issue', issue.id], ['panel', sessionId]] as const) {
+    for (const [kind, entityId] of [
+      ['issue', issue.id],
+      ['panel', sessionId],
+    ] as const) {
       const id = pinRowId(userId, kind, entityId)
       await apply('records.pin.create', { id, fields: { userId, kind, entityId } })
       await apply('records.pin.remove', { id })
@@ -910,33 +915,46 @@ test.each(
     )
 
     const workflow = await client.workflows.create.mutate({
-      name: 'API records', scope: 'global', instructions: 'x', steps: [],
+      name: 'API records',
+      scope: 'global',
+      instructions: 'x',
+      steps: [],
     })
     await client.workflows.publish.mutate({ revisionId: workflow.revision.id })
     await apply('records.workflowBinding.edit', {
-      id: 'global:', patch: { revisionId: workflow.revision.id },
+      id: 'global:',
+      patch: { revisionId: workflow.revision.id },
     })
 
     // Replacing the live visibility check must still refuse another member's session.
     const other = await cluster.addMember(0, { role: 'member', name: 'other' })
     const privateId = `sess-private-${mintDeviceId('sp_')}`
     await cluster.sessionRow(1, {
-      op: 'seed', row: {
-        sessionId: privateId, machineId: daemon.machineId, status: 'exited',
+      op: 'seed',
+      row: {
+        sessionId: privateId,
+        machineId: daemon.machineId,
+        status: 'exited',
         ownerUserId: other.memberId,
       },
     })
     const forbidden = async (command: string, input: unknown) => {
-      expect(await client.sync.submit.mutate({
-        mutationId: asMutationId(mintDeviceId('mut_')), command, version: 1, input,
-      } as never)).toMatchObject({ outcome: 'rejected' })
+      expect(
+        await client.sync.submit.mutate({
+          mutationId: asMutationId(mintDeviceId('mut_')),
+          command,
+          version: 1,
+          input,
+        } as never),
+      ).toMatchObject({ outcome: 'rejected' })
     }
     await forbidden('records.pin.create', {
       id: pinRowId(userId, 'panel', privateId),
       fields: { userId, kind: 'panel', entityId: privateId },
     })
     await forbidden('records.tabOrder.edit', {
-      id: orderId, patch: { sessionIds: [privateId] },
+      id: orderId,
+      patch: { sessionIds: [privateId] },
     })
     await expectApiDataOnly(cluster)
   } finally {

@@ -55,7 +55,9 @@ export function registerWorkflowBindingRecord(
       if (typeof revisionId !== 'string') return undefined
       const caller = await callerOf(ctx, deps.roleOf)
       if (caller === undefined) return undefined
-      const refused = await deps.services().workflows.targetRefusal(caller, 'assign', { revisionId })
+      const refused = await deps
+        .services()
+        .workflows.targetRefusal(caller, 'assign', { revisionId })
       return refused === undefined
         ? NO_TARGET
         : refuseTarget({ kind: REFUSAL_KINDS[refused.kind], message: refused.message })

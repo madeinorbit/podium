@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/relay.ts`
 
-Runtime modules: 812. Runtime edges: 2451. Cycles: 0.
+Runtime modules: 812. Runtime edges: 2452. Cycles: 0.
 
 ## Verified topological order
 
@@ -1275,7 +1275,7 @@ Runtime modules: 812. Runtime edges: 2451. Cycles: 0.
 | `apps/server/src/modules/records/issue-record.ts` | `apps/server/src/modules/issues/registry.ts`<br>`apps/server/src/modules/issues/sync-write.ts`<br>`apps/server/src/modules/records/generic.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/records/issue-user-state-record.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/issues/sync-write.ts`<br>`apps/server/src/modules/records/generic.ts`<br>`apps/server/src/modules/sync-write/entry.ts` |
 | `apps/server/src/modules/records/machine-record.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/fleet/authz.ts`<br>`apps/server/src/modules/records/generic.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/family.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
-| `apps/server/src/modules/records/register.ts` | `apps/server/src/modules/agent-profiles/records.ts`<br>`apps/server/src/modules/effects/kind-table.ts`<br>`apps/server/src/modules/issues/subscription-record.ts`<br>`apps/server/src/modules/records/effect-record.ts`<br>`apps/server/src/modules/records/issue-record.ts`<br>`apps/server/src/modules/records/issue-user-state-record.ts`<br>`apps/server/src/modules/records/machine-record.ts`<br>`apps/server/src/modules/records/retired-cursor.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/modules/settings/instance-record.ts`<br>`apps/server/src/modules/user-records/records.ts`<br>`apps/server/src/modules/workflows/binding-record.ts` |
+| `apps/server/src/modules/records/register.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/issue-authz.ts`<br>`apps/server/src/modules/agent-profiles/records.ts`<br>`apps/server/src/modules/effects/kind-table.ts`<br>`apps/server/src/modules/issues/subscription-record.ts`<br>`apps/server/src/modules/records/effect-record.ts`<br>`apps/server/src/modules/records/issue-record.ts`<br>`apps/server/src/modules/records/issue-user-state-record.ts`<br>`apps/server/src/modules/records/machine-record.ts`<br>`apps/server/src/modules/records/retired-cursor.ts`<br>`apps/server/src/modules/settings/instance-record.ts`<br>`apps/server/src/modules/user-records/records.ts`<br>`apps/server/src/modules/workflows/binding-record.ts` |
 | `apps/server/src/modules/records/retired-cursor.ts` | `apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/records/session-lifecycle-record.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/modules/records/generic.ts`<br>`apps/server/src/modules/sessions/lifecycle-wish.ts`<br>`apps/server/src/modules/sessions/rename-target-path.ts`<br>`apps/server/src/modules/sessions/session-column-sync-write.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/modules/sync-write/entry.ts`<br>`apps/server/src/modules/sync-write/registry.ts` |
 | `apps/server/src/modules/records/session-record-live.ts` | — |
