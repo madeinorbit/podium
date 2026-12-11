@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/relay.ts`
 
-Runtime modules: 766. Runtime edges: 2209. Cycles: 0.
+Runtime modules: 766. Runtime edges: 2210. Cycles: 0.
 
 ## Verified topological order
 
@@ -1502,7 +1502,7 @@ Runtime modules: 766. Runtime edges: 2209. Cycles: 0.
 | `apps/server/src/store/pending-uploads.ts` | `apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts` |
 | `apps/server/src/store/person-memory.ts` | `apps/server/src/migrations/pg/schema-overrides.ts`<br>`apps/server/src/store/change-log-commit.ts`<br>`apps/server/src/store/conversations/search-pg.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/sync/capture-pg.ts` |
 | `apps/server/src/store/prefix-range.ts` | — |
-| `apps/server/src/store/queued-input.ts` | `apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/machine-commands.ts` |
+| `apps/server/src/store/queued-input.ts` | `apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/machine-commands.ts` |
 | `apps/server/src/store/quota-history.ts` | `apps/server/src/modules/jobs/schedule.ts`<br>`apps/server/src/modules/quota-history/prune-job-refs.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/machine-record-writes.ts`<br>`apps/server/src/sync/capture-pg.ts` |
 | `apps/server/src/store/read-watermarks.ts` | `apps/server/src/store/executor/sync-drizzle.ts` |
 | `apps/server/src/store/repos.ts` | `apps/server/src/repo-id.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/prefix-range.ts`<br>`apps/server/src/sync/capture-pg.ts` |
