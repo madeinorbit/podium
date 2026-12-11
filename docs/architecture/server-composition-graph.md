@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/relay.ts`
 
-Runtime modules: 799. Runtime edges: 2390. Cycles: 0.
+Runtime modules: 799. Runtime edges: 2394. Cycles: 0.
 
 ## Verified topological order
 
@@ -1285,7 +1285,7 @@ Runtime modules: 799. Runtime edges: 2390. Cycles: 0.
 | `apps/server/src/modules/sessions/binding-mint.ts` | — |
 | `apps/server/src/modules/sessions/client-control.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/gateway/client-principal.ts`<br>`apps/server/src/issue-authz.ts`<br>`apps/server/src/modules/perf/principal.ts`<br>`apps/server/src/modules/perf/registry.ts`<br>`apps/server/src/modules/sessions/session-control-policy.ts`<br>`apps/server/src/modules/sessions/session-state/registry.ts`<br>`apps/server/src/store/executor/operation-scope.ts` |
 | `apps/server/src/modules/sessions/clone-start.ts` | `apps/server/src/modules/issues/issue-worktree-end.ts`<br>`apps/server/src/modules/machine-commands/index.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/run-command.ts`<br>`apps/server/src/plain-command-scope.ts`<br>`apps/server/src/store/types.ts` |
-| `apps/server/src/modules/sessions/command-ctx-rows.ts` | `apps/server/src/modules/sessions/command-plane.ts`<br>`apps/server/src/modules/sessions/lifecycle-edits.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sessions/session-revival.ts`<br>`apps/server/src/system-notices.ts` |
+| `apps/server/src/modules/sessions/command-ctx-rows.ts` | `apps/server/src/message-ids.ts`<br>`apps/server/src/modules/messages/writer.ts`<br>`apps/server/src/modules/sessions/command-plane.ts`<br>`apps/server/src/modules/sessions/deliver-command.ts`<br>`apps/server/src/modules/sessions/lifecycle-edits.ts`<br>`apps/server/src/modules/sessions/queued-input-retry.ts`<br>`apps/server/src/modules/sessions/session-gate-rows.ts`<br>`apps/server/src/modules/sessions/session-revival.ts`<br>`apps/server/src/system-notices.ts` |
 | `apps/server/src/modules/sessions/command-ctx.ts` | `apps/server/src/machine-access.ts`<br>`apps/server/src/modules/sessions/command-plane.ts`<br>`apps/server/src/modules/sessions/lifecycle-edits.ts`<br>`apps/server/src/modules/sessions/session-access.ts`<br>`apps/server/src/modules/sessions/session-principal.ts` |
 | `apps/server/src/modules/sessions/command-plane.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/machine-access.ts`<br>`apps/server/src/modules/files/upload-move-refs.ts`<br>`apps/server/src/modules/sessions/inbox.ts`<br>`apps/server/src/modules/sessions/session-access.ts`<br>`apps/server/src/modules/sync-write/legacy-receipt.ts` |
 | `apps/server/src/modules/sessions/concurrency-history.ts` | — |

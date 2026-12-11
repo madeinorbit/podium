@@ -465,8 +465,11 @@ export const SessionDeliverCommandBody = z.object({
 })
 export type SessionDeliverCommandBody = z.infer<typeof SessionDeliverCommandBody>
 
-/** What a `session.deliver` command ends with: the delivery queue's receipt for the row. */
-export const SessionDeliverCommandResult = z.object({ receipt: TurnReceipt })
+/** A driver's queue receipt, or a driverless shell's confirmed raw retry write. */
+export const SessionDeliverCommandResult = z.union([
+  z.object({ receipt: TurnReceipt }),
+  z.object({ shellInput: z.literal('typed') }),
+])
 export type SessionDeliverCommandResult = z.infer<typeof SessionDeliverCommandResult>
 
 /**

@@ -1414,6 +1414,12 @@ export class SessionInbox {
         const rows = await this.deps.queue.list(sessionId)
         const head = rows[0]
         if (!head) return true
+        if (head.inputOrigin === 'auto_continue') {
+          // The row command owns this retry, including when a bind re-arms the shell drain.
+          // Sending it through both paths would type it twice.
+          await this.deps.deliveries?.ensure(sessionId)
+          return true
+        }
         if (blockedReason) {
           await this.reportShellBlocked(session, head, blockedReason)
           return false

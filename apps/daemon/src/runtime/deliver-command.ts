@@ -52,6 +52,10 @@ export const SESSION_DELIVER_CHECK_MS = 500
 export interface SessionDeliverCommandDeps {
   /** The driver handle holding the session; `undefined` while there is none. */
   handle(sessionId: SessionId): Pick<AgentSessionHandle, 'cancelDelivery'> | undefined
+  /** A driverless shell's terminal, null if absent, undefined for an agent session. */
+  shell?(
+    sessionId: SessionId,
+  ): Promise<{ write(bytes: Uint8Array, origin: 'auto_continue'): void } | null | undefined>
   /** Hear every change of a stored agent state, to look again at once. Returns the unsubscribe. */
   onStateChange?(listener: (sessionId: SessionId) => void): () => void
   /** Land one file in the session's upload folder under `source.id`. */
@@ -115,9 +119,14 @@ export function sessionDeliverCommand(
     context: CommandRunContext,
   ): Promise<CommandRunOutcome> => {
     const sessionId = asSessionId(body.sessionId)
-    const ready = await waitForHandle(deps, sessionId, context.signal)
-    if (ready === 'aborted') return { state: 'cancelled' }
-    if (!ready) return failed('not_running')
+    if (context.signal.aborted) return { state: 'cancelled' }
+    const shell = body.origin === 'auto_continue' ? await deps.shell?.(sessionId) : undefined
+    if (shell === null) return failed('not_running')
+    if (shell === undefined) {
+      const ready = await waitForHandle(deps, sessionId, context.signal)
+      if (ready === 'aborted') return { state: 'cancelled' }
+      if (!ready) return failed('not_running')
+    }
 
     // The text and the uploads, read before anything is typed: a read that fails types nothing.
     const read = async (name: string): Promise<Uint8Array | CommandRunOutcome> => {
@@ -135,6 +144,16 @@ export function sessionDeliverCommand(
     }
     const text = await read(SESSION_DELIVER_TEXT_FILE)
     if (!(text instanceof Uint8Array)) return text
+    const decoded = new TextDecoder().decode(text)
+    if (shell !== undefined) {
+      if (context.signal.aborted) return { state: 'cancelled' }
+      // A raw write has no journal to prove a crash did not already type it. Never replay an
+      // ambiguous retry; the command runner replays a completed result from its own journal.
+      if (context.repeated || body.recovery) return failed('unverified')
+      if (decoded !== 'continue' || body.attachments?.length) return failed('unsupported')
+      shell.write(new TextEncoder().encode('continue\r'), 'auto_continue')
+      return { state: 'succeeded', result: { shellInput: 'typed' } }
+    }
     const attachments: StagedAttachmentRef[] = []
     for (const [index, attachment] of (body.attachments ?? []).entries()) {
       if (attachment.path !== undefined) {
@@ -176,7 +195,7 @@ export function sessionDeliverCommand(
       ...(body.held ? { held: body.held } : {}),
       ...(body.deliveryJournal ? { deliveryJournal: body.deliveryJournal } : {}),
       initialPrompt: body.initialPrompt === true,
-      text: new TextDecoder().decode(text),
+      text: decoded,
       origin: body.origin,
       delivery: body.delivery,
       ...(attachments.length ? { attachments } : {}),
@@ -210,7 +229,10 @@ export function sessionRetractCommand(
       return failed(error instanceof Error && error.message ? error.message : 'not_running')
     }
     if ('ok' in answer) {
-      return { state: 'succeeded', result: { withdrawn: true } satisfies SessionRetractCommandResult }
+      return {
+        state: 'succeeded',
+        result: { withdrawn: true } satisfies SessionRetractCommandResult,
+      }
     }
     if (answer.tooLate) {
       return {

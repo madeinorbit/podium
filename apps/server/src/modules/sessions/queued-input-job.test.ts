@@ -82,6 +82,37 @@ afterEach(async () => {
 })
 
 describe('sessions.queued-input', () => {
+  it('retries a shell continue while leaving ordinary shell chat to its terminal drain', async () => {
+    for (const [id, origin] of [
+      ['shell-continue', 'auto_continue'],
+      ['shell-chat', 'controller'],
+    ] as const) {
+      await seed('machine-a', `source-${id}`, 'live', 0)
+      const sessionId = asSessionId(id)
+      const row = await store.sessions.getSession(asSessionId(`source-${id}`))
+      if (!row) throw new Error('the shell fixture was not saved')
+      // Kind is creation identity: a whole-row seed intentionally cannot change it later.
+      await seedSessionRow(store, fixtureWriteScope(), {
+        ...row,
+        id: sessionId,
+        agentKind: 'shell',
+        durableLabel: `label-${id}`,
+      })
+      await store.sync.enqueueMessage({
+        id: `row-${id}`,
+        sessionId,
+        text: 'continue',
+        queuedAt: Date.now(),
+        inputOrigin: origin,
+      })
+    }
+    expect(await store.queuedInput.sessionsAwaitingDelivery('', 10)).toEqual(['shell-continue'])
+    expect((await runJobNow(store.database, kinds, target()))?.outcome).toBe('again')
+    expect(await delivering(['shell-continue', 'shell-chat'])).toEqual({
+      'shell-continue': 'deliver:row-shell-continue:1',
+    })
+  })
+
   it('asks for the oldest row of each running session holding rows, and is due again in a minute', async () => {
     await seed('machine-a', 'live-a', 'live', 3)
     await seed('machine-b', 'starting-b', 'starting', 1)

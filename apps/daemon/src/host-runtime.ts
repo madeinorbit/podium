@@ -1631,6 +1631,19 @@ export async function createDaemonHostRuntime(args: {
       'session.deliver',
       sessionDeliverCommand({
         handle: sessionHandle,
+        shell: async (sessionId) => {
+          if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
+          const terminal = sessions.get(sessionId)?.terminal
+          if (terminal?.kind !== 'headed' || !terminal.live) return null
+          return {
+            write: (bytes, origin) => {
+              ctx.heldSessions?.typed(sessionId)
+              ctx.observers.recordInputOrigin(sessionId, origin)
+              ctx.activity?.input(sessionId, origin, bytes)
+              terminal.write(bytes)
+            },
+          }
+        },
         ...(agentStateOwner
           ? { onStateChange: (listener) => agentStateOwner.onChange((id) => listener(id)) }
           : {}),

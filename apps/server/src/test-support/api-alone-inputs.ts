@@ -27,6 +27,9 @@ export interface ApiAloneFixtures {
   readonly sessionId: string
   /** A second session of that machine whose row says `live` (POD-8187: a lock's other agent). */
   readonly otherSessionId: string
+  /** Shell continuation fixtures: running/parked, with the last turn errored. */
+  readonly erroredShellId: string
+  readonly parkedShellId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -801,6 +804,14 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   'trpc:sessions.continue': [
     { name: 'a running agent whose turn did not error', input: ({ sessionId }) => ({ sessionId }) },
+    {
+      name: 'an errored running shell',
+      input: ({ erroredShellId }) => ({ sessionId: erroredShellId }),
+    },
+    {
+      name: 'an errored parked shell',
+      input: ({ parkedShellId }) => ({ sessionId: parkedShellId }),
+    },
     { name: 'a session that does not exist', input: () => ({ sessionId: ABSENT_SESSION }) },
   ],
   'trpc:sessions.switchCredential': [

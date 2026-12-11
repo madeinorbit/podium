@@ -13,12 +13,15 @@
 import type { TransportTag } from '@podium/commands'
 import type { AgentKind, Capability, SessionId, SessionMeta } from '@podium/model'
 import type { ApiServices } from '../../api-services'
+import { autoContinueMessageId } from '../../message-ids'
 import type { SessionRow, SessionStore } from '../../store'
 import { autoContinueSender } from '../../system-notices'
-import type { MessageWriter } from '../messages/writer'
+import { commitMessages, type MessageWriter } from '../messages/writer'
 import { SessionCommandCtx, type SessionCommandDeps, type WakeTarget } from './command-plane'
+import { ensureDeliverCommands } from './deliver-command'
 import type { SessionWriter } from './lifecycle'
 import { lifecycleEditsFor, rowLifecycleEditParts } from './lifecycle-edits'
+import { enqueueWithRetry } from './queued-input-retry'
 import {
   liveSessionRow,
   rowSessionAccess,
@@ -34,20 +37,20 @@ export interface SessionCommandRowParts {
 }
 
 /**
- * `sessions.continue` from the row (POD-8161): only an agent that is running and whose turn
- * errored is continued, and its continue is a message, one per errored turn, delivered like any
- * other send. A shell has no driver and no errored turn: nothing to continue.
+ * `sessions.continue` from the row: only a running session whose turn errored is continued.
+ * Agents receive a message; a plain shell receives the raw retry through `session.deliver`,
+ * whose daemon owns the PTY. Neither path needs a session object in the requesting process.
  */
 export async function continueOnRows(
   deps: {
-    readonly store: Pick<SessionStore, 'sessions' | 'events'>
+    readonly store: SessionStore
     readonly messages: ApiServices['messages']
   },
   writer: MessageWriter,
   sessionId: SessionId,
 ): Promise<{ ok: boolean; reason?: string }> {
   const row = await liveSessionRow(deps.store, sessionId)
-  if (row === undefined || row.agentKind === 'shell') return { ok: false }
+  if (row === undefined) return { ok: false }
   if (row.status !== 'live' && row.status !== 'starting') return { ok: false }
   const state = row.agentState
   if (state?.phase !== 'errored') return { ok: false }
@@ -55,6 +58,28 @@ export async function continueOnRows(
   // it entered the errored phase.
   const checkpoint = await deps.store.events.runtimeEventCheckpoint(sessionId)
   const erroredTurn = checkpoint ? `epoch:${checkpoint.turnEpoch}` : `since:${state.since}`
+  if (row.agentKind === 'shell') {
+    await commitMessages(writer, async () => {
+      await enqueueWithRetry(deps.store, {
+        id: autoContinueMessageId(sessionId, erroredTurn),
+        sessionId,
+        text: 'continue',
+        queuedAt: Date.now(),
+        inputOrigin: 'auto_continue',
+        principalKind: 'system',
+        principalRef: 'server',
+        delegationRef: null,
+        actorKind: 'system',
+        actorId: 'auto-continue',
+        onBehalfOf: null,
+        sourceMessageId: null,
+        delivery: 'when-ready',
+        attachmentsJson: null,
+      })
+      await ensureDeliverCommands(deps.store, sessionId)
+    })
+    return { ok: true }
+  }
   return await autoContinueSender(deps.messages)(writer, { sessionId, erroredTurn })
 }
 

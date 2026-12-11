@@ -1415,7 +1415,8 @@ describe('oracle: continue (the errored-agent retry)', () => {
    * and, like every agent send since POD-4795, is one durable row: one
    * when-ready `session.deliver` carrying 'continue' with origin
    * 'auto_continue' (no send gate reads the errored phase since POD-4775).
-   * A plain shell keeps the raw keystroke, pinned byte-for-byte below. The
+   * A plain shell keeps the raw keystroke, now ordered as `session.deliver`; its daemon
+   * executor pins the bytes in `apps/daemon/src/runtime/deliver-command.test.ts`. The
    * command's own gate — ONLY when the phase is errored — is unchanged on both.
    */
   it(`${MUST_NOT_CHANGE}: continue of an agent hands 'continue' in the short frame to its driver stamped 'auto_continue', ONLY when the agent phase is errored, and types nothing`, async () => {
@@ -1454,7 +1455,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
   })
 
-  it(`${MUST_NOT_CHANGE}: continue of a plain shell types 'continue' + CR stamped 'auto_continue', and ONLY when the phase is errored`, async () => {
+  it(`${MUST_NOT_CHANGE}: continue of a plain shell orders 'continue' + CR stamped 'auto_continue', and ONLY when the phase is errored`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
@@ -1467,6 +1468,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
 
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: false })
     expect(ptyFrames(o.daemon)).toEqual([])
+    expect(durableSends(o.daemon, sessionId)).toEqual([])
 
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -1474,8 +1476,18 @@ describe('oracle: continue (the errored-agent retry)', () => {
     })
 
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: true })
-    expect(ptyFrames(o.daemon)).toEqual([{ inputOrigin: 'auto_continue', data: 'continue\r' }])
+    const [sent] = await durableSendsOnceHandedOn(o, sessionId, 1)
+    if (!sent) throw new Error('the shell continue was not handed over')
+    expect(sent).toMatchObject({ text: 'continue', origin: 'auto_continue' })
+    expect(ptyFrames(o.daemon)).toEqual([])
     expect(runtimeSends(o.daemon, sessionId)).toEqual([])
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: sent.command.epoch,
+      id: sent.command.id,
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: continue refuses a PARKED session even while its last known phase is errored — a dead PTY would swallow it`, async () => {

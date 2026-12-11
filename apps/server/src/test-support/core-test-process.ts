@@ -792,7 +792,7 @@ process.on('message', (command: CoreTestCommand) => {
     await seedSessionRow(store, fixtureWriteScope(), {
       id: asSessionId(sessionId),
       ownerUserId: asUserId(command.row.ownerUserId ?? owner.id),
-      agentKind: 'claude-code',
+      agentKind: command.row.agentKind ?? 'claude-code',
       cwd: '/core-test',
       title: 'Core test session',
       name: null,
@@ -809,6 +809,7 @@ process.on('message', (command: CoreTestCommand) => {
       archived: false,
       workState: null,
       machineId: asMachineId(machineId),
+      ...(command.row.agentState ? { agentState: command.row.agentState } : {}),
       ...(command.row.issueId ? { issueId: asIssueId(command.row.issueId) } : {}),
       ...(command.row.credentialId
         ? { credentialId: asCredentialId(command.row.credentialId) }

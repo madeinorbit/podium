@@ -5,7 +5,7 @@ import { cp, lstat, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { asMachineId, type MachineId } from '@podium/model'
+import { type AgentKind, type AgentRuntimeState, asMachineId, type MachineId } from '@podium/model'
 import {
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
@@ -176,6 +176,8 @@ export type CoreSessionRowOp =
         sessionId: string
         machineId: string
         status: 'live' | 'starting' | 'exited' | 'hibernated'
+        agentKind?: AgentKind
+        agentState?: AgentRuntimeState
         ownerUserId?: string
         /** A parked agent's conversation (POD-7680). */
         resume?: { kind: string; value: string }

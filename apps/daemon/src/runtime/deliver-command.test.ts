@@ -151,6 +151,63 @@ describe('session.deliver on the daemon', () => {
     expect(kind.onRestart).toBe('repeat')
   })
 
+  it('types exactly continue + CR stamped auto_continue into a driverless shell', async () => {
+    const f = fixture({ holding: false })
+    const typed: { data: string; origin: string }[] = []
+    f.deps.shell = async () => ({
+      write: (bytes, origin) => typed.push({ data: new TextDecoder().decode(bytes), origin }),
+    })
+    const outcome = await sessionDeliverCommand(f.deps).run(
+      body({ origin: 'auto_continue' }),
+      context({ text: text('continue') }),
+    )
+    expect(outcome).toEqual({ state: 'succeeded', result: { shellInput: 'typed' } })
+    expect(typed).toEqual([{ data: 'continue\r', origin: 'auto_continue' }])
+    expect(f.sent).toEqual([])
+  })
+
+  it.each([
+    'restart',
+    'recovery',
+  ] as const)('does not retype an ambiguous shell retry after %s', async (repeat) => {
+    const f = fixture({ holding: false })
+    const write = vi.fn()
+    f.deps.shell = async () => ({ write })
+    const ctx = { ...context({ text: text('continue') }), repeated: repeat === 'restart' }
+    expect(
+      await sessionDeliverCommand(f.deps).run(
+        body({ origin: 'auto_continue', recovery: repeat === 'recovery' }),
+        ctx,
+      ),
+    ).toEqual({ state: 'failed', reason: 'unverified' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('refuses a shell retry with no live terminal without waiting for a driver', async () => {
+    const f = fixture({ holding: false })
+    f.deps.shell = async () => null
+    expect(
+      await sessionDeliverCommand(f.deps).run(
+        body({ origin: 'auto_continue' }),
+        context({ text: text('continue') }),
+      ),
+    ).toEqual({ state: 'failed', reason: 'not_running' })
+    expect(f.sent).toEqual([])
+  })
+
+  it('does not let a shell retry type arbitrary text', async () => {
+    const f = fixture({ holding: false })
+    const write = vi.fn()
+    f.deps.shell = async () => ({ write })
+    expect(
+      await sessionDeliverCommand(f.deps).run(
+        body({ origin: 'auto_continue' }),
+        context({ text: text('something else') }),
+      ),
+    ).toEqual({ state: 'failed', reason: 'unsupported' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
   it('lands a held upload under its own id before the turn, and passes a present path as is', async () => {
     const f = fixture()
     const ctx = context({ text: text('look'), 'upload-1': text('PNGBYTES') })

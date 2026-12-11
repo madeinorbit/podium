@@ -677,6 +677,27 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       op: 'seed',
       row: { sessionId: otherSessionId, machineId: daemon.machineId, status: 'live' },
     })
+    const erroredShellId = `sess-api-alone-${mintDeviceId('as_').slice(3, 15)}`
+    const parkedShellId = `sess-api-alone-${mintDeviceId('ps_').slice(3, 15)}`
+    for (const [id, status] of [
+      [erroredShellId, 'live'],
+      [parkedShellId, 'hibernated'],
+    ] as const) {
+      await world.sessionRow(M, {
+        op: 'seed',
+        row: {
+          sessionId: id,
+          machineId: daemon.machineId,
+          status,
+          agentKind: 'shell',
+          agentState: {
+            phase: 'errored',
+            since: '2026-12-01T00:00:00.000Z',
+            nativeSubagentCount: 0,
+          },
+        },
+      })
+    }
     // A repository on it: the lock rows take their lock in it.
     await world.session(M, { op: 'addRepo', machineId: daemon.machineId, path: '/srv/repo' })
     // THE ISSUES AND SESSIONS OF THE ISSUE WRITES (POD-8156): one issue per case that consumes
@@ -768,6 +789,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       machineId: daemon.machineId,
       sessionId,
       otherSessionId,
+      erroredShellId,
+      parkedShellId,
       columnSessionId,
       issues,
       userId,

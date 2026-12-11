@@ -399,7 +399,7 @@ const WAITS_FOR_RETRY = (view: MachineCommandView): boolean =>
  * calls {@link ensureDeliverCommands}), nor while a saved access stop holds its input.
  */
 async function sessionTakesInput(store: SessionStore, session: SessionRow): Promise<boolean> {
-  if (session.deletedAt || session.archived || session.agentKind === 'shell') return false
+  if (session.deletedAt || session.archived) return false
   if (session.handoffTargetMachineId) return false
   // A start that waits for its repository's clone has no run yet (POD-8115): the clone's end
   // creates the run, then calls {@link ensureDeliverCommands}, so the first prompt follows it.
@@ -440,6 +440,9 @@ export async function ensureDeliverCommands(
     const now = opts.now ?? Date.now()
     let journal: string | null | undefined
     for (const raw of await store.sync.listQueuedMessages(sessionId)) {
+      // Shell chat still drains through its terminal transport. Only the errored-turn retry
+      // is a machine command, so an api process can order it without a daemon link.
+      if (session.agentKind === 'shell' && raw.inputOrigin !== 'auto_continue') return undefined
       if (raw.failureReportedAt !== null) continue
       const { next, tries } = await triesOf(store, sessionId, 'deliver', raw.id)
       const newest = tries[0]
@@ -673,8 +676,20 @@ onCommandEnded(SESSION_DELIVER_KIND, async (command, ctx) => {
   const action = deliverEndAction(command)
   try {
     switch (action) {
-      case 'next':
+      case 'next': {
+        const result = SessionDeliverCommandResult.safeParse(command.result)
+        if (
+          command.state === 'succeeded' &&
+          result.success &&
+          'shellInput' in result.data &&
+          body.origin === 'auto_continue' &&
+          (await store.sessions.getSession(sessionId))?.agentKind === 'shell'
+        ) {
+          // A shell has no driver delivery event: the command's raw PTY write is its end.
+          await store.sync.deleteQueuedMessage(body.rowId)
+        }
         break
+      }
       case 'release':
         // A refusal proves only THIS try typed nothing: a reservation an earlier try took stays.
         if (!body.recovery) await store.sync.releaseQueuedDelivery(body.rowId, body.attempts ?? 0)
@@ -864,12 +879,10 @@ export async function moveWithdrawnMessage(
   to: 'cancelled' | 'typing',
   onlyFrom?: MessageRow['deliveryStatus'],
 ): Promise<void> {
-  const outcome = await commitMessages(
-    writer,
-    async (scope) =>
-      to === 'cancelled'
-        ? await store.messages.markCancelled(scope, messageId, onlyFrom ? { onlyFrom } : {})
-        : await store.messages.markTyping(scope, messageId),
+  const outcome = await commitMessages(writer, async (scope) =>
+    to === 'cancelled'
+      ? await store.messages.markCancelled(scope, messageId, onlyFrom ? { onlyFrom } : {})
+      : await store.messages.markTyping(scope, messageId),
   )
   if (!moved(outcome)) return
   const message = await store.messages.getMessage(messageId)

@@ -15,6 +15,7 @@
  */
 import { expect, test } from 'bun:test'
 import {
+  CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
   DAEMON_LOG_LEVEL_SETTING_KEY,
   MACHINE_SETTINGS_CAPABILITY,
@@ -370,6 +371,59 @@ async function duplicateWorkflowAnswers(harness: ApiAloneHarness): Promise<void>
 }
 
 for (const engine of ENGINES) {
+  test(`${engine}: an api-only process orders an errored shell continue for its machine`, async () => {
+    const harness = await startApiAlone(engine)
+    try {
+      const row = drivenRows().find((row) => row.entry === 'trpc:sessions.continue')
+      if (!row) throw new Error('sessions.continue is not driven')
+      expect(await harness.drive([row])).toEqual([])
+      expect(
+        dataOf(
+          await sendProcedure(harness.a, 'sessions.continue', 'mutation', {
+            sessionId: harness.fixtures.erroredShellId,
+          }),
+        ),
+      ).toEqual({ ok: true })
+      expect(
+        dataOf(
+          await sendProcedure(harness.a, 'sessions.continue', 'mutation', {
+            sessionId: harness.fixtures.parkedShellId,
+          }),
+        ),
+      ).toEqual({ ok: false })
+      expect(harness.liveProblems(await harness.census())).toEqual([])
+      // Only M holds the socket. A committed the row without reaching any live port; M hands
+      // its command over once the daemon says which commands it holds.
+      const socket = await harness.linkDaemon([CAP_MACHINE_COMMANDS_V1])
+      const received = new Promise<ControlMessage>((resolve) => {
+        const onMessage = (raw: WebSocket.RawData) => {
+          const frame = JSON.parse(raw.toString()) as ControlMessage
+          if (frame.type !== 'machineCommand' || frame.kind !== 'session.deliver') return
+          if ((frame.body as { sessionId?: string }).sessionId !== harness.fixtures.erroredShellId)
+            return
+          socket.off('message', onMessage)
+          resolve(frame)
+        }
+        socket.on('message', onMessage)
+      })
+      socket.send(
+        JSON.stringify({
+          type: 'machineCommandsReceived',
+          databaseId: 'shell-continue-test',
+          epoch: 0,
+          mark: 0,
+        }),
+      )
+      expect(await received).toMatchObject({
+        type: 'machineCommand',
+        kind: 'session.deliver',
+        body: { sessionId: harness.fixtures.erroredShellId, origin: 'auto_continue' },
+      })
+    } finally {
+      await harness.close()
+    }
+  }, 180_000)
+
   test(`${engine}: an api process alone holds nothing live, and the harness catches a planted difference`, async () => {
     const started = performance.now()
     const harness = await startApiAlone(engine)
