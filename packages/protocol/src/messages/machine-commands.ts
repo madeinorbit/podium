@@ -795,6 +795,26 @@ export const MachineCommandStartedReport = z.object({
 })
 export type MachineCommandStartedReport = z.infer<typeof MachineCommandStartedReport>
 
+/** The longest step name a running command reports (POD-8017). */
+export const MACHINE_COMMAND_STAGE_MAX_CHARS = 64
+/**
+ * The smallest gap between two steps of one command on the wire (POD-8017): the daemon sends
+ * at most one per command per gap, the newest; one that waits is replaced by a newer one.
+ */
+export const MACHINE_COMMAND_PROGRESS_MIN_GAP_MS = 2000
+
+/**
+ * The body of the `machineCommandProgress` report, a value keyed by the command id (POD-8017):
+ * the step a running command is at ("downloading"), a name its kind declares. Only the newest
+ * must arrive; the server saves it on the command's effect record as its `stage`.
+ */
+export const MachineCommandProgressReport = z.object({
+  epoch: Epoch,
+  id: CommandId,
+  stage: z.string().min(1).max(MACHINE_COMMAND_STAGE_MAX_CHARS),
+})
+export type MachineCommandProgressReport = z.infer<typeof MachineCommandProgressReport>
+
 /** The body of the `machineCommandResult` report, an event: the command has ended. */
 export const MachineCommandResultReport = z.object({
   epoch: Epoch,

@@ -59,6 +59,17 @@ describe('commandStatusText (POD-8015)', () => {
     )
   })
 
+  it('running at a declared step shows its text; an unknown step its name (POD-8017)', () => {
+    const stepped = { ...worktreeFreeStatus, stages: { downloading: 'Downloading on {machine}' } }
+    const at = (stage: string, machineOnline = true) =>
+      commandStatusText(stepped, { ...base, status: 'running', stage, machineOnline }).line
+    expect(at('downloading')).toBe('Downloading on vega')
+    expect(at('downloading', false)).toBe('Downloading on vega; vega is offline')
+    expect(at('verifying')).toBe('Removing the worktree (verifying)')
+    // A step name that is a property of every object is no declared step.
+    expect(at('toString')).toBe('Removing the worktree (toString)')
+  })
+
   it('done: the declaration names the kept branch', () => {
     expect(text({ status: 'succeeded', result: { outcome: 'freed', branch: 'issue/x' } })).toEqual({
       title: 'Remove worktree',

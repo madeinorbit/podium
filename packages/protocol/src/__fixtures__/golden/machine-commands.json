@@ -1725,6 +1725,32 @@
       "encoded": "{\"type\":\"machineCommand\",\"epoch\":1,\"seq\":1,\"after\":1,\"id\":\"id\",\"kind\":\"kind\",\"partition\":\"partition\",\"body\":{\"unknownFixture\":\"body\"},\"runIf\":{\"unknownFixture\":\"runIf\"}}"
     },
     {
+      "schema": "MachineCommandProgressReport",
+      "variant": "minimal",
+      "wire": {
+        "epoch": 1,
+        "id": "id",
+        "stage": "stage"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
+    },
+    {
+      "schema": "MachineCommandProgressReport",
+      "variant": "full",
+      "wire": {
+        "epoch": 1,
+        "id": "id",
+        "stage": "stage"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
+    },
+    {
       "schema": "MachineCommandReportedEnd",
       "variant": "minimal",
       "wire": "succeeded",

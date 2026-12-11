@@ -30,6 +30,12 @@ export interface CommandStatusDeclaration<Result = unknown, Reason extends strin
   readonly title: string
   /** The line while it runs: "Removing the worktree". */
   readonly running: string
+  /**
+   * The steps its daemon handler reports with `context.progress(name)` (POD-8017), each with
+   * the line shown while the command is at it: `{ downloading: 'Downloading the installer' }`.
+   * A step this reader does not know is shown by its name.
+   */
+  readonly stages?: Readonly<Record<string, string>>
   /** The line once it succeeded, from its result. Absent: "Done". */
   readonly done?: (result: Result) => string
   /** Full failure text written by the server, including the reason and what to do. */

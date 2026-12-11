@@ -44,6 +44,7 @@ import {
 } from './inventory'
 import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
+  MachineCommandProgressReport,
   MachineCommandResultReport,
   MachineCommandStartedReport,
 } from './machine-commands'
@@ -264,6 +265,16 @@ export const MACHINE_REPORT_KINDS = {
     kind: 'machineCommandStarted',
     form: 'event',
     body: MachineCommandStartedReport,
+  }),
+  /**
+   * The step a running machine command is at (POD-8017), keyed by the command id: at most one
+   * per command per 2 seconds (`MACHINE_COMMAND_PROGRESS_MIN_GAP_MS`), none after its end.
+   */
+  machineCommandProgress: machineReportKind({
+    kind: 'machineCommandProgress',
+    form: 'value',
+    body: MachineCommandProgressReport,
+    maxBytes: 1024,
   }),
   /** A machine command ended (POD-7688): its result may itself be 64 KiB, plus its reason. */
   machineCommandResult: machineReportKind({

@@ -69,6 +69,23 @@ function safely<T>(read: () => T): T | undefined {
   }
 }
 
+/**
+ * The line of a running command (POD-8017): the text its kind declares for the step it is at;
+ * a step this reader does not know, by its name after the running line; no step, the running
+ * line.
+ */
+function runningLine(
+  view: AnyCommandStatus | undefined,
+  running: string,
+  input: CommandStatusInput,
+): string {
+  const stage = input.stage
+  if (!stage) return running
+  const declared =
+    view?.stages !== undefined && Object.hasOwn(view.stages, stage) ? view.stages[stage] : undefined
+  return declared !== undefined ? withMachine(declared, input.machineName) : `${running} (${stage})`
+}
+
 export function commandStatusText(
   view: AnyCommandStatus | undefined,
   input: CommandStatusInput,
@@ -114,8 +131,7 @@ export function commandStatusText(
       if (input.cancelRequested) return { title, line: `Cancelling…${offline}`, tone: 'running' }
       // A running line may name the machine (`machine.uninstall`: "Sent to {machine}…").
       const running = withMachine(view?.running ?? 'Running', input.machineName)
-      const stage = input.stage ? ` (${input.stage})` : ''
-      return { title, line: `${running}${stage}${offline}`, tone: 'running' }
+      return { title, line: `${runningLine(view, running, input)}${offline}`, tone: 'running' }
     }
     case 'succeeded': {
       const done =
