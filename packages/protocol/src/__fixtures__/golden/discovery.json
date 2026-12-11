@@ -21,24 +21,6 @@
       "encoded": "\"status\""
     },
     {
-      "schema": "RepoChangeOp",
-      "variant": "minimal",
-      "wire": "worktreeAdd",
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "\"worktreeAdd\""
-    },
-    {
-      "schema": "RepoChangeOp",
-      "variant": "full",
-      "wire": "worktreeAdd",
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "\"worktreeAdd\""
-    },
-    {
       "schema": "RepoOp",
       "variant": "minimal",
       "wire": "status",
@@ -55,67 +37,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "\"status\""
-    },
-    {
-      "schema": "RepoOpRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "repoOpRequest",
-        "requestId": "requestId",
-        "op": "worktreeAdd",
-        "cwd": "cwd"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"worktreeAdd\",\"cwd\":\"cwd\"}"
-    },
-    {
-      "schema": "RepoOpRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "repoOpRequest",
-        "requestId": "requestId",
-        "op": "worktreeAdd",
-        "cwd": "cwd",
-        "args": {
-          "args.key": "args.args.key"
-        },
-        "repoRoot": "repoRoot",
-        "worktreeRoot": "worktreeRoot"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"worktreeAdd\",\"cwd\":\"cwd\",\"args\":{\"args.key\":\"args.args.key\"},\"repoRoot\":\"repoRoot\",\"worktreeRoot\":\"worktreeRoot\"}"
-    },
-    {
-      "schema": "RepoOpResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "repoOpResult",
-        "requestId": "requestId",
-        "ok": true,
-        "output": "output"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpResult\",\"requestId\":\"requestId\",\"ok\":true,\"output\":\"output\"}"
-    },
-    {
-      "schema": "RepoOpResultMessage",
-      "variant": "full",
-      "wire": {
-        "type": "repoOpResult",
-        "requestId": "requestId",
-        "ok": true,
-        "output": "output"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpResult\",\"requestId\":\"requestId\",\"ok\":true,\"output\":\"output\"}"
     }
   ]
 }

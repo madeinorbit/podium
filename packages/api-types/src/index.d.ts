@@ -2343,7 +2343,7 @@ type Output_interactions_answer = ({
     ordered?: true | undefined;
 });
 type Output_issues_action = {
-    issue: _podium_model.IssueUserOverlay & Omit<{
+    readonly issue: _podium_model.IssueUserOverlay & Omit<{
         acceptance?: string | undefined;
         activityNotes?: string | undefined;
         agentProfileId?: string | undefined;
@@ -2669,8 +2669,10 @@ type Output_issues_action = {
         repoPath: string;
         worktreePath: null | string;
     };
-    ok: boolean;
-    output: string;
+    readonly ok: boolean;
+    readonly output: string;
+    readonly recordId: string;
+    readonly waiting?: true | undefined;
 };
 type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     acceptance?: string | undefined;
@@ -3326,6 +3328,336 @@ type Output_issues_answerQuestion = {
         repoPath: string;
         worktreePath: null | string;
     };
+};
+type Output_issues_cleanup = {
+    issue: _podium_model.IssueUserOverlay & Omit<{
+        acceptance?: string | undefined;
+        activityNotes?: string | undefined;
+        agentProfileId?: string | undefined;
+        archived: boolean;
+        asked?: undefined | {
+            at?: string | undefined;
+            attribution?: undefined | {
+                actor: {
+                    id: string & z.BRAND<"AgentIdentityId">;
+                    kind: "agent";
+                } | {
+                    id: string & z.BRAND<"MachineId">;
+                    kind: "machine";
+                } | {
+                    id: string & z.BRAND<"UserId">;
+                    kind: "user";
+                } | {
+                    job: string;
+                    kind: "system";
+                };
+                onBehalfOf: (string & z.BRAND<"UserId">) | null;
+            };
+            by?: (string & z.BRAND<"SessionId">) | undefined;
+            options?: string[] | undefined;
+            question: string;
+        };
+        assignee?: (string & z.BRAND<"UserId">) | undefined;
+        audience: "agent" | "human";
+        blockedByNotes: string[];
+        branch?: string | undefined;
+        brief?: string | undefined;
+        closedAt?: string | undefined;
+        closedReason?: string | undefined;
+        coordinatorSessionId?: (string & z.BRAND<"SessionId">) | undefined;
+        createdAt: string;
+        createdBy: {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        defaultAgent: string;
+        defaultEffort: string;
+        defaultModel: string;
+        deferUntil?: string | undefined;
+        deletedAt?: string | undefined;
+        dependencyNote?: string | undefined;
+        description: {
+            opsTail?: undefined | unknown[];
+            revision?: number | undefined;
+            value: string;
+        };
+        dueAt?: string | undefined;
+        duplicateOf?: (string & z.BRAND<"IssueId">) | undefined;
+        estimateMin?: number | undefined;
+        id: string & z.BRAND<"IssueId">;
+        intentOrigin: "agent" | "human";
+        isDraftVessel: boolean;
+        labels: string[];
+        landedAt?: string | undefined;
+        landedSha?: string | undefined;
+        lastLifecycleActor?: undefined | {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        legacyAssignee?: string | undefined;
+        linearId?: string | undefined;
+        linearIdentifier?: string | undefined;
+        linearUrl?: string | undefined;
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        needsHuman: boolean;
+        notesUpdatedAt?: string | undefined;
+        owner: string & z.BRAND<"UserId">;
+        panel?: undefined | {
+            artifacts: {
+                addedAt: string;
+                artifactId?: (string & z.BRAND<"ArtifactId">) | undefined;
+                chatUploadId?: string | undefined;
+                chatUploadOwner?: string | undefined;
+                entry?: string | undefined;
+                files?: undefined | {
+                    path: string;
+                    size: number;
+                }[];
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                path: string;
+                position?: number | undefined;
+                sourceKind?: "creation-attachment" | "terminal-evidence" | undefined;
+                sourcePaths?: string[] | undefined;
+                title?: string | undefined;
+                tracking?: "tracked" | "unknown" | "untracked" | undefined;
+                untrackedPaths?: string[] | undefined;
+            }[];
+            deferred: {
+                addedAt: string;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+            todos: {
+                done: boolean;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+        };
+        parentBranch: string;
+        parentId?: (string & z.BRAND<"IssueId">) | undefined;
+        prUrl?: string | undefined;
+        priority: number;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        revision?: number | undefined;
+        seq: number;
+        sortKey?: string | undefined;
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
+        startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        suggestedReason?: string | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
+        supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
+        title: string;
+        type: "decision" | "phase" | "task";
+        updatedAt: string;
+        visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
+        worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
+    }, "asked" | "branch" | "createdBy" | "description" | "intentOrigin" | "isDraftVessel" | "lastLifecycleActor" | "owner" | "visibility" | "worktreePath"> & Omit<{
+        acceptance?: string | undefined;
+        activityNotes?: string | undefined;
+        agentProfileId?: string | undefined;
+        archived: boolean;
+        asked?: undefined | {
+            at?: string | undefined;
+            attribution?: undefined | {
+                actor: {
+                    id: string & z.BRAND<"AgentIdentityId">;
+                    kind: "agent";
+                } | {
+                    id: string & z.BRAND<"MachineId">;
+                    kind: "machine";
+                } | {
+                    id: string & z.BRAND<"UserId">;
+                    kind: "user";
+                } | {
+                    job: string;
+                    kind: "system";
+                };
+                onBehalfOf: (string & z.BRAND<"UserId">) | null;
+            };
+            by?: (string & z.BRAND<"SessionId">) | undefined;
+            options?: string[] | undefined;
+            question: string;
+        };
+        assignee?: (string & z.BRAND<"UserId">) | undefined;
+        audience: "agent" | "human";
+        blockedByNotes: string[];
+        branch?: string | undefined;
+        brief?: string | undefined;
+        closedAt?: string | undefined;
+        closedReason?: string | undefined;
+        coordinatorSessionId?: (string & z.BRAND<"SessionId">) | undefined;
+        createdAt: string;
+        createdBy: {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        defaultAgent: string;
+        defaultEffort: string;
+        defaultModel: string;
+        deferUntil?: string | undefined;
+        deletedAt?: string | undefined;
+        dependencyNote?: string | undefined;
+        description: {
+            opsTail?: undefined | unknown[];
+            revision?: number | undefined;
+            value: string;
+        };
+        dueAt?: string | undefined;
+        duplicateOf?: (string & z.BRAND<"IssueId">) | undefined;
+        estimateMin?: number | undefined;
+        id: string & z.BRAND<"IssueId">;
+        intentOrigin: "agent" | "human";
+        isDraftVessel: boolean;
+        labels: string[];
+        landedAt?: string | undefined;
+        landedSha?: string | undefined;
+        lastLifecycleActor?: undefined | {
+            actor: {
+                id: string & z.BRAND<"AgentIdentityId">;
+                kind: "agent";
+            } | {
+                id: string & z.BRAND<"MachineId">;
+                kind: "machine";
+            } | {
+                id: string & z.BRAND<"UserId">;
+                kind: "user";
+            } | {
+                job: string;
+                kind: "system";
+            };
+            onBehalfOf: (string & z.BRAND<"UserId">) | null;
+        };
+        legacyAssignee?: string | undefined;
+        linearId?: string | undefined;
+        linearIdentifier?: string | undefined;
+        linearUrl?: string | undefined;
+        machineId?: (string & z.BRAND<"MachineId">) | undefined;
+        needsHuman: boolean;
+        notesUpdatedAt?: string | undefined;
+        owner: string & z.BRAND<"UserId">;
+        panel?: undefined | {
+            artifacts: {
+                addedAt: string;
+                artifactId?: (string & z.BRAND<"ArtifactId">) | undefined;
+                chatUploadId?: string | undefined;
+                chatUploadOwner?: string | undefined;
+                entry?: string | undefined;
+                files?: undefined | {
+                    path: string;
+                    size: number;
+                }[];
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                path: string;
+                position?: number | undefined;
+                sourceKind?: "creation-attachment" | "terminal-evidence" | undefined;
+                sourcePaths?: string[] | undefined;
+                title?: string | undefined;
+                tracking?: "tracked" | "unknown" | "untracked" | undefined;
+                untrackedPaths?: string[] | undefined;
+            }[];
+            deferred: {
+                addedAt: string;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+            todos: {
+                done: boolean;
+                id?: (string & z.BRAND<"IssuePanelItemId">) | undefined;
+                issueId?: (string & z.BRAND<"IssueId">) | undefined;
+                position?: number | undefined;
+                text: string;
+            }[];
+        };
+        parentBranch: string;
+        parentId?: (string & z.BRAND<"IssueId">) | undefined;
+        prUrl?: string | undefined;
+        priority: number;
+        repoId?: (string & z.BRAND<"RepoId">) | undefined;
+        revision?: number | undefined;
+        seq: number;
+        sortKey?: string | undefined;
+        stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
+        startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        suggestedReason?: string | undefined;
+        suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
+        supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
+        title: string;
+        type: "decision" | "phase" | "task";
+        updatedAt: string;
+        visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
+        worktreePath?: string | undefined;
+        worktreePending?: true | undefined;
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+        assigneeName?: string;
+        blocked: boolean;
+        branch: null | string;
+        childCount: number;
+        childDoneCount: number;
+        commentCount: number;
+        deferred: boolean;
+        dependents: _podium_model.IssueDepWire[];
+        deps: _podium_model.IssueDepWire[];
+        description: string;
+        displayRef: string;
+        draft: boolean;
+        gitState?: _podium_model.IssueGitState;
+        humanQuestion?: string;
+        humanQuestionAskedAt?: string;
+        humanQuestionAskedBy?: _podium_model.SessionId;
+        humanQuestionOptions?: string[];
+        origin: _podium_model.IssueProjection["intentOrigin"];
+        prefix?: string;
+        ready: boolean;
+        repoPath: string;
+        worktreePath: null | string;
+    };
+    ok: boolean;
+    output: string;
 };
 type Output_issues_comments = Array<{
     author: string;
@@ -6821,7 +7153,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 id: string;
             };
-            output: Output_issues_action;
+            output: Output_issues_cleanup;
             meta: unknown;
         }>;
         "clearNeedsHuman": TRPC.TRPCMutationProcedure<{

@@ -1640,6 +1640,121 @@
       "encoded": "{\"outcome\":\"removed\",\"freedBytes\":1,\"error\":\"error\"}"
     },
     {
+      "schema": "IssueGitCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "IssueGitCommandResult",
+      "variant": "full",
+      "wire": {
+        "output": "output",
+        "truncated": true,
+        "head": "head",
+        "prUrl": "prUrl",
+        "prExisted": true,
+        "landedSha": "landedSha",
+        "alreadyLanded": true,
+        "rebased": true,
+        "rebaseSkipped": "off",
+        "currentBranch": "currentBranch",
+        "lockFile": "lockFile"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"output\":\"output\",\"truncated\":true,\"head\":\"head\",\"prUrl\":\"prUrl\",\"prExisted\":true,\"landedSha\":\"landedSha\",\"alreadyLanded\":true,\"rebased\":true,\"rebaseSkipped\":\"off\",\"currentBranch\":\"currentBranch\",\"lockFile\":\"lockFile\"}"
+    },
+    {
+      "schema": "IssueMergeCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "autoRebase": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true}"
+    },
+    {
+      "schema": "IssueMergeCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch",
+        "autoRebase": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true}"
+    },
+    {
+      "schema": "IssuePrCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssuePrCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssueRebaseCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
+      "schema": "IssueRebaseCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "worktreePath": "worktreePath",
+        "parentBranch": "parentBranch"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"worktreePath\":\"worktreePath\",\"parentBranch\":\"parentBranch\"}"
+    },
+    {
       "schema": "LoginRemoveCommandBody",
       "variant": "minimal",
       "wire": {
@@ -2719,51 +2834,34 @@
       "schema": "SessionDeliverCommandResult",
       "variant": "full/arm1",
       "wire": {
-        "receipt": {
-          "outcome": "queued",
-          "position": 2,
-          "deliveredAs": "queue",
-          "at": "2026-01-02T03:04:05.000Z"
-        }
+        "shellInput": "typed"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"receipt\":{\"outcome\":\"queued\",\"position\":2,\"deliveredAs\":\"queue\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+      "encoded": "{\"shellInput\":\"typed\"}"
     },
     {
       "schema": "SessionDeliverCommandResult",
       "variant": "full/arm2",
       "wire": {
-        "receipt": {
-          "outcome": "refused",
-          "refusal": {
-            "reason": "unsupported",
-            "detail": "receipt.refusal.detail",
-            "cause": "rejected-by-agent"
-          }
-        }
+        "shellInput": "typed"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"receipt\":{\"outcome\":\"refused\",\"refusal\":{\"reason\":\"unsupported\",\"detail\":\"receipt.refusal.detail\",\"cause\":\"rejected-by-agent\"}}}"
+      "encoded": "{\"shellInput\":\"typed\"}"
     },
     {
       "schema": "SessionDeliverCommandResult",
       "variant": "full/arm3",
       "wire": {
-        "receipt": {
-          "outcome": "unverified",
-          "deliveredAs": "steer",
-          "verificationWindowMs": 4,
-          "at": "2026-01-02T03:04:05.000Z"
-        }
+        "shellInput": "typed"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"receipt\":{\"outcome\":\"unverified\",\"deliveredAs\":\"steer\",\"verificationWindowMs\":4,\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+      "encoded": "{\"shellInput\":\"typed\"}"
     },
     {
       "schema": "SessionDriverRefusalResult",
