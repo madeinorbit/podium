@@ -7,12 +7,15 @@ import {
   type TranscriptRecordMapper,
 } from '@podium/harness/store'
 import type { AgentKind, MachineId, ResumeRef, TranscriptItem, WorkspaceId } from '@podium/model'
+import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import { MirrorService, PartedLake } from '@podium/sync'
 import type { ConversationsRepository } from '../../store/conversations'
-import { type DaemonRequestPort, daemonRequestKind } from '../daemon-request'
+import { MachineQueryRefused, type MachineQueryService } from '../machine-queries'
+import { defineQueryKind } from '../machine-queries/kinds'
 import { TranscriptIndexer } from './transcript-indexer'
 
-const READ_TIMEOUT_MS = 10_000
+// Only the mirror asks it, as server code, with a path from recorded discovery evidence.
+defineQueryKind({ kind: K.transcriptMirrorRead })
 
 interface MirrorReadReply {
   data: string
@@ -24,19 +27,9 @@ interface MirrorReadReply {
 }
 
 /** What an abandoned (disposed) ranged read resolves to. The mirror turns any
- *  `error` into a throw, and its own disposed flag then swallows it silently. */
+ *  `error` into a throw, and its own disposed flag then swallows it silently. A refused
+ *  read has the same shape with the refusal's reason as its `error`. */
 const DISPOSED_READ: MirrorReadReply = { data: '', fileSize: 0, eof: false, error: 'disposed' }
-
-/** The mirror's ranged-read request family (POD-318). One prefix, one result
- *  type, one registry — see `modules/daemon-request.ts`. */
-const MIRROR_READ = daemonRequestKind<{
-  data: string
-  fileSize: number
-  eof: boolean
-  device?: string
-  inode?: string
-  error?: string
-}>('mr')
 
 /**
  * Where the lake keeps its parts: the workspace's blob store and its id
@@ -56,22 +49,9 @@ export interface LakeReadSession {
   resume?: ResumeRef | undefined
 }
 
-export interface TranscriptLakeDeps {
+/** What the lake's reads need: its rows and the harness grammars. */
+export interface TranscriptLakeReadDeps {
   store: ConversationsRepository
-  now(): number
-  /**
-   * The ONE daemon-RPC correlator (POD-318), taken as the broker's own exported
-   * port rather than re-declared here.
-   *
-   * This used to be a structural COPY of a six-argument `daemonRequest` function
-   * type — the same port written out again in `hosts/service.ts` and implemented
-   * a third time in `machines/rpc.ts` (inventory §6.5 rule 1). The copy is also
-   * what forced the pending map below to exist: a function type that hands back
-   * a resolver can only work if the caller owns the registry. Depending on the
-   * port instead puts the registry, the timeout AND the answering-machine check
-   * (POD-1175) in the broker, and leaves this owner with just the read.
-   */
-  daemonRequest: DaemonRequestPort
   /**
    * Resolve a session's adapter grammar parse function by harness kind — the
    * Store's grammar parameter for lake reads (POD-4471). Injected so the lake
@@ -95,119 +75,27 @@ export interface TranscriptLakeDeps {
   ): Promise<{ agentKind: AgentKind } | undefined>
 }
 
+export interface TranscriptLakeDeps extends TranscriptLakeReadDeps {
+  now(): number
+  /**
+   * How the mirror asks a machine for a byte range: the `transcript.mirror-read` machine
+   * query (POD-8163), over this process's link or through its link holder. A refusal is a
+   * read with an `error`, which the mirror backs off on.
+   */
+  queries: Pick<MachineQueryService, 'ask'>
+}
+
 /**
- * Transcript lake + byte-verbatim mirror. MirrorService's watchdog pacing is
- * consumed unchanged; this owner only supplies its repositories and hooks.
+ * THE LAKE'S READS (POD-8163): the mirrored copy of a session's transcript, read from the
+ * lake's rows and parts in any process. No loop, no daemon link: an api process serves a
+ * transcript from it when the machine is offline, as the machine process does.
  */
-export class TranscriptLake {
-  private readonly mirror?: MirrorService
-  private readonly lake?: PartedLake
-  private readonly indexer?: TranscriptIndexer
-  /** Resolvers for ranged reads still outstanding against a daemon. */
-  private readonly outstandingReads = new Set<(result: MirrorReadReply) => void>()
-  private stopped = false
-
+export class TranscriptLakeReads {
   constructor(
-    private readonly deps: TranscriptLakeDeps,
-    options: { transcriptLake?: TranscriptLakeStorage } = {},
-  ) {
-    if (!options.transcriptLake) return
-    const lake =
-      options.transcriptLake.lake ??
-      new PartedLake(options.transcriptLake.blobs, options.transcriptLake.workspaceId)
-    this.lake = lake
-    const indexer = new TranscriptIndexer({
-      mirror: deps.store.mirror,
-      index: deps.store.transcriptIndex,
-      readItems: async (machineId, nativeId, from, to, windowBytes) =>
-        await this.readIndexItems(machineId, nativeId, from, to, windowBytes),
-    })
-    this.indexer = indexer
-    this.mirror = new MirrorService(
-      deps.store.mirror,
-      lake,
-      async (machineId, request) => await this.read(machineId, request),
-      deps.now,
-      {
-        onBytes: async (machineId, nativeId) => await indexer.onBytes(machineId, nativeId),
-        onTruncate: async (machineId, nativeId) => await indexer.onTruncate(machineId, nativeId),
-        onIncarnation: async (machineId, nativeId) =>
-          await indexer.onIncarnation(machineId, nativeId),
-      },
-    )
-  }
-
-  /**
-   * Whether this lake actually mirrors.
-   *
-   * `false` is the deliberate no-op shape: a deployment that set
-   * `transcriptLake: 'off'` (PDM-26), or a test that constructed the registry
-   * without a lake dir. Exposed so "mirroring is off here" is a fact something
-   * can assert on rather than an absence of traffic to notice.
-   */
-  get mirroring(): boolean {
-    return this.mirror !== undefined
-  }
-
-  /**
-   * Stop every paced loop this lake owns, and abandon the ranged reads it is
-   * waiting on, BEFORE the store closes underneath them.
-   *
-   * The abandonment is the part that is easy to leave out and expensive to
-   * omit. A ranged read sits in the daemon-request broker until its 10s timeout;
-   * at shutdown the daemon has already detached, so nothing will ever answer it.
-   * Left alone, the mirror's drain woke ten seconds after a "clean" stop, tried
-   * to write backoff state to a closed SQLite handle and logged the failure —
-   * the process had reported success and then complained about itself
-   * afterwards (POD-1390). Resolving them here collapses that window to zero;
-   * the broker's own timer is unref'd, so its later expiry costs nothing.
-   */
-  dispose(): void {
-    if (this.stopped) return
-    this.stopped = true
-    this.mirror?.dispose()
-    this.indexer?.dispose()
-    for (const abandon of [...this.outstandingReads]) abandon(DISPOSED_READ)
-    this.outstandingReads.clear()
-  }
-
-  /** Ranged reads still waiting on a daemon — a shutdown/test seam in the same
-   *  spirit as MirrorService.settled(), not API. A clean stop drives this to
-   *  zero synchronously; left running, each entry lingers for the full read
-   *  timeout with a store write queued behind it. */
-  get pendingReads(): number {
-    return this.outstandingReads.size
-  }
-
-  /** {@link pendingReads} as a call, for the memory service that reaches this lake by a port. */
-  pendingReadCount(): number {
-    return this.pendingReads
-  }
-
-  /**
-   * Fence transcript-lake writes and wait for every current mirror drain to
-   * settle. Queued and newly dirtied segments remain armed for an abort path.
-   */
-  async pauseMirroring(): Promise<void> {
-    if (this.stopped) return
-    await this.mirror?.pause()
-  }
-
-  /**
-   * Lift the transfer-snapshot fence and restart all mirror work accumulated
-   * while paused. Safe as a no-op when mirroring is disabled or disposed.
-   */
-  async resumeMirroring(): Promise<void> {
-    if (this.stopped) return
-    await this.mirror?.resume()
-  }
-
-  async triggerSweep(machineId: MachineId): Promise<void> {
-    if (this.stopped) return
-    if (!this.mirror) return
-    await this.mirror.enqueueDirty(machineId)
-    await this.indexer?.backfillMachine(machineId)
-  }
+    private readonly deps: TranscriptLakeReadDeps,
+    /** Absent under `transcriptLake: 'off'`: nothing is mirrored, so nothing is read. */
+    private readonly lake: PartedLake | undefined,
+  ) {}
 
   async pathHint(
     machineId: MachineId,
@@ -231,7 +119,7 @@ export class TranscriptLake {
   > {
     const nativeId = session.resume?.value
     const lake = this.lake
-    if (!this.mirror || !lake || !nativeId) return undefined
+    if (!lake || !nativeId) return undefined
     const { machineId } = session
     const liveCursor = async () => await this.deps.store.mirror.mirrorCursor(machineId, nativeId)
     const incarnations = await this.deps.store.mirror.incarnations(machineId, nativeId)
@@ -296,7 +184,7 @@ export class TranscriptLake {
     windowBytes: number,
   ): Promise<{ items: TranscriptItem[]; consumed: number } | undefined> {
     const lake = this.lake
-    if (!this.mirror || !lake) return undefined
+    if (!lake) return undefined
     const session = await this.deps
       .findSessionByNativeId(machineId, nativeId)
       .catch(() => undefined)
@@ -317,14 +205,127 @@ export class TranscriptLake {
       windowBytes,
     )
   }
+}
+
+/**
+ * Transcript lake + byte-verbatim mirror. MirrorService's watchdog pacing is
+ * consumed unchanged; this owner only supplies its repositories and hooks.
+ */
+export class TranscriptLake {
+  private readonly mirror?: MirrorService
+  private readonly indexer?: TranscriptIndexer
+  /** The lake's reads, which any process may make (POD-8163). */
+  readonly reads: TranscriptLakeReads
+  /** Resolvers for ranged reads still outstanding against a daemon. */
+  private readonly outstandingReads = new Set<(result: MirrorReadReply) => void>()
+  /** Cancels the ranged reads still asked of a machine when the lake stops. */
+  private readonly stop = new AbortController()
+  private stopped = false
+
+  constructor(
+    private readonly deps: TranscriptLakeDeps,
+    options: { transcriptLake?: TranscriptLakeStorage } = {},
+  ) {
+    const lake = transcriptLakeParts(options.transcriptLake)
+    const reads = new TranscriptLakeReads(deps, lake)
+    this.reads = reads
+    if (!lake) return
+    const indexer = new TranscriptIndexer({
+      mirror: deps.store.mirror,
+      index: deps.store.transcriptIndex,
+      readItems: async (machineId, nativeId, from, to, windowBytes) =>
+        await reads.readIndexItems(machineId, nativeId, from, to, windowBytes),
+    })
+    this.indexer = indexer
+    this.mirror = new MirrorService(
+      deps.store.mirror,
+      lake,
+      async (machineId, request) => await this.read(machineId, request),
+      deps.now,
+      {
+        onBytes: async (machineId, nativeId) => await indexer.onBytes(machineId, nativeId),
+        onTruncate: async (machineId, nativeId) => await indexer.onTruncate(machineId, nativeId),
+        onIncarnation: async (machineId, nativeId) =>
+          await indexer.onIncarnation(machineId, nativeId),
+      },
+    )
+  }
+
+  /**
+   * Whether this lake actually mirrors.
+   *
+   * `false` is the deliberate no-op shape: a deployment that set
+   * `transcriptLake: 'off'` (PDM-26), or a test that constructed the registry
+   * without a lake dir. Exposed so "mirroring is off here" is a fact something
+   * can assert on rather than an absence of traffic to notice.
+   */
+  get mirroring(): boolean {
+    return this.mirror !== undefined
+  }
+
+  /**
+   * Stop every paced loop this lake owns, and abandon the ranged reads it is
+   * waiting on, BEFORE the store closes underneath them.
+   *
+   * The abandonment is the part that is easy to leave out and expensive to
+   * omit. A ranged read waits on its machine query for up to its 10s limit; at
+   * shutdown the daemon has already detached, so nothing will ever answer it.
+   * Left alone, the mirror's drain woke ten seconds after a "clean" stop, tried
+   * to write backoff state to a closed SQLite handle and logged the failure —
+   * the process had reported success and then complained about itself
+   * afterwards (POD-1390). Resolving them here collapses that window to zero,
+   * and the queries still waiting are cancelled.
+   */
+  dispose(): void {
+    if (this.stopped) return
+    this.stopped = true
+    this.mirror?.dispose()
+    this.indexer?.dispose()
+    for (const abandon of [...this.outstandingReads]) abandon(DISPOSED_READ)
+    this.outstandingReads.clear()
+    this.stop.abort()
+  }
+
+  /** Ranged reads still waiting on a daemon — a shutdown/test seam in the same
+   *  spirit as MirrorService.settled(), not API. A clean stop drives this to
+   *  zero synchronously; left running, each entry lingers for the full read
+   *  timeout with a store write queued behind it. */
+  get pendingReads(): number {
+    return this.outstandingReads.size
+  }
+
+  /**
+   * Fence transcript-lake writes and wait for every current mirror drain to
+   * settle. Queued and newly dirtied segments remain armed for an abort path.
+   */
+  async pauseMirroring(): Promise<void> {
+    if (this.stopped) return
+    await this.mirror?.pause()
+  }
+
+  /**
+   * Lift the transfer-snapshot fence and restart all mirror work accumulated
+   * while paused. Safe as a no-op when mirroring is disabled or disposed.
+   */
+  async resumeMirroring(): Promise<void> {
+    if (this.stopped) return
+    await this.mirror?.resume()
+  }
+
+  async triggerSweep(machineId: MachineId): Promise<void> {
+    if (this.stopped) return
+    if (!this.mirror) return
+    await this.mirror.enqueueDirty(machineId)
+    await this.indexer?.backfillMachine(machineId)
+  }
 
   private async read(
     machineId: MachineId,
     request: { path: string; offset: number; maxBytes: number },
   ): Promise<MirrorReadReply> {
     if (this.stopped) return await Promise.resolve(DISPOSED_READ)
-    // Wrapped rather than returned bare so `dispose()` can settle it: the broker
-    // holds the only other handle on this promise and has no cancel.
+    // Wrapped rather than returned bare so `dispose()` can settle it at once, before the
+    // cancelled query's refusal comes back.
     return new Promise<MirrorReadReply>((resolve) => {
       let settled = false
       const settle = (result: MirrorReadReply): void => {
@@ -334,7 +335,9 @@ export class TranscriptLake {
         resolve(result)
       }
       this.outstandingReads.add(settle)
-      void this.requestRead(machineId, request).then(settle)
+      void this.requestRead(machineId, request).then(settle, (error: unknown) =>
+        settle({ ...DISPOSED_READ, error: String(error) }),
+      )
     })
   }
 
@@ -342,43 +345,22 @@ export class TranscriptLake {
     machineId: MachineId,
     request: { path: string; offset: number; maxBytes: number },
   ): Promise<MirrorReadReply> {
-    return await this.deps.daemonRequest.request({
-      kind: MIRROR_READ,
-      timeoutMs: READ_TIMEOUT_MS,
-      onTimeout: () => ({ data: '', fileSize: 0, eof: false, error: 'timeout' }),
-      build: (requestId) => ({
-        type: 'transcriptMirrorRead',
-        requestId,
-        path: request.path,
-        offset: request.offset,
-        maxBytes: request.maxBytes,
-      }),
-      machineId,
-    })
+    try {
+      return await this.deps.queries.ask(K.transcriptMirrorRead, machineId, request, {
+        signal: this.stop.signal,
+      })
+    } catch (error) {
+      // A refused read is one the mirror backs off on, its cursor untouched.
+      if (error instanceof MachineQueryRefused) return { ...DISPOSED_READ, error: error.reason }
+      throw error
+    }
   }
+}
 
-  /** The daemon's transcriptMirrorResult reply, settled through the one
-   *  correlator. `machineId` is who ANSWERED: the broker drops a reply from a
-   *  machine other than the one this ranged read was sent to (POD-1175). */
-  onMirrorResult(
-    machineId: MachineId,
-    message: {
-      requestId: string
-      data: string
-      fileSize: number
-      eof: boolean
-      device?: string
-      inode?: string
-      error?: string
-    },
-  ): void {
-    this.deps.daemonRequest.settle(MIRROR_READ, message.requestId, machineId, {
-      data: message.data,
-      fileSize: message.fileSize,
-      eof: message.eof,
-      ...(message.device === undefined ? {} : { device: message.device }),
-      ...(message.inode === undefined ? {} : { inode: message.inode }),
-      ...(message.error === undefined ? {} : { error: message.error }),
-    })
-  }
+/** The lake's parts, or none under `transcriptLake: 'off'` (PDM-26). */
+export function transcriptLakeParts(
+  storage: TranscriptLakeStorage | undefined,
+): PartedLake | undefined {
+  if (!storage) return undefined
+  return storage.lake ?? new PartedLake(storage.blobs, storage.workspaceId)
 }

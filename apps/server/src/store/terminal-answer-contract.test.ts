@@ -239,8 +239,8 @@ describe('production terminal answer identity', () => {
           sessions: registry.modules.sessions,
           messages: registry.modules.messages,
           writer: messageTestWriter(),
-          rpc: {
-            readTranscript: async () => {
+          transcripts: {
+            read: async () => {
               throw new Error('must read the authoritative row')
             },
           },

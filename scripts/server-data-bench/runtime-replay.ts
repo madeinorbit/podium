@@ -125,7 +125,7 @@ try {
   assert.equal(events.length - beforeEvents, REPLAY)
   assert.equal(sessionChanges.length, REPLAY)
   const expected = [...reset, ...replay]
-  const transcript = await registry.modules.rpc.readTranscript(
+  const transcript = await registry.services.transcripts.read(
     { sessionId, direction: 'before', limit: 2_000 },
     { kind: 'user', id: firstAdminMemberId() },
   )

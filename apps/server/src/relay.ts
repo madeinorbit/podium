@@ -228,7 +228,7 @@ import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/
 import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
 import { MACHINE_ASSIGNMENT_NUDGE } from './modules/machines/writes'
-import type { TranscriptLakeStorage } from './modules/memory/lake'
+import type { TranscriptLake, TranscriptLakeStorage } from './modules/memory/lake'
 import { type MemoryService, transcriptLakeOf } from './modules/memory/service'
 import type { MessageGate } from './modules/messages/gate'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
@@ -305,7 +305,7 @@ import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
-import { afterCommit } from './store/executor/executor'
+import { afterCommit, followUpAfterCommit } from './store/executor/executor'
 import { NotificationArbiter } from './store/notification-facts'
 import type { SyncDeltaPorts } from './sync/route-support'
 import { autoContinueSender } from './system-notices'
@@ -642,6 +642,8 @@ export interface RegistryModules {
   loginPropagation: LoginPropagationService
   nativeLogin: NativeLoginService
   memory: MemoryService
+  /** The transcript lake's mirror (PDM-26): its paced loops follow this process's daemons. */
+  transcriptLake: TranscriptLake
   /** Host health a request asks for (the reclaim estimate): the api service's. */
   hosts: HostsService
   /** The host samples daemons push over this process's links (POD-8187 split them off). */
@@ -1136,6 +1138,8 @@ export class SessionRegistry {
             now,
             events,
             files,
+            // The lake's reads serve the same parts as this process's mirror (POD-8163).
+            ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
             capabilities: options.capabilities ?? SELF_HOSTED_CAPABILITIES,
             logIngest: logWriters.logs,
             ...(options.machineQueryPipe ? { machineQueryPipe: options.machineQueryPipe } : {}),
@@ -1845,7 +1849,7 @@ export class SessionRegistry {
     // THE TRANSCRIPT LAKE (PDM-26), this process's: its mirror follows the daemons' transcripts
     // over the links here, with paced loops, so the api services reach it by a port (POD-8187).
     const transcriptLake = transcriptLakeOf(
-      { store: this.store, now: () => this.now(), daemonRequest: requestBroker },
+      { store: this.store, now: () => this.now(), queries: data.services.machineQueries },
       options.transcriptLake ? { transcriptLake: options.transcriptLake } : {},
     )
     const checkoutWrites = new LifecyclePort<
@@ -1869,9 +1873,6 @@ export class SessionRegistry {
       now: () => new Date(this.now()).toISOString(),
     })
     this.checkouts = checkouts
-    const rpcSessions = new LifecyclePort<Pick<SessionLifecycle, 'residency' | 'repository'>>(
-      'RPC session readers',
-    )
     const chatgptCallbacks = new LifecyclePort<Pick<ChatgptPlanService, 'onOauthLoopbackCallback'>>(
       'ChatGPT loopback callbacks',
     )
@@ -1892,29 +1893,6 @@ export class SessionRegistry {
       repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
       worktreeCheckouts: async (machineId) =>
         (await this.store.checkouts.ofMachine(machineId)).filter((row) => row.kind === 'worktree'),
-      // A parked session is restored from its row for the read (POD-6160 D2f);
-      // the view closes over the object, which stays readable if it is evicted.
-      getSession: async (sessionId) => {
-        const session =
-          liveSessions.get(sessionId) ??
-          (await rpcSessions.read().residency.ensure(sessionId, 'rpc'))
-        session?.freshenDurable()
-        // A restored parked session's transcript is replayed for its reader (POD-6160).
-        if (session) await rpcSessions.read().repository.ensureTranscript(session)
-        return session
-          ? {
-              id: session.sessionId,
-              cwd: session.cwd,
-              machineId: session.machineId,
-              agentKind: session.agentKind,
-              resume: session.resume,
-              transcriptItems: () => session.terminal.transcriptItems(),
-              runtimeTranscriptItems: () => session.terminal.runtimeTranscriptItems(),
-              driverId: session.driverId,
-              status: session.status,
-            }
-          : undefined
-      },
     })
     // The member, with today's role and grants, holds `use` (or `manage`) of the machine (ADR 3
     // D8). Machine commands recheck it at the hand-over; a machine query kind may check `use` in
@@ -2262,6 +2240,7 @@ export class SessionRegistry {
       machineQueries,
       readRepo,
       memory,
+      transcriptLake,
       issueAccess,
       installedIssueProjection,
       instructionsForStart: async (input) => {
@@ -2295,7 +2274,6 @@ export class SessionRegistry {
         presence.ensureLeft(client, { kind: 'session', id: sessionId }),
     })
     topicLate.sessionLive = sessionsSvc.liveTopics
-    rpcSessions.install(sessionsSvc)
     const requestRefresh = async (machineId: MachineId, member: UserId): Promise<void> => {
       await machineQueries.ask(
         MACHINE_QUERY_KINDS.machineRefresh,
@@ -2855,7 +2833,7 @@ export class SessionRegistry {
         },
         transcriptTail: async (sessionId, limit) =>
           (
-            await rpc.readTranscript(
+            await data.services.transcripts.read(
               { sessionId, direction: 'before', limit },
               { kind: 'system', id: 'credential-switch' },
             )
@@ -3343,14 +3321,7 @@ export class SessionRegistry {
       machineName: async (machineId) => await machines.machineName(machineId),
       machineOnline: (machineId) => machines.hasDaemon(machineId),
       events: this.store.events,
-      // Tier-3 recap watermarks persist per (reader, target).
-      watermarks: this.store.readWatermarks,
       readRepo: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
-      readTranscript: async (input) =>
-        await rpc.readTranscript(input, {
-          kind: 'system',
-          id: 'session-read-toolkit',
-        }),
       now: () => new Date(this.now()).toISOString(),
     })
 
@@ -3489,7 +3460,7 @@ export class SessionRegistry {
       daemonLinks: this.daemonLinks,
       clients: clientRegistry,
       clientRelocationCodes: options.clientRelocationCodes,
-      memory,
+      transcriptLake,
       localDaemonPortableState: () => this.localDaemonPortableState,
       backgroundFileWork: options.backgroundFileWork,
       portableStateFence,
@@ -3697,6 +3668,7 @@ export class SessionRegistry {
       loginPropagation,
       nativeLogin,
       memory,
+      transcriptLake,
       hosts,
       hostMetrics,
       settings,
@@ -3771,7 +3743,6 @@ export class SessionRegistry {
     ports.sessionInbox.bind(sessionsSvc)
     ports.machineLinks.bind(machines)
     ports.daemonRpc.bind(rpc)
-    ports.transcriptLake.bind(transcriptLake)
     ports.answers.bind({
       deliver: async (input) =>
         await deliverAnswerToSession(
@@ -3780,9 +3751,12 @@ export class SessionRegistry {
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: writes.system('messages.server'),
-            rpc: {
-              readTranscript: async (readInput) =>
-                await rpc.readTranscript(readInput, { kind: 'system', id: 'interaction-answer' }),
+            transcripts: {
+              read: async (readInput) =>
+                await data.services.transcripts.read(readInput, {
+                  kind: 'system',
+                  id: 'interaction-answer',
+                }),
             },
           },
           input,
@@ -3829,9 +3803,12 @@ export class SessionRegistry {
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer,
-            rpc: {
-              readTranscript: async (input) =>
-                await rpc.readTranscript(input, { kind: 'system', id: 'issue-answer-delivery' }),
+            transcripts: {
+              read: async (input) =>
+                await data.services.transcripts.read(input, {
+                  kind: 'system',
+                  id: 'issue-answer-delivery',
+                }),
             },
           },
           {
@@ -3915,9 +3892,12 @@ export class SessionRegistry {
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
-            rpc: {
-              readTranscript: async (input) =>
-                await rpc.readTranscript(input, { kind: 'system', id: 'answer-delivery' }),
+            transcripts: {
+              read: async (input) =>
+                await data.services.transcripts.read(input, {
+                  kind: 'system',
+                  id: 'answer-delivery',
+                }),
             },
           },
           { sessionId, answer, principal },
@@ -4124,7 +4104,8 @@ export class SessionRegistry {
         if (!role) return null
         try {
           return await readUsageSummary({
-            rpc: this.modules.rpc,
+            queries: this.services.machineQueries,
+            linkedHere: (machineId) => this.modules.machines.hasDaemon(machineId),
             store: this.store,
             privateAccess: privateResourceAccess(
               {
@@ -4324,7 +4305,22 @@ export class SessionRegistry {
         sessions: sessionsSvc.machineReports,
         machineCommands: this.machineCommands,
         gitRefs: this.gitRefWatch,
-        memory,
+        memory: {
+          removeFoundConversation: async (machineId, id) =>
+            await memory.removeFoundConversation(machineId, id),
+          foundConversationsRestated: async (machineId, epoch) =>
+            await memory.foundConversationsRestated(machineId, epoch),
+          reportDiagnostics: async (...args) => await memory.reportDiagnostics(...args),
+          // A discovery report dirties the machine's segments: the mirror sweeps them once the
+          // report's rows are committed.
+          indexConversations: async (conversations, machineId, epoch) => {
+            await memory.indexConversations(conversations, machineId, epoch)
+            await followUpAfterCommit(
+              async () => await transcriptLake.triggerSweep(machineId),
+              'conversation lake sweep',
+            )
+          },
+        },
         quota: quotaReports,
         checkouts,
         machines,
@@ -4362,7 +4358,6 @@ export class SessionRegistry {
         sessions: sessionsSvc,
         machines,
         hosts: hostMetrics,
-        conversations: memory,
         rpc,
         agentRelay: {
           // The frame's operation owns every awaited phase of its relay and policy memo.
@@ -4519,11 +4514,11 @@ export class SessionRegistry {
     this.uninstallSessionRecordLive?.()
     await this.memberAccess.close()
     // FIRST, and before store.close() further down the shutdown's persist list:
-    // the memory service owns paced loops (transcript mirror + FTS indexer) that
+    // the transcript lake owns paced loops (transcript mirror + FTS indexer) that
     // keep writing to the store on later turns. Left running they woke after the
     // handle closed and logged their own failure, so a clean stop was
     // indistinguishable from a broken one (POD-1390).
-    this.modules.memory.dispose()
+    this.modules.transcriptLake.dispose()
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
     // The executors close over this registry's modules; the executor registry may be the data

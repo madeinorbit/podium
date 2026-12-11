@@ -684,7 +684,7 @@ describe('durable runtime observation gate', () => {
 
     // The single Store read path serves the runtime overlay from the daemon
     // transcriptRead leg or the lake; no live runtimeHistory send remains.
-    const liveTranscript = await registry.modules.rpc.readTranscript(
+    const liveTranscript = await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 50 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -708,7 +708,7 @@ describe('durable runtime observation gate', () => {
     const rehydrated = await restarted.modules.sessions.sessionById(sessionId)
     expect(rehydrated?.transcriptAvailable).toBe(true)
 
-    const transcript = await restarted.modules.rpc.readTranscript(
+    const transcript = await restarted.services.transcripts.read(
       { sessionId, direction: 'before', limit: 50 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -2754,7 +2754,7 @@ describe('durable transcript replacement windows', () => {
       await registry.dispose()
       registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
       expect(registry.modules.sessions.transcriptFor(sessionId)).toEqual(replacement)
-      const page = await registry.modules.rpc.readTranscript(
+      const page = await registry.services.transcripts.read(
         { sessionId, direction: 'before', limit: 50 },
         { kind: 'user', id: firstAdminMemberId() },
       )

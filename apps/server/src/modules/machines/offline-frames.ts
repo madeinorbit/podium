@@ -93,9 +93,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // Requests: each carries a request id its caller waits on.
   oauthLoopbackRequest: 'refuse',
   repoOpRequest: 'refuse',
-  usageRequest: 'refuse',
-  transcriptMirrorRead: 'refuse',
-  transcriptRead: 'refuse',
   dirListRequest: 'refuse',
   serverTransferPrepareRequest: 'refuse',
   serverTransferChunkRequest: 'refuse',
@@ -111,8 +108,5 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   runtimeSendRequest: 'refuse',
   runtimeAnswerRequest: 'refuse',
   runtimeLifecycleRequest: 'refuse',
-  runtimeContextReadRequest: 'refuse',
-  runtimeContextReadCancel: 'refuse',
-  transcriptContextRequest: 'refuse',
   desktopRequest: 'refuse',
 }

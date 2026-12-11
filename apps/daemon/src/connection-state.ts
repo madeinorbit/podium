@@ -20,7 +20,6 @@ import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
-  CAP_TRANSCRIPT_CONTEXT,
   createHandshakeDialer,
   DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES,
   DAEMON_WIRE_VERSION,
@@ -41,7 +40,6 @@ import {
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
   CAP_MACHINE_COMMANDS_V1,
@@ -1173,7 +1171,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       credential: selected,
       caps: [
         CAP_CONTEXT_OBSERVATION_V1,
-        CAP_CONTEXT_READ_V1,
         ...deliveryCaps(deps.build).filter(
           (cap) => reportUpdateIdentity || cap !== 'update.delivery.feed',
         ),
@@ -1211,9 +1208,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-7503: root-addressed file and repo-op requests are checked against
         // their repository on disk; the server sends them only when accepted.
         CAP_REPO_ROOT_CHECK,
-        // POD-7657: a stopped session's last context measurement, read from its
-        // transcript on disk.
-        CAP_TRANSCRIPT_CONTEXT,
         // POD-7689: this daemon stores the server's settings and reports what it acted on.
         ...settingsCaps(deps.holdsSettings === true),
         // POD-7688: this daemon stores, runs and reports machine commands; it sends the

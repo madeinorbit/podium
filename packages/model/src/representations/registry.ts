@@ -222,29 +222,6 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     visibility: 'personal',
   },
   {
-    symbol: 'RpcSessionView',
-    entity: 'session',
-    site: 'apps/server/src/modules/machines/rpc.ts',
-    role: 'R5',
-    purpose: 'The fields the file and transcript RPCs resolve a request against.',
-    distinctSemantics:
-      'It is a port over the LIVE OBJECT, not over data: one member is a METHOD ' +
-      '(`transcriptItems()`). No projection of a durable aggregate can supply that, which is ' +
-      'why it cannot become a plain Pick.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        'a member that is a method makes this a structural port over R2, not a projection of ' +
-        'R1; composing the data members from the aggregate is possible but the shape is ' +
-        'irreducibly a live-object port.',
-      enforcedBy:
-        'the compiler at every call site — the port is satisfied only by the live class, and ' +
-        'the RPC module has no other way to reach a transcript.',
-    },
-    matrixRow: ROW.sessionLiveEphemeral,
-    visibility: 'personal',
-  },
-  {
     symbol: 'ResumableSession',
     entity: 'session',
     site: 'packages/model/src/identity/session-identity.ts',

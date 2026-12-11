@@ -11,8 +11,7 @@ import { isPrivateOwner } from '../../private-resources'
 import { inferRepoFromRoots } from '../../repo-registry'
 import { defineQueryKind, type ForMachineContext, type MayAskInput } from '../machine-queries/kinds'
 import { MachineQueryRefused } from '../machine-queries/refusal'
-import { runtimeTranscriptDeltaFromEvent } from '../sessions/runtime-transcript'
-import { mergeTranscriptItems } from '../sessions/transcript-merge'
+import { storedRuntimeTranscript } from '../sessions/runtime-transcript'
 
 const K = MACHINE_QUERY_KINDS
 type ReadRequest = QueryParsedRequest<typeof K.fileRead>
@@ -68,14 +67,7 @@ export async function prepareFileRead(
     const row = await ctx.store.sessions.loadSession(request.sessionId)
     if (!row || row.machineId !== ctx.machineId) forbidden('session not found')
     // The same durable transcript projection used to restore a parked session, without a Session.
-    const events = await ctx.store.events.listRuntimeTranscriptEvents(request.sessionId)
-    const reset = events.findLastIndex((event) => event.t === 'transcript-reset')
-    const items = mergeTranscriptItems(
-      [],
-      events
-        .slice(Math.max(0, reset))
-        .flatMap((event) => runtimeTranscriptDeltaFromEvent(event)?.items ?? []),
-    )
+    const items = await storedRuntimeTranscript(ctx.store.events, request.sessionId)
     const knownPath = knownPathsFor(items).has(request.path)
     return {
       sessionId: request.sessionId,

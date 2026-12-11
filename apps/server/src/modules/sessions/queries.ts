@@ -81,7 +81,7 @@ export const SESSION_QUERIES = {
     const denied = () =>
       contextReadFailure(input.read, 'refused', 'unauthorized', 'Context read is not authorized')
     if (!(await s.privateAccess.ownsSession(input.sessionId))) return denied()
-    const result = await s.modules.sessions.contextReads.read(input, options?.signal)
+    const result = await s.services.contextReads.read(input, options?.signal)
     return (await s.privateAccess.ownsSession(input.sessionId)) ? result : denied()
   }),
   /** ONE of the three surfaces that may build the full reader-scoped
@@ -112,8 +112,8 @@ export const SESSION_QUERIES = {
         await filterAsync(input.sessionIds, (sessionId) => s.privateAccess.ownsSession(sessionId)),
       ),
   ),
-  /** Authorized chat window. Live sessions use driver history; parked sessions
-   * and predecessor chains use the archive boundary. Paging cursors are opaque. */
+  /** Authorized chat window: the session's machine answers the `transcript.read` query,
+   * the lake a predecessor chain or an offline machine (POD-8163). Paging cursors are opaque. */
   transcriptRead: q(
     z.object({
       sessionId: SessionIdField,
@@ -123,7 +123,7 @@ export const SESSION_QUERIES = {
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.rpc.readTranscript(input, {
+      return await s.services.transcripts.read(input, {
         kind: 'user',
         id: asUserId(s.caller.userId),
       })
@@ -163,7 +163,7 @@ export const SESSION_QUERIES = {
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.readToolkit.read(input, s.caller.actorSessionId ?? 'operator')
+      return await s.services.transcriptReads.read(input, s.caller.actorSessionId ?? 'operator')
     },
   ),
   /** Read toolkit tier 3 (#237): server-side recap
@@ -173,7 +173,7 @@ export const SESSION_QUERIES = {
     z.object({ sessionId: SessionIdField, since: z.string().optional() }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.modules.readToolkit.recap(input, s.caller.actorSessionId ?? 'operator')
+      return await s.services.transcriptReads.recap(input, s.caller.actorSessionId ?? 'operator')
     },
   ),
 } as const

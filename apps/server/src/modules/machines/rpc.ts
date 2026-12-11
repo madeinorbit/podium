@@ -1,13 +1,5 @@
 import { createLogger } from '@podium/logger'
-import type {
-  AgentKind,
-  MachineId,
-  ResumeRef,
-  SessionId,
-  TranscriptItem,
-  UsageBucketWire,
-  UsageSourceWire,
-} from '@podium/model'
+import type { MachineId, SessionId } from '@podium/model'
 import { asMachineId, machinePathsEqual } from '@podium/model'
 import type {
   AccessField,
@@ -31,23 +23,17 @@ import {
   CAP_DESKTOP_HOME_V1,
   CAP_DESKTOP_V1,
   CAP_REPO_ROOT_CHECK,
-  CAP_TRANSCRIPT_CONTEXT,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
 } from '@podium/protocol'
 import type {
-  ContextObservation,
-  ContextReadResult,
   ControlMessage,
   DaemonMessage,
-  RuntimeContextReadResultMessage,
   RuntimeLifecycleResultMessage,
   RuntimeStageAttachmentResultMessage,
-  SessionContextReadInput,
   StagedAttachmentRef,
   TurnDelivery,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import { contextReadFailure } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
 import { normalizeRepoPath } from '../../store/repos'
@@ -60,12 +46,9 @@ import {
 } from '../daemon-request'
 import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
-import { DEPLOYMENT, perf } from '../perf/registry'
-import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
 import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 
-const TRANSCRIPT_READ_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
 const UNKNOWN_ROOT = 'root is not a known repository path'
@@ -94,60 +77,6 @@ export interface OpResult {
   output: string
 }
 
-/** A transcript window slice as served to the chat view. */
-export interface TranscriptSlice {
-  /** The cursor source changed; replace the held window instead of appending. */
-  reset?: boolean
-  items: TranscriptItem[]
-  head?: string
-  tail?: string
-  hasMore: boolean
-  /** The session's machine has no live daemon socket, so this page is the best
-   *  the server could do without it (POD-4808). Present whenever the machine is
-   *  offline — even when the lake served mirrored history — so an empty page
-   *  does not read as "done" and a live-looking session still names its machine.
-   *  The name is resolved server-side from the machines table (the same presence
-   *  source as requireOnlineSession), never matched from text. */
-  offline?: { machineName: string }
-}
-
-/** The session fields the file/transcript RPCs resolve against. */
-export interface RpcSessionView {
-  id: SessionId
-  cwd: string
-  machineId: MachineId
-  agentKind: AgentKind
-  resume?: ResumeRef
-  transcriptItems(): TranscriptItem[]
-  runtimeTranscriptItems?(): TranscriptItem[]
-  /** A bound live driver; parked rows and predecessor chains are archive reads. */
-  driverId?: string
-  status?: string
-}
-
-/** Prefix of the retired runtime-history cursor namespace (POD-4783). The
- *  encoder/decoder are gone; only this prefix check remains so a client
- *  holding an old cursor gets a clean first page instead of an error. */
-const LEGACY_RUNTIME_HISTORY_PREFIX = 'runtime-history:'
-
-function withRuntimeTranscriptItems(
-  slice: TranscriptSlice,
-  session: RpcSessionView,
-  input: { anchor?: string; direction: 'before' | 'after'; limit: number },
-): TranscriptSlice {
-  // The cache is an overlay only on the unanchored latest page. Anchored paging
-  // remains owned by the provider source and its cursor.
-  if (input.anchor || input.direction !== 'before') return slice
-  const runtimeItems = session.runtimeTranscriptItems?.() ?? []
-  if (runtimeItems.length === 0) return slice
-  const merged = mergeLatestTranscriptPage(slice.items, runtimeItems, input.limit)
-  return {
-    ...slice,
-    items: merged.items,
-    hasMore: slice.hasMore || merged.hasMore,
-  }
-}
-
 interface DaemonRpcDeps {
   broker?: DaemonRequestPort
   /** A browser return belongs to a stored sign-in attempt, independent of this request broker. */
@@ -156,10 +85,7 @@ interface DaemonRpcDeps {
     requestId: string,
     callback: Payload<OauthLoopbackCallbackMessage>,
   ): Promise<void>
-  memory: Pick<
-    MemoryService,
-    'canReadSession' | 'transcriptPathHint' | 'readTranscriptFromLake' | 'transcriptHasPredecessors'
-  >
+  memory: Pick<MemoryService, 'transcriptPathHint'>
   toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
   /** Explicit deployment placement; absence refuses local-machine operations. */
   serverPlacement?: ServerPlacement
@@ -172,7 +98,6 @@ interface DaemonRpcDeps {
   /** {@link machineName} for many machines in one read; every asked id gets an entry. */
   machineNames(ids: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
   onlineMachineIds(): MachineId[]
-  getSession(sessionId: SessionId): Promise<RpcSessionView | undefined>
   /** The registered repository roots on a machine (POD-7501). A root-addressed file
    *  or repo-op request carries the one its root is under, for the daemon's
    *  realpath check; absent, every root-addressed request is refused. */
@@ -202,13 +127,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * reason to renumber the world.
  */
 const REPO_OP = daemonRequestKind<OpResult>('ro')
-const USAGE = daemonRequestKind<{
-  hostname: string
-  sampledAt?: string
-  buckets: UsageBucketWire[]
-  sources?: UsageSourceWire[]
-}>('us')
-const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
@@ -228,10 +146,6 @@ const RUNTIME_SEND = daemonRequestKind<TurnReceipt>('rs')
 const RUNTIME_LIFECYCLE = daemonRequestKind<Payload<RuntimeLifecycleResultMessage>>('rl')
 const RUNTIME_ANSWER = daemonRequestKind<InteractionAnswerOutcome>('ra')
 const log = createLogger('server:daemon-rpc')
-
-/** A transcript tail read off disk; bounded so a stuck read never pins a topic. */
-const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
-const CONTEXT_READ = daemonRequestKind<Payload<RuntimeContextReadResultMessage>>('ctxr')
 
 /** How ONE reply frame settles: pick the family, project the payload, hand both
  *  to the correlator along with the machine that answered. */
@@ -260,24 +174,8 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
 type SettledFrameType = Exclude<RpcDaemonFrameType, 'oauthLoopbackCallback'>
 
 const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
-  runtimeContextReadResult: (broker, machineId, msg) =>
-    void broker.settle(CONTEXT_READ, msg.requestId, machineId, payloadOf(msg)),
   repoOpResult: (broker, machineId, msg) =>
     void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
-  usageResult: (broker, machineId, msg) =>
-    void broker.settle(USAGE, msg.requestId, machineId, {
-      hostname: msg.hostname,
-      ...(msg.sampledAt === undefined ? {} : { sampledAt: msg.sampledAt }),
-      buckets: msg.buckets,
-      ...(msg.sources === undefined ? {} : { sources: msg.sources }),
-    }),
-  transcriptReadResult: (broker, machineId, msg) =>
-    void broker.settle(TRANSCRIPT_READ, msg.requestId, machineId, {
-      items: msg.items,
-      ...(msg.head === undefined ? {} : { head: msg.head }),
-      ...(msg.tail === undefined ? {} : { tail: msg.tail }),
-      hasMore: msg.hasMore,
-    }),
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
   serverTransferResult: (broker, machineId, msg) =>
@@ -328,21 +226,6 @@ export class DaemonRpcService {
 
   /** Globally-unique requestId mint — shared with the headless module so its
    *  turn/bind ids can never collide with an RPC id. */
-  /**
-   * The machine an UNROUTED request lands on — the one `usage()` answered from.
-   *
-   * The cost fold needs it: a transcript path is only unique within a host, so
-   * the segment lookup that turns a path into a session has to be scoped to the
-   * daemon whose walk produced it (POD-1858).
-   */
-  async answeringMachineId(cwd?: string): Promise<MachineId> {
-    // Repo operations historically select by checkout affinity. Resolve that
-    // selection before authorization, then keep it through the eventual RPC.
-    return cwd === undefined
-      ? await this.deps.defaultMachine()
-      : asMachineId(await this.deps.resolveMachine(undefined, cwd))
-  }
-
   nextRequestId(prefix: string): string {
     return this.broker.nextRequestId(prefix)
   }
@@ -398,130 +281,6 @@ export class DaemonRpcService {
   }
 
   // ---- requests ----
-
-  /** The caller already authorized this exact session and negotiated read.v1. */
-  async contextRead(
-    input: SessionContextReadInput,
-    machineId: MachineId,
-    signal: AbortSignal,
-  ): Promise<ContextReadResult> {
-    const onTimeout = () => ({
-      sessionId: input.sessionId,
-      result: contextReadFailure(input.read, 'unavailable', 'timed-out', 'Context read timed out'),
-    })
-    const reply = await this.broker.request({
-      kind: CONTEXT_READ,
-      machineId,
-      timeoutMs: input.read.timeoutMs,
-      build: (requestId) => ({ type: 'runtimeContextReadRequest', requestId, ...input }),
-      onTimeout,
-      onOffline: this.refusedOffline(machineId, onTimeout),
-      cancellation: {
-        signal,
-        onAbort: () => ({
-          sessionId: input.sessionId,
-          result: contextReadFailure(
-            input.read,
-            'cancelled',
-            'cancelled',
-            'Context read cancelled',
-          ),
-        }),
-        cancel: (requestId) => {
-          // Never queue a cancellation for a disconnected daemon.
-          if (this.deps.hasDaemon(machineId))
-            this.deps.toMachine(machineId, {
-              type: 'runtimeContextReadCancel',
-              requestId,
-              sessionId: input.sessionId,
-            })
-        },
-      },
-    })
-    return reply.sessionId === input.sessionId
-      ? reply.result
-      : contextReadFailure(
-          input.read,
-          'refused',
-          'wrong-session',
-          'Context answer names another session',
-        )
-  }
-
-  canReadTranscriptContext(machineId: MachineId): boolean {
-    return (
-      this.deps.hasDaemon(machineId) &&
-      this.deps.daemonSupports?.(machineId, CAP_TRANSCRIPT_CONTEXT) === true
-    )
-  }
-
-  /**
-   * The last context measurement in a stopped session's transcript (POD-7657).
-   * Undefined when the daemon cannot say: unsupported, disconnected, timed out,
-   * or no measurement in the file. Answered on the context-read reply frame.
-   */
-  async transcriptContext(
-    input: { sessionId: SessionId; agentKind: AgentKind; cwd: string; resume: ResumeRef },
-    machineId: MachineId,
-  ): Promise<ContextObservation | undefined> {
-    if (!this.canReadTranscriptContext(machineId)) return undefined
-    const read = { intent: 'summary', timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS } as const
-    try {
-      const reply = await this.broker.request({
-        kind: CONTEXT_READ,
-        machineId,
-        timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS,
-        build: (requestId) => ({ type: 'transcriptContextRequest', requestId, ...input }),
-        onTimeout: () => ({
-          sessionId: input.sessionId,
-          result: contextReadFailure(read, 'unavailable', 'timed-out', 'Context read timed out'),
-        }),
-      })
-      if (reply.sessionId !== input.sessionId) return undefined
-      const answer = reply.result
-      return answer.intent === 'summary' && answer.result.status === 'observation'
-        ? answer.result.observation
-        : undefined
-    } catch {
-      // The daemon can disconnect between the support check and the send.
-      return undefined
-    }
-  }
-
-  /**
-   * Token-usage buckets from the daemon's transcript harvest (empty on timeout).
-   *
-   * `withSources` also returns the per-FILE breakdown behind the buckets, which
-   * is what per-task cost is folded from (POD-1858). Opt-in because it is an
-   * order of magnitude larger than the buckets and has exactly one reader: the
-   * cost fold on `usage.summary`, which strips it before the payload reaches a
-   * client. The status chip's 90-second poll asks without it.
-   */
-  async usage(
-    sinceMs?: number,
-    withSources?: boolean,
-    machineId?: MachineId,
-  ): Promise<{
-    hostname: string
-    sampledAt?: string
-    buckets: UsageBucketWire[]
-    sources?: UsageSourceWire[]
-    /** The window the `sources` folds cover — the daemon's memo, not `sinceMs`. */
-    sourcesSinceMs?: number
-  }> {
-    return await this.request(
-      USAGE,
-      20_000,
-      () => ({ hostname: '', buckets: [] }),
-      (requestId) => ({
-        type: 'usageRequest',
-        requestId,
-        ...(sinceMs !== undefined ? { sinceMs } : {}),
-        ...(withSources ? { withSources } : {}),
-      }),
-      machineId,
-    )
-  }
 
   async rootRepoOp(
     op: RepoChangeOp,
@@ -795,141 +554,6 @@ export class DaemonRpcService {
     if (!nativeId) return undefined
     const path = (await this.deps.memory.transcriptPathHint(reader, session))?.pathHint
     return path ? { pathHint: path } : undefined
-  }
-
-  /** Shared authorized read for chat, toolkit, answers and recaps. One Store
-   *  read path (POD-4783): the daemon's transcriptRead when connected and the
-   *  session has no predecessor chain, the memory lake otherwise. */
-  async readTranscript(
-    input: {
-      sessionId: SessionId
-      anchor?: string
-      direction: 'before' | 'after'
-      limit: number
-    },
-    reader: TranscriptReader,
-  ): Promise<TranscriptSlice> {
-    const startedAt = performance.now()
-    const recordTotal = (): void => {
-      perf.record('phase', 'transcriptRead.total', performance.now() - startedAt, DEPLOYMENT)
-    }
-    if (!(await this.deps.memory.canReadSession(reader, input.sessionId))) {
-      recordTotal()
-      return { items: [], hasMore: false }
-    }
-    const session = await this.deps.getSession(input.sessionId)
-    if (!session) {
-      recordTotal()
-      return { items: [], hasMore: false }
-    }
-    const hasPredecessors = await this.deps.memory.transcriptHasPredecessors(session)
-    // Presence is the offline signal (POD-4808): the same daemon-socket state
-    // requireOnlineSession refuses on. Resolved here so every return below can
-    // say whether this page is the best an offline machine could do, rather
-    // than letting an empty page read as "done".
-    const hasDaemon = this.deps.hasDaemon(session.machineId)
-    const offlineName = hasDaemon ? undefined : await this.deps.machineName(session.machineId)
-    const withOffline = (slice: TranscriptSlice): TranscriptSlice =>
-      offlineName ? { ...slice, offline: { machineName: offlineName } } : slice
-    // Retired runtime-history cursors have no Store interpretation. A client
-    // holding one gets a clean first page (latest window + reset) rather than
-    // an error or a silently appended foreign source.
-    let sourceReset = false
-    if (input.anchor?.startsWith(LEGACY_RUNTIME_HISTORY_PREFIX)) {
-      input = { sessionId: input.sessionId, direction: 'before', limit: input.limit }
-      sourceReset = true
-    }
-    const archivePage = (page: TranscriptSlice): TranscriptSlice => {
-      const projected = withRuntimeTranscriptItems(page, session, input)
-      return sourceReset ? { ...projected, reset: true } : projected
-    }
-    // Leg timing [POD-701]: transcriptRead.daemon / transcriptRead.lake record
-    // the leg that actually served the response. Payload bytes aren't cheaply
-    // available (summing item JSON lengths would cost a full pass), so a second
-    // record carries the item count in the ms slot instead: transcriptRead.items.
-    // The `.wait` phases also record an attempted leg when it returns an empty
-    // page and the other source wins; otherwise a daemon timeout/empty answer
-    // vanishes from attribution and the client gap cannot be closed.
-    let fromLake: TranscriptSlice | undefined
-    let lakeMs = 0
-    let lakeAttempted = false
-    const readLake = async (): Promise<TranscriptSlice | undefined> => {
-      lakeAttempted = true
-      const tLake0 = performance.now()
-      try {
-        return await this.deps.memory.readTranscriptFromLake(session, input)
-      } finally {
-        lakeMs = performance.now() - tLake0
-        perf.record('phase', 'transcriptRead.lake.wait', lakeMs, DEPLOYMENT)
-      }
-    }
-    // A daemon can resolve only the provider's CURRENT file. Once the lake has
-    // an immutable predecessor, it is the only source that can answer an opaque
-    // cursor across the complete chain, so consult it first even while the
-    // machine is online. Fall back to the daemon if preserved files are missing.
-    if (hasPredecessors) {
-      fromLake = await readLake()
-      if (fromLake) {
-        perf.record('phase', 'transcriptRead.lake', lakeMs, DEPLOYMENT)
-        perf.record('phase', 'transcriptRead.items', fromLake.items.length, DEPLOYMENT)
-        recordTotal()
-        return withOffline(archivePage(fromLake))
-      }
-    }
-    let fromDaemon: TranscriptSlice | undefined
-    let daemonMs: number | undefined
-    // Daemon-first (docs/spec/search-v1.md §2.2): the native file is fresher than
-    // the mirror. But a machine with no live daemon socket can't answer at all —
-    // skip straight to the lake rather than stalling the chat view for the full
-    // request timeout to learn that.
-    if (hasDaemon) {
-      const tDaemon0 = performance.now()
-      try {
-        fromDaemon = await this.request<TranscriptSlice>(
-          TRANSCRIPT_READ,
-          TRANSCRIPT_READ_TIMEOUT_MS,
-          () => ({ items: [], hasMore: false }),
-          async (requestId) => ({
-            type: 'transcriptRead',
-            requestId,
-            sessionId: input.sessionId,
-            agentKind: session.agentKind,
-            cwd: session.cwd,
-            ...(session.resume ? { resume: session.resume } : {}),
-            // Segment evidence beats cwd derivation: the recorded absolute path (from
-            // discovery scans) survives worktree moves; the daemon still falls back to
-            // derivation + sweep when absent/stale (conversation registry §3.3).
-            ...((await this.transcriptPathHint(reader, session)) ?? {}),
-            ...(input.anchor ? { anchor: input.anchor } : {}),
-            direction: input.direction,
-            limit: input.limit,
-          }),
-          session.machineId, // the transcript file lives on the session's machine
-        )
-      } finally {
-        daemonMs = performance.now() - tDaemon0
-        perf.record('phase', 'transcriptRead.daemon.wait', daemonMs, DEPLOYMENT)
-      }
-    }
-    if (fromDaemon && fromDaemon.items.length > 0) {
-      perf.record('phase', 'transcriptRead.daemon', daemonMs ?? 0, DEPLOYMENT)
-      perf.record('phase', 'transcriptRead.items', fromDaemon.items.length, DEPLOYMENT)
-      recordTotal()
-      return archivePage(fromDaemon)
-    }
-    // Empty/timeout daemon answer (or no daemon): serve from the mirrored copy.
-    if (!lakeAttempted) fromLake = await readLake()
-    if (fromLake) {
-      perf.record('phase', 'transcriptRead.lake', lakeMs, DEPLOYMENT)
-      perf.record('phase', 'transcriptRead.items', fromLake.items.length, DEPLOYMENT)
-    }
-    recordTotal()
-    const fallback = fromLake ?? fromDaemon ?? { items: [], hasMore: false }
-    const projected = withOffline(archivePage(fallback))
-    if (projected !== fallback) {
-      perf.record('phase', 'transcriptRead.items', projected.items.length, DEPLOYMENT)
-    }
-    return projected
   }
 
   /**

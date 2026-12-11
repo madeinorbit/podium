@@ -405,6 +405,24 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       input: (fixtures) => ({ id: rowId({ ...fixtures, sessionId: ABSENT_SESSION }) }),
     },
   ],
+  // A session's transcript and context, asked of its machine (POD-8163). The schema's sample
+  // (a limit and a time limit of 0) is refused before the read; these reach the query.
+  'trpc:sessions.transcriptRead': [
+    {
+      name: 'the latest page',
+      input: ({ sessionId }) => ({ sessionId, direction: 'before', limit: 50 }),
+    },
+    {
+      name: 'a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, direction: 'before', limit: 50 }),
+    },
+  ],
+  'trpc:sessions.contextRead': [
+    {
+      name: 'the summary',
+      input: ({ sessionId }) => ({ sessionId, read: { intent: 'summary', timeoutMs: 5_000 } }),
+    },
+  ],
   // A session's columns, by row (POD-8156).
   'trpc:sessions.setArchived': throughRoute(ARCHIVES, 'archive'),
   'sync:sessions.setArchived': ARCHIVES,

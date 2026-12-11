@@ -549,7 +549,7 @@ export function makeAgentRelayDispatch(
           // Tier 3 — server-side recap since a watermark (#237)
           // delta-priced repeated check-ins.
           if (proc === 'recap') {
-            return await readToolkit.recap(
+            return await deps.services.transcriptReads.recap(
               {
                 sessionId: target.sessionId,
                 ...(typeof raw.since === 'string' && raw.since ? { since: raw.since } : {}),
@@ -558,7 +558,7 @@ export function makeAgentRelayDispatch(
             )
           }
           const turns = raw.turns != null ? Number(raw.turns) : undefined
-          return await readToolkit.read(
+          return await deps.services.transcriptReads.read(
             {
               sessionId: target.sessionId,
               ...(turns != null && Number.isFinite(turns) ? { turns } : {}),

@@ -2,15 +2,38 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { MACHINE_QUERY_KINDS, type QueryAnswer, type QueryRequest } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import { forceFeature } from '../../test-support/features'
 import { LAKE_BACKENDS } from '../../test-support/lake-backends'
 import { openTestStore } from '../../test-support/open-test-store'
-import { DaemonRequestBroker } from '../daemon-request'
+import type { MachineQueryService } from '../machine-queries'
 import { TranscriptLake } from './lake'
 import { TranscriptIndexer } from './transcript-indexer'
+
+type MirrorKind = typeof MACHINE_QUERY_KINDS.transcriptMirrorRead
+
+/**
+ * The `transcript.mirror-read` machine query, played by the test (POD-8163): each ask waits
+ * until the test answers it.
+ */
+function mirrorQueries() {
+  const asked: {
+    machineId: string
+    request: QueryRequest<MirrorKind>
+    answer: (chunk: QueryAnswer<MirrorKind>) => void
+  }[] = []
+  const queries = {
+    ask: async (kind: { kind: string }, machineId: string, request: unknown) => {
+      expect(kind.kind).toBe(MACHINE_QUERY_KINDS.transcriptMirrorRead.kind)
+      return await new Promise((resolve) => {
+        asked.push({ machineId, request: request as QueryRequest<MirrorKind>, answer: resolve })
+      })
+    },
+  } as unknown as Pick<MachineQueryService, 'ask'>
+  return { queries, asked }
+}
 
 describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (backendKind) => {
   const cleanups: (() => void)[] = []
@@ -22,19 +45,12 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
   it('exposes pause/drain/resume without losing dirty mirror work', async () => {
     const store = await openTestStore(':memory:')
     const backend = backendKind.create()
-    const sent: { machineId: string; message: ControlMessage }[] = []
-    const daemonRequest = new DaemonRequestBroker({
-      toMachine: (machineId, message) => {
-        sent.push({ machineId, message })
-      },
-      linked: () => true,
-      defaultMachine: () => asMachineId('m1'),
-    })
+    const mirrorReads = mirrorQueries()
     const lake = new TranscriptLake(
       {
         store: store.conversations,
         now: Date.now,
-        daemonRequest,
+        queries: mirrorReads.queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
@@ -65,10 +81,10 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
     })
 
     await lake.triggerSweep(asMachineId('m1'))
-    await vi.waitFor(() => expect(sent).toHaveLength(1))
-    const first = sent[0]?.message
-    expect(first?.type).toBe('transcriptMirrorRead')
-    if (!first || first.type !== 'transcriptMirrorRead') throw new Error('mirror read not sent')
+    await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(1))
+    const first = mirrorReads.asked[0]
+    if (!first) throw new Error('mirror read not asked')
+    expect(first.machineId).toBe('m1')
 
     let pauseResolved = false
     const paused = lake.pauseMirroring().then(() => {
@@ -77,12 +93,7 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
     await Promise.resolve()
     expect(pauseResolved).toBe(false)
 
-    lake.onMirrorResult(asMachineId('m1'), {
-      requestId: first.requestId,
-      data: content.toString('base64'),
-      fileSize: content.length,
-      eof: true,
-    })
+    first.answer({ data: content.toString('base64'), fileSize: content.length, eof: true })
     await paused
 
     expect(await store.conversations.mirror.mirrorCursor(asMachineId('m1'), nativeId)).toBe(0)
@@ -91,23 +102,15 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
     // A scan during transfer stays queued/dirty and does not issue another read.
     await lake.triggerSweep(asMachineId('m1'))
     await Promise.resolve()
-    expect(sent).toHaveLength(1)
+    expect(mirrorReads.asked).toHaveLength(1)
 
     await lake.resumeMirroring()
-    await vi.waitFor(() => expect(sent).toHaveLength(2))
-    const resumed = sent[1]?.message
-    expect(resumed?.type).toBe('transcriptMirrorRead')
-    if (!resumed || resumed.type !== 'transcriptMirrorRead') {
-      throw new Error('resumed mirror read not sent')
-    }
-    expect(resumed.offset).toBe(0)
+    await vi.waitFor(() => expect(mirrorReads.asked).toHaveLength(2))
+    const resumed = mirrorReads.asked[1]
+    if (!resumed) throw new Error('resumed mirror read not asked')
+    expect(resumed.request.offset).toBe(0)
 
-    lake.onMirrorResult(asMachineId('m1'), {
-      requestId: resumed.requestId,
-      data: content.toString('base64'),
-      fileSize: content.length,
-      eof: true,
-    })
+    resumed.answer({ data: content.toString('base64'), fileSize: content.length, eof: true })
     await vi.waitFor(async () => {
       expect(await store.conversations.mirror.segmentsToMirrorDirty(asMachineId('m1'))).toEqual([])
     })
@@ -127,16 +130,12 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
 describe('a lake the deployment turned off', () => {
   it('constructs no mirror and no indexer', async () => {
     const store = await openTestStore(':memory:')
-    const daemonRequest = new DaemonRequestBroker({
-      toMachine: () => {},
-      linked: () => true,
-      defaultMachine: () => asMachineId('m1'),
-    })
+    const mirrorReads = mirrorQueries()
     const lake = new TranscriptLake(
       {
         store: store.conversations,
         now: Date.now,
-        daemonRequest,
+        queries: mirrorReads.queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
@@ -154,16 +153,12 @@ describe('a lake the deployment turned off', () => {
     const store = await openTestStore(':memory:')
     const backend = LAKE_BACKENDS[0]?.create()
     if (!backend) throw new Error('no lake backend')
-    const daemonRequest = new DaemonRequestBroker({
-      toMachine: () => {},
-      linked: () => true,
-      defaultMachine: () => asMachineId('m1'),
-    })
+    const mirrorReads = mirrorQueries()
     const lake = new TranscriptLake(
       {
         store: store.conversations,
         now: Date.now,
-        daemonRequest,
+        queries: mirrorReads.queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
@@ -283,16 +278,12 @@ describe.each(LAKE_BACKENDS)('lake namespaces on the $name lake', (backendKind) 
     const backend = backendKind.create()
     const machineId = asMachineId('namespace-machine')
     const nativeId = 'native-session'
-    const daemonRequest = new DaemonRequestBroker({
-      toMachine: () => {},
-      linked: () => true,
-      defaultMachine: () => machineId,
-    })
+    const mirrorReads = mirrorQueries()
     const lake = new TranscriptLake(
       {
         store: store.conversations,
         now: Date.now,
-        daemonRequest,
+        queries: mirrorReads.queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
@@ -346,7 +337,7 @@ describe.each(LAKE_BACKENDS)('lake namespaces on the $name lake', (backendKind) 
         agentKind: 'claude-code' as const,
         resume: { kind: 'claude-session' as const, value: nativeId },
       }
-      const first = await lake.readWindow(session, { direction: 'before', limit: 10 })
+      const first = await lake.reads.readWindow(session, { direction: 'before', limit: 10 })
       expect(first?.items).toHaveLength(mode === 'archived' ? 2 : 1)
       const live = await readFileItems(
         fileByteSource(livePath),
@@ -354,7 +345,7 @@ describe.each(LAKE_BACKENDS)('lake namespaces on the $name lake', (backendKind) 
         claudeRecordToItems,
       )
       expect(first?.items.at(-1)).toEqual(live[0])
-      expect(await lake.readWindow(session, { direction: 'before', limit: 10 })).toEqual(first)
+      expect(await lake.reads.readWindow(session, { direction: 'before', limit: 10 })).toEqual(first)
       if (mode === 'archived') {
         expect(decodeCursor(first?.items[0]?.cursor ?? '')?.fileId).toBe(fileIdFor(nativeId, 1))
         // Identical bytes in a retired generation are distinct history, not a duplicate live row.
@@ -419,11 +410,7 @@ it('two workspaces with equal machine and native ids share no cache entry', asyn
         {
           store: store.conversations,
           now: Date.now,
-          daemonRequest: new DaemonRequestBroker({
-            toMachine: () => {},
-            linked: () => true,
-            defaultMachine: () => machineId,
-          }),
+          queries: mirrorQueries().queries,
           parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
           findSessionByNativeId: async () => undefined,
         },
@@ -444,8 +431,8 @@ it('two workspaces with equal machine and native ids share no cache entry', asyn
     // Both reads go through the cached slice path; the second must not be
     // served the first workspace's parsed items.
     const [one, two] = [
-      await lakes[0]?.lake.readWindow(session, { direction: 'before', limit: 10 }),
-      await lakes[1]?.lake.readWindow(session, { direction: 'before', limit: 10 }),
+      await lakes[0]?.lake.reads.readWindow(session, { direction: 'before', limit: 10 }),
+      await lakes[1]?.lake.reads.readWindow(session, { direction: 'before', limit: 10 }),
     ]
     expect(JSON.stringify(one?.items)).toContain('alpha workspace')
     expect(JSON.stringify(two?.items)).toContain('omega workspace')

@@ -39,7 +39,15 @@
  * A row that fails is reported by entry and case with every difference; the test fails. A row
  * is never re-marked silently: the census test holds `API_DRIVEN` to the inputs.
  */
+import { type AddressInfo, createServer } from 'node:net'
 import { asMutationId, mintDeviceId } from '@podium/model'
+import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
+import {
+  type ControlMessage,
+  contextReadFailure,
+  type DaemonMessage,
+  type SessionContextReadInput,
+} from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
@@ -81,6 +89,8 @@ const M = 1
 export const BACKGROUND_TABLES: Readonly<Record<string, string>> = {
   jobs: 'job runners claim, renew and reschedule their rows on their own clock',
   machine_links: "the link holder renews its link's lease on its own clock (POD-8030)",
+  steward_state:
+    "the steward's poll job moves its event cursor over the change log on its own clock, in whichever process runs the job (POD-8163: it landed inside the planted no-op on SQLite)",
 }
 
 /**
@@ -541,15 +551,105 @@ async function copyPgDatabase(url: string): Promise<string> {
   return pgUrlForDatabase(url, copy)
 }
 
+/** The fake daemon's link to process `index`, answering machine queries. */
+async function linkDaemon(
+  cluster: Cluster,
+  index: number,
+  daemon: CoreTestDaemon,
+): Promise<WebSocket> {
+  const socket = await cluster.connectDaemon(index, daemon, [CAP_MACHINE_QUERIES_V1])
+  answerMachineQueries(socket)
+  return socket
+}
+
+/** The shared secret of the processes' pipe on Postgres (the network adapter). */
+const PIPE_SECRET = 'api-alone-internal-secret-0123456789abcdef'
+
+/**
+ * The pipe between A and M: none to set on SQLite (the local adapter); on Postgres, M's internal
+ * listener and the secret both hold, so A asks a machine query through M (POD-8022).
+ */
+async function pipeEnv(
+  engine: TestStoreEngine,
+): Promise<Record<number, Record<string, string>> | undefined> {
+  if (engine === 'sqlite') return undefined
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const { port } = probe.address() as AddressInfo
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  return {
+    [A]: { PODIUM_INTERNAL_SECRET: PIPE_SECRET },
+    [M]: {
+      PODIUM_INTERNAL_SECRET: PIPE_SECRET,
+      PODIUM_INTERNAL_LISTEN: `127.0.0.1:${port}`,
+      PODIUM_INTERNAL_URL: `http://127.0.0.1:${port}`,
+    },
+  }
+}
+
+/**
+ * THE MACHINE'S ANSWERS (POD-8163): the fake daemon answers the machine queries the driven rows
+ * ask, the same on M's link and C's, so A's answer through M and C's own can be compared byte
+ * for byte. Every other kind is `unknown-kind`, as a daemon without it answers.
+ */
+export function answerMachineQueries(socket: WebSocket): void {
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    let frame: ControlMessage
+    try {
+      frame = JSON.parse(raw.toString()) as ControlMessage
+    } catch {
+      return
+    }
+    if (frame.type !== 'machineQuery') return
+    const answer = machineAnswer(frame.kind, frame.request)
+    const reply: DaemonMessage =
+      answer === undefined
+        ? { type: 'machineQueryAnswer', id: frame.id, ok: false, reason: 'unknown-kind' }
+        : { type: 'machineQueryAnswer', id: frame.id, ok: true, answer }
+    socket.send(JSON.stringify(reply))
+  })
+}
+
+function machineAnswer(kind: string, request: unknown): unknown {
+  switch (kind) {
+    case 'transcript.read': {
+      const { sessionId } = request as { sessionId: string }
+      return {
+        items: [
+          { id: 'api-alone-item-1', role: 'user', text: `asked in ${sessionId}` },
+          { id: 'api-alone-item-2', role: 'assistant', text: 'answered by the machine' },
+        ],
+        head: 'api-alone-item-1',
+        tail: 'api-alone-item-2',
+        hasMore: false,
+      }
+    }
+    case 'session.context-read': {
+      const input = request as SessionContextReadInput
+      return {
+        sessionId: input.sessionId,
+        result: contextReadFailure(input.read, 'unavailable', 'read-failed', 'No measurement yet'),
+      }
+    }
+    case 'usage.read':
+      return { hostname: 'api-alone-machine', buckets: [] }
+    default:
+      return undefined
+  }
+}
+
 /**
  * Boot the harness on `engine`: A (`api`) and M (`machine`) on one database with the fixtures,
  * then C (every role) on a copy of it.
  */
 export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHarness> {
+  const env = await pipeEnv(engine)
   const world = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
     roles: { [A]: 'api', [M]: 'machine' },
+    ...(env ? { env } : {}),
   })
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
@@ -657,9 +757,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     await world.start(A)
     await world.start(M)
     // The same daemon linked to the machine process and to the reference: a fake one, which
-    // says hello and answers nothing.
-    sockets.push(await world.connectDaemon(M, daemon))
-    sockets.push(await reference.connectDaemon(0, daemon))
+    // says hello and answers the machine queries the driven rows ask, the same on both links.
+    sockets.push(await linkDaemon(world, M, daemon))
+    sockets.push(await linkDaemon(reference, 0, daemon))
 
     const fixtures: ApiAloneFixtures = {
       workspaceId,
@@ -764,7 +864,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       },
       async startMachine() {
         await world.start(M)
-        sockets.push(await world.connectDaemon(M, daemon))
+        sockets.push(await linkDaemon(world, M, daemon))
       },
       async linkDaemon(caps) {
         const socket = await world.connectDaemon(M, daemon, caps)

@@ -108,12 +108,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     } as unknown as IssueService,
     messages: { deliveredUnacked: async () => [] } as unknown as MessageDeliveryService,
     events: { appendEvent: async () => 1 },
-    watermarks: {
-      getRecapWatermark: async () => null,
-      setRecapWatermark: async () => {},
-    },
     readRepo: async () => ({ ok: true, output: '' }),
-    readTranscript: async () => ({ items: [], hasMore: false }),
     now: () => '2026-07-17T22:00:00.000Z',
   })
   const status = await toolkit.status(spawned.sessionId, 'operator')

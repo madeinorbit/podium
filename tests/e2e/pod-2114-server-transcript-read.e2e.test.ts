@@ -12,7 +12,7 @@
  * stayed GREEN throughout the window in which POD-2114 was reproducible.
  *
  * The bug was reported on the OTHER store. `sessions.read` (and the web chat's
- * `sessions.transcriptRead`) both go through `rpc.readTranscript`, which serves
+ * `sessions.transcriptRead`) both go through the server's transcript read, which serves
  * from the lake mirror or a daemon-resolved harness transcript source — and BOTH
  * of those are keyed on the session row's `resume.value`:
  *
@@ -193,13 +193,13 @@ describe.skipIf(!live)('e2e: POD-2114 — a server session is readable through s
         JSON.stringify(sessions.transcriptFor(sessionId).map((i) => ({ r: i.role, t: i.text?.slice(0, 60) }))),
       )
       try {
-        const direct = await srv.registry.modules.rpc.readTranscript(
+        const direct = await srv.registry.services.transcripts.read(
           { sessionId, direction: 'before', limit: 20 },
           { kind: 'system', id: 'pod-2114-verify' },
         )
-        console.log('[pod-2114] rpc.readTranscript:', JSON.stringify(direct).slice(0, 2000))
+        console.log('[pod-2114] transcripts.read:', JSON.stringify(direct).slice(0, 2000))
       } catch (err) {
-        console.log('[pod-2114] rpc.readTranscript threw:', String(err))
+        console.log('[pod-2114] transcripts.read threw:', String(err))
       }
 
       // The exact shape the bug report quoted, asserted as an absence.

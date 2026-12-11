@@ -43,15 +43,16 @@ export const SEARCH_QUERIES = {
 
 export const USAGE_QUERIES = {
   /** Hour×model token buckets for the last 7 days, harvested from harness
-   *  transcripts on the dev machine. Window math (5h/weekly/cost) is
-   *  client-side.
+   *  transcripts on the dev machine (the `usage.read` machine query, POD-8163).
+   *  Window math (5h/weekly/cost) is client-side.
    *
    *  Also folds per-task cost on the way out; see `usage-summary.ts`. Clients
    *  with topics get the same answer pushed on `account.quota` (POD-5798). */
   summary: q(noInput, async (s) => {
     try {
       return await readUsageSummary({
-        rpc: s.modules.rpc,
+        queries: s.services.machineQueries,
+        linkedHere: (machineId) => s.services.sessionRecordLive.linkedHere(machineId),
         store: s.store,
         privateAccess: s.privateAccess,
         userId: s.caller.userId,

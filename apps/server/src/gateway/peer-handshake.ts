@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto'
 import { asMachineId } from '@podium/model'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
@@ -40,7 +39,6 @@ import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
-  CAP_TRANSCRIPT_CONTEXT,
   type CapabilityRef,
   createDefaultAuthRegistry,
   createHandshakeAcceptor,
@@ -130,7 +128,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
     }),
     supportedCaps: [
       CAP_CONTEXT_OBSERVATION_V1,
-      CAP_CONTEXT_READ_V1,
       CAP_TERMINAL_OUTPUT_BINARY_V1,
       CAP_TERMINAL_PICTURE_V1,
       CAP_TERMINAL_INPUT_BINARY_V1,
@@ -166,9 +163,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7503: root-addressed file and repo-op requests are checked against
       // their repository on disk; the server sends them only when accepted.
       CAP_REPO_ROOT_CHECK,
-      // POD-7657: a stopped session's last context measurement, read from its
-      // transcript on disk.
-      CAP_TRANSCRIPT_CONTEXT,
       // POD-7688: this server hands machine commands to a daemon that accepted this, and
       // reads its marks and command reports.
       CAP_MACHINE_COMMANDS_V1,

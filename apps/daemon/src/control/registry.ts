@@ -10,7 +10,7 @@ import { heldSessionHandlers } from '../held-sessions/control'
 import { machineCommandHandlers } from '../machine-commands/control'
 import { machineQueryHandlers } from '../machine-queries/control'
 import { machineReportHandlers } from '../machine-reports/control'
-import { contextReadHandlers } from '../runtime/context-reads'
+import '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
 import type { ControlHandlers, DaemonContext } from './context'
@@ -21,7 +21,6 @@ import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
 import { topicHandlers } from './topics'
-import { transcriptHandlers } from './transcripts'
 
 /**
  * THE control-frame registry (#195): one handler per frame type, grouped into
@@ -34,8 +33,6 @@ import { transcriptHandlers } from './transcripts'
 export const CONTROL_HANDLERS: ControlHandlers = {
   ...sessionHandlers,
   ...runtimeHandlers,
-  ...contextReadHandlers,
-  ...transcriptHandlers,
   ...fileHandlers,
   ...execHandlers,
   ...topicHandlers,

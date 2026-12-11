@@ -24,11 +24,16 @@
  * second path: a link without it is refused with `machine-too-old`.
  */
 import {
+  AgentKind,
   DirectoryListingWire,
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
   IssueGitState,
+  ResumeRef,
   SessionIdField,
+  TranscriptItem,
+  UsageBucketWire,
+  UsageSourceWire,
 } from '@podium/model'
 import { z } from 'zod'
 import { CodexTurnAnswer, CodexTurnRequest } from './codex'
@@ -46,7 +51,7 @@ import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
 import { HarnessActionResult, InstallHarness } from './installs'
 import { jsonByteLength } from './json-bytes'
-import { Refusal, SessionSnapshot } from './runtime'
+import { ContextReadResult, Refusal, SessionContextReadInput, SessionSnapshot } from './runtime'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
 export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const
@@ -220,6 +225,64 @@ const FileAssetSlice = {
   cwd: z.string().max(4096).optional(),
   knownPath: z.boolean().optional(),
   repoRoot: z.string().max(4096).optional(),
+}
+
+/**
+ * WHERE A SESSION'S TRANSCRIPT IS ON ITS MACHINE (POD-8163): filled by the server from the
+ * session's row (`serverFields`), never taken from a caller. `agentKind` selects the harness's
+ * transcript source, `cwd` the per-folder bucket, `resume` the file or database session, and
+ * `pathHint` the absolute path discovery last recorded, which the daemon tries first.
+ */
+const TranscriptAddress = {
+  sessionId: SessionIdField,
+  agentKind: AgentKind.optional(),
+  cwd: z.string().max(4096).optional(),
+  resume: ResumeRef.optional(),
+  pathHint: z.string().max(4096).optional(),
+}
+
+/**
+ * One page of a transcript. `head` and `tail` are the cursors of its first and last item
+ * (absent on an empty page); `hasMore` says items remain in the direction read.
+ */
+const TranscriptPage = z.object({
+  items: z.array(TranscriptItem),
+  head: z.string().optional(),
+  tail: z.string().optional(),
+  hasMore: z.boolean(),
+})
+export type TranscriptPage = z.infer<typeof TranscriptPage>
+
+/** The largest `transcript.read` answer: a page over it is read again with fewer items. */
+export const TRANSCRIPT_PAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES
+
+/**
+ * A page of at most `maxBytes` of JSON (POD-8163). `read(limit)` reads `limit` items in the
+ * asked direction; while the page is over the limit it is read again with half the items, so
+ * its cursors are the source's own and the next page continues where it ends (`hasMore` is
+ * then true). A single item over the limit keeps the start of its text.
+ */
+export async function fitTranscriptPage(
+  read: (limit: number) => Promise<TranscriptPage>,
+  limit: number,
+  maxBytes: number = TRANSCRIPT_PAGE_BYTES,
+): Promise<TranscriptPage> {
+  let page = await read(limit)
+  let cut = false
+  while (jsonByteLength(page) > maxBytes && limit > 1) {
+    limit = Math.max(1, Math.floor(limit / 2))
+    page = await read(limit)
+    cut = true
+  }
+  const only = page.items[0]
+  if (only !== undefined && page.items.length === 1 && jsonByteLength(page) > maxBytes) {
+    const over = jsonByteLength(page) - maxBytes
+    // Characters, not bytes: cutting `over + 1024` characters removes at least `over` bytes.
+    const keep = Math.max(0, only.text.length - over - 1024)
+    page = { ...page, items: [{ ...only, text: `${only.text.slice(0, keep)}…` }] }
+    cut = true
+  }
+  return cut ? { ...page, hasMore: true } : page
 }
 
 /**
@@ -437,6 +500,105 @@ export const MACHINE_QUERY_KINDS = {
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 120_000,
     askedBy: ['member', 'server'],
+  }),
+  /**
+   * `transcript.read` (POD-8163): one page of a session's transcript, read off the machine's
+   * disk by the harness's own source. Paged by an opaque cursor (`anchor`): no anchor and
+   * `before` is the newest page, `before` an anchor pages older, `after` newer. A page over
+   * {@link TRANSCRIPT_PAGE_BYTES} is cut to fewer items ({@link fitTranscriptPage}) with
+   * `hasMore`: the client asks for the rest from its `head` (`before`) or `tail` (`after`).
+   */
+  transcriptRead: machineQueryKind({
+    kind: 'transcript.read',
+    request: z.object({
+      ...TranscriptAddress,
+      anchor: z.string().max(4096).optional(),
+      direction: z.enum(['before', 'after']),
+      limit: z.number().int().positive().max(2000),
+    }),
+    answer: TranscriptPage,
+    maxAnswerBytes: TRANSCRIPT_PAGE_BYTES,
+    timeoutMs: 10_000,
+    askedBy: ['server'],
+  }),
+  /**
+   * `transcript.mirror-read` (POD-8163): a byte range of a native transcript file for the
+   * server's transcript lake (docs/spec/transcript-mirror.md). `path` comes from recorded
+   * discovery evidence and the daemon refuses one outside its discovery roots, so this is never
+   * a reader of any file. `data` is base64; `error` is a refusal or a failed read, which the
+   * mirror backs off on.
+   */
+  transcriptMirrorRead: machineQueryKind({
+    kind: 'transcript.mirror-read',
+    request: z.object({
+      path: z.string().max(4096),
+      offset: z.number().int().nonnegative(),
+      maxBytes: z
+        .number()
+        .int()
+        .positive()
+        .max(1024 * 1024),
+    }),
+    answer: z.object({
+      data: z.string(),
+      fileSize: z.number().int().nonnegative(),
+      eof: z.boolean(),
+      device: z.string().optional(),
+      inode: z.string().optional(),
+      error: z.string().optional(),
+    }),
+    // A 1 MiB range is 1.4 MiB of base64.
+    maxAnswerBytes: 2 * 1024 * 1024,
+    timeoutMs: 10_000,
+    askedBy: ['server'],
+  }),
+  /**
+   * `transcript.context` (POD-8163; POD-7657): the last context measurement in the transcript
+   * of a session nothing runs, read through the harness's own context strategy. Nothing is
+   * started. Answered `observation` (always stale) or a refusal when the file holds none.
+   */
+  transcriptContext: machineQueryKind({
+    kind: 'transcript.context',
+    request: z.object(TranscriptAddress),
+    answer: z.object({ result: ContextReadResult }),
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 5_000,
+    askedBy: ['server'],
+  }),
+  /**
+   * `session.context-read` (POD-8163): a live session's context, from its bound driver: the
+   * summary, or the breakdown of one sample. The caller's `read.timeoutMs` is its time limit.
+   * The daemon refuses a driver that is not bound, that changed binding, or that cannot read.
+   */
+  sessionContextRead: machineQueryKind({
+    kind: 'session.context-read',
+    request: SessionContextReadInput,
+    answer: z.object({ sessionId: SessionIdField, result: ContextReadResult }),
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 60_000,
+    askedBy: ['server'],
+  }),
+  /**
+   * `usage.read` (POD-8163): the machine's token usage harvested from its harness transcripts,
+   * hour by model since `sinceMs`. `withSources` adds the per-file breakdown the server's cost
+   * fold reads; `sourcesSinceMs` is the window that breakdown covers.
+   */
+  usageRead: machineQueryKind({
+    kind: 'usage.read',
+    request: z.object({
+      sinceMs: z.number().optional(),
+      withSources: z.boolean().optional(),
+    }),
+    answer: z.object({
+      hostname: z.string(),
+      sampledAt: z.string().optional(),
+      buckets: z.array(UsageBucketWire),
+      sources: z.array(UsageSourceWire).optional(),
+      sourcesSinceMs: z.number().optional(),
+    }),
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 20_000,
+    askedBy: ['server'],
   }),
   transcriptPaths: machineQueryKind({
     kind: 'transcript.paths',

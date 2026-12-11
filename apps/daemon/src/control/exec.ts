@@ -1,12 +1,12 @@
 import { hostname } from 'node:os'
 import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, type QueryAnswer } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { githubCliList, githubCliStatus } from '../github-cli'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
-import { registerQueryKind } from '../machine-queries/kinds'
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { repoOpCommand } from '../repo-op'
 import { execRepoOpCommand } from '../repo-op-exec'
 import { checkRepoOpRoot } from '../repo-root-check'
@@ -139,11 +139,18 @@ function rescanUsage(ctx: HarnessManagementContext, sinceMs: number): Promise<vo
   return started
 }
 
-async function runUsageScan(
+/** What `usage.read` answers. */
+type UsageAnswer = QueryAnswer<typeof MACHINE_QUERY_KINDS.usageRead>
+
+/**
+ * The machine's token usage (`usage.read`, POD-8163), from the memo of its last transcript
+ * walk; a stale memo starts a walk in the background, a missing one is waited for.
+ */
+export async function readUsage(
   ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'usageRequest' }>,
-): Promise<void> {
-  const sinceMs = msg.sinceMs ?? Date.now() - 7 * 24 * 3_600_000
+  request: { sinceMs?: number | undefined; withSources?: boolean | undefined },
+): Promise<UsageAnswer> {
+  const sinceMs = request.sinceMs ?? Date.now() - 7 * 24 * 3_600_000
   const memo = ctx.usageMemo.value
   const usable = memo && memo.sinceMs <= sinceMs
   if (!usable) {
@@ -157,27 +164,26 @@ async function runUsageScan(
   const buckets = current
     ? current.buckets.filter((b) => Date.parse(b.hour) >= sinceMs - 3_600_000)
     : []
-  ctx.send({
-    type: 'usageResult',
-    requestId: msg.requestId,
+  return {
     hostname: hostname(),
     ...(current ? { sampledAt: new Date(current.atMs).toISOString() } : {}),
     buckets,
-    // Only when asked. The status chip polls this every 90s and wants the
-    // buckets alone; the per-file breakdown is an order of magnitude larger and
+    // Only when asked: the per-file breakdown is an order of magnitude larger and
     // has exactly one reader, the server's cost fold.
-    ...(msg.withSources && current
+    ...(request.withSources && current
       ? { sources: current.sources, sourcesSinceMs: current.sinceMs }
       : {}),
-  })
+  }
 }
 
-export const execHandlers: Pick<ControlHandlers, 'repoOpRequest' | 'usageRequest'> = {
+registerQueryKind(MACHINE_QUERY_KINDS.usageRead, async (request, context) => {
+  if (!context.usage) throw new QueryFailure('This machine does not report token usage.')
+  return await readUsage(context.usage, request)
+})
+
+export const execHandlers: Pick<ControlHandlers, 'repoOpRequest'> = {
   repoOpRequest: (ctx, msg) => {
     void runRepoOp(ctx, msg)
-  },
-  usageRequest: (ctx, msg) => {
-    void runUsageScan(ctx, msg)
   },
 }
 

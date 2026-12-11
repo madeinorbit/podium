@@ -30,7 +30,7 @@ import type { ClientRegistry } from './gateway/client-registry'
 import type { DaemonLinks } from './gateway/daemon-link-kind'
 import type { DaemonRpcService } from './modules/machines/rpc'
 import type { MachinesService } from './modules/machines/service'
-import type { MemoryService } from './modules/memory/service'
+import type { TranscriptLake } from './modules/memory/lake'
 import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import {
@@ -65,7 +65,8 @@ export interface InstallationServiceParts {
   /** The client sockets of this process: a move tells each where the server went. */
   readonly clients: ClientRegistry
   readonly clientRelocationCodes: (() => OneTimeCodeOperations) | undefined
-  readonly memory: Pick<MemoryService, 'pauseMirroringForTransfer' | 'resumeMirroringAfterTransfer'>
+  /** The transcript lake's mirror, held still across a server move's final snapshot. */
+  readonly transcriptLake: Pick<TranscriptLake, 'pauseMirroring' | 'resumeMirroring'>
   /** The all-in-one process's own daemon upload fence, once it is attached. */
   localDaemonPortableState(): LocalPortableStateControl | undefined
   readonly backgroundFileWork: { pause(): Promise<void>; resume(): void } | undefined
@@ -131,8 +132,8 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     daemon: () => parts.localDaemonPortableState(),
     background: parts.backgroundFileWork,
     mirror: {
-      pause: async () => await parts.memory.pauseMirroringForTransfer(),
-      resume: async () => await parts.memory.resumeMirroringAfterTransfer(),
+      pause: async () => await parts.transcriptLake.pauseMirroring(),
+      resume: async () => await parts.transcriptLake.resumeMirroring(),
     },
     portable: parts.portableStateFence,
     store: {

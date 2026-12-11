@@ -1,4 +1,5 @@
-import { type MachineId, type SessionId, sameContextSample } from '@podium/model'
+import type { MachineId, SessionId } from '@podium/model'
+import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import {
   admitContextReadResult,
   type ContextObservation,
@@ -7,41 +8,31 @@ import {
   SessionContextReadInput as Input,
   type SessionContextReadInput,
 } from '@podium/protocol/daemon'
+import type { SessionStore } from '../../store'
 import type { SavedReadings } from '../live-readings'
+import { MachineQueryRefused, type MachineQueryService } from '../machine-queries'
+import { defineQueryKind } from '../machine-queries/kinds'
 
-interface BoundContextSession {
-  machineId: MachineId
-  driverId?: string | undefined
-  status: string
-  contextObservation?: ContextObservation | undefined
-}
-interface Flight {
-  sessionId: SessionId
-  intent: SessionContextReadInput['read']['intent']
-  abort: AbortController
-  waiters: number
-  result: Promise<ContextReadResult>
+/** The time limit of a read that names none, the summary's own (POD-7657). */
+const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
+
+// Asked by server code only: `sessions.contextRead` checks the reader before it asks.
+defineQueryKind({ kind: K.sessionContextRead })
+
+export interface SessionContextReadsDeps {
+  readonly store: Pick<SessionStore, 'sessions'>
+  readonly queries: Pick<MachineQueryService, 'ask'>
 }
 
-/** Transport work only, scoped to one workspace lifecycle. No completed-answer
- * cache and no copied session facts: every admission reads the live session.
- * The first observer's bounds govern shared native work; a smaller observer
- * has its own deadline and validates the answer against its own row budget. */
+/**
+ * A LIVE SESSION'S CONTEXT, READ FROM ITS DRIVER (POD-8163): the `session.context-read` machine
+ * query, asked of the machine the session's row names, over this process's link or through
+ * its link holder. No resident session and no copy of one: the row says whether the session
+ * runs, and the daemon checks the bound driver, its binding and the sample asked for. The
+ * query's own time limit is the caller's `read.timeoutMs`; nothing waits past it.
+ */
 export class SessionContextReads {
-  private readonly flights = new Map<string, Flight>()
-  private disposed = false
-  constructor(
-    private readonly ports: {
-      session(id: SessionId): BoundContextSession | undefined
-      connected(id: MachineId): boolean
-      supported(id: MachineId): boolean
-      read(
-        input: SessionContextReadInput,
-        machineId: MachineId,
-        signal: AbortSignal,
-      ): Promise<ContextReadResult>
-    },
-  ) {}
+  constructor(private readonly deps: SessionContextReadsDeps) {}
 
   async read(input: SessionContextReadInput, signal?: AbortSignal): Promise<ContextReadResult> {
     const fail = (
@@ -49,148 +40,89 @@ export class SessionContextReads {
       code: string,
       message: string,
     ) => contextReadFailure(input.read, status, code, message)
-    if (signal?.aborted || this.disposed)
-      return fail('cancelled', 'cancelled', 'Context read cancelled')
+    if (signal?.aborted) return fail('cancelled', 'cancelled', 'Context read cancelled')
     const parsed = Input.safeParse(input)
     if (!parsed.success)
       return fail('refused', 'request-bounds', 'Context read exceeds its request bounds')
     input = parsed.data
-    const session = this.ports.session(input.sessionId)
-    if (!session?.driverId || session.status !== 'live')
+    const read = input.read
+    const session = await this.deps.store.sessions.getSession(input.sessionId)
+    if (session?.status !== 'live')
       return fail('unavailable', 'not-running', 'No live context session is bound')
-    const machineId = session.machineId
-    const driverId = session.driverId
-    if (!this.ports.connected(machineId))
+    let answer: { sessionId: string; result: ContextReadResult }
+    try {
+      answer = await this.deps.queries.ask(K.sessionContextRead, session.machineId, input, {
+        signal,
+        timeoutMs: read.timeoutMs,
+      })
+    } catch (error) {
+      if (!(error instanceof MachineQueryRefused)) throw error
+      return refusedRead(input, error)
+    }
+    if (answer.sessionId !== input.sessionId)
+      return fail('refused', 'wrong-session', 'Context answer names another session')
+    // The session moved or stopped while its driver answered: the answer is not this session's.
+    const after = await this.deps.store.sessions.getSession(input.sessionId)
+    if (after?.status !== 'live' || after.machineId !== session.machineId)
+      return fail('superseded', 'binding-changed', 'The context binding changed')
+    return admitContextReadResult(read, answer.result)
+  }
+}
+
+/** What a refused context query answers: today's failure for each way a read did not happen. */
+function refusedRead(input: SessionContextReadInput, error: MachineQueryRefused) {
+  const fail = (status: Parameters<typeof contextReadFailure>[1], code: string, message: string) =>
+    contextReadFailure(input.read, status, code, message)
+  switch (error.reason) {
+    case 'machine-offline':
+    case 'link-lost':
       return fail('unavailable', 'disconnected', 'The session daemon is disconnected')
-    if (!this.ports.supported(machineId))
+    case 'machine-too-old':
+    case 'unknown-kind':
       return fail(
         'unsupported',
         'unsupported-peer',
         'The session daemon does not support context reads',
       )
-    const read = input.read
-    const summary = session.contextObservation?.context
-    if (
-      read.intent === 'breakdown' &&
-      (summary?.status !== 'available' || !sameContextSample(summary.sample, read.sample))
-    )
-      return fail('superseded', 'superseded', 'The requested context sample is no longer current')
-    const key = JSON.stringify([
-      input.sessionId,
-      machineId,
-      driverId,
-      read.intent,
-      read.intent === 'breakdown' ? read.sample : null,
-    ])
-    // A newly requested measurement cannot join (or prolong) its predecessor.
-    for (const [priorKey, flight] of this.flights) {
-      if (
-        flight.sessionId === input.sessionId &&
-        flight.intent === read.intent &&
-        priorKey !== key
-      ) {
-        this.flights.delete(priorKey)
-        flight.abort.abort()
-      }
-    }
-    let flight = this.flights.get(key)
-    if (flight && flight.waiters >= 64)
-      return fail('refused', 'request-bounds', 'Too many observers are reading this sample')
-    if (!flight) {
-      if (this.flights.size >= 64)
-        return fail('refused', 'request-bounds', 'Too many context reads are active')
-      const abort = new AbortController()
-      const current = (): ContextReadResult | undefined => {
-        if (abort.signal.aborted || this.disposed)
-          return fail('cancelled', 'cancelled', 'Context read cancelled')
-        const bound = this.ports.session(input.sessionId)
-        if (!this.ports.connected(machineId))
-          return fail('unavailable', 'disconnected', 'The session daemon is disconnected')
-        if (!this.ports.supported(machineId))
-          return fail(
-            'unsupported',
-            'unsupported-peer',
-            'The session daemon no longer supports context reads',
-          )
-        if (
-          bound !== session ||
-          bound.machineId !== machineId ||
-          bound.driverId !== driverId ||
-          bound.status !== 'live'
-        )
-          return fail('superseded', 'binding-changed', 'The context binding changed')
-        if (read.intent === 'breakdown') {
-          const next = bound.contextObservation?.context
-          if (
-            next?.status !== 'available' ||
-            !sameContextSample(next.sample, read.sample) ||
-            (summary?.status === 'available' &&
-              (next.model?.modelId !== summary.model?.modelId ||
-                next.model?.providerId !== summary.model?.providerId))
-          )
-            return fail('superseded', 'superseded', 'The requested context sample changed')
-        }
-      }
-      const started: Flight = {
-        sessionId: input.sessionId,
-        intent: read.intent,
-        abort,
-        waiters: 0,
-        result: Promise.resolve()
-          .then(async () => {
-            const refused = current()
-            if (refused) return refused
-            try {
-              const answer = await this.ports.read(input, machineId, abort.signal)
-              return current() ?? admitContextReadResult(read, answer)
-            } catch {
-              return (
-                current() ?? fail('unavailable', 'read-failed', 'Context read did not complete')
-              )
-            }
-          })
-          .finally(() => {
-            if (this.flights.get(key) === started) this.flights.delete(key)
-          }),
-      }
-      flight = started
-      this.flights.set(key, flight)
-    }
-    flight.waiters++
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let onAbort: () => void = () => {}
-    try {
-      return await Promise.race([
-        flight.result.then((answer) => admitContextReadResult(read, answer)),
-        new Promise<ContextReadResult>((resolve) => {
-          onAbort = () => resolve(fail('cancelled', 'cancelled', 'Context read cancelled'))
-          signal?.addEventListener('abort', onAbort, { once: true })
-          if (signal?.aborted) onAbort()
-          timer = setTimeout(
-            () => resolve(fail('unavailable', 'timed-out', 'Context read timed out')),
-            read.timeoutMs,
-          )
-        }),
-      ])
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      if (--flight.waiters === 0) {
-        if (this.flights.get(key) === flight) this.flights.delete(key)
-        flight.abort.abort()
-      }
-    }
+    case 'timeout':
+      return fail('unavailable', 'timed-out', 'Context read timed out')
+    case 'cancelled':
+      return fail('cancelled', 'cancelled', 'Context read cancelled')
+    case 'busy':
+      return fail('refused', 'request-bounds', 'Too many context reads are active')
+    default:
+      return fail('unavailable', 'read-failed', 'Context read did not complete')
   }
+}
 
-  dispose(): void {
-    this.disposed = true
-    for (const flight of this.flights.values()) flight.abort.abort()
-    this.flights.clear()
+/**
+ * The last context measurement in a stopped session's transcript (POD-7657): the
+ * `transcript.context` machine query. Undefined when the machine cannot say: offline, too
+ * old, timed out, or no measurement in the file.
+ */
+export async function transcriptContext(
+  queries: Pick<MachineQueryService, 'ask'>,
+  sessionId: SessionId,
+  machineId: MachineId,
+): Promise<ContextObservation | undefined> {
+  try {
+    const { result } = await queries.ask(
+      K.transcriptContext,
+      machineId,
+      { sessionId },
+      { timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS },
+    )
+    return result.intent === 'summary' && result.result.status === 'observation'
+      ? result.result.observation
+      : undefined
+  } catch (error) {
+    if (error instanceof MachineQueryRefused) return undefined
+    throw error
   }
 }
 
 /** Coarse context use is always the machine's last saved measurement. Unlike native
- * measure/breakdown above, this request reader needs neither a session nor a daemon link. */
+ * measure/breakdown above, this request reader asks no machine. */
 export const readSessionContextUse = (
   readings: Pick<SavedReadings, 'readSavedReading'>,
   sessionId: SessionId,

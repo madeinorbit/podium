@@ -331,9 +331,6 @@ export type CausalEnvelope = z.infer<typeof CausalEnvelope>
  * New frames/event arms must be capability gated; don't send them to old peers.
  */
 export const CAP_CONTEXT_OBSERVATION_V1 = 'context.observation.v1'
-/** Explicit cheap summary / potentially token-counting breakdown reads, with
- * cancellation. Observation support alone does not promise these frames. */
-export const CAP_CONTEXT_READ_V1 = 'context.read.v1'
 function refineContextCausality(
   value: CausalEnvelope,
   context: ContextSummary,
@@ -447,24 +444,6 @@ export const SessionContextReadInput = z.object({
   read: ContextReadRequest,
 })
 export type SessionContextReadInput = z.infer<typeof SessionContextReadInput>
-
-export const RuntimeContextReadRequestMessage = SessionContextReadInput.extend({
-  type: z.literal('runtimeContextReadRequest'),
-  requestId: z.string().min(1).max(256),
-})
-export type RuntimeContextReadRequestMessage = z.infer<typeof RuntimeContextReadRequestMessage>
-export const RuntimeContextReadCancelMessage = z.object({
-  type: z.literal('runtimeContextReadCancel'),
-  requestId: z.string().min(1).max(256),
-  sessionId: SessionContextReadInput.shape.sessionId,
-})
-export const RuntimeContextReadResultMessage = z.object({
-  type: z.literal('runtimeContextReadResult'),
-  requestId: z.string().min(1).max(256),
-  sessionId: SessionContextReadInput.shape.sessionId,
-  result: ContextReadResult,
-})
-export type RuntimeContextReadResultMessage = z.infer<typeof RuntimeContextReadResultMessage>
 
 export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), item: TranscriptItem }),
@@ -1121,11 +1100,6 @@ export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   RuntimeQueueDrainAbandonedAckMessage,
   RuntimeEventAckMessage,
   RuntimeWatchMessage,
-  // APPENDED, and the position matters: the golden corpus samples union arms by
-  // index, so a new arm at the END leaves every existing sample byte-identical
-  // while one inserted mid-list re-indexes the ones after it.
-  RuntimeContextReadRequestMessage,
-  RuntimeContextReadCancelMessage,
 ])
 export type RuntimeCommandMessage = z.infer<typeof RuntimeCommandMessage>
 
@@ -1308,9 +1282,6 @@ export const RuntimeDaemonMessage = z.discriminatedUnion('type', [
   RuntimeInteractionAskedMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
-  // APPENDED for the same reason as the command union's last arm: the golden
-  // corpus samples by index, so the end is the one position that costs nothing.
-  RuntimeContextReadResultMessage,
 ])
 export type RuntimeDaemonMessage = z.infer<typeof RuntimeDaemonMessage>
 
@@ -1345,9 +1316,6 @@ export const RUNTIME_FRAME_TYPES = [
   'runtimeInteractionAsked',
   'runtimeEvent',
   'runtimeFineEvent',
-  'runtimeContextReadRequest',
-  'runtimeContextReadCancel',
-  'runtimeContextReadResult',
 ] as const satisfies readonly RuntimeMessage['type'][]
 
 /** Frames in the union that {@link RUNTIME_FRAME_TYPES} forgot. `never` when the

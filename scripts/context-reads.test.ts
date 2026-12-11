@@ -1,3 +1,10 @@
+/**
+ * A LIVE SESSION'S CONTEXT READ END TO END (POD-8163): the `sessions.contextRead` procedure, the
+ * server's row-based `SessionContextReads`, the `session.context-read` machine query through the
+ * daemon's real query runner, and the reference driver. The link between them is played here:
+ * it carries `machineQuery` and `machineQueryCancel` frames and the answers, and can be lost.
+ */
+import { randomUUID } from 'node:crypto'
 import {
   asMachineId,
   asSessionId,
@@ -6,24 +13,18 @@ import {
   type ContextSummary,
 } from '@podium/model'
 import {
-  CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
-  type DaemonMessage,
-  encodeDaemonMessage,
-  parseControlMessage,
-  parseDaemonMessage,
-  type RuntimeContextReadRequestMessage,
-  type SessionContextReadInput,
-} from '@podium/protocol/daemon'
+  type AnyMachineQueryKind,
+  CAP_MACHINE_QUERIES_V1,
+  MachineQueryMessage,
+} from '@podium/protocol'
+import type { DaemonMessage, SessionContextReadInput } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DaemonContext } from '../apps/daemon/src/control/context'
-import { dispatchControlMessage } from '../apps/daemon/src/control/registry'
+import { machineQueryKinds } from '../apps/daemon/src/machine-queries/kinds'
+import { MachineQueryRunner } from '../apps/daemon/src/machine-queries/runner'
+import '../apps/daemon/src/runtime/context-reads'
 import { userCommandPrincipal } from '../apps/server/src/command-principal'
-import { DAEMON_FRAME_PORTS } from '../apps/server/src/gateway/daemon-frame-routing'
-import type { DaemonFeaturePorts } from '../apps/server/src/gateway/daemon-ports'
-import { DaemonMux } from '../apps/server/src/live/gateway/daemon-mux'
 import { queryProcedures } from '../apps/server/src/modules/derived-family'
-import { DaemonRpcService } from '../apps/server/src/modules/machines/rpc'
+import { MachineQueryRefused } from '../apps/server/src/modules/machine-queries'
 import { SessionContextReads } from '../apps/server/src/modules/sessions/context-reads'
 import { SESSION_QUERIES } from '../apps/server/src/modules/sessions/queries'
 import { SELF_HOSTED_WORKSPACE_ID } from '../apps/server/src/self-hosted-workspace'
@@ -53,7 +54,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function fixture(caps = [CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1]) {
+async function fixture(caps: readonly string[] = [CAP_MACHINE_QUERIES_V1]) {
   const driver = createFakeServerDriver()
   const handle = await driver.create({
     harness: 'invented-context-harness',
@@ -89,61 +90,86 @@ async function fixture(caps = [CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1])
     lastRequest: { input: quantity(20), output: quantity(10) },
   }
   driver.control.contextObservation(handle.binding.sessionId, summary, detail)
-  const session = {
-    machineId,
-    driverId: handle.binding.driver,
-    status: 'live',
-    contextObservation: (await handle.snapshot()).context,
-  }
+  // The frames the server sent the daemon, by type.
   const frames: string[] = []
-  const requests: RuntimeContextReadRequestMessage[] = []
   let connected = true
   let owned = true
   let currentHandle: typeof handle | undefined = handle
-  let rpc: DaemonRpcService
-  const mux = new DaemonMux({
-    ports: {
-      get rpc() {
-        return rpc
-      },
-    } as unknown as DaemonFeaturePorts,
-    bus: { emit: () => {} },
-  })
-  const daemon = {
-    agentRuntime: {
-      handleFor: (id: string) => (id === handle.binding.sessionId ? currentHandle : undefined),
-      capabilitiesFor: () => driver.capabilities(),
+  // THE LINK: the daemon's answers go back to the asker waiting on their id.
+  const waiting = new Map<
+    string,
+    { resolve: (answer: unknown) => void; reject: (error: unknown) => void }
+  >()
+  const link = {
+    send(message: DaemonMessage) {
+      if (message.type !== 'machineQueryAnswer') throw new Error('Unexpected daemon frame')
+      const waiter = waiting.get(message.id)
+      waiting.delete(message.id)
+      if (!waiter) return
+      if (message.ok) waiter.resolve(message.answer)
+      else waiter.reject(new MachineQueryRefused(message.reason ?? 'failed', message.message))
     },
-    send: (msg: DaemonMessage) => {
-      if (msg.type !== 'runtimeContextReadResult') throw new Error('Unexpected read response')
-      expect(DAEMON_FRAME_PORTS[msg.type]).toEqual(['rpc'])
-      void mux.routeDaemonFrame(machineId, parseDaemonMessage(encodeDaemonMessage(msg)))
-    },
-  } as unknown as DaemonContext
-  rpc = new DaemonRpcService({
-    toMachine: (_id: unknown, msg: { type: string }) => {
-      frames.push(msg.type)
-      const parsed = parseControlMessage(JSON.stringify(msg))
-      if (parsed.type === 'runtimeContextReadRequest') requests.push(parsed)
-      dispatchControlMessage(daemon, parsed)
-    },
-    hasDaemon: () => connected,
-    defaultMachine: () => machineId,
-  } as never)
-  const reads = new SessionContextReads({
-    session: (id) => (id === handle.binding.sessionId ? session : undefined),
-    connected: () => connected,
-    supported: () => caps.includes(CAP_CONTEXT_READ_V1),
-    read: (input, machine, signal) => rpc.contextRead(input, machine, signal),
-  })
-  releases.push(() => reads.dispose())
-  const store = {
-    sessions: { getSession: vi.fn(async () => (owned ? { ownerUserId: owner } : undefined)) },
   }
+  // The daemon's bound drivers, as its query handler reads them.
+  const agentRuntime = {
+    handleFor: (id: string) => (id === handle.binding.sessionId ? currentHandle : undefined),
+    capabilitiesFor: () => driver.capabilities(),
+  }
+  const runner = new MachineQueryRunner({
+    kinds: machineQueryKinds,
+    send: (message) => link.send(message),
+    context: () => ({ agentRuntime }) as never,
+  })
+  /** The server's ask over the link, as `MachineQueryService.ask` does it. */
+  const ask = async (
+    kind: AnyMachineQueryKind,
+    _machine: unknown,
+    request: unknown,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ) => {
+    if (!connected) throw new MachineQueryRefused('machine-offline')
+    if (!caps.includes(CAP_MACHINE_QUERIES_V1)) throw new MachineQueryRefused('machine-too-old')
+    const message = MachineQueryMessage.parse({
+      type: 'machineQuery',
+      id: randomUUID(),
+      kind: kind.kind,
+      request,
+      timeoutMs: options?.timeoutMs ?? kind.timeoutMs,
+    })
+    return await new Promise((resolve, reject) => {
+      waiting.set(message.id, {
+        resolve: (answer) => resolve(kind.answer.parse(answer)),
+        reject,
+      })
+      options?.signal?.addEventListener(
+        'abort',
+        () => {
+          if (!waiting.delete(message.id)) return
+          frames.push('machineQueryCancel')
+          runner.onCancel({ type: 'machineQueryCancel', id: message.id })
+          reject(new MachineQueryRefused('cancelled'))
+        },
+        { once: true },
+      )
+      frames.push(message.type)
+      runner.onQuery(message)
+    })
+  }
+  const store = {
+    sessions: {
+      getSession: vi.fn(async () =>
+        owned ? { ownerUserId: owner, status: 'live', machineId } : undefined,
+      ),
+    },
+  }
+  const reads = new SessionContextReads({ store: store as never, queries: { ask } as never })
   const context = {
-    registry: { sessionStore: store },
+    registry: {
+      sessionStore: store,
+      services: { contextReads: reads },
+    },
     modules: {
-      sessions: { contextReads: reads, agentConcurrencyHistory: async () => ({ peak: 0 }) },
+      sessions: { agentConcurrencyHistory: async () => ({ peak: 0 }) },
       machines: {},
     },
     capability: {
@@ -176,13 +202,10 @@ async function fixture(caps = [CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1])
   return {
     driver,
     handle,
-    session,
     sample,
     summary,
     detail,
     frames,
-    requests,
-    mux,
     input,
     invoke,
     legacy: () => router.createCaller(context).sessions.legacy(),
@@ -193,9 +216,14 @@ async function fixture(caps = [CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1])
     resume,
     store,
     reads,
-    daemon,
+    link,
+    agentRuntime,
+    /** The link ends: every query on it is `link-lost`, and the daemon stops them. */
     disconnect: () => {
       connected = false
+      for (const waiter of waiting.values()) waiter.reject(new MachineQueryRefused('link-lost'))
+      waiting.clear()
+      runner.linkDown()
     },
     deny: () => {
       owned = false
@@ -203,12 +231,11 @@ async function fixture(caps = [CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1])
     unbind: () => {
       currentHandle = undefined
     },
-    async publish(next: Extract<ContextSummary, { status: 'available' }>) {
+    publish(next: Extract<ContextSummary, { status: 'available' }>) {
       driver.control.contextObservation(handle.binding.sessionId, next, {
         ...detail,
         sample: next.sample,
       })
-      session.contextObservation = (await handle.snapshot()).context
     },
   }
 }
@@ -220,39 +247,17 @@ const deferred = <T>() => {
   return { promise, resolve }
 }
 
-describe('generic context request round trip with the reference driver', () => {
-  it('does not let another RPC family settle the context read', async () => {
-    const f = await fixture()
-    const pending = deferred<ContextDetailResult>()
-    f.native.mockReturnValueOnce(pending.promise)
-    const request = f.invoke()
-    await vi.waitFor(() => expect(f.native).toHaveBeenCalledOnce())
-    const sent = f.requests[0]
-    if (!sent) throw new Error('Expected the generic context request')
-    await f.mux.routeDaemonFrame(machineId, {
-      type: 'dirListResult',
-      requestId: sent.requestId,
-      ok: false,
-      path: '',
-      entries: [],
-      error: 'not this family',
-    })
-    pending.resolve(f.detail)
-    expect(await request).toEqual({ intent: 'breakdown', result: f.detail })
-  })
-  it('never refreshes snapshots or summary probes when reading detail, including a lagging server sample', async () => {
+describe('a context read through the session.context-read query and the reference driver', () => {
+  it('never refreshes snapshots or summary probes when reading detail, including an old sample', async () => {
     const f = await fixture()
     const snapshot = vi.spyOn(f.handle, 'snapshot').mockImplementation(() => {
       throw new Error('A snapshot would refresh native telemetry')
     })
     expect(await f.invoke()).toMatchObject({ result: { status: 'available' } })
-    const next = { ...f.summary, sample: { ...f.sample, id: 'native-newer-than-server' } }
-    f.driver.control.contextObservation(f.input.sessionId, next, {
-      ...f.detail,
-      sample: next.sample,
-    })
-    // The server still has the old pushed sample. The driver's cached detail
-    // preflight must refuse it, rather than refreshing to discover it is old.
+    const next = { ...f.summary, sample: { ...f.sample, id: 'native-newer-than-asked' } }
+    f.publish(next)
+    // The caller still asks for the old sample. The driver's cached detail preflight must
+    // refuse it, rather than refreshing to discover it is old.
     expect(await f.invoke()).toMatchObject({ result: { status: 'superseded', sample: f.sample } })
     expect(snapshot).not.toHaveBeenCalled()
     expect(f.cheap).not.toHaveBeenCalled()
@@ -262,22 +267,24 @@ describe('generic context request round trip with the reference driver', () => {
     expect(await f.legacy()).toEqual({ peak: 0 })
     expect(f.frames).toEqual([])
   })
-  it('refuses a correlated answer naming a different session', async () => {
+  it('refuses an answer naming a different session', async () => {
     const f = await fixture()
-    const send = f.daemon.send
-    vi.spyOn(f.daemon, 'send').mockImplementation((message) => {
-      if (message.type === 'runtimeContextReadResult')
-        send({ ...message, sessionId: asSessionId('another-session') })
+    const send = f.link.send.bind(f.link)
+    vi.spyOn(f.link, 'send').mockImplementation((message) => {
+      if (message.type === 'machineQueryAnswer' && message.ok)
+        send({
+          ...message,
+          answer: { ...(message.answer as object), sessionId: asSessionId('another-session') },
+        })
       else send(message)
     })
     expect(await f.invoke()).toMatchObject({
       result: { status: 'refused', reason: { code: 'wrong-session' } },
     })
-    expect(f.session.contextObservation?.context).toEqual(f.summary)
   })
   it('declines a bound summary-only driver before native detail IO', async () => {
     const f = await fixture()
-    vi.spyOn(f.daemon.agentRuntime!, 'capabilitiesFor').mockReturnValue({
+    vi.spyOn(f.agentRuntime, 'capabilitiesFor').mockReturnValue({
       ...f.driver.capabilities(),
       context: { supported: true, value: { summary: 'passive', detail: 'none' } },
     })
@@ -286,7 +293,6 @@ describe('generic context request round trip with the reference driver', () => {
   })
   it('routes explicit breakdown and cheap summary without generation, resume or summary replacement', async () => {
     const f = await fixture()
-    const prior = f.session.contextObservation
     expect(await f.invoke()).toEqual({ intent: 'breakdown', result: f.detail })
     expect(f.native).toHaveBeenCalledOnce()
     expect(f.native.mock.calls[0]?.[0]).toMatchObject({
@@ -307,27 +313,26 @@ describe('generic context request round trip with the reference driver', () => {
     expect(f.send).not.toHaveBeenCalled()
     expect(f.create).not.toHaveBeenCalled()
     expect(f.resume).not.toHaveBeenCalled()
-    expect(f.session.contextObservation).toBe(prior)
-    expect(f.frames).toEqual(['runtimeContextReadRequest', 'runtimeContextReadRequest'])
+    expect(f.frames).toEqual(['machineQuery', 'machineQuery'])
   })
-  it('coalesces observers and releases one waiter without cancelling another', async () => {
+  it('two observers read on their own: cancelling one does not cancel the other', async () => {
     const f = await fixture()
-    const pending = deferred<ContextDetailResult>()
-    f.native.mockReturnValueOnce(pending.promise)
+    const first = deferred<ContextDetailResult>()
+    const second = deferred<ContextDetailResult>()
+    f.native.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     const abort = new AbortController()
     const a = f.invoke(f.input, abort.signal)
     const b = f.invoke()
-    await vi.waitFor(() => expect(f.native).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(f.native).toHaveBeenCalledTimes(2))
     abort.abort()
     expect(await a).toMatchObject({ result: { status: 'cancelled', sample: f.sample } })
-    expect(f.native.mock.calls[0]?.[0].signal?.aborted).toBe(false)
-    pending.resolve(f.detail)
+    expect(f.native.mock.calls[1]?.[0].signal?.aborted).toBe(false)
+    second.resolve(f.detail)
     expect(await b).toEqual({ intent: 'breakdown', result: f.detail })
-    expect(f.frames).toEqual(['runtimeContextReadRequest'])
-    expect(await f.invoke()).toEqual({ intent: 'breakdown', result: f.detail })
-    expect(f.native).toHaveBeenCalledTimes(2) // Finished answers are not transport cache.
+    first.resolve(f.detail)
+    expect(f.frames).toEqual(['machineQuery', 'machineQuery', 'machineQueryCancel'])
   })
-  it('propagates last-owner cancellation through the query conduit and cancel frame', async () => {
+  it('propagates cancellation through the query conduit and the cancel frame', async () => {
     const f = await fixture()
     const pending = deferred<ContextDetailResult>()
     f.native.mockReturnValueOnce(pending.promise)
@@ -337,58 +342,41 @@ describe('generic context request round trip with the reference driver', () => {
     abort.abort()
     expect(await result).toMatchObject({ result: { status: 'cancelled' } })
     await vi.waitFor(() => expect(f.native.mock.calls[0]?.[0].signal?.aborted).toBe(true))
-    expect(f.frames).toContain('runtimeContextReadCancel')
+    expect(f.frames).toContain('machineQueryCancel')
     pending.resolve(f.detail)
-    expect(f.session.contextObservation?.context).toEqual(f.summary)
   })
-  it('separates later samples and discards an earlier late result', async () => {
+  it('reads a later sample on its own while an earlier read is still out', async () => {
     const f = await fixture()
     const old = deferred<ContextDetailResult>()
     f.native.mockReturnValueOnce(old.promise)
     const a = f.invoke()
     await vi.waitFor(() => expect(f.native).toHaveBeenCalledOnce())
     const next = { ...f.summary, sample: { ...f.sample, id: 'later-sample' } }
-    await f.publish(next)
+    f.publish(next)
     const b = await f.invoke({
       ...f.input,
       read: { ...f.input.read, intent: 'breakdown', sample: next.sample, maxRows: 16 },
     })
     expect(b).toMatchObject({ result: { status: 'available', sample: next.sample } })
     old.resolve(f.detail)
-    expect(await a).toMatchObject({ result: { status: 'cancelled', sample: f.sample } })
+    // The earlier read answers for the sample it asked about, never for the later one.
+    expect(await a).toMatchObject({ result: { sample: f.sample } })
     expect(f.native).toHaveBeenCalledTimes(2)
-    expect(f.session.contextObservation?.context).toEqual(next)
   })
-  it.each([
-    'new-summary',
-    'model-change',
-    'reset',
-    'rebind',
-    'disconnect',
-  ] as const)('rejects an answer after %s without replacing the summary', async (boundary) => {
+  it.each(['rebind', 'disconnect'] as const)('rejects an answer after %s', async (boundary) => {
     const f = await fixture()
     const old = deferred<ContextDetailResult>()
     f.native.mockReturnValueOnce(old.promise)
     const request = f.invoke()
     await vi.waitFor(() => expect(f.native).toHaveBeenCalledOnce())
-    if (boundary === 'new-summary')
-      await f.publish({ ...f.summary, sample: { ...f.sample, id: 'later' } })
-    if (boundary === 'model-change')
-      await f.publish({ ...f.summary, model: { modelId: 'new-effective-model' } })
-    if (boundary === 'reset') {
-      f.driver.control.invalidateContext(f.input.sessionId, 'reset')
-      f.session.contextObservation = (await f.handle.snapshot()).context
-    }
     if (boundary === 'rebind') f.unbind()
     if (boundary === 'disconnect') f.disconnect()
-    const prior = f.session.contextObservation
     old.resolve(f.detail)
     expect(await request).toMatchObject({
       result: { status: boundary === 'disconnect' ? 'unavailable' : 'superseded' },
     })
-    expect(f.session.contextObservation).toBe(prior)
   })
-  it('denies every observer before coalescing and reauthorizes after IO', async () => {
+  it('denies a second observer before any frame and reauthorizes the first after IO', async () => {
     const f = await fixture()
     const old = deferred<ContextDetailResult>()
     f.native.mockReturnValueOnce(old.promise)
@@ -398,24 +386,32 @@ describe('generic context request round trip with the reference driver', () => {
     expect(await f.invoke()).toMatchObject({
       result: { status: 'refused', reason: { code: 'unauthorized' } },
     })
+    // The denied observer sent nothing.
+    expect(f.frames).toEqual(['machineQuery'])
     old.resolve(f.detail)
     expect(await allowed).toMatchObject({
       result: { status: 'refused', reason: { code: 'unauthorized' } },
     })
     expect(f.native).toHaveBeenCalledOnce()
   })
-  it('settles old observation-only peers as unsupported without sending unknown frames', async () => {
-    const f = await fixture([CAP_CONTEXT_OBSERVATION_V1])
-    const prior = f.session.contextObservation
+  it('settles a daemon without machine queries as unsupported without sending a frame', async () => {
+    const f = await fixture([])
     expect(await f.invoke()).toMatchObject({
       result: { status: 'unsupported', reason: { code: 'unsupported-peer' } },
     })
     expect(f.frames).toEqual([])
     expect(f.native).not.toHaveBeenCalled()
-    expect(f.session.contextObservation).toBe(prior)
   })
-  it('preflights sample and bounded input before any native detail read', async () => {
+  it('refuses unbounded input before any frame, and an old sample at the driver', async () => {
     const f = await fixture()
+    await expect(
+      f.invoke({
+        ...f.input,
+        read: { ...f.input.read, intent: 'breakdown', sample: f.sample, maxRows: 129 },
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(f.frames).toEqual([])
+    expect(f.native).not.toHaveBeenCalled()
     expect(
       await f.invoke({
         ...f.input,
@@ -427,14 +423,6 @@ describe('generic context request round trip with the reference driver', () => {
         },
       }),
     ).toMatchObject({ result: { status: 'superseded' } })
-    await expect(
-      f.invoke({
-        ...f.input,
-        read: { ...f.input.read, intent: 'breakdown', sample: f.sample, maxRows: 129 },
-      }),
-    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
-    expect(f.native).not.toHaveBeenCalled()
-    expect(f.frames).toEqual([])
   })
   it('refuses oversized normalized detail and permits a deliberate later retry', async () => {
     const f = await fixture()
@@ -446,7 +434,6 @@ describe('generic context request round trip with the reference driver', () => {
       result: { status: 'refused', reason: { code: 'invalid-response' } },
     })
     expect(await f.invoke()).toMatchObject({ result: { status: 'available' } })
-    expect(f.session.contextObservation?.context).toEqual(f.summary)
   })
   it('bounds a nonresponding driver and aborts native work on timeout', async () => {
     const f = await fixture()

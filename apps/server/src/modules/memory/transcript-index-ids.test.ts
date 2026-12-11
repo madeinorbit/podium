@@ -4,8 +4,7 @@ import { transcriptRecordMapperFor } from '../../harness-manifest'
 import { forceFeature } from '../../test-support/features'
 import { LAKE_BACKENDS } from '../../test-support/lake-backends'
 import { openTestStore } from '../../test-support/open-test-store'
-import { DaemonRequestBroker } from '../daemon-request'
-import { TranscriptLake } from './lake'
+import { TranscriptLakeReads, transcriptLakeParts } from './lake'
 import { TranscriptIndexer } from './transcript-indexer'
 
 // The indexer only runs where a transcript index exists, and that is the
@@ -145,21 +144,15 @@ describe('transcript index-vs-lake identity (this issue)', () => {
     cleanups.push(() => backend.dispose())
     cleanups.push(() => store.close())
 
-    const lake = new TranscriptLake(
+    // The lake's reads alone: this test mirrors nothing, it reads what is written.
+    const lake = new TranscriptLakeReads(
       {
         store: store.conversations,
-        now: Date.now,
-        daemonRequest: new DaemonRequestBroker({
-          toMachine: () => {},
-          linked: () => true,
-          defaultMachine: () => machineId,
-        }),
         parseForAgentKind: (kind) => transcriptRecordMapperFor(kind),
         findSessionByNativeId: async () => ({ agentKind: grammar.agentKind }),
       },
-      { transcriptLake: backend.storage },
+      transcriptLakeParts(backend.storage),
     )
-    cleanups.push(() => lake.dispose())
 
     await store.conversations.registry.ensure({
       machineId,

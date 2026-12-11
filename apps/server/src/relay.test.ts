@@ -134,7 +134,8 @@ it('joins an in-flight disposal and leaves released ports alone on later calls',
     await held
     await closeMemberAccess()
   })
-  const memory = vi.spyOn(registry.modules.memory, 'dispose')
+  // The transcript lake's loops are a released port (POD-8163 moved them off the memory service).
+  const memory = vi.spyOn(registry.modules.transcriptLake, 'dispose')
   try {
     const first = registry.dispose()
     await closing
@@ -3463,7 +3464,14 @@ describe('structured transcript channel', () => {
   })
 })
 
-describe('readTranscript (disk read via daemon — no cache short-circuit)', () => {
+/** The `transcript.read` query the server sent the daemon, once it has. */
+const transcriptQuery = (daemon: ControlMessage[]) =>
+  daemon.find(
+    (m): m is Extract<ControlMessage, { type: 'machineQuery' }> =>
+      m.type === 'machineQuery' && m.kind === 'transcript.read',
+  )
+
+describe('the transcript read (disk read via the daemon — no cache short-circuit)', () => {
   it('a LIVE session with an EMPTY cache still round-trips to the daemon (the bug fix)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -3478,34 +3486,26 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
-    const p = reg.modules.rpc.readTranscript(
+    const p = reg.services.transcripts.read(
       { sessionId, direction: 'before', limit: 50 },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    await expect.poll(() => daemon.some((m) => m.type === 'transcriptRead')).toBe(true)
-    const req = daemon.find((m) => m.type === 'transcriptRead') as
-      | { requestId: string; direction: string; limit: number; sessionId: string }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent — short-circuit regression')
-    expect(req.direction).toBe('before')
-    expect(req.limit).toBe(50)
-    expect(req.sessionId).toBe(sessionId)
+    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
+    const query = transcriptQuery(daemon)
+    if (!query) throw new Error('transcript.read not sent — short-circuit regression')
+    expect(query.request).toMatchObject({ direction: 'before', limit: 50, sessionId })
 
     const items = [{ id: 'd1', role: 'user' as const, text: 'from disk', cursor: 'c1' }]
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items,
-      head: 'c1',
-      tail: 'c1',
-      hasMore: true,
+      type: 'machineQueryAnswer',
+      id: query.id,
+      ok: true,
+      answer: { items, head: 'c1', tail: 'c1', hasMore: true },
     })
     await expect(p).resolves.toEqual({ items, head: 'c1', tail: 'c1', hasMore: true })
   })
 
-  it('passes anchor/direction/limit + agentKind/cwd/resume through to the daemon message', async () => {
+  it('passes anchor/direction/limit + agentKind/cwd/resume through to the daemon query', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
@@ -3517,7 +3517,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     })
     await runStarted(reg, sessionId)
 
-    const p = reg.modules.rpc.readTranscript(
+    const p = reg.services.transcripts.read(
       {
         sessionId,
         anchor: 'c42',
@@ -3526,33 +3526,24 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
       },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    await expect.poll(() => daemon.some((m) => m.type === 'transcriptRead')).toBe(true)
-    const req = daemon.find((m) => m.type === 'transcriptRead') as
-      | {
-          requestId: string
-          agentKind: string
-          cwd: string
-          resume?: { kind: string; value: string }
-          anchor?: string
-          direction: string
-          limit: number
-        }
-      | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent')
-    expect(req.agentKind).toBe('codex')
-    expect(req.cwd).toBe('/repo')
-    expect(req.resume).toEqual({ kind: 'codex-rollout', value: '/r/rollout.jsonl' })
-    expect(req.anchor).toBe('c42')
-    expect(req.direction).toBe('after')
-    expect(req.limit).toBe(200)
+    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
+    const query = transcriptQuery(daemon)
+    if (!query) throw new Error('transcript.read not sent')
+    // The session's address is the server's, from its row (the kind's server fields).
+    expect(query.request).toMatchObject({
+      agentKind: 'codex',
+      cwd: '/repo',
+      resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
+      anchor: 'c42',
+      direction: 'after',
+      limit: 200,
+    })
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items: [],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: query.id,
+      ok: true,
+      answer: { items: [], hasMore: false },
     })
     await expect(p).resolves.toEqual({ items: [], hasMore: false })
   })
@@ -3562,12 +3553,12 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     await expect(
-      reg.modules.rpc.readTranscript(
+      reg.services.transcripts.read(
         { sessionId: asSessionId('nope'), direction: 'before', limit: 10 },
         { kind: 'user', id: firstAdminMemberId() },
       ),
     ).resolves.toEqual({ items: [], hasMore: false })
-    expect(daemon.find((m) => m.type === 'transcriptRead')).toBeUndefined()
+    expect(transcriptQuery(daemon)).toBeUndefined()
   })
 })
 

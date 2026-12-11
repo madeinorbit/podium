@@ -33,6 +33,7 @@ import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { MachineQueryService } from '../machine-queries/service'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
+import type { TranscriptLake } from '../memory/lake'
 import type { MemoryService } from '../memory/service'
 import type { MessageWriter } from '../messages/writer'
 import type { PreparedSessionInstructions } from './instructions'
@@ -292,6 +293,8 @@ export interface SessionLifecycleDeps {
   /** Machine queries (POD-8022): a machine's home folder for a checkout it lacks. */
   machineQueries: Pick<MachineQueryService, 'ask'>
   memory: MemoryService
+  /** The transcript lake's mirror: a reattached machine's segments are swept again. */
+  transcriptLake: Pick<TranscriptLake, 'triggerSweep'>
   /** Live repository-backed issue access; re-read on every apply and replay. */
   issueAccess: DurableIssueAccessIndex
   /** One issue's installed projection, read by key from the durable authority

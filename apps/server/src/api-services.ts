@@ -126,7 +126,8 @@ import { repoHostRefusal } from './modules/machines/repo-host'
 import type { MachinesService, PairingCodes } from './modules/machines/service'
 import { supersedeMachine } from './modules/machines/supersession'
 import * as machineWriteRows from './modules/machines/writes'
-import { MemoryService } from './modules/memory/service'
+import type { TranscriptLakeStorage } from './modules/memory/lake'
+import { MemoryService, transcriptLakeReadsOf } from './modules/memory/service'
 import { readMessageRecords } from './modules/message-feed/records'
 import { MessageContextRegistry } from './modules/messages/context-providers'
 import { MessageGate } from './modules/messages/gate'
@@ -148,6 +149,7 @@ import {
   SessionRecordLiveSlot,
 } from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
+import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
@@ -166,6 +168,8 @@ import { sessionStatePrincipalFor } from './modules/sessions/session-state/regis
 import { SessionUserState } from './modules/sessions/session-user-state'
 import { registerSessionUserStateCommands } from './modules/sessions/session-user-state-sync-write'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
+import { SessionTranscripts } from './modules/sessions/transcript-read'
+import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
 import { SettingsService } from './modules/settings/service'
 import { DockShellService } from './modules/shells/service'
 import { SyncWriteEntry } from './modules/sync-write/entry'
@@ -324,6 +328,15 @@ export interface ApiServices {
   readonly personMemory: PersonMemoryService
   readonly memoryPrompt: MemoryPrompt
   readonly memory: MemoryService
+  /**
+   * A session's transcript (POD-8163): from its machine by the `transcript.read` query, else
+   * from the lake. The chat view, the read toolkit, the answers and the credential switch.
+   */
+  readonly transcripts: SessionTranscripts
+  /** `sessions.read` and `sessions.recap`: another reader's window and recap of a transcript. */
+  readonly transcriptReads: SessionTranscriptReads
+  /** A live session's context from its driver, the `session.context-read` query (POD-8163). */
+  readonly contextReads: SessionContextReads
   readonly costs: CostService
   /** Host health requests (the reclaim estimate); the live samples are the machine's. */
   readonly hosts: HostsService
@@ -377,6 +390,8 @@ export interface ApiServiceParts {
   readonly events: DataEvents
   /** The workspace's user files (artifacts, pending uploads, the transcript lake's parts). */
   readonly files: BlobStore
+  /** Where the transcript lake keeps its parts; absent when the lake is off (POD-8163). */
+  readonly transcriptLake?: TranscriptLakeStorage
   readonly capabilities: ServerCapabilities
   /** The process's client log ingestion: one per process, whatever number of workspaces. */
   readonly logIngest: LogIngestService
@@ -648,14 +663,34 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
     roleOf: async (userId) => await store.users.roleOf(userId),
   })
+  // The transcript lake's reads, rows and parts, in every process (POD-8163); its mirror is the
+  // machine process's.
+  const lakeReads = transcriptLakeReadsOf(store, parts.transcriptLake)
   const memory = new MemoryService({
     store,
     now,
     ledger: writes.system('conversations.discovery'),
-    // The transcript lake: the machine process's, whose mirror runs paced loops over its
-    // daemon links (POD-8163).
-    lake: ports.transcriptLake.call,
+    lake: lakeReads,
   })
+  // ---- a session's transcript and context, asked of its machine (POD-8163) ----
+  // Whether this process holds a machine's link: installed by a machine process (POD-8158).
+  const sessionRecordLive = new SessionRecordLiveSlot()
+  const transcripts = new SessionTranscripts({
+    store,
+    queries: machineQueries,
+    lake: lakeReads,
+    canReadSession: async (reader, sessionId) => await memory.canReadSession(reader, sessionId),
+    machineName: async (machineId) => await machines.machineName(machineId),
+    linkedHere: (machineId) => sessionRecordLive.linkedHere(machineId),
+  })
+  const transcriptReads = new SessionTranscriptReads({
+    sessions: store.sessions,
+    events: store.events,
+    watermarks: store.readWatermarks,
+    transcripts,
+    now: () => new Date(now()).toISOString(),
+  })
+  const contextReads = new SessionContextReads({ store, queries: machineQueries })
   const costs = new CostService(store, machineQueries)
   const hosts = new HostsService({ queries: machineQueries })
   // A stored client crash is a data event (for a plugin's analytics, `installation.ts`).
@@ -1657,10 +1692,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     },
     deliver: async (input) => await ports.answers.call.deliver(input),
     readTranscript: async (input) =>
-      await ports.daemonRpc.call.readTranscript(input, {
-        kind: 'system',
-        id: 'interaction-synthesis',
-      }),
+      await transcripts.read(input, { kind: 'system', id: 'interaction-synthesis' }),
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     deliverNativeMenu: async (input) => await ports.answers.call.deliverNativeMenu(input),
     contractRouted: async (sessionId) => await ports.answers.call.contractRouted(sessionId),
@@ -1708,7 +1740,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       ? {}
       : { relay: { holder: parts.machineQueryPipe.holder, pipe: parts.machineQueryPipe.pipe } }),
   })
-  const sessionRecordLive = new SessionRecordLiveSlot()
   const services: ApiServices = {
     sessionRows,
     sessionColumns,
@@ -1729,6 +1760,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // A machine's name is its row's; every other answer reads the daemon links.
     machines,
     machineQueries,
+    transcripts,
+    transcriptReads,
+    contextReads,
     settings,
     layout,
     notices,

@@ -41,7 +41,7 @@ vi.mock('./runtime/instance-process-reaper', () => ({
 vi.mock('./session-uploads', () => ({ removeSessionUploads: vi.fn() }))
 
 import { scanHostUsageSources, scanQuotaHistory } from '@podium/harness/inventory'
-import { execHandlers } from './control/exec.js'
+import { readUsage } from './control/exec.js'
 import { probeModelCatalog, reportInventory, runtimeDriverInventory } from './control/inventory.js'
 import { stubDurable, testSessions } from './session/testing.js'
 import {
@@ -139,36 +139,28 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
   describe('management handlers answer with no live-session services', () => {
     let seq = 0
     function managementOnlyCtx(overrides: Record<string, unknown> = {}): {
-      ctx: Parameters<typeof execHandlers.usageRequest>[0]
-      sent: DaemonMessage[]
+      ctx: Parameters<typeof readUsage>[0]
     } {
-      const sent: DaemonMessage[] = []
       const ctx = {
-        send: (m: DaemonMessage) => sent.push(m),
         machineId: `m-mgmt-${seq++}`,
         homeDir: undefined,
         usageMemo: {},
         quotaFetcher: { getAgentQuota: async () => [] },
         ...overrides,
-      } as unknown as Parameters<typeof execHandlers.usageRequest>[0]
+      } as unknown as Parameters<typeof readUsage>[0]
       // The boundary proof: no bridges, observers, composer, scheduler, client
       // terminals, headless turns, screens or handle registries are present.
       expect((ctx as unknown as Record<string, unknown>).bridges).toBeUndefined()
       expect((ctx as unknown as Record<string, unknown>).observers).toBeUndefined()
       expect((ctx as unknown as Record<string, unknown>).agentRuntime).toBeUndefined()
-      return { ctx, sent }
+      return { ctx }
     }
 
     it('usage answers empty with no sessions and no harness installed', async () => {
       const home = await mkdtemp(join(tmpdir(), 'mgmt-usage-empty-'))
       try {
-        const { ctx, sent } = managementOnlyCtx({ homeDir: home })
-        execHandlers.usageRequest(ctx, { type: 'usageRequest', requestId: 'u-empty' })
-        await vi.waitFor(() =>
-          expect(sent).toEqual([
-            expect.objectContaining({ type: 'usageResult', requestId: 'u-empty', buckets: [] }),
-          ]),
-        )
+        const { ctx } = managementOnlyCtx({ homeDir: home })
+        expect(await readUsage(ctx, {})).toEqual(expect.objectContaining({ buckets: [] }))
       } finally {
         await rm(home, { recursive: true, force: true })
       }
@@ -198,25 +190,11 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
           messages: 1,
         },
       ]
-      const { ctx, sent } = managementOnlyCtx({
+      const { ctx } = managementOnlyCtx({
         usageMemo: { value: { atMs: Date.now(), sinceMs: 0, buckets, sources } },
       })
-      execHandlers.usageRequest(ctx, {
-        type: 'usageRequest',
-        requestId: 'u-src',
-        sinceMs: 0,
-        withSources: true,
-      })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({
-            type: 'usageResult',
-            requestId: 'u-src',
-            buckets,
-            sources,
-            sourcesSinceMs: 0,
-          }),
-        ]),
+      expect(await readUsage(ctx, { sinceMs: 0, withSources: true })).toEqual(
+        expect.objectContaining({ buckets, sources, sourcesSinceMs: 0 }),
       )
     })
 
@@ -244,16 +222,12 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
           messages: 1,
         },
       ]
-      const { ctx, sent } = managementOnlyCtx({
+      const { ctx } = managementOnlyCtx({
         usageMemo: { value: { atMs: Date.now(), sinceMs: 0, buckets, sources } },
       })
-      execHandlers.usageRequest(ctx, { type: 'usageRequest', requestId: 'u-nosrc', sinceMs: 0 })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([
-          expect.objectContaining({ type: 'usageResult', requestId: 'u-nosrc', buckets }),
-        ]),
-      )
-      expect(sent[0]).not.toHaveProperty('sources')
+      const usage = await readUsage(ctx, { sinceMs: 0 })
+      expect(usage).toEqual(expect.objectContaining({ buckets }))
+      expect(usage).not.toHaveProperty('sources')
     })
   })
 

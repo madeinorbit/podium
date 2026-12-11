@@ -256,9 +256,14 @@ function fakeDaemonAnswer(machineId: MachineId, msg: ControlMessage): DaemonMess
       answer: { ok: true, path: request.path, content: `fixture text of ${request.path}` },
     }
   }
-  // Usage and plan quota answer with the machine's name as its hostname.
-  if (msg.type === 'usageRequest') {
-    return { type: 'usageResult', requestId: msg.requestId, hostname: machineId, buckets: [] }
+  // Usage answers with the machine's name as its hostname.
+  if (msg.type === 'machineQuery' && msg.kind === 'usage.read') {
+    return {
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: { hostname: machineId, buckets: [] },
+    }
   }
   if (msg.type === 'machineQuery' && msg.kind === 'git.read') {
     const request = msg.request as { op: string; cwd: string }
@@ -272,15 +277,22 @@ function fakeDaemonAnswer(machineId: MachineId, msg: ControlMessage): DaemonMess
   if (msg.type === 'machineQuery' && msg.kind === 'file.search') {
     return { type: 'machineQueryAnswer', id: msg.id, ok: true, answer: { paths: ['fixture.txt'] } }
   }
-  if (msg.type === 'transcriptRead') {
+  if (msg.type === 'machineQuery' && msg.kind === 'transcript.read') {
+    const request = msg.request as { sessionId: string }
     return {
-      type: 'transcriptReadResult',
-      requestId: msg.requestId,
-      sessionId: msg.sessionId,
-      items: [
-        { id: 'fixture-item', role: 'assistant', text: `fixture transcript of ${msg.sessionId}` },
-      ],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: msg.id,
+      ok: true,
+      answer: {
+        items: [
+          {
+            id: 'fixture-item',
+            role: 'assistant',
+            text: `fixture transcript of ${request.sessionId}`,
+          },
+        ],
+        hasMore: false,
+      },
     }
   }
   return undefined

@@ -8,8 +8,7 @@ import { asMachineId, type MachineId } from '@podium/model'
 import { type LakeSegment, PartedLake } from '@podium/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { transcriptRecordMapperFor } from '../harness-manifest'
-import { DaemonRequestBroker } from '../modules/daemon-request'
-import { TranscriptLake } from '../modules/memory/lake'
+import { TranscriptLakeReads } from '../modules/memory/lake'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openTestStore } from '../test-support/open-test-store'
 import {
@@ -565,23 +564,14 @@ describe('the lake parts conversion', () => {
     expect(beforeLegacy).toHaveLength(30)
 
     const conversion = f.conversion()
-    const lake = new TranscriptLake(
+    const lake = new TranscriptLakeReads(
       {
         store: f.store.conversations,
-        now: Date.now,
-        daemonRequest: new DaemonRequestBroker({
-          toMachine: () => {},
-          linked: () => true,
-          defaultMachine: () => machineId,
-        }),
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
-      {
-        transcriptLake: { blobs: f.blobs, workspaceId: SELF_HOSTED_WORKSPACE_ID, lake: conversion },
-      },
+      conversion,
     )
-    cleanups.push(() => lake.dispose())
     const read = async (nativeId: string) =>
       (
         await lake.readWindow(

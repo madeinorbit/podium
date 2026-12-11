@@ -354,7 +354,7 @@ async function burstArm() {
     assert.equal(f.acks.length, BURST)
     assert.ok(f.acks.every((ack) => ack.outcome === 'committed'))
     assert.equal(events.length - eventsBefore, BURST)
-    const transcript = await f.registry.modules.rpc.readTranscript(
+    const transcript = await f.registry.services.transcripts.read(
       { sessionId: f.sessionId, direction: 'before', limit: 2_000 },
       { kind: 'user', id: firstAdminMemberId() },
     )

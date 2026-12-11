@@ -440,7 +440,9 @@ describe('usage and plan quota are read by the people who run on the machine', (
       answering === f.machines.alice ? ['alice', 'bob'] : ['bob', 'alice']
     ) as [MemberName, MemberName]
     const usageAsks = () =>
-      f.daemonFrames(answering).filter((frame) => frame.type === 'usageRequest').length
+      f
+        .daemonFrames(answering)
+        .filter((frame) => frame.type === 'machineQuery' && frame.kind === 'usage.read').length
     // Control: the machine's own user gets its buckets.
     expect(await (await trpc(user)).usage.summary.query()).toMatchObject({ hostname: answering })
     const before = usageAsks()

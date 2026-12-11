@@ -58,7 +58,7 @@ vi.mock('@podium/harness/store', async (original) => {
 })
 
 import { answerCodexTurn } from './control/codex'
-import { execHandlers } from './control/exec'
+import { readUsage } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
 import { readTranscript } from './control/transcripts'
 import {
@@ -381,14 +381,6 @@ async function recordOf(w: World, kind: string): Promise<Record<string, string>>
   )
 }
 
-async function waitFor<T extends DaemonMessage['type']>(
-  sent: DaemonMessage[],
-  type: T,
-): Promise<Extract<DaemonMessage, { type: T }>> {
-  await vi.waitFor(() => expect(sent.some((m) => m.type === type)).toBe(true), { timeout: 15_000 })
-  return sent.find((m) => m.type === type) as Extract<DaemonMessage, { type: T }>
-}
-
 /** Run one group of rows; a throw becomes a row of its own, so every other
  *  row still reports (the base-failure evidence reads row by row). */
 async function block(
@@ -466,14 +458,8 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Usage scan: which folders the harvested files came from, per harness.
   await block(rows, 'usage', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    execHandlers.usageRequest(asAny(ctx), {
-      type: 'usageRequest',
-      requestId: 'u',
-      sinceMs: 0,
-      withSources: true,
-    })
-    const result = await waitFor(sent, 'usageResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    const result = await readUsage(asAny(ctx), { sinceMs: 0, withSources: true })
     for (const harness of ['claude-code', 'codex', 'grok']) {
       const labels = [
         ...new Set(
@@ -497,8 +483,6 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
     for (const [name, agentKind, resumeKind, value] of reads) {
       const { ctx } = daemonCtx(w, snapshot, home)
       await readTranscript(asAny(ctx), {
-        type: 'transcriptRead',
-        requestId: `t-${name}`,
         sessionId: asSessionId(`t-${name}`),
         agentKind,
         cwd: CWD,

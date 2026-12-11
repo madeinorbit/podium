@@ -21,7 +21,7 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import { CAP_SESSION_ACCESS, homeIdFor } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_SESSION_ACCESS, homeIdFor } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
@@ -174,14 +174,13 @@ async function fixture(
         })
       }
       // The transcript a hand-off reads: one message, answered at once.
-      if (message.type === 'transcriptRead') {
+      if (message.type === 'machineQuery' && message.kind === 'transcript.read') {
         const answer = () =>
           route({
-            type: 'transcriptReadResult',
-            requestId: message.requestId,
-            sessionId: message.sessionId,
-            items: [{ role: 'user', text: 'the last thing asked' }],
-            hasMore: false,
+            type: 'machineQueryAnswer',
+            id: message.id,
+            ok: true,
+            answer: { items: [{ role: 'user', text: 'the last thing asked' }], hasMore: false },
           } as never)
         if (script.holdTranscripts) script.holdTranscripts.push(answer)
         else answer()
@@ -219,7 +218,7 @@ async function fixture(
     },
     {
       repos: ['/r'],
-      caps: [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
+      caps: [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_QUERIES_V1],
     },
   )
   // The daemon has run no command yet: everything stored is handed over.

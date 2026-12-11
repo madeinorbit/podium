@@ -31,6 +31,34 @@ afterAll(async () => await f?.close())
 afterEach(() => vi.restoreAllMocks())
 const registry = () => f.handle.registry
 
+/**
+ * `machineId` answers `usage.read` with `usage` (POD-8163). The usage summary asks the first
+ * agent machine with a live link that the machine rows list, so `machineId` is listed first;
+ * every other query is asked as before.
+ */
+function answerUsageFrom(
+  machineId: string,
+  usage: { hostname: string; buckets: UsageBucketWire[]; sources?: UsageSourceWire[] },
+) {
+  const machines = registry().sessionStore.machines
+  const list = machines.listMachines.bind(machines)
+  vi.spyOn(machines, 'listMachines').mockImplementation(async (...args) => {
+    const all = await list(...args)
+    return [
+      ...all.filter((machine) => machine.id === machineId),
+      ...all.filter((machine) => machine.id !== machineId),
+    ]
+  })
+  const queries = registry().services.machineQueries
+  const ask = queries.ask.bind(queries)
+  return vi
+    .spyOn(queries, 'ask')
+    .mockImplementation((async (kind: { kind: string }, ...rest: unknown[]) =>
+      kind.kind === MACHINE_QUERY_KINDS.usageRead.kind
+        ? usage
+        : await (ask as (...args: unknown[]) => Promise<unknown>)(kind, ...rest)) as never)
+}
+
 describe('direct file effects preserve private sessions and machine roots', () => {
   it('refuses foreign sessions, foreign machines and roots registered only elsewhere', async () => {
     const bob = (await f.as('bob')).trpc
@@ -275,8 +303,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       })
     }
     vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(machineId)
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    answerUsageFrom(machineId, {
       hostname: machineId,
       buckets: sources.flatMap((source) => source.windowBuckets),
       sources,
@@ -332,9 +359,6 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       verb: 'use',
       acknowledgeSharedMachine: true,
     })
-    const answering = vi
-      .spyOn(registry().modules.rpc, 'answeringMachineId')
-      .mockResolvedValue(machineId)
     vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(machineId)
     const sources: Array<UsageSourceWire & { windowBuckets: UsageBucketWire[] }> = []
     for (const who of ['alice', 'bob'] as const) {
@@ -373,7 +397,7 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       path: '/transcripts/unattributed.jsonl',
       windowBuckets: [bucket('unattributed-model')],
     })
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    const answering = answerUsageFrom(machineId, {
       hostname: machineId,
       buckets: sources.flatMap((source) => source.windowBuckets),
       sources,
@@ -403,11 +427,10 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
   })
 
   it('an older daemon’s aggregate without source buckets is never disclosed on a multi-member instance', async () => {
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    answerUsageFrom(f.machines.bob, {
       hostname: f.machines.bob,
       buckets: [bucket('another-person')],
     })
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(f.machines.bob)
     vi.spyOn(registry().modules.machines, 'defaultMachine').mockResolvedValue(f.machines.bob)
     const response = await (await f.as('bob')).trpc.usage.summary
       .query()
@@ -421,11 +444,10 @@ describe('MU-30: usage belongs to the run owner on a shared OS account', () => {
       memberId: MEMBERS.bob.id,
       actor: { memberId: MEMBERS.alice.id },
     })
-    vi.spyOn(registry().modules.rpc, 'usage').mockResolvedValue({
+    answerUsageFrom(f.machines.alice, {
       hostname: f.machines.alice,
       buckets: [bucket('disabled-bob-history')],
     })
-    vi.spyOn(registry().modules.rpc, 'answeringMachineId').mockResolvedValue(f.machines.alice)
     try {
       await expect((await f.as('alice')).trpc.usage.summary.query()).rejects.toThrow(
         /upgrade.*daemon|daemon.*upgrade/i,

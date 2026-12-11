@@ -4,7 +4,6 @@ import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './b
 import { DesktopRequestMessage } from './desktop'
 import { RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage } from './files'
-import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
 import {
   MachineCommandFileDataMessage,
@@ -26,8 +25,6 @@ import {
 import { OauthLoopbackCancelMessage, OauthLoopbackRequestMessage } from './oauth-loopback'
 import {
   RuntimeAnswerRequestMessage,
-  RuntimeContextReadCancelMessage,
-  RuntimeContextReadRequestMessage,
   RuntimeEventAckMessage,
   RuntimeLifecycleRequestMessage,
   RuntimeQueueDrainAbandonedAckMessage,
@@ -60,11 +57,6 @@ import {
   SessionResumeRefConflictMessage,
   SpawnMessage,
 } from './terminal'
-import {
-  TranscriptContextRequestMessage,
-  TranscriptMirrorReadMessage,
-  TranscriptReadRequestMessage,
-} from './transcript'
 import { UpdateGrantMessage } from './update'
 
 // ---- Server -> daemon control frames ----
@@ -73,19 +65,16 @@ export const ControlMessage = z.discriminatedUnion('type', [
   OauthLoopbackCancelMessage,
   RepoOpRequestMessage,
   AgentRelayResultMessage,
-  UsageRequestMessage,
   UpdateGrantMessage,
   SpawnMessage,
   ReattachMessage,
   KillMessage,
   SessionResumeRefAckMessage,
   SessionResumeRefConflictMessage,
-  TranscriptMirrorReadMessage,
   SessionPriorityMessage,
   InputMessage,
   ResizeMessage,
   RedrawMessage,
-  TranscriptReadRequestMessage,
   DirListRequestMessage,
   SessionOpenUrlCallbackMessage,
   SessionOpenUrlDismissMessage,
@@ -119,14 +108,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  management §8). Appended at the END for index stability; sent only to a
    *  daemon that accepted `CAP_SESSION_ACCESS`. */
   SessionAccessRefreshMessage,
-  /** Harness homes (credential management §10, epic Task 8). Appended at the
-   *  END for index stability. Removing a home or a copied login is a machine
-   *  command (POD-8075). */
-  RuntimeContextReadRequestMessage,
-  RuntimeContextReadCancelMessage,
-  /** POD-7657, appended at the END for index stability. Transcript context:
-   *  sent only with CAP_TRANSCRIPT_CONTEXT. */
-  TranscriptContextRequestMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only to a daemon that accepted `machine.settings.v1`. */
   MachineSettingSetMessage,

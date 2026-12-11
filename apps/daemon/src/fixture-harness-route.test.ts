@@ -8,7 +8,6 @@ import {
   registerTestManifest,
 } from '@podium/harness'
 import { asSessionId, type AgentKind } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readTranscript, type TranscriptArchiveContext } from './control/transcripts.js'
 import { managementLoginCommandFor } from './harness-management.js'
@@ -52,7 +51,6 @@ const RECORDS = [
 
 describe('fixture harness through the server→daemon route', () => {
   let home: string
-  let replies: DaemonMessage[]
   let ctx: TranscriptArchiveContext
   let unregister: () => void
 
@@ -65,13 +63,7 @@ describe('fixture harness through the server→daemon route', () => {
       RECORDS.map((record) => JSON.stringify(record)).join('\n'),
     )
     await writeFile(join(home, '.fixture', 'auth.json'), JSON.stringify({ account: 'router' }))
-    replies = []
-    ctx = {
-      homeDir: home,
-      send: (message) => {
-        replies.push(message as DaemonMessage)
-      },
-    }
+    ctx = { homeDir: home }
     // THE SETUP'S RETURN IS THE ASSERTION: a registration that silently
     // installed nothing would read as "integration broken" with zero events.
     unregister = registerTestManifest(fixtureManifest)
@@ -86,10 +78,8 @@ describe('fixture harness through the server→daemon route', () => {
     await rm(home, { recursive: true, force: true })
   })
 
-  it('serves a transcriptRead frame with the fixture grammar items', async () => {
-    await readTranscript(ctx, {
-      type: 'transcriptRead',
-      requestId: 'read-1',
+  it('serves a transcript.read query with the fixture grammar items', async () => {
+    const page = await readTranscript(ctx, {
       sessionId: asSessionId('sess-row-1'),
       agentKind: FIXTURE,
       cwd: '/work',
@@ -97,34 +87,28 @@ describe('fixture harness through the server→daemon route', () => {
       direction: 'before',
       limit: 10,
     })
-    // Assert the reply the server would route back, not just "no throw":
+    // Assert the answer the server would get back, not just "no throw":
     // the two items, in order, with the model the grammar reports.
-    expect(replies).toEqual([
+    expect(page).toEqual(
       expect.objectContaining({
-        type: 'transcriptReadResult',
-        requestId: 'read-1',
         items: [
           expect.objectContaining({ role: 'user', text: 'route hello' }),
           expect.objectContaining({ role: 'assistant', text: 'route back' }),
         ],
         hasMore: false,
       }),
-    ])
+    )
   })
 
   it('degrades an unknown harness to an empty page rather than another grammar', async () => {
-    await readTranscript(ctx, {
-      type: 'transcriptRead',
-      requestId: 'read-unknown',
+    const page = await readTranscript(ctx, {
       sessionId: asSessionId('sess-row-2'),
       agentKind: 'some-future-cli' as AgentKind,
       cwd: '/work',
       direction: 'before',
       limit: 10,
     })
-    expect(replies).toEqual([
-      expect.objectContaining({ type: 'transcriptReadResult', items: [] }),
-    ])
+    expect(page).toEqual(expect.objectContaining({ items: [] }))
   })
 
   it('resolves the terminal driver for a fixture spawn through the real policy', () => {

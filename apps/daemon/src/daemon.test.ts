@@ -4035,7 +4035,23 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     for (const s of servers.splice(0)) await new Promise<void>((r) => s.wss.close(() => r()))
   })
 
-  it('serves a claude transcriptRead: newest window (no anchor), cursor-stamped, then pages older', async () => {
+  /** Ask the daemon `transcript.read` over the socket, as the server does, and parse the page. */
+  async function readPage(
+    srv: TestServer,
+    id: string,
+    request: Record<string, unknown>,
+  ) {
+    srv.send({ type: 'machineQuery', id, kind: 'transcript.read', timeoutMs: 10_000, request })
+    await waitFor(() => srv.received.some((m) => m.type === 'machineQueryAnswer' && m.id === id))
+    const frame = srv.received.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+        m.type === 'machineQueryAnswer' && m.id === id,
+    )
+    expect(frame?.ok).toBe(true)
+    return MACHINE_QUERY_KINDS.transcriptRead.answer.parse(frame?.answer)
+  }
+
+  it('serves a claude transcript.read: newest window (no anchor), cursor-stamped, then pages older', async () => {
     const home = trackTmp('podium-trx-home-')
     const cwd = '/work/repo'
     const resumeValue = 'conv-read-1'
@@ -4045,16 +4061,8 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    const results = () =>
-      srv.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-          m.type === 'transcriptReadResult',
-      )
-
     // No anchor + before → newest window of 3.
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-newest',
+    const newest = await readPage(srv, '00000000-0000-4000-8000-0000000000a1', {
       sessionId: 's-read',
       agentKind: 'claude-code',
       cwd,
@@ -4062,36 +4070,30 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
       direction: 'before',
       limit: 3,
     })
-    await waitFor(() => results().some((m) => m.requestId === 'r-newest'))
-    const newest = results().find((m) => m.requestId === 'r-newest')
-    expect(newest?.items.map((i) => i.text)).toEqual(['m2', 'm3', 'm4'])
-    expect(newest?.hasMore).toBe(true)
+    expect(newest.items.map((i) => i.text)).toEqual(['m2', 'm3', 'm4'])
+    expect(newest.hasMore).toBe(true)
     // Every served item carries a cursor (interoperates with live deltas).
-    expect(newest?.items.every((i) => typeof i.cursor === 'string' && i.cursor.length > 0)).toBe(
+    expect(newest.items.every((i) => typeof i.cursor === 'string' && i.cursor.length > 0)).toBe(
       true,
     )
-    expect(newest?.head).toBe(newest?.items[0]?.cursor)
-    expect(newest?.tail).toBe(newest?.items.at(-1)?.cursor)
+    expect(newest.head).toBe(newest.items[0]?.cursor)
+    expect(newest.tail).toBe(newest.items.at(-1)?.cursor)
 
     // Page older: anchor on the head of the newest window, before → m0,m1 (head reached).
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-older',
+    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000a2', {
       sessionId: 's-read',
       agentKind: 'claude-code',
       cwd,
       resume: { kind: 'claude-session', value: resumeValue },
-      anchor: newest?.head,
+      anchor: newest.head,
       direction: 'before',
       limit: 3,
     })
-    await waitFor(() => results().some((m) => m.requestId === 'r-older'))
-    const older = results().find((m) => m.requestId === 'r-older')
-    expect(older?.items.map((i) => i.text)).toEqual(['m0', 'm1'])
-    expect(older?.hasMore).toBe(false)
+    expect(older.items.map((i) => i.text)).toEqual(['m0', 'm1'])
+    expect(older.hasMore).toBe(false)
   })
 
-  it('serves and pages an opencode transcriptRead from the SQLite store', async () => {
+  it('serves and pages an opencode transcript.read from the SQLite store', async () => {
     const home = trackTmp('podium-trx-oc-home-')
     const sid = 'oc-ses-read'
     seedOpencodeDb(home, asSessionId(sid), ['o0', 'o1', 'o2'])
@@ -4100,9 +4102,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-oc',
+    const res = await readPage(srv, '00000000-0000-4000-8000-0000000000b1', {
       sessionId: 's-oc',
       agentKind: 'opencode',
       cwd: '/repo/oc',
@@ -4110,37 +4110,21 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
       direction: 'before',
       limit: 2,
     })
-    await waitFor(() =>
-      srv.received.some((m) => m.type === 'transcriptReadResult' && m.requestId === 'r-oc'),
-    )
-    const res = srv.received.find(
-      (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-        m.type === 'transcriptReadResult' && m.requestId === 'r-oc',
-    )
-    expect(res?.items.map((i) => i.text)).toEqual(['o1', 'o2'])
-    expect(res?.hasMore).toBe(true)
-    expect(res?.items.every((i) => i.cursor?.startsWith('') ?? false)).toBe(true)
+    expect(res.items.map((i) => i.text)).toEqual(['o1', 'o2'])
+    expect(res.hasMore).toBe(true)
+    expect(res.items.every((i) => i.cursor?.startsWith('') ?? false)).toBe(true)
 
-    srv.send({
-      type: 'transcriptRead',
-      requestId: 'r-oc-older',
+    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000b2', {
       sessionId: 's-oc',
       agentKind: 'opencode',
       cwd: '/repo/oc',
       resume: { kind: 'opencode-session', value: sid },
-      anchor: res?.head,
+      anchor: res.head,
       direction: 'before',
       limit: 2,
     })
-    await waitFor(() =>
-      srv.received.some((m) => m.type === 'transcriptReadResult' && m.requestId === 'r-oc-older'),
-    )
-    const older = srv.received.find(
-      (m): m is Extract<DaemonMessage, { type: 'transcriptReadResult' }> =>
-        m.type === 'transcriptReadResult' && m.requestId === 'r-oc-older',
-    )
-    expect(older?.items.map((i) => i.text)).toEqual(['o0'])
-    expect(older?.hasMore).toBe(false)
+    expect(older.items.map((i) => i.text)).toEqual(['o0'])
+    expect(older.hasMore).toBe(false)
   })
 
   it('a live claude file tail emits transcriptDelta (with a tail cursor), not transcriptAppend', async () => {

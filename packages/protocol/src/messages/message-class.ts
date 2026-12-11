@@ -179,7 +179,6 @@ export const CONTROL_PLANE_CLASS = {
   repoOpRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
-  usageRequest: 'control.command',
   spawn: 'control.command',
   // A live session's access after a reconnect (credential management §8).
   sessionAccessRefresh: 'control.command',
@@ -189,14 +188,11 @@ export const CONTROL_PLANE_CLASS = {
   // the daemon does, and it carries no records.
   sessionResumeRefAck: 'control.command',
   sessionResumeRefConflict: 'control.command',
-  transcriptMirrorRead: 'bulk.bulk',
-  transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
   input: 'control.command',
   resize: 'control.command',
   redraw: 'control.command',
   updateGrant: 'control.command',
-  transcriptRead: 'bulk.bulk',
   dirListRequest: 'control.command',
   sessionOpenUrlCallback: 'control.command',
   sessionOpenUrlDismiss: 'control.command',
@@ -228,8 +224,6 @@ export const CONTROL_PLANE_CLASS = {
   /** The observation bootstrap request (POD-2023) — a correlated round-trip
    *  like every other session verb, so the same class for the same reason: a
    *  lost one is a failed RPC the caller already handles. */
-  runtimeContextReadRequest: 'control.command',
-  runtimeContextReadCancel: 'control.command',
   /**
    * The desired watch level (POD-2293). `control.command` like every other
    * session verb, though it correlates no reply: it is a command about a
@@ -291,7 +285,6 @@ export const DAEMON_PLANE_CLASS = {
   repoOpResult: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
-  usageResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',
   updateStatus: 'control.command',
@@ -315,10 +308,8 @@ export const DAEMON_PLANE_CLASS = {
   // same stream as agentState, not a durable fact about the session. The model, mode and
   // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  transcriptMirrorResult: 'bulk.bulk',
   hostMetrics: 'stream.live',
   transcriptDelta: 'stream.live',
-  transcriptReadResult: 'bulk.bulk',
   dirListResult: 'control.command',
   sessionOpenUrl: 'stream.live',
   sessionOpenUrlResult: 'stream.live',
@@ -345,7 +336,6 @@ export const DAEMON_PLANE_CLASS = {
   /** The correlated reply to a snapshot request — the same class as every other
    *  session verb's reply, for the same reason: a lost one is a failed RPC the
    *  caller already has to handle. */
-  runtimeContextReadResult: 'control.command',
   runtimeEvent: 'control.entity',
   runtimeFineEvent: 'stream.live',
   // FLEET DAEMON LOG CAPTURE (POD-3156). `control.command` rather than

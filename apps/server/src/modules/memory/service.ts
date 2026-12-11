@@ -12,9 +12,15 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { ConversationPageCursor } from '../../store/conversations/index'
-import { followUpAfterCommit } from '../../store/executor/executor'
-import type { DaemonRequestPort } from '../daemon-request'
-import { type LakeReadSession, TranscriptLake, type TranscriptLakeStorage } from './lake'
+import type { MachineQueryService } from '../machine-queries'
+import {
+  type LakeReadSession,
+  TranscriptLake,
+  type TranscriptLakeReadDeps,
+  TranscriptLakeReads,
+  type TranscriptLakeStorage,
+  transcriptLakeParts,
+} from './lake'
 import { MemorySearchService } from './search'
 import type { MemoryReader } from './types'
 import { MemoryVisibilityPolicy } from './visibility'
@@ -49,52 +55,48 @@ export interface MemoryServiceDeps {
   store: SessionStore
   now(): number
   ledger: MemoryLedger
-  /** The ONE daemon-RPC correlator (POD-318) — the broker's exported port,
-   *  passed straight through to the lake's ranged reads. Unused with {@link lake}. */
-  daemonRequest?: DaemonRequestPort
   /**
-   * The transcript lake, where another part of the process holds it: the api services reach
-   * the machine process's (its mirror runs paced loops over the daemon links, POD-8187).
-   * Absent: this service builds its own with {@link transcriptLakeOf}.
+   * The transcript lake's reads (POD-8163): rows and parts, in any process. The mirror that
+   * fills the lake runs in the machine process and is not the memory service's.
    */
-  lake?: MemoryLake
+  lake: MemoryLake
 }
 
-/** What the memory service asks of its transcript lake. */
-export type MemoryLake = Pick<
-  TranscriptLake,
-  | 'pathHint'
-  | 'triggerSweep'
-  | 'pauseMirroring'
-  | 'resumeMirroring'
-  | 'dispose'
-  | 'readWindow'
-  | 'hasPredecessors'
-  | 'onMirrorResult'
-  | 'pendingReadCount'
->
+/** What the memory service reads of its transcript lake. */
+export type MemoryLake = Pick<TranscriptLakeReads, 'pathHint' | 'readWindow' | 'hasPredecessors'>
+
+/** The lake's harness grammars and session lookup, on a workspace's store. */
+function lakeReadDeps(store: SessionStore): TranscriptLakeReadDeps {
+  return {
+    store: store.conversations,
+    // The Store's grammar parameter (POD-4471): declaration lookup stays
+    // here at the composition root; the lake parses only through the Store.
+    parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
+    findSessionByNativeId: async (_machineId, nativeId) => {
+      const row = (await store.sessions.findSessionsByResumeValues([nativeId])).get(nativeId)
+      return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
+    },
+  }
+}
+
+/** A workspace's lake reads, on its store and the lake's parts (none: the lake is off). */
+export function transcriptLakeReadsOf(
+  store: SessionStore,
+  storage: TranscriptLakeStorage | undefined,
+): TranscriptLakeReads {
+  return new TranscriptLakeReads(lakeReadDeps(store), transcriptLakeParts(storage))
+}
 
 /**
- * A workspace's transcript lake (the mirror, its index and the ranged reads), on its store and
- * the daemon request broker.
+ * A workspace's transcript lake with its mirror (the paced loops that copy the daemons'
+ * transcripts), on its store and its machine queries: the machine process's.
  */
 export function transcriptLakeOf(
-  deps: Pick<MemoryServiceDeps, 'store' | 'now'> & { daemonRequest: DaemonRequestPort },
+  deps: Pick<MemoryServiceDeps, 'store' | 'now'> & { queries: Pick<MachineQueryService, 'ask'> },
   options: { transcriptLake?: TranscriptLakeStorage } = {},
 ): TranscriptLake {
   return new TranscriptLake(
-    {
-      store: deps.store.conversations,
-      now: deps.now,
-      daemonRequest: deps.daemonRequest,
-      // The Store's grammar parameter (POD-4471): declaration lookup stays
-      // here at the composition root; the lake parses only through the Store.
-      parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
-      findSessionByNativeId: async (_machineId, nativeId) => {
-        const row = (await deps.store.sessions.findSessionsByResumeValues([nativeId])).get(nativeId)
-        return row ? { agentKind: row.agentKind as LakeReadSession['agentKind'] } : undefined
-      },
-    },
+    { ...lakeReadDeps(deps.store), now: deps.now, queries: deps.queries },
     options,
   )
 }
@@ -108,22 +110,10 @@ export class MemoryService {
   private readonly searcher: MemorySearchService
   private readonly lake: MemoryLake
 
-  /** Whether the boot repair is permitted; a query-only recovery assembly opts out. */
-
-  constructor(
-    private readonly deps: MemoryServiceDeps,
-    options: { transcriptLake?: TranscriptLakeStorage } = {},
-  ) {
+  constructor(private readonly deps: MemoryServiceDeps) {
     this.visibility = new MemoryVisibilityPolicy(deps.store)
     this.searcher = new MemorySearchService(deps.store, this.visibility)
-    if (deps.lake !== undefined) {
-      this.lake = deps.lake
-    } else {
-      if (deps.daemonRequest === undefined) {
-        throw new Error('the memory service needs a lake or the daemon request broker')
-      }
-      this.lake = transcriptLakeOf({ ...deps, daemonRequest: deps.daemonRequest }, options)
-    }
+    this.lake = deps.lake
   }
 
   forReader(reader: MemoryReader): MemoryReaderView {
@@ -252,7 +242,6 @@ export class MemoryService {
         )
       },
     })
-    await followUpAfterCommit(() => this.triggerLakeSweep(machineId), 'conversation lake sweep')
   }
 
   async searchConversations(
@@ -327,64 +316,6 @@ export class MemoryService {
     if (!(await this.canReadSession(reader, asSessionId(session.id)))) return undefined
     const nativeId = session.resume?.value
     return nativeId ? await this.lake.pathHint(session.machineId, nativeId) : undefined
-  }
-
-  async triggerLakeSweep(machineId: MachineId): Promise<void> {
-    await this.lake.triggerSweep(machineId)
-  }
-
-  /** Drain and pause transcript mirroring before the transfer's final snapshot. */
-  async pauseMirroringForTransfer(): Promise<void> {
-    return await this.lake.pauseMirroring()
-  }
-
-  /** Resume transcript mirroring after a transfer abort releases the source fence. */
-  async resumeMirroringAfterTransfer(): Promise<void> {
-    await this.lake.resumeMirroring()
-  }
-
-  /**
-   * Stop the paced, store-touching work this service owns. Called from
-   * SessionRegistry.dispose(), i.e. while the store is still open and BEFORE
-   * store.close() — the ordering the whole point depends on.
-   */
-  dispose(): void {
-    this.lake.dispose()
-  }
-
-  /** Lake reads still outstanding against a daemon — shutdown/test seam. */
-  get pendingLakeReads(): number {
-    return this.lake.pendingReadCount()
-  }
-
-  async readTranscriptFromLake(
-    session: LakeReadSession,
-    input: { anchor?: string; direction: 'before' | 'after'; limit: number },
-  ) {
-    return await this.lake.readWindow(session, input)
-  }
-
-  async transcriptHasPredecessors(session: LakeReadSession): Promise<boolean> {
-    const nativeId = session.resume?.value
-    return nativeId ? await this.lake.hasPredecessors(session.machineId, nativeId) : false
-  }
-
-  /** `machineId` is the machine that ANSWERED (from the authenticated transport,
-   *  never a frame body): the broker refuses a reply from any machine other than
-   *  the one the ranged read was sent to (POD-1175). */
-  onTranscriptMirrorResult(
-    machineId: MachineId,
-    message: {
-      requestId: string
-      data: string
-      fileSize: number
-      eof: boolean
-      device?: string
-      inode?: string
-      error?: string
-    },
-  ): void {
-    this.lake.onMirrorResult(machineId, message)
   }
 }
 

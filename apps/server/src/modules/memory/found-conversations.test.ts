@@ -112,16 +112,16 @@ describe('found conversation report application', () => {
   })
 
   it('joins the report transaction: a later failure rolls back conversations and no lake read starts', async () => {
-    const { store, memory } = await fixture()
+    const { store, registry, memory } = await fixture()
     await expect(
       store.transact(async () => {
         await memory.indexConversations(values(2), machineId, 3)
         expect(await memory.allConversations()).toHaveLength(2)
-        expect(memory.pendingLakeReads).toBe(0)
+        expect(registry.modules.transcriptLake.pendingReads).toBe(0)
         throw new Error('batch failed')
       }),
     ).rejects.toThrow('batch failed')
     expect(await memory.allConversations()).toEqual([])
-    expect(memory.pendingLakeReads).toBe(0)
+    expect(registry.modules.transcriptLake.pendingReads).toBe(0)
   })
 })

@@ -75,19 +75,10 @@ export const HOST_EDGE_FRAMES = [
   'runtimeAnswerResult',
   'runtimeLifecycleRequest',
   'runtimeLifecycleResult',
-  'runtimeContextReadRequest',
-  'runtimeContextReadCancel',
-  'runtimeContextReadResult',
   'runtimeInteractionAsked',
   'runtimeEvent',
   'runtimeFineEvent',
   'runtimeWatch',
-  // Host-initiated file / transcript bulk.
-  'transcriptRead',
-  'transcriptReadResult',
-  'transcriptMirrorRead',
-  'transcriptMirrorResult',
-  'transcriptContextRequest',
 ] as const
 export type HostEdgeFrame = (typeof HOST_EDGE_FRAMES)[number]
 

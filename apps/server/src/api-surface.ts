@@ -51,8 +51,9 @@ export interface SurfaceRow {
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
  * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
- * log levels, POD-8156 a session's columns and an issue's sessions. Add a row here in the commit
- * that converts it; a write's inputs go in
+ * log levels, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
+ * context reads (their machine answers through `answerMachineQueries` in the harness).
+ * Add a row here in the commit that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
 export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
@@ -193,6 +194,13 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   // A client app's and a daemon's log level, by row (POD-8164).
   'trpc:logs.setLevel',
   'trpc:logs.setDaemonLevel',
+  // A session's transcript and its context, asked of the machine (POD-8163). `usage.summary`
+  // joins when the machines' ownership is read from rows (POD-8162): its machine check reads
+  // the open port `machineLinks.ownershipRows` today.
+  'trpc:sessions.transcriptRead',
+  'trpc:sessions.read',
+  'trpc:sessions.recap',
+  'trpc:sessions.contextRead',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -461,7 +469,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['history'], A],
     [['summary', 'refresh'], spec('d', 'POD-8026')],
   ]),
-  ...procedures('usage', [[['summary'], spec('d', 'POD-8026')]]),
+  ...procedures('usage', [[['summary'], spec('d', 'POD-8163')]]),
   ...procedures('effects', [
     [['list'], A],
     [['wait'], spec('b', 'POD-8164')],

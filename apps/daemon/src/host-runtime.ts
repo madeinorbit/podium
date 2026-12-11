@@ -1557,6 +1557,8 @@ export async function createDaemonHostRuntime(args: {
         ...(ctx.desktops ? { desktops: ctx.desktops } : {}),
         credentials: () => credentialPorts(ctx),
         managementAccount: async () => await resolveManagementAccount(ctx),
+        archive: ctx,
+        usage: ctx,
       }),
     }),
     ...(args.agentState ? { agentState: args.agentState } : {}),

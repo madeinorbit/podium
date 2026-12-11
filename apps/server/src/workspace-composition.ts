@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { resolveTranscriptLake } from '@podium/runtime/config'
 import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
 import type { ApiPortGroups } from './api-ports'
 import { type ApiServices, composeApiServices } from './api-services'
@@ -28,6 +29,7 @@ import { openServerIdentity, type ServerIdentity } from './identity/server-ident
 import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composition'
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
+import type { TranscriptLakeStorage } from './modules/memory/lake'
 import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
@@ -59,6 +61,12 @@ export interface DataComposition {
   /** The workspace's user files (POD-6963 design 2.1), on the state directory or a bucket. */
   readonly issueCreator: ReturnType<typeof issueCreator>
   readonly files: BlobStore
+  /**
+   * Where the transcript lake keeps its parts (PDM-26; transcript-mirror spec §2.1): this
+   * workspace's files. Absent under `transcriptLake: 'off'`. Its reads serve a transcript in
+   * any process (POD-8163); its mirror runs in the machine process.
+   */
+  readonly transcriptLake?: TranscriptLakeStorage
   readonly identity: ServerIdentity
   /** Who a request is, in this workspace: one function for every transport (POD-6746). */
   readonly memberOfRequest: MemberOfRequest
@@ -100,6 +108,7 @@ export type DataProcess = Pick<
   | 'pairingCodes'
   | 'installation'
   | 'role'
+  | 'config'
 >
 
 /**
@@ -136,6 +145,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
   // composing a second one on the same store.
   const { ledger, effectExecutors } = composeWorkspaceLedger(store, { now: Date.now })
   const files = process.files.forWorkspace(id)
+  const transcriptLake = await transcriptLakeStorage(process, store, files, id)
   // THE IDENTITY OF THIS WORKSPACE (POD-6746): one workspace-bound core, built on this store
   // or handed in through the seam. Everything that signs someone in or asks who a request is
   // goes through it.
@@ -185,6 +195,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     now: Date.now,
     events,
     files,
+    ...(transcriptLake ? { transcriptLake } : {}),
     capabilities: process.capabilities,
     logIngest: process.logWriters.logs,
     ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
@@ -210,6 +221,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     ports,
     capabilities: process.capabilities,
     files,
+    ...(transcriptLake ? { transcriptLake } : {}),
     issueCreator: issueCreator(store),
     identity,
     memberOfRequest,
@@ -270,4 +282,29 @@ export function workspaceFeedPosition(
     retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
     accessMoves: store.sync,
   })
+}
+
+/**
+ * The transcript lake's storage for a workspace, or none when the lake is off. The Settings
+ * toggle is the bottom layer; env and config.json sit above it. Read when the workspace loads:
+ * flipping the toggle takes effect on the next start, which is what the settings copy says.
+ * A self-hosted installation's own workspace reads through its converting lake.
+ */
+async function transcriptLakeStorage(
+  process: Pick<DataProcess, 'options' | 'config' | 'installation'>,
+  store: SessionStore,
+  files: BlobStore,
+  id: WorkspaceId,
+): Promise<TranscriptLakeStorage | undefined> {
+  const mode =
+    process.options.transcriptLake ??
+    resolveTranscriptLake(
+      (await store.settings.getSettings()).transcripts.mirror,
+      process.config,
+      globalThis.process.env,
+    )
+  if (mode !== 'on') return undefined
+  const facts = process.installation.peek()
+  const lake = facts?.workspaceId === id ? facts.lake : undefined
+  return { blobs: files, workspaceId: id, ...(lake ? { lake } : {}) }
 }

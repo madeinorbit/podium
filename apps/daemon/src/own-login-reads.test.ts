@@ -27,7 +27,7 @@ import { type BuiltinHarnessKind, MACHINE_QUERY_KINDS, type QueryRequest } from 
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { codexAuthPathFor, resolveCodexDaemonAuth } from './control/codex'
-import { execHandlers } from './control/exec'
+import { readUsage } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management'
 import { placeConversationHere } from './homes/conversation'
@@ -172,14 +172,6 @@ async function askCodex(
   } as never)
 }
 
-async function waitFor<T extends DaemonMessage['type']>(
-  sent: DaemonMessage[],
-  type: T,
-): Promise<Extract<DaemonMessage, { type: T }>> {
-  await vi.waitFor(() => expect(sent.some((m) => m.type === type)).toBe(true), { timeout: 15_000 })
-  return sent.find((m) => m.type === type) as Extract<DaemonMessage, { type: T }>
-}
-
 /** Where a path lives: `podium`, `person` or `elsewhere`. */
 function sideOf(path: string | undefined): string {
   if (path?.startsWith(podiumCodex() + sep)) return 'podium'
@@ -225,14 +217,7 @@ async function defaultReads(state: MachineState, signedIn: SignedIn) {
   vi.unstubAllGlobals()
 
   // The usage: which folder the harvested Codex rollouts came from.
-  const usage = daemonCtx(snapshot)
-  execHandlers.usageRequest(usage.ctx, {
-    type: 'usageRequest',
-    requestId: 'u',
-    sinceMs: 0,
-    withSources: true,
-  })
-  const result = await waitFor(usage.sent, 'usageResult')
+  const result = await readUsage(daemonCtx(snapshot).ctx, { sinceMs: 0, withSources: true })
   const usageSides = [
     ...new Set(
       (result.sources ?? []).filter((s) => s.harness === 'codex').map((s) => sideOf(s.path)),

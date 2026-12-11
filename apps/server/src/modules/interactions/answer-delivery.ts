@@ -30,8 +30,9 @@ export interface AnswerDeliveryDeps {
   /** Whose write the text fallback's send is (POD-6602): the answering
    *  command's own, or the server's for an effect run. */
   writer: MessageWriter
-  rpc: {
-    readTranscript(input: {
+  /** The session's transcript, from its machine or the lake (POD-8163). */
+  transcripts: {
+    read(input: {
       sessionId: SessionId
       direction: 'before' | 'after'
       limit: number
@@ -108,7 +109,7 @@ export async function deliverAnswerToSession(
   if (pending) {
     questions = [...(pending.payload as import('@podium/protocol').QuestionAsk).questions]
   } else {
-    const { items } = await deps.rpc.readTranscript({ sessionId, direction: 'before', limit: 50 })
+    const { items } = await deps.transcripts.read({ sessionId, direction: 'before', limit: 50 })
     const q = [...items]
       .reverse()
       .find((i) => i.role === 'tool' && i.toolName === 'AskUserQuestion' && i.toolInputJson)

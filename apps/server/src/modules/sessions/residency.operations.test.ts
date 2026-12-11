@@ -143,7 +143,7 @@ async function scenario(evict: boolean) {
   })
   await step('transcript', async () =>
     (
-      await reg.modules.rpc.readTranscript(
+      await reg.services.transcripts.read(
         { sessionId: s0!, direction: 'before', limit: 10 },
         { kind: 'user', id: admin },
       )

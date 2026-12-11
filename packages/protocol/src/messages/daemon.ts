@@ -6,7 +6,7 @@ import { DesktopResultMessage } from './desktop'
 import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
-import { HostMetricsMessage, UsageResultMessage } from './host'
+import { HostMetricsMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
 import {
   MachineCommandFileReadMessage,
@@ -21,7 +21,6 @@ import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
 import {
   RuntimeAnswerResultMessage,
-  RuntimeContextReadResultMessage,
   RuntimeEventMessage,
   RuntimeFineEventMessage,
   RuntimeInteractionAskedMessage,
@@ -44,11 +43,7 @@ import {
   SessionKillResultMessage,
   SpawnErrorMessage,
 } from './terminal'
-import {
-  TranscriptDeltaMessage,
-  TranscriptMirrorResultMessage,
-  TranscriptReadResultMessage,
-} from './transcript'
+import { TranscriptDeltaMessage } from './transcript'
 import { UpdateStatusMessage } from './update'
 
 // The daemon learned how to resume this session later (e.g. the Claude session
@@ -75,7 +70,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
   AgentRelayRequestMessage,
-  UsageResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,
   BindMessage,
@@ -88,10 +82,8 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ReattachFailedMessage,
   SessionKillResultMessage,
   AgentContextMessage,
-  TranscriptMirrorResultMessage,
   HostMetricsMessage,
   TranscriptDeltaMessage,
-  TranscriptReadResultMessage,
   DirListResultMessage,
   SessionOpenUrlMessage,
   SessionOpenUrlResultMessage,
@@ -117,9 +109,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** What a harness says it authenticated with after it started (credential
    *  management §9, epic Task 10), appended at the END so the golden corpus's
    *  index-sampled arms stay byte-identical. */
-  /** Replies to the harness-home requests (credential management §10, epic
-   *  Task 8), appended at the END for index stability. */
-  RuntimeContextReadResultMessage,
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only on a link that accepted `machine.settings.v1`. */
   MachineSettingsHeldMessage,

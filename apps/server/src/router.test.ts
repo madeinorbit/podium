@@ -203,10 +203,10 @@ describe('appRouter', () => {
     expect(await call.sessions.list()).toHaveLength(0)
   })
 
-  it('sessions.transcriptRead delegates to registry.readTranscript (daemon round-trip)', async () => {
+  it('sessions.transcriptRead asks the machine its transcript.read query (round-trip)', async () => {
     const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const readTranscript = vi.spyOn(registry.modules.rpc, 'readTranscript')
+    const read = vi.spyOn(registry.services.transcripts, 'read')
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
     const call = appRouter.createCaller({
@@ -218,20 +218,20 @@ describe('appRouter', () => {
     })
     const { sessionId } = await call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     const p = call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 })
-    // Let the tRPC handler's async body (registry.readTranscript → toDaemon) flush.
-    await new Promise((r) => setTimeout(r, 0))
-    const req = daemon.find((m) => m.type === 'transcriptRead') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('transcriptRead not sent')
+    const asked = () =>
+      daemon.find(
+        (m): m is Extract<typeof m, { type: 'machineQuery' }> =>
+          m.type === 'machineQuery' && m.kind === 'transcript.read',
+      )
+    await vi.waitFor(() => expect(asked()).toBeDefined())
     registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'transcriptReadResult',
-      requestId: req.requestId,
-      sessionId,
-      items: [],
-      hasMore: false,
+      type: 'machineQueryAnswer',
+      id: asked()!.id,
+      ok: true,
+      answer: { items: [], hasMore: false },
     })
     await expect(p).resolves.toEqual({ items: [], hasMore: false })
-    expect(readTranscript).toHaveBeenCalledWith(
+    expect(read).toHaveBeenCalledWith(
       { sessionId, direction: 'before', limit: 100 },
       { kind: 'user', id: expect.any(String) },
     )

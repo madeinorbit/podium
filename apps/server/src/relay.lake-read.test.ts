@@ -1,4 +1,6 @@
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
+import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
@@ -11,7 +13,7 @@ import { openTestStore } from './test-support/open-test-store'
 forceFeature('command-palette', true)
 
 // Lake-fallback transcript reads (docs/spec/search-v1.md §2.2): with the daemon
-// gone, readTranscript serves the window from the server's mirrored copy; with a
+// gone, the transcript read serves the window from the server's mirrored copy; with a
 // daemon answering normally, the daemon result wins unless only the lake can
 // provide a preserved predecessor chain. Every case runs on both lake backends
 // (local disk and in-memory object-store semantics; POD-6963 design 2.3), and
@@ -38,6 +40,37 @@ const LAKE_LINES = [
   }),
   '', // Claude terminates every record with a newline — the lake copy has it too
 ].join('\n')
+
+/**
+ * The daemon's side of the two transcript queries (POD-8163): `transcript.read` answers
+ * `read(request)`, `transcript.mirror-read` answers `mirror(request)`; any other kind, and a
+ * kind without an answer here, is `unknown-kind`.
+ */
+function answering(
+  registry: SessionRegistry,
+  answer: {
+    read?: (request: { sessionId: string }) => unknown
+    mirror?: (request: { offset: number; maxBytes: number }) => unknown
+  },
+  asked: ControlMessage[] = [],
+) {
+  return (message: ControlMessage) => {
+    asked.push(message)
+    if (message.type !== 'machineQuery') return
+    const reply =
+      message.kind === 'transcript.read'
+        ? answer.read?.(message.request as { sessionId: string })
+        : message.kind === 'transcript.mirror-read'
+          ? answer.mirror?.(message.request as { offset: number; maxBytes: number })
+          : undefined
+    void registry.gateway.routeDaemonFrame(
+      'm1',
+      reply === undefined
+        ? { type: 'machineQueryAnswer', id: message.id, ok: false, reason: 'unknown-kind' }
+        : { type: 'machineQueryAnswer', id: message.id, ok: true, answer: reply },
+    )
+  }
+}
 
 describe.each(
   LAKE_BACKENDS,
@@ -80,14 +113,20 @@ describe.each(
     incarnation = 1,
   ): Promise<string> {
     await registry.gateway.attachDaemon('m1', () => {})
-    const { sessionId } = await registry.modules.sessions.createSession({
+    // The session resumes the native conversation: its row holds the resume reference the
+    // lake read keys on (the read takes it from the row, POD-8163).
+    const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'sessionResumeRef',
-      sessionId,
       resume: { kind: 'claude-session', value: nativeId },
+      conversationId: nativeId,
+      machineId: asMachineId('m1'),
+    })
+    // The conversation's identity, as the binding mints it when the machine reports the reference.
+    await store.conversations.registry.ensure({
+      machineId: asMachineId('m1'),
+      nativeId,
+      providerId: 'claude-code',
     })
     await lake.write(asMachineId('m1'), nativeId, lakeContent, incarnation)
     await store.conversations.mirror.setMirrorCursor(
@@ -105,7 +144,7 @@ describe.each(
     const sessionId = await seedMirroredSession(registry, store, lake, 'native-lake', LAKE_LINES)
     registry.gateway.detachDaemon('m1')
 
-    const res = await registry.modules.rpc.readTranscript(
+    const res = await registry.services.transcripts.read(
       { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -119,21 +158,15 @@ describe.each(
   it('serves the lake when the daemon answers empty (native file pruned)', async () => {
     const { lake, store, registry } = await setup()
     const sessionId = await seedMirroredSession(registry, store, lake, 'native-pruned', LAKE_LINES)
-    // Re-attach a daemon that answers every transcriptRead with zero items — the
+    // Re-attach a daemon that answers every transcript.read with zero items — the
     // native file is gone from its disk.
-    await registry.gateway.attachDaemon('m1', (m) => {
-      if (m.type === 'transcriptRead') {
-        registry.gateway.routeDaemonFrame('m1', {
-          type: 'transcriptReadResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
-          items: [],
-          hasMore: false,
-        })
-      }
-    })
+    await registry.gateway.attachDaemon(
+      'm1',
+      answering(registry, { read: () => ({ items: [], hasMore: false }) }),
+      [CAP_MACHINE_QUERIES_V1],
+    )
 
-    const res = await registry.modules.rpc.readTranscript(
+    const res = await registry.services.transcripts.read(
       { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -154,19 +187,18 @@ describe.each(
     })
     const sessionId = await seedMirroredSession(registry, store, lake, 'native-live', lakeOnly)
     registry.gateway.detachDaemon('m1')
-    await registry.gateway.attachDaemon('m1', (m) => {
-      if (m.type === 'transcriptRead') {
-        registry.gateway.routeDaemonFrame('m1', {
-          type: 'transcriptReadResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
+    await registry.gateway.attachDaemon(
+      'm1',
+      answering(registry, {
+        read: () => ({
           items: [{ id: 'live-1', role: 'user', text: 'fresh from the daemon' }],
           hasMore: false,
-        })
-      }
-    })
+        }),
+      }),
+      [CAP_MACHINE_QUERIES_V1],
+    )
 
-    const res = await registry.modules.rpc.readTranscript(
+    const res = await registry.services.transcripts.read(
       { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -219,20 +251,20 @@ describe.each(
     registry.gateway.detachDaemon('m1')
     // Even with an online daemon returning the replacement file, the lake owns
     // this read because it is the only source that can page across predecessors.
-    await registry.gateway.attachDaemon('m1', (message) => {
-      if (message.type !== 'transcriptRead') return
-      registry.gateway.routeDaemonFrame('m1', {
-        type: 'transcriptReadResult',
-        requestId: message.requestId,
-        sessionId: message.sessionId,
-        items: [
-          { id: 'daemon-current', role: 'assistant', text: 'daemon only saw the replacement' },
-        ],
-        hasMore: false,
-      })
-    })
+    await registry.gateway.attachDaemon(
+      'm1',
+      answering(registry, {
+        read: () => ({
+          items: [
+            { id: 'daemon-current', role: 'assistant', text: 'daemon only saw the replacement' },
+          ],
+          hasMore: false,
+        }),
+      }),
+      [CAP_MACHINE_QUERIES_V1],
+    )
 
-    const res = await registry.modules.rpc.readTranscript(
+    const res = await registry.services.transcripts.read(
       { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -260,20 +292,23 @@ describe.each(
       path: sourcePath,
       sizeBytes: source.length,
     })
-    await registry.gateway.attachDaemon('m1', (message) => {
-      if (message.type !== 'transcriptMirrorRead') return
-      const bytes = source.subarray(message.offset, message.offset + message.maxBytes)
-      registry.gateway.routeDaemonFrame('m1', {
-        type: 'transcriptMirrorResult',
-        requestId: message.requestId,
-        data: bytes.toString('base64'),
-        fileSize: source.length,
-        eof: message.offset + bytes.length >= source.length,
-        device: '7',
-        inode,
-      })
-    })
-    await registry.modules.memory.triggerLakeSweep(asMachineId('m1'))
+    await registry.gateway.attachDaemon(
+      'm1',
+      answering(registry, {
+        mirror: (request) => {
+          const bytes = source.subarray(request.offset, request.offset + request.maxBytes)
+          return {
+            data: bytes.toString('base64'),
+            fileSize: source.length,
+            eof: request.offset + bytes.length >= source.length,
+            device: '7',
+            inode,
+          }
+        },
+      }),
+      [CAP_MACHINE_QUERIES_V1],
+    )
+    await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
     // Each leg is a real daemon round-trip plus lake part I/O, so the 1s
     // waitFor default is too tight on a loaded CI host.
     await vi.waitFor(
@@ -294,14 +329,14 @@ describe.each(
     )
     inode = '7115245'
     await store.conversations.mirror.setReportedBytes(asMachineId('m1'), nativeId, source.length)
-    await registry.modules.memory.triggerLakeSweep(asMachineId('m1'))
+    await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
 
     await vi.waitFor(
       async () => {
         // The first sweep may still be dropping its single-flight queue marker
         // when the replacement is installed; retriggering is how the next daemon
         // scan reports the dirty smaller file in production.
-        await registry.modules.memory.triggerLakeSweep(asMachineId('m1'))
+        await registry.modules.transcriptLake.triggerSweep(asMachineId('m1'))
         expect(await store.conversations.mirror.mirrorCursor(asMachineId('m1'), nativeId)).toBe(
           source.length,
         )
@@ -340,18 +375,16 @@ describe.each(
   it('resolves empty when detached and nothing was mirrored (cursor at 0)', async () => {
     const { registry } = await setup()
     await registry.gateway.attachDaemon('m1', () => {})
-    const { sessionId } = await registry.modules.sessions.createSession({
+    const { sessionId } = await registry.modules.issueSessionLifecycle.resumeSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'sessionResumeRef',
-      sessionId,
       resume: { kind: 'claude-session', value: 'native-unmirrored' },
+      conversationId: 'native-unmirrored',
+      machineId: asMachineId('m1'),
     })
     registry.gateway.detachDaemon('m1')
 
-    const res = await registry.modules.rpc.readTranscript(
+    const res = await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
@@ -360,8 +393,10 @@ describe.each(
 
   it('fails closed before daemon or lake access for another user', async () => {
     const { registry } = await setup()
-    const sent: unknown[] = []
-    await registry.gateway.attachDaemon('m1', (message) => sent.push(message))
+    const sent: ControlMessage[] = []
+    await registry.gateway.attachDaemon('m1', answering(registry, {}, sent), [
+      CAP_MACHINE_QUERIES_V1,
+    ])
     // The session is the machine custodian's own: a claude-code run for anyone
     // else on m1 is refused at spawn (design §2.4, §2.5; 26568b8f5f), so the
     // OTHER person here is the reader.
@@ -370,13 +405,16 @@ describe.each(
       agentKind: 'claude-code',
       cwd: '/private',
     })
-    const result = await registry.modules.rpc.readTranscript(
+    const result = await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 10 },
       { kind: 'user', id: asUserId('usr_transcript_reader') },
     )
     expect(result).toEqual({ items: [], hasMore: false })
-    expect(sent.some((message) => (message as { type?: string }).type === 'transcriptRead')).toBe(
-      false,
-    )
+    // No transcript query went to the machine.
+    expect(
+      sent.filter(
+        (message) => message.type === 'machineQuery' && message.kind.startsWith('transcript'),
+      ),
+    ).toEqual([])
   })
 })

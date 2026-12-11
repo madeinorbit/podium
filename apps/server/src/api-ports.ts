@@ -24,7 +24,6 @@ import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
 import type { DaemonRpcService } from './modules/machines/rpc'
 import type { MachinesService } from './modules/machines/service'
-import type { MemoryLake } from './modules/memory/service'
 import type { MessageGateDeps } from './modules/messages/gate'
 import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
@@ -45,7 +44,6 @@ export type ApiPortOwner =
   | 'POD-8131'
   | 'POD-8161'
   | 'POD-8162'
-  | 'POD-8163'
   | 'POD-8190'
 
 /** One port: a closure of an api service over the live part. */
@@ -181,10 +179,7 @@ export type MachineLinkPorts = Pick<
 >
 
 /** The daemon request plane (`rpc`): a request answered over this process's link. */
-export type DaemonRpcPorts = Pick<DaemonRpcService, 'repoOp' | 'listDir' | 'readTranscript'>
-
-/** The transcript lake: its mirror of the daemons' transcripts and the ranged reads. */
-export type TranscriptLakePorts = MemoryLake
+export type DaemonRpcPorts = Pick<DaemonRpcService, 'repoOp' | 'listDir'>
 
 /** Answering an agent's question: the keystrokes or the driver's reply, on the live session. */
 export interface AnswerPorts {
@@ -232,7 +227,6 @@ export interface ApiPortGroups {
   readonly sessionInbox: OpenPorts<SessionInboxPorts>
   readonly machineLinks: OpenPorts<MachineLinkPorts>
   readonly daemonRpc: OpenPorts<DaemonRpcPorts>
-  readonly transcriptLake: OpenPorts<TranscriptLakePorts>
   readonly answers: OpenPorts<AnswerPorts>
   readonly modelCalls: OpenPorts<ModelCallPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
@@ -285,18 +279,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
     daemonRpc: openPorts<DaemonRpcPorts>('daemonRpc', workspaceId, {
       repoOp: true,
       listDir: true,
-      readTranscript: true,
-    }),
-    transcriptLake: openPorts<TranscriptLakePorts>('transcriptLake', workspaceId, {
-      pathHint: true,
-      triggerSweep: true,
-      pauseMirroring: true,
-      resumeMirroring: true,
-      dispose: true,
-      readWindow: true,
-      hasPredecessors: true,
-      onMirrorResult: true,
-      pendingReadCount: true,
     }),
     answers: openPorts<AnswerPorts>('answers', workspaceId, {
       deliver: true,
@@ -571,76 +553,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8024',
     'the daemon request plane: a directory listing over the link (issueArtifacts)',
     'a machine query',
-  ),
-  row(
-    'daemonRpc',
-    'readTranscript',
-    'POD-8163',
-    'the daemon request plane: a transcript read over the link (interactions)',
-    'a machine query',
-  ),
-  row(
-    'transcriptLake',
-    'pathHint',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'triggerSweep',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'pauseMirroring',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'resumeMirroring',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'dispose',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'readWindow',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'hasPredecessors',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'onMirrorResult',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
-  ),
-  row(
-    'transcriptLake',
-    'pendingReadCount',
-    'POD-8163',
-    "the transcript lake: its mirror's paced loops and ranged reads over the daemon links (memory)",
-    'a transcript query',
   ),
   row(
     'answers',

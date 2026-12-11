@@ -426,7 +426,7 @@ describe('stopSession', () => {
       event: lateItem,
     })
     expect(materialize).not.toHaveBeenCalled()
-    const transcript = await reg.modules.rpc.readTranscript(
+    const transcript = await reg.services.transcripts.read(
       { sessionId, direction: 'before', limit: 10 },
       { kind: 'user', id: await firstAdminMemberId(reg.sessionStore) },
     )

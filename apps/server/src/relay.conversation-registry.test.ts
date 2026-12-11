@@ -114,20 +114,18 @@ describe('SessionRegistry conversation registry', () => {
     expect(again?.podiumId).toBe(parent?.podiumId)
   })
 
-  it('transcriptRead carries the recorded segment path as pathHint', async () => {
+  it('the transcript read carries the recorded segment path as pathHint', async () => {
     const registry = await makeRegistry()
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => {
-      daemon.push(m)
-      if (m.type === 'transcriptRead') {
-        void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-          type: 'transcriptReadResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
-          items: [],
-          hasMore: false,
-        })
-      }
+      if (m.type !== 'machineQuery' || m.kind !== 'transcript.read') return
+      daemon.push(m.request)
+      void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
+        type: 'machineQueryAnswer',
+        id: m.id,
+        ok: true,
+        answer: { items: [], hasMore: false },
+      })
     })
     const { sessionId } = await registry.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -145,14 +143,11 @@ describe('SessionRegistry conversation registry', () => {
       ],
       diagnostics: [],
     })
-    await registry.modules.rpc.readTranscript(
+    await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 10 },
       { kind: 'user', id: firstAdminMemberId() },
     )
-    const read = daemon.find((m) => (m as { type: string }).type === 'transcriptRead') as {
-      pathHint?: string
-      cwd: string
-    }
+    const read = daemon[0] as { pathHint?: string; cwd: string }
     expect(read.cwd).toBe('/moved/to') // restamped cwd still sent (fallback input)
     expect(read.pathHint).toBe('/home/u/.claude/projects/-original-spot/native-x.jsonl')
   })

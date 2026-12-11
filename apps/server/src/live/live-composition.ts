@@ -41,7 +41,6 @@
  */
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import { resolveTranscriptLake } from '@podium/runtime/config'
 import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
@@ -111,7 +110,7 @@ async function composeLiveIn(
   holds: LiveCompositionHolds,
 ): Promise<LiveComposition> {
   countLiveConstruction('composeLive')
-  const { capabilities, options, recoveryOnly, rehearsal, runs } = process
+  const { capabilities, recoveryOnly, rehearsal, runs } = process
   const { store, files, identity } = api
   // THE INSTALLATION'S FACTS, where this workspace is the installation's (a self-hosted server):
   // none in a hosted process (POD-8102). The installation id is the database's either way.
@@ -120,7 +119,6 @@ async function composeLiveIn(
   const installationId =
     installation?.identity.installationId ??
     (await store.secrets.installationIdentity()).installationId
-  const lake = installation?.lake
   // Readiness gate: a bloated change log is fully pruned in
   // bounded, yielding units before the server starts serving catch-up reads.
   // The server does not listen meanwhile.
@@ -147,17 +145,6 @@ async function composeLiveIn(
       )
     }
   }
-  // The Settings toggle is the bottom layer; env and config.json sit above it.
-  // Read at boot because the lake's presence decides how the registry is built —
-  // flipping the toggle takes effect on the next start, which is what the
-  // settings copy says.
-  const lakeEnabled =
-    (options.transcriptLake ??
-      resolveTranscriptLake(
-        (await store.settings.getSettings()).transcripts.mirror,
-        process.config,
-        globalThis.process.env,
-      )) === 'on'
   const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
     // The data composition's ledger, executor registry and feed position: the registry
     // composes none (POD-8101, POD-8102).
@@ -192,20 +179,9 @@ async function composeLiveIn(
     serverMcpUrl: () => process.mcpUrl(),
     // Absent under `transcriptLake: 'off'` (PDM-26), which is the no-op shape
     // TranscriptLake already supports — the mirror and the indexer are simply
-    // never constructed. Spread rather than `undefined` so its absence keeps
-    // meaning exactly what it means for every test that omits it today.
-    // The lake keeps its parts in this workspace's files (transcript-mirror
-    // spec §2.1, POD-6963 design 2.3): `<state>/transcripts` on local disk, the
-    // workspace's prefix on a bucket.
-    ...(lakeEnabled
-      ? {
-          transcriptLake: {
-            blobs: files,
-            workspaceId: api.id,
-            lake,
-          },
-        }
-      : {}),
+    // never constructed. The data composition decided it when the workspace loaded
+    // (POD-8163): its reads serve every process, the mirror runs here.
+    ...(api.transcriptLake ? { transcriptLake: api.transcriptLake } : {}),
     files,
     portableStateFence: process.fence,
     backgroundFileWork: process.children.backgroundFileWork,

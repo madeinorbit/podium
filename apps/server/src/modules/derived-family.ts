@@ -424,9 +424,14 @@ const callerUserId = (ctx: Context): UserId => {
 export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
   privateResourceAccess(
     {
+      // Rows (POD-8162): the data composition's store and the api services' machines.
       sessionOwnerUserId: async (sessionId) =>
-        (await ctx.registry.sessionStore.sessions.getSession(sessionId))?.ownerUserId,
-      machines: mods(ctx).machines,
+        (await (ctx.workspace?.store ?? ctx.registry.sessionStore).sessions.getSession(sessionId))
+          ?.ownerUserId,
+      // Read when a machine decision is asked for: a session's ownership needs none.
+      get machines() {
+        return (ctx.workspace?.services ?? ctx.registry.services).machines
+      },
     },
     ctx.principal,
   )

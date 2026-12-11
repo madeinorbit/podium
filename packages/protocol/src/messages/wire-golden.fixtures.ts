@@ -72,6 +72,7 @@ import type { z } from 'zod'
 import { ClientMessage } from './client'
 import { ControlMessage } from './control'
 import { DaemonMessage } from './daemon'
+import { MACHINE_QUERY_KINDS } from './machine-queries'
 import { ServerMessage } from './server'
 import { BindMessage, GeometryAppliedMessage, ViewportRequestMessage } from './terminal'
 
@@ -940,28 +941,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.usageResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'usageResult',
-      requestId: 'req-2',
-      hostname: 'ludovico',
-      sampledAt: '2026-07-30T10:02:00.000Z',
-      buckets: [
-        {
-          hour: '2026-07-30T10:00:00.000Z',
-          model: 'claude-opus-5',
-          inputTokens: 1,
-          outputTokens: 2,
-          cacheReadTokens: 3,
-          cacheCreationTokens: 4,
-          cacheCreation1hTokens: 1,
-          messages: 5,
-        },
-      ],
-    },
-  },
-  {
     // A folder listing now travels as the answer to a `dir.browse` machine query (POD-8022).
     name: 'frame.machineQueryAnswer',
     schema: DaemonMessage,
@@ -976,19 +955,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
         entries: [{ name: 'repo', path: '/home/u/repo', isRepo: true }],
         isRepo: false,
       },
-    },
-  },
-  {
-    name: 'frame.transcriptReadResult',
-    schema: DaemonMessage,
-    value: {
-      type: 'transcriptReadResult',
-      requestId: 'req-7',
-      sessionId: 'sess-1',
-      items: [TRANSCRIPT_ITEM_FULL],
-      head: 'cur-1',
-      tail: 'cur-1',
-      hasMore: false,
     },
   },
   {
@@ -1014,11 +980,30 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.transcriptRead',
+    // A transcript window now travels as the `transcript.read` machine query (POD-8163).
+    name: 'frame.machineQuery.transcriptRead',
     schema: ControlMessage,
     value: {
-      type: 'transcriptRead',
-      requestId: 'req-8',
+      type: 'machineQuery',
+      id: '0b9e3f1c-6a2d-4e7f-8c15-3d9a7e2b4f60',
+      kind: 'transcript.read',
+      request: {
+        sessionId: 'sess-1',
+        agentKind: 'claude-code',
+        cwd: '/home/u/repo',
+        resume: { kind: 'claude-session', value: 'uuid-1' },
+        pathHint: '/home/u/.claude/projects/x/uuid-1.jsonl',
+        anchor: 'cur-1',
+        direction: 'before',
+        limit: 100,
+      },
+      timeoutMs: 10_000,
+    },
+  },
+  {
+    name: 'query.transcriptRead.request',
+    schema: MACHINE_QUERY_KINDS.transcriptRead.request,
+    value: {
       sessionId: 'sess-1',
       agentKind: 'claude-code',
       cwd: '/home/u/repo',
@@ -1027,6 +1012,31 @@ export const WIRE_FIXTURES: WireFixture[] = [
       anchor: 'cur-1',
       direction: 'before',
       limit: 100,
+    },
+  },
+  {
+    name: 'query.transcriptRead.answer',
+    schema: MACHINE_QUERY_KINDS.transcriptRead.answer,
+    value: { items: [TRANSCRIPT_ITEM_FULL], head: 'cur-1', tail: 'cur-1', hasMore: false },
+  },
+  {
+    name: 'query.usageRead.answer',
+    schema: MACHINE_QUERY_KINDS.usageRead.answer,
+    value: {
+      hostname: 'usage-host',
+      sampledAt: '2026-07-30T10:02:00.000Z',
+      buckets: [
+        {
+          hour: '2026-07-30T10:00:00.000Z',
+          model: 'claude-opus-5',
+          inputTokens: 1,
+          outputTokens: 2,
+          cacheReadTokens: 3,
+          cacheCreationTokens: 4,
+          cacheCreation1hTokens: 1,
+          messages: 5,
+        },
+      ],
     },
   },
   {

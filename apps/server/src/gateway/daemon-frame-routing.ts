@@ -26,7 +26,6 @@ export const DAEMON_PORT_IDS = [
   'sessions',
   'machines',
   'hosts',
-  'conversations',
   'rpc',
   'agentRelay',
   'updates',
@@ -91,13 +90,8 @@ export const DAEMON_FRAME_PORTS = {
   // ---- host-owned ----
   hostMetrics: ['hosts', 'machines'],
 
-  // ---- conversation-owned ----
-  transcriptMirrorResult: ['conversations'],
-
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   repoOpResult: ['rpc'],
-  usageResult: ['rpc'],
-  transcriptReadResult: ['rpc'],
   dirListResult: ['rpc'],
   // Sign in with ChatGPT (credential management §11): the listener's answer, and
   // the callback it relays, which goes to the listener the rpc module opened.
@@ -113,7 +107,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeSendResult: ['rpc'],
   runtimeLifecycleResult: ['rpc'],
   runtimeAnswerResult: ['rpc'],
-  runtimeContextReadResult: ['rpc'],
 
   // ---- THE AGENT COMMAND RELAY, and nothing else (ADR 7 D2 / ADR 5 D7) ----
   agentRelayRequest: ['agentRelay'],
@@ -192,7 +185,6 @@ export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }
  * carries the principal to the one that exists.
  */
 export const MACHINE_SCOPE_CARRIER = {
-  runtimeContextReadResult: 'request-correlated',
   updateStatus: 'principal',
   // Filed UNDER the machine, so the machine had better not come from the frame.
   daemonLogBatch: 'principal',
@@ -202,7 +194,6 @@ export const MACHINE_SCOPE_CARRIER = {
   machineSettingsHeld: 'principal',
   desktopResult: 'request-correlated',
   repoOpResult: 'request-correlated',
-  transcriptMirrorResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.

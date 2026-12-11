@@ -3,12 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalBlobStorage } from '@podium/blob-store/local'
 import { asMachineId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { openTestStore } from '../../test-support/open-test-store'
-import { DaemonRequestBroker } from '../daemon-request'
+import type { MachineQueryService } from '../machine-queries'
 import { TranscriptLake } from '../memory/lake'
 import { PortableStateFence } from './portable-fence'
 import { sourceTransferFence } from './source-fence'
@@ -93,18 +92,17 @@ describe('source transfer fence and the transcript mirror', () => {
     const blobs = new LocalBlobStorage({ stateDir, fence: portable }).forWorkspace(
       SELF_HOSTED_WORKSPACE_ID,
     )
-    const sent: ControlMessage[] = []
+    // The `transcript.mirror-read` machine query (POD-8163): each ask waits for the test.
+    const asked: { request: { offset: number }; answer: (chunk: unknown) => void }[] = []
+    const queries = {
+      ask: async (_kind: unknown, _machine: unknown, request: { offset: number }) =>
+        await new Promise((resolve) => asked.push({ request, answer: resolve })),
+    } as unknown as Pick<MachineQueryService, 'ask'>
     const lake = new TranscriptLake(
       {
         store: store.conversations,
         now: Date.now,
-        daemonRequest: new DaemonRequestBroker({
-          toMachine: (_machineId, message) => {
-            sent.push(message)
-          },
-          linked: () => true,
-          defaultMachine: () => machineId,
-        }),
+        queries,
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),
         findSessionByNativeId: async () => undefined,
       },
@@ -122,20 +120,11 @@ describe('source transfer fence and the transcript mirror', () => {
       path: '/home/u/.claude/projects/-proj/fenced-segment.jsonl',
       sizeBytes: content.length,
     })
-    const reads = () =>
-      sent.filter(
-        (message): message is Extract<ControlMessage, { type: 'transcriptMirrorRead' }> =>
-          message.type === 'transcriptMirrorRead',
-      )
+    const reads = () => asked.map((read) => read.request)
     const answer = (index: number) => {
-      const read = reads()[index]
-      if (!read) throw new Error(`mirror read ${index} not sent`)
-      lake.onMirrorResult(machineId, {
-        requestId: read.requestId,
-        data: content.toString('base64'),
-        fileSize: content.length,
-        eof: true,
-      })
+      const read = asked[index]
+      if (!read) throw new Error(`mirror read ${index} not asked`)
+      read.answer({ data: content.toString('base64'), fileSize: content.length, eof: true })
     }
     const fence = sourceTransferFence({
       mirror: {

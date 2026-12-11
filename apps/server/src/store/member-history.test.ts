@@ -2,6 +2,7 @@ import { asUserId } from '@podium/model'
 import { expect, it } from 'vitest'
 import type { FamilyState } from '../modules/derived-family'
 import { USAGE_QUERIES } from '../modules/misc-queries'
+import { assignHostMachine } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
 import { expectConstantStatements } from '../test-support/statement-count'
 import { memberFacts } from './fixtures/test-support'
@@ -25,15 +26,25 @@ it('preserves a one-member daemon’s complete legacy usage response', async () 
   try {
     const owner = await store.users.soleActiveMember()
     if (!owner) throw new Error('missing sole member')
+    // The host machine runs agents and this process holds its link: it answers `usage.read`.
+    await assignHostMachine(store)
+    const asked: unknown[] = []
     const state = {
       store,
       caller: { userId: owner.id },
       privateAccess: { mayReadMachineFiles: async () => true },
-      modules: {
-        rpc: { answeringMachineId: async () => store.hostMachine!.id, usage: async () => usage },
+      services: {
+        machineQueries: {
+          ask: async (_kind: unknown, machineId: unknown) => {
+            asked.push(machineId)
+            return usage
+          },
+        },
+        sessionRecordLive: { linkedHere: () => true },
       },
     } as unknown as FamilyState
     expect(await USAGE_QUERIES.summary.run(state, undefined)).toEqual(usage)
+    expect(asked).toEqual([store.hostMachine!.id])
   } finally {
     await store.close()
   }

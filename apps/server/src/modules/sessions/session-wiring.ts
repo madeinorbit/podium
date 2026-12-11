@@ -16,11 +16,7 @@
 
 import { createLogger } from '@podium/logger'
 import { AgentKind, asUserId, type MachineId, type SessionId } from '@podium/model'
-import {
-  CAP_CONTEXT_OBSERVATION_V1,
-  CAP_CONTEXT_READ_V1,
-  type RuntimeEvent,
-} from '@podium/protocol/daemon'
+import { CAP_CONTEXT_OBSERVATION_V1, type RuntimeEvent } from '@podium/protocol/daemon'
 import { MutationLedger } from '@podium/sync'
 import { AutoContinueController } from '../../auto-continue'
 import { userCommandPrincipal } from '../../command-principal'
@@ -32,7 +28,7 @@ import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/ex
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
-import { SessionContextReads } from './context-reads'
+import { transcriptContext } from './context-reads'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
 import { SessionDaemonProjection } from './daemon-projection'
 import {
@@ -129,12 +125,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.bus = deps.bus
   bag.machines = machines
   bag.rpc = deps.rpc
-  bag.contextReads = new SessionContextReads({
-    session: (id) => bag.sessions.get(id),
-    connected: (id) => machines.hasDaemon(id),
-    supported: (id) => machines.daemonSupports(id, CAP_CONTEXT_READ_V1),
-    read: (input, machineId, signal) => deps.rpc.contextRead(input, machineId, signal),
-  })
   bag.activityFlushTimer?.unref?.()
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
@@ -174,7 +164,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         SESSION_RUN_KIND,
       )) !== undefined,
     drainInbox: (sessionId) => bag.inbox.drain(sessionId),
-    triggerLakeSweep: (machineId) => bag.deps.memory.triggerLakeSweep(machineId),
+    triggerLakeSweep: (machineId) => bag.deps.transcriptLake.triggerSweep(machineId),
     resetPriorities: () => bag.state.resetPriorities(),
     pushPriorities: () => bag.pushPriorities(),
     parkArchivedSession: (sessionId) => bag.parkArchivedSession(bag.deps.writers.daemon, sessionId),
@@ -367,18 +357,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     transcriptContext: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       if (!row || row.deletedAt || !row.resumeKind || !row.resumeValue) return undefined
-      const agentKind = AgentKind.safeParse(row.agentKind)
-      if (!agentKind.success) return undefined
-      const observation = await bag.rpc.transcriptContext(
-        {
-          sessionId,
-          agentKind: agentKind.data,
-          cwd: row.cwd,
-          resume: { kind: row.resumeKind, value: row.resumeValue },
-        },
-        row.machineId,
-      )
-      return observation?.context
+      if (!AgentKind.safeParse(row.agentKind).success) return undefined
+      return (await transcriptContext(deps.machineQueries, sessionId, row.machineId))?.context
     },
   })
   bag.repository = new SessionRepository({

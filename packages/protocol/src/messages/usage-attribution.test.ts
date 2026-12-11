@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { UsageResultMessage } from './host.js'
+import { MACHINE_QUERY_KINDS } from './machine-queries.js'
+
+const UsageAnswer = MACHINE_QUERY_KINDS.usageRead.answer
 
 const bucket = {
   hour: '2026-11-01T12:00:00.000Z',
@@ -20,8 +22,6 @@ const source = {
   windowModels: [],
 }
 const result = {
-  type: 'usageResult',
-  requestId: 'usage-attribution',
   hostname: 'fixture-machine',
   buckets: [bucket],
   sources: [source],
@@ -29,11 +29,11 @@ const result = {
 
 describe('usage source wire compatibility', () => {
   it('accepts an older daemon without source hourly attribution', () => {
-    expect(UsageResultMessage.parse(result)).toEqual(result)
+    expect(UsageAnswer.parse(result)).toEqual(result)
   })
 
-  it('preserves modern source hourly attribution through the actual daemon message parser', () => {
+  it('preserves modern source hourly attribution through the usage.read answer parser', () => {
     const modern = { ...result, sources: [{ ...source, windowBuckets: [bucket] }] }
-    expect(JSON.stringify(UsageResultMessage.parse(modern))).toBe(JSON.stringify(modern))
+    expect(JSON.stringify(UsageAnswer.parse(modern))).toBe(JSON.stringify(modern))
   })
 })

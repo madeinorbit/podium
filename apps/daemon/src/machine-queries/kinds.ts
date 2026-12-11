@@ -21,7 +21,8 @@ import type {
   QueryParsedRequest,
 } from '@podium/protocol'
 import type { DaemonContext } from '../control/context'
-import type { ManagementAccount } from '../harness-management.js'
+import type { TranscriptArchiveContext } from '../control/transcripts'
+import type { HarnessManagementContext, ManagementAccount } from '../harness-management.js'
 
 /** What a handler gets besides the request. */
 export interface QueryRunContext {
@@ -46,6 +47,10 @@ export interface QueryRunContext {
   readonly credentials?: () => CredentialHandlerPorts
   /** The account the machine's own logins live in (POD-6534), for `codex.complete` (POD-8028). */
   readonly managementAccount?: () => Promise<ManagementAccount | undefined>
+  /** The accounts and homes a transcript is read in, for the transcript kinds (POD-8163). */
+  readonly archive?: TranscriptArchiveContext
+  /** The usage memo and the account its walk reads, for `usage.read` (POD-8163). */
+  readonly usage?: HarnessManagementContext
 }
 
 /** An outcome of the question a person should read: answered `failed` with this message. */

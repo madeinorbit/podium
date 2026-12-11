@@ -68,7 +68,6 @@ import {
 } from '@podium/protocol'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import {
-  CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
@@ -1382,14 +1381,6 @@ export class MachinesService {
     // With no link here, OFFLINE_FRAME_RULES decides (below). The checks before it
     // are about the link a frame would go over.
     const linked = this.daemons.has(machineId)
-    // One-off context reads/cancellations belong to the currently connected
-    // peer. Never sent to an older peer.
-    if (
-      (msg.type === 'runtimeContextReadRequest' || msg.type === 'runtimeContextReadCancel') &&
-      linked &&
-      !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1)
-    )
-      throw new RefusedSendError('Context read transport is disconnected or unsupported')
     // A MACHINE-COMMAND FRAME GOES ONLY OVER A LINK THAT TAKES THEM (POD-7688). The database
     // holds every command; the daemon's next mark on a live link sends what is missing, in order.
     if (

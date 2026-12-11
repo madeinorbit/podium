@@ -115,13 +115,6 @@ export interface HostsDaemonPort {
   onHostMetrics(machineId: MachineId, sample: Omit<DaemonFrame<'hostMetrics'>, 'type'>): void
 }
 
-/** CONVERSATIONS. Discovery is per-machine; the mirror read is request-correlated
- *  and settles through the same correlator, so it takes the answering machine. */
-export interface ConversationsDaemonPort {
-  onTranscriptMirrorResult(machineId: MachineId, msg: DaemonFrame<'transcriptMirrorResult'>): void
-  triggerLakeSweep(machineId: MachineId): void
-}
-
 /**
  * RPC REPLIES — ONE METHOD, because there is one correlator (POD-318).
  *
@@ -218,7 +211,6 @@ export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
   hosts: HostsDaemonPort
-  conversations: ConversationsDaemonPort
   rpc: RpcDaemonPort
   agentRelay: AgentRelayDaemonPort
   updates: UpdatesDaemonPort

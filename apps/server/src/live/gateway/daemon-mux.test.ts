@@ -59,12 +59,10 @@ function fakePorts() {
           : rec('machines', prop),
     },
   )
-  const conversations = proxyFor('conversations')
   const ports = {
     sessions: proxyFor('sessions'),
     machines,
     hosts: proxyFor('hosts'),
-    conversations,
     rpc: proxyFor('rpc'),
     agentRelay: proxyFor('agentRelay'),
     updates: proxyFor('updates'),
@@ -294,11 +292,7 @@ describe('machine scope and the writer class', () => {
     // waiting server call settles; none opens a port of its own. Named here so
     // the next count cannot drift past them unnoticed, as it did once.
     expect(rpcFrames).toEqual(
-      expect.arrayContaining([
-        'oauthLoopbackResult',
-        'oauthLoopbackCallback',
-        'runtimeContextReadResult',
-      ]),
+      expect.arrayContaining(['oauthLoopbackResult', 'oauthLoopbackCallback']),
     )
     // 62 includes the cancel-install reply added in 8583965993. It was already
     // routed through toRpc; the count missed it when that branch was merged.
@@ -328,7 +322,12 @@ describe('machine scope and the writer class', () => {
     // session's conversation is placed by its next start (POD-8118): the conversation placement
     // reply is gone. 14 once a session's move became machine commands (POD-8072): the five
     // handoff replies (export, chunk read, chunk write, import, binding finalize) are gone.
-    expect(rpcFrames.length).toBe(14)
+    // 11 once the transcript read, the usage and the context read became machine queries
+    // (POD-8163): `transcriptReadResult`, `usageResult` and `runtimeContextReadResult` are gone.
+    expect(rpcFrames.length).toBe(11)
+    for (const gone of ['transcriptReadResult', 'usageResult', 'runtimeContextReadResult']) {
+      expect(rpcFrames).not.toContain(gone)
+    }
     expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
     expect(rpcFrames.filter((type) => type.startsWith('workspace'))).toEqual([])
     expect(rpcFrames).not.toContain('machineQueryAnswer')

@@ -154,9 +154,6 @@ const DISPATCH: Dispatcher = {
     return result
   },
 
-  // ---- conversations: discovery is per-machine ----
-  transcriptMirrorResult: (ports, principal, msg) =>
-    ports.conversations.onTranscriptMirrorResult(principal.machine, msg),
   // ---- RPC replies: ONE correlator, and it is told WHO answered ----
   //
   // Twenty-three near-identical `(ports, _p, msg) => ports.rpc.onXResult(msg)`
@@ -167,8 +164,6 @@ const DISPATCH: Dispatcher = {
   // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
   // against the machine the request was sent to (POD-1175).
   repoOpResult: toRpc,
-  usageResult: toRpc,
-  transcriptReadResult: toRpc,
   dirListResult: toRpc,
   oauthLoopbackResult: toRpc,
   oauthLoopbackCallback: toRpc,
@@ -182,7 +177,6 @@ const DISPATCH: Dispatcher = {
   runtimeSendResult: toRpc,
   runtimeLifecycleResult: toRpc,
   runtimeAnswerResult: toRpc,
-  runtimeContextReadResult: toRpc,
 
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),
