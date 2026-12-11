@@ -893,6 +893,23 @@ export async function startApiAlone(
         },
       })
     }
+    // The message targets (POD-8383): a running agent, and a parked one with a conversation.
+    const mailAgentId = `sess-api-alone-${mintDeviceId('ma_').slice(3, 15)}`
+    const parkedAgentId = `sess-api-alone-${mintDeviceId('pa_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: { sessionId: mailAgentId, machineId: daemon.machineId, status: 'live' },
+    })
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: parkedAgentId,
+        machineId: daemon.machineId,
+        status: 'hibernated',
+        agentKind: 'claude-code',
+        resume: { kind: 'session-id', value: 'conv-api-alone-parked' },
+      },
+    })
     // A claude-code agent with a conversation to resume: a cloud move lifts it (POD-8364).
     const movableSessionId = `sess-api-alone-${mintDeviceId('mv_').slice(3, 15)}`
     await world.sessionRow(M, {
@@ -1046,6 +1063,8 @@ export async function startApiAlone(
       erroredShellId,
       parkedShellId,
       erroredAgentId,
+      mailAgentId,
+      parkedAgentId,
       columnSessionId,
       movableSessionId,
       issues,

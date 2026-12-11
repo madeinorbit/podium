@@ -266,6 +266,8 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:cloud.moveSession',
   // An agent's spawn: a launch record on rows, the mail gate's ownership from rows (POD-8162).
   'trpc:messages.spawnAgent',
+  // A message to a running agent and to a parked one it wakes, from the session's row (POD-8383).
+  'trpc:messages.send',
   // Session and machine reads from rows (POD-8162).
   'trpc:sessions.list',
   'trpc:sessions.status',
@@ -337,7 +339,10 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('snoozes', [[['set', 'clear', 'list'], A]]),
   ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
   ...procedures('messages', [
-    [['send', 'reply', 'cancel'], spec('c', 'POD-8062')],
+    // A running agent's turn is a queued row and its delivery (POD-8372), a parked agent's with
+    // the run that wakes it (POD-8383); a shell's terminal stays the machine's.
+    [['send'], spec('c', 'POD-8062', 'POD-8372', 'POD-8383')],
+    [['reply', 'cancel'], spec('c', 'POD-8062')],
     // The start is a record on rows (POD-8161); the mail gate's policy reads machine ownership from
     // rows (POD-8162).
     [['spawnAgent'], spec('c', 'POD-8068', 'POD-8161')],

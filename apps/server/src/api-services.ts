@@ -177,9 +177,9 @@ import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
+import { queuedMessagePosition } from './modules/sessions/queued-row'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { SessionRecords } from './modules/sessions/records'
-import { queuedMessagePosition } from './modules/sessions/queued-row'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
@@ -1115,6 +1115,18 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       await messages.onQueuedInputHandingOn(writer, messageId, sessionId),
     chatUploadOwner: async (issueId, uploadId) =>
       await issues.crud.chatUploadOwner(issueId, uploadId),
+    // A parked agent's wake (POD-8383): the sender check the machine's `SessionAuthz` makes, on
+    // rows, and the senders told when it cannot happen.
+    authz: {
+      principals: sessionPrincipals,
+      records,
+      issueAccess,
+      sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
+      machines,
+      store,
+    },
+    onWakeUnavailable: async (sessionId, reason) =>
+      await messages.onWakeUnavailable(sessionId, reason),
     now,
   }
   const messages = new MessageDeliveryService({
@@ -1147,8 +1159,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         await queuedMessagePosition(store.sync, sessionId, sourceMessageId),
       hasQueuedMessage: async (sessionId, sourceMessageId) =>
         (await queuedMessagePosition(store.sync, sessionId, sourceMessageId)) !== undefined,
-      // A running agent's turn is a queued row and its `session.deliver`, from the row
-      // (POD-8372); a parked agent's wake and a shell's terminal stay the machine's.
+      // An agent's turn is a queued row and its `session.deliver`, from the row (POD-8372), a
+      // parked agent's with the `session.run` that wakes it (POD-8383); a shell's terminal stays
+      // the machine's.
       receiptSend: async (via, input, onReceipt) =>
         (await sendAgentTurnOnRows(agentTurns, via, input, onReceipt)) ??
         (await ports.sessionInbox.call.receiptSend(via, input, onReceipt)),

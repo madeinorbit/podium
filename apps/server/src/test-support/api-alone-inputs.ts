@@ -33,6 +33,10 @@ export interface ApiAloneFixtures {
   readonly parkedShellId: string
   /** A running claude-code agent of that machine whose turn errored (POD-8372). */
   readonly erroredAgentId: string
+  /** Message targets (POD-8383): a running claude-code agent of that machine, and a hibernated
+   *  one with a conversation to resume. */
+  readonly mailAgentId: string
+  readonly parkedAgentId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -138,6 +142,32 @@ export const WAIT_RECORDS = {
   pending: 'eff-api-alone-wait-pending',
   endsWhileWaiting: 'eff-api-alone-wait-ends',
 } as const
+
+/**
+ * What a message to a session must show (POD-8383): a successful answer, its queued row, and the
+ * machine command that carries it on (`session.deliver`), or wakes its session (`session.run`).
+ */
+function sentTo(
+  answer: { readonly status: number; readonly body: unknown },
+  added: Readonly<Record<string, readonly string[]>>,
+  kind: 'session.deliver' | 'session.run',
+): string[] {
+  const data = (answer.body as { result?: { data?: { ok?: unknown } } } | null)?.result?.data
+  const commands = (added.machine_commands ?? []).map(
+    (text) => JSON.parse(text) as { kind?: unknown },
+  )
+  return [
+    ...(answer.status === 200 && data?.ok === true
+      ? []
+      : [`the send did not succeed: ${answer.status} ${JSON.stringify(answer.body)}`]),
+    ...((added.queued_messages ?? []).length === 1
+      ? []
+      : [`expected one queued row, got ${JSON.stringify(added.queued_messages ?? [])}`]),
+    ...(commands.some((command) => command.kind === kind)
+      ? []
+      : [`no ${kind} command was created`]),
+  ]
+}
 
 /** A session id no row has. */
 const ABSENT_SESSION = 'sess-api-alone-absent-0001'
@@ -1345,6 +1375,25 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
           : undefined,
     }),
   ),
+  // A message to an agent, from its row (POD-8372, POD-8383): a running agent's turn is a queued
+  // row and its delivery; a parked agent's wakes it with a run, which goes live on the machine.
+  'trpc:messages.send': [
+    {
+      name: 'to a running agent',
+      input: ({ mailAgentId }) => ({ to: mailAgentId, body: 'api-alone to a running agent' }),
+      expect: ({ answer, added }) => sentTo(answer, added, 'session.deliver'),
+    },
+    {
+      name: 'to a parked agent, which it wakes',
+      starts: 1,
+      input: ({ parkedAgentId }) => ({
+        to: parkedAgentId,
+        body: 'api-alone to a parked agent',
+        lifecycle: 'wake',
+      }),
+      expect: ({ answer, added }) => sentTo(answer, added, 'session.run'),
+    },
+  ],
   // An agent's spawn is a launch record on rows (POD-8161); the mail gate reads machine
   // ownership from rows (POD-8162).
   'trpc:messages.spawnAgent': [
