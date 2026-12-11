@@ -130,11 +130,12 @@ it.each([5, 200])('measures a connected-machine recheck with %i live issues', as
   )
   // Both sizes share one repository: the existing per-repository reads do not grow with issues.
   // The recompute runs in a transaction, and a transaction reads the repository registry from
-  // its rows, never the cache (uncommitted values are not cached): every registry read in it
-  // reads `repos` and `repo_prefixes`, warm or cold, so the two counts are equal.
-  expect(unchanged.statements).toBe(12)
-  expect(cold.statements).toBe(12)
-  expect(changed.statements).toBe(24)
+  // its rows, once per transaction unit: every recheck reads `repos` and `repo_prefixes`, warm
+  // or cold, so the two counts are equal. (Four fewer since POD-8378: the registry no longer
+  // runs SQLite's `PRAGMA data_version` check before each of its reads.)
+  expect(unchanged.statements).toBe(8)
+  expect(cold.statements).toBe(8)
+  expect(changed.statements).toBe(16)
 })
 
 /**
