@@ -1,11 +1,11 @@
 import { asMachineId, asSessionId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, expect, it, vi } from 'vitest'
-import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
+import { composedLedgerOf } from '../ledger-composition'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
+import { heldJobStores, JobRunner } from '../modules/jobs/runner'
 import type { SessionStore } from '../store'
 import {
   expiryMessage,
@@ -16,6 +16,7 @@ import {
 import { runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
+import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { seedMessage } from '../test-support/seed-message'
 import { seedRows } from '../test-support/seed-rows'
 import { countStatements } from '../test-support/statement-count'
@@ -34,7 +35,7 @@ function runner(s: SessionStore) {
     database: s.database,
     kinds,
     lane: 'worker',
-    workspaceStore: recordWritingStores(s.database, compositionOptions).store,
+    workspaceStore: testRecordWritingStores(s.database, compositionOptions).workspaceStore,
   })
 }
 
@@ -89,7 +90,7 @@ it('expires once on replay, re-arms a future deadline and never expires a handed
   )
   const run = runner(store)
   try {
-    await recordWritingStores(store.database, compositionOptions).store(store.workspaceId)
+    await testRecordWritingStores(store.database, compositionOptions).store(store.workspaceId)
     const result = await runJobTwice(store.database, kinds, {
       kind: housekeepingJob('message-expiry').kind,
       workspace: store.workspaceId,

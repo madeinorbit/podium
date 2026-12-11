@@ -29,13 +29,14 @@ import {
 import type { RepoCloneCommandBody } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { composeWorkspaceLedger, recordWritingStores } from '../../ledger-composition'
+import { composeWorkspaceLedger } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { commandRecordInput } from '../effects/published-input'
 import {
   cancelMachineCommand,
@@ -295,7 +296,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
     try {
       await addMachines(worker)
       // As the background worker composes its stores: a ledger, no registry, no link.
-      await recordWritingStores(worker.database, {
+      await testRecordWritingStores(worker.database, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       }).store(worker.workspaceId)
@@ -567,7 +568,7 @@ describe('2, 5 (A): asked in an api process, ended in the machine process, and a
     const api = await openTestStore(file)
     stores.push(api)
     await addMachines(api, await firstAdminMemberId(api))
-    await recordWritingStores(api.database, {
+    await testRecordWritingStores(api.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(api.workspaceId)

@@ -24,13 +24,13 @@ import type { SessionRunCommandBody } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { firstStartRunId } from '../../test-support/session-run'
 import {
@@ -522,7 +522,7 @@ describe('B: every end of the start’s clone is a value', () => {
     stores.push(worker)
     const { owner, source } = await seedFleet(worker)
     // As the background worker composes its stores: a ledger, no registry, no link.
-    await recordWritingStores(worker.database, {
+    await testRecordWritingStores(worker.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(worker.workspaceId)
@@ -568,7 +568,7 @@ describe('A: asked in an api process, applied in the machine process', () => {
     const api = await openTestStore(file)
     stores.push(api)
     const { owner, source } = await seedFleet(api)
-    await recordWritingStores(api.database, {
+    await testRecordWritingStores(api.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(api.workspaceId)

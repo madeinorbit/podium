@@ -4,13 +4,14 @@ import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asArtifactId, asIssueId, asMachineId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { composedLedgerOf, recordWritingStores } from '../../ledger-composition'
+import { composedLedgerOf } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
 import { TransactionFault, TransactionFaultError } from '../../test-support/effect-once'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedRows } from '../../test-support/seed-rows'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { IssueArtifactStore } from '../issues/artifact-store'
@@ -64,7 +65,7 @@ async function fixture(given?: SessionStore, storage = new MemoryBlobStorage()) 
       }),
     )
   })
-  await recordWritingStores(store.database, {
+  await testRecordWritingStores(store.database, {
     now: Date.now,
     effectExecutors: { get: () => undefined },
   }).store(store.workspaceId)

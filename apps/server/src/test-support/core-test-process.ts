@@ -19,7 +19,7 @@ import { loadConfig } from '@podium/runtime/config'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
-import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
+import { composedLedgerOf } from '../ledger-composition'
 import { jobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -109,6 +109,7 @@ import {
 import { runRegistryDeliveryJobs } from './message-delivery-jobs'
 import { QUEUED_WAKE_ROW, queuedWakeState, queueWake } from './queued-wake'
 import { quotaSample } from './quota-history'
+import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
 
@@ -316,13 +317,10 @@ const onLive = <T extends object>(make: (registry: SessionRegistry) => T): T => 
 }
 // A worker-only core holds no composition at all: it reads the workspace's store directly.
 // A core without a composition (worker only) writes as its background jobs do: through a store
-// whose ledger is composed for it (`recordWritingStores`, the job runner's store).
+// whose ledger is composed for it (`recordWritingStores`, the background worker's job store).
 const store =
   server.permanent?.data.store ??
-  (await recordWritingStores(server.database, {
-    effectExecutors: { get: () => undefined },
-    now: Date.now,
-  }).store(SELF_HOSTED_WORKSPACE_ID))
+  (await testRecordWritingStores(server.database).store(SELF_HOSTED_WORKSPACE_ID))
 const queuedInput = onLive(coreTestQueuedInput)
 const delivery = onLive(coreTestDelivery)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL

@@ -18,7 +18,6 @@ import {
   primeFirstAdminMember,
   type UserId,
 } from '@podium/model'
-import { recordWritingStores } from '../ledger-composition'
 import { CHATGPT_PLAN_TYPE } from '../modules/credentials/chatgpt-plan/authorize'
 import { FAKE_CLIENT_ID, fakeOpenAi } from '../modules/credentials/chatgpt-plan/fake-openai'
 import {
@@ -36,6 +35,7 @@ import { newCredentialId } from '../store/credentials'
 import { memberFacts } from '../store/fixtures/test-support'
 import { runJobNow } from './jobs'
 import { openTestStore } from './open-test-store'
+import { testRecordWritingStores } from './record-writing-stores'
 
 export const RENEWAL_OWNER: UserId = asUserId('user:keeper-owner')
 export const RENEWAL_T0 = Date.parse('2026-11-16T12:00:00Z')
@@ -68,7 +68,7 @@ export async function chatgptRenewalFixture(options: ChatgptRenewalFixtureOption
   let now = RENEWAL_T0
   const clock = () => now
   // The job writes its attention mark, audit and notice through the workspace's composition.
-  await recordWritingStores(store.database, {
+  await testRecordWritingStores(store.database, {
     now: clock,
     effectExecutors: { get: () => undefined },
   }).store(store.workspaceId)

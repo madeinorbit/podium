@@ -1,12 +1,13 @@
 import { asMachineId, asSessionId, firstAdminMemberId, messageRecordRowId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { composeLedger, ledgerFor, recordWritingStores } from '../../ledger-composition'
+import { composeLedger, ledgerFor } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { crashBetweenEffectAndFinish, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import {
   FOLLOW_UP_AT,
   followUpSessionRow,
@@ -21,7 +22,7 @@ import { effectPublication } from '../effects/published-input'
 import { interactionsCloseForEndedSession } from '../interactions/reactions'
 import { InteractionService } from '../interactions/service'
 import { createJobKinds, jobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
+import { heldJobStores, JobRunner } from '../jobs/runner'
 import { locksReleaseForEndedSession } from '../lock/reactions'
 import { activityCloseForEndedSession } from '../sessions/reactions'
 import { createReactionRegistry, type Reaction } from './define'
@@ -36,7 +37,7 @@ const endedReactions = [
   activityCloseForEndedSession,
 ]
 let store: SessionStore
-let stores: ReturnType<typeof recordWritingStores>
+let stores: ReturnType<typeof testRecordWritingStores>
 
 beforeEach(async () => {
   store = await openTestStore(':memory:')
@@ -47,7 +48,7 @@ beforeEach(async () => {
     tokenHash: 'follow-ups',
     ownerUserId: firstAdminMemberId(),
   })
-  stores = recordWritingStores({ workspace: async () => store }, options)
+  stores = testRecordWritingStores(store.database, options)
   await stores.store(store.workspaceId)
   await seedSessionRow(
     store,
@@ -57,7 +58,7 @@ beforeEach(async () => {
   await seedSessionFollowUps(store, SESSION)
 })
 afterEach(async () => {
-  await stores.flush()
+  await stores.close()
   await store.close()
 })
 
@@ -99,7 +100,7 @@ describe('session end follow-ups without a relay', () => {
       kinds: jobKinds,
       lane: 'worker',
       holder: 'follow-ups',
-      workspaceStore: stores.store,
+      workspaceStore: stores.workspaceStore,
     })
     try {
       for (const reaction of endedReactions) {

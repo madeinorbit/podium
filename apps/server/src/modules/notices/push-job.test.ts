@@ -6,12 +6,13 @@ import {
   type UserId,
 } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { composeLedger, recordWritingStores } from '../../ledger-composition'
+import { composeLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
@@ -27,7 +28,7 @@ const bob = asUserId('mem_bob')
 const kind = noticePushReaction.jobKind.kind
 const ntfy = vi.fn(async (_topic: string, _notice: { title: string; body: string }) => {})
 let store: SessionStore
-let stores: ReturnType<typeof recordWritingStores>
+let stores: ReturnType<typeof testRecordWritingStores>
 let service: NoticeService
 let kinds: JobKinds
 let owner: UserId
@@ -79,7 +80,7 @@ beforeEach(async () => {
     },
     at,
   )
-  stores = recordWritingStores(
+  stores = testRecordWritingStores(
     { workspace: async () => store },
     { now: Date.now, effectExecutors: effectPublication([]) },
   )
@@ -108,7 +109,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  await stores.flush()
+  await stores.close()
   await store.close()
 })
 

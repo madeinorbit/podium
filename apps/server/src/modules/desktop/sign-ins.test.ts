@@ -6,11 +6,11 @@ import { asMachineId, asSessionId, asUserId, type UserId } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import type { CommandPrincipal } from '../../command-principal'
-import { recordWritingStores } from '../../ledger-composition'
 import type { RegistryModules } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import {
   createMachineCommand,
   effectIdOfCommand,
@@ -143,7 +143,7 @@ describe('C: the start-by on both sides of the hand-over, in a worker compositio
       tokenHash: 'h',
       ownerUserId: null,
     })
-    await recordWritingStores(store.database, {
+    await testRecordWritingStores(store.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(store.workspaceId)

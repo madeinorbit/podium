@@ -22,13 +22,14 @@ import {
   loginRemoveStatus,
 } from '@podium/protocol/command-status'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { composeWorkspaceLedger, recordWritingStores } from '../../ledger-composition'
+import { composeWorkspaceLedger } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import {
   announceEnded,
   commandEndedContext,
@@ -559,7 +560,7 @@ describe('B: the end reached in a worker composition (no LiveComposition)', () =
     const worker = await openTestStore(':memory:')
     try {
       await prepare(worker)
-      await recordWritingStores(worker.database, {
+      await testRecordWritingStores(worker.database, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       }).store(worker.workspaceId)
@@ -605,7 +606,7 @@ describe('A: asked in an api process, ended in the machine process after a resta
     const api = await openTestStore(file)
     stores.push(api)
     await prepare(api)
-    await recordWritingStores(api.database, {
+    await testRecordWritingStores(api.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(api.workspaceId)

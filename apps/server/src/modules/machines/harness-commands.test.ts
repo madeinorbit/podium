@@ -15,13 +15,13 @@ import {
 import { HARNESS_COMMAND_KINDS, type HarnessInstallAction } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { grantMachineUse } from '../../test-support/host-daemon'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -322,7 +322,7 @@ describe('A, B, C: in a role with no SessionRegistry (an api process, the backgr
       })
       // As an api process or the background worker composes its stores: a ledger, no
       // SessionRegistry, no daemon link, no effect runner.
-      await recordWritingStores(store.database, {
+      await testRecordWritingStores(store.database, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       }).store(store.workspaceId)

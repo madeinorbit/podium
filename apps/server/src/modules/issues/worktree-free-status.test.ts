@@ -14,7 +14,6 @@ import {
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { captureLogs } from '../../test-support/capture-logs'
@@ -22,6 +21,7 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -393,7 +393,7 @@ describe('in a role with no issue workflow: the background worker, an api proces
       })
       // As the background worker composes its stores: a ledger, no SessionRegistry, no daemon
       // link, no effect runner.
-      await recordWritingStores(store.database, {
+      await testRecordWritingStores(store.database, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       }).store(store.workspaceId)

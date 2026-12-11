@@ -9,7 +9,6 @@
 import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { assignHostMachine } from '../../test-support/host-daemon'
@@ -21,6 +20,7 @@ import {
 } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { createJobKinds } from '../jobs/kinds'
@@ -75,7 +75,7 @@ const job = () => store.database.jobs.get(store.workspaceId, MEMBER_ACCESS_FOLLO
  * statement counts below measure the job on the bare store.
  */
 async function composeAsWorker(): Promise<void> {
-  await recordWritingStores(store.database, {
+  await testRecordWritingStores(store.database, {
     now: Date.now,
     effectExecutors: { get: () => undefined },
   }).store(store.workspaceId)

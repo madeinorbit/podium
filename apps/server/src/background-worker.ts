@@ -53,7 +53,12 @@ import type { IdentityFollowing, IdentityLane } from './identity/identity-change
 import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
-import { JobRunner, type JobRunnerOptions, type JobRunResult } from './modules/jobs/runner'
+import {
+  heldJobStores,
+  JobRunner,
+  type JobRunnerOptions,
+  type JobRunResult,
+} from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
@@ -178,12 +183,14 @@ export async function startBackgroundWorker(
     )
   }
   await database.localWakeUps?.start()
-  // Each workspace's store is composed on its first job: the child writes records as the
-  // server does, and holds nothing for a workspace it never ran a job of.
+  // Each workspace's store is composed on its first job and released once its jobs are done
+  // (POD-8296): the child writes records as the server does, and holds nothing for a workspace
+  // it runs no job of now.
   const stores = recordWritingStores(database, {
     effectExecutors: effectPublication(options.effectKinds),
     now: Date.now,
   })
+  const workspaceStore = heldJobStores(stores)
   // The pipe to the link holders, as a caller only: this process holds no daemon link. The
   // local adapter in the server's state folder, or the deployment's network one.
   const { stateDir } = await import('@podium/runtime/local-machine')
@@ -194,11 +201,13 @@ export async function startBackgroundWorker(
   const machineQueries = createJobMachineQueries({
     withoutLinks: (store) => machineQueriesWithoutLinks(store, { holder, pipe }),
   })
+  // Built on a workspace's store: it goes with that store.
+  stores.onDropped((id) => machineQueries.forget(id))
   const runner = new JobRunner({
     ...options.runner,
     database,
     lane: 'worker',
-    workspaceStore: stores.store,
+    workspaceStore,
     machineQueries: (workspaceId, store) => machineQueries.of(workspaceId, store),
   })
   runner.start()
@@ -216,7 +225,7 @@ export async function startBackgroundWorker(
       const scanned = new Set<() => void>()
       identityRunner = identityJobRunner({
         database,
-        workspaceStore: stores.store,
+        workspaceStore,
         identityOf: async (workspaceId, store) =>
           await seams.identity(workspaceId)(identitySeamDeps(store)),
         onRun: (result) => {
@@ -237,7 +246,8 @@ export async function startBackgroundWorker(
     if (options.identity) {
       const { openServerIdentity } = await import('./identity/server-identity')
       const { startIdentityFollowing } = await import('./identity/identity-changes')
-      const store = await stores.store(SELF_HOSTED_WORKSPACE_ID)
+      // Held for as long as the following runs: until the worker closes.
+      const store = (await stores.acquire(SELF_HOSTED_WORKSPACE_ID, 'permanent')).workspace.store
       // Opening catches the member rows up before the lane takes over (section 11). The seam
       // names its own workspace, as it does for the server it was handed to.
       const opened = await openServerIdentity(store, { seam: options.identity })
@@ -253,7 +263,7 @@ export async function startBackgroundWorker(
   } catch (err) {
     await identityRunner?.close(0)
     await runner.close(0)
-    await stores.flush()
+    await stores.close()
     await database.close()
     throw err
   }
@@ -273,7 +283,7 @@ export async function startBackgroundWorker(
         await identity?.stop(boundMs)
         await identityRunner?.close(boundMs)
         await runner.close(boundMs)
-        await stores.flush()
+        await stores.close()
         await database.close()
       })()
       return closing

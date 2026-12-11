@@ -45,7 +45,7 @@ import {
 } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
+import { JobRunner, keptJobStore } from '../jobs/runner'
 import { createReportKindRegistry, defineReportKind } from '../machine-reports/registry'
 import { MachineReportService } from '../machine-reports/service'
 import { createReactionRegistry, type ReactionRegistry, type ReactionRunContext } from './define'
@@ -1021,7 +1021,7 @@ describe('the handler', () => {
       lane: 'machine-link',
       ...linkedTo(store.workspaceId, registryModules),
       holder: 'reactions-linked',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     try {
       expect((await runner.runNow(LINKED, store.workspaceId, 's-1'))?.outcome).toBe('done')
@@ -1035,7 +1035,7 @@ describe('the handler', () => {
       kinds,
       lane: 'worker',
       holder: 'reactions-worker',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     try {
       expect(worker.diagnostics().notTakenHere).toContainEqual({
@@ -1089,7 +1089,7 @@ describe('the handler', () => {
       kinds,
       lane: 'worker',
       holder: 'reactions-during',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     try {
       const first = runner.runNow('reaction.test.during', store.workspaceId, 's-1')
@@ -1159,7 +1159,7 @@ describe('the depth brake', () => {
       kinds,
       lane: 'worker',
       holder: 'reactions-loop',
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
     })
     const depths: number[] = []
     try {

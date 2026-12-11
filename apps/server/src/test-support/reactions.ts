@@ -70,7 +70,7 @@ export async function expectReactionsSettle(
         holder: `reactions-settle-${lane}`,
         workspaceStore: async (id) => {
           if (id !== store.workspaceId) throw new Error(`a reaction of another workspace (${id})`)
-          return store
+          return { store, release: () => undefined }
         },
       })
       runners.set(lane, runner)

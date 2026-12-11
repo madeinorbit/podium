@@ -1415,14 +1415,8 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     'createJobMachineQueries services',
     'workspace id',
     CASE.jobQueries,
-    'the link-less machine query service of a workspace a job asks in; a data drop forgets it',
+    "the link-less machine query service of a workspace a job asks in; a data drop (the worker's: its job store's drop) forgets it",
     { perWorkspace: true },
-  ),
-  nothing(
-    `${S}ledger-composition.ts`,
-    'recordWritingStores used',
-    'a LedgerComposition',
-    "the ledger compositions a job runner wrote through, flushed at close; holds services, read only through each job's own store",
   ),
   scoped(
     `${S}file-storage.ts`,

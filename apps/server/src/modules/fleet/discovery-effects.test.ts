@@ -20,7 +20,7 @@ import { defineHousekeepingJobs } from '../housekeeping/jobs'
 import { registerMachineHousekeeping } from '../housekeeping/machine-work'
 import { housekeepingJob, scheduleHousekeeping } from '../housekeeping/schedule'
 import { createJobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
+import { JobRunner, keptJobStore } from '../jobs/runner'
 import { localRefreshOf } from '../local-refresh'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -225,7 +225,7 @@ describe('discovery.scanMachine runs as a machine.scan record', () => {
         kinds,
         lane: 'machine-link',
         ...linkedTo(o.store.workspaceId, o.reg.modules),
-        workspaceStore: async () => o.store,
+        workspaceStore: keptJobStore(o.store),
       })
       runners.push(run)
       return run

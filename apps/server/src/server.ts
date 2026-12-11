@@ -1372,8 +1372,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   let syncWorkerStarting: Promise<void> | undefined
   // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
   const jobRunners: JobRunner[] = []
-  /** The stores this process's job runners write through (POD-7755); flushed at the close. */
-  let jobStores: import('./ledger-composition').RecordWritingStores | undefined
   let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
   // BEFORE the route, or Hono never runs it: middleware and handlers share one
@@ -2279,17 +2277,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       await loadServerJobKinds()
       if (jobsClosing) return
       // A job's store writes records through its workspace's ledger composition (POD-7755),
-      // resolved per job from the job's workspace (POD-8092): where its data composition is
-      // loaded in this process, that composition's ledger and effect executors (`ledgerFor`
-      // finds them on the store); else one composed for the job, whose effects are published by
-      // the kinds this server serves and executed elsewhere, as the background worker's are.
-      const { recordWritingStores } = await import('./ledger-composition')
-      const { effectPublication } = await import('./modules/effects/published-input')
-      jobStores = recordWritingStores(database, {
-        effectExecutors: effectPublication(servedEffectKinds()),
-        now: Date.now,
-      })
-      const workspaceStore = jobStores.store
+      // resolved per job from the job's workspace (POD-8092): the data composition's, held for
+      // the run (POD-8296). The data host loads it if no request did, and drops it once no hold
+      // is left and its idle time passed, so this process keeps no store for a workspace whose
+      // jobs are done.
+      const { heldJobStores } = await import('./modules/jobs/runner')
+      const workspaceStore = heldJobStores(dataHost)
       const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) =>
         jobQueries.of(workspaceId, jobStore)
       if (liveHost && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
@@ -2695,7 +2688,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               // database is open; its sockets then close with 4503 workspace_moved.
               await liveHost?.close()
               await ws?.close()
-              await jobStores?.flush()
               // A timer pass keeps its original executor context: awaiting it
               // inside persistence cannot grant it shutdown admission. Stop and
               // join it BEFORE the database close marks the scheduler as draining.

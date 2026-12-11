@@ -26,7 +26,6 @@ import { commandStatusText, machineUninstallStatus } from '@podium/protocol/comm
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -36,6 +35,7 @@ import { runJobNow, runJobTwice } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { commandRecordInput } from '../effects/published-input'
 import { jobKinds } from '../jobs/kinds'
 import {
@@ -88,7 +88,7 @@ async function addBox(store: SessionStore, owner: UserId | null): Promise<void> 
 async function composed(path = ':memory:'): Promise<SessionStore> {
   const store = await openTestStore(path)
   stores.push(store)
-  await recordWritingStores(store.database, {
+  await testRecordWritingStores(store.database, {
     now: Date.now,
     effectExecutors: { get: () => undefined },
   }).store(store.workspaceId)

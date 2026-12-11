@@ -27,13 +27,16 @@ import { sql } from 'drizzle-orm'
 import WebSocket from 'ws'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { openServerIdentity } from './identity/server-identity'
-import { type RecordWritingStores, recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
+import {
+  type TestRecordWritingStores,
+  testRecordWritingStores,
+} from './test-support/record-writing-stores'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { cookieOf } from './test-support/test-identity'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
@@ -47,7 +50,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   let database: Awaited<ReturnType<typeof bunPgTestDatabase>>
   let writer: StoreDatabase
   /** The writer's stores with their ledgers composed: a write drains its capture rows into the log. */
-  let stores: RecordWritingStores
+  let stores: TestRecordWritingStores
   let sync: SyncProcessHandle
   const cookies = new Map<WorkspaceId, string>()
   const priorStateDir = process.env.PODIUM_STATE_DIR
@@ -76,7 +79,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         changeCapture: 'whenLogAttaches',
       }),
     )
-    stores = recordWritingStores(writer, {
+    stores = testRecordWritingStores(writer, {
       effectExecutors: effectPublication([SESSION_INTERRUPT_KIND]),
       now: Date.now,
     })
@@ -134,7 +137,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
 
   afterAll(async () => {
     await sync?.close()
-    await stores?.flush()
+    await stores?.close()
     await writer?.close()
     await database?.drop()
     if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR

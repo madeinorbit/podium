@@ -1,4 +1,4 @@
-import { asUserId, type WorkspaceId } from '@podium/model'
+import { asUserId } from '@podium/model'
 import {
   CHANGE_LOG_OBSERVER,
   type GrantEdgeVisibilityPolicy,
@@ -10,6 +10,7 @@ import { composedLedgerOf, registerComposedLedger } from './composed-ledger'
 import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
+import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { registerCommandStatusWriter } from './modules/machine-commands/command-status'
@@ -77,6 +78,7 @@ import type { SessionStore, StoreDatabase } from './store'
 import { changeLogCommit } from './store/change-log-commit'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
 import { installSessionSourceWrites } from './sync/session-source-writes'
+import { type Hosted, WorkspaceHost } from './workspace-host'
 import { WriteContexts } from './write-contexts'
 
 export { composedLedgerOf } from './composed-ledger'
@@ -207,7 +209,9 @@ export function composeLedger(
  * HOW THIS PROCESS WRITES ONE WORKSPACE'S RECORDS: its ledger composition, on the one effect
  * executor registry of that workspace in this process. The effect families of a registry built
  * on it register on that instance; a process that runs none leaves it empty, so its effects are
- * published, not run (`effectPublication`, the background worker's).
+ * published, not run: a kind with no executor here publishes its input by the rule of the kinds
+ * the server serves (`effectPublication`, the background worker's), as before a live load and
+ * after its close.
  */
 export interface WorkspaceLedger {
   readonly ledger: LedgerComposition
@@ -225,39 +229,65 @@ export function composeWorkspaceLedger(
   options: { readonly now: () => number },
 ): WorkspaceLedger {
   const effectExecutors = new EffectExecutorRegistry()
-  return { ledger: composeLedger(store, { effectExecutors, now: options.now }), effectExecutors }
-}
-
-/** The workspaces' stores a job runner runs its jobs on, each with its ledger composition. */
-export interface RecordWritingStores {
-  /**
-   * `workspaceId`'s store, its change capture attached and its ledger composed (the one the
-   * process already has, else a new one): a job's write, and every handler it runs, writes
-   * records as a serving process does. The job runner's `workspaceStore`.
-   */
-  store(workspaceId: WorkspaceId): Promise<SessionStore>
-  /** Raise the access-move mark of every composition handed out (bounded), before the close. */
-  flush(): Promise<void>
-}
-
-/** {@link RecordWritingStores} over `database`, composing with `options` where none exists. */
-export function recordWritingStores(
-  database: Pick<StoreDatabase, 'workspace'>,
-  options: LedgerCompositionOptions,
-): RecordWritingStores {
-  const used = new Set<LedgerComposition>()
+  const published = effectPublication(SERVED_EFFECT_KINDS)
   return {
-    store: async (workspaceId) => {
-      const store = await database.workspace(workspaceId)
-      // The Ledger drains the store's change capture (POD-6920); once per database.
-      await store.attachChangeLog()
-      used.add(ledgerFor(store, options))
-      return store
-    },
-    flush: async () => {
-      await Promise.all([...used].map(async (composition) => await composition.flush()))
-    },
+    ledger: composeLedger(store, {
+      effectExecutors: { get: (kind) => effectExecutors.get(kind) ?? published.get(kind) },
+      now: options.now,
+    }),
+    effectExecutors,
   }
+}
+
+/**
+ * A workspace's store as a job runner holds it (POD-8296): its change capture attached and its
+ * ledger composed, so a job's write, and every handler it runs, writes records as a serving
+ * process does. Its close raises the access-move mark and releases the store.
+ */
+export interface RecordWritingStore extends Hosted {
+  readonly store: SessionStore
+}
+
+/**
+ * THE STORES OF A PROCESS THAT RUNS JOBS AND HAS NO DATA HOST (the background worker): a
+ * workspace's store opens on its first job's hold and is released when the last hold ended and
+ * the host's idle time passed (`heldJobStores`), so the process keeps no store, no ledger
+ * composition and no change capture of a workspace whose jobs are done. Its `close` closes
+ * every one, before the database closes. A process with a data host holds its jobs' stores
+ * there instead. `host.idleDropMs`: the host's idle time (a test's 0 drops at once).
+ */
+export function recordWritingStores(
+  database: Pick<StoreDatabase, 'workspace' | 'releaseWorkspace'>,
+  options: LedgerCompositionOptions,
+  host: { readonly idleDropMs?: number } = {},
+): WorkspaceHost<RecordWritingStore> {
+  return new WorkspaceHost<RecordWritingStore>({
+    ...host,
+    compose: async (id) => {
+      const store = await database.workspace(id)
+      try {
+        // The Ledger drains the store's change capture (POD-6920); once per database.
+        await store.attachChangeLog()
+        const composition = ledgerFor(store, options)
+        return {
+          id,
+          store,
+          close: async () => {
+            try {
+              await composition.flush()
+            } finally {
+              await database.releaseWorkspace(id)
+            }
+          },
+        }
+      } catch (error) {
+        await database.releaseWorkspace(id)
+        throw error
+      }
+    },
+    // A job row names the workspace whose store scheduled it.
+    exists: async () => true,
+  })
 }
 
 /**

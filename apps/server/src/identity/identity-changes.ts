@@ -43,6 +43,7 @@ import {
   type JobRunnerDiagnostics,
   type JobRunnerOptions,
   type JobRunResult,
+  keptJobStore,
 } from '../modules/jobs/runner'
 import { type JobDue, scheduleJob } from '../modules/jobs/schedule'
 import type { SessionStore, StoreDatabase } from '../store'
@@ -245,7 +246,7 @@ export async function startIdentityFollowing(
         database,
         workspaces: () => [workspaceId],
         identityOf: async () => identity,
-        workspaceStore: async () => store,
+        workspaceStore: keptJobStore(store),
         ...(options.sleepCapMs === undefined ? {} : { sleepCapMs: options.sleepCapMs }),
         ...(options.kinds ? { kinds: options.kinds } : {}),
         onRun: ran,

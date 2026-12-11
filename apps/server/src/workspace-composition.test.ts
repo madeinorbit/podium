@@ -30,7 +30,6 @@ import { createServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
 import { InstallationChildren, startInstallation } from './installation'
-import { recordWritingStores } from './ledger-composition'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
 import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
@@ -57,6 +56,7 @@ import {
 import { StoreDatabase } from './store'
 import { issueRowFixture } from './test-support/issue-row'
 import { endCommandAsMachine } from './test-support/machine-command-end'
+import { testRecordWritingStores } from './test-support/record-writing-stores'
 import { seedRows } from './test-support/seed-rows'
 import { composeData, type DataComposition } from './workspace-composition'
 
@@ -324,7 +324,7 @@ describe('composeData and composeLive on SQLite', () => {
     })
     try {
       // No effect kinds run in the worker: its effects are published, not run.
-      const workerStores = recordWritingStores(workerDatabase, {
+      const workerStores = testRecordWritingStores(workerDatabase, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       })
@@ -339,7 +339,7 @@ describe('composeData and composeLive on SQLite', () => {
       )
       expect(answers.at(-1)).toMatchObject({ outcome: 'registered', path: '/clones/at-expiry' })
       await workerStore.effectsSettled()
-      await workerStores.flush()
+      await workerStores.close()
     } finally {
       await workerDatabase.close()
     }
@@ -421,7 +421,7 @@ describe('composeData and composeLive on SQLite', () => {
       secondWriter: true,
     })
     try {
-      const workerStores = recordWritingStores(workerDatabase, {
+      const workerStores = testRecordWritingStores(workerDatabase, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       })
@@ -444,7 +444,7 @@ describe('composeData and composeLive on SQLite', () => {
       })
       expect(await workerStore.repos.listRepoPaths(HOST.id)).toEqual(['/folders/new'])
       await workerStore.effectsSettled()
-      await workerStores.flush()
+      await workerStores.close()
     } finally {
       await workerDatabase.close()
     }
@@ -548,7 +548,7 @@ describe('composeData and composeLive on SQLite', () => {
       secondWriter: true,
     })
     try {
-      const workerStores = recordWritingStores(workerDatabase, {
+      const workerStores = testRecordWritingStores(workerDatabase, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       })
@@ -558,7 +558,7 @@ describe('composeData and composeLive on SQLite', () => {
         result: { path: '/r/.worktrees/one' },
       })
       await workerStore.effectsSettled()
-      await workerStores.flush()
+      await workerStores.close()
     } finally {
       await workerDatabase.close()
     }
@@ -679,7 +679,7 @@ describe('composeData and composeLive on SQLite', () => {
       secondWriter: true,
     })
     try {
-      const workerStore = await recordWritingStores(workerDatabase, {
+      const workerStore = await testRecordWritingStores(workerDatabase, {
         now: Date.now,
         effectExecutors: { get: () => undefined },
       }).store(SELF_HOSTED_WORKSPACE_ID)

@@ -282,10 +282,12 @@ registry, scheduling and the runner.
 - **Writing records.** A job's store comes with its workspace's ledger composition
   (`ledger-composition.ts`, POD-7755): the records, feed visibility, the Ledger and its write
   contexts, the hooks on the store's write funnels and the command-ended settlers, the one wiring
-  the relay is built on too. The runner gets its stores from `recordWritingStores`, so a job, and
-  every handler it runs (a Stop's record ending with its command), writes records in the
-  background worker child or a worker-only process exactly as in a serving process; devices get
-  them from the serving edge's log tail. Without it a write to a synced table is refused
+  the relay is built on too. A run holds its workspace's store for its time and no longer
+  (POD-8296): a server process's runner takes a `job` hold on the data host, the background
+  worker child's on its own host of job stores (`recordWritingStores`). So a job, and every
+  handler it runs (a Stop's record ending with its command), writes records in the background
+  worker child or a worker-only process exactly as in a serving process, and a process keeps no
+  store of a workspace whose jobs are done; devices get them from the serving edge's log tail. Without it a write to a synced table is refused
   (`UndrainedChangeCapture`).
 
 A new kind defines itself with `defineJobKind` in its module and is loaded by

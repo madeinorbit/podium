@@ -28,12 +28,12 @@ import type { MachineCommandReportedEnd, SessionRunCommandBody } from '@podium/p
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { firstStartRunId } from '../../test-support/session-run'
 import { bindFileJobStorage } from '../files/job-storage'
@@ -827,7 +827,7 @@ describe('B: every end of every leg is a value', () => {
     const worker = await openTestStore(':memory:')
     stores.push(worker)
     const owner = await seedMachines(worker)
-    await recordWritingStores(worker.database, {
+    await testRecordWritingStores(worker.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(worker.workspaceId)
@@ -857,7 +857,7 @@ describe('A: asked in an api process, applied in the machine process', () => {
     const api = await openTestStore(file)
     stores.push(api)
     const owner = await seedMachines(api)
-    await recordWritingStores(api.database, {
+    await testRecordWritingStores(api.database, {
       now: Date.now,
       effectExecutors: { get: () => undefined },
     }).store(api.workspaceId)

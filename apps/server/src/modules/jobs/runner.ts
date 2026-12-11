@@ -136,8 +136,12 @@ export interface JobRunnerOptions {
   readonly kinds?: JobKinds
   /** This runner's name in the `holder` column. Default: lane, pid and a random suffix. */
   readonly holder?: string
-  /** A workspace's store, as a request builds it. Default: `database.workspace(id)`. */
-  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<SessionStore>
+  /**
+   * A hold on a workspace's store, as a request builds it: taken when a run of the workspace
+   * starts, released when it ends (POD-8296), so the process keeps no store for a workspace
+   * whose jobs are done. Default: `database.workspace(id)`, kept, with nothing to release.
+   */
+  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<JobStoreHold>
   /**
    * A workspace's machine queries, handed to a run as `ctx.machineQueries` (POD-8030). Absent:
    * a run gets none.
@@ -184,6 +188,42 @@ export interface JobRunnerOptions {
   /** Called after every scan that read the database (POD-7947: it answers again). */
   readonly afterScan?: () => void
   readonly random?: () => number
+}
+
+/** A run's hold on its workspace's store (POD-8296). */
+export interface JobStoreHold {
+  readonly store: SessionStore
+  /**
+   * End the hold: when the run ends (also on a throw and on an abort), or when the runner's
+   * close gives up waiting for it. Idempotent.
+   */
+  release(): void
+}
+
+/** What holds a workspace's store: the data host, or the background worker's own host. */
+export interface JobStoreHost {
+  acquire(
+    workspaceId: WorkspaceId,
+    why: 'job' | 'permanent',
+  ): Promise<{
+    readonly workspace: { readonly store: SessionStore }
+    release(): void
+  }>
+}
+
+/** {@link JobRunnerOptions.workspaceStore} over `host`: each run holds its workspace for its time. */
+export function heldJobStores(
+  host: JobStoreHost,
+): (workspaceId: WorkspaceId) => Promise<JobStoreHold> {
+  return async (workspaceId) => {
+    const hold = await host.acquire(workspaceId, 'job')
+    return { store: hold.workspace.store, release: () => hold.release() }
+  }
+}
+
+/** {@link JobRunnerOptions.workspaceStore} for a runner of one store its caller keeps open. */
+export function keptJobStore(store: SessionStore): () => Promise<JobStoreHold> {
+  return async () => ({ store, release: () => undefined })
 }
 
 /** A machine-link run's hold on its workspace's live composition (POD-8092). */
@@ -289,6 +329,8 @@ export class JobRunner {
   private readonly loopBudgetMs: number
   private readonly random: () => number
   private readonly active = new Set<ActiveRun>()
+  /** Each run's hold on its workspace's store, by its job hold, while the run has it (POD-8296). */
+  private readonly storeHolds = new Map<JobHold, JobStoreHold>()
   /** Runs of held kinds among `active`. */
   private activeHeld = 0
   /** Lane `machine-link`: the workspaces with a run now, which run nothing else meanwhile. */
@@ -633,6 +675,8 @@ export class JobRunner {
     let finished: JobRunResult['outcome'] | undefined
     /** Lane `machine-link`: the run's hold on its workspace's live composition. */
     let live: JobModulesHold | undefined
+    /** The run's hold on its workspace's store, ended with the run (POD-8296). */
+    let storeHold: JobStoreHold | undefined
     // A reaction's handler runs inside its depth scope (POD-7842, design D11).
     let reaction: ReactionScope | undefined
     const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
@@ -679,12 +723,14 @@ export class JobRunner {
           ? undefined
           : // A stored workspace id: the row was scheduled by that workspace's own store.
             (hold.workspaceId as WorkspaceId)
-      const store =
+      storeHold =
         workspaceId === undefined
           ? undefined
-          : await (this.options.workspaceStore ?? ((id) => this.database.workspace(id)))(
-              workspaceId,
-            )
+          : this.options.workspaceStore
+            ? await this.options.workspaceStore(workspaceId)
+            : { store: await this.database.workspace(workspaceId), release: () => undefined }
+      if (storeHold) this.storeHolds.set(hold, storeHold)
+      const store = storeHold?.store
       if (isReactionKind(kind.kind)) {
         const depth = (payload.data as { depth?: unknown } | undefined)?.depth
         reaction = { reaction: kind.kind, depth: typeof depth === 'number' ? depth : 0, braked: 0 }
@@ -767,6 +813,8 @@ export class JobRunner {
       }
     } finally {
       live?.release()
+      this.storeHolds.delete(hold)
+      storeHold?.release()
       stopHoldWatch()
       probe.stop()
     }
@@ -1080,6 +1128,8 @@ export class JobRunner {
         bound,
       ])
       if (timer) clearTimeout(timer)
+      // A run still going past the bound keeps no store: the process closes it (POD-8296).
+      for (const run of this.active) this.storeHolds.get(run.hold)?.release()
       await Promise.all(
         [...this.active]
           .filter((run) => !run.keepHoldAtStop)

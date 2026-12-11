@@ -15,7 +15,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
-import { JobRunner, type JobRunResult } from '../jobs/runner'
+import { JobRunner, type JobRunResult, keptJobStore } from '../jobs/runner'
 import { SESSION_DELIVER_KIND } from './deliver-command'
 import { defineQueuedInputJob } from './queued-input-job'
 import {
@@ -172,7 +172,7 @@ describe('sessions.queued-input', () => {
       lane: 'worker',
       holder: 'slow-runner',
       pollMs: 20,
-      workspaceStore: async () => store,
+      workspaceStore: keptJobStore(store),
       onRun: (result) => results.push(result),
     })
     const before = Date.now()

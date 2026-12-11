@@ -19,22 +19,19 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import {
-  composeWorkspaceLedger,
-  type LedgerComposition,
-  recordWritingStores,
-} from '../../ledger-composition'
+import { composeWorkspaceLedger, type LedgerComposition } from '../../ledger-composition'
 import type { IssueRow, SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
+import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedRows } from '../../test-support/seed-rows'
 import { commandRecordInput } from '../effects/published-input'
 import { defineHousekeepingJobs } from '../housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../housekeeping/schedule'
 import { createJobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
+import { heldJobStores, JobRunner } from '../jobs/runner'
 import {
   cancelMachineCommand,
   commandEndedContext,
@@ -272,10 +269,7 @@ describe('cleanup on rows', () => {
       testStoreEngine() === 'pg' ? {} : { secondWriter: true, migrateAtBoot: false },
     )
     extraStores.push(second)
-    const workerStore = await recordWritingStores(second.database, {
-      now: Date.now,
-      effectExecutors: { get: () => undefined },
-    }).store(store.workspaceId)
+    const workerStore = await testRecordWritingStores(second.database).store(store.workspaceId)
     await workerStore.transact(
       async () => await expireDueCommands(workerStore, 100, { now: () => Date.now() + 1000 }),
     )
@@ -407,10 +401,7 @@ describe('stops and frees on rows', () => {
       database: store.database,
       kinds,
       lane: 'worker',
-      workspaceStore: recordWritingStores(store.database, {
-        now: Date.now,
-        effectExecutors: { get: () => undefined },
-      }).store,
+      workspaceStore: testRecordWritingStores(store.database).workspaceStore,
     })
     try {
       await scheduleHousekeeping(store.database, store.workspaceId, 'worktree-gc', I)
@@ -596,11 +587,7 @@ describe('stops and frees on rows', () => {
     ).toEqual({ issueId: I })
   })
   it('every role knows both kinds and end handlers, including the worker ledger', async () => {
-    const worker = recordWritingStores(store.database, {
-      now: Date.now,
-      effectExecutors: { get: () => undefined },
-    })
-    await worker.store(store.workspaceId)
+    await testRecordWritingStores(store.database).store(store.workspaceId)
     for (const kind of ['worktree.free', 'issue.cleanup']) {
       expect(machineCommandKinds.get(kind)?.status).toBeDefined()
       expect(machineCommandKinds.endedHandlers(kind).length).toBeGreaterThan(0)
