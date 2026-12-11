@@ -632,7 +632,7 @@ export class IssueArtifactStore {
       let plan: Array<{ src: string; rel: string; sourcePath: string }>
       const listed = await rpc.listDir({ ...machine, root: o.root, path: abs(o.sourcePath) })
       if (listed.ok) {
-        plan = (await this.walkDir(o.root, o.machineId, listed.path)).map((file) => ({
+        plan = (await this.walkDir(o.root, o.machineId, listed)).map((file) => ({
           ...file,
           sourcePath: normalizeMachinePath(
             o.sourcePath + machinePathSeparator(o.root) + file.rel,
@@ -788,20 +788,24 @@ export class IssueArtifactStore {
     await this.deletePrefix(artifactPrefix(issueId, artifactId))
   }
 
-  /** Recursive sandboxed walk rooted at `dirAbs`; relpaths are relative to it. */
+  /**
+   * Recursive sandboxed walk of a listed folder; relpaths are relative to it. The folder's own
+   * listing is the one the snapshot already has, so it is not asked for again.
+   */
   private async walkDir(
     root: string,
     machineId: MachineId | undefined,
-    dirAbs: string,
+    top: Awaited<ReturnType<ArtifactRpc['listDir']>>,
   ): Promise<Array<{ src: string; rel: string }>> {
     const machine = machineId ? { machineId } : {}
     const rpc = this.machineRpc()
+    const dirAbs = top.path
     const out: Array<{ src: string; rel: string }> = []
     const pending: string[] = ['']
     while (pending.length) {
       const relDir = pending.shift() as string
       const absDir = relDir ? joinMachinePath(dirAbs, relDir) : dirAbs
-      const r = await rpc.listDir({ ...machine, root, path: absDir })
+      const r = relDir ? await rpc.listDir({ ...machine, root, path: absDir }) : top
       if (!r.ok)
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
