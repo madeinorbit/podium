@@ -52,7 +52,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentCommandPrincipal, CommandPrincipal } from './command-principal'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from './machine-access'
 import { ownershipSnapshotFromMachines } from './machine-access'
-import { sessionCommandServices } from './modules/sessions/command-ctx'
+import { machineSessionPorts, sessionCommandServices } from './modules/sessions/command-ctx'
 import {
   dispatchSessionCommand,
   SessionCommandCtx,
@@ -213,8 +213,7 @@ async function ctxFor(
 ): Promise<SessionCommandCtx> {
   const modules = o.reg.modules
   const deps: SessionCommandDeps = {
-    sessions: () => sessionCommandServices(modules),
-    stageAttachment: async (input) => await modules.sessions.runtimeGateway.stageAttachment(input),
+    ...machineSessionPorts(modules),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await modules.issues.crud.panelChatUploadsClaim(
@@ -224,7 +223,10 @@ async function ctxFor(
       ),
     uploadsAtRest: async (issueId, input) =>
       await modules.issues.crud.panelChatUploadsAtRest(issueId, input),
-    isAgentDriven: async (sessionId) => modules.sessions.receiptSender.onContract(sessionId),
+    isAgentDriven: async (sessionId) => {
+      const row = await modules.sessions.sessionById(sessionId)
+      return row !== undefined && row.agentKind !== 'shell'
+    },
     // POD-729: the chat paths send through the `mail.send` CONTRACT, not through
     // the delivery service — the capability is closed over here, at the composition
     // root, exactly as `sessionCommandCtx` does it.
@@ -265,7 +267,7 @@ async function ctxFor(
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }
-  return new SessionCommandCtx(deps, principal)
+  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(modules))
 }
 
 // ---------------------------------------------------------------------------

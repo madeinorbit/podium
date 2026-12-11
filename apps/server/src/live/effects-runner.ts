@@ -3,8 +3,15 @@
  *
  * FAST PATH. The runner follows local refreshes of effect records saved by any
  * process. It re-reads their current rows after the commit, never for a write
- * that rolled back. A `pending` row is dispatched to its registered executor. That is the transactional-outbox guarantee: a
- * record is dispatched if and only if it committed, at least once.
+ * that rolled back. A `pending` row is dispatched to its registered executor. That is the
+ * transactional-outbox guarantee: a record is dispatched if and only if it committed, at least
+ * once.
+ *
+ * ONE RUNNER PER WORKSPACE, BY PLACEMENT (POD-8161). Only the machine process's live part builds
+ * a runner and registers executors (`effect-executors.ts`); an api or worker process creates
+ * records and never runs one. That a workspace has no second runner is the placement's doing (one
+ * machine process holds a workspace), not this runner's: it takes no lock. Its claim is still
+ * the guarded UPDATE below, so two holders during a handover run a record once.
  *
  * NOT A COMMAND'S RECORD (POD-8015). A record with a machine (`machineId`) is a
  * machine command's status: the command's start and end move it, in the command's
@@ -39,17 +46,19 @@
 import { createLogger, describeError } from '@podium/logger'
 import type { EffectStatus } from '@podium/model'
 import type { LedgerWriter, WriteScope } from '@podium/sync'
-import { countLiveConstruction } from '../../live/live-census'
-import type { EffectRow, EffectsRepository } from '../../store/effects'
-import { withWriteProvenance } from '../../write-provenance'
-import type { LocalRefreshFeed } from '../local-refresh'
-import { SYSTEM_EFFECT_KINDS_OFF_FEED } from './published-input'
+import { effectKinds as staticEffectKinds } from '../modules/effects/kind-table'
+import type { EffectKinds } from '../modules/effects/kinds'
+import { SYSTEM_EFFECT_KINDS_OFF_FEED } from '../modules/effects/published-input'
 import type {
   EffectExecutor,
   EffectExecutorRegistry,
   EffectOutcome,
   EffectRunContext,
-} from './registry'
+} from '../modules/effects/registry'
+import type { LocalRefreshFeed } from '../modules/local-refresh'
+import type { EffectRow, EffectsRepository } from '../store/effects'
+import { withWriteProvenance } from '../write-provenance'
+import { clearLiveTimer, countLiveConstruction, liveInterval } from './live-census'
 
 const log = createLogger('server:effects')
 
@@ -90,6 +99,11 @@ export interface EffectsRunnerDeps {
   /** The runner's own writer, a `server` origin (`effects.runner`). */
   readonly writer: Pick<LedgerWriter, 'commit'>
   readonly registry: EffectExecutorRegistry
+  /**
+   * The kinds' request halves: a record's input schema and whether a machine command settles it.
+   * Default the static table (`kind-table.ts`); a test passes its own.
+   */
+  readonly kinds?: EffectKinds
   readonly now: () => number
   /** Schedule the slow sweep; returns a cancel. Injected so tests drive time. */
   readonly every?: (ms: number, fn: () => void) => () => void
@@ -117,9 +131,8 @@ interface LiveRun {
 }
 
 const defaultEvery = (ms: number, fn: () => void): (() => void) => {
-  const timer = setInterval(fn, ms)
-  timer.unref?.()
-  return () => clearInterval(timer)
+  const timer = liveInterval('effects.sweep', fn, ms)
+  return () => clearLiveTimer(timer)
 }
 
 export class EffectsRunner {
@@ -206,7 +219,12 @@ export class EffectsRunner {
    */
   private commandSettled(row: EffectRow): boolean {
     if (row.machineId !== undefined) return true
-    return this.deps.registry.get(row.kind)?.settledByCommand?.(row) === true
+    return this.kinds().get(row.kind)?.settledByCommand?.(row) === true
+  }
+
+  /** The kinds' request halves: what a record's input is parsed with before a run. */
+  private kinds(): EffectKinds {
+    return this.deps.kinds ?? staticEffectKinds
   }
 
   private track(promise: Promise<void>): void {
@@ -362,7 +380,14 @@ export class EffectsRunner {
         )
         return
       }
-      const parsed = executor.input.safeParse(row.input)
+      const kind = this.kinds().get(row.kind)
+      const parsed = kind?.input.safeParse(row.input)
+      if (parsed === undefined) {
+        await this.write(id, async (scope) =>
+          repo.settle(scope, id, 'failed', { error: noExecutor(row.kind) }, now()),
+        )
+        return
+      }
       if (!parsed.success) {
         await this.write(id, async (scope) =>
           repo.settle(scope, id, 'failed', { error: badInput(parsed.error.message) }, now()),
@@ -403,7 +428,7 @@ export class EffectsRunner {
     }
     try {
       const executor = this.deps.registry.get(row.kind)
-      const parsed = executor?.input.safeParse(row.input)
+      const parsed = this.kinds().get(row.kind)?.input.safeParse(row.input)
       const outcome: EffectOutcome =
         executor?.recover === undefined || parsed === undefined || !parsed.success
           ? { status: 'unknown', error: LOST_TRACK }

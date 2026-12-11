@@ -42,6 +42,7 @@ import type { SessionLaunchConfig } from './launch-config'
 import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRecordReads, SessionSubject } from './records'
 import type { SessionRepository } from './repository'
+import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { EXPLICIT_WAKE_ON_LIVE, type RunAnswer, SessionRun } from './session-run'
@@ -98,6 +99,76 @@ export interface SessionRevivalPorts {
 }
 
 type ResurrectionResult = RunAnswer
+
+/** A send's explicit wake choice, checked: the model and effort it resolves to, or why not. */
+export type ExplicitWakeAnswer =
+  | { ok: true; selection: { model: string; effort: string } }
+  | { ok: false; reason: string }
+
+/**
+ * The launch selection of an explicit wake: the caller's model and effort over the owner's
+ * settings, checked against the machine's catalog. A restart never inherits a Settings, start,
+ * requested or observed model or effort (POD-3911). Rows only.
+ */
+export async function explicitLaunchSelection(
+  store: Pick<SessionStore, 'settings'>,
+  session: {
+    readonly ownerUserId: UserId
+    readonly machineId: MachineId
+    readonly agentKind: string
+  },
+  wake: ExplicitWake,
+): Promise<ResolvedLaunchSelection> {
+  const [settings, catalog] = await Promise.all([
+    store.settings.getSettingsFor(session.ownerUserId),
+    store.settings.getModelCatalog(session.machineId),
+  ])
+  return resolveLaunchSelection({
+    agentKind: session.agentKind as AgentKind,
+    explicit: { model: wake.model, effort: wake.effort },
+    settings: {
+      ...settings,
+      roles: {
+        ...settings.roles,
+        coding: { ...settings.roles.coding, model: 'auto', effort: 'auto' },
+      },
+    },
+    catalog,
+    force: wake.forceUnknownModel,
+  })
+}
+
+/**
+ * A send's explicit wake choice checked from rows (POD-8161), in any process: the session is
+ * parked and no `session.run` is open for it, and the choice resolves on its machine's catalog.
+ * The same answer as {@link SessionRevival.explicitWakeSelection}.
+ */
+export async function explicitWakeSelectionOnRows(
+  store: Pick<SessionStore, 'sessions' | 'settings' | 'machineCommands'>,
+  sessionId: SessionId,
+  wake: ExplicitWake,
+): Promise<ExplicitWakeAnswer> {
+  const row = await store.sessions.getSession(sessionId)
+  if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
+  if (
+    (row.status !== 'hibernated' && row.status !== 'exited') ||
+    (await store.machineCommands.openOfKindInPartition(
+      sessionPartition(sessionId),
+      SESSION_RUN_KIND,
+    )) !== undefined
+  ) {
+    return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
+  }
+  // Every stored session has its person (`insertSession` refuses one without).
+  if (row.ownerUserId === undefined) return { ok: false, reason: 'unknown session' }
+  // An invalid choice throws its `ModelValidationError`, as the wake does.
+  const selection = await explicitLaunchSelection(
+    store,
+    { ownerUserId: row.ownerUserId, machineId: row.machineId, agentKind: row.agentKind },
+    wake,
+  )
+  return { ok: true, selection: { model: selection.model, effort: selection.effort } }
+}
 
 export class SessionRevival {
   /** The one way a parked session runs again (POD-7680). */
@@ -264,10 +335,8 @@ export class SessionRevival {
   async explicitWakeSelection(
     sessionId: SessionId,
     wake: ExplicitWake,
-  ): Promise<
-    { ok: true; selection: { model: string; effort: string } } | { ok: false; reason: string }
-  > {
-    const check = async () => {
+  ): Promise<ExplicitWakeAnswer> {
+    const check = async (): Promise<ExplicitWakeAnswer> => {
       const session = this.ports.sessions.get(sessionId)
       if (!session) return { ok: false as const, reason: 'unknown session' }
       if (
@@ -287,26 +356,10 @@ export class SessionRevival {
   /** Wake overrides are explicit launches, but restart never inherits a
    *  Settings, start, requested or observed model/effort (POD-3911). */
   async explicitSelectionFor(
-    session: Session,
+    session: Pick<Session, 'ownerUserId' | 'machineId' | 'agentKind'>,
     wake: ExplicitWake,
   ): Promise<ResolvedLaunchSelection> {
-    const [settings, catalog] = await Promise.all([
-      this.ports.store.settings.getSettingsFor(session.ownerUserId),
-      this.ports.store.settings.getModelCatalog(session.machineId),
-    ])
-    return resolveLaunchSelection({
-      agentKind: session.agentKind,
-      explicit: { model: wake.model, effort: wake.effort },
-      settings: {
-        ...settings,
-        roles: {
-          ...settings.roles,
-          coding: { ...settings.roles.coding, model: 'auto', effort: 'auto' },
-        },
-      },
-      catalog,
-      force: wake.forceUnknownModel,
-    })
+    return await explicitLaunchSelection(this.ports.store, session, wake)
   }
 
   /**

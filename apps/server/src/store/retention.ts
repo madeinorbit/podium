@@ -53,7 +53,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'The change-log-prune job: per tenant, the newest 500k rows and 30 days at most (CHANGE_KEEP_ROWS, CHANGE_MAX_AGE_MS).',
   ),
   effects: pruned(
-    "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (modules/effects/runner.ts).",
+    "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (live/effects-runner.ts).",
   ),
   machine_commands: pruned(
     'The machine-command removal job (modules/machine-commands/sweep-jobs.ts), due when the earliest ended command is 7 days old (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.',

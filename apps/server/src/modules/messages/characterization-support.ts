@@ -177,7 +177,6 @@ export interface HarnessOptions {
   /** Whether the target is an agent session taking the driver path. Kept
    *  separate from `receipts` so tests can preserve the old optimistic caller
    *  behavior or exercise the receipt-aware blocking path explicitly. */
-  isAgentDriven?: MessageDeliveryDeps['isAgentDriven']
   /** Poll interval handed to the gate's blocking-send / await seams. */
   awaitPollMs?: number
   /**
@@ -406,7 +405,6 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
         now(),
       ),
     ...(opts?.authorizeAtApply ? { authorizeAtApply: opts.authorizeAtApply } : {}),
-    ...(opts?.isAgentDriven ? { isAgentDriven: opts.isAgentDriven } : {}),
     // POD-1193: when a test supplies machines (or an explicit port), the wake
     // path consults the same placementDecision the gate uses for spawnAgent.
     ...(opts?.placementAtWake

@@ -197,12 +197,6 @@ async function spawnThroughRecord(
   if (ctx.writer === undefined) throw new Error('agent spawn: its launch is created in its write')
   const plan = await planSpawn(ctx, input)
   const { issue, issueId, cwd, spawnedBy, harness, model, effort, machineId, agentProfileId } = plan
-  // No daemon to start on now is refused now, as the start always refused it.
-  await record.refuseUnplaceable(ctx.caller.principal, {
-    ...(machineId ? { machineId } : {}),
-    cwd,
-    ...(harness ? { agentKind: harness } : {}),
-  })
   const sessionId = randomUUID() as SessionId
   const { effectId } = await record.create(ctx.writer, ctx.caller.principal, {
     sessionId,

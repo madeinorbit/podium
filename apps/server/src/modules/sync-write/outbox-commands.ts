@@ -12,6 +12,7 @@
 import type { UserId, UserRole } from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import { registerIssueCommands } from '../issues/sync-write'
 import { registerLayoutCommands } from '../layout/sync-write'
 import { registerSessionCommands } from '../sessions/sync-write'
@@ -55,6 +56,8 @@ export interface OutboxCommandDeps {
   modules(): RegistryModules
   /** The workspace's database services (`api-services.ts`, POD-8187). */
   services(): ApiServices
+  /** The workspace's rows: the session plane's gate reads them (POD-8161). */
+  store(): SessionStore
   /** The account's role NOW (ADR 3 D16), for the role-floor families. */
   roleOf(user: UserId): Promise<UserRole | undefined>
 }

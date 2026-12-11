@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { asMutationId, mintDeviceId, type SessionId } from '@podium/model'
 import { SessionConfigureCommandResult } from '@podium/protocol/daemon'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
+import type { RecordServices } from '../effects/record-services'
 import { SESSION_CONFIGURE_KIND } from './model-commands'
 import type { ConfigureOutcome } from './runtime-gateway'
 
@@ -31,12 +31,12 @@ function driverRefusal(result: unknown): ConfigureOutcome | undefined {
  * record and answer the old shape once it settles.
  */
 export async function configureThroughEffect(
-  modules: RegistryModules,
+  /** The api services: the record is created and read on rows, in any process (POD-8161). */
+  modules: RecordServices,
   principal: CommandPrincipal,
   input: { sessionId: SessionId; model?: string; effort?: string },
 ): Promise<ConfigureOutcome> {
   const effects = modules.effects
-  if (effects === undefined) throw new Error('sessions.configure: no effects module is composed')
   const unknown: ConfigureOutcome = { reason: 'not_running', detail: 'unknown session' }
   if (principal.kind === 'system') return unknown
   const id = mintDeviceId('eff_')

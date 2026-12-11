@@ -215,11 +215,6 @@ export interface MessageGateDeps {
 
 /** The `session.launch` record an agent's spawn is (see `MessageGateDeps.spawnRecord`). */
 export interface SpawnRecordPort {
-  /** No daemon can take it now: refused now, as the start always refused it. Reads only. */
-  refuseUnplaceable(
-    principal: CommandPrincipal,
-    input: { machineId?: MachineId; cwd: string; agentKind?: string },
-  ): Promise<void>
   /** The record, created in the write's unit of work under `sessionId`. */
   create(
     writer: NonNullable<MailHandlerContext['writer']>,

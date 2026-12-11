@@ -54,8 +54,10 @@ import {
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
+import { storedMachineOwnership } from '../sessions/session-gate-rows'
 
 // ---------------------------------------------------------------------------
 // WHICH MACHINE a command is about — declared per command, never guessed
@@ -431,6 +433,33 @@ export async function fleetAuthzDepsFor(
     machineName: async (machineId) =>
       (await machines.ownershipRows()).find((r) => r.id === machineId)?.name,
     effectiveOwner: async (machineId) => await machines.effectiveOwner(machineId),
+  }
+}
+
+/**
+ * The gate's dependencies from the stored machines and grants alone (POD-8161): what an effect
+ * record's target check decides on in any process. Its command names its machine, so the
+ * default machine (an online choice, the machine process's) is never asked for.
+ */
+export async function fleetAuthzDepsFromRows(
+  store: Pick<SessionStore, 'machines' | 'grants'>,
+  principal: CommandPrincipal,
+  role: UserRole | undefined,
+): Promise<FleetAuthzDeps> {
+  const rows = async () => await store.machines.listMachines()
+  return {
+    principal,
+    ownership: await storedMachineOwnership(store),
+    role,
+    defaultMachine: async () => {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'name the machine' })
+    },
+    allMachineIds: async () => (await rows()).map((row) => row.id),
+    machineName: async (machineId) => (await rows()).find((r) => r.id === machineId)?.name,
+    effectiveOwner: async (machineId) =>
+      (await store.machines.getMachine(machineId))
+        ? await store.machines.custodian(machineId)
+        : undefined,
   }
 }
 

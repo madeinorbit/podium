@@ -19,11 +19,13 @@
  *   write (`sync.submit` on the relay). The agent's principal is resolved from the session's row.
  */
 import { asIssueId, asMachineId, asMutationId, asSessionId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { ApiServices } from '../api-services'
 import type { MemberOfRequest } from '../identity/member-of-request'
 import { liveOf } from '../live/live-bridge'
 import type { LiveComposition } from '../live/live-composition'
+import type { EffectExecutorRegistry } from '../modules/effects/registry'
 import type { SessionStore } from '../store'
 import { afterCommit } from '../store/executor/executor'
 import { storeEngineFor } from '../store-database'
@@ -56,6 +58,12 @@ export type CoreApiAloneOp =
   | { op: 'deleteIssue'; issueId: string }
   /** Seed an agent's offer on a session, stamped `createdAt` (POD-8156). */
   | { op: 'offer'; sessionId: string; createdAt: string }
+  /** The effect kinds this process holds an executor for; null without a data composition (POD-8161). */
+  | { op: 'executorKinds' }
+  /** An effect record as the database holds it, or null (POD-8161). */
+  | { op: 'effect'; effectId: string }
+  /** Mark a pending effect record `running`, as a run the machine process stopped in leaves it. */
+  | { op: 'claimEffect'; effectId: string }
 
 /** An agent's call through the api services, as its relay call reaches them. */
 export type AgentCall =
@@ -90,8 +98,10 @@ export function coreTestApiAlone(deps: {
   readonly live: LiveComposition | undefined
   /** The data composition's services; absent in a core without one (worker only). */
   readonly services: ApiServices | undefined
+  /** The data composition's effect executors: filled by the live part only (POD-8161). */
+  readonly executors: EffectExecutorRegistry | undefined
 }) {
-  const { store, live, services } = deps
+  const { store, live, services, executors } = deps
 
   /** The agent's call: its answer, or the error it met (the same words in every process). */
   async function asAgent(id: string, call: AgentCall): Promise<unknown> {
@@ -249,6 +259,12 @@ export function coreTestApiAlone(deps: {
         )
         return null
       }
+      case 'executorKinds':
+        return executors === undefined ? null : executors.kinds().sort()
+      case 'effect':
+        return (await store.effects.get(op.effectId)) ?? null
+      case 'claimEffect':
+        return await store.effects.claim(fixtureWriteScope(), op.effectId, Date.now())
       case 'resident': {
         const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
         return session === undefined

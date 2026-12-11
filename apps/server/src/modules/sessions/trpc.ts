@@ -82,7 +82,7 @@ import type { SnoozeMap } from '../../store/types'
 import { familyState } from '../derived-family'
 import { plainRoute } from '../write-routes/plain'
 import { syncRoute } from '../write-routes/sync'
-import { sessionCommandCtx } from './command-ctx'
+import { sessionCommandCtxOnRows } from './command-ctx-rows'
 import {
   dispatchSessionCommand,
   type SessionCommandKey,
@@ -353,8 +353,14 @@ function planeProcedure<K extends SessionCommandKey>(key: K): PlaneProcedure<K> 
           input as { sessionId: SessionId; force?: boolean },
         )
       }
+      // Every other plane command writes rows and records, in any process (POD-8161).
+      const state = familyState(ctx)
       return await dispatchSessionCommand(
-        await sessionCommandCtx(familyState(ctx).modules, ctx.capability, ctx.overrideScope),
+        await sessionCommandCtxOnRows(
+          { store: state.store, services: state.services },
+          ctx.capability,
+          ctx.overrideScope,
+        ),
         key,
         input,
       )
@@ -398,7 +404,7 @@ function handoffProcedure(): HandoffProcedure {
     input: sessionHandoffInput,
     run: async ({ ctx, input }): Promise<SessionHandoffOutput> => {
       try {
-        return await handoffThroughEffect(familyState(ctx).modules, ctx.principal, input)
+        return await handoffThroughEffect(familyState(ctx).services, ctx.principal, input)
       } catch (error) {
         const refusal = handoffRefusalOf(error)
         if (!refusal) throw error

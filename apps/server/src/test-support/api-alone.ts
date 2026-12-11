@@ -497,6 +497,8 @@ export interface ApiAloneHarness {
   stopMachine(): Promise<void>
   /** Start process M again, and link the daemon to it. */
   startMachine(): Promise<void>
+  /** Stop process A, the api process (POD-8161 acceptance 2: M owns what A committed). */
+  stopApi(): Promise<void>
   /**
    * Link the fixture daemon to M again, saying it holds `caps` (POD-8164: the machine settings
    * capability, to receive its log level). Replaces the link the harness made.
@@ -865,6 +867,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       async startMachine() {
         await world.start(M)
         sockets.push(await linkDaemon(world, M, daemon))
+      },
+      async stopApi() {
+        await world.stop(A)
       },
       async linkDaemon(caps) {
         const socket = await world.connectDaemon(M, daemon, caps)

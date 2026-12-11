@@ -16,7 +16,7 @@ import {
 import { MutationLedger } from '@podium/sync'
 import { userCommandPrincipal } from '../command-principal'
 import { composedLedgerOf, composeWorkspaceLedger } from '../ledger-composition'
-import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from '../modules/sessions/session-launch-kind'
 import { DockShellService, type ForWorktreeResult } from '../modules/shells/service'
 import { registerShellCommands } from '../modules/shells/sync-write'
 import { SyncWriteEntry } from '../modules/sync-write/entry'
@@ -199,20 +199,13 @@ export async function composeDockClaimData(
       },
     },
   })
+  // The registration reaches the dock's service and the stored machines only (POD-8161): no
+  // live module exists to reach, so none is offered.
   const liveModuleAccesses: string[] = []
-  const modules = new Proxy(
-    { dockShells },
-    {
-      get(target, key) {
-        if (key === 'dockShells') return target.dockShells
-        liveModuleAccesses.push(String(key))
-        throw new Error(`the dock claim data fixture cannot use ${String(key)}`)
-      },
-    },
-  ) as RegistryModules
   const registry = new SyncWriteRegistry()
   registerShellCommands(registry, {
-    modules: () => modules,
+    services: () => ({ dockShells }),
+    store: () => store,
     roleOf: (user) => store.users.roleOf(user),
   })
   const syncWrite = new SyncWriteEntry({

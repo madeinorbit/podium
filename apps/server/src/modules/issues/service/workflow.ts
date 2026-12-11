@@ -1122,6 +1122,24 @@ export class IssueGitWorkflowModule {
    * unstarted one's is where a start would cut it: its pin, else its profile's
    * machine, else the repository's. Read only, so a refusal costs nothing.
    */
+  /**
+   * The machine an issue's work names from its rows alone (POD-8161): its pin, its worktree's
+   * machine, or its profile's. Undefined when only an implicit placement would choose one,
+   * which is the machine process's to make ({@link workMachine}).
+   */
+  async namedWorkMachine(id: string, forUser?: UserId): Promise<MachineId | undefined> {
+    const row = await this.store.rowOrThrow(id)
+    if (row.machineId) return row.machineId
+    if (row.worktreePath || row.branch) return undefined
+    const launch = await this.issueLaunch(
+      row,
+      { agent: row.defaultAgent, model: row.defaultModel, effort: row.defaultEffort },
+      row.repoPath,
+      forUser,
+    )
+    return launch.machineId ?? undefined
+  }
+
   async workMachine(id: string, forUser?: UserId): Promise<MachineId> {
     const row = await this.store.rowOrThrow(id)
     if (row.machineId || row.worktreePath || row.branch)

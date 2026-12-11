@@ -32,7 +32,7 @@ async function answerAs(
   const row = await state.services.interactions.get(input.id)
   if (!row) return { ok: false, reason: 'unknown-interaction' }
   const settled = await answerThroughEffect(
-    state.modules,
+    state.services,
     state.principal,
     { kind: 'session', id: row.sessionId },
     {

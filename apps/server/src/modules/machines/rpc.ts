@@ -408,32 +408,6 @@ export class DaemonRpcService {
     )
   }
 
-  async runtimeStageAttachment(
-    input: {
-      sessionId: SessionId
-      source: { bytes: Uint8Array; filename: string; mediaType: string; id?: string }
-    },
-    machineId: MachineId,
-  ): Promise<Payload<RuntimeStageAttachmentResultMessage>> {
-    return await this.request(
-      RUNTIME_STAGE_ATTACHMENT,
-      RUNTIME_VERB_TIMEOUT_MS,
-      () => ({ sessionId: input.sessionId, result: { reason: 'not_running' as const } }),
-      (requestId) => ({
-        type: 'runtimeStageAttachmentRequest',
-        requestId,
-        sessionId: input.sessionId,
-        source: {
-          dataBase64: Buffer.from(input.source.bytes).toString('base64'),
-          filename: input.source.filename,
-          mediaType: input.source.mediaType,
-          ...(input.source.id ? { id: input.source.id } : {}),
-        },
-      }),
-      machineId,
-    )
-  }
-
   async runtimeAnswer(
     input: {
       sessionId: SessionId

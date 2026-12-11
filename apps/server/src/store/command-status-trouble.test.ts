@@ -283,7 +283,11 @@ describe('a park that ends in trouble', () => {
     const deps = {
       store,
       repo: store.effects,
-      executors: { get: () => undefined },
+      // A machine command's record: its kind's request decides, never an effect kind.
+      effectKinds: { get: () => undefined },
+      kindContext: () => {
+        throw new Error('a machine command record asks no effect kind')
+      },
       modules: () => {
         throw new Error('an api process holds no session objects')
       },

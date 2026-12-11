@@ -21,6 +21,7 @@
 import { randomUUID } from 'node:crypto'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EffectsRunner } from '../../live/effects-runner'
 import { afterCommit } from '../../store/executor/executor'
 import {
   countStatements,
@@ -28,7 +29,6 @@ import {
   settledCommand,
 } from '../../test-support/statement-count'
 import { outsideWriteProvenance } from '../../write-provenance'
-import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
 import { expireDueCommands } from '../machine-commands'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'

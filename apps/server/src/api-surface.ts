@@ -52,7 +52,8 @@ export interface SurfaceRow {
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
  * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
  * log levels, POD-8156 a session's columns and an issue's sessions, POD-8163 the transcript,
- * context reads (their machine answers through `answerMachineQueries` in the harness).
+ * context reads (their machine answers through `answerMachineQueries` in the harness), POD-8161
+ * the session commands created from rows.
  * Add a row here in the commit that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
@@ -203,6 +204,17 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:sessions.read',
   'trpc:sessions.recap',
   'trpc:sessions.contextRead',
+  // The session commands created from rows: each writes its rows and its record or machine
+  // command in the request, and the machine process runs it (POD-8161).
+  'trpc:sessions.create',
+  'trpc:sessions.resume',
+  'trpc:sessions.continue',
+  'trpc:sessions.switchCredential',
+  'trpc:sessions.uploadImage',
+  'trpc:sessions.answerAskUserQuestion',
+  'trpc:shells.forWorktree',
+  'sync:concertmaster.assign',
+  'trpc:issues.stop',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -324,9 +336,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // no in-flight map (POD-8188).
     [['update', 'promote'], A],
     [['attachSession', 'join', 'claim', 'archive', 'close', 'delete'], A],
-    // An effect record: its create needs the kind's input and deadline, which the machine
-    // process's live composition registers until POD-8161 makes the kinds data. Its run stops
-    // the issue's sessions by row (`stopIssueRows`, POD-8156).
+    // An effect record, created on rows from the kinds as data (POD-8161); its run, in the
+    // machine process, stops the issue's sessions by row (`stopIssueRows`, POD-8156).
     [['stop'], spec('c', 'POD-8161')],
     [['create'], spec('c', 'POD-8161')],
     [['mailSend'], spec('c', 'POD-8062')],
@@ -490,10 +501,9 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
     `concertmaster.${name}`,
     spec('b', 'POD-8062'),
   ]),
-  ...['assign', 'respond'].map((name): [string, Spec] => [
-    `concertmaster.${name}`,
-    spec('b', 'POD-8062', 'POD-8161'),
-  ]),
+  // The person's writes, on rows (POD-8161): the desktop notification follows the column.
+  ['concertmaster.assign', A],
+  ['concertmaster.respond', A],
   ['conversations.setMeta', A],
   ['effects.create', spec('c', 'POD-8161')],
   ['effects.cancel', spec('c', 'POD-8015')],

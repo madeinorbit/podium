@@ -93,6 +93,9 @@ describe('POD-732 workflow cutover gate', () => {
       services: () => {
         throw new Error('not called while registering')
       },
+      store: () => {
+        throw new Error('not called while registering')
+      },
       roleOf: async () => undefined,
     })
     const served = procedures()

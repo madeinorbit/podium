@@ -37,7 +37,7 @@ export const LIVE_CONSTRUCTORS = [
   'Session',
   /** `SessionRegistry.create` (`relay.ts`); `/version` reports it as `registriesConstructed`. */
   'SessionRegistry',
-  /** The effect runner (`modules/effects/runner.ts`). */
+  /** The effect runner (`live/effects-runner.ts`). */
   'EffectsRunner',
   /** The session lifecycle controller (`modules/sessions/lifecycle-controller.ts`), counted where the registry builds it. */
   'SessionLifecycleController',

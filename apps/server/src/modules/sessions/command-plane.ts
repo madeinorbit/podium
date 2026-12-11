@@ -46,6 +46,7 @@ import type {
   MachineId,
   SessionDesired,
   SessionId,
+  SessionMeta,
   UserId,
 } from '@podium/model'
 import {
@@ -61,7 +62,7 @@ import {
   UNADDRESSABLE_SEND_REASON,
 } from '@podium/model'
 import type { SessionBindingSpawnPrincipal } from '@podium/protocol'
-import type { Refusal, RuntimeAttachmentRef, StagedAttachmentRef } from '@podium/protocol/daemon'
+import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 
 import type { MutationLedgerPort } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
@@ -93,7 +94,7 @@ import {
   SessionGateRefusal,
   type SessionTargetRow,
 } from './session-access'
-import type { ExplicitWake } from './session-revival'
+import type { ExplicitWake, ExplicitWakeAnswer } from './session-revival'
 import type { SessionSpawnResult } from './session-start'
 import type { CredentialSwitcher } from './switch-credential'
 import type { ShellImageUploadPort } from './upload-submit'
@@ -114,8 +115,6 @@ export type SessionCommandServices = Pick<
   | 'workspace'
   | 'hibernateSession'
   | 'continueSession'
-  // POD-6415: a send's explicit wake choice, checked before anything is queued.
-  | 'explicitWakeSelection'
   // POD-1646: the by-id read. POD-3857 removed the full-list member beside it:
   // no command handler ever read it, and leaving it exposed the projection to
   // every handler that takes this bundle.
@@ -237,7 +236,11 @@ export interface WakeTarget {
 }
 
 export interface SessionCommandDeps {
-  sessions(): SessionCommandServices
+  /**
+   * The session as stored, with its machine: what the gate decides on (POD-8161: the row in a
+   * request; the machine process's own read there).
+   */
+  sessionRow(sessionId: SessionId): Promise<SessionMeta | undefined>
   mailSend: MailSendPort
   /** Draft-issue vessel creation for the low-friction start path. */
   createDraftIssue(
@@ -258,10 +261,6 @@ export interface SessionCommandDeps {
   /** Compensate only the draft created by this launch when createSession throws. */
   discardUnlaunchedDraft(issueId: IssueId): Promise<boolean>
 
-  stageAttachment(input: {
-    sessionId: SessionId
-    source: { bytes: Uint8Array; filename: string; mediaType: string }
-  }): Promise<StagedAttachmentRef | Refusal>
   /** Hold a composer upload on the server until a send or create claims it
    *  (POD-2148). */
   holdUpload(input: {
@@ -287,6 +286,19 @@ export interface SessionCommandDeps {
   /** A shell upload asks for a saved command, then waits on its database record. */
   placeShellImage: ShellImageUploadPort
   /**
+   * A send's explicit wake choice, checked before anything is queued (POD-6415): the session is
+   * parked, nothing runs it yet, and the model and effort resolve on its machine. From rows in a
+   * request (POD-8161).
+   */
+  explicitWakeSelection(sessionId: SessionId, wake: ExplicitWake): Promise<ExplicitWakeAnswer>
+  /** What a wake record names of the parked session: its row's agent, folder and conversation. */
+  wakeTarget(sessionId: SessionId): Promise<WakeTarget | undefined>
+  /**
+   * `sessions.continue` for a session the gate let through (POD-8161): an errored agent's
+   * continue is a message, decided from the row in a request.
+   */
+  continueSession(input: { sessionId: SessionId }): Promise<{ ok: boolean; reason?: string }>
+  /**
    * POD-6356. Every composed server has it (`sessionCommandCtx`), and then the
    * lifecycle routes act only through the path. It is absent only in the
    * hand-built contexts of the plane's unit tests, which call the services.
@@ -301,7 +313,7 @@ export interface SessionCommandDeps {
    * FRAMEWORK IDEMPOTENCY (POD-382) — applied by {@link dispatchSessionCommand}
    * for EVERY command in the table, after its gates and before its handler.
    *
-   * It used to be `ctx.sessions.withMutation(input.mutationId, proc, …)` written
+   * It used to be `ctx.machineSessions.withMutation(input.mutationId, proc, …)` written
    * out inside three of the nine handlers, which is the per-proc shape POD-312
    * exists to delete: the other six were correct only because their inputs carry
    * no `mutationId`, and the tenth handler added would have had to remember.
@@ -315,10 +327,19 @@ export class SessionCommandCtx {
     readonly deps: SessionCommandDeps,
     readonly principal: CommandPrincipal,
     readonly overrideScope?: boolean,
+    /**
+     * THE SESSION SERVICES, IN THE MACHINE PROCESS ONLY (POD-8161): what a `session.launch`
+     * run and the relay arm act through. A request's context is built on rows
+     * (`command-ctx-rows.ts`) and has none: its handlers write rows and records.
+     */
+    readonly machine?: SessionCommandServices,
   ) {}
 
-  get sessions(): SessionCommandServices {
-    return this.deps.sessions()
+  get machineSessions(): SessionCommandServices {
+    if (this.machine === undefined) {
+      throw new Error('this session command runs in the machine process, not in a request')
+    }
+    return this.machine
   }
 
   /**
@@ -358,7 +379,7 @@ export class SessionCommandCtx {
     const gated = await commandSessionTarget(this.principal, sessionId, proc, {
       access: this.deps.access,
       ownership: this.deps.ownership,
-      sessionById: (id) => this.sessions.sessionById(id),
+      sessionById: async (id) => await this.deps.sessionRow(id),
       ...(this.overrideScope !== undefined ? { overrideScope: this.overrideScope } : {}),
     })
     return gated === undefined ? undefined : (gated.row ?? gated.target)
@@ -775,22 +796,11 @@ function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
           ...(input.effort !== undefined ? { effort: input.effort } : {}),
           ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
         }
-        const checked = await ctx.sessions.explicitWakeSelection(target.sessionId, wake)
+        const checked = await ctx.deps.explicitWakeSelection(target.sessionId, wake)
         if (!checked.ok) return { ok: false, reason: checked.reason, disposition: 'dead_letter' }
-        const row = await ctx.sessions.sessionById(target.sessionId)
-        const resume = (row as { resume?: { kind: string; value: string } } | undefined)?.resume
-        if (!row || !resume)
-          return { ok: false, reason: 'no resume ref', disposition: 'dead_letter' }
-        await edits.wakeWith({
-          session: {
-            sessionId: target.sessionId,
-            agentKind: row.agentKind,
-            cwd: row.cwd,
-            resume,
-            ...(row.machineId !== undefined ? { machineId: row.machineId } : {}),
-          },
-          wake,
-        })
+        const session = await ctx.deps.wakeTarget(target.sessionId)
+        if (!session) return { ok: false, reason: 'no resume ref', disposition: 'dead_letter' }
+        await edits.wakeWith({ session, wake })
         // 'wait', never 'wake': the record wakes it, with the caller's choice.
         const result = await substrateSend(ctx, input, 'wait')
         return result.ok ? { ...result, wakeSelection: checked.selection } : result
@@ -798,7 +808,7 @@ function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
       // The target and machine-use gates above authorize this wake just like
       // sessions.resurrect. Validate and finish the explicit launch before mail
       // dispatch: an invalid selection must not queue input or start a process.
-      const woke = await ctx.sessions.resurrectSession({
+      const woke = await ctx.machineSessions.resurrectSession({
         sessionId: target.sessionId,
         model: input.model,
         effort: input.effort,
@@ -895,8 +905,9 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
   // THE NAMED CREDENTIAL, BEFORE ANYTHING IS PREPARED (credential management
   // §9): an id the owner cannot use creates no clone, no draft and no session.
   if (rest.credentialId) {
-    if (!ctx.sessions.launchCredential) throw new Error('credential choice is not wired here')
-    await ctx.sessions.launchCredential(rest.credentialId, asUserId(ownership.owner))
+    if (!ctx.machineSessions.launchCredential)
+      throw new Error('credential choice is not wired here')
+    await ctx.machineSessions.launchCredential(rest.credentialId, asUserId(ownership.owner))
   }
   const createdDraftId =
     !rest.issueId && draftIssue
@@ -932,7 +943,7 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
       const refusal = await claimHeldUploads(ctx, issueId, attachments)
       if (refusal) throw new TRPCError({ code: 'BAD_REQUEST', message: refusal })
     }
-    return await ctx.sessions.createSession({
+    return await ctx.machineSessions.createSession({
       ...rest,
       // Where it runs on its machine is the start's, from rows only (POD-8115): a machine that
       // lacks the repository gets its clone in the start's own transaction, and nothing waits.
@@ -982,7 +993,7 @@ export async function resumeSessionNow(
     })
   // A resume landing on an EXISTING row keeps that row's provenance; the stamp
   // here is the fresh-spawn fallback only.
-  return await ctx.sessions.resumeSession({
+  return await ctx.machineSessions.resumeSession({
     ...input,
     resume: input.resume as ResumeInput['resume'] & { kind: string; value: string },
     use: ctx.machineUse,
@@ -1018,7 +1029,7 @@ export const SESSION_COMMAND_HANDLERS = {
     if (!(await ctx.target(input.sessionId, 'sessions.kill'))) return undefined
     const edits = ctx.deps.lifecycleEdits
     if (edits) return await edits.kill(input.sessionId)
-    return await ctx.sessions.killSession(input)
+    return await ctx.machineSessions.killSession(input)
   },
 
   hibernate: async (ctx: SessionCommandCtx, input: TargetInput) => {
@@ -1026,7 +1037,7 @@ export const SESSION_COMMAND_HANDLERS = {
       return { ok: false, reason: 'unknown session' }
     }
     const edits = ctx.deps.lifecycleEdits
-    if (!edits) return await ctx.sessions.hibernateSession(input)
+    if (!edits) return await ctx.machineSessions.hibernateSession(input)
     return (await edits.desire(input.sessionId, 'hibernated', false)) as Awaited<
       ReturnType<SessionCommandServices['hibernateSession']>
     >
@@ -1092,7 +1103,7 @@ export const SESSION_COMMAND_HANDLERS = {
       return await Promise.resolve({ ok: false, reason: 'unknown session' })
     }
     const edits = ctx.deps.lifecycleEdits
-    if (!edits) return await ctx.sessions.resurrectSession(input)
+    if (!edits) return await ctx.machineSessions.resurrectSession(input)
     return (await edits.desire(input.sessionId, 'running', false)) as Awaited<
       ReturnType<SessionCommandServices['resurrectSession']>
     >
@@ -1137,7 +1148,7 @@ export const SESSION_COMMAND_HANDLERS = {
     // test contexts, which compose no effects.
     const edits = ctx.deps.lifecycleEdits
     if (edits) return await edits.answer({ ...input, sessionId: target.sessionId })
-    return ctx.sessions.answerAskUserQuestion({
+    return ctx.machineSessions.answerAskUserQuestion({
       ...input,
       principal: inboxPrincipalFromCommand(ctx.principal),
     })
@@ -1145,7 +1156,7 @@ export const SESSION_COMMAND_HANDLERS = {
 
   continue: async (ctx: SessionCommandCtx, input: TargetInput) => {
     if (!(await ctx.target(input.sessionId, 'sessions.continue'))) return { ok: false }
-    return ctx.sessions.continueSession(input)
+    return await ctx.deps.continueSession(input)
   },
 
   /**
@@ -1167,7 +1178,7 @@ export const SESSION_COMMAND_HANDLERS = {
     }
     // Thread the transport principal so free-worktree audit comments name the
     // caller rather than system:stop (POD-1344).
-    return await ctx.sessions.stopSession({ ...input, principal: ctx.principal })
+    return await ctx.machineSessions.stopSession({ ...input, principal: ctx.principal })
   },
 
   /**
@@ -1203,7 +1214,7 @@ export const SESSION_COMMAND_HANDLERS = {
       pending?: true
     },
   ) => {
-    const row = await ctx.sessions.sessionById(input.sessionId)
+    const row = await ctx.deps.sessionRow(input.sessionId)
     // Files into an EXISTING session are input to it, which only its own human
     // may give (design §2.3, POD-6283); another person's answers as unknown.
     if (row && !(await ctx.target(input.sessionId, 'sessions.uploadImage'))) {
@@ -1241,19 +1252,12 @@ export const SESSION_COMMAND_HANDLERS = {
       return { path: '', attachment }
     }
 
-    if (agentDriven) {
-      const staged = await ctx.deps.stageAttachment({
-        sessionId: input.sessionId,
-        source: {
-          bytes: new Uint8Array(Buffer.from(input.dataBase64, 'base64')),
-          filename: input.filename,
-          mediaType: input.mimeType,
-        },
-      })
-      if ('reason' in staged) return { refusal: staged }
-      return { path: staged.path, attachment: staged }
-    }
-    return await ctx.deps.placeShellImage(input)
+    // A shell's file is placed on its machine by a command (`upload.place`). Its refusal is
+    // answered field by field: the route's answer names no daemon type (the api types).
+    const placed = await ctx.deps.placeShellImage(input)
+    if (!('refusal' in placed)) return { path: placed.path }
+    const { reason, detail } = placed.refusal
+    return { refusal: { reason, ...(detail === undefined ? {} : { detail }) } }
   },
 } satisfies Record<keyof typeof sessionCommandPlane.defs, Handler>
 
@@ -1326,20 +1330,21 @@ export async function dispatchSessionCommand<K extends SessionCommandKey>(
   // the lifecycle commands' run command, not to this receipt.
   const mutationId = (input as { mutationId?: unknown }).mutationId
   const run = async () =>
+    // The handlers' answers differ by command; the cast below names this command's.
     (
-      await ctx.deps.mutations.applyUnfenced(
+      await ctx.deps.mutations.applyUnfenced<unknown>(
         typeof mutationId === 'string'
           ? scopedMutationId(ctx.principal, asMutationId(mutationId))
           : undefined,
         name,
-        () => handler(ctx, input),
+        async () => await handler(ctx, input),
       )
     ).value as Awaited<SessionCommandResult<K>>
   // THE COMMAND'S SESSION IS RESIDENT WHILE IT RUNS (POD-6160 D2f): a parked
   // session is restored from its row for the command, gates included, and may
   // leave memory again once the command has settled.
   const sessionId = (input as { sessionId?: unknown }).sessionId
-  const residency = ctx.deps.sessions().residency
+  const residency = ctx.machine?.residency
   return typeof sessionId === 'string' && residency
     ? await residency.withSession(sessionId as SessionId, name, run)
     : await run()

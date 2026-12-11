@@ -92,6 +92,7 @@ async function serverModules() {
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { NO_TARGET } = await import('../apps/server/src/modules/sync-write/registry')
+  const { declareEffectKind } = await import('../apps/server/src/modules/effects/declared-kinds')
   const probes = await import('../apps/server/src/store/executor/statement-probe')
   const { workspaceWriteMetrics } = await import(
     '../apps/server/src/store/executor/workspace-write-metrics'
@@ -105,6 +106,7 @@ async function serverModules() {
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
+    declareEffectKind,
     probes,
     workspaceWriteMetrics,
   }
@@ -123,9 +125,17 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
+    declareEffectKind,
     probes,
     workspaceWriteMetrics,
   } = modules
+  // The measured effect kind: declared once per worker process, beside the server's table.
+  declareEffectKind({
+    kind: 'measurement.write',
+    input: z.object({ n: z.number() }),
+    target: async () => NO_TARGET,
+    deadlineMs: 600_000,
+  })
   type Registry = Awaited<ReturnType<typeof SessionRegistry.create>>
   type Store = InstanceType<typeof SessionStore>
   const contexts: {
@@ -219,9 +229,6 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       if (!effects) throw new Error('effects module was not composed')
       effects.executors.register({
         kind: 'measurement.write',
-        input: z.object({ n: z.number() }),
-        target: async () => NO_TARGET,
-        deadlineMs: 600_000,
         run: async () => ({ status: 'succeeded' }),
       })
 

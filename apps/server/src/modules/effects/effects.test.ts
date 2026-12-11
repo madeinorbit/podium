@@ -13,6 +13,11 @@ import type { SyncSubmitReply } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import {
+  EFFECT_RETENTION_MS,
+  EffectsRunner,
+  SYSTEM_EFFECT_RETENTION_MS,
+} from '../../live/effects-runner'
 import type { EffectsModule } from '../../relay'
 import type { SessionStore } from '../../store'
 import { settledEffects } from '../../test-support/effects'
@@ -20,14 +25,30 @@ import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
+import { declareEffectKind } from './declared-kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from './registry'
-import { EFFECT_RETENTION_MS, EffectsRunner, SYSTEM_EFFECT_RETENTION_MS } from './runner'
 
 afterEach(() => disposeOracles())
 
 const KIND = 'test.echo'
+const READY_KIND = 'test.ready'
 const Input = z.object({ text: z.string() })
 type Input = z.infer<typeof Input>
+
+// The test's kinds, declared beside the static table (`declared-kinds.ts`): their request half.
+declareEffectKind<Input>({
+  kind: KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+  publish: (input) => ({ length: input.text.length }),
+})
+declareEffectKind<Input>({
+  kind: READY_KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+})
 
 interface Harness {
   readonly o: Oracle
@@ -53,10 +74,6 @@ async function harness(): Promise<Harness> {
   if (effects === undefined) throw new Error('the composed server has no effects module')
   const executor: EffectExecutor<Input> = {
     kind: KIND,
-    input: Input,
-    target: async () => NO_TARGET,
-    deadlineMs: 60_000,
-    publish: (input) => ({ length: input.text.length }),
     run: async (ctx) => {
       h.runs.push(ctx.record.id)
       return await h.outcome(ctx)
@@ -501,16 +518,11 @@ describe('an executor that throws', () => {
 })
 
 describe('an executor that is not ready yet (POD-6398)', () => {
-  const READY_KIND = 'test.ready'
-
   async function readyHarness() {
     const h = await harness()
     const state = { ready: false, runs: [] as string[] }
     h.effects.executors.register<Input>({
       kind: READY_KIND,
-      input: Input,
-      target: async () => NO_TARGET,
-      deadlineMs: 60_000,
       ready: () => state.ready,
       run: async (ctx) => {
         state.runs.push(ctx.record.id)

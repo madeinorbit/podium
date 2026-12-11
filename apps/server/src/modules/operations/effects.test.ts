@@ -16,15 +16,21 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { EffectsRunner } from '../../live/effects-runner'
 import type { EffectsModule } from '../../relay'
 import { settledEffects } from '../../test-support/effects'
+import { declareEffectKind } from '../effects/declared-kinds'
 import { EffectExecutorRegistry } from '../effects/registry'
-import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
-import { type OperationStartPlan, operationEffectExecutor, operationIdForEffect } from './effects'
+import {
+  OPERATION_EFFECT_DEADLINE_MS,
+  type OperationStartPlan,
+  operationEffectExecutor,
+  operationIdForEffect,
+} from './effects'
 import { OperationEngine, systemOperationClock } from './engine'
 import type { OperationKindDefinition, StepOutcome } from './kinds'
 
@@ -34,6 +40,14 @@ const EFFECT_KIND = 'test.operation'
 const OPERATION_KIND = 'test-op'
 const Input = z.object({ label: z.string() })
 type Input = z.infer<typeof Input>
+
+// The test's effect kind, declared beside the static table (`declared-kinds.ts`).
+declareEffectKind<Input>({
+  kind: EFFECT_KIND,
+  input: Input,
+  target: async () => NO_TARGET,
+  deadlineMs: OPERATION_EFFECT_DEADLINE_MS,
+})
 
 interface Harness {
   readonly o: Oracle
@@ -73,8 +87,6 @@ function executorOver(engine: OperationEngine, h: Pick<Harness, 'prepare'>) {
   return operationEffectExecutor<Input, { label: string }>(engine, {
     kind: EFFECT_KIND,
     operationKind: OPERATION_KIND,
-    input: Input,
-    target: async () => NO_TARGET,
     prepare: async (_record, input) => h.prepare(input),
   })
 }

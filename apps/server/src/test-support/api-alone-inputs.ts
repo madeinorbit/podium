@@ -62,6 +62,7 @@ export const API_ALONE_ISSUES = [
   'duplicate',
   'canonical',
   'record',
+  'stop',
 ] as const
 export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
 
@@ -76,6 +77,7 @@ export const ISSUES_WITH_A_SESSION: readonly ApiAloneIssue[] = [
   'superseded',
   'duplicate',
   'record',
+  'stop',
 ]
 
 /** The stamp of the seeded agent offers. */
@@ -767,4 +769,96 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     { name: 'a notice that is not there', input: () => ({ id: 'ntc_api_alone_absent' }) },
   ],
   'sync:notices.markAllRead': [{ name: 'every notice', input: () => ({}) }],
+  // THE SESSION COMMANDS CREATED FROM ROWS (POD-8161): each writes rows and a record or a
+  // machine command in its request, and the machine process runs what it wrote. The fixture
+  // daemon answers no command, so a case is one whose answer does not wait on the daemon: a
+  // start answers once its record's run has written the session and its run command.
+  'trpc:sessions.create': [
+    {
+      // Outside a repository: in one, the start files a draft task whose id each world mints,
+      // which every later issue read would show.
+      name: 'an agent on the machine, outside a repository',
+      input: ({ machineId }) => ({
+        agentKind: 'claude-code',
+        cwd: '/srv/scratch',
+        machineId,
+        mutationId: 'mut_api_alone_session_create',
+      }),
+    },
+  ],
+  'trpc:sessions.resume': [
+    {
+      name: 'a conversation on a machine that is not there',
+      input: () => ({
+        agentKind: 'claude-code',
+        cwd: '/srv/repo',
+        resume: { kind: 'session-id', value: 'conv-api-alone-absent' },
+        conversationId: 'conv-api-alone-absent',
+        machineId: 'mach-api-alone-absent',
+        mutationId: 'mut_api_alone_session_resume',
+      }),
+    },
+  ],
+  'trpc:sessions.continue': [
+    { name: 'a running agent whose turn did not error', input: ({ sessionId }) => ({ sessionId }) },
+    { name: 'a session that does not exist', input: () => ({ sessionId: ABSENT_SESSION }) },
+  ],
+  'trpc:sessions.switchCredential': [
+    {
+      name: "to the harness's own login it already runs on",
+      input: ({ sessionId }) => ({ sessionId, credentialId: null, whenBusy: 'wait' }),
+    },
+    {
+      name: 'a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, credentialId: null, whenBusy: 'wait' }),
+    },
+  ],
+  'trpc:sessions.uploadImage': [
+    {
+      name: "an agent session's file, held on the server",
+      input: ({ sessionId }) => ({
+        sessionId,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        dataBase64: Buffer.from('api-alone image').toString('base64'),
+      }),
+    },
+    {
+      name: "a new task's file, held for its create",
+      input: () => ({
+        sessionId: ABSENT_SESSION,
+        filename: 'draft.png',
+        mimeType: 'image/png',
+        dataBase64: Buffer.from('api-alone draft').toString('base64'),
+        pending: true,
+      }),
+    },
+  ],
+  'trpc:sessions.answerAskUserQuestion': [
+    {
+      name: 'a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, skip: true }),
+    },
+  ],
+  'trpc:shells.forWorktree': [
+    {
+      name: "the dock's shell of a worktree, on the machine",
+      input: ({ machineId }) => ({ worktreePath: '/srv/repo', machineId }),
+    },
+    {
+      name: 'a machine that is not there',
+      input: () => ({ worktreePath: '/srv/repo', machineId: 'mach-api-alone-absent' }),
+    },
+  ],
+  // The person's Concertmaster writes, on rows (POD-8161): the feature is off in the fixture.
+  'sync:concertmaster.assign': [
+    { name: 'the feature is off', input: ({ sessionId }) => ({ sessionId, on: true }) },
+    {
+      name: 'a session that does not exist',
+      input: () => ({ sessionId: ABSENT_SESSION, on: true }),
+    },
+  ],
+  // An issue's stop is an effect record, created on rows now that the kinds are data (POD-8161);
+  // its run stops the issue's session by row (POD-8156).
+  'trpc:issues.stop': [byId('stop', 'issue_stop')],
 }

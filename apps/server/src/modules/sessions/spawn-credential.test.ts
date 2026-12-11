@@ -29,6 +29,7 @@ import {
 } from '@podium/model'
 import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { openDatabase } from '@podium/runtime/sqlite'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type DaemonLink, daemonLinkFactsOf } from '../../gateway/daemon-link-kind'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
@@ -616,6 +617,41 @@ describe('a wake', () => {
     expect(runCommandsSent(daemon, sessionId)).toEqual([])
     expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
     expect((await reg.modules.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated')
+  })
+
+  // POD-8161 acceptance 5a: an api process switches the credential on the row; the run's
+  // hand-over meets it before the follower does (here the follower is never told: the write
+  // leaves no change). The run reads the row's credential, never the resident copy's.
+  it('a credential written on the row before the follower learns it is the one each run starts on, 20 of 20', async () => {
+    const store = await openTestStore(':memory:')
+    const a = await credential(store, { type: 'openai.api-key', secret: FAKE_A })
+    const b = await credential(store, { type: 'openai.api-key', secret: FAKE_B })
+    await setDefault(store, 'codex', a)
+    const { reg, daemon } = await makeRegistry(store)
+    const sessionId = await hibernated(reg, 'codex')
+    const machineId = store.hostMachine!.id
+    for (let run = 0; run < 20; run++) {
+      const [credentialId, secret] = run % 2 === 0 ? [b, FAKE_B] : [a, FAKE_A]
+      await seedRows(
+        store,
+        async () =>
+          await store.sessions.updateColumns(fixtureWriteScope(), sessionId, { credentialId }, {}),
+      )
+      const { result, frames } = await wake(reg, daemon, sessionId)
+      expect(result).toMatchObject({ ok: true })
+      expect(frames).toHaveLength(1)
+      expect(delivered(frames[0])).toEqual({ OPENAI_API_KEY: secret })
+      await reg.gateway.routeDaemonFrame(machineId, {
+        type: 'bind',
+        sessionId,
+        cmd: 'codex',
+        cwd: '/proj',
+        agentKind: 'codex',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await runEnded(reg, sessionId)
+      expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    }
   })
 
   it('a credential removed after the hand-over refuses the start material, and its key is never sent', async () => {

@@ -17,7 +17,7 @@ import type { WorkspaceId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { syncServerTables } from '../migrations/sync-server-tables'
-import type { EffectExecutorRegistry } from '../modules/effects/registry'
+import type { EffectPublication } from '../modules/effects/published-input'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { AutomationsRepository } from '../store/automations'
 import { CheckoutsRepository } from '../store/checkouts'
@@ -52,7 +52,7 @@ const unsupported = (): never => {
 
 /** What the reads are for: the explicitly bound workspace, effects and the clock. */
 export interface RecordReadsOptions {
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
+  readonly effectExecutors: EffectPublication
   readonly now?: () => number
   readonly workspaceId: WorkspaceId
 }

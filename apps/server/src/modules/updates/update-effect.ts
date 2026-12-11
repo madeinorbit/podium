@@ -20,10 +20,9 @@
  */
 
 import { z } from 'zod'
-import type { HostMachine } from '../../host-machine'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutorRegistry } from '../effects/registry'
-import type { EffectsRunner } from '../effects/runner'
-import { operationEffectExecutor } from '../operations/effects'
+import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
 import { notAvailableOnThisServer, UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { NO_TARGET } from '../sync-write/registry'
@@ -56,11 +55,29 @@ export interface UpdateEffects {
   handPorts(recordId: string, ports: UpdateStartPorts): () => void
 }
 
+/**
+ * The `server.update` kind's request half (POD-8161): an administrator, on the server's own
+ * machine (the store's host machine, the same in every process of the workspace).
+ */
+export const serverUpdateKind = defineEffectKind<UpdateEffectInput>({
+  kind: UPDATE_EFFECT_KIND,
+  input: UpdateEffectInput,
+  deadlineMs: OPERATION_EFFECT_DEADLINE_MS,
+  target: async (target, principal) =>
+    principal.kind === 'user' && principal.capability.role === 'admin' && target.kind === 'machine'
+      ? NO_TARGET
+      : undefined,
+  admit: async (_input, target, _principal, ctx) =>
+    ctx.store.hostMachine !== null && target.id === ctx.store.hostMachine.id
+      ? undefined
+      : { kind: 'invalid', details: ['target'] },
+})
+
 export function registerUpdateEffect(deps: {
   readonly executors: EffectExecutorRegistry
-  readonly runner: Pick<EffectsRunner, 'poke'>
+  /** The machine process's runner: a record that waited for the ports runs at once. */
+  readonly runner: { poke(kind: string): Promise<unknown> }
   readonly engine: OperationEngine
-  readonly hostMachine: HostMachine
   /**
    * Whether this server has the installation's services (POD-8148): the `update` operation
    * kind is registered only with them. Without them a record fails with
@@ -77,17 +94,6 @@ export function registerUpdateEffect(deps: {
     operationEffectExecutor<UpdateEffectInput, UpdateOperationContext>(deps.engine, {
       kind: UPDATE_EFFECT_KIND,
       operationKind: UPDATE_OPERATION_KIND,
-      input: UpdateEffectInput,
-      target: async (target, principal) =>
-        principal.kind === 'user' &&
-        principal.capability.role === 'admin' &&
-        target.kind === 'machine'
-          ? NO_TARGET
-          : undefined,
-      admit: async (_input, target) =>
-        deps.hostMachine !== null && target.id === deps.hostMachine.id
-          ? undefined
-          : { kind: 'invalid', details: ['target'] },
       ready: (record) => !deps.installed || portsFor(record.id) !== undefined,
       prepare: async (record, input) => {
         if (!deps.installed) return { refused: notAvailableOnThisServer('A server update') }

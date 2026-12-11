@@ -23,6 +23,7 @@ import { TRPCError } from '@trpc/server'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
 import { WRITER_NO_LONGER_ALLOWED } from '../effects/writer'
 import { cancelMachineCommand, getMachineCommand } from '../machine-commands'
@@ -511,31 +512,39 @@ export class ApprovalService {
     return outcome
   }
 
-  /** The `approval` effect kind: the record is the request (see the header). */
+  /** The `approval` kind's run half: the approved operation (see the header). */
   executor(): EffectExecutor<ApprovalEffectInput> {
     return {
       kind: APPROVAL_EFFECT_KIND,
-      input: ApprovalEffectInput,
-      // A request is written with no deadline: it waits for its person as long as it takes.
-      deadlineMs: null,
-      // Nobody creates one through `effects.create`: an agent asks with
-      // `podium approval` (`approvals.request`).
-      target: async () => undefined,
-      admit: async () => ({
-        kind: 'unauthorized',
-        message: 'an approval is requested with `podium approval`',
-      }),
-      onRecord: async (record, principal): Promise<SyncWriteTarget> =>
-        (await this.mayDecide(record, principal)) ? NO_TARGET : undefined,
-      gate: {
-        decide: async (ctx, record, decision, revision) =>
-          await this.decide(ctx, record, decision, revision),
-      },
-      // An approved operation on a machine: its machine command settles it (POD-8076).
-      settledByCommand: (record) => settledByMachineCommand(record),
-      cancel: async (_ctx, record) => await this.withdraw(record),
       run: async (ctx) => await this.run(ctx),
       recover: async (ctx) => await this.recover(ctx),
     }
   }
 }
+
+/**
+ * The `approval` kind's request half (POD-8161): who may decide, the decision, and the
+ * withdrawal, through the api services' approvals in any process.
+ */
+export const approvalKind = defineEffectKind<ApprovalEffectInput>({
+  kind: APPROVAL_EFFECT_KIND,
+  input: ApprovalEffectInput,
+  // A request is written with no deadline: it waits for its person as long as it takes.
+  deadlineMs: null,
+  // Nobody creates one through `effects.create`: an agent asks with `podium approval`
+  // (`approvals.request`).
+  target: async () => undefined,
+  admit: async () => ({
+    kind: 'unauthorized',
+    message: 'an approval is requested with `podium approval`',
+  }),
+  onRecord: async (record, principal, ctx): Promise<SyncWriteTarget> =>
+    (await ctx.services.approvals.mayDecide(record, principal)) ? NO_TARGET : undefined,
+  gate: {
+    decide: async (sync, record, decision, revision, ctx) =>
+      await ctx.services.approvals.decide(sync, record, decision, revision),
+  },
+  // An approved operation on a machine: its machine command settles it (POD-8076).
+  settledByCommand: (record) => settledByMachineCommand(record),
+  cancel: async (_sync, record, ctx) => await ctx.services.approvals.withdraw(record),
+})

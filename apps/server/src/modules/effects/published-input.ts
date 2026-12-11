@@ -13,7 +13,6 @@
  */
 
 import { commandStatusOf } from '@podium/protocol/command-status'
-import type { EffectExecutorRegistry } from './registry'
 
 type Stored = Record<string, unknown>
 
@@ -182,17 +181,13 @@ export function commandRecordInput(kind: string, input: unknown): unknown {
   }
 }
 
-/** A kind's rule as its executor declares it (`EffectExecutor.publish`). */
-export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) => unknown {
-  return (input) => publish(EFFECT_PUBLISHED_INPUT[kind], input as Stored)
-}
-
 /**
- * THE KINDS A SERVER SERVES (POD-7766), as data: every executor the relay registers, and
- * nothing else (each family registers its executors unconditionally). A process that builds
- * no relay and serves `kindTokens` (the Sync process) reads its effect digest from this list;
- * `server-effects.test.ts` holds it equal to a composed server's registry, so a new kind that
- * is not added here fails that test instead of moving every client app's token apart.
+ * THE KINDS A SERVER SERVES (POD-7766), as data: every kind of the static table (`EFFECT_KINDS`,
+ * `kind-table.ts`), whose executors the machine process registers. A process that builds no
+ * relay and serves `kindTokens` (the Sync process) reads its effect digest from this list;
+ * `published-input.test.ts` holds it equal to the table and `server-effects.test.ts` to a composed
+ * machine process's registry, so a new kind that is not added here fails those tests instead of
+ * moving every client app's token apart.
  */
 export const SERVED_EFFECT_KINDS: readonly string[] = [
   'approval',
@@ -217,21 +212,23 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'session.launch',
 ]
 
+/** How each served kind publishes its stored input: by its rule above, or whole (no `publish`). */
+export interface EffectPublication {
+  get(kind: string): { readonly kind: string; publish?(input: Stored): unknown } | undefined
+}
+
 /**
- * The publication of a process that holds no executors (the sync worker):
- * `served` are the kinds the server registered, and each publishes by its
- * rule above or whole.
+ * The publication of the kinds `served`, each by its rule above or whole: the same data in every
+ * process (POD-8161: no process reads a kind's publication from an executor).
  */
-export function effectPublication(served: Iterable<string>): Pick<EffectExecutorRegistry, 'get'> {
+export function effectPublication(served: Iterable<string>): EffectPublication {
   const kinds = new Set(served)
   const rules: Readonly<Record<string, PublicationRule | undefined>> = EFFECT_PUBLISHED_INPUT
   return {
     get: (kind) => {
       if (!kinds.has(kind)) return undefined
       const rule = rules[kind]
-      return (
-        rule === undefined ? { kind } : { kind, publish: (input: Stored) => publish(rule, input) }
-      ) as ReturnType<EffectExecutorRegistry['get']>
+      return rule === undefined ? { kind } : { kind, publish: (input) => publish(rule, input) }
     },
   }
 }

@@ -44,6 +44,8 @@ export const targetRowOf = (row: SessionRow): SessionTargetRow =>
     status: row.status,
     archived: row.archived,
     agentKind: row.agentKind,
+    // As the session's record says it (`session-record.ts`): a resume reference is held.
+    ...(row.resumeKind && row.resumeValue ? { resumable: true } : {}),
   }) as SessionTargetRow
 
 /** The session gate's reads, on rows: the owner, the session, a prefix, the issue index. */

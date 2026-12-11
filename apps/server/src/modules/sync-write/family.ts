@@ -31,6 +31,7 @@ import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { AnyDerivedCommand, FamilyState, MutationProcedures } from '../derived-family'
 import { sessionStatePrincipalFor } from '../sessions/session-state/registry'
 import { syncRoute } from '../write-routes/sync'
@@ -165,6 +166,8 @@ export interface SyncFamilyDeps {
   modules(): RegistryModules
   /** The workspace's database services (`api-services.ts`). */
   services(): ApiServices
+  /** The workspace's rows: the session plane's gate reads them (POD-8161). */
+  store(): SessionStore
   roleOf(user: UserId): Promise<UserRole | undefined>
 }
 

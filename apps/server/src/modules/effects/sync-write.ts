@@ -5,7 +5,7 @@
  * `@podium/commands` `effects/contracts.ts`). The entry point runs every common
  * step; this file supplies, per command, the target and the write:
  *
- *  - TARGET: the executor kind's own live check on what the effect acts on. For
+ *  - TARGET: the kind's own check on what the effect acts on, from rows (`kinds.ts`). For
  *    cancel and dismiss it is asked again of the stored record's target, so
  *    whoever may ask for the effect may also call it off. A kind this server does
  *    not serve, and a record the caller cannot see, refuse alike (no oracle).
@@ -77,7 +77,7 @@ import type {
   SyncWriteRegistry,
   SyncWriteTarget,
 } from '../sync-write/registry'
-import { type EffectExecutorRegistry, effectDeadlineAt } from './registry'
+import { type EffectKindContext, type EffectKinds, effectDeadlineAt } from './kinds'
 
 export type EffectCommandRepository = Pick<
   EffectsRepository,
@@ -100,7 +100,13 @@ const resultOf = (row: EffectRow): EffectCommandResult => ({
 
 export interface EffectCommandDeps {
   readonly repo: EffectCommandRepository
-  readonly executors: Pick<EffectExecutorRegistry, 'get'>
+  /**
+   * The effect kinds' request halves (POD-8161): the static table (`kind-table.ts`) in every
+   * process, or a test's own. No executor is asked anything here.
+   */
+  readonly effectKinds: EffectKinds
+  /** What a kind's request half reads, built when first asked (the services wire it last). */
+  readonly kindContext: () => EffectKindContext
   readonly now: () => number
   /** The workspace's store: a machine command's record is created and cancelled with it. */
   readonly store: SessionStore
@@ -146,7 +152,7 @@ function stageStep(
   deps: EffectCommandDeps,
   input: EffectsCreateInput,
 ): (() => Promise<undefined>) | undefined {
-  if (deps.executors.get(input.kind) !== undefined) return undefined
+  if (deps.effectKinds.get(input.kind) !== undefined) return undefined
   const status = statusOf(deps, input.kind)
   if (status?.request?.stage === undefined) return undefined
   return async () => {
@@ -220,16 +226,19 @@ const requestContext = <T extends object = object>(
  * caller may not act on and for one that does not exist alike.
  */
 export async function effectRecordTarget(
-  deps: Pick<EffectCommandDeps, 'repo' | 'executors' | 'kinds' | 'store' | 'modules'>,
+  deps: Pick<
+    EffectCommandDeps,
+    'repo' | 'effectKinds' | 'kindContext' | 'kinds' | 'store' | 'modules'
+  >,
   row: EffectRow | undefined,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
   if (row === undefined || row.deletedAt !== undefined) return undefined
   if (row.machineId !== undefined) return await commandRecordTarget(deps, row, principal)
-  const executor = deps.executors.get(row.kind)
-  if (executor === undefined) return undefined
-  if (executor.onRecord !== undefined) return await executor.onRecord(row, principal)
-  return await executor.target(row.target, principal)
+  const kind = deps.effectKinds.get(row.kind)
+  if (kind === undefined) return undefined
+  if (kind.onRecord !== undefined) return await kind.onRecord(row, principal, deps.kindContext())
+  return await kind.target(row.target, principal, deps.kindContext())
 }
 
 /** What the kind decides about the caller and this record's target. */
@@ -416,15 +425,15 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
   registry.register({
     contract: effectsCreateContract,
     target: async (input: EffectsCreateInput, ctx) => {
-      const executor = deps.executors.get(input.kind)
-      if (executor === undefined) {
+      const kind = deps.effectKinds.get(input.kind)
+      if (kind === undefined) {
         // A machine command a person may ask for (POD-8015); any other kind refuses alike.
         const request = statusOf(deps, input.kind)?.request
         return request === undefined
           ? undefined
           : await request.allowed(input.target, ctx.principal, requestContext(deps))
       }
-      return await executor.target(input.target, ctx.principal)
+      return await kind.target(input.target, ctx.principal, deps.kindContext())
     },
     // A request that carries bytes stores them before the unit of work (POD-8060).
     beforeWrite: (_ctx, input: EffectsCreateInput) => stageStep(deps, input),
@@ -438,13 +447,13 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
     },
     handle: async (ctx, input: EffectsCreateInput): Promise<EffectCommandResult> => {
       const status = statusOf(deps, input.kind)
-      if (deps.executors.get(input.kind) === undefined && status !== undefined) {
+      const kind = deps.effectKinds.get(input.kind)
+      if (kind === undefined && status !== undefined) {
         return await createCommandRecord(deps, ctx, input, status)
       }
-      const executor = deps.executors.get(input.kind)
-      // The target step found it; a registry does not lose a kind in between.
-      if (executor === undefined) throw new SyncWriteRefused({ kind: 'unauthorized' })
-      const parsed = executor.input.safeParse(input.input)
+      // The target step found it; the table does not lose a kind in between.
+      if (kind === undefined) throw new SyncWriteRefused({ kind: 'unauthorized' })
+      const parsed = kind.input.safeParse(input.input)
       if (!parsed.success) {
         throw new SyncWriteRefused({
           kind: 'invalid',
@@ -453,7 +462,12 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
           ],
         })
       }
-      const refusal = await executor.admit?.(parsed.data, input.target, ctx.principal)
+      const refusal = await kind.admit?.(
+        parsed.data,
+        input.target,
+        ctx.principal,
+        deps.kindContext(),
+      )
       if (refusal !== undefined) throw new SyncWriteRefused(refusal)
       if ((await deps.repo.get(input.id)) !== undefined) {
         throw new SyncWriteRefused({ kind: 'conflict' })
@@ -467,7 +481,7 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
             kind: input.kind,
             target: input.target,
             input: parsed.data,
-            deadlineAt: effectDeadlineAt(now, input.deadlineMs ?? executor.deadlineMs),
+            deadlineAt: effectDeadlineAt(now, input.deadlineMs ?? kind.deadlineMs),
             createdBy: onBehalfOfUser(ctx.principal),
             actor: attributionOf(ctx.principal).actor,
           },
@@ -487,9 +501,9 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
       const record = await deps.repo.get(input.id)
       if (record?.machineId !== undefined) return await cancelCommandRecord(deps, ctx, record)
       // A kind that answers a cancel itself (an approved machine operation, POD-8076).
-      const own = record === undefined ? undefined : deps.executors.get(record.kind)?.cancel
+      const own = record === undefined ? undefined : deps.effectKinds.get(record.kind)?.cancel
       if (record !== undefined && own !== undefined) {
-        const answered = await own(ctx, record)
+        const answered = await own(ctx, record, deps.kindContext())
         if (answered !== undefined) return resultOf(answered)
       }
       // Already ended, or already asked: nothing to change, and that is not a refusal.

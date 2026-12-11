@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { asMutationId, mintDeviceId, SESSION_INTERRUPT_KIND, type SessionId } from '@podium/model'
 import type { CommandPrincipal } from '../../command-principal'
-import type { RegistryModules } from '../../relay'
+import type { RecordServices } from '../effects/record-services'
 
 /**
  * How long the old route waits for the stop's record to end. A stop still interrupting after
@@ -34,12 +34,12 @@ export const NO_TURN_RUNNING = 'no turn is running'
  * `{ ok: false, reason }` shape.
  */
 export async function interruptThroughEffect(
-  modules: RegistryModules,
+  /** The api services: the record is created and read on rows, in any process (POD-8161). */
+  modules: RecordServices,
   principal: CommandPrincipal,
   input: { sessionId: SessionId; messageId?: string },
 ): Promise<InterruptOutcome> {
   const effects = modules.effects
-  if (effects === undefined) throw new Error('sessions.interrupt: no effects module is composed')
   if (principal.kind === 'system') return { ok: false, reason: 'unknown session' }
   const id = mintDeviceId('eff_')
   const { reply, cause } = await modules.syncWrite.submitDetailed(

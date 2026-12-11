@@ -13,6 +13,8 @@ import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import { registerAgentProfileRecord } from '../agent-profiles/records'
+import { effectKinds } from '../effects/kind-table'
+import type { EffectKindContext } from '../effects/kinds'
 import { registerSubscriptionRecord } from '../issues/subscription-record'
 import { sessionStatePrincipalFor } from '../sessions/session-state/registry'
 import { registerInstancePreferencesRecord } from '../settings/instance-record'
@@ -32,6 +34,8 @@ export interface RecordCommandDeps {
   store(): Pick<SessionStore, 'sessions' | 'users' | 'settings'>
   /** The workspace's api services (POD-8186): a session's name label is a row write. */
   services(): ApiServices
+  /** What an effect kind's request half reads (POD-8161): a gated record's decision. */
+  kindContext(): EffectKindContext
 }
 
 export function registerRecordCommands(registry: SyncWriteRegistry, deps: RecordCommandDeps): void {
@@ -56,7 +60,11 @@ export function registerRecordCommands(registry: SyncWriteRegistry, deps: Record
           asSessionId(sessionId),
         )),
   })
-  registerEffectRecord(registry, deps)
+  registerEffectRecord(registry, {
+    get: async (id) => await deps.services().effects.get(id),
+    effectKinds,
+    kindContext: deps.kindContext,
+  })
   // Agent profiles, trigger subscriptions and workflow bindings (POD-6676).
   registerAgentProfileRecord(registry, deps)
   registerSubscriptionRecord(registry, {

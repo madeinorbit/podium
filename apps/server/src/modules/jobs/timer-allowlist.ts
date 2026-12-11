@@ -99,11 +99,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: checkpoint versions seen by this process’s client sockets.',
   },
   {
-    file: 'modules/effects/runner.ts',
-    name: 'defaultEvery:timer',
-    reason: 'owned by POD-7294: durable effect recovery replaces the sweep.',
-  },
-  {
     file: 'modules/jobs/runner.ts',
     name: 'JobRunner.startOutside:this.summaryTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',

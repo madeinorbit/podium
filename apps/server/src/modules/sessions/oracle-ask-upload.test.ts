@@ -85,7 +85,8 @@ const uploads = (frames: readonly ControlMessage[]): UploadPlaceCommandBody[] =>
   )
 
 function shortenUploadWait(o: Awaited<ReturnType<typeof makeOracle>>) {
-  o.reg.modules.shellImageUploads = shellImageUploads({
+  // The api services' uploader: every request reaches it there (POD-8161).
+  ;(o.reg.services as { shellImageUploads: unknown }).shellImageUploads = shellImageUploads({
     store: o.store,
     waitMs: 25,
     submit: async (principal, input) =>

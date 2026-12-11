@@ -11,6 +11,7 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import type { EffectsRunner } from '../../live/effects-runner'
 import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
 import { testStoreEngine } from '../../test-support/pg-test-database'
@@ -26,11 +27,19 @@ import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
-import type { EffectsRunner } from './runner'
+import { declareEffectKind } from './declared-kinds'
 
 afterEach(() => disposeOracles())
 
 const KIND = 'test.count'
+
+// The test's kind, declared beside the static table (`declared-kinds.ts`): its request half.
+declareEffectKind({
+  kind: KIND,
+  input: z.object({ n: z.number() }),
+  target: async () => NO_TARGET,
+  deadlineMs: 60_000,
+})
 
 const COMPLETE_RUN: EngineStatementCounts = {
   sqlite: 31,
@@ -60,9 +69,6 @@ async function fixture(size: number): Promise<Fixture> {
   if (effects === undefined) throw new Error('no effects module')
   effects.executors.register({
     kind: KIND,
-    input: z.object({ n: z.number() }),
-    target: async () => NO_TARGET,
-    deadlineMs: 60_000,
     run: async () => ({ status: 'succeeded' }),
   })
   // `size` other records on the same target, ended and still on the feed.

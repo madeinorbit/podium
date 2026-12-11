@@ -21,13 +21,17 @@
 
 import type { SessionId } from '@podium/model'
 import type { CommandPrincipal } from '../../command-principal'
-import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { asSyncCommand } from '../../plain-command-scope'
 import type { FamilyState } from '../derived-family'
 import { definePlainFamily } from '../plain-command/declare'
-import { lifecycleEditsFor } from '../sessions/command-ctx'
 import { commandSessionTarget } from '../sessions/command-plane'
-import { asyncSessionIssueAccess } from '../sessions/session-access'
+import { lifecycleEditsFor, rowLifecycleEditParts } from '../sessions/lifecycle-edits'
+import { subjectMeta } from '../sessions/records'
+import {
+  liveSessionRow,
+  rowSessionAccess,
+  storedMachineOwnership,
+} from '../sessions/session-gate-rows'
 import { CLOUD_COMMANDS_TRPC } from './registry'
 import { CloudService, type CloudSessionProc, type CloudSourceSession } from './service'
 
@@ -43,15 +47,15 @@ const commandableAs =
   (state: FamilyState, principal: CommandPrincipal | undefined) =>
   async (sessionId: SessionId, proc: CloudSessionProc): Promise<CloudSourceSession | undefined> => {
     if (principal === undefined) return undefined
-    const sessions = state.modules.sessions
+    // From rows (POD-8161): the session's record, the stored machines and grants, any process.
     const gated = await commandSessionTarget(principal, sessionId, proc, {
-      access: {
-        sessionById: async (id) => await sessions.sessionById(id),
-        ownerOf: async (id) => (await sessions.sessionOwner(id))?.owner,
-        issues: asyncSessionIssueAccess(state.services.issues),
+      access: rowSessionAccess(state.store),
+      ownership: await storedMachineOwnership(state.store),
+      sessionById: async (id) => {
+        if ((await liveSessionRow(state.store, id)) === undefined) return undefined
+        const record = (await state.services.sessionRecords.read([id])).get(id)
+        return record === undefined ? undefined : subjectMeta(record)
       },
-      ownership: await ownershipSnapshotFromMachines(state.modules.machines),
-      sessionById: async (id) => await sessions.sessionById(id),
     })
     return gated?.row
   }
@@ -63,11 +67,11 @@ const hibernateAs =
     if (principal === undefined) throw new Error('a cloud read does not park sessions')
     const outcome = await asSyncCommand(
       async () =>
-        await lifecycleEditsFor(state.modules, principal, false).desire(
-          sessionId,
-          'hibernated',
+        await lifecycleEditsFor(
+          rowLifecycleEditParts(state.store, state.services),
+          principal,
           false,
-        ),
+        ).desire(sessionId, 'hibernated', false),
     )
     return outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason ?? 'unknown reason' }
   }

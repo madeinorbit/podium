@@ -347,8 +347,6 @@ export interface MessageDeliveryDeps {
       | { ok: boolean; queued?: boolean; reason?: string; position?: number }
       | Promise<{ ok: boolean; queued?: boolean; reason?: string; position?: number }>
   }
-  /** Server-only taxonomy fact: true for agent sessions (driver path). It is not part of the client session projection. */
-  isAgentDriven?(sessionId: SessionId): boolean
   /**
    * Legacy mailbox mirror (store.issues.addIssueMessage) — issue-addressed
    * sends dual-write so inbox/claim/pending keep working (drop with the table).

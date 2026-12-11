@@ -44,7 +44,12 @@ import { rowIssueId } from '../../test-support/session-columns'
 import { runStarted } from '../../test-support/session-run'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
-import { machinesForPrincipal, sessionCommandServices, usableRepos } from './command-ctx'
+import {
+  machineSessionPorts,
+  machinesForPrincipal,
+  sessionCommandServices,
+  usableRepos,
+} from './command-ctx'
 import {
   bindingPrincipalFor,
   createdOwnership,
@@ -181,8 +186,7 @@ async function ctxFor(
       disabledAt: null,
     })
   const deps: SessionCommandDeps = {
-    sessions: () => sessionCommandServices(modules),
-    stageAttachment: (input) => modules.sessions.runtimeGateway.stageAttachment(input),
+    ...machineSessionPorts(modules),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await modules.issues.crud.panelChatUploadsClaim(
@@ -243,7 +247,7 @@ async function ctxFor(
     ownership: opts.ownership ?? (await ownershipSnapshotFromMachines(modules.machines)),
     mutations: modules.mutations,
   }
-  return new SessionCommandCtx(deps, principal)
+  return new SessionCommandCtx(deps, principal, undefined, sessionCommandServices(modules))
 }
 
 describe('held chat uploads (POD-2148)', () => {
@@ -1583,10 +1587,14 @@ describe('session id prefix (POD-4536)', () => {
     }
     return new SessionCommandCtx(
       {
-        sessions: () => ({ sessionById: rowFor }) as never,
-        stageAttachment: async () => {
+        sessionRow: async (id) => (await rowFor(id)) as never,
+        continueSession: async () => {
           throw new Error('unused')
         },
+        explicitWakeSelection: async () => {
+          throw new Error('unused')
+        },
+        wakeTarget: async () => undefined,
         holdUpload: async () => {
           throw new Error('unused')
         },

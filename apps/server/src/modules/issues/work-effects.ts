@@ -52,17 +52,14 @@
  * commands here (every transport reaches it: the tRPC routes, the relay, MCP):
  * it creates the record through `sync.submit` as its caller, waits for it to
  * settle, and answers the command's old shape, or throws its old error. The old
- * command never does the work itself (POD-6603): with no daemon to run it now it
- * creates nothing and answers at once, as `sessions.create` does
- * (`refuseUnplaceable`, POD-6416): its own refusals and no-ops first, then the
- * machine refusal; these are reads. A stop, the assistant and an answer need
- * no daemon and always take the record path.
+ * command never does the work itself (POD-6603). Whether a machine is online is
+ * not asked in the request (POD-8161): with no daemon to run it now, the record
+ * waits for its machine, as a `sessions.create` record does.
  */
 
 import { randomUUID } from 'node:crypto'
 import {
   asMutationId,
-  type EffectTarget,
   type IssueId,
   type MutationId,
   mintDeviceId,
@@ -76,12 +73,15 @@ import { clientRefusalCode } from '../../client-refusal'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import {
   checkMachineUse,
+  type MachineOwnershipIndex,
   machineAccessMessage,
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import {
   agentCommandPrincipal,
@@ -89,6 +89,7 @@ import {
   writerPrincipalNow,
   writingAgentOf,
 } from '../effects/writer'
+import { storedMachineOwnership } from '../sessions/session-gate-rows'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller } from './command-ctx'
 import type { IssueEffectRunServices } from './git-effects'
@@ -232,9 +233,18 @@ function callerOf(principal: CommandPrincipal): IssueCaller | undefined {
 /** Machine USE is an explicit grant, including for admins. It is checked
  * before reachability so an invisible machine does not become an oracle. */
 async function requireIssueMachineUse(
-  modules: IssueEffectRunServices,
+  modules: Pick<IssueEffectRunServices, 'issues'>,
   caller: IssueCaller,
   issueId: string,
+  /**
+   * Where machine `use` is decided. The run's recheck: the machine process's fleet, with an
+   * implicit placement resolved there. The request's: the stored machines and grants, and only
+   * a machine the issue already names (pinned, or its profile's); an implicit placement is the
+   * run's to check (POD-8161: an api process places nothing).
+   */
+  on:
+    | { readonly ownership: () => Promise<MachineOwnershipIndex> }
+    | { readonly rows: SessionStore },
 ): Promise<void> {
   const principal = caller.principal
   const human = principal ? onBehalfOfUser(principal) : null
@@ -243,8 +253,12 @@ async function requireIssueMachineUse(
   }
   // An unstarted task can inherit a profile's machine. Check the same choice
   // its start makes, under the starting human, instead of only an explicit pin.
-  const machineId = await modules.issues.gitWorkflow.workMachine(issueId, human)
-  const ownership = await ownershipSnapshotFromMachines(modules.machines)
+  const machineId =
+    'rows' in on
+      ? await modules.issues.gitWorkflow.namedWorkMachine(issueId, human)
+      : await modules.issues.gitWorkflow.workMachine(issueId, human)
+  if (machineId === undefined) return
+  const ownership = 'rows' in on ? await storedMachineOwnership(on.rows) : await on.ownership()
   const failure = checkMachineUse(principal, machineId, ownership)
   if (failure !== undefined) {
     throw new TRPCError({
@@ -270,6 +284,41 @@ export async function effectWriterOf(
   return callerOf(principal)
 }
 
+// ---------------------------------------------------------------------------
+// The kinds' request half (POD-8161): the issue command's own scope check on the record's issue,
+// through the api services in any process. The runs are registered by the machine process.
+// ---------------------------------------------------------------------------
+
+const workKind = <In>(
+  name: 'start' | 'addSession' | 'stop' | 'refreshAssistant',
+  input: z.ZodType<In, z.ZodTypeDef, unknown>,
+) =>
+  defineEffectKind<In>({
+    kind: ISSUE_WORK_EFFECT_KIND[name],
+    input,
+    deadlineMs: ISSUE_WORK_DEADLINE_MS,
+    target: async (target, principal, ctx) => {
+      const caller = callerOf(principal)
+      if (caller === undefined || target.kind !== 'issue') return undefined
+      return await issueTarget(
+        { issues: ctx.services.issues },
+        defOf(name),
+        { id: target.id },
+        caller,
+      )
+    },
+  })
+
+export const ISSUE_WORK_KINDS = [
+  workKind('start', IssueBeginInput as unknown as z.ZodType<IssueBeginInput>),
+  workKind('addSession', IssueAddSessionInput as unknown as z.ZodType<IssueAddSessionInput>),
+  // No machine gate: it writes desired states, which the controller acts on when each session's
+  // machine is there.
+  workKind('stop', IssueStopInput as unknown as z.ZodType<IssueStopInput>),
+  // Podium's own model call: no machine.
+  workKind('refreshAssistant', Nothing as unknown as z.ZodType<object>),
+] as const
+
 export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('issue work effects: no effects module')
@@ -281,7 +330,10 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   /** Recheck explicit machine USE for the same human at the moment it runs. */
   const mayUseIssueMachine = async (record: EffectRow, caller: IssueCaller): Promise<boolean> => {
     try {
-      await requireIssueMachineUse(deps.modules(), caller, record.target.id)
+      const modules = deps.modules()
+      await requireIssueMachineUse(modules, caller, record.target.id, {
+        ownership: async () => await ownershipSnapshotFromMachines(modules.machines),
+      })
       return true
     } catch (error) {
       if (error instanceof TRPCError) return false
@@ -291,13 +343,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const sessionExists = async (id: string) =>
     await deps.modules().sessions.sessionRowExists(id as SessionId)
-
-  const targetOf =
-    (name: IssueWorkCommand) => async (target: EffectTarget, principal: CommandPrincipal) => {
-      const caller = callerOf(principal)
-      if (caller === undefined || target.kind !== 'issue') return undefined
-      return await issueTarget(deps.modules(), defOf(name), { id: target.id }, caller)
-    }
 
   /** Run one issue command's own handler as the writer, with the issue as its id. */
   const runHandler = async (
@@ -348,9 +393,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const begin: EffectExecutor<IssueBeginInput> = {
     kind: ISSUE_WORK_EFFECT_KIND.start,
-    input: IssueBeginInput as unknown as z.ZodType<IssueBeginInput>,
-    deadlineMs: ISSUE_WORK_DEADLINE_MS,
-    target: targetOf('start'),
     run: async (ctx) =>
       await spawnOnce(ctx.record, 'start', ctx.input as IssueBeginInput & { sessionId: string }),
     recover: async (ctx) => await spawnRecover(String(ctx.input.sessionId)),
@@ -358,9 +400,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const addSession: EffectExecutor<IssueAddSessionInput> = {
     kind: ISSUE_WORK_EFFECT_KIND.addSession,
-    input: IssueAddSessionInput as unknown as z.ZodType<IssueAddSessionInput>,
-    deadlineMs: ISSUE_WORK_DEADLINE_MS,
-    target: targetOf('addSession'),
     run: async (ctx) => {
       const { shell, agentKind, forceUnknownModel, credential, sessionId } = ctx.input
       return shell === true
@@ -406,11 +445,6 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const stop: EffectExecutor<IssueStopInput> = {
     kind: ISSUE_WORK_EFFECT_KIND.stop,
-    input: IssueStopInput as unknown as z.ZodType<IssueStopInput>,
-    deadlineMs: ISSUE_WORK_DEADLINE_MS,
-    target: targetOf('stop'),
-    // No machine gate: it writes desired states, which the controller acts on
-    // when each session's machine is there.
     run: async (ctx) => await stopRun(ctx.record, ctx.input),
     // Stopped and freed: done. Anything else the controller may still be acting
     // on; the person looks and stops again (a second stop is harmless).
@@ -431,12 +465,9 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
 
   const plain = (
     name: 'refreshAssistant',
-    opts: { needsMachine: boolean; recover?: EffectExecutor<object>['recover'] },
+    opts: { recover?: EffectExecutor<object>['recover'] },
   ): EffectExecutor<object> => ({
     kind: ISSUE_WORK_EFFECT_KIND[name],
-    input: Nothing as unknown as z.ZodType<object>,
-    deadlineMs: ISSUE_WORK_DEADLINE_MS,
-    target: targetOf(name),
     run: async (ctx) => {
       const caller = await writerOf(ctx.record)
       if (caller === undefined) return failed(REFUSED, WRITER_NO_LONGER_ALLOWED)
@@ -448,7 +479,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   effects.executors.register(begin)
   effects.executors.register(addSession)
   effects.executors.register(stop)
-  effects.executors.register(plain('refreshAssistant', { needsMachine: false }))
+  effects.executors.register(plain('refreshAssistant', {}))
 
   // A machine attached: its waiting records can run now rather than at the sweep.
   const kinds = new Set<string>(Object.values(ISSUE_WORK_EFFECT_KIND))
@@ -536,6 +567,8 @@ function recordInputOf(name: IssueWorkCommand, rest: Record<string, unknown>): o
 
 export function issueWorkEffectPort(deps: {
   modules(): IssueEffectRunServices
+  /** The workspace's rows: the request's machine `use` check (POD-8161). */
+  readonly store: SessionStore
 }): IssueWorkEffectPort {
   return {
     run: async (caller, name, input) => {
@@ -552,7 +585,7 @@ export function issueWorkEffectPort(deps: {
       } = (input ?? {}) as { id?: string; mutationId?: MutationId } & Record<string, unknown>
       const issueId = await issueOf(modules, caller, name, ref)
       if (name === 'cleanup') {
-        const store = modules.issues.reports.store.deps.store
+        const store = deps.store
         const row = await store.issues.getIssue(issueId)
         if (row) {
           const machineId =
@@ -570,7 +603,9 @@ export function issueWorkEffectPort(deps: {
       const kind = ISSUE_WORK_EFFECT_KIND[name]
       // Machine grants (including acknowledged shared USE) authorize execution;
       // administration and an outside-scope confirmation never supply USE.
-      if (USES_MACHINE.has(kind)) await requireIssueMachineUse(modules, caller, issueId)
+      if (USES_MACHINE.has(kind)) {
+        await requireIssueMachineUse(modules, caller, issueId, { rows: deps.store })
+      }
       // A retry of the same command (its mutationId) writes the same record,
       // when that id can be one (a device id is its kind's prefix and a UUID).
       const id =

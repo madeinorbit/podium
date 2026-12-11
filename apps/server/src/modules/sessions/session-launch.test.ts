@@ -29,7 +29,7 @@ import { attachCommandDaemon, confirmingRetirement } from '../../test-support/ho
 import { firstStartRunId, runCommandsSent, runStarted } from '../../test-support/session-run'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
-import { SESSION_LAUNCH_KIND } from './session-launch-effect'
+import { SESSION_LAUNCH_KIND, sessionLaunchKind } from './session-launch-kind'
 
 afterEach(() => disposeOracles())
 
@@ -159,7 +159,7 @@ describe('a session.launch effect', () => {
     const executor = o.reg.modules.effects!.executors.get(SESSION_LAUNCH_KIND)!
     const ctx = {
       record: record!,
-      input: executor.input.parse(record!.input),
+      input: sessionLaunchKind.input.parse(record!.input),
       stage: async () => {},
       cancelRequested: async () => false,
       signal: new AbortController().signal,
@@ -406,17 +406,30 @@ describe('sessions.create is an adapter onto the effect', () => {
     expect(await o.reg.modules.pendingUploads.meta(held)).toBeUndefined()
   })
 
-  it('with no daemon attached it refuses at once as before, and creates no record', async () => {
+  it('with no daemon attached its record waits pending and starts nothing; the attach starts it once', async () => {
+    // The request never asks whether a machine is online (POD-8161): it writes the record, and
+    // the machine process runs it when a daemon can take it.
     const o = await makeOracle()
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     const sessionId = newSessionId()
 
-    await expect(
-      o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId }),
-    ).rejects.toThrow()
-    const launches = (await changeRows(o)).filter(
-      (r) => r.entity === 'effect' && String(r.payload).includes(sessionId),
-    )
-    expect(launches).toHaveLength(0)
+    const answer = o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId })
+    let launch: Awaited<ReturnType<typeof o.store.effects.newestOnTarget>>
+    await waitFor(async () => {
+      launch = await o.store.effects.newestOnTarget(
+        SESSION_LAUNCH_KIND,
+        { kind: 'session', id: sessionId },
+        'active',
+      )
+      return launch !== undefined
+    }, 'the launch record')
+    await o.reg.modules.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
+    expect(await effectOf(o, launch!.id)).toMatchObject({ status: 'pending', attempts: 0 })
+    expect(spawns(o, sessionId)).toHaveLength(0)
+
+    await reattach(o)
+    expect(await answer).toMatchObject({ sessionId })
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 })

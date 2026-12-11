@@ -8,14 +8,9 @@
  * second answer to "who is calling", which is the failure D7 exists to prevent.
  */
 
-import { randomUUID } from 'node:crypto'
 import type { TransportTag } from '@podium/commands'
 import type { Capability, MachineId, MachineUseDecision, SessionId } from '@podium/model'
-import { mintDeviceId } from '@podium/model'
-import type { SyncSubmitReply } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
-import { refusalKindCode } from '../../client-refusal'
-import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import type { CommandPrincipal } from '../../command-principal'
 import {
   type AsyncMachineRowSource,
   canManageMachineCustody,
@@ -27,22 +22,13 @@ import {
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
-import { answerThroughEffect, settledResult } from '../interactions/answer-submit'
 import {
-  type LifecycleEditsPort,
   SessionCommandCtx,
   type SessionCommandDeps,
   type SessionCommandServices,
 } from './command-plane'
-import { configureThroughEffect } from './configure-submit'
-import { interruptThroughEffect } from './interrupt-submit'
-import {
-  createThroughLaunchEffect,
-  resumeThroughLaunchEffect,
-  SESSION_LAUNCH_KIND,
-} from './launch-submit'
 import type { SessionWriter } from './lifecycle'
-import { refusedEdit, routeMutationId } from './lifecycle-wish'
+import { type LifecycleEditParts, lifecycleEditsFor } from './lifecycle-edits'
 import { asyncSessionIssueAccess } from './session-access'
 import { sessionPrincipal } from './session-principal'
 
@@ -66,7 +52,6 @@ export function sessionCommandServices(modules: RegistryModules): SessionCommand
     // a command's context binds its own writer (sessionCommandCtx).
     continueSession: (input: { sessionId: SessionId }) =>
       sessions.continueSession(sessions.serverWriter, input),
-    explicitWakeSelection: sessions.explicitWakeSelection.bind(sessions),
     sessionById: sessions.sessionById.bind(sessions),
     resumeSession: issueSessions.resumeSession.bind(issueSessions),
     resurrectSession: issueSessions.resurrectSession.bind(issueSessions),
@@ -121,8 +106,6 @@ export async function sessionCommandCtx(
   }
   const principal = await sessionPrincipal(modules, capability)
   const deps: SessionCommandDeps = {
-    sessions: () => commandSessions,
-    stageAttachment: async (input) => await sessions.runtimeGateway.stageAttachment(input),
     holdUpload: async (input) => await modules.pendingUploads.put(input),
     claimUploads: async (issueId, input) =>
       await issues.crud.panelChatUploadsClaim(writerFor('claimUploads'), issueId, input),
@@ -182,6 +165,7 @@ export async function sessionCommandCtx(
       issues: asyncSessionIssueAccess(issues),
     },
     placeShellImage: async (input) => await modules.shellImageUploads.place(principal, input),
+    ...machineSessionPorts(modules, commandSessions),
     credentialSwitch: modules.credentialSwitch,
     ownership: await ownershipSnapshotFromMachines(modules.machines),
     // THE composition root's ledger (POD-382), never a fresh one: the plane's
@@ -194,136 +178,17 @@ export async function sessionCommandCtx(
     // relay), and `records.session.*` is served over tRPC, so the envelope is
     // submitted as a tRPC call. Absent in a hand-built module set.
     ...(modules.sessionLifecycleController
-      ? { lifecycleEdits: lifecycleEditsFor(modules, principal, overrideScope, writer) }
+      ? {
+          lifecycleEdits: lifecycleEditsFor(
+            machineLifecycleEditParts(modules),
+            principal,
+            overrideScope,
+            writer,
+          ),
+        }
       : {}),
   }
-  return new SessionCommandCtx(deps, principal, overrideScope)
-}
-
-/** How often a kill re-reads the revision after a concurrent edit. */
-const REVISION_ATTEMPTS = 3
-
-/** The lifecycle edits as `principal` (`records.session` on the entry point):
- *  for the routes here, and `cloud.moveSession`'s local hibernate (POD-6417). */
-export function lifecycleEditsFor(
-  modules: RegistryModules,
-  principal: CommandPrincipal,
-  overrideScope: boolean | undefined,
-  /** The send's own writer, for the wake record it creates in its unit. */
-  writer?: SessionWriter,
-): LifecycleEditsPort {
-  const submit = async (command: string, input: unknown) =>
-    (
-      await modules.syncWrite.submitDetailed(
-        {
-          mutationId: routeMutationId(),
-          command,
-          version: 1,
-          input,
-          ...(overrideScope === true ? { confirmed: true as const } : {}),
-        },
-        principal,
-        'trpc',
-      )
-    ).reply
-  /**
-   * Submit `command` against the record's current revision. A `conflict` means a
-   * newer edit landed between the read and the submit; the route asks again, as
-   * the app's outbox does, a bounded number of times.
-   */
-  const submitAtRevision = async (
-    sessionId: SessionId,
-    command: string,
-    input: (revision: number) => Record<string, unknown>,
-  ): Promise<SyncSubmitReply | undefined> => {
-    let reply: SyncSubmitReply | undefined
-    for (let attempt = 0; attempt < REVISION_ATTEMPTS; attempt++) {
-      const state = await modules.sessions.desiredStateOf(sessionId)
-      if (!state) return undefined
-      reply = await submit(command, input(state.lifecycle.revision))
-      if (reply.outcome === 'applied' || reply.refusal.kind !== 'conflict') return reply
-    }
-    return reply
-  }
-  return {
-    // A wish, by row (POD-8158): written here, acted on by the process that holds the
-    // session's machine link. In this process the controller's self-stop mark is taken first.
-    desire: async (sessionId, desired, force) =>
-      await modules.lifecycleWishes.desire(principal, overrideScope, sessionId, desired, force, {
-        selfStops: modules.sessionLifecycleController,
-      }),
-    kill: async (sessionId) => {
-      const reply = await submitAtRevision(sessionId, 'records.session.remove', (revision) => ({
-        id: sessionId,
-        expectedRevision: revision,
-      }))
-      // No row: already gone, which is kill's pinned no-op.
-      if (reply === undefined || reply.outcome === 'applied') return
-      if (reply.refusal.kind === 'target-not-found') return
-      throw new TRPCError({
-        code: refusalKindCode(reply.refusal.kind),
-        message: refusedEdit(reply.refusal).reason,
-      })
-    },
-    // `sessions.create` as a `session.launch` effect record (POD-6398).
-    create: async (input) => {
-      if (modules.sessionLaunches === undefined) throw new Error('no session.launch executor')
-      return await createThroughLaunchEffect(modules, principal, modules.sessionLaunches, input)
-    },
-    // `sessions.interrupt` as a `session.interrupt` effect record (POD-6397).
-    interrupt: async (input) => await interruptThroughEffect(modules, principal, input),
-    // `sessions.configure` as a `session.configure` machine command (POD-8065).
-    configure: async (input) => await configureThroughEffect(modules, principal, input),
-    // `sessions.answerAskUserQuestion` as a `session.answer` record (POD-6415).
-    answer: async ({ sessionId, interactionId, choices, skip }) => {
-      const settled = await answerThroughEffect(
-        modules,
-        principal,
-        { kind: 'session', id: sessionId },
-        {
-          via: 'menu',
-          ...(interactionId !== undefined ? { interactionId } : {}),
-          ...(choices !== undefined ? { choices: choices as Record<string, unknown>[] } : {}),
-          ...(skip === true ? { skip: true } : {}),
-        },
-        overrideScope ? { confirmed: true } : {},
-      )
-      if (settled.kind === 'refused') return { ok: false }
-      const answer = settledResult(settled)
-      return 'result' in answer
-        ? (answer.result as { ok: boolean; reason?: string })
-        : { ok: false, reason: answer.message }
-    },
-    // `sessions.resume` as a `session.launch` record with a resume ref (POD-6416).
-    resume: async (input) => {
-      if (modules.sessionLaunches === undefined) throw new Error('no session.launch executor')
-      return await resumeThroughLaunchEffect(modules, principal, modules.sessionLaunches, input)
-    },
-    // A chat send's explicit wake (POD-6415): a `session.launch` resume record
-    // created in the SEND's own unit of work, under a fresh target id; its run
-    // lands on the parked row that holds the conversation and wakes it with
-    // the caller's choice.
-    wakeWith: async ({ session, wake }) => {
-      const effects = modules.effects
-      if (effects === undefined) throw new Error('no effects module is composed')
-      if (writer === undefined) throw new Error('a wake is created in its send: no writer')
-      await effects.createInUnit(writer, {
-        id: mintDeviceId('eff_'),
-        kind: SESSION_LAUNCH_KIND,
-        target: { kind: 'session', id: randomUUID() },
-        input: {
-          agentKind: session.agentKind,
-          cwd: session.cwd,
-          resume: session.resume,
-          conversationId: session.resume.value,
-          ...(session.machineId !== undefined ? { machineId: session.machineId } : {}),
-          wake,
-        },
-        createdBy: onBehalfOfUser(principal),
-        actor: attributionOf(principal).actor,
-      })
-    },
-  }
+  return new SessionCommandCtx(deps, principal, overrideScope, commandSessions)
 }
 
 /**
@@ -460,4 +325,55 @@ export function usableRepos(
   return allRepos
     .filter((repo) => usable.has(repo.machineId))
     .map((repo) => ({ machineId: repo.machineId, path: repo.path }))
+}
+
+/** The lifecycle edits' parts in the machine process: its modules, and its self-stop marks. */
+export function machineLifecycleEditParts(modules: RegistryModules): LifecycleEditParts {
+  return {
+    syncWrite: modules.syncWrite,
+    effects: modules.effects ?? missingEffects(),
+    pendingUploads: modules.pendingUploads,
+    lifecycleWishes: modules.lifecycleWishes,
+    revisionOf: async (sessionId) =>
+      (await modules.sessions.desiredStateOf(sessionId))?.lifecycle.revision,
+    selfStops: modules.sessionLifecycleController,
+  }
+}
+
+function missingEffects(): never {
+  throw new Error('no effects module is composed')
+}
+
+/**
+ * The plane's session reads and its continue, in the machine process: its session service's
+ * own, for a `session.launch` run, the relay arm and a test's hand-built context.
+ */
+export function machineSessionPorts(
+  modules: RegistryModules,
+  commandSessions: Pick<SessionCommandServices, 'continueSession'> = sessionCommandServices(
+    modules,
+  ),
+): Pick<
+  SessionCommandDeps,
+  'sessionRow' | 'continueSession' | 'explicitWakeSelection' | 'wakeTarget'
+> {
+  const sessions = modules.sessions
+  return {
+    sessionRow: async (sessionId) => await sessions.sessionById(sessionId),
+    continueSession: async (input) => await commandSessions.continueSession(input),
+    explicitWakeSelection: async (sessionId, wake) =>
+      await sessions.explicitWakeSelection(sessionId, wake),
+    wakeTarget: async (sessionId) => {
+      const row = await sessions.sessionById(sessionId)
+      const resume = (row as { resume?: { kind: string; value: string } } | undefined)?.resume
+      if (!row || !resume) return undefined
+      return {
+        sessionId,
+        agentKind: row.agentKind,
+        cwd: row.cwd,
+        resume,
+        ...(row.machineId !== undefined ? { machineId: row.machineId } : {}),
+      }
+    },
+  }
 }

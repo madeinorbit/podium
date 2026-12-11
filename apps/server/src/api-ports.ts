@@ -15,19 +15,15 @@
  * (HTTP 503 `machine_role_required`) with the port's name, never a default value, never "not
  * running", never `undefined`.
  */
-import type { AgentKind, MachineId, SessionId, UpdateChannel, WorkspaceId } from '@podium/model'
-import type { CommandPrincipal } from './command-principal'
+import type { SessionId, UpdateChannel, WorkspaceId } from '@podium/model'
 import { MachineRoleRequired } from './machine-role-required'
-import type { EffectExecutor } from './modules/effects/registry'
 import type { InteractionServiceDeps } from './modules/interactions/service'
 import type { IssueCommandDeps } from './modules/issues/command-ctx'
 import type { IssueDeps } from './modules/issues/service/types'
 import type { DaemonRpcService } from './modules/machines/rpc'
 import type { MachinesService } from './modules/machines/service'
-import type { MessageGateDeps } from './modules/messages/gate'
 import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
-import type { SessionSpawnResult } from './modules/sessions/session-start'
 import type { RegistryModules } from './relay'
 import type { CredentialRecord } from './store/credentials'
 
@@ -46,6 +42,7 @@ export type ApiPortOwner =
   | 'POD-8131'
   | 'POD-8161'
   | 'POD-8162'
+  | 'POD-8167'
   | 'POD-8190'
 
 /** One port: a closure of an api service over the live part. */
@@ -138,20 +135,8 @@ export type SessionFactPorts = Pick<
 /** Starting a session, and what a start reads of the machine process. */
 export interface SessionRunPorts {
   readonly createSession: SessionLifecycle['createSession']
-  readonly launchCredential: SessionLifecycle['launchCredential']
-  /** Whether a session's agent reads its receipts over the runtime contract (in memory). */
-  isAgentDriven(sessionId: SessionId): boolean
   /** The repository a machine already has at `repoPath` (the workspace service). */
   readonly findRepoOnMachine: NonNullable<IssueDeps['findRepoOnMachine']>
-  /** A Concertmaster's lasting teammate (POD-7720), checked and briefed by its service. */
-  readonly concertmasterTeammate: NonNullable<MessageGateDeps['concertmasterTeammate']>
-  /** An agent's spawn: refused when no machine may run it (reads the daemon links). */
-  refuseUnplaceable(
-    principal: Exclude<CommandPrincipal, { kind: 'system' }>,
-    input: { machineId?: MachineId; cwd: string; agentKind?: AgentKind },
-  ): Promise<void>
-  /** An agent's spawn record settled: the start's result, or its refusal thrown. */
-  settledSpawnLaunch(effectId: string): Promise<SessionSpawnResult | { sessionId: string }>
 }
 
 type InboxDelivery = MessageDeliveryDeps['sessions']
@@ -216,10 +201,6 @@ export interface UpdateTargetPorts {
 }
 
 /** The effect kinds this workspace serves: registered by the live composition. */
-export interface EffectKindPorts {
-  executor(kind: string): EffectExecutor | undefined
-}
-
 /**
  * The registry itself, for the sync families that still read its services
  * (`SyncFamilyState.modules`): the sync twin of the tRPC context's live bridge
@@ -241,7 +222,6 @@ export interface ApiPortGroups {
   readonly modelCalls: OpenPorts<ModelCallPorts>
   readonly credentialRenewals: OpenPorts<CredentialRenewalPorts>
   readonly updateTarget: OpenPorts<UpdateTargetPorts>
-  readonly effectKinds: OpenPorts<EffectKindPorts>
 }
 
 /** Open every port group of `workspaceId`'s api services. */
@@ -261,12 +241,7 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
     }),
     sessionRuns: openPorts<SessionRunPorts>('sessionRuns', workspaceId, {
       createSession: true,
-      launchCredential: true,
-      isAgentDriven: true,
       findRepoOnMachine: true,
-      concertmasterTeammate: true,
-      refuseUnplaceable: true,
-      settledSpawnLaunch: true,
     }),
     sessionInbox: openPorts<SessionInboxPorts>('sessionInbox', workspaceId, {
       sendText: true,
@@ -305,7 +280,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
     updateTarget: openPorts<UpdateTargetPorts>('updateTarget', workspaceId, {
       refreshTarget: true,
     }),
-    effectKinds: openPorts<EffectKindPorts>('effectKinds', workspaceId, { executor: true }),
     registry: openPorts<RegistryPorts>('registry', workspaceId, {
       modules: true,
     }),
@@ -403,51 +377,16 @@ export const API_PORTS: readonly ApiPortRow[] = [
   row(
     'sessionRuns',
     'createSession',
-    'POD-8161',
-    'the session lifecycle: placement, the launch, the PTY (issues, messages, gate, automations)',
-    'a session.launch record the machine process runs',
-  ),
-  row(
-    'sessionRuns',
-    'launchCredential',
-    'POD-8161',
-    'the credential the launch resolves for its owner (gate)',
-    'a session.launch record the machine process runs',
-  ),
-  row(
-    'sessionRuns',
-    'isAgentDriven',
-    'POD-8161',
-    'whether the resident session reads its receipts over the runtime contract (messages)',
+    'POD-8167',
+    'the session lifecycle: placement, the launch, the PTY. Reached only from the machine process since POD-8161: the issue start and add-session runs, a mail wake that spawns, an automation (issues, messages, automations)',
     'a session.launch record the machine process runs',
   ),
   row(
     'sessionRuns',
     'findRepoOnMachine',
-    'POD-8161',
-    'the workspace service: where a machine already has the repository (issues)',
-    'a session.launch record the machine process runs',
-  ),
-  row(
-    'sessionRuns',
-    'concertmasterTeammate',
-    'POD-8161',
-    'the Concertmaster service: checks and briefs a lasting teammate (gate)',
-    'a session.launch record the machine process runs',
-  ),
-  row(
-    'sessionRuns',
-    'refuseUnplaceable',
-    'POD-8161',
-    'the daemon links a spawn is placed on (gate)',
-    'a session.launch record the machine process runs',
-  ),
-  row(
-    'sessionRuns',
-    'settledSpawnLaunch',
-    'POD-8161',
-    'the start a spawn record ran (gate)',
-    'a session.launch record the machine process runs',
+    'POD-8167',
+    'the workspace service: where a machine already has the repository. Reached only from the issue start and resume runs in the machine process since POD-8161 (issues)',
+    'a machine query, or the repository row (POD-8191)',
   ),
   row(
     'sessionInbox',
@@ -630,12 +569,5 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8190',
     "the registry's services, for a sync family that still reads them (the sync twin of the tRPC live bridge; each family's owner is its API_SURFACE row)",
     'the family reads ApiServices',
-  ),
-  row(
-    'effectKinds',
-    'executor',
-    'POD-8161',
-    'the effect kinds the live composition registers (effects; POD-8161 walks every kind)',
-    'the kinds as data, the same in every process',
   ),
 ]

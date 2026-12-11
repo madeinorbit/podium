@@ -34,11 +34,9 @@ function makeGateway(
 ): {
   gateway: SessionRuntimeGateway
   forwarded: Parameters<RuntimeDaemonRpcPort['runtimeSend']>[0][]
-  staged: Parameters<RuntimeDaemonRpcPort['runtimeStageAttachment']>[0][]
   enqueued: Parameters<RuntimeDurableQueuePort['enqueue']>[0][]
 } {
   const forwarded = overrides.forwarded ?? []
-  const staged: Parameters<RuntimeDaemonRpcPort['runtimeStageAttachment']>[0][] = []
   const rpc: RuntimeDaemonRpcPort = {
     runtimeSend: async (input) => {
       forwarded.push(input)
@@ -49,18 +47,6 @@ function makeGateway(
         provenBy: 'transcript-echo',
         at: '2026-08-14T00:00:00.000Z',
       } satisfies TurnReceipt
-    },
-    runtimeStageAttachment: async (input) => {
-      staged.push(input)
-      return {
-        result: {
-          id: 'attachment-1',
-          path: '/tmp/attachment-1.png',
-          filename: input.source.filename,
-          mediaType: input.source.mediaType,
-          kind: 'image',
-        },
-      }
     },
     runtimeAnswer: async () => ({ ok: true }),
   }
@@ -94,7 +80,6 @@ function makeGateway(
       },
     }),
     forwarded,
-    staged,
     enqueued,
   }
 }
@@ -344,33 +329,6 @@ describe('paced runtime ingress', () => {
     expect(settled.map((outcome) => outcome.status)).toEqual(
       Array.from({ length: 10 }, (_, n) => (n === 5 ? 'rejected' : 'fulfilled')),
     )
-  })
-})
-
-describe('attachment staging', () => {
-  it('routes bytes to the owning machine and returns the staged ref', async () => {
-    const { gateway, staged } = makeGateway()
-    const result = await gateway.stageAttachment({
-      sessionId: SESSION,
-      source: {
-        bytes: new Uint8Array([1, 2, 3]),
-        filename: 'diagram.png',
-        mediaType: 'image/png',
-      },
-    })
-    expect(staged).toHaveLength(1)
-    expect(result).toMatchObject({ filename: 'diagram.png', kind: 'image' })
-  })
-
-  it('returns not_running before sending bytes when no machine owns the session', async () => {
-    const { gateway, staged } = makeGateway({ machineOf: () => undefined })
-    await expect(
-      gateway.stageAttachment({
-        sessionId: SESSION,
-        source: { bytes: new Uint8Array([1]), filename: 'x.png', mediaType: 'image/png' },
-      }),
-    ).resolves.toEqual({ reason: 'not_running', detail: 'no machine' })
-    expect(staged).toEqual([])
   })
 })
 

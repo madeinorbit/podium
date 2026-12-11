@@ -659,7 +659,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
       call.sessions.handoff({ sessionId, machineId: asMachineId('m1') }),
     ).rejects.toThrow('session is already on that machine')
     // A classified one keeps its class: an unknown machine fails as one.
-    const unknown = await handoffThroughEffect(reg.modules, TEST_PRINCIPAL, {
+    const unknown = await handoffThroughEffect(reg.services, TEST_PRINCIPAL, {
       sessionId,
       machineId: asMachineId('no-such-machine'),
     }).catch((error: unknown) => error)
@@ -681,7 +681,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
     const { reg } = await handoffRegistry()
     const submit = vi.spyOn(reg.modules.syncWrite, 'submitDetailed')
     await expect(
-      handoffThroughEffect(reg.modules, TEST_PRINCIPAL, {
+      handoffThroughEffect(reg.services, TEST_PRINCIPAL, {
         sessionId: asSessionId('00000000-0000-4000-8000-000000000000'),
         machineId: asMachineId('m2'),
       }),

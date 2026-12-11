@@ -74,12 +74,7 @@ import { bootStage } from './boot-timing'
 import { serverBuildVersion } from './build-version'
 import { capabilityPrincipalResolver } from './capability-principal'
 import { codexAuthorizerFor } from './codex-machine'
-import {
-  attributionOf,
-  onBehalfOfUser,
-  systemPrincipal,
-  userCommandPrincipal,
-} from './command-principal'
+import { onBehalfOfUser, systemPrincipal, userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
 import { DataEvents } from './data-events'
@@ -96,6 +91,8 @@ import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gatewa
 import type { MemberCredentials } from './identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from './installation-services'
 import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
+import { registerEffectExecutors } from './live/effect-executors'
+import { EffectsRunner } from './live/effects-runner'
 import { ClientMux } from './live/gateway/client-mux'
 import { DaemonMux } from './live/gateway/daemon-mux'
 import { HostMetrics } from './live/host-metrics'
@@ -109,7 +106,7 @@ import { scanCheckouts } from './modules/checkouts/query'
 import { CheckoutsService } from './modules/checkouts/service'
 import { ConcertmasterAttention } from './modules/concertmaster/attention'
 import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
-import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
+import { ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import type { AttachAccessDeps } from './modules/credentials/attach-access'
 import {
@@ -147,12 +144,8 @@ import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
-import { awaitEffectSettled } from './modules/effects/await'
-import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
-import { EffectsRunner } from './modules/effects/runner'
-import { registerDiscoveryEffects } from './modules/fleet/discovery-effects'
-import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
-import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
+import type { awaitEffectSettled } from './modules/effects/await'
+import type { EffectExecutorRegistry } from './modules/effects/registry'
 import type { WriteFunnel } from './modules/funnel'
 import { createGitReader, type GitReader, resolveGitMachine } from './modules/git/read'
 import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
@@ -167,16 +160,13 @@ import {
   InferenceNotConfigured,
 } from './modules/inference/complete'
 import { onMachineTransport } from './modules/inference/on-machine'
-import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
 import type { InteractionService } from './modules/interactions/service'
 import { interactionFingerprint } from './modules/interactions/synthesis'
 import { IssueSessionLifecycle } from './modules/issue-session-lifecycle'
 import { DurableIssueAccessIndex } from './modules/issues/access-index'
-import { registerIssueArtifactEffects } from './modules/issues/artifact-effects'
 import type { IssueArtifactStore } from './modules/issues/artifact-store'
 import type { IssueCommandDispatcher } from './modules/issues/dispatcher'
-import { registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/fleet/dir-browse'
 import './modules/files/machine-queries'
 import './modules/machines/refresh-query'
@@ -195,8 +185,7 @@ import { AgentRelayGate } from './modules/issues/relay-gate'
 import type { IssueService } from './modules/issues/service'
 import { IssueRefusal } from './modules/issues/service/refusal'
 import { seatText } from './modules/issues/service/seat'
-import { registerIssueStartEffect } from './modules/issues/start-effect'
-import { finishSelfStop, registerIssueWorkEffects } from './modules/issues/work-effects'
+import { finishSelfStop } from './modules/issues/work-effects'
 import type { LayoutService } from './modules/layout/service'
 import { SavedReadings } from './modules/live-readings'
 import { localRefreshOf } from './modules/local-refresh'
@@ -232,7 +221,6 @@ import type { TranscriptLake, TranscriptLakeStorage } from './modules/memory/lak
 import { type MemoryService, transcriptLakeOf } from './modules/memory/service'
 import type { MessageGate } from './modules/messages/gate'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
-import { MailRefusal } from './modules/messages/refusal'
 import type { MessageDeliveryService } from './modules/messages/service'
 import type { MessageWriter } from './modules/messages/writer'
 import type { NoticeService } from './modules/notices/emit'
@@ -272,17 +260,11 @@ import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
 import { registerSessionRunFollowUps } from './modules/sessions/run-end'
 import type { Session } from './modules/sessions/session'
-import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
-import {
-  refuseUnplaceable,
-  registerSessionLaunchEffect,
-  settledSpawnLaunch,
-} from './modules/sessions/session-launch-effect'
 import { SESSION_LIFECYCLE_NUDGE } from './modules/sessions/session-rows'
 import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
-import { shellImageUploads } from './modules/sessions/upload-submit'
+import type { ShellImageUploads } from './modules/sessions/upload-submit'
 import { bridgeConfigChanged, type SettingsService } from './modules/settings/service'
 import { type DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import type { SyncWriteEntry } from './modules/sync-write/entry'
@@ -294,7 +276,7 @@ import type { UpdateReconciler } from './modules/updates/reconciler'
 import type { ChannelFeed } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
 import { UpdatesService } from './modules/updates/service'
-import { registerUpdateEffect, type UpdateEffects } from './modules/updates/update-effect'
+import type { UpdateEffects } from './modules/updates/update-effect'
 import { readUsageSummary } from './modules/usage-summary'
 import type { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
@@ -660,7 +642,7 @@ export interface RegistryModules {
   syncWrite: SyncWriteEntry
   /** A session's lifecycle wish, by row (POD-8158): the api services' own. */
   lifecycleWishes: LifecycleWishes
-  shellImageUploads: ReturnType<typeof shellImageUploads>
+  shellImageUploads: ShellImageUploads
   /** Server-owned dock-shell mapping (POD-4436) — per user, per worktree → shell session. */
   dockShells: DockShellService
   /** Per-user event-stream read positions (POD-1380) — same shape, monotonic merge. */
@@ -673,8 +655,6 @@ export interface RegistryModules {
    * changed its setting's value. Optional only for module sets assembled by hand.
    */
   machineSettings?: MachineSettingsService
-  /** The `session.launch` effect kind's handle (POD-6398); absent in hand-built sets. */
-  sessionLaunches?: { errorOf(effectId: string): unknown }
   /** Software update as an effect record, and the ports it runs with (POD-6358). */
   updateEffects?: UpdateEffects
   notify: NotifyService
@@ -1141,7 +1121,6 @@ export class SessionRegistry {
         : await composeApiServices({
             store: resolvedStore,
             ledger: ledgerPart.ledger,
-            effectExecutors: ledgerPart.effectExecutors,
             serving,
             now,
             events,
@@ -2548,6 +2527,11 @@ export class SessionRegistry {
             parent ? [session.sessionId, parent] : [session.sessionId],
           )
         },
+        // A cleared Concertmaster mark (POD-8161): its desktop stops here, where it runs. The
+        // desktop service is composed later; a reaction runs once the modules exist.
+        desktopCleared: async (session) => {
+          await this.modules.desktop?.markCleared(session.sessionId).catch(() => {})
+        },
       },
     })
     this.gitRefWatchRefresh = new GitRefWatchRefresh({
@@ -3356,44 +3340,6 @@ export class SessionRegistry {
           }),
       onLeftRunning: () => this.requestRecovery(),
     })
-    /**
-     * Write one effect record, in the caller's unit of work when one is open:
-     * the kind's schema and deadline apply, and the trigger runs it after the
-     * commit (never for a rollback). For the server's own records and for a sync
-     * command whose handler asks for an effect as part of its write (a dock
-     * shell's start, POD-6419), attributed to whoever the caller names. Written
-     * through `writer` (ADR 12 D9): the command's own, or a declared origin's.
-     */
-    const createEffectInUnit = async (
-      writer: Pick<LedgerWriter, 'commit'>,
-      effect: {
-        readonly id: string
-        readonly kind: string
-        readonly target: EffectTarget
-        readonly input: unknown
-        readonly createdBy: UserId | null
-        readonly actor: string
-      },
-    ) => {
-      const executor = effectExecutors.get(effect.kind)
-      if (executor === undefined) throw new Error(`effects: no executor for ${effect.kind}`)
-      const now = this.now()
-      const insert = async (scope: WriteScope) =>
-        await this.store.effects.insert(
-          scope,
-          {
-            id: effect.id,
-            kind: effect.kind,
-            target: effect.target,
-            input: executor.input.parse(effect.input),
-            deadlineAt: effectDeadlineAt(now, executor.deadlineMs),
-            createdBy: effect.createdBy,
-            actor: effect.actor,
-          },
-          now,
-        )
-      return (await writer.commit({ write: insert })).result
-    }
     // THE SYNC WRITE ENTRY POINT (ADR 12 D2, POD-6273): the api services' (POD-8186), with the
     // registrations every process serves. The families this registry still serves register on
     // its registry below, so the relay arm and tRPC reach one entry.
@@ -3614,26 +3560,12 @@ export class SessionRegistry {
     })
     this.modules = {
       workspaceId: this.store.workspaceId,
+      // The records are created and read by the api services (the static kinds, POD-8161); this
+      // process adds what only it holds: the executors and the runner that claims records.
       effects: {
+        ...data.services.effects,
         executors: effectExecutors,
         runner: this.effectsRunner,
-        get: async (id) => await this.store.effects.get(id),
-        awaitSettled: async (id, timeoutMs, signal) =>
-          await awaitEffectSettled(
-            { repo: this.store.effects, localRefresh: localRefreshOf(this.store) },
-            id,
-            timeoutMs,
-            signal,
-          ),
-        newestOnTarget: async (kind, target, phase) =>
-          await this.store.effects.newestOnTarget(kind, target, phase),
-        createAsSystem: async (effect) =>
-          await createEffectInUnit(writes.system('effects.system'), {
-            ...effect,
-            createdBy: null,
-            actor: attributionOf(systemPrincipal(this.store.workspaceId, effect.job)).actor,
-          }),
-        createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
       },
       bus: this.bus,
       funnel,
@@ -3663,11 +3595,7 @@ export class SessionRegistry {
       layout,
       syncWrite,
       lifecycleWishes: this.services.lifecycleWishes,
-      shellImageUploads: shellImageUploads({
-        store: this.store,
-        submit: async (principal, input) =>
-          await syncWrite.submitDetailed(input, principal, 'trpc'),
-      }),
+      shellImageUploads: this.services.shellImageUploads,
       dockShells,
 
       reactions,
@@ -3708,25 +3636,8 @@ export class SessionRegistry {
     ports.sessionFacts.bind(sessionsSvc)
     ports.sessionRuns.bind({
       createSession: (input) => sessionsSvc.createSession(input),
-      launchCredential: (ref, owner) => sessionsSvc.launchCredential(ref, owner),
-      isAgentDriven: (sessionId) => sessionsSvc.receiptSender.onContract(sessionId),
       findRepoOnMachine: async (repoPath, machineId) =>
         await sessionsSvc.workspace.findRepoOnMachine(repoPath, machineId),
-      // A Concertmaster's lasting teammate (POD-7720): checked and briefed by the Concertmaster
-      // service, refused in the mail command's own words.
-      concertmasterTeammate: async (creatorSessionId, input) => {
-        try {
-          return await concertmaster.teammate(creatorSessionId, input)
-        } catch (error) {
-          if (error instanceof ConcertmasterRefusal) {
-            throw new MailRefusal(error.kind, error.message)
-          }
-          throw error
-        }
-      },
-      refuseUnplaceable: async (principal, input) =>
-        await refuseUnplaceable(this.modules, principal, input),
-      settledSpawnLaunch: async (effectId) => await settledSpawnLaunch(this.modules, effectId),
     })
     ports.sessionInbox.bind(sessionsSvc)
     ports.machineLinks.bind(machines)
@@ -3831,7 +3742,6 @@ export class SessionRegistry {
     ports.updateTarget.bind({
       refreshTarget: async (channel) => await channelTargets.refreshTarget(channel),
     })
-    ports.effectKinds.bind({ executor: (kind) => effectExecutors.get(kind) })
     // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
     // reads the registry's services reaches them through this port.
     ports.registry.bind({ modules: () => this.modules })
@@ -3850,68 +3760,6 @@ export class SessionRegistry {
         (machineId) => this.modules.machines.hasDaemon(machineId),
       ),
     )
-    // The effect kinds (POD-6394..6396): each family registers its executors.
-    registerIssueGitEffects({ modules: () => this.modules })
-    // The issue commands that act on machines (POD-6414).
-    registerIssueWorkEffects({ modules: () => this.modules, users: this.store.users })
-    // Adding, publishing and removing an issue's artifacts (POD-6420).
-    registerIssueArtifactEffects({ modules: () => this.modules, users: this.store.users })
-    // Filing a task and starting its first agent at once (POD-6410).
-    registerIssueStartEffect({ modules: () => this.modules, users: this.store.users })
-    // Starting a session is an effect record too (POD-6398).
-    this.modules.sessionLaunches = registerSessionLaunchEffect({
-      modules: () => this.modules,
-      users: this.store.users,
-    })
-    // An agent's approval request is an effect record with a human gate (POD-6674).
-    effectExecutors.register(approvals.executor())
-    // Answering an agent's question, every way Podium answers (POD-6415).
-    registerSessionAnswerEffect({
-      modules: () => this.modules,
-      users: this.store.users,
-      deliverMenuText: async ({ sessionId, answer, principal }) => {
-        const r = await deliverAnswerToSession(
-          {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
-            sessions: sessionsSvc,
-            messages: messagesSvc,
-            writer: this.writes.system('messages.server'),
-            transcripts: {
-              read: async (input) =>
-                await data.services.transcripts.read(input, {
-                  kind: 'system',
-                  id: 'answer-delivery',
-                }),
-            },
-          },
-          { sessionId, answer, principal },
-        )
-        if (!r.ok) return r
-        if (r.via !== 'menu') return { ok: false, message: 'failed: unexpected delivery path' }
-        return { ok: true, choices: r.choices, ...(r.note ? { note: r.note } : {}) }
-      },
-    })
-    // Moving a session to another machine (POD-6422).
-    registerSessionHandoffEffect({
-      modules: () => this.modules,
-      users: this.store.users,
-      store: this.store,
-    })
-    // Software update and server move start from effect records; the
-    // Operations engine is their executor (ADR 12 D5 E3, POD-6358).
-    this.modules.updateEffects = registerUpdateEffect({
-      executors: effectExecutors,
-      runner: this.effectsRunner,
-      engine: operationsModule.engine,
-      hostMachine: this.store.hostMachine,
-      installed: installation !== undefined,
-    })
-    registerServerMoveEffect({
-      executors: effectExecutors,
-      engine: operationsModule.engine,
-      modules: () => this.modules,
-      roleOf: async (userId) => await this.store.users.roleOf(userId),
-    })
     // Scans and clones on a machine (POD-6396).
     this.repoDiscovery = new MachineRepoDiscovery({
       listRepos: async () => await this.store.repos.listRepos(),
@@ -3945,16 +3793,40 @@ export class SessionRegistry {
       machineNames: async (ids) => await this.modules.machines.machineNames(ids),
       log: (message) => repoDiscoveryLog.info(message),
     })
-    registerDiscoveryEffects({
+    // The executors: only this live part registers them (POD-8161, `live/effect-executors.ts`).
+    this.modules.updateEffects = registerEffectExecutors({
       modules: () => this.modules,
+      store: this.store,
+      executors: effectExecutors,
+      runner: this.effectsRunner,
+      localRefresh: localRefreshOf(this.store),
+      now: this.now,
+      approvals,
+      deliverMenuText: async ({ sessionId, answer, principal }) => {
+        const r = await deliverAnswerToSession(
+          {
+            getSession: async (id) => await sessionsSvc.sessionById(id),
+            sessions: sessionsSvc,
+            messages: messagesSvc,
+            writer: this.writes.system('messages.server'),
+            transcripts: {
+              read: async (input) =>
+                await data.services.transcripts.read(input, {
+                  kind: 'system',
+                  id: 'answer-delivery',
+                }),
+            },
+          },
+          { sessionId, answer, principal },
+        )
+        if (!r.ok) return r
+        if (r.via !== 'menu') return { ok: false, message: 'failed: unexpected delivery path' }
+        return { ok: true, choices: r.choices, ...(r.note ? { note: r.note } : {}) }
+      },
+      operations: operationsModule.engine,
+      installed: installation !== undefined,
       discovery: this.repoDiscovery,
-    })
-    // A machine's update (POD-6417).
-    registerMachineUpdateEffect({
-      modules: () => this.modules,
-      roleOf: async (userId) => await this.store.users.roleOf(userId),
-      servesHub: () => options.servesHub !== false,
-    })
+    }).updateEffects
     const agentRelayGate = new AgentRelayGate({
       // issues/repos ops run through the registry dispatcher (guard + schema +
       // handler, router-equal); the sessions slice exposes ONLY real-turn

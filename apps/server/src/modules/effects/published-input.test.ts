@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { EFFECT_KINDS } from './kind-table'
 import {
   EFFECT_PUBLISHED_INPUT,
   effectPublication,
   type PublishingEffectKind,
-  publishedInputOf,
+  SERVED_EFFECT_KINDS,
 } from './published-input'
+
+/** A kind's rule, as every process applies it to a stored input. */
+const publishedBy =
+  (kind: PublishingEffectKind) =>
+  (input: Record<string, unknown>): unknown =>
+    effectPublication([kind]).get(kind)?.publish?.(input)
 
 const cases: { kind: PublishingEffectKind; input: Record<string, unknown>; expected: unknown }[] = [
   {
@@ -86,15 +93,13 @@ describe('effect input publication policy', () => {
     input,
     expected,
   }) => {
-    expect(publishedInputOf(kind)(input)).toEqual(expected)
-    const worker = effectPublication([kind]).get(kind)
-    expect(worker?.publish?.(input)).toEqual(expected)
+    expect(publishedBy(kind)(input)).toEqual(expected)
   })
 
   it('keeps omitted optional fields absent and false/present fields intact', () => {
-    expect(publishedInputOf('session.answer')({ via: 'cli' })).toEqual({ via: 'cli' })
+    expect(publishedBy('session.answer')({ via: 'cli' })).toEqual({ via: 'cli' })
     expect(
-      publishedInputOf('file.write')({ cwd: '/r', path: '/r/empty', size: 0, baseHash: '' }),
+      publishedBy('file.write')({ cwd: '/r', path: '/r/empty', size: 0, baseHash: '' }),
     ).toEqual({
       path: '/r/empty',
       size: 0,
@@ -110,5 +115,13 @@ describe('effect input publication policy', () => {
 
   it('keeps the fingerprinted policy serializable across compiled processes', () => {
     expect(JSON.parse(JSON.stringify(EFFECT_PUBLISHED_INPUT))).toEqual(EFFECT_PUBLISHED_INPUT)
+  })
+})
+
+describe('the effect kinds as data (POD-8161)', () => {
+  it('serves exactly the kinds of the static table, each once', () => {
+    const names = EFFECT_KINDS.map((kind) => kind.kind)
+    expect(new Set(names).size).toBe(names.length)
+    expect([...names].sort()).toEqual([...SERVED_EFFECT_KINDS].sort())
   })
 })

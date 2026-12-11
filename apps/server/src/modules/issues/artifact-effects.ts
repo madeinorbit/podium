@@ -58,6 +58,7 @@ import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
 import {
   ARTIFACT_TRANSPORT,
@@ -124,6 +125,42 @@ async function machineReady(modules: IssueEffectRunServices, issueId: string): P
     : modules.machines.onlineMachineIds().length > 0
 }
 
+/**
+ * The artifact kinds' request half (POD-8161): the panel command's own scope check on the
+ * record's issue, through the api services in any process.
+ */
+const artifactKind = <In>(kind: string, input: z.ZodType<In, z.ZodTypeDef, unknown>) =>
+  defineEffectKind<In>({
+    kind,
+    input,
+    deadlineMs: ISSUE_ARTIFACT_DEADLINE_MS,
+    target: async (t: EffectTarget, principal: CommandPrincipal, ctx) => {
+      const caller = callerOf(principal)
+      if (caller === undefined || t.kind !== 'issue') return undefined
+      return await issueTarget(
+        { issues: ctx.services.issues },
+        panelApplyDef(),
+        { id: t.id },
+        caller,
+      )
+    },
+  })
+
+export const ISSUE_ARTIFACT_KINDS = [
+  artifactKind(
+    ISSUE_ARTIFACT_EFFECT_KIND.add,
+    IssueArtifactAddInput as unknown as z.ZodType<IssueArtifactAddInput>,
+  ),
+  artifactKind(
+    ISSUE_ARTIFACT_EFFECT_KIND.publish,
+    IssueArtifactPublishInput as unknown as z.ZodType<IssueArtifactPublishInput>,
+  ),
+  artifactKind(
+    ISSUE_ARTIFACT_EFFECT_KIND.remove,
+    IssueArtifactRemoveInput as unknown as z.ZodType<IssueArtifactRemoveInput>,
+  ),
+] as const
+
 export interface IssueArtifactEffectDeps {
   /** The composed modules, read per call (registered before they exist). */
   modules(): RegistryModules
@@ -135,12 +172,6 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('artifact effects: no effects module')
   const crud = () => deps.modules().issues.crud
-
-  const target = async (t: EffectTarget, principal: CommandPrincipal) => {
-    const caller = callerOf(principal)
-    if (caller === undefined || t.kind !== 'issue') return undefined
-    return await issueTarget(deps.modules(), panelApplyDef(), { id: t.id }, caller)
-  }
 
   /** The panel commit, through the entry point as the writer, keyed by the record. */
   const commit = async (
@@ -220,9 +251,6 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 
   const add: EffectExecutor<IssueArtifactAddInput> = {
     kind: ISSUE_ARTIFACT_EFFECT_KIND.add,
-    input: IssueArtifactAddInput as unknown as z.ZodType<IssueArtifactAddInput>,
-    deadlineMs: ISSUE_ARTIFACT_DEADLINE_MS,
-    target,
     ready: async (record) => await machineReady(deps.modules(), record.target.id),
     run: async (ctx) => {
       try {
@@ -251,9 +279,6 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 
   const publish: EffectExecutor<IssueArtifactPublishInput> = {
     kind: ISSUE_ARTIFACT_EFFECT_KIND.publish,
-    input: IssueArtifactPublishInput as unknown as z.ZodType<IssueArtifactPublishInput>,
-    deadlineMs: ISSUE_ARTIFACT_DEADLINE_MS,
-    target,
     run: async (ctx) => {
       try {
         if (await committed(ctx.record)) return { status: 'succeeded', result: ctx.record.result }
@@ -297,9 +322,6 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
 
   const remove: EffectExecutor<IssueArtifactRemoveInput> = {
     kind: ISSUE_ARTIFACT_EFFECT_KIND.remove,
-    input: IssueArtifactRemoveInput as unknown as z.ZodType<IssueArtifactRemoveInput>,
-    deadlineMs: ISSUE_ARTIFACT_DEADLINE_MS,
-    target,
     run: async (ctx) => await removeRun(ctx.record, ctx.input),
     // Both steps are keyed: the commit replays its mutation, the dir delete
     // finds nothing to delete.

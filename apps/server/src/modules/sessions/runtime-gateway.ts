@@ -128,13 +128,6 @@ export interface RuntimeDaemonRpcPort {
     },
     machineId: MachineId,
   ): Promise<TurnReceipt>
-  runtimeStageAttachment(
-    input: {
-      sessionId: SessionId
-      source: { bytes: Uint8Array; filename: string; mediaType: string; id?: string }
-    },
-    machineId: MachineId,
-  ): Promise<{ result: StagedAttachmentRef | Refusal }>
   runtimeAnswer(
     input: {
       sessionId: SessionId
@@ -314,15 +307,6 @@ export class SessionRuntimeGateway {
       return { outcome: 'refused', refusal: { reason: 'not_running', detail: 'no machine' } }
     }
     return await this.ports.rpc.runtimeSend(input, machineId)
-  }
-
-  async stageAttachment(input: {
-    sessionId: SessionId
-    source: { bytes: Uint8Array; filename: string; mediaType: string; id?: string }
-  }): Promise<StagedAttachmentRef | Refusal> {
-    const machineId = this.ports.machineOf(input.sessionId)
-    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
-    return (await this.ports.rpc.runtimeStageAttachment(input, machineId)).result
   }
 
   async answer(input: {

@@ -33,7 +33,7 @@ import {
   makeOracle as makeBareOracle,
   type Oracle,
 } from '../sessions/oracle-support'
-import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-kind'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import {
   appliedReply,

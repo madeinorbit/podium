@@ -45,7 +45,6 @@ import {
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
-import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { RegistryModules } from '../../relay'
 import type { MachineDiscoveryResult, MachineRepoDiscovery } from '../../repo-discovery'
 import type { EffectRow } from '../../store/effects'
@@ -56,8 +55,10 @@ import {
   scanCheckouts,
 } from '../checkouts/query'
 import { familyState } from '../derived-family'
+import { defineEffectKind, type EffectKindContext } from '../effects/kinds'
 import type { EffectOutcome } from '../effects/registry'
-import { NO_TARGET } from '../sync-write/registry'
+import { mayUseMachineByRows } from '../sessions/session-gate-rows'
+import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 
 export const FOLDER_SCAN_KIND = 'folder.scan'
@@ -140,20 +141,42 @@ const INTERRUPTED_SCAN: EffectOutcome = {
   error: { code: 'interrupted', message: 'The server stopped during the scan; scan again.' },
 }
 
+/**
+ * Machine `use` on the stored machines and grants (POD-8161: in any process). The server's own
+ * scans are a system principal.
+ */
+const scanTarget = async (
+  t: EffectTarget,
+  principal: CommandPrincipal,
+  ctx: EffectKindContext,
+): Promise<SyncWriteTarget> => {
+  if (t.kind !== 'machine') return undefined
+  if (principal.kind === 'system') return NO_TARGET
+  return (await mayUseMachineByRows(ctx.store, principal, asMachineId(t.id)))
+    ? NO_TARGET
+    : undefined
+}
+
+/** The scan kinds' request half (POD-8161). */
+export const DISCOVERY_KINDS = [
+  defineEffectKind<FolderScanInput>({
+    kind: FOLDER_SCAN_KIND,
+    input: FolderScanInput,
+    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
+    target: scanTarget,
+  }),
+  defineEffectKind<MachineScanInput>({
+    kind: MACHINE_SCAN_KIND,
+    input: MachineScanInput,
+    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
+    target: scanTarget,
+  }),
+] as const
+
 export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('discovery effects: no effects module')
   const machines = () => deps.modules().machines
-
-  /** Machine `use`, live. The server's own scans are a system principal. */
-  const target = async (t: EffectTarget, principal: CommandPrincipal) => {
-    if (t.kind !== 'machine') return undefined
-    if (principal.kind === 'system') return NO_TARGET
-    const ownership = await ownershipSnapshotFromMachines(machines())
-    return checkMachineUse(principal, asMachineId(t.id), ownership) === undefined
-      ? NO_TARGET
-      : undefined
-  }
 
   const scanFailure = async (
     result: CheckoutScanUnavailable,
@@ -177,9 +200,6 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
 
   effects.executors.register<FolderScanInput>({
     kind: FOLDER_SCAN_KIND,
-    input: FolderScanInput,
-    target,
-    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
       await ctx.stage('scanning')
@@ -204,9 +224,6 @@ export function registerDiscoveryEffects(deps: DiscoveryEffectDeps): void {
 
   effects.executors.register<MachineScanInput>({
     kind: MACHINE_SCAN_KIND,
-    input: MachineScanInput,
-    target,
-    deadlineMs: MACHINE_EFFECT_DEADLINE_MS,
     run: async (ctx) => {
       const machineId = machineOf(ctx.record)
       await ctx.stage('scanning')

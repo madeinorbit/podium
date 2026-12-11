@@ -76,6 +76,18 @@ export const API_LIVE_REACH_ALLOWLIST: readonly ApiLiveReachEntry[] = [
   },
   {
     from: 'relay.ts',
+    to: 'live/effects-runner.ts',
+    owner: 'POD-8167',
+    why: 'the registry builds the effects runner (moved under live/ by POD-8161: only a machine process runs records); relay.ts moves under live/',
+  },
+  {
+    from: 'relay.ts',
+    to: 'live/effect-executors.ts',
+    owner: 'POD-8167',
+    why: 'the registry registers the effect executors (POD-8161: the run half of every kind, machine process only); relay.ts moves under live/',
+  },
+  {
+    from: 'relay.ts',
     to: 'live/live-census.ts',
     owner: 'POD-8167',
     why: 'SessionRegistry and its MemberAccessFollower count themselves; relay.ts moves under live/',
@@ -85,12 +97,6 @@ export const API_LIVE_REACH_ALLOWLIST: readonly ApiLiveReachEntry[] = [
     to: 'live/live-census.ts',
     owner: 'POD-8167',
     why: 'the residency sweep counts itself; it is a live service built by the registry',
-  },
-  {
-    from: 'modules/effects/runner.ts',
-    to: 'live/live-census.ts',
-    owner: 'POD-8167',
-    why: 'the effect runner counts itself; it runs only in the machine process (design 3.1)',
   },
   {
     from: 'gateway/ws-server.ts',
@@ -122,6 +128,12 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     name: 'daemonConnectionSeq',
     reason:
       'a process-local connection number for the device half of a machine principal; never persisted',
+  },
+  {
+    file: 'modules/effects/declared-kinds.ts',
+    name: 'declared',
+    reason:
+      "a test's own effect kinds, declared by code at module load: the same in every process and every workspace, empty in production (POD-8161)",
   },
   {
     file: 'machine-role-required.ts',

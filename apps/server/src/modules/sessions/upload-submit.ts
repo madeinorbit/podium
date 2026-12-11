@@ -66,6 +66,11 @@ export async function shellImageUploadAnswer(
   )
 }
 
+/** A shell's image, placed on its machine by a machine command the request waits on. */
+export interface ShellImageUploads {
+  place(principal: CommandPrincipal, input: ShellImageUploadInput): Promise<ShellImageUploadAnswer>
+}
+
 export function shellImageUploads(deps: {
   readonly store: SessionStore
   readonly submit: (
@@ -73,9 +78,7 @@ export function shellImageUploads(deps: {
     input: Parameters<SyncWriteEntry['submitDetailed']>[0],
   ) => Promise<DetailedSubmit>
   readonly waitMs?: number
-}): {
-  place(principal: CommandPrincipal, input: ShellImageUploadInput): Promise<ShellImageUploadAnswer>
-} {
+}): ShellImageUploads {
   return {
     place: async (principal, input) => {
       const target = await uploadPlaceTarget(deps.store, input)

@@ -36,9 +36,11 @@ import { randomUUID } from 'node:crypto'
 import { type CommandDef, sessionCommandPlane } from '@podium/commands'
 import { asMutationId, MessageId, type SessionId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { ModelValidationError } from '../../model-validation'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import { commandAccess } from '../issues/command-ctx'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { trpcErrorRefusal } from '../sync-write/family'
@@ -51,7 +53,7 @@ import {
   type SyncWriteTransport,
 } from '../sync-write/registry'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
-import { sessionCommandCtx } from './command-ctx'
+import { sessionCommandCtxOnRows } from './command-ctx-rows'
 import {
   prepareSendUploads,
   SESSION_COMMAND_HANDLERS,
@@ -85,10 +87,14 @@ export const IMMEDIATE_SESSION_STATE_COMMANDS = ['sessions.setIssueId'] as const
 export const IMMEDIATE_PLANE_COMMANDS = ['continue'] as const
 
 export interface SessionSyncWriteDeps {
-  modules(): RegistryModules
+  /** The workspace's database services (`api-services.ts`): the plane commands' writes. */
+  services(): ApiServices
+  /** The workspace's rows: the plane's gate reads them (POD-8161). */
+  store(): SessionStore
 }
 
-/** The plane's per-call context for a principal: its gates and its mail port. */
+/** The plane's per-call context for a principal, on rows (POD-8161): its gates and its mail
+ *  port, in any process. */
 async function planeCtx(
   deps: SessionSyncWriteDeps,
   principal: CommandPrincipal,
@@ -97,8 +103,8 @@ async function planeCtx(
   writer?: SessionWriter,
 ) {
   if (principal.kind === 'system') throw new Error('a system principal has no chat send')
-  return await sessionCommandCtx(
-    deps.modules(),
+  return await sessionCommandCtxOnRows(
+    { store: deps.store(), services: deps.services() },
     principal.capability,
     overrideScope,
     'relay',
@@ -116,7 +122,7 @@ async function planeCtx(
  * have run already.
  */
 async function sessionIssueTarget(
-  modules: Pick<RegistryModules, 'issues'>,
+  modules: Pick<ApiServices, 'issues'>,
   principal: CommandPrincipal,
   session: { issueId?: string | null; cwd: string },
 ): Promise<SyncWriteTarget> {
@@ -196,7 +202,7 @@ function registerPlaneCommand(
         return scopeByAuthorize ? undefined : refuseTarget(planeGateRefusal(error))
       }
       if (row === undefined || !scopeByAuthorize) return NO_TARGET
-      return await sessionIssueTarget(deps.modules(), principal, row)
+      return await sessionIssueTarget(deps.services(), principal, row)
     },
     ...(key === 'sendText' || key === 'resumeAndSend'
       ? {
@@ -227,23 +233,16 @@ function registerPlaneCommand(
       // The scope was decided at the target check (and confirmed, when it had
       // to be); the handler's own gate must not ask a second time.
       const plane = await planeCtx(deps, ctx.principal, overrideFor(ctx.confirmed), ctx.ledger)
-      const residency = deps.modules().sessions.residency
-      const run = async () => {
-        try {
-          return await handler(plane, input)
-        } catch (error) {
-          // An explicit wake's invalid model or effort (POD-6415) is the
-          // caller's to fix, refused with its own words; the route throws it.
-          if (error instanceof ModelValidationError) {
-            throw new SyncWriteRefused(
-              { kind: 'invalid', message: error.message },
-              { cause: error },
-            )
-          }
-          throw error
+      try {
+        return await handler(plane, input)
+      } catch (error) {
+        // An explicit wake's invalid model or effort (POD-6415) is the
+        // caller's to fix, refused with its own words; the route throws it.
+        if (error instanceof ModelValidationError) {
+          throw new SyncWriteRefused({ kind: 'invalid', message: error.message }, { cause: error })
         }
+        throw error
       }
-      return residency ? await residency.withSession(input.sessionId, name, run) : await run()
     },
   })
 }

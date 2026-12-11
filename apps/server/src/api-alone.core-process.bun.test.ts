@@ -492,5 +492,6 @@ for (const engine of ENGINES) {
     } finally {
       await harness.close()
     }
-  }, 240_000)
+    // Postgres took 226 s for 132 rows on an agent VM (POD-8161 added nine).
+  }, 420_000)
 }

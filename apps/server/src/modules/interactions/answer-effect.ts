@@ -5,20 +5,20 @@ import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { UsersRepository } from '../../store/users'
-import { publishedInputOf } from '../effects/published-input'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
 import { WRITER_NO_LONGER_ALLOWED, writerPrincipalNow, writingAgentOf } from '../effects/writer'
 import type { IssueCaller } from '../issues/command-ctx'
 import { issueRegistry } from '../issues/registry'
 import { issueTarget } from '../issues/sync-write'
 import { issueCommandFailure } from '../issues/work-effects'
-import { sessionCommandCtx } from '../sessions/command-ctx'
 import {
   type AnswerChoice,
   type InboxPrincipalReference,
   inboxPrincipalFromCommand,
   SYSTEM_INBOX_PRINCIPAL,
 } from '../sessions/inbox'
+import { rowSessionTarget, type SessionGateStore } from '../sessions/session-gate-rows'
 import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
 
 import { SESSION_ANSWER_KIND } from './answer-submit'
@@ -77,6 +77,8 @@ export type DeliverMenuText = (input: {
 
 export interface SessionAnswerEffectDeps {
   modules(): RegistryModules
+  /** The workspace's rows: the writer's reach is checked again on them before the run. */
+  store: SessionGateStore
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
   deliverMenuText: DeliverMenuText
@@ -100,18 +102,26 @@ const LOST_TRACK: EffectOutcome = {
 const issueCaller = (principal: CommandPrincipal): IssueCaller | undefined =>
   principal.kind === 'system' ? undefined : { capability: principal.capability, principal }
 
-/** A session this principal may type at, by its full id (the plane's gate). */
+/** What the record's target is decided on: rows, and the issue family's own scope check. */
+interface AnswerTargetReads {
+  readonly store: SessionGateStore
+  readonly issues: Parameters<typeof issueTarget>[0]['issues']
+}
+
+/** A session this principal may type at, by its full id (the plane's gate, on rows). */
 async function sessionAnswerTarget(
-  modules: RegistryModules,
-  deps: Pick<SessionAnswerEffectDeps, 'users'>,
+  reads: AnswerTargetReads,
   sessionId: string,
   writer: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
   if (writer.kind === 'system') return undefined
-  const principal = writer
-  const plane = await sessionCommandCtx(modules, principal.capability, false, 'trpc')
   try {
-    const row = await plane.target(sessionId as SessionId, 'sessions.answerAskUserQuestion')
+    const row = await rowSessionTarget(
+      reads.store,
+      writer,
+      sessionId as SessionId,
+      'sessions.answerAskUserQuestion',
+    )
     return row?.sessionId === sessionId ? NO_TARGET : undefined
   } catch {
     return undefined
@@ -120,19 +130,65 @@ async function sessionAnswerTarget(
 
 /** The record's target, decided for `principal`: the issue family for an issue, the plane otherwise. */
 async function answerTarget(
-  modules: RegistryModules,
-  deps: Pick<SessionAnswerEffectDeps, 'users'>,
+  reads: AnswerTargetReads,
   target: EffectTarget,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
   if (target.kind === 'issue') {
     const caller = issueCaller(principal)
     if (caller === undefined) return undefined
-    return await issueTarget(modules, issueRegistry.defs.answerQuestion, { id: target.id }, caller)
+    return await issueTarget(
+      { issues: reads.issues },
+      issueRegistry.defs.answerQuestion,
+      { id: target.id },
+      caller,
+    )
   }
   if (target.kind !== 'session') return undefined
-  return await sessionAnswerTarget(modules, deps, target.id, principal)
+  return await sessionAnswerTarget(reads, target.id, principal)
 }
+
+/**
+ * The `session.answer` kind's request half (POD-8161): who may answer, and what the answer
+ * admits, decided from rows in any process. The run half is {@link registerSessionAnswerEffect}.
+ */
+export const sessionAnswerKind = defineEffectKind<SessionAnswerInput>({
+  kind: SESSION_ANSWER_KIND,
+  input: SessionAnswerInput,
+  deadlineMs: SESSION_ANSWER_DEADLINE_MS,
+  target: async (target, principal, ctx) =>
+    await answerTarget({ store: ctx.store, issues: ctx.services.issues }, target, principal),
+  admit: async (input, target, _principal, ctx) => {
+    if ((input.via === 'issue') !== (target.kind === 'issue')) {
+      return {
+        kind: 'invalid',
+        message: 'an issue answer names its issue; any other names a session',
+      }
+    }
+    if (input.via === 'menu') {
+      const parsed = sessionCommandPlaneInputs.answerAskUserQuestion.safeParse({
+        sessionId: target.id,
+        ...input,
+        via: undefined,
+      })
+      if (!parsed.success) {
+        return { kind: 'invalid', details: parsed.error.issues.map((issue) => issue.message) }
+      }
+    }
+    if (input.via === 'interaction') {
+      if ((input.text === undefined) === (input.answer === undefined)) {
+        return {
+          kind: 'invalid',
+          message: 'answer takes exactly one of `text` or `answer`',
+        }
+      }
+      // An ask of another session fails as a missing one (no existence oracle).
+      const row = await ctx.services.interactions.get(input.interactionId)
+      if (row?.sessionId !== target.id) return { kind: 'target-not-found' }
+    }
+    return undefined
+  },
+})
 
 export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void {
   const effects = deps.modules().effects
@@ -142,7 +198,9 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
     const modules = deps.modules()
     const { record, input } = ctx
     const writer = await writerPrincipalNow(modules, deps.users, record)
-    const allowed = writer && (await answerTarget(modules, deps, record.target, writer))
+    const allowed =
+      writer &&
+      (await answerTarget({ store: deps.store, issues: modules.issues }, record.target, writer))
     if (writer === undefined || allowed === undefined || writer.kind === 'system') {
       return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
     }
@@ -247,42 +305,6 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
 
   const executor: EffectExecutor<SessionAnswerInput> = {
     kind: SESSION_ANSWER_KIND,
-    input: SessionAnswerInput,
-    deadlineMs: SESSION_ANSWER_DEADLINE_MS,
-    target: async (target, principal) =>
-      await answerTarget(deps.modules(), deps, target, principal),
-    admit: async (input, target) => {
-      if ((input.via === 'issue') !== (target.kind === 'issue')) {
-        return {
-          kind: 'invalid',
-          message: 'an issue answer names its issue; any other names a session',
-        }
-      }
-      if (input.via === 'menu') {
-        const parsed = sessionCommandPlaneInputs.answerAskUserQuestion.safeParse({
-          sessionId: target.id,
-          ...input,
-          via: undefined,
-        })
-        if (!parsed.success) {
-          return { kind: 'invalid', details: parsed.error.issues.map((issue) => issue.message) }
-        }
-      }
-      if (input.via === 'interaction') {
-        if ((input.text === undefined) === (input.answer === undefined)) {
-          return {
-            kind: 'invalid',
-            message: 'answer takes exactly one of `text` or `answer`',
-          }
-        }
-        // An ask of another session fails as a missing one (no existence oracle).
-        const row = await deps.modules().interactions.get(input.interactionId)
-        if (row?.sessionId !== target.id) return { kind: 'target-not-found' }
-      }
-      return undefined
-    },
-    // The feed shows how it was answered, never the answer.
-    publish: publishedInputOf(SESSION_ANSWER_KIND),
     run,
     recover,
   }

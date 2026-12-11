@@ -25,7 +25,7 @@ import {
   type RecordPage,
 } from '@podium/sync/record-builders'
 
-import type { EffectExecutorRegistry } from '../modules/effects/registry'
+import type { EffectPublication } from '../modules/effects/published-input'
 import { openInteractionRecords } from '../modules/interactions/feed'
 import { interactionWireOf } from '../modules/interactions/service'
 
@@ -84,7 +84,7 @@ export interface RecordReads {
     | 'repos'
     | 'sync'
   >
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
+  readonly effectExecutors: EffectPublication
   readonly now: () => number
   /** Window sizes shared with a test's feed publishers. Production uses their defaults. */
   readonly confirmedPerSession?: number

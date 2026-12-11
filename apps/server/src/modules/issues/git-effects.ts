@@ -29,6 +29,7 @@ import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import type { IssueCaller } from './command-ctx'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
@@ -119,23 +120,31 @@ const UNKNOWN_GIT_STATE: EffectOutcome = {
   },
 }
 
+/**
+ * The git kinds' request half (POD-8161): the issue command's own scope check on the record's
+ * issue, through the api services in any process.
+ */
+const gitKind = (action: 'merge' | 'rebase' | 'pr') =>
+  defineEffectKind<Record<string, never>>({
+    kind: ISSUE_GIT_EFFECT_KIND[action],
+    input: NoInput as z.ZodType<Record<string, never>>,
+    deadlineMs: ISSUE_GIT_DEADLINE_MS,
+    target: async (t, principal, ctx) => {
+      const caller = callerOf(principal)
+      if (caller === undefined || t.kind !== 'issue') return undefined
+      return await issueTarget({ issues: ctx.services.issues }, actionDef(), { id: t.id }, caller)
+    },
+  })
+
+export const ISSUE_GIT_KINDS = [gitKind('merge'), gitKind('rebase'), gitKind('pr')] as const
+
 export function registerIssueGitEffects(deps: IssueGitEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('git effects: no effects module')
   const workflow = () => deps.modules().issues.gitWorkflow
 
-  /** The issue command's own scope check, on the record's issue. */
-  const target = async (t: { kind: string; id: string }, principal: CommandPrincipal) => {
-    const caller = callerOf(principal)
-    if (caller === undefined || t.kind !== 'issue') return undefined
-    return await issueTarget(deps.modules(), actionDef(), { id: t.id }, caller)
-  }
-
   const gitAction = (action: 'merge' | 'rebase' | 'pr'): EffectExecutor<Record<string, never>> => ({
     kind: ISSUE_GIT_EFFECT_KIND[action],
-    input: NoInput as z.ZodType<Record<string, never>>,
-    target,
-    deadlineMs: ISSUE_GIT_DEADLINE_MS,
     run: async (ctx) =>
       await refusalsAsFailed(async () => {
         const issueId = ctx.record.target.id

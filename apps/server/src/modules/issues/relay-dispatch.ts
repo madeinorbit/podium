@@ -68,11 +68,12 @@ import { MemoryRefusal } from '../person-memory/service'
 import { PERSON_MEMORY_NOT_SERVED } from '../person-memory/sync-write'
 import {
   fleetViewFor,
-  lifecycleEditsFor,
+  machineLifecycleEditParts,
   sessionCommandCtx,
   visibleMachinesFor,
 } from '../sessions/command-ctx'
 import type { SessionLifecycle } from '../sessions/lifecycle'
+import { lifecycleEditsFor } from '../sessions/lifecycle-edits'
 import type { SessionReadToolkit } from '../sessions/read-toolkit'
 import { handoffThroughEffect } from '../sessions/session-handoff-effect'
 import { requestWorkspaceClean, requestWorkspacePeek } from '../sessions/workspace-peek'
@@ -638,11 +639,11 @@ export function makeAgentRelayDispatch(
             overrideScope,
             'relay',
           )
-          const r = await lifecycleEditsFor(modules(), principal, overrideScope).desire(
-            sessionId,
-            'stopped',
-            raw.force === true,
-          )
+          const r = await lifecycleEditsFor(
+            machineLifecycleEditParts(modules()),
+            principal,
+            overrideScope,
+          ).desire(sessionId, 'stopped', raw.force === true)
           if (!r.ok)
             throw new TRPCError({
               code: 'PRECONDITION_FAILED',
@@ -691,7 +692,7 @@ export function makeAgentRelayDispatch(
       if (proc === 'handoff') {
         const parsed = sessionHandoffInput.parse(input)
         const { principal } = await sessionCommandCtx(modules(), capability, overrideScope, 'relay')
-        return await handoffThroughEffect(modules(), principal, parsed)
+        return await handoffThroughEffect(deps.services, principal, parsed)
       }
       // `continue` (POD-6416) and the chat sends (POD-6591) are on the sync
       // write entry point: this arm is their relay adapter, and the agent's

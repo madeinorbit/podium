@@ -9,6 +9,7 @@ import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
 import { composedLedgerOf, registerComposedLedger } from './composed-ledger'
 import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
+import { withDeclaredPublication } from './modules/effects/declared-kinds'
 import { makeEffectFeedCapture } from './modules/effects/feed'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { EffectExecutorRegistry } from './modules/effects/registry'
@@ -202,12 +203,11 @@ export function composeLedger(
 }
 
 /**
- * HOW THIS PROCESS WRITES ONE WORKSPACE'S RECORDS: its ledger composition, on the one effect
- * executor registry of that workspace in this process. The effect families of a registry built
- * on it register on that instance; a process that runs none leaves it empty, so its effects are
- * published, not run: a kind with no executor here publishes its input by the rule of the kinds
- * the server serves (`effectPublication`, the background worker's), as before a live load and
- * after its close.
+ * HOW THIS PROCESS WRITES ONE WORKSPACE'S RECORDS: its ledger composition, and the one effect
+ * executor registry of that workspace in this process. Only the machine process's live part
+ * registers executors on it (`live/effect-executors.ts`); every other process leaves it empty.
+ * An effect's input is published by the rule of the kinds the server serves
+ * (`effectPublication`), the same in every process, never by an executor (POD-8161).
  */
 export interface WorkspaceLedger {
   readonly ledger: LedgerComposition
@@ -224,14 +224,13 @@ export function composeWorkspaceLedger(
   store: SessionStore,
   options: { readonly now: () => number },
 ): WorkspaceLedger {
-  const effectExecutors = new EffectExecutorRegistry()
-  const published = effectPublication(SERVED_EFFECT_KINDS)
   return {
+    // Every process publishes an effect's input by the same data (POD-8161).
     ledger: composeLedger(store, {
-      effectExecutors: { get: (kind) => effectExecutors.get(kind) ?? published.get(kind) },
+      effectExecutors: withDeclaredPublication(effectPublication(SERVED_EFFECT_KINDS)),
       now: options.now,
     }),
-    effectExecutors,
+    effectExecutors: new EffectExecutorRegistry(),
   }
 }
 

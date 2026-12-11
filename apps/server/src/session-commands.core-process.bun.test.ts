@@ -1,0 +1,138 @@
+/**
+ * SESSION COMMANDS CREATED FROM ROWS (POD-8161, acceptance 2 to 5b), on both engines, in the
+ * api-alone shape (`test-support/api-alone.ts`): process A with only the `api` role takes the
+ * request, process M with only the `machine` role runs what it wrote.
+ *
+ * - 5b: A registers no effect executor (its registry is empty); M holds every served kind.
+ * - 5 and 3: with M stopped, a start created through A answers at once and its record stays
+ *   `pending`: no executor code ran in A. Two requests with one mutation id write one record;
+ *   two different ones write two (4, on the receipt).
+ * - 5: a record left `running` when M stopped is recovered once by M after its restart.
+ * - 3: when the machine is back on M, the waiting start runs once, on M.
+ * - 2: A stopped right after the commit of a create: M starts it all the same.
+ */
+import { expect, test } from 'bun:test'
+import { mintDeviceId } from '@podium/model'
+import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
+import type { EffectRow } from './store/effects'
+import {
+  type ApiAloneHarness,
+  type ApiAloneProcess,
+  sendProcedure,
+  startApiAlone,
+} from './test-support/api-alone'
+
+const ENGINES = ['sqlite', 'pg'] as const
+
+/** A shell's start on the fixture machine, through `effects.create` on `to`. */
+async function createStart(
+  to: ApiAloneProcess,
+  h: ApiAloneHarness,
+  mutationId: string,
+  effectId = mintDeviceId('eff_'),
+  sessionId: string = crypto.randomUUID(),
+) {
+  const answer = await sendProcedure(to, 'sync.submit', 'mutation', {
+    mutationId,
+    command: 'effects.create',
+    version: 1,
+    input: {
+      id: effectId,
+      kind: SESSION_LAUNCH_KIND,
+      target: { kind: 'session', id: sessionId },
+      input: { agentKind: 'shell', cwd: '/srv/repo', machineId: h.fixtures.machineId },
+    },
+  })
+  return { answer, effectId, sessionId }
+}
+
+const effectOn = async (to: { op: ApiAloneProcess['op'] }, effectId: string) =>
+  (await to.op({ op: 'effect', effectId })) as EffectRow | null
+
+async function until<T>(read: () => Promise<T | undefined>, what: string, withinMs = 20_000) {
+  const started = Date.now()
+  for (;;) {
+    const value = await read()
+    if (value !== undefined) return value
+    if (Date.now() - started > withinMs) throw new Error(`${what} within ${withinMs} ms`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+const ended = (row: EffectRow | null) =>
+  row !== null && row.status !== 'pending' && row.status !== 'running' ? row : undefined
+
+for (const engine of ENGINES) {
+  test(`${engine}: a session command's record is created by the api process and run by the machine process`, async () => {
+    const h = await startApiAlone(engine)
+    try {
+      const machine = { op: h.machineOp }
+
+      // 5b: the executors are the live part's: none in A, every served kind in M.
+      expect(await h.a.op({ op: 'executorKinds' })).toEqual([])
+      expect(await h.machineOp({ op: 'executorKinds' })).toEqual([...SERVED_EFFECT_KINDS].sort())
+
+      // 5 and 3: M stopped. A answers at once; the record waits, and nothing ran in A.
+      await h.stopMachine()
+      const waiting = await createStart(h.a, h, 'mut_8161_waiting')
+      expect(waiting.answer.status).toBe(200)
+      expect(JSON.stringify(waiting.answer.body)).toContain('"applied"')
+      // 4: the same mutation again is the receipt's replay: still one record.
+      const again = await createStart(
+        h.a,
+        h,
+        'mut_8161_waiting',
+        waiting.effectId,
+        waiting.sessionId,
+      )
+      expect(again.answer.status).toBe(200)
+      // Two different creates at once: two records, no error.
+      const [one, two] = await Promise.all([
+        createStart(h.a, h, 'mut_8161_one'),
+        createStart(h.a, h, 'mut_8161_two'),
+      ])
+      expect([one.answer.status, two.answer.status]).toEqual([200, 200])
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      for (const id of [waiting.effectId, one.effectId, two.effectId]) {
+        expect(await effectOn(h.a, id)).toMatchObject({ status: 'pending', attempts: 0 })
+      }
+      expect(h.liveProblems(await h.census())).toEqual([])
+
+      // 5: a record M was running when it stopped (its claim, as the stopped run left it).
+      const interrupted = await createStart(h.a, h, 'mut_8161_interrupted')
+      expect(await h.a.op({ op: 'claimEffect', effectId: interrupted.effectId })).toMatchObject({
+        status: 'running',
+        attempts: 1,
+      })
+
+      // 3: the machine is back on M. Each waiting start runs once, there.
+      await h.startMachine()
+      for (const id of [waiting.effectId, one.effectId, two.effectId]) {
+        const row = await until(async () => ended(await effectOn(machine, id)), `${id} to run`)
+        expect(row).toMatchObject({ status: 'succeeded', attempts: 1 })
+      }
+      // 5: recovered once, by M: nothing had started under its id.
+      const recovered = await until(
+        async () => ended(await effectOn(machine, interrupted.effectId)),
+        'the interrupted record to be recovered',
+      )
+      expect(recovered).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        error: { code: 'interrupted' },
+      })
+      expect(h.liveProblems(await h.census())).toEqual([])
+
+      // 2: A stops right after the commit of a create; M starts the session all the same.
+      const orphan = await createStart(h.a, h, 'mut_8161_orphan')
+      expect(orphan.answer.status).toBe(200)
+      await h.stopApi()
+      expect(
+        await until(async () => ended(await effectOn(machine, orphan.effectId)), 'the start'),
+      ).toMatchObject({ status: 'succeeded', attempts: 1 })
+    } finally {
+      await h.close()
+    }
+  }, 900_000)
+}

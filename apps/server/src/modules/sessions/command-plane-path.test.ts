@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
+import { settledEffects } from '../../test-support/effects'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { deliverCommandsSent } from '../../test-support/session-deliver'
@@ -200,7 +201,8 @@ describe('sessions.continue is on the sync write entry point', () => {
       cwd: '/r/.worktrees/a',
     })
     const outside = await erroredAgent(o, '/r/.worktrees/b')
-    const continueSession = vi.spyOn(o.reg.modules.sessions, 'continueSession')
+    // What a continue does is one durable send to the machine (on rows, POD-8161).
+    const continued = () => durableSends(o.daemon, outside).length
 
     const refused = await o.relay({
       requestId: 'continue-outside',
@@ -211,7 +213,7 @@ describe('sessions.continue is on the sync write entry point', () => {
     })
     expect(refused.ok).toBe(false)
     expect(refused.error).toMatch(/outside your scope/)
-    expect(continueSession).not.toHaveBeenCalled()
+    expect(continued()).toBe(0)
 
     const confirmed = await o.relay({
       requestId: 'continue-outside-confirmed',
@@ -222,7 +224,7 @@ describe('sessions.continue is on the sync write entry point', () => {
       outsideScope: true,
     })
     expect(confirmed).toMatchObject({ ok: true, result: { ok: true } })
-    expect(continueSession).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(continued()).toBe(1))
 
     // The target check runs before the dedup: the recorded write replayed
     // WITHOUT the confirmation is refused again, and runs nothing.
@@ -234,7 +236,8 @@ describe('sessions.continue is on the sync write entry point', () => {
       input: { sessionId: outside, mutationId: 'm-outside' },
     })
     expect(replay.ok).toBe(false)
-    expect(continueSession).toHaveBeenCalledTimes(1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(continued()).toBe(1)
   })
 
   it("a shell's keystroke waits for the commit: a rollback types nothing, a commit types once", async () => {
@@ -507,14 +510,17 @@ describe('the lifecycle routes act only through the path', () => {
 })
 
 describe('create and interrupt never act from inside the request', () => {
-  it('create with no daemon attached refuses at once and starts nothing', async () => {
+  it('create with no daemon attached writes its record and starts nothing until one attaches', async () => {
+    // Whether a machine is online is not asked in the request (POD-8161): the record waits.
     const o = await makeOracle()
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     const createSession = vi.spyOn(o.reg.modules.sessions, 'createSession')
+    const submitted = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
 
-    await expect(o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })).rejects.toThrow(
-      'no machine is online',
-    )
+    void o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' }).catch(() => undefined)
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalled())
+    await o.reg.modules.effects?.runner.sweep()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(createSession).not.toHaveBeenCalled()
   })
 
@@ -551,7 +557,7 @@ describe('configure and resume act through effect records', () => {
     await bindLive(o, sessionId, 'claude-code', '/p')
     // The machine's answer, as the record carries it once the command ended (POD-8065).
     const awaited = vi
-      .spyOn(o.reg.modules.effects!, 'awaitSettled')
+      .spyOn(o.reg.services.effects, 'awaitSettled')
       .mockImplementation(async (id) => ({
         ...(await o.store.effects.get(id))!,
         status: 'succeeded',
@@ -584,7 +590,7 @@ describe('configure and resume act through effect records', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    vi.spyOn(o.reg.modules.effects!, 'awaitSettled').mockImplementation(async (id) => ({
+    vi.spyOn(o.reg.services.effects, 'awaitSettled').mockImplementation(async (id) => ({
       ...(await o.store.effects.get(id))!,
       status: 'failed',
       result: {

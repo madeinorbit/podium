@@ -30,6 +30,7 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
+import type { ApiServices } from '../../api-services'
 import { isClientRefusal } from '../../client-error-diagnostics'
 import {
   type CommandPrincipal,
@@ -40,7 +41,7 @@ import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
-import { publishedInputOf } from '../effects/published-input'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import { commandEndedContext } from '../machine-commands'
 import { SyncWriteRefused } from '../sync-write/entry'
@@ -115,6 +116,45 @@ const agentOf = (record: EffectRow): SessionId | undefined =>
     ? (record.actor.slice('session:'.length) as SessionId)
     : undefined
 
+/**
+ * The `session.handoff` kind's request half (POD-8161): rows only, in any process. A session
+ * that exists may be asked to move (the coordinator's own checks run in the run); a running
+ * record that names its move is settled by the move's legs, and cancelled through the move.
+ */
+export const sessionHandoffKind = defineEffectKind<SessionHandoffEffectInput>({
+  kind: SESSION_HANDOFF_KIND,
+  // Its parsed form is the input type; zod's input form differs only by the branded id it
+  // brands while parsing.
+  input: SessionHandoffEffectInput as unknown as z.ZodType<SessionHandoffEffectInput>,
+  deadlineMs: SESSION_HANDOFF_DEADLINE_MS,
+  target: async (target: EffectTarget, principal: CommandPrincipal, ctx) => {
+    if (principal.kind === 'system' || target.kind !== 'session') return undefined
+    return (await ctx.store.sessions.getSession(target.id as SessionId)) !== undefined
+      ? NO_TARGET
+      : undefined
+  },
+  settledByCommand: (record) => record.status === 'running' && moveIdOf(record) !== undefined,
+  cancel: async (sync, record, ctx) => {
+    const moveId = record.status === 'running' ? moveIdOf(record) : undefined
+    if (moveId === undefined) return undefined
+    const move = await ctx.store.machineMoves.get(moveId)
+    if (move === undefined || move.outcome !== null) return undefined
+    const answer = await sync.ledger.commit({
+      write: async (scope) => await cancelMove(commandEndedContext(ctx.store), scope, move),
+    })
+    if (!answer.result.ok) {
+      throw new SyncWriteRefused({
+        kind: 'conflict',
+        message:
+          answer.result.refusal === 'nothing-to-cancel'
+            ? 'The move is past the point where it can be undone; it finishes on its own.'
+            : 'The move changed; try again.',
+      })
+    }
+    return (await ctx.store.effects.get(record.id)) ?? record
+  },
+})
+
 export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('session handoff: no effects module')
@@ -146,37 +186,6 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
 
   const executor: EffectExecutor<SessionHandoffEffectInput> = {
     kind: SESSION_HANDOFF_KIND,
-    // Its parsed form is the input type; zod's input form differs only by the
-    // branded id it brands while parsing.
-    input: SessionHandoffEffectInput as unknown as z.ZodType<SessionHandoffEffectInput>,
-    deadlineMs: SESSION_HANDOFF_DEADLINE_MS,
-    target: async (target: EffectTarget, principal: CommandPrincipal) => {
-      if (principal.kind === 'system' || target.kind !== 'session') return undefined
-      return (await deps.modules().sessions.sessionRowExists(target.id as SessionId))
-        ? NO_TARGET
-        : undefined
-    },
-    publish: publishedInputOf(SESSION_HANDOFF_KIND),
-    settledByCommand: (record) => record.status === 'running' && moveIdOf(record) !== undefined,
-    cancel: async (ctx, record) => {
-      const moveId = record.status === 'running' ? moveIdOf(record) : undefined
-      if (moveId === undefined) return undefined
-      const move = await deps.store.machineMoves.get(moveId)
-      if (move === undefined || move.outcome !== null) return undefined
-      const answer = await ctx.ledger.commit({
-        write: async (scope) => await cancelMove(commandEndedContext(deps.store), scope, move),
-      })
-      if (!answer.result.ok) {
-        throw new SyncWriteRefused({
-          kind: 'conflict',
-          message:
-            answer.result.refusal === 'nothing-to-cancel'
-              ? 'The move is past the point where it can be undone; it finishes on its own.'
-              : 'The move changed; try again.',
-        })
-      }
-      return (await deps.store.effects.get(record.id)) ?? record
-    },
     run: async (ctx) => {
       const caller = await writerOf(ctx.record)
       if (caller === undefined) {
@@ -234,16 +243,14 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
  * `podium session handoff` and apps older than the effect record.
  */
 export async function handoffThroughEffect(
-  modules: RegistryModules,
+  services: Pick<ApiServices, 'syncWrite' | 'effects'>,
   principal: CommandPrincipal,
   input: { sessionId: SessionId; machineId: MachineId },
 ): Promise<HandoffResult> {
-  const effects = modules.effects
-  if (effects === undefined) throw new Error('sessions.handoff: no effects module is composed')
   // The coordinator's own first refusal: no ambient operator.
   if (principal.kind === 'system') throw new Error('handoff requires an authenticated caller')
   const id = mintDeviceId('eff_')
-  const { reply, cause } = await modules.syncWrite.submitDetailed(
+  const { reply, cause } = await services.syncWrite.submitDetailed(
     {
       mutationId: asMutationId(`mut_handoff_${randomUUID()}`),
       command: 'effects.create',
@@ -270,7 +277,7 @@ export async function handoffThroughEffect(
       message: `the handoff was refused (${reply.refusal.kind})`,
     })
   }
-  const settled = await effects.awaitSettled(id, SESSION_HANDOFF_WAIT_MS)
+  const settled = await services.effects.awaitSettled(id, SESSION_HANDOFF_WAIT_MS)
   if (settled?.status === 'succeeded') return settled.result as HandoffResult
   if (settled?.status === 'failed') throw errorOfRecord(settled)
   throw new TRPCError({

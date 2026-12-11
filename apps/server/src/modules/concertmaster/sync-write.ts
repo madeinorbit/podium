@@ -13,6 +13,9 @@
  * question. Another member's session, an admin's call included, answers as
  * unknown. An agent's call is refused: a person's answer is theirs to give.
  *
+ * WHERE THEY RUN (POD-8161): the person's are rows and a message on the api services, so any
+ * process serves them; the agent's still reach the machine process's service (POD-8062).
+ *
  * Every write lands in the command's unit of work: the entries through the
  * repository's change-log commit (`feed.concertmaster`), the mark on the
  * session's record and the message to the agent with the command's own writer.
@@ -20,6 +23,7 @@
 
 import { concertmasterCommands } from '@podium/commands'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import { senderFromInboxPrincipal } from '../messages/service'
@@ -38,7 +42,10 @@ import {
 } from './service'
 
 export interface ConcertmasterSyncDeps {
+  /** The machine process's service: an agent's own conversation writes (POD-8062). */
   modules(): RegistryModules
+  /** The person's writes, on rows in any process (POD-8161): `assign` and `respond`. */
+  services(): Pick<ApiServices, 'concertmaster' | 'sessionPrincipals'>
 }
 
 /** The session behind the call, from the capability; never from the input. */
@@ -159,7 +166,9 @@ export function registerConcertmasterCommands(
   ): Promise<SyncWriteTarget> => {
     if (principal.kind !== 'user') return PERSON_ONLY
     const sessionId = asSessionId(input.sessionId)
-    return (await deps.modules().sessions.mayReachSession(principal.capability, sessionId))
+    return (await deps
+      .services()
+      .sessionPrincipals.mayReachSession(principal.capability, sessionId))
       ? NO_TARGET
       : UNKNOWN_SESSION
   }
@@ -170,16 +179,11 @@ export function registerConcertmasterCommands(
     target: personTarget,
     handle: async (ctx, input) =>
       await refusing(async () => {
-        const sessionId = asSessionId(input.sessionId)
-        const result = await service().assign(ctx.ledger, sessionId, input.on)
-        // A session that is no longer a Concertmaster keeps no desktop (POD-7526).
-        if (result.changed && !result.concertmaster) {
-          void deps
-            .modules()
-            .desktop?.markCleared(sessionId)
-            .catch(() => {})
-        }
-        return result
+        // A cleared mark's desktop is stopped by the machine process when it follows the row
+        // (`live/session-column-reactions.ts`, POD-8161).
+        return await deps
+          .services()
+          .concertmaster.assign(ctx.ledger, asSessionId(input.sessionId), input.on)
       }),
   })
   registry.register({
@@ -189,16 +193,18 @@ export function registerConcertmasterCommands(
     handle: async (ctx, input) =>
       await refusing(
         async () =>
-          await service().respond(
-            ctx.ledger,
-            senderFromInboxPrincipal(inboxPrincipalFromCommand(ctx.principal)),
-            {
-              sessionId: asSessionId(input.sessionId),
-              entryId: input.entryId,
-              response: input.response,
-              ...(input.text !== undefined ? { text: input.text } : {}),
-            },
-          ),
+          await deps
+            .services()
+            .concertmaster.respond(
+              ctx.ledger,
+              senderFromInboxPrincipal(inboxPrincipalFromCommand(ctx.principal)),
+              {
+                sessionId: asSessionId(input.sessionId),
+                entryId: input.entryId,
+                response: input.response,
+                ...(input.text !== undefined ? { text: input.text } : {}),
+              },
+            ),
       ),
   })
 }

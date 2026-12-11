@@ -17,6 +17,10 @@
  *    `session.condition`, `modules/sessions/live-topics.ts`); client apps read it from the
  *    session record. So the reaction is empty, and the column has no entry.
  *
+ *  - `concertmaster`: the mark was cleared (`concertmaster.assign`, a row write in any process,
+ *    POD-8161): a session that is no longer a Concertmaster keeps no desktop (POD-7526), so this
+ *    process stops it. Best effort; the session's end stops it anyway.
+ *
  * Later tasks add theirs: `archived` (POD-8156) and `issue_id`.
  */
 
@@ -29,6 +33,8 @@ export interface SessionColumnReactionPorts {
   readonly drop: (session: Session) => void | Promise<void>
   /** Tear a deleted session's resident copy down: memory only (`SessionKill.tearDownResident`). */
   readonly remove: (session: Session) => void | Promise<void>
+  /** Stop a session's desktop: it is no longer a Concertmaster (`DesktopService.markCleared`). */
+  readonly desktopCleared: (session: Session) => void | Promise<void>
 }
 
 export type SessionColumnReaction = (
@@ -43,5 +49,9 @@ export const SESSION_COLUMN_REACTIONS: {
 } = {
   deleted: async (session, ports) => await ports.remove(session),
   gone: async (session, ports) => await ports.drop(session),
-  columns: {},
+  columns: {
+    concertmaster: async (session, ports) => {
+      if (!session.concertmaster) await ports.desktopCleared(session)
+    },
+  },
 }

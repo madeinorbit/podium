@@ -21,7 +21,7 @@ import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { fixtureCommitWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
-import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from '../sessions/session-launch-kind'
 import {
   appliedReply,
   envelope,
@@ -187,6 +187,9 @@ describe('shells.forWorktree on the sync write entry point (POD-6419)', () => {
         ),
     )
     await started(o, '/r/.worktrees/rb')
+    // The row is written with its run command; the spawn follows the command's delivery.
+    await vi.waitFor(() => expect(spawns()).toBe(before + 1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(spawns()).toBe(before + 1)
     expect(await launchesOf(o, sessionId)).toHaveLength(1)
   })

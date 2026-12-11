@@ -190,7 +190,6 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
   const { services, ports } = await composeApiServices({
     store,
     ledger,
-    effectExecutors,
     serving,
     now: Date.now,
     events,

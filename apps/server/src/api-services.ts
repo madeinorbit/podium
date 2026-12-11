@@ -19,6 +19,7 @@
  * the port throws `machine_role_required`, naming itself.
  */
 
+import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
 import { createLogger } from '@podium/logger'
@@ -71,13 +72,19 @@ import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
 import { automationPromptSender } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
+import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import type { FetchLike } from './modules/credentials/chatgpt-plan/openai'
 import {
   type ChatgptSignInFlow,
   composeChatgptSignIn,
 } from './modules/credentials/chatgpt-plan/service'
+import { credentialIdForRef } from './modules/credentials/credential-ref'
 import { awaitEffectSettled } from './modules/effects/await'
+import { withDeclaredPublication } from './modules/effects/declared-kinds'
+import { effectKinds } from './modules/effects/kind-table'
+import { type EffectKindContext, effectDeadlineAt } from './modules/effects/kinds'
+import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import {
   type CommandRecordReadDeps,
   type CommandRecordReply,
@@ -86,8 +93,6 @@ import {
   listCommandRecords,
   waitForRecord,
 } from './modules/effects/queries'
-import type { EffectExecutorRegistry } from './modules/effects/registry'
-import { effectDeadlineAt } from './modules/effects/registry'
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { assetRootMachine, readAssetSlice } from './modules/files/asset-query'
 import { WriteFunnel } from './modules/funnel'
@@ -113,7 +118,7 @@ import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import { ClientLogLevels } from './modules/logs/level-director'
 import type { LogIngestService } from './modules/logs/service'
 import { WorkspaceLogIngest } from './modules/logs/service'
-import { endCommandsOfDeletedMachine, machineCommandKinds } from './modules/machine-commands'
+import { endCommandsOfDeletedMachine } from './modules/machine-commands'
 import { nudgeMachine } from './modules/machine-nudges'
 import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
@@ -135,11 +140,12 @@ import type { TranscriptLakeStorage } from './modules/memory/lake'
 import { MemoryService, transcriptLakeReadsOf } from './modules/memory/service'
 import { readMessageRecords } from './modules/message-feed/records'
 import { MessageContextRegistry } from './modules/messages/context-providers'
-import { MessageGate } from './modules/messages/gate'
+import { MessageGate, type MessageGateDeps } from './modules/messages/gate'
 import {
   type PrincipalMailPolicyPorts,
   principalMailPolicy,
 } from './modules/messages/handlers/context'
+import { MailRefusal } from './modules/messages/refusal'
 import { MessageDeliveryService } from './modules/messages/service'
 import { makeSpawnOnWake } from './modules/messages/spawn'
 import type { MessageWriter } from './modules/messages/writer'
@@ -156,6 +162,11 @@ import {
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
 import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
+import {
+  createSpawnLaunchInUnit,
+  settledSpawnLaunch,
+  spawnThroughLaunchRecord,
+} from './modules/sessions/launch-submit'
 import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
 import { SessionRecords } from './modules/sessions/records'
@@ -163,18 +174,20 @@ import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
 import { registerSessionColumnCommands } from './modules/sessions/session-column-sync-write'
 import { SessionColumnWrites } from './modules/sessions/session-column-writes'
-import {
-  createSpawnLaunchInUnit,
-  SESSION_LAUNCH_KIND,
-} from './modules/sessions/session-launch-effect'
+import { SESSION_LAUNCH_KIND } from './modules/sessions/session-launch-kind'
 import { SessionPrincipals } from './modules/sessions/session-principals'
 import { SessionRows } from './modules/sessions/session-rows'
 import { sessionStatePrincipalFor } from './modules/sessions/session-state/registry'
 import { SessionUserState } from './modules/sessions/session-user-state'
 import { registerSessionUserStateCommands } from './modules/sessions/session-user-state-sync-write'
+import {
+  type CredentialSwitcher,
+  switchSessionCredential,
+} from './modules/sessions/switch-credential'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
 import { SessionTranscripts } from './modules/sessions/transcript-read'
 import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
+import { type ShellImageUploads, shellImageUploads } from './modules/sessions/upload-submit'
 import { SettingsService } from './modules/settings/service'
 import { DockShellService } from './modules/shells/service'
 import { SyncWriteEntry } from './modules/sync-write/entry'
@@ -357,6 +370,7 @@ export interface ApiServices {
    * and the status, from rows; the machine process applies a relayed return through it.
    */
   readonly chatgptSignIn: ChatgptSignInFlow
+  readonly shellImageUploads: ShellImageUploads
   readonly issues: IssueService
   /**
    * The registered repositories (`repos.*`, POD-8196): rows, the `checkout.scan` and `git.read`
@@ -369,6 +383,12 @@ export interface ApiServices {
   readonly issueCommands: IssueCommandDispatcher
   readonly messages: MessageDeliveryService
   readonly messageGate: MessageGate
+  /**
+   * The Concertmaster's person-side writes and a teammate's check, on rows (POD-8161): `assign`,
+   * `respond`, `teammate`. An agent's own conversation writes stay the machine process's
+   * (POD-8062): this one raises no attention for an opened ask.
+   */
+  readonly concertmaster: Pick<ConcertmasterService, 'assign' | 'respond' | 'teammate'>
   /** The mail policy: the delivery's apply-time check and the gate's ceiling, one object. */
   readonly mailPolicy: PrincipalMailPolicyPorts
   readonly locks: LockService
@@ -379,6 +399,11 @@ export interface ApiServices {
   readonly interactions: InteractionService
   readonly dockShells: DockShellService
   readonly effects: ApiEffects
+  /**
+   * `sessions.switchCredential` on rows (POD-8118, POD-8161): the credential, the conversation's
+   * move and the restart in one transaction; the machine process runs the restart.
+   */
+  readonly credentialSwitch: Pick<CredentialSwitcher, 'switchCredential'>
   /** The request half of the host machine's setup (POD-8187). */
   readonly hostSetup: HostSetup
   /** The fleet's update target: the machine process's until POD-8131 (a port). */
@@ -389,8 +414,6 @@ export interface ApiServices {
 export interface ApiServiceParts {
   readonly store: SessionStore
   readonly ledger: LedgerComposition
-  /** The data composition's effect kinds; filled by a live composition, empty in an api process. */
-  readonly effectExecutors: EffectExecutorRegistry
   /** Where the workspace's feed stands: the write receipt's identity. */
   readonly serving: FeedPosition
   readonly now: () => number
@@ -747,19 +770,20 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
 
   // ---- effects: created and read here, run by the machine process ----
-  // An effect kind's executor. The kinds register in the machine process's live composition
-  // (POD-8161 makes them data); a machine command's kind is data already and has none.
-  const executorOf = (kind: string) =>
-    parts.effectExecutors.get(kind) ??
-    (machineCommandKinds.get(kind) !== undefined
-      ? undefined
-      : ports.effectKinds.call.executor(kind))
+  // An effect kind's request half: the static table (POD-8161), the same in every process. No
+  // executor is read here; the machine process's runner runs the record.
+  const kindContext = (): EffectKindContext => ({
+    store,
+    services: servicesNow(),
+    servesHub: parts.servesHub,
+  })
+  const published = withDeclaredPublication(effectPublication(SERVED_EFFECT_KINDS))
   const createEffectInUnit = async (
     writer: Pick<LedgerWriter, 'commit'>,
     effect: NewEffectInUnit,
   ): Promise<EffectRow> => {
-    const executor = executorOf(effect.kind)
-    if (executor === undefined) throw new Error(`effects: no executor for ${effect.kind}`)
+    const kind = effectKinds.get(effect.kind)
+    if (kind === undefined) throw new Error(`effects: no effect kind ${effect.kind}`)
     const at = now()
     const insert = async (scope: WriteScope) =>
       await store.effects.insert(
@@ -768,8 +792,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           id: effect.id,
           kind: effect.kind,
           target: effect.target,
-          input: executor.input.parse(effect.input),
-          deadlineAt: effectDeadlineAt(at, executor.deadlineMs),
+          input: kind.input.parse(effect.input),
+          deadlineAt: effectDeadlineAt(at, kind.deadlineMs),
           createdBy: effect.createdBy,
           actor: effect.actor,
         },
@@ -810,7 +834,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const commandRecordDeps = (): CommandRecordReadDeps => ({
     store,
     modules: () => ports.registry.call.modules(),
-    executors: { get: executorOf },
+    published,
+    effectKinds,
+    kindContext,
   })
 
   // ---- issues ----
@@ -1071,7 +1097,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       // Handing a message to a session, and its queue: the resident inbox (POD-8062).
       ...ports.sessionInbox.call,
     },
-    isAgentDriven: (sessionId) => ports.sessionRuns.call.isAgentDriven(sessionId),
     mirrorIssueMail: async (row) =>
       await funnel.run({ write: async () => await store.issues.addIssueMessage(row) }),
     // The READING session's owner marks it read (POD-6291), never the first admin.
@@ -1319,6 +1344,40 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     if (assembled === undefined) throw new Error('the api services are not assembled yet')
     return assembled
   }
+  // ---- the Concertmaster (POD-7211), on rows (POD-8161) ----
+  // A person's mark and response, and a teammate's check: rows and a message, in any process.
+  // An agent's own conversation writes (`say`, `ask`, ...) are still the machine process's
+  // (POD-8062): an opened ask raises its person's attention there (`asked`).
+  const concertmasterSession = async (sessionId: SessionId) => {
+    const row = await store.sessions.getSession(sessionId)
+    return row === undefined
+      ? undefined
+      : {
+          concertmaster: row.concertmaster === true,
+          agentKind: row.agentKind,
+          deleted: Boolean(row.deletedAt),
+        }
+  }
+  const concertmaster = new ConcertmasterService({
+    entries: store.concertmaster,
+    enabled: async () => await featureEnabled('concertmaster'),
+    now,
+    mint: () => randomUUID().slice(0, 8),
+    session: concertmasterSession,
+    setMark: async (writer, sessionId, on) =>
+      await sessionColumns.setConcertmaster(writer, sessionId, on),
+    send: async (writer, from, input) => await messages.send(writer, from, input),
+    message: async (id) => await messages.message(id),
+    // Its person's zone (POD-7719): the owner's own preference row.
+    timeZone: async (sessionId) => {
+      const owner = (await store.sessions.getSession(sessionId))?.ownerUserId
+      if (!owner) return undefined
+      const zone = await store.settings.preferenceFor(asUserId(owner), 'timeZone')
+      return typeof zone === 'string' ? zone : undefined
+    },
+    memory: async (sessionId) => await memoryPrompt.forMarkedSession(sessionId),
+    memoryOfCreator: async (sessionId) => await memoryPrompt.forPersonOf(sessionId),
+  })
   const messageGate = new MessageGate(
     {
       workspaceId: store.workspaceId,
@@ -1338,29 +1397,25 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
           transcriptSessionId,
         ),
       mutations,
+      // The credential a spawn names, for its owner (POD-8161: rows).
       launchCredential: async (ref, owner) =>
-        await ports.sessionRuns.call.launchCredential(ref, owner),
+        await credentialIdForRef(store, { ref, actingUserId: owner }),
+      // A spawn outside the entry point is the same record (POD-8161): the machine process runs it.
       spawnSession: async (o) =>
-        await ports.sessionRuns.call.createSession({
-          requestTerminalDriver: true,
-          ownerUserId: o.ownerUserId,
-          cwd: o.cwd,
-          agentKind: o.agentKind as AgentKind,
-          ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
-          ...(o.model !== undefined ? { model: o.model } : {}),
-          ...(o.effort !== undefined ? { effort: o.effort } : {}),
-          ...(o.issueId ? { issueId: o.issueId } : {}),
-          ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
-          ...(o.machineId ? { machineId: o.machineId } : {}),
-          ...(o.name ? { name: o.name } : {}),
-          ...(o.workflowRunId ? { workflowRunId: o.workflowRunId } : {}),
-          ...(o.workflowStepId ? { workflowStepId: o.workflowStepId } : {}),
-          ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
-          ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
-          ...(o.concertmaster ? { concertmaster: true } : {}),
-        }),
-      concertmasterTeammate: async (creatorSessionId, input) =>
-        await ports.sessionRuns.call.concertmasterTeammate(creatorSessionId, input),
+        (await spawnThroughLaunchRecord(effects, writes.system('messages.server'), o)) as Awaited<
+          ReturnType<NonNullable<MessageGateDeps['spawnSession']>>
+        >,
+      // A Concertmaster's lasting teammate (POD-7720), checked and briefed from rows (POD-8161),
+      // refused in the mail command's own words.
+      concertmasterTeammate: async (creatorSessionId, input) => {
+        try {
+          return await concertmaster.teammate(creatorSessionId, input)
+        } catch (error) {
+          if (error instanceof ConcertmasterRefusal)
+            throw new MailRefusal(error.kind, error.message)
+          throw error
+        }
+      },
       findAgentProfile: async (ref) => await agentProfiles.find(ref),
       resolveWorkflowStepLaunch: async ({ caller, cwd, ...step }) => {
         const pinned = await workflows.agentProfileForStep({
@@ -1397,17 +1452,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       syncWrite: () => syncWrite,
       // An agent's spawn is a `session.launch` record its write creates (POD-6525).
       spawnRecord: {
-        refuseUnplaceable: async (principal, input) => {
-          if (principal.kind === 'system') throw new Error('a system principal spawns no agent')
-          await ports.sessionRuns.call.refuseUnplaceable(principal, {
-            cwd: input.cwd,
-            ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
-            ...(input.agentKind !== undefined ? { agentKind: input.agentKind as AgentKind } : {}),
-          })
-        },
         create: async (writer, principal, launch) =>
-          await createSpawnLaunchInUnit({ effects }, writer, principal, launch),
-        settled: async (effectId) => await ports.sessionRuns.call.settledSpawnLaunch(effectId),
+          await createSpawnLaunchInUnit(effects, writer, principal, launch),
+        settled: async (effectId) => await settledSpawnLaunch(effects, effectId),
       },
     },
     mailPolicy.gateOptions,
@@ -1625,7 +1672,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     // Git actions, work and artifacts as effect records, through these services (POD-8187).
     gitEffects: issueGitEffectPort({ modules: servicesNow }),
     syncWrite: () => syncWrite,
-    workEffects: issueWorkEffectPort({ modules: servicesNow }),
+    workEffects: issueWorkEffectPort({ modules: servicesNow, store }),
     artifactEffects: issueArtifactEffectPort({
       modules: servicesNow,
       record: async (id) => await store.effects.get(id),
@@ -1789,6 +1836,10 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     fleetLogLevels,
     issueArtifacts,
     pendingUploads,
+    shellImageUploads: shellImageUploads({
+      store,
+      submit: async (principal, input) => await syncWrite.submitDetailed(input, principal, 'trpc'),
+    }),
     issues,
     repos,
     funnel,
@@ -1796,6 +1847,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     issueCommands,
     messages,
     messageGate,
+    concertmaster,
     mailPolicy,
     locks,
     lockCommands,
@@ -1805,6 +1857,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     interactions,
     dockShells,
     effects,
+    credentialSwitch: {
+      switchCredential: async (input, actorUserId) =>
+        await switchSessionCredential(
+          { store, writer: writes.system('sessions.lifecycle') },
+          input,
+          actorUserId,
+        ),
+    },
     hostSetup,
     updateTarget: {
       refreshTarget: async (channel) => await ports.updateTarget.call.refreshTarget(channel),
@@ -1849,6 +1909,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const syncFamilyDeps = {
     modules: () => ports.registry.call.modules(),
     services: () => services,
+    store: () => store,
     roleOf: async (user: UserId) => await store.users.roleOf(user),
   }
   registerOutboxCommands(syncWrite.registry, syncFamilyDeps)
@@ -1866,10 +1927,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     modules: syncFamilyDeps.modules,
     store: () => store,
     services: () => services,
+    kindContext,
   })
   registerEffectCommands(syncWrite.registry, {
     repo: store.effects,
-    executors: { get: executorOf },
+    effectKinds,
+    kindContext,
     now: parts.now,
     store,
     modules: syncFamilyDeps.modules,

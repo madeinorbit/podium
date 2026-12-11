@@ -52,7 +52,7 @@ import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-ac
 import type { RegistryModules } from '../../relay'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
-import { publishedInputOf } from '../effects/published-input'
+import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import { NO_LONGER_ALLOWED } from '../sessions/lifecycle-wish'
 import { NO_TARGET } from '../sync-write/registry'
@@ -88,6 +88,31 @@ export type IssueStartInput = z.infer<typeof IssueStartInput> & {
   readonly machineId?: MachineId
   readonly stage?: IssueBoardStage
 }
+
+/**
+ * The `issue.start` kind's request half (POD-8161), in any process. A person's start only: an
+ * agent files and starts through `issues.create` (POD-6359), whose principal this record could
+ * not carry to the run. A new id of the D4 shape may be started; once the record's issue is
+ * filed, the issue family's own scope check on it decides cancel and dismiss.
+ */
+export const issueStartKind = defineEffectKind<IssueStartInput>({
+  kind: ISSUE_START_KIND,
+  input: IssueStartInput as unknown as z.ZodType<IssueStartInput>,
+  deadlineMs: ISSUE_START_DEADLINE_MS,
+  target: async (target: EffectTarget, principal: CommandPrincipal, ctx) => {
+    if (principal.kind !== 'user' || target.kind !== 'issue') return undefined
+    if (!NewIssueId.safeParse(target.id).success) return undefined
+    const row = await ctx.services.issues.reports.getMeta(target.id)
+    if (row === null || row.id !== target.id) return NO_TARGET
+    const caller: IssueCaller = { capability: principal.capability, principal }
+    return await issueTarget(
+      { issues: ctx.services.issues },
+      defOf('update'),
+      { id: target.id },
+      caller,
+    )
+  },
+})
 
 export interface IssueStartEffectDeps {
   modules(): RegistryModules
@@ -208,22 +233,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
 
   const executor: EffectExecutor<IssueStartInput> = {
     kind: ISSUE_START_KIND,
-    input: IssueStartInput as unknown as z.ZodType<IssueStartInput>,
-    deadlineMs: ISSUE_START_DEADLINE_MS,
-    /**
-     * A person's start only: an agent files and starts through `issues.create`
-     * (POD-6359), whose principal this record could not carry to the run. A new
-     * id of the D4 shape may be started; once the record's issue is filed, the
-     * issue family's own scope check on it decides cancel and dismiss.
-     */
-    target: async (target: EffectTarget, principal: CommandPrincipal) => {
-      if (principal.kind !== 'user' || target.kind !== 'issue') return undefined
-      if (!NewIssueId.safeParse(target.id).success) return undefined
-      if (!(await issueExists(target.id))) return NO_TARGET
-      const caller: IssueCaller = { capability: principal.capability, principal }
-      return await issueTarget(deps.modules(), defOf('update'), { id: target.id }, caller)
-    },
-    publish: publishedInputOf(ISSUE_START_KIND),
+    // Ready when its machine has a daemon attached to this (the machine) process, or any machine
+    // does when it names none: the start's placement asks the daemon. Never asked in the request.
     ready: (_record, input) => {
       const machines = deps.modules().machines
       return input.machineId !== undefined

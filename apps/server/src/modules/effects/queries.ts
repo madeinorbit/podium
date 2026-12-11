@@ -27,7 +27,8 @@ import type { MachineCommandKinds } from '../machine-commands'
 import { defineQuery } from '../query-table'
 import { awaitEffect } from './await'
 import { effectRecordOf } from './feed'
-import type { EffectExecutorRegistry } from './registry'
+import type { EffectKindContext, EffectKinds } from './kinds'
+import type { EffectPublication } from './published-input'
 import { effectRecordTarget } from './sync-write'
 
 /** The longest one `effects.wait` call waits. */
@@ -67,7 +68,11 @@ export interface CommandRecordReply {
 export interface CommandRecordReadDeps {
   readonly store: SessionStore
   readonly modules: () => RegistryModules
-  readonly executors: Pick<EffectExecutorRegistry, 'get'>
+  /** How each kind publishes its input on the record a caller reads. */
+  readonly published: EffectPublication
+  /** Who may read a record of an effect kind: its request half (POD-8161). */
+  readonly effectKinds: EffectKinds
+  readonly kindContext: () => EffectKindContext
   readonly kinds?: MachineCommandKinds
 }
 
@@ -75,7 +80,7 @@ async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<Com
   const machine =
     row.machineId === undefined ? undefined : await deps.store.machines.getMachine(row.machineId)
   return {
-    record: effectRecordOf(row, deps.executors),
+    record: effectRecordOf(row, deps.published),
     machineOnline: machine?.availability?.daemon,
     machineName: machine?.name,
   }
@@ -92,7 +97,8 @@ const allowed = async (
   (await effectRecordTarget(
     {
       repo: deps.store.effects,
-      executors: deps.executors,
+      effectKinds: deps.effectKinds,
+      kindContext: deps.kindContext,
       store: deps.store,
       modules: deps.modules,
       ...(deps.kinds ? { kinds: deps.kinds } : {}),
