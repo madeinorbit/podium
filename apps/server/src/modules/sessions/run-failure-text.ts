@@ -22,7 +22,9 @@ export function runFailureText(command: Pick<MachineCommandView, 'state' | 'reas
   }
   const fallback =
     command.state === 'cancelled'
-      ? 'cancel-requested'
+      ? // The daemon may already have made the work folder before cancelling the process start.
+        // Only an explicit `cancel-requested` above promises that nothing was done.
+        'start-cancelled'
       : command.state === 'expired'
         ? 'start-by-passed'
         : command.state === 'skipped'

@@ -25,6 +25,7 @@ export const sessionRunStatus = defineCommandStatus({
       'The session’s work folder is unavailable. Check its repository and worktree, then try again.',
     'start-lost':
       '{machine} lost the start. Check whether the session is running before trying again.',
+    'start-cancelled': 'The session start was cancelled. Start it again when you are ready.',
     'start-failed':
       'The session could not be started. Check the machine and login, then try again.',
   },

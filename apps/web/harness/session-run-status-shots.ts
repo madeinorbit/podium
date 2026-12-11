@@ -26,6 +26,9 @@ try {
     await page.screenshot({ path: `${out}/session-start-${surface}.png`, fullPage: true })
     await page.close()
   }
+} catch (error) {
+  if (errors.length) console.error(errors.join('\n'))
+  throw error
 } finally {
   await browser.close()
 }

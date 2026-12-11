@@ -1078,7 +1078,10 @@ describe('runFailureText', () => {
       runFailureText({ state: 'expired', reason: 'start-by-passed' }),
     )
     expect(runFailureText({ state: 'cancelled', reason: 'cancelled before the start step' })).toBe(
-      COMMAND_REASONS['cancel-requested'],
+      'The session start was cancelled. Start it again when you are ready.',
+    )
+    expect(runFailureText({ state: 'cancelled', reason: null })).toBe(
+      sessionRunStatus.reasons['start-cancelled'],
     )
     expect(runFailureText({ state: 'failed', reason: null })).toBe(
       sessionRunStatus.reasons['start-failed'],
