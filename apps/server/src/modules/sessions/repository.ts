@@ -49,6 +49,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionRecordReads } from './records'
 import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
+import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import { type BothColumn, SESSION_COLUMN_OWNER, type SessionsColumn } from './session-columns'
 import { markConversationBound, storedSessionInit } from './session-record'
 import {
@@ -147,6 +148,12 @@ export interface SessionRepositoryPorts {
    * worked out again (`ParkingFacts.statusChanged`), after the outermost commit.
    */
   onStatusChanged?(sessionId: SessionId): void
+  /**
+   * The session's saved activity (the saved reading `session.activity`, POD-8050), read in the
+   * caller's transaction: the stop rule's input (POD-8055, `lastActiveAtStop`). Absent (unit
+   * tests without saved readings): a stop moves no last-active time.
+   */
+  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
   /** Run `fn` with a session resident, restored from its row when parked. */
@@ -792,9 +799,9 @@ export class SessionRepository {
    * write time instead of leaking until the next full broadcast.
    *
    * Change volume: the per-frame path never lands here, and no runtime event
-   * writes the row (POD-7678): the last-active time is the daemon's
-   * `sessionLastActive` report, at most one per gap, and the capture fires only
-   * when a column the record reads changed (POD-6920).
+   * writes the row (POD-7678): the last-active time is written only on events
+   * that matter (POD-8055), and the capture fires only when a column the record
+   * reads changed (POD-6920).
    */
   async persist(
     writer: SessionWriter,
@@ -1146,6 +1153,20 @@ export class SessionRepository {
           toPersist = entries.map(({ session, draft }) =>
             this.resolvePersistedDraft(session, draft),
           )
+          // THE STOP RULE (POD-8055): a write that takes a session out of the running set moves
+          // its last-active time forward to its saved activity time, read here, in this
+          // transaction. Every stop passes this seam; nothing is held in memory for it.
+          for (const [index, { session }] of entries.entries()) {
+            const draft = toPersist[index]!
+            const before = this.durableBaselineFor(session.sessionId)?.status
+            if (!this.ports.savedActivity || !runningStatus(before) || runningStatus(draft.status))
+              continue
+            const at = lastActiveAtStop(
+              draft.lastActiveAt,
+              await this.ports.savedActivity(session.sessionId),
+            )
+            if (at !== undefined) toPersist[index] = { ...draft, lastActiveAt: at }
+          }
           // COLUMN BY COLUMN (POD-8153): each session's row gets the columns its draft changed
           // against the committed baseline, never the whole row, so a column another process
           // wrote is not put back. A session with no baseline is new: its row is inserted.
@@ -1564,3 +1585,7 @@ export class SessionRepository {
     if (this.pendingVolatileSessions.size === 0) this.clearVolatileSessionCaptureTimer()
   }
 }
+
+/** A status of the running set: `starting` or `live`. */
+const runningStatus = (status: Session['status'] | undefined): boolean =>
+  status === 'starting' || status === 'live'

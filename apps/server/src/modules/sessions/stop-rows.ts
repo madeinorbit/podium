@@ -10,6 +10,7 @@ import { shellHeldFromRows } from '../issues/worktree-command-end'
 import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
 import { cancelMachineCommand } from '../machine-commands'
 import { orderPark } from './park-command'
+import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 
 export interface StopRowsInput {
@@ -33,6 +34,8 @@ export interface StopRowsPorts {
     ids: readonly SessionId[],
     opts?: { notifyOwnersPrompt?: boolean },
   ): Promise<void>
+  /** The session's saved activity, in the caller's transaction: the stop rule's input (POD-8055). */
+  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
 }
 export interface StopRowsResult {
   ok: boolean
@@ -134,11 +137,17 @@ export async function stopSessionRows(
             }
           : undefined
         if (running) {
+          // THE STOP RULE (POD-8055): the record ends with the session's final activity time.
+          const lastActiveAt = lastActiveAtStop(
+            row.lastActiveAt,
+            await ports.savedActivity?.(row.id),
+          )
           const written = await store.sessions.updateColumns(
             scope,
             row.id,
             {
               status: row.agentKind === 'shell' || row.resumeValue ? 'hibernated' : 'exited',
+              ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
               ...(!row.resumeValue && row.agentKind !== 'shell'
                 ? { exitCode: row.exitCode ?? 0 }
                 : {}),

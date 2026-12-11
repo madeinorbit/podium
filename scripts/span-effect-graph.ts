@@ -1494,6 +1494,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "publishes `session.routingChanged` on the event bus (POD-6160), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); inside the span it only hands the payload over.",
   },
+  'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.savedActivity': {
+    kind: 'contained',
+    why: "The stop rule's input (POD-8055): one read of the session's saved `session.activity` row, in the stopping write's own transaction, through the saved readings module; it writes nothing and publishes nothing.",
+  },
   'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.onStatusChanged': {
     kind: 'contained',
     why: "publishes `session.statusChanged` on the event bus (POD-7681), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); its one listener refreshes the parking facts with afterCommit.",
@@ -1890,6 +1894,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.failMessagesToRemovedSessions': {
     kind: 'contained',
     why: "fails every message still waiting for a stopped session that cannot resume, with each sender's notice, inside the stop's own commit (POD-8069): database rows only; the notices' delivery waits for that commit.",
+  },
+  'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.savedActivity': {
+    kind: 'contained',
+    why: "The stop rule's input (POD-8055): one read of the session's saved `session.activity` row, in the stop's own transaction, through the saved readings module; it writes nothing and publishes nothing.",
   },
   'apps/server/src/modules/sessions/stop-rows.ts#StopRowsPorts.now': {
     kind: 'contained',

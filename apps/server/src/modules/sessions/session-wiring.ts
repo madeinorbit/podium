@@ -427,6 +427,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
     now: () => bag.now(),
     onStatusChanged: (sessionId) => bag.bus.emit('session.statusChanged', { sessionId }),
+    // The stop rule's input (POD-8055): the saved activity, read in the stop's transaction.
+    savedActivity: async (sessionId) =>
+      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
     records: bag.records,
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
   })
@@ -1342,6 +1345,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     broadcastSessions: () => bag.broadcastSessions(),
     installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
+    // The stop rule's input (POD-8055), read in the stop's transaction.
+    savedActivity: async (sessionId) =>
+      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
   })
   bag.sessionKill = new SessionKill({
     store,

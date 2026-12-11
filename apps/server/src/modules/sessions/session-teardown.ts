@@ -102,7 +102,12 @@ export interface SessionTeardownPorts {
     sessionIds: readonly SessionId[],
     opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ) => Promise<void>
-  /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
+  /**
+   * The saved reading `session.activity`'s value, whatever its state (POD-8050), read in the
+   * caller's transaction: the stop rule's input (POD-8055). Absent (fixtures): a stop moves no
+   * last-active time.
+   */
+  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
   /** Issue meta / cwd ownership for stop/stopIssue. */
   /** The issue's installed projection for the auto-archive parent check: the
    *  NORMALIZED record only (POD-4971), read by key rather than out of every
