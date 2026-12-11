@@ -4,7 +4,8 @@
  * The writes that are not queued by the apps, moved onto `sync.submit` one family
  * at a time through the sync family builder (`family.ts`). This file only composes
  * them, and names the set so a test can hold the composed registry equal to it.
- * The queued commands are `outbox-commands.ts`.
+ * The queued commands are `outbox-commands.ts`; the registrations every process serves
+ * (`sessions.rename`, `sessions.title`) are the api services' (`api-services.ts`).
  */
 
 import {
@@ -27,7 +28,6 @@ import { registerNoticeCommands } from '../notices/sync-write'
 import { registerPersonMemoryCommands } from '../person-memory/sync-write'
 import { OFFER_SYNC_COMMANDS, registerOfferCommands } from '../sessions/offer-sync-write'
 import { registerSessionFamilyCommands } from '../sessions/sync-write'
-import { registerSessionTitle, SESSION_TITLE_COMMAND } from '../sessions/title-sync-write'
 import { registerShellCommands, SHELL_SYNC_COMMANDS } from '../shells/sync-write'
 import { WORKFLOW_SYNC_FAMILY } from '../workflows/sync-write'
 import { registerSyncFamily, type SyncFamilyDeps } from './family'
@@ -56,8 +56,6 @@ export const FAMILY_COMMAND_NAMES = [
   ...FLEET_SYNC_COMMANDS,
   // An agent's action offer, on its own session (POD-6419).
   ...OFFER_SYNC_COMMANDS,
-  // An agent's name for its own session (POD-6601).
-  SESSION_TITLE_COMMAND,
   // An agent's approval request, on its own session (POD-6603).
   APPROVAL_REQUEST_COMMAND,
   // The dock shell for a worktree; its start is an effect record (POD-6419).
@@ -86,7 +84,6 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerMailAwaitObserved(registry, deps)
   registerSessionFamilyCommands(registry, deps)
   registerOfferCommands(registry, deps)
-  registerSessionTitle(registry, deps)
   registerApprovalRequest(registry, deps)
   registerShellCommands(registry, deps)
   registerFleetCommands(registry, { ...deps.fleet, modules: deps.modules, roleOf: deps.roleOf })

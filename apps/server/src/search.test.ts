@@ -134,11 +134,10 @@ describe('MemoryService omni-search', () => {
     const { sessionId } = await registry.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'capacitor refactor',
     })
+    // Resident, so its resume reference reaches it: the fixture daemon ends the first run.
+    await registry.modules.sessions.residency.ensure(sessionId, 'test fixture')
     await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionResumeRef',
       sessionId,
@@ -465,11 +464,9 @@ describe('search.query tRPC', () => {
       agentKind: 'claude-code',
       cwd: '/classifiedneedle',
       machineId: asMachineId(BOB_MACHINE),
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'classifiedneedle session',
     })
+    await registry.modules.sessions.residency.ensure(sessionId, 'test fixture')
     registry.gateway.routeDaemonFrame(BOB_MACHINE, {
       type: 'sessionResumeRef',
       sessionId,
@@ -629,9 +626,6 @@ describe('search.query tRPC', () => {
     const { sessionId } = await registry.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
-    })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
-      sessionId,
       name: 'quantum toaster',
     })
     const results = await trpc.search.query({ text: 'quantum' })

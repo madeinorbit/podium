@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { agentNameRow, nameSessionRow } from '../../test-support/session-name'
 
 const registries: SessionRegistry[] = []
 
@@ -70,11 +71,11 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
       cwd: '/proj',
       name: 'Agent first name',
     })
-    await reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+    await nameSessionRow(reg, {
       sessionId,
       name: 'Mike’s pet session',
     })
-    const r = await reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+    const r = await agentNameRow(reg, {
       sessionId,
       name: 'Something the agent prefers',
     })
@@ -94,7 +95,7 @@ describe('createSession name (spawner-prescribed curated slot)', () => {
       cwd: '/proj',
       name: 'First cut',
     })
-    const r = await reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+    const r = await agentNameRow(reg, {
       sessionId,
       name: 'Clearer name',
     })
@@ -132,11 +133,11 @@ describe('session naming write completion', () => {
     let settled = false
     const pending = (
       actor === 'human'
-        ? reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+        ? nameSessionRow(reg, {
             sessionId,
             name: 'New curated name',
           })
-        : reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+        : agentNameRow(reg, {
             sessionId,
             name: 'New curated name',
           })
@@ -178,11 +179,11 @@ describe('session naming write completion', () => {
     try {
       await expect(
         actor === 'human'
-          ? reg.modules.sessions.renameSession(reg.modules.sessions.serverWriter, {
+          ? nameSessionRow(reg, {
               sessionId,
               name: 'Unstored name',
             })
-          : reg.modules.sessions.setAgentName(reg.modules.sessions.serverWriter, {
+          : agentNameRow(reg, {
               sessionId,
               name: 'Unstored name',
             }),

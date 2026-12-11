@@ -688,7 +688,7 @@ describe('AC5 · attribution is a pair and comes from the transport', () => {
   it('RENAME: the pair decides nameSource, and a payload-supplied identity is ignored', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
-    const deps = { sessions: o.reg.modules.sessions, mutations: o.reg.modules.mutations }
+    const deps = { sessions: o.reg.services, mutations: o.reg.services.mutations }
 
     // A HUMAN acting directly writes a user-sourced name…
     const named = await renameOnTargetPath(

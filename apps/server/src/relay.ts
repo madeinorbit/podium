@@ -76,14 +76,14 @@ import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { stateDir } from '@podium/runtime/local-machine'
 import {
-  FeedIdentityRegistry,
   kernelVisibilityResolver,
   type Ledger,
   type LedgerWriter,
-  MutationLedger,
+  type MutationLedger,
   type WriteScope,
 } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
+import { type ApiServices, composeApiServices } from './api-services'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { bootStage } from './boot-timing'
 import { serverBuildVersion } from './build-version'
@@ -103,7 +103,7 @@ import { ActivityFeed } from './gateway/activity-feed'
 import { activityFeedSources } from './gateway/activity-feed-sources'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
-import { FeedPosition } from './gateway/feed-position'
+import type { FeedPosition } from './gateway/feed-position'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { PresenceRouting } from './gateway/presence-routing'
 import { createDaemonTopicIngress } from './gateway/topic-ingress'
@@ -333,11 +333,9 @@ import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
 import { shellImageUploads } from './modules/sessions/upload-submit'
 import { bridgeConfigChanged, SettingsService } from './modules/settings/service'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
-import { SyncWriteEntry } from './modules/sync-write/entry'
+import type { SyncWriteEntry } from './modules/sync-write/entry'
 import { registerFamilyCommands } from './modules/sync-write/family-commands'
-import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
 import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
-import { SyncWriteRegistry } from './modules/sync-write/registry'
 import { GRANT_EVENT_KIND } from './modules/updates/grant-cause'
 import { createUpdateFleetBridge, exclusiveUpdateVersion } from './modules/updates/operation'
 import { updateOperationObserver } from './modules/updates/operation-observer'
@@ -358,10 +356,11 @@ import { soleMemberFor } from './sole-member'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
-import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
+import { afterCommit, applyAfterCommit } from './store/executor/executor'
 import { NotificationArbiter } from './store/notification-facts'
 import type { SyncDeltaPorts } from './sync/route-support'
 import { autoContinueSender, systemIssueNoticeInTransaction } from './system-notices'
+import { workspaceFeedPosition } from './workspace-composition'
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
@@ -384,9 +383,13 @@ export type { MemoryBreakdown }
  * settings are held here: the daemon-link policy and feature policy read the
  * store at each use (POD-7484).
  */
+/** What the registry builds on: the data composition's parts, or its own when built alone. */
+type RegistryData = WorkspaceLedger & {
+  readonly serving: FeedPosition
+  readonly services: ApiServices
+}
+
 interface SessionRegistryBoot {
-  readonly legacyReceiptCutoff: number
-  readonly legacyReceiptOwner: UserId | null
   readonly updateRecovery: Awaited<ReturnType<SessionStore['updateRecovery']['read']>>
 }
 
@@ -405,6 +408,13 @@ interface SessionRegistryOptions {
      * registry built alone): it builds its own.
      */
     readonly syncServing?: { readonly serving: FeedPosition }
+    /**
+     * THE WORKSPACE'S API SERVICES (POD-8186): the data composition's. The registry registers
+     * the sync families it still serves on their `syncWrite` and dedupes through their
+     * `mutations`, so the relay arm and every api process share one entry and one ledger.
+     * Absent (a registry built alone): it composes them for its store.
+     */
+    readonly services?: ApiServices
   }
   /**
    * THE INSTALLATION'S SERVICES (POD-8148, installation-services.ts): the server move, the
@@ -918,6 +928,12 @@ export class SessionRegistry {
   private readonly accountUsage: AccountUsageTopic
   /** Durable change-log owner, retained so shutdown cancels maintenance slices. */
   readonly syncDelta: SyncDeltaPorts
+  /**
+   * The workspace's api services (POD-8186): the data composition's, or the ones this registry
+   * composed when built alone. A request context without a data composition (tests, the
+   * in-process MCP caller) reaches them here.
+   */
+  readonly services: ApiServices
   private readonly ledger: Ledger
   /** The write contexts over {@link ledger} (ADR 12 D9): the only source of a
    *  write scope in the process. */
@@ -1126,12 +1142,28 @@ export class SessionRegistry {
     const resolvedStore = store ?? (await SessionStore.open(':memory:'))
     // The registry's Ledger reads the store's change capture (POD-6920).
     await resolvedStore.attachChangeLog()
-    const registry = new SessionRegistry(resolvedStore, notificationPushers, options, {
+    // WHAT THE DATA COMPOSITION BUILT (POD-8101, POD-8102, POD-8186): its ledger, feed
+    // position and api services. A registry built alone (tests, scripts) composes the same for
+    // its store, once, here.
+    const now = options.now ?? Date.now
+    const ledgerPart = options.data ?? composeWorkspaceLedger(resolvedStore, { now })
+    const serving =
+      options.data?.syncServing?.serving ??
+      workspaceFeedPosition(resolvedStore, ledgerPart.ledger.ledger.authority, now)
+    const data: RegistryData = {
+      ...ledgerPart,
+      serving,
+      services:
+        options.data?.services ??
+        (await composeApiServices({
+          store: resolvedStore,
+          ledger: ledgerPart.ledger,
+          serving,
+          now,
+        })),
+    }
+    const registry = new SessionRegistry(resolvedStore, notificationPushers, options, data, {
       updateRecovery: await resolvedStore.updateRecovery.read(),
-      legacyReceiptOwner: await resolvedStore.settings.retiredSoloMemberId(),
-      legacyReceiptCutoff: await resolvedStore.settings.legacyMutationReceiptCutoff(
-        (options.now ?? Date.now)(),
-      ),
     })
     countLiveConstruction('SessionRegistry')
     // A LOAD THAT FAILS HALF WAY LEAVES NOTHING (POD-8102, design 3.5): timers and wake-up
@@ -1158,6 +1190,7 @@ export class SessionRegistry {
     store: SessionStore,
     notificationPushers: NotificationPushers | undefined,
     options: SessionRegistryOptions,
+    data: RegistryData,
     boot: SessionRegistryBoot,
   ) {
     // Validated BEFORE anything is constructed: an invalid reaction principal — a
@@ -1217,16 +1250,12 @@ export class SessionRegistry {
      * which made the issue family reach the session service for a property that
      * belongs to neither.
      *
-     * Built here, at the composition root, ahead of every consumer. Its unit is
-     * this workspace's write transaction: `apply` reads the receipt inside it,
-     * under the workspace write lock, so the order of two deliveries comes from
+     * The api services' (POD-8186): one per workspace and process, built with the data
+     * composition. Its unit is this workspace's write transaction: `apply` reads the receipt
+     * inside it, under the workspace write lock, so the order of two deliveries comes from
      * the database and not from this process (POD-8100).
      */
-    const mutations = new MutationLedger(
-      this.store.sync,
-      this.now,
-      async (fn) => await this.store.transact(fn),
-    )
+    const mutations = data.services.mutations
     // THE PROCESS'S LOG WRITERS (POD-8148): one of each per process, whatever number of
     // workspaces it holds. A registry built alone opens its own and closes them at dispose.
     this.ownLogWriters = options.logWriters ? undefined : openProcessLogWriters()
@@ -1568,8 +1597,8 @@ export class SessionRegistry {
     // subscribers and the serving edge on top of it. The effect kinds this
     // server serves register on its executor registry further down: the effect
     // record's builder reads it.
-    const { ledger: composition, effectExecutors } =
-      options.data ?? composeWorkspaceLedger(this.store, { now: this.now })
+    const { ledger: composition, effectExecutors } = data
+    this.services = data.services
     const { feedVisibility, visibility, ledger, writes } = composition
     this.ledger = ledger
     this.writes = writes
@@ -1843,22 +1872,7 @@ export class SessionRegistry {
     })
     // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the
     // write receipt and the live feed answer identity, floor and access moves from one unit.
-    const feedPosition =
-      options.data?.syncServing?.serving ??
-      new FeedPosition({
-        authority: ledger.authority,
-        identity: new FeedIdentityRegistry(
-          {
-            readIdentity: async () => await this.store.sync.readFeedIdentity(),
-            writeIdentity: async (identity) =>
-              await this.store.sync.writeFeedIdentity(identity, this.now()),
-          },
-          // Opaque, never a counter (ADR 2 D1): see the data composition's.
-          () => randomUUID(),
-        ),
-        retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
-        accessMoves: this.store.sync,
-      })
+    const feedPosition = data.serving
     this.syncDelta = { authority: ledger.authority, serving: feedPosition }
 
     const funnel = new WriteFunnel({
@@ -4479,10 +4493,6 @@ export class SessionRegistry {
     const layout = new LayoutService({
       layout: this.store.layout,
     })
-    // THE SYNC WRITE ENTRY POINT (ADR 12 D2, POD-6273), over the one dedup ledger,
-    // the one write-seam Ledger and the store's unit of work. It starts with no
-    // registrations: the outbox commands move onto it in POD-6350, the rest in
-    // POD-6359, each family registering on `syncWrite.registry`.
     // ONE-SHOT EFFECTS AS DATA (ADR 12 D5 E2, POD-6357). Every write to the
     // effects table reaches the feed inside its own transaction; the runner is
     // the local refresh trigger and the recovery sweep. Kinds register their
@@ -4541,21 +4551,10 @@ export class SessionRegistry {
         )
       return (await writer.commit({ write: insert })).result
     }
-    const syncWrite = new SyncWriteEntry({
-      workspaceId: this.store.workspaceId,
-      registry: new SyncWriteRegistry(),
-      mutations,
-      legacyFallback: (id, human) =>
-        legacyMutationFallback(id, human, {
-          owner: boot.legacyReceiptOwner,
-          before: boot.legacyReceiptCutoff,
-        }),
-      unitOfWork: async (fn) => await this.store.transact(fn),
-      afterCommit: (step, label) => this.store.effect(step, label),
-      spanOpen,
-      writer: (mutationId) => writes.sync(mutationId),
-      receipt: async () => await this.writeReceiptNow(),
-    })
+    // THE SYNC WRITE ENTRY POINT (ADR 12 D2, POD-6273): the api services' (POD-8186), with the
+    // registrations every process serves. The families this registry still serves register on
+    // its registry below, so the relay arm and tRPC reach one entry.
+    const syncWrite = data.services.syncWrite
     // Same composition seam for the read-cursor family (POD-1380).
 
     // Server-owned dock-shell mapping (POD-4436): per user, per worktree →
@@ -5068,6 +5067,7 @@ export class SessionRegistry {
     registerRecordCommands(syncWrite.registry, {
       modules: () => this.modules,
       store: () => this.store,
+      services: () => data.services,
     })
     registerEffectCommands(syncWrite.registry, {
       repo: this.store.effects,

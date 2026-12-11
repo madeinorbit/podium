@@ -23,8 +23,8 @@
  * REAL: the store, the SessionRegistry, the SessionLifecycle, the contract, the
  * envelope, the principal, and the applied-mutation table that backs idempotency.
  *
- * SUBSTITUTED: the OWNERSHIP SOURCE only. `SessionLifecycle.sessionOwner` returns
- * a constant today — every session is owned by the sole user and the grant list
+ * SUBSTITUTED: the OWNERSHIP SOURCE only (`sessionRecords.ownershipOf` since POD-8186;
+ * `SessionLifecycle.sessionOwner` when this was written). It returned a constant then — every session is owned by the sole user and the grant list
  * is always empty — because the owner column is POD-1075's and does not exist
  * yet. So "revoke this principal's access" is not expressible against the real
  * service at all.
@@ -72,24 +72,29 @@ async function revocableStack() {
   // There is no snapshot to invalidate because there is no snapshot.
   const ownership = { owner: firstAdminMemberId() as string | null, grants: [] as string[] }
 
+  const services = reg.services
   const deps = {
-    sessions: new Proxy(sessions, {
-      get(target, prop, receiver) {
-        if (prop === 'sessionOwner') {
-          return (sessionId: string) =>
-            sessionId === created.sessionId
-              ? { owner: ownership.owner, grants: ownership.grants }
-              : undefined
-        }
-        return Reflect.get(target, prop, receiver)
-      },
-    }) as unknown as RenameServices,
-    mutations: reg.modules.mutations,
+    sessions: {
+      sessionRows: services.sessionRows,
+      sessionRecords: new Proxy(services.sessionRecords, {
+        get(target, prop, receiver) {
+          if (prop === 'ownershipOf') {
+            return async (sessionId: string) => {
+              if (sessionId !== created.sessionId || ownership.owner === null) return undefined
+              const real = await target.ownershipOf(asSessionId(sessionId))
+              return real && { ...real, ownerUserId: ownership.owner as UserId }
+            }
+          }
+          return Reflect.get(target, prop, receiver)
+        },
+      }),
+    } as RenameServices,
+    mutations: services.mutations,
   }
 
+  // The row: a rename is a row statement, and the resident copy follows it after the wake-up.
   const nameNow = async () =>
-    (await sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === created.sessionId)
-      ?.name
+    (await store.sessions.getSession(created.sessionId))?.name ?? undefined
 
   return { deps, sessions, store, sessionId: created.sessionId, ownership, nameNow }
 }

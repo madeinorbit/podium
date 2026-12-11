@@ -33,12 +33,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import {
-  type CommandDef,
-  type SessionRenameInput,
-  sessionCommandPlane,
-  sessionRenameContract,
-} from '@podium/commands'
+import { type CommandDef, sessionCommandPlane } from '@podium/commands'
 import { asMutationId, MessageId, type SessionId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
@@ -65,7 +60,6 @@ import {
   type SessionCommandKey,
 } from './command-plane'
 import type { SessionWriter } from './lifecycle'
-import { applyRename, mayWrite, ownedTarget } from './rename-target-path'
 import {
   type SessionStateDeps,
   sessionStateCommandForSync,
@@ -134,36 +128,6 @@ function registerSessionState(
         ),
     })
   }
-}
-
-function registerRename(registry: SyncWriteRegistry, deps: SessionSyncWriteDeps): void {
-  registry.register({
-    contract: sessionRenameContract,
-    target: async (input, { principal }) => {
-      const target = await ownedTarget(
-        { sessions: deps.modules().sessions },
-        (input as SessionRenameInput).sessionId,
-      )
-      // The live delegation ceiling: an agent's human must still hold the
-      // session. `authorize` alone cannot ask that.
-      return target !== undefined && mayWrite(principal, target) ? target : undefined
-    },
-    handle: async (ctx, input) => {
-      const outcome = await applyRename(
-        { sessions: deps.modules().sessions },
-        ctx.ledger,
-        input as SessionRenameInput,
-        ctx.principal,
-      )
-      if (!outcome.ok) {
-        throw new SyncWriteRefused(
-          { kind: 'conflict' },
-          { cause: new TRPCError({ code: 'CONFLICT', message: outcome.reason }) },
-        )
-      }
-      return outcome
-    },
-  })
 }
 
 /** The plane's per-call context for a principal: its gates and its mail port. */
@@ -388,7 +352,6 @@ export function registerSessionCommands(
   deps: SessionSyncWriteDeps,
 ): void {
   registerSessionState(registry, deps, QUEUED_SESSION_STATE_COMMANDS)
-  registerRename(registry, deps)
   registerSends(registry, deps)
 }
 

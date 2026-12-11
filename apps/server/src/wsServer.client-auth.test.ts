@@ -14,6 +14,7 @@ import {
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
+import { nameSessionRow } from './test-support/session-name'
 import { testWorkspaceId } from './test-support/workspace-binding'
 import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
@@ -447,7 +448,7 @@ describe('/client WS auth gate', () => {
 
     const client = await connectDeltaClient(url)
     await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'welcome'))
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId,
       name: 'feed-only-renamed',
     })

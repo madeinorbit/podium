@@ -33,4 +33,32 @@ export interface ApiAloneCase {
   readonly version?: number
 }
 
-export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>> = {}
+/** A person's rename: a name, an empty name (cleared), and a session that is not there. */
+const RENAMES: readonly ApiAloneCase[] = [
+  {
+    name: 'a person names it',
+    input: ({ sessionId }) => ({ sessionId, name: '  Named by a person ' }),
+  },
+  { name: 'a person clears the name', input: ({ sessionId }) => ({ sessionId, name: '' }) },
+  {
+    name: 'a session that does not exist',
+    input: () => ({ sessionId: 'sess-api-alone-absent-0001', name: 'Nobody' }),
+  },
+]
+
+export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>> = {
+  // The session's name, by row (POD-8186).
+  // The route mints a mutation id when the input carries none, each process its own: the
+  // cases carry one, as an app's outbox does, so both processes record the same.
+  'trpc:sessions.rename': RENAMES.map((which, at) => ({
+    ...which,
+    input: (fixtures: ApiAloneFixtures) => ({
+      ...(which.input(fixtures) as object),
+      mutationId: `mut_api_alone_rename_${at}`,
+    }),
+  })),
+  'sync:sessions.rename': RENAMES,
+  // The agent's own name is relay only: a person's submit is refused before the handler, the
+  // same in every process. The relay arm is driven on the machine process (session-name test).
+  'sync:sessions.title': [{ name: 'a person submits it', input: () => ({ name: 'Agent name' }) }],
+}

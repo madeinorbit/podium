@@ -20,7 +20,12 @@ import type { SessionDesired, SessionId } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import { sessionCommandCtx } from '../sessions/command-ctx'
-import { applyRename, mayWrite, ownedTarget } from '../sessions/rename-target-path'
+import {
+  applyRename,
+  mayWrite,
+  ownedTarget,
+  type RenameServices,
+} from '../sessions/rename-target-path'
 import {
   type SessionStateDeps,
   sessionStateCommandForSync,
@@ -37,6 +42,8 @@ import { registerRecordKind } from './generic'
 
 export interface SessionLifecycleRecordDeps {
   modules(): RegistryModules
+  /** The name label's services: the row reads and writes of a rename (POD-8186). */
+  services(): RenameServices
 }
 
 /**
@@ -74,6 +81,7 @@ function stateCommand(name: 'sessions.setArchived' | 'sessions.setWorkState') {
 
 async function labelTarget(
   modules: RegistryModules,
+  naming: RenameServices,
   sessionId: SessionId,
   principal: Exclude<CommandPrincipal, { kind: 'system' }>,
   labels: readonly string[],
@@ -81,7 +89,7 @@ async function labelTarget(
 ): Promise<SyncWriteTarget> {
   let target: SyncWriteTarget
   if (labels.includes('name')) {
-    const owned = await ownedTarget({ sessions: modules.sessions }, sessionId)
+    const owned = await ownedTarget({ sessions: naming }, sessionId)
     if (owned === undefined || !mayWrite(principal, owned)) return undefined
     target = owned
   }
@@ -105,6 +113,7 @@ async function labelTarget(
 
 async function editLabels(
   modules: RegistryModules,
+  naming: RenameServices,
   ctx: SyncWriteContext,
   sessionId: SessionId,
   patch: Readonly<Record<string, unknown>>,
@@ -113,7 +122,7 @@ async function editLabels(
   const principal = ctx.principal
   if (typeof patch.name === 'string') {
     const outcome = await applyRename(
-      { sessions: modules.sessions },
+      { sessions: naming },
       ctx.ledger,
       { sessionId, name: patch.name },
       principal,
@@ -169,7 +178,14 @@ export function registerSessionLifecycleRecord(
         // A label edit is the label command's own gate, never the lifecycle's,
         // and never mixed with a lifecycle edit in one write.
         if (edited !== undefined && touchesLifecycle(edited)) return undefined
-        return await labelTarget(deps.modules(), id as SessionId, principal, labels, edited)
+        return await labelTarget(
+          deps.modules(),
+          deps.services(),
+          id as SessionId,
+          principal,
+          labels,
+          edited,
+        )
       }
       // A session may always stop itself (POD-6422): its agent's
       // own stop needs no scope, as the relay's self-stop never did. This kind
@@ -195,7 +211,7 @@ export function registerSessionLifecycleRecord(
     },
     edit: async (ctx, id, patch, _expected, unset) => {
       if (labelFields({ patch, unset }).length > 0) {
-        await editLabels(deps.modules(), ctx, id as SessionId, patch, unset)
+        await editLabels(deps.modules(), deps.services(), ctx, id as SessionId, patch, unset)
         return { ok: true }
       }
       const desired = patch.desired as SessionDesired | undefined

@@ -8,6 +8,7 @@
  */
 
 import { asSessionId, asUserId } from '@podium/model'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
@@ -31,6 +32,8 @@ export interface RecordCommandDeps {
   modules(): RegistryModules
   /** The store, read per call: pins and tab orders are its rows (POD-6673). */
   store(): Pick<SessionStore, 'sessions' | 'users'>
+  /** The workspace's api services (POD-8186): a session's name label is a row write. */
+  services(): ApiServices
 }
 
 export function registerRecordCommands(registry: SyncWriteRegistry, deps: RecordCommandDeps): void {

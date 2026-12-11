@@ -5,6 +5,8 @@
  * `runtime-root/outbox/wiring.ts`) is registered on `sync.submit` here, by its family. The
  * families own their target resolvers and handlers; this file only composes
  * them, and names the set so a test can hold it equal to the client's table.
+ * `sessions.rename` is the api services' registration (`api-services.ts`): every process
+ * serves it, an api process included.
  */
 
 import type { UserId, UserRole } from '@podium/model'

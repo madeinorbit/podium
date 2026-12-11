@@ -6,6 +6,8 @@
  *   harness reads the live census.
  * - `snapshot`: every table of the database, each row as sorted JSON, and the change log's head.
  * - `changes`: the change-log rows after a position, in order.
+ * - `resident`: the name this process's resident copy of a session holds (a machine process),
+ *   or that it holds none: what the session follower installed (POD-8186).
  * - `planted`: the harness's own planted entry points, which prove it can say no (acceptance 5
  *   and 5a of POD-8185). They are fixture code, never served: `notRunning` answers from a
  *   process-local session object as a live closure of a service does (design 3.1, review 2 F1),
@@ -33,6 +35,8 @@ export type CoreApiAloneOp =
       name: 'notRunning' | 'rowRead' | 'swallowedLiveOf' | 'noop'
       sessionId: string
     }
+  /** This process's resident copy of a session, if it holds one (POD-8186). */
+  | { op: 'resident'; sessionId: string }
 
 /** A database as the harness compares it: each table's rows as sorted JSON, and the log's head. */
 export interface CoreSnapshot {
@@ -144,6 +148,12 @@ export function coreTestApiAlone(deps: {
         ).map((row) => JSON.parse(stableJson(row)) as CoreChangeRow)
       case 'planted':
         return await planted(op.name, op.sessionId)
+      case 'resident': {
+        const session = live?.registry.modules.sessions.sessions.get(asSessionId(op.sessionId))
+        return session === undefined
+          ? { resident: false }
+          : { resident: true, name: session.name ?? null, nameSource: session.nameSource ?? null }
+      }
     }
   }
 }

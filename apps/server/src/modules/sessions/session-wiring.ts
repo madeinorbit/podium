@@ -72,7 +72,6 @@ const log = createLogger('server:session-wiring')
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
-import { SessionNaming } from './naming'
 import { SessionObserverIdentity } from './observer-identity'
 import { sessionsWithOpenPark } from './park-command'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
@@ -165,13 +164,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     daemonSupports: (machineId, cap) => machines.daemonSupports(machineId, cap),
     daemonLinkKind: async (machineId) => await deps.daemonLinkKind?.(machineId),
     ...(deps.issueToken ? { issueToken: deps.issueToken } : {}),
-  })
-  bag.naming = new SessionNaming({
-    session: (sessionId) => bag.sessions.get(sessionId),
-    mutate: (writer, sessionId, write) => {
-      const metadata: SessionMetaOps = bag.sessionMetaOps
-      return metadata.mutateSessionMeta(writer, sessionId, write)
-    },
   })
   const machineReconciler = new SessionMachineReconciler({
     sessions: () => bag.sessions.values(),

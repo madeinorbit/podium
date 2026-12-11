@@ -9,6 +9,7 @@ import { attachHostDaemon, confirmingRetirement } from './test-support/host-daem
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
+import { nameSessionRow } from './test-support/session-name'
 
 /**
  * The nudge's own opening sentence, taken from the source of truth rather than
@@ -1112,7 +1113,7 @@ describe('sessions.title — an agent names its own session (#490)', () => {
   })
 
   it('REFUSES to overwrite a name the user set — with a reason, not a throw', async () => {
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId: asSessionId(sA),
       name: 'Mike’s pet session',
     })
@@ -1142,7 +1143,7 @@ describe('sessions.title — an agent names its own session (#490)', () => {
   })
 
   it('primes an UNNAMED session to title itself, listing its siblings', async () => {
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId: asSessionId(sB),
       name: 'Merge lock lease expiry',
     })
@@ -1167,7 +1168,7 @@ describe('sessions.title — an agent names its own session (#490)', () => {
   })
 
   it('says nothing about titles once the session HAS a name', async () => {
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId: asSessionId(sA),
       name: 'Already named',
     })

@@ -26,6 +26,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
+import { nameSessionRow } from './test-support/session-name'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -274,7 +275,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       title: 'interleaved',
       startNow: false,
     })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId,
       name: 'renamed-mid-stream',
     })
@@ -404,15 +405,13 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const offRefresh = localRefreshOf(registry.sessionStore).on(['session'], () => {
       if (reentered) return
       reentered = true
-      void registry.modules.sessions
-        .renameSession(registry.modules.sessions.serverWriter, {
-          sessionId: b.sessionId,
-          name: 'inner-commit',
-        })
-        .then(resolveInner, rejectInner)
+      void nameSessionRow(registry, {
+        sessionId: b.sessionId,
+        name: 'inner-commit',
+      }).then(resolveInner, rejectInner)
     })
     await Promise.all([
-      registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+      nameSessionRow(registry, {
         sessionId: a.sessionId,
         name: 'outer-commit',
       }),
@@ -697,11 +696,11 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     current.inbox.length = 0
     const cursorBefore = (await authoritySnapshot(registry)).cursor
 
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId,
       name: 'temporary',
     })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId,
       name: original ?? '',
     })
@@ -925,7 +924,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       })
 
     await expect(
-      registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+      nameSessionRow(registry, {
         sessionId,
         name: 'phantom-name',
       }),
@@ -952,13 +951,15 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       changes: [],
     })
 
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    // The next rename commits one change on the log. A rename is a row statement (POD-8186):
+    // it publishes no session projection.
+    await nameSessionRow(registry, {
       sessionId,
       name: 'committed-name',
     })
-    expect(events).toHaveLength(1)
-    expect(events[0]?.changes).toHaveLength(1)
-    expect((events[0]?.changes[0] as { value?: SessionMeta }).value?.name).toBe('committed-name')
+    const committed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
+    expect(committed.changes).toHaveLength(1)
+    expect((committed.changes[0] as { value?: SessionMeta }).value?.name).toBe('committed-name')
   })
 
   it('rolls back live and SQLite snooze state when the durable append fails', async () => {
@@ -1096,7 +1097,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const registry = await makeRegistry()
     const a = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
     const b = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
-    await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
+    await nameSessionRow(registry, {
       sessionId: a.sessionId,
       name: 'kept',
     })

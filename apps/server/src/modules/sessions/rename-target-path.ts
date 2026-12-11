@@ -58,7 +58,6 @@
  */
 
 import {
-  RENAME_REJECTIONS,
   type SessionRenameInput,
   type SessionRenameOutcome,
   sessionRenameContract,
@@ -71,24 +70,25 @@ import {
   type UserId,
 } from '@podium/model'
 import type { MutationLedgerPort } from '@podium/sync'
+import { TRPCError } from '@trpc/server'
+import type { ApiServices } from '../../api-services'
 import type { CommandPrincipal } from '../../command-principal'
 import { onBehalfOfUser } from '../../command-principal'
 import { mayReachPrivate } from '../../issue-authz'
-import type { SessionLifecycle, SessionWriter } from './lifecycle'
+import { SyncWriteRefused } from '../sync-write/entry'
+import type { SyncWriteRegistry } from '../sync-write/registry'
+import { nameByAgent } from './naming'
+import type { SessionWriter } from './session-lifecycle-types'
 
 /** The transports this command may arrive on. Checked against the CONTRACT's
  *  declared exposure, never against a local allowlist that could drift from it. */
 export type RenameTransport = 'trpc' | 'outbox' | 'cli' | 'mcp' | 'relay' | 'peer'
 
 /**
- * The service slice the handler needs. A `Pick` of the real service rather than a
- * restated signature, which would be a second declaration that typechecks while
- * drifting.
+ * The services the handler needs: the session's row, read for its owner, and the row
+ * statements that write the name (POD-8186). No session object: any process serves it.
  */
-export type RenameServices = Pick<
-  SessionLifecycle,
-  'renameSession' | 'setAgentName' | 'sessionOwner'
->
+export type RenameServices = Pick<ApiServices, 'sessionRows' | 'sessionRecords'>
 
 export interface RenameTargetDeps {
   sessions: RenameServices
@@ -140,10 +140,10 @@ export async function ownedTarget(
   deps: Pick<RenameTargetDeps, 'sessions'>,
   sessionId: SessionId,
 ): Promise<AuthTarget | undefined> {
-  const owner = await deps.sessions.sessionOwner(sessionId)
+  const owner = (await deps.sessions.sessionRecords.ownershipOf(sessionId, 'rename'))?.ownerUserId
   if (owner === undefined) return undefined
   // Private class (design §4.1, POD-6283): owner only, admin scope included.
-  return { kind: 'private', id: sessionId, owner: owner.owner }
+  return { kind: 'private', id: sessionId, owner }
 }
 
 /**
@@ -268,11 +268,11 @@ export async function renameOnTargetPath(
  * protects the HUMAN's choice and an agent's pick is not the human's just because
  * it was delegated.
  *
- * It delegates to the SAME two service methods the legacy path calls, on purpose.
- * The skeleton is proving the PATH — contract, principal, envelope, outcome — not
- * reimplementing the write; a second copy of the rename write would be the
- * intermediate state this whole programme exists to stop creating, and the shadow
- * comparison would be comparing two implementations of the same bug.
+ * BY ROW (POD-8186): each branch is one statement on the session's row
+ * (`SessionRows`), in the command's own transaction, with no session object and
+ * no lease. The precedence rule is the agent statement's condition, so two
+ * processes cannot both read "not user-named" and then write. A machine process
+ * that holds the session learns the name through its follower (POD-8153).
  */
 export async function applyRename(
   deps: Pick<RenameTargetDeps, 'sessions'>,
@@ -282,22 +282,60 @@ export async function applyRename(
   principal: CommandPrincipal,
 ): Promise<SessionRenameOutcome> {
   if (principal.kind === 'user') {
-    await deps.sessions.renameSession(writer, { sessionId: input.sessionId, name: input.name })
-    return { ok: true, name: input.name.trim(), nameSource: 'user' }
+    const saved = (
+      await writer.commit({
+        write: async (scope) =>
+          await deps.sessions.sessionRows.rename(scope, input.sessionId, { name: input.name }),
+      })
+    ).result
+    if (saved === 'absent') return { ok: false, reason: 'session not found' }
+    return { ok: true, name: saved.name, nameSource: 'user' }
   }
 
   // Non-human actor: the agent-naming path, which enforces the precedence rule and
   // REFUSES a user-set name instead of overwriting it.
-  const result = await deps.sessions.setAgentName(writer, {
+  const result = await nameByAgent(deps.sessions.sessionRows, writer, {
     sessionId: input.sessionId,
     name: input.name,
   })
-  if (result.ok && result.name !== undefined) {
-    return { ok: true, name: result.name, nameSource: 'agent' }
-  }
+  if (result.ok) return { ok: true, name: result.name, nameSource: 'agent' }
   return {
     ok: false,
-    reason: result.reason ?? RENAME_REJECTIONS.empty,
+    reason: result.reason,
     ...(result.name === undefined ? {} : { name: result.name }),
   }
+}
+
+/**
+ * `sessions.rename` ON THE SYNC WRITE ENTRY POINT (POD-6350; by row since POD-8186): the
+ * owned target and the live delegation ceiling, read from the row; a rename the precedence rule
+ * refuses (SP-eb60) is a definitive `conflict`. Registered by the api services
+ * (`api-services.ts`), so every process serves it with the same services.
+ */
+export function registerRename(registry: SyncWriteRegistry, services: RenameServices): void {
+  const deps = { sessions: services }
+  registry.register({
+    contract: sessionRenameContract,
+    target: async (input, { principal }) => {
+      const target = await ownedTarget(deps, (input as SessionRenameInput).sessionId)
+      // The live delegation ceiling: an agent's human must still hold the
+      // session. `authorize` alone cannot ask that.
+      return target !== undefined && mayWrite(principal, target) ? target : undefined
+    },
+    handle: async (ctx, input) => {
+      const outcome = await applyRename(
+        deps,
+        ctx.ledger,
+        input as SessionRenameInput,
+        ctx.principal,
+      )
+      if (!outcome.ok) {
+        throw new SyncWriteRefused(
+          { kind: 'conflict' },
+          { cause: new TRPCError({ code: 'CONFLICT', message: outcome.reason }) },
+        )
+      }
+      return outcome
+    },
+  })
 }

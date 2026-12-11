@@ -27,7 +27,8 @@
  * the process's database did not hold before the request becomes `<new>` (each side is judged
  * against its own snapshot, so an id minted by the request on A matches the one minted on C).
  * Tables the processes write on their own, whatever the request, are left out of the row
- * comparison and named in {@link BACKGROUND_TABLES}.
+ * comparison and named in {@link BACKGROUND_TABLES}; a process's own rows and stamps in a table
+ * a request also writes, in {@link BACKGROUND_ROWS} and {@link BACKGROUND_COLUMNS}.
  *
  * A row that fails is reported by entry and case with every difference; the test fails. A row
  * is never re-marked silently: the census test holds `API_DRIVEN` to the inputs.
@@ -60,6 +61,46 @@ const M = 1
 export const BACKGROUND_TABLES: Readonly<Record<string, string>> = {
   jobs: 'job runners claim, renew and reschedule their rows on their own clock',
   machine_links: "the link holder renews its link's lease on its own clock (POD-8030)",
+}
+
+/**
+ * Columns a process stamps on its own clock in a table a request may also write: left out of
+ * the row comparison, so a row whose only difference is one of them is no difference.
+ */
+const SIGN_IN_LAST_USE = {
+  columns: ['last_seen_at', 'updated_at'],
+  why: "the auth layer stamps a sign-in's last use at most once a window, on whichever request comes first",
+}
+
+export const BACKGROUND_COLUMNS: Readonly<Record<string, { columns: string[]; why: string }>> = {
+  // The sign-ins: `session` on Postgres, `identity_session` on SQLite.
+  session: SIGN_IN_LAST_USE,
+  identity_session: SIGN_IN_LAST_USE,
+}
+
+/**
+ * Rows a process writes on its own, in a table a request may also write: left out of the row
+ * comparison by what they are.
+ */
+export const BACKGROUND_ROWS: Readonly<
+  Record<string, { row: (row: Record<string, unknown>) => boolean; why: string }>
+> = {
+  effects: {
+    row: (row) => row.actor === 'system:repo-discovery.connect-scan',
+    why: "the connect-scans job (POD-7303) starts a linked machine's scan on its own clock",
+  },
+}
+
+/** A snapshot row as the comparison sees it: background columns dropped, background rows gone. */
+function comparedRow(table: string, row: string): string | undefined {
+  const columns = BACKGROUND_COLUMNS[table]
+  const rows = BACKGROUND_ROWS[table]
+  if (columns === undefined && rows === undefined) return row
+  const parsed = JSON.parse(row) as Record<string, unknown>
+  if (rows?.row(parsed) === true) return undefined
+  if (columns === undefined) return row
+  for (const column of columns.columns) delete parsed[column]
+  return JSON.stringify(parsed)
 }
 
 /** What a process answered: the HTTP status and the parsed body. */
@@ -315,9 +356,11 @@ export function rowChanges(
   const tables = new Set([...Object.keys(before.tables), ...Object.keys(after.tables)])
   for (const table of tables) {
     if (table in BACKGROUND_TABLES) continue
-    const left = [...(before.tables[table] ?? [])]
+    const compared = (rows: readonly string[] | undefined) =>
+      (rows ?? []).flatMap((row) => comparedRow(table, row) ?? [])
+    const left = compared(before.tables[table])
     const added: string[] = []
-    for (const row of after.tables[table] ?? []) {
+    for (const row of compared(after.tables[table])) {
       const at = left.indexOf(row)
       if (at >= 0) left.splice(at, 1)
       else added.push(row)

@@ -38,7 +38,7 @@ afterAll(async () => {
 
 const getTask = async (name: 'alice' | 'bob', id: string) =>
   await (await f.as(name)).trpc.issues.get.query({ id } as never)
-const renameSession = async (name: 'alice' | 'bob', sessionId: string, title: string) =>
+const renameAs = async (name: 'alice' | 'bob', sessionId: string, title: string) =>
   await (await f.as(name)).trpc.sessions.rename.mutate({ sessionId, name: title } as never)
 const feedOf = async (name: 'alice' | 'bob') =>
   snapshotIds(await (await (await f.as(name)).feed()).bootstrap())
@@ -61,20 +61,20 @@ describe('gap 1: tasks are owner-or-grant instead of member-wide (POD-6288)', ()
 
 describe('gap 2: the admin role covers other people’s sessions (POD-6283)', () => {
   it('control: a non-admin member is refused a write to another member’s session', async () => {
-    await expect(renameSession('bob', f.sessions.alice, 'bob renames alice')).rejects.toThrow(
+    await expect(renameAs('bob', f.sessions.alice, 'bob renames alice')).rejects.toThrow(
       /command refused/,
     )
   })
 
   it('POD-6283: admin Alice is refused a write to Bob’s own session', async () => {
     // Today the admin's scope `all` lets the rename through.
-    await expect(renameSession('alice', f.sessions.bob, 'alice renames bob')).rejects.toThrow()
+    await expect(renameAs('alice', f.sessions.bob, 'alice renames bob')).rejects.toThrow()
   })
 })
 
 describe('gap 3: a session on a task takes the task’s owner (POD-6283)', () => {
   it('control: Bob writes to his session on his own task', async () => {
-    await renameSession('bob', f.sessions.bob, 'bob renames his own')
+    await renameAs('bob', f.sessions.bob, 'bob renames his own')
   })
 
   it('POD-6283: Bob’s session on Alice’s task is recorded as Bob’s', async () => {
@@ -85,7 +85,7 @@ describe('gap 3: a session on a task takes the task’s owner (POD-6283)', () =>
 
   it('POD-6283: Bob writes to his session on Alice’s task', async () => {
     // Today: "command refused".
-    await renameSession('bob', f.sessions.bobOnAliceTask, 'bob renames his session on alice')
+    await renameAs('bob', f.sessions.bobOnAliceTask, 'bob renames his session on alice')
   })
 
   it('POD-6283: the feed gives Bob, not Alice, his session on Alice’s task', async () => {

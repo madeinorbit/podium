@@ -18,6 +18,7 @@ import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { agentNameRow, nameSessionRow } from '../../test-support/session-name'
 import { durableView, isRunningStatus } from './records'
 
 const registries: SessionRegistry[] = []
@@ -105,12 +106,8 @@ async function scenario(evict: boolean) {
   }
   const [s0, s1, s2, s3, s4, s5, s6, s7, s8] = ids as [SessionId, ...SessionId[]] as SessionId[]
 
-  await step('rename', () =>
-    sessions.renameSession(sessions.serverWriter, { sessionId: s0!, name: 'Renamed' }),
-  )
-  await step('agentName', () =>
-    sessions.setAgentName(sessions.serverWriter, { sessionId: s1!, name: 'Agent named' }),
-  )
+  await step('rename', () => nameSessionRow(reg, { sessionId: s0!, name: 'Renamed' }))
+  await step('agentName', () => agentNameRow(reg, { sessionId: s1!, name: 'Agent named' }))
   await step('archive', () =>
     sessions.setArchived(sessions.serverWriter, { sessionId: s2!, archived: true }),
   )

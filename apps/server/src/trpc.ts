@@ -39,6 +39,7 @@ import type { RepoRegistry } from './repo-registry'
 import type { ServerRoleConfig } from './roles'
 import { withOperation } from './store/executor/operation-scope'
 import type { UsersRepository } from './store/users'
+import type { DataComposition } from './workspace-composition'
 
 const log = createLogger('server:trpc')
 
@@ -51,7 +52,18 @@ const log = createLogger('server:trpc')
  */
 
 export interface Context {
+  /**
+   * THE LIVE BRIDGE (POD-8101): in a served request, a getter over the live bridge, which
+   * answers 503 `machine_role_required` in a process without the machine role. POD-8190
+   * deletes it; a converted procedure reads {@link Context.workspace}.
+   */
   registry: SessionRegistry
+  /**
+   * THE DATA COMPOSITION THE EDGE BOUND (POD-8186): its store, identity and api services, in
+   * every process that serves tRPC. Absent only for callers that are not requests (the
+   * in-process MCP surface, tests): `familyState` then reads the registry's own.
+   */
+  workspace?: DataComposition
   repos: RepoRegistry
   /**
    * The machine query service for a member's ask in this request's workspace (POD-8102): the

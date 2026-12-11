@@ -2,6 +2,7 @@ import type { BlobStore } from '@podium/blob-store'
 import type { CommandPrincipal } from '../../command-principal'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
+import { followerCaughtUp } from '../../test-support/session-name'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * SessionService ORACLE support (POD-392, the decomposition oracle for
@@ -367,6 +368,9 @@ export async function makeOracle(
     principal,
     call,
     meta: async (sessionId) => {
+      // A request's write is a row statement (POD-8186): the resident copy a view reads has it
+      // once the follower read the change, as a client app has it from the feed.
+      await followerCaughtUp(reg, sessionId)
       const found = (await clientSessionViews(reg)).find((row) => row.sessionId === sessionId)
       if (!found) throw new Error(`no session meta for ${sessionId}`)
       return found

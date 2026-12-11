@@ -1888,6 +1888,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           // Read lazily: a procedure that reads none of them never asks.
           registry: liveProxy(() => liveOf(request).registry),
           repos: liveProxy(() => liveOf(request).repos),
+          // Its store, identity and api services (POD-8186): what a converted procedure reads.
+          workspace: data,
           boundWorkspace,
           // The selector a joining machine sends: the hosted workspace's id.
           ...(capabilities.mode === 'hosted' ? { workspaceId: boundWorkspace } : {}),

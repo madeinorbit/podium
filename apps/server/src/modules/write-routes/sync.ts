@@ -25,9 +25,8 @@ import { isExposedOn } from '@podium/commands'
 import { SyncSubmitInput, type SyncSubmitReply } from '@podium/protocol'
 import type { z } from 'zod'
 import { ANY_SYNC_REGISTRATION, type Context } from '../../trpc'
-import { familyState } from '../derived-family'
 import type { DetailedSubmit } from '../sync-write/entry'
-import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
+import { refusalAsTrpcError, submitFromRoute, syncEntryFor } from '../sync-write/route-adapter'
 import {
   buildWriteRoute,
   type ParserIn,
@@ -123,11 +122,9 @@ export function syncSubmitRoute(): WriteRoute<z.input<typeof SyncSubmitInput>, S
     { registration: ANY_SYNC_REGISTRATION, path: 'sync' },
     SyncSubmitInput,
     [],
-    async ({ ctx, input }) =>
-      await familyState(ctx).modules.syncWrite.submit(
-        input as z.output<typeof SyncSubmitInput>,
-        ctx.principal,
-        'trpc',
-      ),
+    async ({ ctx, input }) => {
+      const envelope = input as z.output<typeof SyncSubmitInput>
+      return await syncEntryFor(ctx, envelope.command).submit(envelope, ctx.principal, 'trpc')
+    },
   ) as WriteRoute<z.input<typeof SyncSubmitInput>, SyncSubmitReply>
 }

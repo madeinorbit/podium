@@ -14,10 +14,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { type CommandPrincipal, firstAdminMemberId } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
-import { type RenameServices, renameOnTargetPath } from './rename-target-path'
+import { renameOnTargetPath } from './rename-target-path'
 import { IMMEDIATE_SESSION_STATE_COMMANDS } from './sync-write'
 import { sessionSurfaceManifest } from './trpc'
 
@@ -32,13 +33,18 @@ async function stack() {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, () => {})
-  return { store, sessions: reg.modules.sessions, mutations: reg.modules.mutations }
+  return {
+    store,
+    sessions: reg.modules.sessions,
+    services: reg.services,
+    mutations: reg.services.mutations,
+  }
 }
 
 /** What the rename writes, read back off the row. */
-async function observe(sessions: SessionRegistry['modules']['sessions'], sessionId: string) {
-  const row = (await sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === sessionId)
-  return { name: row?.name, nameSource: row?.nameSource }
+async function observe(store: SessionStore, sessionId: string) {
+  const row = await store.sessions.getSession(asSessionId(sessionId))
+  return { name: row?.name ?? undefined, nameSource: row?.nameSource ?? undefined }
 }
 
 /** An agent's capability: the operator's, with the actor half (§3.1.3 A3). */
@@ -93,7 +99,7 @@ describe('the sole-human identity fork this skeleton surfaced, now reconciled', 
     // Without it, the denial below could be produced by a ceiling that refuses
     // everything — which is exactly what the unreconciled constants DID, and
     // what nothing in the suite would have distinguished from correctness.
-    const { sessions, mutations } = await stack()
+    const { store, sessions, services, mutations } = await stack()
     const created = await sessions.createSession({ agentKind: 'shell', cwd: '/p' })
     const ownAgent: CommandPrincipal = {
       kind: 'agent',
@@ -105,7 +111,7 @@ describe('the sole-human identity fork this skeleton surfaced, now reconciled', 
     }
 
     const dispatch = await renameOnTargetPath(
-      { sessions: sessions as RenameServices, mutations },
+      { sessions: services, mutations },
       sessions.serverWriter,
       { sessionId: created.sessionId, name: 'mine to rename' },
       ownAgent,
@@ -113,14 +119,14 @@ describe('the sole-human identity fork this skeleton surfaced, now reconciled', 
     )
 
     expect(dispatch.outcome).toBe('applied')
-    expect((await observe(sessions, created.sessionId)).name).toBe('mine to rename')
+    expect((await observe(store, created.sessionId)).name).toBe('mine to rename')
   })
 
   it('an agent whose human does NOT hold the session is denied at apply', async () => {
     // The ceiling doing its job, and the counterfactual for the YES above: the
     // two together are what make the ceiling an instrument rather than a
     // constant answer.
-    const { sessions, mutations } = await stack()
+    const { store, sessions, services, mutations } = await stack()
     const created = await sessions.createSession({ agentKind: 'shell', cwd: '/p' })
     const strangersAgent: CommandPrincipal = {
       kind: 'agent',
@@ -132,7 +138,7 @@ describe('the sole-human identity fork this skeleton surfaced, now reconciled', 
     }
 
     const dispatch = await renameOnTargetPath(
-      { sessions: sessions as RenameServices, mutations },
+      { sessions: services, mutations },
       sessions.serverWriter,
       { sessionId: created.sessionId, name: 'not yours' },
       strangersAgent,
@@ -142,7 +148,7 @@ describe('the sole-human identity fork this skeleton surfaced, now reconciled', 
     // Denied even though the AGENT's own capability is admin/all — the human
     // ceiling is what refuses, which is the intersection A1 requires.
     expect(dispatch.outcome).toBe('denied')
-    expect((await observe(sessions, created.sessionId)).name).toBeUndefined()
+    expect((await observe(store, created.sessionId)).name).toBeUndefined()
   })
 })
 

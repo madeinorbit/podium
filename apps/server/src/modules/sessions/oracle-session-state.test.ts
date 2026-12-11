@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { agentNameRow } from '../../test-support/session-name'
 import { runEnded, runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
@@ -144,7 +145,7 @@ describe('oracle: rename (the curated name slot)', () => {
     expect((await o.meta(sessionId)).nameSource).toBeUndefined()
     // The precedence rule that depends on it: with the stamp gone, the agent wins.
     expect(
-      await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
+      await agentNameRow(o.reg, {
         sessionId,
         name: 'agent pick',
       }),
@@ -161,7 +162,7 @@ describe('oracle: rename (the curated name slot)', () => {
     await runStarted(o.reg, sessionId)
     await o.call.sessions.rename({ sessionId, name: 'Human pick' })
 
-    const refused = await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
+    const refused = await agentNameRow(o.reg, {
       sessionId,
       name: 'agent pick',
     })
@@ -176,14 +177,14 @@ describe('oracle: rename (the curated name slot)', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
+    await agentNameRow(o.reg, {
       sessionId,
       name: 'first guess',
     })
 
     expect(
       (
-        await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
+        await agentNameRow(o.reg, {
           sessionId,
           name: 'second guess',
         })

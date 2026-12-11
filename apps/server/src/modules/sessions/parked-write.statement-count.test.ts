@@ -171,7 +171,8 @@ describe('a write to a parked session: constant statements', () => {
       // checkpoint's turn state: 29 -> 27.
       // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 27 -> 25.
       // POD-8045: the session record reads no draft time: 25 -> 24.
-      24,
+      // POD-8186: a rename is one statement on the row; nothing loads the parked session: 24 -> 18.
+      18,
     )
   })
 })

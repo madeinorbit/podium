@@ -95,7 +95,6 @@ import type { AgentConcurrencyHistory, AgentConcurrencyHistoryResult } from './c
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
-import type { SessionNaming } from './naming'
 import type { ParkedRuntimeEvent } from './projection-failure'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
 import type { SeatFactsQuery, SessionRecords } from './records'
@@ -226,7 +225,6 @@ export class SessionLifecycle {
   /** Daemon presence reconciliation for one machine (POD-1396). */
   private readonly machineReconciler!: SessionMachineReconciler
   /** The curated name slot and its provenance rule (POD-1396). */
-  private readonly naming!: SessionNaming
   /** Model/effort/credential resolution for a spawn frame (POD-1396). */
   private readonly launchConfig!: SessionLaunchConfig
   /** Request resolution + spawn-frame construction (POD-1396). */
@@ -787,21 +785,6 @@ export class SessionLifecycle {
   ): Promise<void> {
     return this.leased(args[1], 'mutateSessionMeta', () =>
       this.sessionMetaOps.mutateSessionMeta(...args),
-    )
-  }
-  renameSession(
-    writer: SessionWriter,
-    input: { sessionId: SessionId; name: string },
-  ): Promise<void> {
-    return this.leased(input.sessionId, 'rename', () => this.naming.rename(writer, input))
-  }
-  /** The AGENT names its own session; refused against a user-set name. */
-  setAgentName(
-    writer: SessionWriter,
-    input: { sessionId: SessionId; name: string },
-  ): ReturnType<SessionNaming['setAgentName']> {
-    return this.leased(input.sessionId, 'setAgentName', () =>
-      this.naming.setAgentName(writer, input),
     )
   }
   setArchived(...args: Parameters<SessionMetaOps['setArchived']>): Promise<void> {

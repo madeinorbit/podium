@@ -13,6 +13,7 @@ import {
   STRUCTURE_ISSUE_COMMANDS,
 } from '@podium/commands'
 import { afterEach, describe, expect, it } from 'vitest'
+import { API_SYNC_REGISTRATIONS } from '../../api-services'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from './family-commands'
 
@@ -32,15 +33,19 @@ describe('the outbox commands on sync.submit', () => {
     // own writes follow them onto the entry point (POD-6359).
     expect(o.reg.modules.syncWrite.registry.names().sort()).toEqual(
       [
-        ...OUTBOX_COMMAND_NAMES,
-        ...Object.keys(RECORD_CONTRACTS),
-        ...EFFECT_COMMAND_NAMES,
-        ...FAMILY_COMMAND_NAMES,
-        // The issue structure writes (POD-6413), on the issue family's registration.
-        ...STRUCTURE_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
-        ...SESSION_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
-        // An issue's agent mail (POD-6525).
-        ...MAIL_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+        ...new Set([
+          // What every process serves, on the api services' registry (POD-8186).
+          ...API_SYNC_REGISTRATIONS,
+          ...OUTBOX_COMMAND_NAMES,
+          ...Object.keys(RECORD_CONTRACTS),
+          ...EFFECT_COMMAND_NAMES,
+          ...FAMILY_COMMAND_NAMES,
+          // The issue structure writes (POD-6413), on the issue family's registration.
+          ...STRUCTURE_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+          ...SESSION_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+          // An issue's agent mail (POD-6525).
+          ...MAIL_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+        ]),
       ].sort(),
     )
   })

@@ -63,6 +63,7 @@ import {
   applySessionAgentState,
   reportToServer,
 } from '../../apps/server/src/test-support/machine-reports'
+import { nameSessionRow } from '../../apps/server/src/test-support/session-name'
 import {
   E2E_IDENTITY_FINGERPRINT,
   E2E_IDENTITY_MACHINE_ID,
@@ -653,10 +654,7 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
         `PODIUM_E2E_QUEUE_POSITION: ${subject.agentKind} inventory never arrived — ${String(lastError)}`,
       )
     }
-    await server.registry.modules.sessions.renameSession(
-      server.registry.modules.sessions.serverWriter,
-      { sessionId, name: subject.label },
-    )
+    await nameSessionRow(server.registry, { sessionId, name: subject.label })
     let live = false
     for (let attempt = 0; attempt < 80 && !live; attempt++) {
       live = server.registry.modules.sessions.sessions.get(sessionId)?.status === 'live'
@@ -739,13 +737,10 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
       `PODIUM_E2E_PANEL_LIFECYCLE: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId,
-      name: 'Lifecycle panel subject',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId,
+    name: 'Lifecycle panel subject',
+  })
   // NO hand-sent `bind` frame. `createSession` already makes the server MINT a
   // SessionBinding and the daemon launch the keyecho jig for a claude-code kind;
   // a synthetic bind on top of that overwrites the minted binding, and the
@@ -819,10 +814,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
       `PODIUM_E2E_TERMINAL_SIZING: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    { sessionId, name: 'Sizing panel subject' },
-  )
+  await nameSessionRow(server.registry, { sessionId, name: 'Sizing panel subject' })
   const principal = inProcessMachinePrincipal(hostMachineId())
   await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
@@ -894,10 +886,7 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
       `PODIUM_E2E_STALE_VERDICT: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    { sessionId, name: 'Stale verdict subject' },
-  )
+  await nameSessionRow(server.registry, { sessionId, name: 'Stale verdict subject' })
   const principal = inProcessMachinePrincipal(hostMachineId())
   // `idle` + `question` is what `agentBadge` turns into `needs answer`, and the
   // tail into "Waiting for your answer". Stamped an hour ago, because the point
@@ -947,13 +936,10 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
       `PODIUM_E2E_TRANSCRIPT_INCARNATION: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId,
-      name: 'Incarnation chain subject',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId,
+    name: 'Incarnation chain subject',
+  })
   let live = false
   for (let attempt = 0; attempt < 80 && !live; attempt++) {
     live = server.registry.modules.sessions.sessions.get(sessionId)?.status === 'live'
@@ -1098,13 +1084,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       `PODIUM_E2E_SESSION_ATTRIBUTION: the agent inventory never arrived — ${String(lastError)}`,
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId: parentId,
-      name: 'Attribution host',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId: parentId,
+    name: 'Attribution host',
+  })
   // WAIT FOR THE PARENT'S BINDING, WHICH IS NOT A RETRY (POD-1526).
   //
   // `createSession` for an AGENT principal SUCCEEDS synchronously and then fails
@@ -1160,13 +1143,10 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
       'PODIUM_E2E_SESSION_ATTRIBUTION: no delegated child survived its spawn, so there is no delegated pair to render',
     )
   }
-  await server.registry.modules.sessions.renameSession(
-    server.registry.modules.sessions.serverWriter,
-    {
-      sessionId: childId,
-      name: 'Delegated worker',
-    },
-  )
+  await nameSessionRow(server.registry, {
+    sessionId: childId,
+    name: 'Delegated worker',
+  })
 }
 console.log(
   `harness relay on ws://localhost:${server.port} (shell=real, else=keyecho); state=${stateDir}`,

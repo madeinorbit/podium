@@ -31,8 +31,27 @@ async function fixture() {
   await attachHostDaemon(reg)
   const sessions = reg.modules.sessions
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/x' })
-  await sessions.renameSession(sessions.serverWriter, { sessionId, name: 'committed' })
-  return { store, reg, sessions, sessionId }
+  // The fixture daemon ends the first run, so the session is parked: made resident here, as
+  // the person's rename did before it became a row statement (POD-8186).
+  await sessions.residency.ensure(sessionId, 'test fixture')
+  const f = { store, reg, sessions, sessionId }
+  await nameInRepository(f, 'committed')
+  return f
+}
+
+/**
+ * A name written through the repository, as a machine-side persist writes its fields: a
+ * person's rename is a row statement since POD-8186 and installs nothing in the span.
+ */
+async function nameInRepository(
+  f: Pick<Awaited<ReturnType<typeof fixture>>, 'sessions' | 'sessionId'>,
+  name: string,
+) {
+  const session = f.sessions.sessions.get(f.sessionId)
+  if (session === undefined) throw new Error('the fixture session is not resident')
+  await f.sessions.repository.write(f.sessions.serverWriter, session, (draft) => {
+    draft.name = name
+  })
 }
 
 async function rowName(store: SessionStore, sessionId: SessionId) {
@@ -45,7 +64,7 @@ async function renameInRolledBackSpan(
 ) {
   await expect(
     f.store.transact(async () => {
-      await f.sessions.renameSession(f.sessions.serverWriter, { sessionId: f.sessionId, name })
+      await nameInRepository(f, name)
       // Inside the span the write is visible to the span's own code.
       expect(f.sessions.sessions.get(f.sessionId)?.name).toBe(name)
       throw new Error('enclosing span failed')
@@ -116,10 +135,7 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
   it('keeps what an enclosing span that commits installed', async () => {
     const f = await fixture()
     await f.store.transact(async () => {
-      await f.sessions.renameSession(f.sessions.serverWriter, {
-        sessionId: f.sessionId,
-        name: 'kept',
-      })
+      await nameInRepository(f, 'kept')
     })
     expect((await f.sessions.sessionById(f.sessionId))?.name).toBe('kept')
     expect(await rowName(f.store, f.sessionId)).toBe('kept')

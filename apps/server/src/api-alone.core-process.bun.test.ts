@@ -5,8 +5,8 @@
  *
  * - A boots and serves, and holds nothing of the live part before and after every row; M
  *   shows what it runs.
- * - Every row of `API_SURFACE` in the driven set answers on A as on C (empty after POD-8185:
- *   each task that converts an entry point adds its row).
+ * - Every row of `API_SURFACE` in the driven set answers on A as on C (since POD-8186 a person's
+ *   rename and the agent's title; each task that converts an entry point adds its rows).
  * - The harness says no: a planted entry point that answers from a process-local session object
  *   differs on A and C and fails by name; the same answer read from the row passes; a planted
  *   `liveOf` in a fire-and-forget after-commit callback whose error is swallowed is counted and
@@ -65,20 +65,12 @@ for (const engine of ENGINES) {
         headers: harness.a.route.clientHeaders,
       })
       expect(status.status).toBe(200)
-      // Why the driven set is empty: even a procedure that reads identity rows reaches the
-      // registry through the tRPC context first (logged for the report).
-      const procedure = await fetch(`${harness.a.route.httpUrl}/trpc/auth.status`, {
-        headers: harness.a.route.clientHeaders,
-      })
-      console.info(
-        `api-alone (${engine}): trpc auth.status on the api process: ${procedure.status} ${(await procedure.text()).slice(0, 400)}`,
-      )
       await machineRuns(harness)
 
       // The driven set: every row answers on A as on C.
       const rows = drivenRows()
       expect(await harness.drive(rows)).toEqual([])
-      const emptySetMs = performance.now() - started
+      const drivenSetMs = performance.now() - started
 
       // Acceptance 5 and 5a: the planted rows. The noop and the row read pass.
       const failures = await harness.drive([
@@ -101,7 +93,7 @@ for (const engine of ENGINES) {
       // And still nothing live in A.
       expect(harness.liveProblems(await harness.census())).toEqual([])
       console.info(
-        `api-alone harness (${engine}): ${rows.length} driven rows; boot, copy and the driven set ${Math.round(emptySetMs)} ms; with the planted rows ${Math.round(performance.now() - started)} ms`,
+        `api-alone harness (${engine}): ${rows.length} driven rows; boot, copy and the driven set ${Math.round(drivenSetMs)} ms; with the planted rows ${Math.round(performance.now() - started)} ms`,
       )
     } finally {
       await harness.close()

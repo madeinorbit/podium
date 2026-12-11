@@ -11,7 +11,8 @@
 import type { SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
+import { API_SYNC_REGISTRATIONS } from '../../api-services'
+import { nameSessionRow } from '../../test-support/session-name'
 import { envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
 
@@ -48,14 +49,15 @@ async function agent(o: Oracle): Promise<SessionId> {
     .sessionId
 }
 
+/** The row's name: the write is a row statement (POD-8186). */
 const nameOf = async (o: Oracle, sessionId: SessionId) =>
-  (await o.reg.modules.sessions.sessionById(sessionId))?.name
+  (await o.store.sessions.getSession(sessionId))?.name ?? undefined
 
 describe('sessions.title on the entry point', () => {
   it('is a registered sync write', async () => {
     const o = await makeOracle()
     expect(o.reg.modules.syncWrite.registry.names()).toContain('sessions.title')
-    expect(FAMILY_COMMAND_NAMES).toContain('sessions.title')
+    expect(API_SYNC_REGISTRATIONS).toContain('sessions.title')
   })
 
   it('names the caller with provenance and a receipt; the replay writes nothing', async () => {
@@ -74,7 +76,7 @@ describe('sessions.title on the entry point', () => {
     expect(reply.receipt.seq).toBeGreaterThanOrEqual(Math.max(...rows.map((row) => row.seq)))
     expect(await nameOf(o, sessionId)).toBe('Retry backoff')
 
-    const setAgentName = vi.spyOn(o.reg.modules.sessions, 'setAgentName')
+    const setAgentName = vi.spyOn(o.reg.services.sessionRows, 'setAgentName')
     const replay = await relay(o, sessionId, 'r-title-2', 'sync', 'submit', env)
     expect(replay.result).toMatchObject({ outcome: 'applied', replayed: true })
     expect(setAgentName).not.toHaveBeenCalled()
@@ -90,15 +92,12 @@ describe('sessions.title on the entry point', () => {
     expect(entry.mock.calls.map(([env, , transport]) => [env.command, transport])).toEqual([
       ['sessions.title', 'relay'],
     ])
-    // An older CLI's `title` spelling is the same write.
-    await relay(o, sessionId, 'r-arm-old', 'sessions', 'title', { title: 'Older spelling' })
-    expect(await nameOf(o, sessionId)).toBe('Older spelling')
   })
 
   it("the user's name is refused in the result, and nothing is written", async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
-    await o.reg.modules.sessions.renameSession(o.reg.modules.sessions.serverWriter, {
+    await nameSessionRow(o.reg, {
       sessionId,
       name: 'Mine',
     })
@@ -111,7 +110,7 @@ describe('sessions.title on the entry point', () => {
   it('a blank name is refused in the sentence the arm always answered', async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
-    const setAgentName = vi.spyOn(o.reg.modules.sessions, 'setAgentName')
+    const setAgentName = vi.spyOn(o.reg.services.sessionRows, 'setAgentName')
     const viaArm = await relay(o, sessionId, 'r-blank', 'sessions', 'title', { name: '   ' })
     expect(viaArm).toMatchObject({ ok: false, error: 'name is required' })
     expect(setAgentName).not.toHaveBeenCalled()
@@ -119,7 +118,7 @@ describe('sessions.title on the entry point', () => {
 
   it('is not served on tRPC: the operator has no session to name', async () => {
     const o = await makeOracle()
-    const setAgentName = vi.spyOn(o.reg.modules.sessions, 'setAgentName')
+    const setAgentName = vi.spyOn(o.reg.services.sessionRows, 'setAgentName')
     expect(await submit(o, envelope('sessions.title', { name: 'x' }, 'mut_title_trpc'))).toEqual({
       outcome: 'rejected',
       refusal: { kind: 'unauthorized' },

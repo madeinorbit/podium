@@ -2,6 +2,7 @@ import type { AnyCommandContract, TransportTag } from '@podium/commands'
 import type { UserId } from '@podium/model'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
+import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
 import type { RegistryModules, SessionRegistry } from '../relay'
@@ -33,7 +34,17 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
  * Authorization is the contract's and the service's; this bundle is state.
  */
 export interface FamilyState {
+  /**
+   * THE LIVE BRIDGE'S SERVICES (POD-8101): read lazily, they answer 503
+   * `machine_role_required` in a process without the machine role. POD-8187 moves their
+   * database half to {@link FamilyState.services}; POD-8190 deletes this member.
+   */
   readonly modules: RegistryModules
+  /**
+   * WHAT A REQUEST MAY REACH (POD-8186): the workspace's database services, in every process
+   * that serves the request (`api-services.ts`).
+   */
+  readonly services: ApiServices
   readonly repos: RepoRegistry
   /** Server installation capabilities, distinct from the caller's authority. */
   readonly capabilities?: ServerCapabilities | undefined
@@ -419,20 +430,26 @@ export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
 
 // THE REGISTRY'S PARTS ARE READ WHEN A QUERY READS THEM (POD-8102): in a process where the
 // workspace is not live, `ctx.registry` answers 503 on first use, so a query that needs none of
-// it (a member's machine query) runs there.
+// it (a member's machine query, a write of the api services) runs there.
 export const familyState = (ctx: Context): FamilyState => ({
-  modules: mods(ctx),
+  get modules() {
+    return mods(ctx)
+  },
+  get services() {
+    return ctx.workspace?.services ?? ctx.registry.services
+  },
   repos: ctx.repos,
   get capabilities() {
     return ctx.registry.capabilities
   },
   telemetry: ctx.telemetry,
+  // The data composition's store and credentials (POD-8186): an api process has them.
   get store() {
-    return ctx.registry.sessionStore
+    return ctx.workspace?.store ?? ctx.registry.sessionStore
   },
   ...(ctx.users ? { users: ctx.users } : {}),
   get credentials() {
-    return ctx.registry.memberCredentials ?? undefined
+    return ctx.workspace?.credentials ?? ctx.registry.memberCredentials ?? undefined
   },
   get machineQueries() {
     return ctx.machineQueries?.()

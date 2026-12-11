@@ -250,7 +250,10 @@ are seeded). Every row of `API_SURFACE` (`apps/server/src/api-surface.ts`) in th
 or after it, when A threw any `MachineRoleRequired` during the call or its after-commit work
 (swallowed or not), when A answered `machine_role_required`, or when A's and C's answers, the
 rows each wrote or their change-log entries differ after normalization (times, `seq`, ids the
-request minted). Tables the processes write on their own are named in `BACKGROUND_TABLES`.
+request minted). Tables the processes write on their own are named in `BACKGROUND_TABLES`; in a
+table a request also writes, a process's own rows (a job's) are named in `BACKGROUND_ROWS` and
+its own stamps (a sign-in's last use) in `BACKGROUND_COLUMNS`. A tRPC write that takes a
+`mutationId` gets one in its cases: the route mints its own per process otherwise.
 
 ```bash
 bun run test:file -- apps/server/src/api-alone.core-process.bun.test.ts

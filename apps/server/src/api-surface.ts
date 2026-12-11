@@ -49,13 +49,15 @@ export interface SurfaceRow {
 }
 
 /**
- * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. Empty after POD-8185: no request is converted
- * yet, and no tRPC procedure answers from the store and the identity alone without first
- * reaching the registry's modules (see report of POD-8185). Add a row here in the commit that
- * converts it; a write's inputs go in `test-support/api-alone-inputs.ts`.
+ * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
+ * session's name. Add a row here in the commit that converts it; a write's inputs go in
+ * `test-support/api-alone-inputs.ts`.
  */
 export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
-  // 'trpc:layout.get',
+  // The session's name, by row (POD-8186).
+  'trpc:sessions.rename',
+  'sync:sessions.rename',
+  'sync:sessions.title',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -76,7 +78,8 @@ function procedures(
 /** Every tRPC procedure, by name (design 1.1). */
 export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
   ...procedures('sessions', [
-    [['rename'], spec('b', 'POD-8186')],
+    // By row, with no session object, in every process (POD-8186).
+    [['rename'], A],
     [['setArchived', 'setWorkState', 'dismissOffer'], spec('b', 'POD-8156')],
     [['markRead', 'markUnread'], spec('b', 'POD-8157')],
     [['stop', 'hibernate', 'resurrect'], spec('b', 'POD-8158')],
@@ -361,7 +364,8 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.userReadPosition.edit', A],
   ['records.workflowBinding.edit', A],
   ['sessions.setIssueId', spec('b', 'POD-8156')],
-  ['sessions.title', spec('b', 'POD-8186')],
+  // By row, with no session object, in every process (POD-8186).
+  ['sessions.title', A],
 ])
 
 /** The registrations of `sync.submit` (the composed registry's names; the census holds it equal). */

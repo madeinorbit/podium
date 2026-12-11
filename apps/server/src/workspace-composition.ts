@@ -17,7 +17,8 @@ import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { FeedIdentityRegistry } from '@podium/sync'
+import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
+import { type ApiServices, composeApiServices } from './api-services'
 import { DataEvents } from './data-events'
 import { FeedPosition } from './gateway/feed-position'
 import { type MemberCredentials, memberCredentials } from './identity/member-credentials'
@@ -40,6 +41,11 @@ export interface DataComposition {
   readonly ledger: LedgerComposition
   /** The workspace's effect kinds in this process; empty where no live composition registers any. */
   readonly effectExecutors: EffectExecutorRegistry
+  /**
+   * WHAT A REQUEST MAY REACH (POD-8186; design POD-8105, 3.1): database services only, built on
+   * `ledger`. A live composition passes the same set to its registry.
+   */
+  readonly services: ApiServices
   /** The workspace's user files (POD-6963 design 2.1), on the state directory or a bucket. */
   readonly issueCreator: ReturnType<typeof issueCreator>
   readonly files: BlobStore
@@ -148,33 +154,21 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
   })
   // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the write
   // receipt and the live feed answer identity, floor and access moves from one unit.
-  const serving = new FeedPosition({
-    authority: ledger.ledger.authority,
-    identity: new FeedIdentityRegistry(
-      {
-        readIdentity: async () => await store.sync.readFeedIdentity(),
-        writeIdentity: async (feedIdentity) =>
-          await store.sync.writeFeedIdentity(feedIdentity, Date.now()),
-      },
-      // Opaque, never a counter: D1 forbids a counter outright (restoring one
-      // backup twice re-mints the same value and hands a different timeline an
-      // epoch clients have already accepted) and `assertOpaqueEpoch` refuses a
-      // decimal integer at this boundary.
-      () => randomUUID(),
-    ),
-    retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
-    accessMoves: store.sync,
-  })
+  const serving = workspaceFeedPosition(store, ledger.ledger.authority, Date.now)
   // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
   // A Sync process only reads it, and no socket of this process admits saved data any more, so
   // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
   if (process.runs.api && !process.recoveryOnly && !process.rehearsal) await serving.identity()
   const events = new DataEvents()
+  // WHAT A REQUEST MAY REACH (POD-8186), on this composition's ledger: a live composition takes
+  // the same set and registers the families it still serves on it.
+  const services = await composeApiServices({ store, ledger, serving, now: Date.now })
   return {
     id,
     store,
     ledger,
     effectExecutors,
+    services,
     files,
     issueCreator: issueCreator(store),
     identity,
@@ -206,4 +200,34 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       }
     },
   }
+}
+
+/** What a feed position reads of the workspace's authority. */
+type FeedPositionAuthority = Pick<AuthorityPort, 'cursor' | 'whenAccessMovesRecordedThrough'>
+
+/**
+ * WHERE A WORKSPACE'S FEED STANDS (POD-7766): the one position over `authority`, its feed
+ * identity minted opaque, never a counter. D1 forbids a counter outright (restoring one backup
+ * twice re-mints the same value and hands a different timeline an epoch clients have already
+ * accepted) and `assertOpaqueEpoch` refuses a decimal integer at this boundary. The data
+ * composition builds one; a registry built alone builds its own.
+ */
+export function workspaceFeedPosition(
+  store: SessionStore,
+  authority: FeedPositionAuthority,
+  now: () => number,
+): FeedPosition {
+  return new FeedPosition({
+    authority,
+    identity: new FeedIdentityRegistry(
+      {
+        readIdentity: async () => await store.sync.readFeedIdentity(),
+        writeIdentity: async (feedIdentity) =>
+          await store.sync.writeFeedIdentity(feedIdentity, now()),
+      },
+      () => randomUUID(),
+    ),
+    retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
+    accessMoves: store.sync,
+  })
 }

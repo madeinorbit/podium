@@ -184,6 +184,14 @@ describe('the EventBus rule and the module-state list (acceptance 3)', () => {
     ).toEqual(['fixture'])
   })
 
+  it("passes a member typed by a workspace package's type: no package imports the server", () => {
+    const result = planted(
+      { [`${SRC}__api-fixture-service.ts`]: 'export const nothing = 1\n' },
+      "import type { MutationLedger } from '@podium/sync'\nexport interface ApiServices {\n  mutations: MutationLedger\n}\n",
+    )
+    expect(result.errors.filter((violation) => violation.rule === API_EVENT_BUS_RULE)).toEqual([])
+  })
+
   it('fails on a planted top-level new Map( in a reached file, not on a constant table', () => {
     const result = planted({
       [`${SRC}__api-fixture-state.ts`]: [

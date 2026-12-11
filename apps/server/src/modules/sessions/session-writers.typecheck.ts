@@ -28,8 +28,6 @@ export async function sessionWritesNeedAWriter(
   // @ts-expect-error a read mark too
   await store.sessions.markSessionUnread('user' as never, sessionId)
   // @ts-expect-error the service writes with the writer of whoever asked
-  await sessions.renameSession({ sessionId, name: 'x' })
-  // @ts-expect-error an archive too
   await sessions.setArchived({ sessionId, archived: true })
   // @ts-expect-error and the repository underneath
   await sessions.repository.persist(session)

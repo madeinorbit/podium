@@ -184,7 +184,8 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
   {
     file: 'workspace-activity.ts',
     name: 'tracked',
-    reason: 'what this process did for each workspace, bounded, for the operator route and its log line (POD-8104): per process by nature',
+    reason:
+      'what this process did for each workspace, bounded, for the operator route and its log line (POD-8104): per process by nature',
   },
   {
     file: 'modules/updates/operation.ts',
@@ -227,8 +228,8 @@ export interface ApiEventBusEntry {
 }
 
 /**
- * Rule `api-event-bus`. Empty: `ApiServices` has no member yet (POD-8186 adds the first). A
- * member whose constructor still takes the bus when POD-8186 adds it gets an entry here, owned
- * by POD-8187, which builds every member without a bus.
+ * Rule `api-event-bus`. Empty: no member of `ApiServices` takes the bus (POD-8186 added the
+ * first members without one). A member that still did would get an entry here, owned by
+ * POD-8187, which builds every member without a bus.
  */
 export const API_EVENT_BUS_ALLOWLIST: readonly ApiEventBusEntry[] = []

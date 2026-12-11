@@ -432,6 +432,24 @@ function importedNames(tree: SourceTree, file: string, sf: ts.SourceFile): Map<s
   return names
 }
 
+/**
+ * The names `file` imports from a workspace package (`@podium/…`). A package never imports the
+ * server, so a type it declares cannot take the server's `EventBus`.
+ */
+function packageImportedNames(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>()
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
+      continue
+    }
+    if (!statement.moduleSpecifier.text.startsWith('@podium/')) continue
+    const bindings = statement.importClause?.namedBindings
+    if (bindings === undefined || !ts.isNamedImports(bindings)) continue
+    for (const element of bindings.elements) names.add(element.name.text)
+  }
+  return names
+}
+
 type TypeDeclaration = ts.ClassDeclaration | ts.InterfaceDeclaration | ts.TypeAliasDeclaration
 
 /** The class, interface or type alias `name` of `file`, following `export … from`. */
@@ -558,12 +576,15 @@ export function checkApiEventBus(tree: SourceTree): ApiBoundaryViolation[] {
     ]
   }
   const imports = importedNames(tree, API_SERVICES_FILE, sf)
+  const fromPackages = packageImportedNames(sf)
   const violations: ApiBoundaryViolation[] = []
   for (const member of services.members) {
     if (!ts.isPropertySignature(member) || member.name === undefined) continue
     const memberName = member.name.getText(sf)
     for (const typeName of referencedNames(member.type)) {
       if (['Pick', 'Omit', 'Readonly', 'Partial'].includes(typeName)) continue
+      // A workspace package's type: packages never import the server (no EventBus there).
+      if (fromPackages.has(typeName)) continue
       const at = imports.get(typeName)
       const found = findDeclaration(tree, at?.file ?? API_SERVICES_FILE, at?.name ?? typeName)
       if (found === null) {

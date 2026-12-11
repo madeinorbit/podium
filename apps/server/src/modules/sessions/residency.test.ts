@@ -178,15 +178,18 @@ describe('session residency (POD-6160 D2f)', () => {
       await equalsRow(session!)
       await expect(
         store.transact(async () => {
-          await sessions.renameSession(sessions.serverWriter, {
-            sessionId: id,
-            name: 'rolled back',
+          // A repository write installs on the object in the span (a person's rename is a row
+          // statement since POD-8186 and installs nothing here).
+          await sessions.repository.write(sessions.serverWriter, session!, (draft) => {
+            draft.name = 'rolled back'
           })
           throw new Error('enclosing span failed')
         }),
       ).rejects.toThrow('enclosing span failed')
       await equalsRow(session!)
-      await sessions.renameSession(sessions.serverWriter, { sessionId: id, name: 'kept' })
+      await sessions.repository.write(sessions.serverWriter, session!, (draft) => {
+        draft.name = 'kept'
+      })
       expect(session!.name).toBe('kept')
       await equalsRow(session!)
     })
