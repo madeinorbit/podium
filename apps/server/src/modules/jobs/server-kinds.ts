@@ -35,6 +35,9 @@ export async function loadServerJobKinds(): Promise<void> {
   // Queued input retry (POD-7916).
   await import('../sessions/queued-input-job')
 
+  // A merged issue's close (POD-8067).
+  await import('../issues/finish-landing-job')
+
   // Message delivery (POD-7917).
   await import('../messages/delivery-job')
 }

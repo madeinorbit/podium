@@ -72,7 +72,7 @@ describe('the steward poll job hold', () => {
         sessionId: asSessionId('s1'),
         machine: 'machine-under-test',
       })),
-      repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+      readRepo: vi.fn(async () => ({ ok: true, output: '' })),
       ...issueTestPlumbing(undefined, { store }),
       now,
     }

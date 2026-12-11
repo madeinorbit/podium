@@ -88,7 +88,7 @@ it('polls a real worktree without journaling checks, then journals each git chan
       }),
       ...issueTestPlumbing(undefined, { store: db }),
       ledger: testLedgerWriter(ledger),
-      repoOp,
+      readRepo: repoOp,
       now: () => now,
     })
     const { id } = await svc.crud.create(svc.reports.store.serverWriter, {

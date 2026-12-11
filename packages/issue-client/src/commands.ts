@@ -45,6 +45,7 @@ import {
 import type { IssueTrpc } from './client.js'
 import {
   type CommandStatusClient,
+  EXIT_NOT_ENDED,
   EXIT_USAGE,
   removeWorktree,
   waitSecondsOf,
@@ -1192,7 +1193,16 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       const r = (await c.issues.action.mutate({
         id: a.id as string,
         kind: a.kind as 'rebase' | 'pr' | 'merge',
-      })) as { ok: boolean; output: string }
+      })) as { ok: boolean; output: string; waiting?: boolean }
+      // Still waiting for its machine, or still running there (POD-8067): not a failure, and
+      // nothing is done yet; the output names the record to cancel or follow.
+      if (r.waiting) {
+        return {
+          text: `${a.kind}: STILL WAITING\n${r.output}`.trim(),
+          data: r,
+          exitCode: EXIT_NOT_ENDED,
+        }
+      }
       return { text: `${a.kind}: ${r.ok ? 'OK' : 'FAILED'}\n${r.output}`.trim(), data: r }
     },
   },

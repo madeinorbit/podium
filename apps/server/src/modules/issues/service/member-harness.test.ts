@@ -81,7 +81,7 @@ async function fixture() {
       sessionId: asSessionId('ses_member-harness'),
       machine: 'test-machine',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: async () => TEST_MACHINE_ID,
     ...issueTestPlumbing(() => {}, { store }),
     setSessionArchived: vi.fn(),

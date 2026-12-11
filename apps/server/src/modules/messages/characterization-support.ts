@@ -299,7 +299,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
         sessionDefaults: { agent: DEFAULT_HARNESS_AGENT },
       }),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'machine-under-test' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     resolveMachine: async () => TEST_MACHINE_ID,
     ...issueTestPlumbing(undefined, { store }),
     now,

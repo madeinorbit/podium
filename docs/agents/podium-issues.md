@@ -253,8 +253,12 @@ The runner keeps its original cwd and uses `git -C` for the two checkouts below.
 4. Reconfirm the main checkout's branch, then call
    `podium issue action --id <id> --kind merge`. It can rebase according to the operator's
    settings, checks the root checkout against the stored parent, and fast-forwards it to the
-   issue branch. A successful action closes the issue and stops its sessions; the independent
-   runner remains available for the next steps.
+   issue branch. The issue's machine runs this as one command, `issue.merge`. A successful
+   action stamps the issue as landed; the close (which stops its sessions) follows at once; the
+   independent runner remains available for the next steps. When the machine has not taken the
+   merge yet, the action answers "still waiting" and exits 75: cancel it with
+   `podium command cancel <id>` before releasing the lock, or keep the lock and wait with
+   `podium command show <id> --wait`. A queued merge expires after ten minutes.
 5. From the main checkout, run
    `git -C <main-checkout> merge-base --is-ancestor <issue-tip> <parent-branch>`. Check this even
    after an error: the Git merge can succeed while the response or later issue update fails.

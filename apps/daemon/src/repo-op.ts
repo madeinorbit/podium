@@ -1,6 +1,6 @@
 import type { RepoOp } from '@podium/protocol'
 
-export type RepoOpCommand = { bin: 'git' | 'gh'; argv: string[] } | { error: string }
+export type RepoOpCommand = { bin: 'git'; argv: string[] } | { error: string }
 
 /**
  * Leading-dash guard for argv slots where the subcommand does NOT support a
@@ -184,46 +184,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
         argv: ['rev-list', '--count', head, '--not', '--glob=refs/*'],
       }
     }
-    case 'worktreeAdd': {
-      // Options before `--`; path + optional startPoint ride after it as
-      // guaranteed positionals. The -b value is an option argument `--` cannot
-      // protect, so it is validated instead (git also rejects '-…' refnames).
-      const { path, branch, startPoint } = args
-      if (!path || !branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'git',
-        argv: ['worktree', 'add', '-b', branch, '--', path, ...(startPoint ? [startPoint] : [])],
-      }
-    }
-    case 'worktreeAddExisting': {
-      // Attach an EXISTING branch (no -b/-B). Path and branch
-      // ride after `--` so dash values never parse as options. Branch is also
-      // validated (defense in depth; git rejects '-…' refnames anyway).
-      const { path, branch } = args
-      if (!path || !branch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'git',
-        argv: ['worktree', 'add', '--', path, branch],
-      }
-    }
-    case 'rebase': {
-      // `git rebase -- <upstream>` is supported: a '-D' upstream fails with
-      // "fatal: invalid upstream '-D'" instead of parsing as an option.
-      const { parentBranch } = args
-      if (!parentBranch) return { error: 'missing args' }
-      return { bin: 'git', argv: ['rebase', '--', parentBranch] }
-    }
-    case 'mergeFfOnly': {
-      // `git merge --ff-only -- <branch>`: a dash value becomes
-      // "merge: -D - not something we can merge", never an option.
-      const { branch } = args
-      if (!branch) return { error: 'missing args' }
-      return { bin: 'git', argv: ['merge', '--ff-only', '--', branch] }
-    }
     case 'worktreeRemove': {
       // Default: no --force — git refuses a dirty/locked worktree and we surface
       // its message. `--force` is ONLY for stop --force, which
@@ -261,18 +221,6 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
       const { branch } = args
       if (!branch) return { error: 'missing args' }
       return { bin: 'git', argv: ['log', '-g', '--format=%H', `refs/heads/${branch}`, '--'] }
-    }
-    case 'prCreate': {
-      // gh flag-value slots (--base/--head): `--` gives no protection here, so
-      // both refs are validated.
-      const { branch, parentBranch } = args
-      if (!branch || !parentBranch) return { error: 'missing args' }
-      const bad = assertSafeRef(branch, 'branch') ?? assertSafeRef(parentBranch, 'parentBranch')
-      if (bad) return { error: bad }
-      return {
-        bin: 'gh',
-        argv: ['pr', 'create', '--base', parentBranch, '--head', branch, '--fill'],
-      }
     }
   }
 }

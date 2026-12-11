@@ -59,7 +59,7 @@ export {
   noDurableBackendWarning,
   resolveDurableBackend,
 } from './durable-backend'
-export { controlFrameByteLength, payloadRejectionReply } from './frame-guards'
+export { controlFrameByteLength } from './frame-guards'
 export { createLimiter, createReattachGates } from './reattach-gates'
 
 const log = createLogger('daemon')

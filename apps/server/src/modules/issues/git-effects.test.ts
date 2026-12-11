@@ -1,12 +1,12 @@
-import { MACHINE_QUERY_KINDS as GitQueryKinds, type RepoOp } from '@podium/protocol'
 /**
- * AN ISSUE'S GIT ACTIONS AS EFFECT RECORDS (POD-6394).
+ * `issues.action`, THE OLD GIT COMMAND, OVER THE MACHINE COMMANDS (POD-6394, POD-8067).
  *
- * Through the composed server: `issues.action` creates an effect record, the
- * registered executor runs it after the commit, and the command answers
- * `{ ok, output, issue }` as before. The git work itself is the `GitWorkflow`
- * (covered by `issues.test.ts`); record lifecycle tests stub it, while routing
- * tests run it through the composed daemon RPC.
+ * Through the composed server: `issues.action` creates the record of `issue.rebase`, `issue.pr`
+ * or `issue.merge` for the issue's machine, waits for it to end, and answers `{ ok, output,
+ * issue }` as before. This test's daemons take no machine command: the machine's end is played
+ * with `endCommandAsMachine`. The kinds themselves are `issue-git-commands.test.ts`; the git work
+ * is the daemon's (`apps/daemon/src/machine-commands/issue-git.test.ts`). The git reads of the
+ * issue checkout (assistant, orphans) are machine queries, pinned here too.
  */
 
 import {
@@ -14,18 +14,19 @@ import {
   asMachineId,
   firstAdminMemberId,
   type IssueId,
+  type MachineId,
   mintDeviceId,
 } from '@podium/model'
-import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
+import { MACHINE_QUERY_KINDS as GitQueryKinds, type RepoOp } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EffectsRunner } from '../../live/effects-runner'
+import type { EffectRow } from '../../store/effects'
 import { attachDaemonWithInventory } from '../../test-support/daemon-inventory'
-import { settledEffects } from '../../test-support/effects'
+import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import type { CompleteInput } from '../inference/complete'
-import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows } from '../sync-write/outbox-test-support'
-import { ISSUE_GIT_EFFECT_KIND } from './git-effects'
+import { answerOf, ISSUE_GIT_KIND } from './git-effects'
+import { NO_WORKTREE_TEXT } from './issue-git-commands'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -40,8 +41,6 @@ async function withIssue(originUrl?: string): Promise<{ o: Oracle; id: IssueId }
   return { o, id }
 }
 
-const workflow = (o: Oracle) => o.reg.modules.issues.gitWorkflow
-
 async function effectsOn(o: Oracle, issueId: string) {
   const ids = new Set(
     (await changeRows(o))
@@ -50,6 +49,19 @@ async function effectsOn(o: Oracle, issueId: string) {
       .map((row) => row.entityId),
   )
   return await Promise.all([...ids].map(async (id) => await o.store.effects.get(id)))
+}
+
+/** The one open command of `kind` for `machineId`, once the ask has written it. */
+async function openCommand(o: Oracle, machineId: MachineId, kind: keyof typeof ISSUE_GIT_KIND) {
+  let found:
+    | Awaited<ReturnType<Oracle['store']['machineCommands']['openOfKind']>>[number]
+    | undefined
+  await vi.waitFor(async () => {
+    const open = await o.store.machineCommands.openOfKind(machineId, ISSUE_GIT_KIND[kind])
+    expect(open).toHaveLength(1)
+    found = open[0]
+  })
+  return found!
 }
 
 describe('issue git operations stay on the pinned machine', () => {
@@ -81,11 +93,9 @@ describe('issue git operations stay on the pinned machine', () => {
     const requests: RepoRequest[] = []
     await attachDaemonWithInventory(o.reg, machineId, (msg) => {
       const request =
-        msg.type === 'repoOpRequest'
-          ? msg
-          : msg.type === 'machineQuery' && msg.kind === 'git.read'
-            ? GitQueryKinds.gitRead.request.parse(msg.request)
-            : undefined
+        msg.type === 'machineQuery' && msg.kind === 'git.read'
+          ? GitQueryKinds.gitRead.request.parse(msg.request)
+          : undefined
       if (!request) return
       requests.push(request)
       const output =
@@ -93,11 +103,9 @@ describe('issue git operations stay on the pinned machine', () => {
           ? `## ${request.cwd === repoPath ? 'main' : branch}\n`
           : request.op === 'revParseVerify'
             ? `${sha}\n`
-            : request.op === 'prCreate'
-              ? prUrl
-              : request.op === 'worktreeList'
-                ? `worktree ${repoPath}\0HEAD ${sha}\0branch refs/heads/main\0\0worktree ${worktreePath}\0HEAD ${sha}\0branch refs/heads/${branch}\0\0`
-                : ''
+            : request.op === 'worktreeList'
+              ? `worktree ${repoPath}\0HEAD ${sha}\0branch refs/heads/main\0\0worktree ${worktreePath}\0HEAD ${sha}\0branch refs/heads/${branch}\0\0`
+              : ''
       const result = opts.reply?.(request) ?? { ok: request.op !== 'isMergedInto', output }
       if (msg.type === 'machineQuery') {
         void o.reg.gateway.routeDaemonFrame(machineId, {
@@ -105,12 +113,6 @@ describe('issue git operations stay on the pinned machine', () => {
           id: msg.id,
           ok: true,
           answer: result,
-        })
-      } else if (msg.type === 'repoOpRequest') {
-        void o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ...result,
         })
       }
     })
@@ -131,28 +133,30 @@ describe('issue git operations stay on the pinned machine', () => {
     'rebase',
     'pr',
     'merge',
-  ] as const)('%s routes every git request to the issue machine when repo paths collide', async (kind) => {
-    const { o, id, requests } = await pinnedIssue()
-    const reply = await o.call.issues.action({ id, kind })
-    await settledEffects(o.store, o.reg.modules.effects?.runner)
-
+  ] as const)('%s is one command for the issue machine when repo paths collide', async (kind) => {
+    const { o, id, machineId } = await pinnedIssue()
+    const asked = o.call.issues.action({ id, kind })
+    const command = await openCommand(o, machineId, kind)
+    expect(command.partition).toBe(`repo:${machineId}:${repoPath}`)
+    const body = JSON.parse(command.bodyJson)
+    expect(body).toMatchObject({ issueId: id, parentBranch: 'main' })
+    if (kind !== 'merge') expect(body.worktreePath).toBe(worktreePath)
+    else expect(body).toMatchObject({ repoPath, branch, worktreePath, autoRebase: true })
+    // The other machine reported /p too and is asked nothing.
+    expect(await o.store.machineCommands.openOfKind(o.machineId, ISSUE_GIT_KIND[kind])).toEqual([])
+    await endCommandAsMachine(o.store, command.id, {
+      state: 'succeeded',
+      result:
+        kind === 'pr'
+          ? { prUrl }
+          : kind === 'merge'
+            ? { landedSha: sha, output: 'Fast-forward', rebased: false, rebaseSkipped: 'off' }
+            : { head: sha, output: 'Successfully rebased' },
+    })
+    const reply = await asked
     expect(reply.ok).toBe(true)
-    expect(o.daemon.filter((msg) => msg.type === 'repoOpRequest')).toEqual([])
-    const expected =
-      kind === 'rebase'
-        ? [{ op: 'rebase', cwd: worktreePath, args: { parentBranch: 'main' } }]
-        : kind === 'pr'
-          ? [{ op: 'prCreate', cwd: worktreePath, args: { branch, parentBranch: 'main' } }]
-          : [
-              { op: 'isMergedInto', cwd: repoPath, args: { branch, parentBranch: 'main' } },
-              { op: 'rebase', cwd: worktreePath, args: { parentBranch: 'main' } },
-              { op: 'status', cwd: repoPath },
-              { op: 'revParseVerify', cwd: repoPath, args: { ref: branch } },
-              { op: 'mergeFfOnly', cwd: repoPath, args: { branch } },
-            ]
-    expect(requests.slice(0, expected.length)).toMatchObject(expected)
     const [record] = await effectsOn(o, id)
-    expect(record).toMatchObject({ kind: ISSUE_GIT_EFFECT_KIND[kind], status: 'succeeded' })
+    expect(record).toMatchObject({ kind: ISSUE_GIT_KIND[kind], status: 'succeeded', machineId })
     if (kind === 'pr') expect(reply.issue.prUrl).toBe(prUrl)
     if (kind === 'merge') expect(reply.issue.landedSha).toBe(sha)
   })
@@ -176,7 +180,6 @@ describe('issue git operations stay on the pinned machine', () => {
 
     await o.call.issues.refreshAssistant({ id })
 
-    expect(o.daemon.filter((msg) => msg.type === 'repoOpRequest')).toEqual([])
     expect(requests.map(({ op, cwd }) => ({ op, cwd }))).toEqual([
       { op: 'status', cwd: worktreePath },
       { op: 'log', cwd: worktreePath },
@@ -228,137 +231,120 @@ describe('issue git operations stay on the pinned machine', () => {
   })
 })
 
-describe('issues.action merge runs as an effect record', () => {
-  it('answers as before, and the record shows its stages and its outcome', async () => {
+describe('issues.action answers as before', () => {
+  async function started(opts: { worktree?: boolean } = {}) {
     const { o, id } = await withIssue()
-    const issue = await workflow(o).projectionNow(id)
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(false)
-    const action = vi.spyOn(workflow(o), 'action').mockImplementation(async (_ref, _kind, opts) => {
-      await opts?.onStage?.('merging')
-      return { ok: true, output: 'Fast-forward', issue: { ...issue, landedSha: 'abc123' } }
+    await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, id, {
+      machineId: o.machineId,
+      branch: 'issue/1-merge-me',
+      parentBranch: 'main',
+      ...(opts.worktree === false ? {} : { worktreePath: '/p/.worktrees/merge-me' }),
     })
+    return { o, id }
+  }
 
-    const reply = await o.call.issues.action({ id, kind: 'merge' })
-    expect(reply.ok).toBe(true)
-    expect(reply.output).toBe('Fast-forward')
-    expect(reply.issue.id).toBe(id)
-    expect(action).toHaveBeenCalledTimes(1)
-    expect(action.mock.calls[0]?.slice(0, 2)).toEqual([id, 'merge'])
-
-    const [record] = await effectsOn(o, id)
-    expect(record?.kind).toBe(ISSUE_GIT_EFFECT_KIND.merge)
-    expect(record?.status).toBe('succeeded')
-    expect(record?.result).toEqual({ output: 'Fast-forward', landedSha: 'abc123' })
-    // The stage went to every device on the way.
-    const stages = (await changeRows(o))
-      .filter((row) => row.entity === 'effect' && row.entityId === record?.id)
-      .map((row) => JSON.parse(row.payload ?? 'null')?.effect?.stage)
-    expect(stages).toContain('merging')
-  })
-
-  it('a git failure answers ok: false with the output, and the record failed', async () => {
-    const { o, id } = await withIssue()
-    const issue = await workflow(o).projectionNow(id)
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(false)
-    vi.spyOn(workflow(o), 'action').mockResolvedValue({
-      ok: false,
-      output: "repo root at /p is on 'dev', not the parent branch 'main'.",
-      issue,
+  it("a failure answers ok: false with its sentence and git's words; the record failed with its reason", async () => {
+    const { o, id } = await started()
+    const asked = o.call.issues.action({ id, kind: 'merge' })
+    const command = await openCommand(o, o.machineId, 'merge')
+    await endCommandAsMachine(o.store, command.id, {
+      state: 'failed',
+      reason: 'root-not-on-parent',
+      result: {
+        currentBranch: 'dev',
+        output: "repo root at /p is on 'dev', not the parent branch 'main'.",
+      },
     })
-    const reply = await o.call.issues.action({ id, kind: 'merge' })
-    expect(reply).toMatchObject({
-      ok: false,
-      output: expect.stringContaining('not the parent branch'),
-    })
+    const reply = await asked
+    expect(reply).toMatchObject({ ok: false, output: expect.stringContaining("is on 'dev'") })
     const [record] = await effectsOn(o, id)
     expect(record?.status).toBe('failed')
-    expect(record?.error?.code).toBe('git')
+    expect(record?.error?.code).toBe('root-not-on-parent')
+    expect((await o.reg.issues.reports.get(id))?.landedAt).toBeUndefined()
   })
 
-  it('a refusal answers as the refusal it always was (an issue not started)', async () => {
+  it('a refusal answers as the refusal it always was, and writes no record', async () => {
     const { o, id } = await withIssue()
-    // The real workflow: this issue was never started.
     await expect(o.call.issues.action({ id, kind: 'merge' })).rejects.toThrow('issue not started')
-    const [record] = await effectsOn(o, id)
-    expect(record?.status).toBe('failed')
-    expect(record?.error).toEqual({ code: 'refused', message: 'issue not started' })
+    expect(await effectsOn(o, id)).toEqual([])
   })
 
-  it('a merge whose branch has already landed finishes the landing and never merges again', async () => {
-    const { o, id } = await withIssue()
-    const issue = await workflow(o).projectionNow(id)
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(true)
-    const finish = vi
-      .spyOn(workflow(o), 'finishLanding')
-      .mockResolvedValue({ ...issue, landedSha: 'def456' })
-    const action = vi.spyOn(workflow(o), 'action')
-    const reply = await o.call.issues.action({ id, kind: 'merge' })
-    expect(reply).toMatchObject({ ok: true, output: 'already landed' })
-    expect(action).not.toHaveBeenCalled()
-    expect(finish).toHaveBeenCalledWith(id)
+  it('9: a merge with a freed worktree is asked without one; a rebase or a pull request is refused', async () => {
+    const { o, id } = await started({ worktree: false })
+    await expect(o.call.issues.action({ id, kind: 'rebase' })).rejects.toThrow(NO_WORKTREE_TEXT)
+    await expect(o.call.issues.action({ id, kind: 'pr' })).rejects.toThrow(NO_WORKTREE_TEXT)
+    const asked = o.call.issues.action({ id, kind: 'merge' })
+    const command = await openCommand(o, o.machineId, 'merge')
+    expect(JSON.parse(command.bodyJson).worktreePath).toBeUndefined()
+    await endCommandAsMachine(o.store, command.id, {
+      state: 'succeeded',
+      result: { landedSha: 'def456', rebased: false, rebaseSkipped: 'no-worktree' },
+    })
+    expect(await asked).toMatchObject({ ok: true, issue: { landedSha: 'def456' } })
+  })
+
+  it('an issue stamped as landed is answered without a command', async () => {
+    const { o, id } = await started()
+    const asked = o.call.issues.action({ id, kind: 'merge' })
+    const command = await openCommand(o, o.machineId, 'merge')
+    await endCommandAsMachine(o.store, command.id, {
+      state: 'succeeded',
+      result: { landedSha: 'abc123', rebased: false },
+    })
+    await asked
+    const again = await o.call.issues.action({ id, kind: 'merge' })
+    expect(again).toMatchObject({ ok: true, output: expect.stringContaining('already landed') })
+    expect(await o.store.machineCommands.openOfKind(o.machineId, ISSUE_GIT_KIND.merge)).toEqual([])
   })
 })
 
-describe('a merge left running by a stopped server', () => {
-  async function stranded() {
-    const { o, id } = await withIssue()
-    const effects = o.reg.modules.effects
-    if (effects === undefined) throw new Error('no effects module')
-    await effects.runner.stop()
-    const record = mintDeviceId('eff_')
-    await o.store.effects.insert(
-      fixtureWriteScope(),
-      {
-        id: record,
-        kind: ISSUE_GIT_EFFECT_KIND.merge,
-        target: { kind: 'issue', id },
-        input: {},
-        deadlineAt: Date.now() + 60_000,
-        createdBy: null,
-      },
-      Date.now(),
-    )
-    await o.store.effects.claim(fixtureWriteScope(), record, Date.now())
-    const runner = new EffectsRunner({
-      writer: fixtureCommitWriter(),
-      repo: o.store.effects,
-      localRefresh: localRefreshOf(o.store),
-      registry: effects.executors,
-      now: Date.now,
-      every: () => () => undefined,
+describe('the answer for a record not ended at the bound (3, 12)', () => {
+  const row = (over: Partial<EffectRow>): EffectRow =>
+    ({
+      id: 'eff_1',
+      kind: ISSUE_GIT_KIND.merge,
+      target: { kind: 'issue', id: 'iss_1' },
+      input: {},
+      result: undefined,
+      cancelRequested: false,
+      status: 'pending',
+      error: undefined,
+      deadlineAt: Date.parse('2026-12-11T10:10:00.000Z'),
+      attempts: 0,
+      stage: undefined,
+      machineId: asMachineId('m-box') as MachineId,
+      ...over,
+    }) as EffectRow
+  const name = async () => 'build-box'
+
+  it('waiting: names the machine and the deadline, says nothing was merged, and how to cancel', async () => {
+    expect(await answerOf('merge', 'eff_1', row({}), name)).toEqual({
+      ok: false,
+      waiting: true,
+      output:
+        'Waiting for build-box; the merge is queued until 2026-12-11T10:10:00.000Z. Nothing was merged yet. Cancel it with: podium command cancel eff_1',
     })
-    const recover = async () => {
-      await runner.sweep()
-      await runner.idle()
-      return await o.store.effects.get(record)
+  })
+
+  it('running: says it can no longer be cancelled and how to follow it', async () => {
+    expect(
+      await answerOf('merge', 'eff_1', row({ status: 'running', stage: 'merging' }), name),
+    ).toMatchObject({
+      ok: false,
+      waiting: true,
+      output: expect.stringContaining('running on build-box (merging)'),
+    })
+  })
+
+  it("expired and cancelled: not waiting, ok: false, with the record's words", async () => {
+    for (const status of ['expired', 'cancelled'] as const) {
+      const answer = await answerOf(
+        'merge',
+        'eff_1',
+        row({ status, error: { code: 'start-by-passed', message: 'It was not started in time' } }),
+        name,
+      )
+      expect(answer).toEqual({ ok: false, output: 'It was not started in time' })
     }
-    return { o, id, recover }
-  }
-
-  it('landed: the recovery finishes the landing and the record succeeds', async () => {
-    const { o, id, recover } = await stranded()
-    const issue = await workflow(o).projectionNow(id)
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(true)
-    const finish = vi.spyOn(workflow(o), 'finishLanding').mockResolvedValue(issue)
-    const action = vi.spyOn(workflow(o), 'action')
-    expect((await recover())?.status).toBe('succeeded')
-    expect(finish).toHaveBeenCalledWith(id)
-    expect(action).not.toHaveBeenCalled()
-  })
-
-  it('not in its parent: failed, nothing landed, and it is not merged by the recovery', async () => {
-    const { o, recover } = await stranded()
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(false)
-    const action = vi.spyOn(workflow(o), 'action')
-    const row = await recover()
-    expect(row?.status).toBe('failed')
-    expect(row?.error?.code).toBe('interrupted')
-    expect(action).not.toHaveBeenCalled()
-  })
-
-  it('the machine cannot say: unknown', async () => {
-    const { o, recover } = await stranded()
-    vi.spyOn(workflow(o), 'branchLanded').mockResolvedValue(undefined)
-    expect((await recover())?.status).toBe('unknown')
   })
 })

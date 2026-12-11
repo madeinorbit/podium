@@ -163,7 +163,6 @@ const DISPATCH: Dispatcher = {
   // and every one of them carries `principal.machine` — the answering machine,
   // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
   // against the machine the request was sent to (POD-1175).
-  repoOpResult: toRpc,
   dirListResult: toRpc,
   desktopResult: toRpc,
 

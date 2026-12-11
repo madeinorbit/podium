@@ -35,7 +35,7 @@ async function harness() {
   }))
   /** The session fleet the service sees; a test pushes what its spawns produced. */
   const sessions: SessionMeta[] = []
-  const repoOp = vi.fn<IssueDeps['repoOp']>(async () => ({ ok: true, output: '' }))
+  const repoOp = vi.fn<IssueDeps['readRepo']>(async () => ({ ok: true, output: '' }))
   const deps: IssueDeps = {
     store,
     ...sessionReadPorts(() => sessions),
@@ -48,7 +48,7 @@ async function harness() {
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession,
-    repoOp,
+    readRepo: repoOp,
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
     setSessionArchived: vi.fn(),
@@ -63,7 +63,7 @@ async function harness() {
     spawnSession,
     agentProfiles,
     sessions,
-    repoOp,
+    readRepo: repoOp,
   }
 }
 
@@ -447,7 +447,7 @@ describe('agent profile inheritance on start', () => {
  */
 describe('start failures and retries', () => {
   it('a proposal whose session write fails stays a proposal with nothing written; the retry starts it', async () => {
-    const { svc, spawnSession, repoOp } = await harness()
+    const { svc, spawnSession } = await harness()
     const proposal = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Flaky',
@@ -466,7 +466,6 @@ describe('start failures and retries', () => {
 
     const retried = await svc.gitWorkflow.start(proposal.id)
     expect(spawnSession).toHaveBeenCalledTimes(2)
-    expect(repoOp).not.toHaveBeenCalled()
     expect(retried).toMatchObject({ stage: 'in_progress', worktreePending: true })
     expect(retried).toHaveProperty('agentId', 's1')
   })

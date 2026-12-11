@@ -20,53 +20,6 @@ export function controlFrameByteLength(raw: RawData): number {
   return (raw as ArrayBuffer).byteLength
 }
 
-/**
- * Answer a frame whose ENVELOPE is intelligible but whose PAYLOAD is not (POD-1464).
- *
- * A control frame naming an op this daemon's build does not know fails the strict parse,
- * and the throw escapes BEFORE any reply is sent — so the server waits out its 35s
- * timeout and the operator is told "agent relay timed out". Version skew then looks
- * exactly like a machine that is offline, which sends whoever is debugging to the
- * network when the real answer is "update the daemon on that host". Measured on
- * vmi3407763: a `bundleFetch` repo op against a 0.1.2-edge.1 daemon produced nothing but
- * a timeout, and the actual cause was only visible in that machine's journal.
- *
- * The envelope is parsed SEPARATELY from the payload precisely because it survives: the
- * requestId is already on the wire, so a reply is always possible and refusing to send
- * one is a choice. A timeout should mean the machine did not answer, and nothing else.
- *
- * ONE request type is answered here, and the bar for adding another is unchanged: the
- * request must have a RESULT frame whose shape already exists in this daemon's own
- * vocabulary, so refusing costs nothing and invents nothing. Guessing at a result shape
- * we have not seen is still not worth the risk of emitting a frame the server rejects.
- *
- *   - `repoOpRequest`  → `repoOpResult`      (POD-1464, the observed case)
- */
-export function payloadRejectionReply(rawText: string, err: unknown): DaemonMessage | undefined {
-  let envelope: { type?: unknown; requestId?: unknown; op?: unknown }
-  try {
-    envelope = JSON.parse(rawText) as { type?: unknown; requestId?: unknown; op?: unknown }
-  } catch {
-    // Not even JSON — there is no requestId to address a reply to.
-    return undefined
-  }
-  const type = typeof envelope?.type === 'string' ? envelope.type : undefined
-  const requestId = typeof envelope?.requestId === 'string' ? envelope.requestId : undefined
-  if (!type || !requestId) return undefined
-  const version = process.env.PODIUM_APP_VERSION ?? 'dev'
-  const because = err instanceof Error ? err.message : String(err)
-
-  if (type === 'repoOpRequest') {
-    const op = typeof envelope?.op === 'string' ? envelope.op : undefined
-    const output = op
-      ? `repo operation '${op}' is not supported by this daemon (podium ${version}) — update the daemon on this machine`
-      : `this daemon (podium ${version}) could not read the repo operation: ${because}`
-    return { type: 'repoOpResult', requestId, ok: false, output }
-  }
-
-  return undefined
-}
-
 export interface FrameGuard {
   receiveBinaryInput(metadata: DaemonPtyInputMetadata, payload: Uint8Array): void
   receive(raw: RawData): void
@@ -127,11 +80,6 @@ export function createFrameGuard(
         msg = timeTask('controlParse', () => parseControlMessage(text))
       } catch (error) {
         finish('<invalid>')
-        // ANSWER BEFORE DROPPING (POD-1464). The payload did not parse, but the envelope
-        // carries the requestId, so somebody IS waiting — and letting them wait out a
-        // 35s timeout makes a stale daemon indistinguishable from an unreachable one.
-        const reply = payloadRejectionReply(text, error)
-        if (reply) ctx.send(reply)
         // NEVER LOGGED (credential management §7, §8): a frame that can carry a
         // secret (an access or the vault key) is named by its type and failing paths
         // only, never by an error that may quote its fields.

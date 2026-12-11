@@ -296,8 +296,8 @@ import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
 export type { ScanReposResult } from './modules/checkouts/query'
+
 // result shapes from './relay'.
-export type { OpResult } from './modules/machines/rpc'
 
 import { createLogger, describeError } from '@podium/logger'
 
@@ -1870,8 +1870,6 @@ export class SessionRegistry {
       machineNames: async (ids) => await machines.machineNames(ids),
       onlineMachineIds: () => machines.onlineMachineIds(),
       repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
-      worktreeCheckouts: async (machineId) =>
-        (await this.store.checkouts.ofMachine(machineId)).filter((row) => row.kind === 'worktree'),
     })
     // The member, with today's role and grants, holds `use` (or `manage`) of the machine (ADR 3
     // D8). Machine commands recheck it at the hand-over; a machine query kind may check `use` in

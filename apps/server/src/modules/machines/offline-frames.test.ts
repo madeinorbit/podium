@@ -59,7 +59,13 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
     try {
       const requests: ControlMessage[] = [
         directSend,
-        { type: 'repoOpRequest', requestId: 'git-1', op: 'mergeFfOnly', cwd: '/repo' },
+        {
+          type: 'dirListRequest',
+          requestId: 'dl-1',
+          root: '/repo',
+          path: '/repo',
+          repoRoot: '/repo',
+        },
       ]
       for (const message of requests) {
         let refused: unknown

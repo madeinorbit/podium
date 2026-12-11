@@ -14,7 +14,7 @@ import '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
 import type { ControlHandlers, DaemonContext } from './context'
-import { execHandlers } from './exec'
+import './exec'
 import { fileHandlers } from './files'
 import { machineSettingsHandlers } from './machine-settings'
 import { serverEndpointHandlers } from './server-endpoint'
@@ -33,7 +33,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...sessionHandlers,
   ...runtimeHandlers,
   ...fileHandlers,
-  ...execHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
   ...serverTransferHandlers,

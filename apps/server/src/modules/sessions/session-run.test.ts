@@ -83,10 +83,10 @@ async function parkedSession(o: Oracle, cwd = '/p'): Promise<SessionId> {
 const statusOf = async (o: Oracle, id: SessionId) =>
   (await o.reg.modules.sessions.desiredStateOf(id))?.status
 
-/** Frames a resume of the old design sent: Git and `spawn` (its conversation placement request
- *  no longer exists, POD-8118). */
+/** The frame a resume of the old design sent: `spawn` (its conversation placement request and
+ *  its git request no longer exist, POD-8118, POD-8067). */
 const oldWakeFrames = (frames: readonly ControlMessage[]) =>
-  frames.filter((frame) => ['repoOpRequest', 'spawn'].includes(frame.type))
+  frames.filter((frame) => frame.type === 'spawn')
 
 describe('a resume is one session.run command', () => {
   it('is created and answered at once; the daemon’s one result makes the session live', async () => {

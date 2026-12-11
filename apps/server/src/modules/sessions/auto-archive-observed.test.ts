@@ -40,22 +40,7 @@ async function stoppedAndRead(bindTo?: (reg: SessionRegistry) => Promise<IssueId
   const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   registries.push(reg)
   // Sessions are placed only on an assigned machine with a daemon (34aa06cf2).
-  // The stop asks that daemon whether the tree is clean; a clean tree answers.
-  await attachHostDaemon(
-    reg,
-    (msg) => {
-      if (msg.type !== 'repoOpRequest') return
-      queueMicrotask(() =>
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        }),
-      )
-    },
-    bindTo ? { repos: ['/r'] } : {},
-  )
+  await attachHostDaemon(reg, () => {}, bindTo ? { repos: ['/r'] } : {})
   const issueId = bindTo ? await bindTo(reg) : null
   const { sessionId } = await reg.modules.sessions.createSession({
     agentKind: 'shell',
@@ -88,17 +73,7 @@ describe('a member’s own read retires their session, not the first admin’s (
   it('applies the owner’s read and refuses the first admin’s on a second member’s session', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     registries.push(reg)
-    await attachHostDaemon(reg, (msg) => {
-      if (msg.type !== 'repoOpRequest') return
-      queueMicrotask(() =>
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        }),
-      )
-    })
+    await attachHostDaemon(reg, () => {})
     const bob = asUserId('mem_auto_archive_bob')
     await memberFacts(reg.sessionStore).create({
       id: bob,

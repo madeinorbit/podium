@@ -122,39 +122,6 @@ describe('repoOpCommand', () => {
       argv: ['--no-optional-locks', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     })
   })
-  it('worktreeAdd with and without start point (options before --, positionals after)', () => {
-    expect(repoOpCommand('worktreeAdd', { path: '/r/wt', branch: 'issue/1-x' })).toEqual({
-      bin: 'git',
-      argv: ['worktree', 'add', '-b', 'issue/1-x', '--', '/r/wt'],
-    })
-    expect(
-      repoOpCommand('worktreeAdd', { path: '/r/wt', branch: 'issue/1-x', startPoint: 'main' }),
-    ).toEqual({ bin: 'git', argv: ['worktree', 'add', '-b', 'issue/1-x', '--', '/r/wt', 'main'] })
-  })
-  it('worktreeAddExisting attaches a preserved branch (no -b/-B)', () => {
-    expect(repoOpCommand('worktreeAddExisting', { path: '/r/wt', branch: 'issue/1-x' })).toEqual({
-      bin: 'git',
-      argv: ['worktree', 'add', '--', '/r/wt', 'issue/1-x'],
-    })
-    expect(repoOpCommand('worktreeAddExisting', {})).toEqual({ error: 'missing args' })
-    expect(repoOpCommand('worktreeAddExisting', { path: '/r/wt', branch: '-D' })).toEqual({
-      error: "unsafe branch: must not start with '-' (got '-D')",
-    })
-  })
-  it('rebase / mergeFfOnly / prCreate', () => {
-    expect(repoOpCommand('rebase', { parentBranch: 'main' })).toEqual({
-      bin: 'git',
-      argv: ['rebase', '--', 'main'],
-    })
-    expect(repoOpCommand('mergeFfOnly', { branch: 'issue/1-x' })).toEqual({
-      bin: 'git',
-      argv: ['merge', '--ff-only', '--', 'issue/1-x'],
-    })
-    expect(repoOpCommand('prCreate', { branch: 'issue/1-x', parentBranch: 'main' })).toEqual({
-      bin: 'gh',
-      argv: ['pr', 'create', '--base', 'main', '--head', 'issue/1-x', '--fill'],
-    })
-  })
   it('reads authoritative worktree metadata and detached reachability without writes', () => {
     expect(repoOpCommand('worktreeList')).toEqual({
       bin: 'git',
@@ -220,8 +187,6 @@ describe('repoOpCommand', () => {
     })
   })
   it('reports missing args', () => {
-    expect(repoOpCommand('worktreeAdd', {})).toEqual({ error: 'missing args' })
-    expect(repoOpCommand('rebase', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('worktreeRemove', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('branchDelete', {})).toEqual({ error: 'missing args' })
     expect(repoOpCommand('isMergedInto', { branch: 'issue/1-x' })).toEqual({
@@ -239,28 +204,7 @@ describe('repoOpCommand', () => {
         "unsafe startPoint: must not start with '-' (got '--force')",
       )
     })
-    it('validation-guarded ops reject dash values before spawn (no -- support)', () => {
-      // gh pr create: flag-value slots, `--` gives no protection
-      expect(repoOpCommand('prCreate', { branch: '-D', parentBranch: 'main' })).toEqual({
-        error: "unsafe branch: must not start with '-' (got '-D')",
-      })
-      expect(repoOpCommand('prCreate', { branch: 'issue/1-x', parentBranch: '--force' })).toEqual({
-        error: "unsafe parentBranch: must not start with '-' (got '--force')",
-      })
-      // worktree add -b: the branch is an option argument `--` cannot protect
-      expect(repoOpCommand('worktreeAdd', { path: '/r/wt', branch: '-D' })).toEqual({
-        error: "unsafe branch: must not start with '-' (got '-D')",
-      })
-    })
     it('--separated ops keep dash values in ref/path slots (spawn-side literal)', () => {
-      expect(repoOpCommand('rebase', { parentBranch: '-D' })).toEqual({
-        bin: 'git',
-        argv: ['rebase', '--', '-D'],
-      })
-      expect(repoOpCommand('mergeFfOnly', { branch: '--force' })).toEqual({
-        bin: 'git',
-        argv: ['merge', '--ff-only', '--', '--force'],
-      })
       expect(repoOpCommand('branchDelete', { branch: '-D' })).toEqual({
         bin: 'git',
         argv: ['branch', '-d', '--', '-D'],
@@ -294,7 +238,6 @@ describe('repoOpCommand against a real git scratch repo (issue #81)', () => {
   }
   const run = (cmd: ReturnType<typeof repoOpCommand>): { code: number; out: string } => {
     if ('error' in cmd) throw new Error(`builder refused: ${cmd.error}`)
-    if (cmd.bin !== 'git') throw new Error('scratch test only runs git')
     return git(cmd.argv)
   }
 
@@ -318,22 +261,12 @@ describe('repoOpCommand against a real git scratch repo (issue #81)', () => {
     rmSync(repo, { recursive: true, force: true })
   })
 
-  it('mergeFfOnly with a crafted --force branch is a ref-not-found, not a forced merge', () => {
-    const r = run(repoOpCommand('mergeFfOnly', { branch: '--force' }))
-    expect(r.code).not.toBe(0)
-    expect(r.out).toMatch(/not something we can merge/)
-  })
   it('branchDelete with branch "-D" does not become a force-delete flag', () => {
     const r = run(repoOpCommand('branchDelete', { branch: '-D' }))
     expect(r.code).not.toBe(0)
     expect(r.out).toMatch(/branch '-D' not found/)
     // the real branch that a parsed -D could have nuked is still there
     expect(git(['show-ref', '--verify', 'refs/heads/victim']).code).toBe(0)
-  })
-  it('rebase with a crafted "-D" upstream fails as invalid upstream, not an option', () => {
-    const r = run(repoOpCommand('rebase', { parentBranch: '-D' }))
-    expect(r.code).not.toBe(0)
-    expect(r.out).toMatch(/invalid upstream '-D'/)
   })
   it('isMergedInto with a dash ref is an object-name error, not an option', () => {
     const r = run(repoOpCommand('isMergedInto', { branch: '--force', parentBranch: 'main' }))
@@ -344,12 +277,9 @@ describe('repoOpCommand against a real git scratch repo (issue #81)', () => {
     expect(
       run(repoOpCommand('isMergedInto', { branch: 'victim', parentBranch: 'main' })).code,
     ).toBe(0)
-    expect(run(repoOpCommand('mergeFfOnly', { branch: 'victim' })).code).toBe(0)
     expect(run(repoOpCommand('branchDelete', { branch: 'victim' })).code).toBe(0)
     const wt = join(repo, '.worktrees', 'issue-1-x')
-    expect(
-      run(repoOpCommand('worktreeAdd', { path: wt, branch: 'issue/1-x', startPoint: 'main' })).code,
-    ).toBe(0)
+    expect(git(['worktree', 'add', '-b', 'issue/1-x', '--', wt, 'main']).code).toBe(0)
     expect(run(repoOpCommand('worktreeRemove', { path: wt })).code).toBe(0)
   })
 })

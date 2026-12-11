@@ -68,6 +68,8 @@ Finish the issue's work and publish its handoff before the runner starts.
    its lock with `podium merge-lock release <parent-branch>`. Check ancestry even if the action
    reports an error before considering a retry. Release the held lock on refusals and failures too.
    If session-exit cleanup already released it, confirm that with the named lock's status.
+   On "still waiting" (exit 75), cancel with `podium command cancel <id>` before releasing the
+   lock, or keep the lock and wait for it with `podium command show <id> --wait`.
 
 Never reset the parent branch to a remote-tracking ref. Never cherry-pick onto it or land the
 same content under a different SHA. In the shared checkout, advance only the issue's parent;

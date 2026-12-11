@@ -14,7 +14,6 @@ import { serverMoveKind } from '../fleet/server-move-effect'
 import { machineUpdateKind } from '../fleet/update-effect'
 import { sessionAnswerKind } from '../interactions/answer-effect'
 import { ISSUE_ARTIFACT_KINDS } from '../issues/artifact-effects'
-import { ISSUE_GIT_KINDS } from '../issues/git-effects'
 import { issueStartKind } from '../issues/start-effect'
 import { ISSUE_WORK_KINDS } from '../issues/work-effects'
 import { sessionHandoffKind } from '../sessions/session-handoff-effect'
@@ -28,7 +27,6 @@ export const EFFECT_KINDS: readonly EffectKind[] = [
   approvalKind,
   ...DISCOVERY_KINDS,
   ...ISSUE_ARTIFACT_KINDS,
-  ...ISSUE_GIT_KINDS,
   ...ISSUE_WORK_KINDS,
   issueStartKind,
   machineUpdateKind,

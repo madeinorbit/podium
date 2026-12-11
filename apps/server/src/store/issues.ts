@@ -1534,7 +1534,11 @@ function issueRefRows(
   )
 }
 
-/** The issue columns a planned worktree's end may write (POD-8068). */
+/**
+ * The issue columns a machine command's end may write, each only where it still holds the value
+ * the end expects: a planned worktree's (POD-8068) and an issue git action's (POD-8067: the
+ * landing stamp, the pull request).
+ */
 export const WORKTREE_END_COLUMNS = [
   'worktreePath',
   'worktreePendingSince',
@@ -1542,6 +1546,9 @@ export const WORKTREE_END_COLUMNS = [
   'machineId',
   'repoPath',
   'stage',
+  'landedAt',
+  'landedSha',
+  'prUrl',
 ] as const
 export type WorktreeEndColumn = (typeof WORKTREE_END_COLUMNS)[number]
 

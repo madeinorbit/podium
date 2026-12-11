@@ -96,6 +96,10 @@ export const EFFECT_PUBLISHED_INPUT = {
     },
   },
   'issue.cleanup': { fields: { issueId: 'issueId' } },
+  // An issue's git actions (POD-8067) show the issue; the kind is the action.
+  'issue.rebase': { fields: { issueId: 'issueId' } },
+  'issue.pr': { fields: { issueId: 'issueId' } },
+  'issue.merge': { fields: { issueId: 'issueId' } },
   // A worktree's making (POD-8068) shows the folder and the branch, not the start's saved columns.
   'worktree.ensure': {
     fields: {
@@ -198,9 +202,6 @@ export const SERVED_EFFECT_KINDS: readonly string[] = [
   'issue.artifactRemove',
   'issue.assistant',
   'issue.begin',
-  'issue.merge',
-  'issue.pr',
-  'issue.rebase',
   'issue.start',
   'issue.stop',
   'machine.scan',

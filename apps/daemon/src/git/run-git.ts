@@ -18,9 +18,17 @@ export interface GitResult {
   readonly stderr: string
   /** stdout, then stderr, trimmed; on a failure also the error's message when git said nothing. */
   readonly output: string
+  /** The step ran past its 120 s and was killed. */
+  readonly timedOut?: true
 }
 
 export type GitRunner = (argv: readonly string[], cwd: string) => Promise<GitResult>
+
+/** Killed by its time limit: killed, and not for printing past the buffer. */
+const timedOut = (error: Error): boolean => {
+  const failure = error as Error & { killed?: boolean; code?: unknown }
+  return failure.killed === true && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+}
 
 export const runGit: GitRunner = (argv, cwd) =>
   new Promise((resolve) => {
@@ -40,7 +48,13 @@ export const runGit: GitRunner = (argv, cwd) =>
           resolve({ ok: true, stdout: out, stderr: err, output: joined })
           return
         }
-        resolve({ ok: false, stdout: out, stderr: err, output: joined || error.message })
+        resolve({
+          ok: false,
+          stdout: out,
+          stderr: err,
+          output: joined || error.message,
+          ...(timedOut(error) ? { timedOut: true as const } : {}),
+        })
       },
     )
   })

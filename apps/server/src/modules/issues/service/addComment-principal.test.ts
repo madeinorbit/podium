@@ -53,7 +53,7 @@ async function harness() {
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
     now: () => '2026-06-30T00:00:00.000Z',
   }

@@ -182,7 +182,7 @@ async function harness(
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-    repoOp: repoOp as unknown as IssueDeps['repoOp'],
+    readRepo: repoOp as unknown as IssueDeps['readRepo'],
     ...plumbing,
     ...(opts.gitState ? { gitState: opts.gitState } : {}),
     setSessionArchived: vi.fn(),

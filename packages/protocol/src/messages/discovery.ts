@@ -42,14 +42,6 @@ export const RepoOp = z.enum([
   'revParseVerify',
   'worktreeList',
   'revListUnreachableCount',
-  'worktreeAdd',
-  // stop→resume: re-materialize a worktree for an EXISTING branch
-  // (no -b/-B). worktreeAdd always creates a new branch; this attaches the
-  // preserved branch after free-worktree-keep-branch.
-  'worktreeAddExisting',
-  'rebase',
-  'mergeFfOnly',
-  'prCreate',
   // cleanup (issue #71) — remove a merged issue's worktree + branch. worktreeRemove
   // and branchDelete are deliberately non-forcing (`git worktree remove` / `branch -d`,
   // never --force / -D); isMergedInto = `merge-base --is-ancestor` (exit status only).
@@ -84,37 +76,3 @@ export const GitReadOp = z.enum([
   'branchReflog',
 ])
 export type GitReadOp = z.infer<typeof GitReadOp>
-
-/** Repository changes retain the command RPC until their machine-command cutover. */
-export const RepoChangeOp = z.enum([
-  'worktreeAdd',
-  'worktreeAddExisting',
-  'rebase',
-  'mergeFfOnly',
-  'prCreate',
-  'worktreeRemove',
-  'branchDelete',
-])
-export type RepoChangeOp = z.infer<typeof RepoChangeOp>
-export const RepoOpRequestMessage = z.object({
-  type: z.literal('repoOpRequest'),
-  requestId: z.string(),
-  op: RepoChangeOp,
-  cwd: z.string(),
-  // op-specific extras (worktreeAdd: { path, branch }).
-  args: z.record(z.string()).optional(),
-
-  repoRoot: z.string().optional(),
-  /** With `repoRoot`: a linked worktree of that repository that lives outside it
-   *  (the sibling `<repo>-<branch>` the assistant creates), from the server's own
-   *  scan of the repository's worktrees. `cwd` must then resolve inside this
-   *  worktree, and git's repository data inside `repoRoot` (POD-7505). A daemon
-   *  that predates the field checks `cwd` against `repoRoot` and refuses. */
-  worktreeRoot: z.string().optional(),
-})
-export const RepoOpResultMessage = z.object({
-  type: z.literal('repoOpResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  output: z.string(),
-})

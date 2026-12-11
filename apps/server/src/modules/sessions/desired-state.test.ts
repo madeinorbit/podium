@@ -127,14 +127,6 @@ async function reattach(o: Oracle): Promise<void> {
       machineId,
       runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
         o.daemon.push(msg)
-        if (msg.type === 'repoOpRequest') {
-          void o.reg.gateway.routeDaemonFrame(machineId, {
-            type: 'repoOpResult',
-            requestId: msg.requestId,
-            ok: true,
-            output: '',
-          })
-        }
       }),
     ),
     [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],

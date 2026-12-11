@@ -59,7 +59,6 @@ interface Fixture {
   spawns(): SpawnFrame[]
   /** The process starts, once every run on the host reached its start (POD-7758). */
   started(): Promise<SpawnFrame[]>
-  worktreeAdds(): number
   caller(): ReturnType<typeof appRouter.createCaller>
   credential(label: string, secret: string, owner?: UserId): Promise<CredentialId>
   issue(title: string): Promise<IssueId>
@@ -93,14 +92,6 @@ async function fixture(): Promise<Fixture> {
           },
         })
       }
-      if (message.type === 'repoOpRequest') {
-        void reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: message.requestId,
-          ok: true,
-          output: '',
-        })
-      }
     },
     { repos: ['/r'] },
   )
@@ -123,8 +114,6 @@ async function fixture(): Promise<Fixture> {
     admin,
     spawns,
     started,
-    worktreeAdds: () =>
-      daemon.filter((m) => m.type === 'repoOpRequest' && m.op === 'worktreeAdd').length,
     caller: () =>
       appRouter.createCaller({
         registry: reg,
@@ -260,7 +249,6 @@ describe('acceptance 2: a reference that names nothing creates nothing', () => {
     await expect(f.caller().issues.start({ id: issueId, credential: 'Nope' })).rejects.toThrow(
       'No credential you can use is labelled "Nope".',
     )
-    expect(f.worktreeAdds()).toBe(0)
     expect(await f.sessionsOf(issueId)).toEqual([])
     expect(f.spawns()).toEqual([])
     expect((await f.reg.issues.reports.getMeta(issueId))?.worktreePath ?? null).toBeNull()

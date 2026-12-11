@@ -32,7 +32,7 @@ describe('creation attachments at review', () => {
       ...issueTestPlumbing(undefined, { store }),
       getSettings: async () => normalizeSettings({}),
       spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'unused' }),
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       artifacts: {
         upload,
         remove,

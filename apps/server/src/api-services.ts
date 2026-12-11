@@ -938,8 +938,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         ...(o.transfer ? { transfer: o.transfer } : {}),
       }),
     agentProfiles,
-    repoOp: async (op, cwd, args, machineId) =>
-      await ports.daemonRpc.call.repoOp(op, cwd, args, machineId),
     // One machine query answers an issue's whole git state (POD-7677).
     gitState: async (target, machineId, at) => {
       const answer = await machineQueries.ask(

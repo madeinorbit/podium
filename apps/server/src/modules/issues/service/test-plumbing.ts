@@ -7,12 +7,12 @@ import { installChangeLogHooks } from '../../../test-support/change-log-hooks'
 import { testStoreRecords } from '../../../test-support/record-writer'
 import type { IssueDeps } from './types'
 
-/** Scripted git answers for isolated service tests; production always asks a machine. */
-export function issueGitTestPorts(): Pick<IssueDeps, 'readRepo' | 'gitState'> {
+/**
+ * The git state of isolated service tests, probed over the test's own scripted `readRepo`;
+ * production always asks a machine.
+ */
+export function issueGitTestPorts(): Pick<IssueDeps, 'gitState'> {
   return {
-    async readRepo(this: IssueDeps, op, cwd, args, machineId) {
-      return await this.repoOp(op as never, cwd, args, machineId)
-    },
     async gitState(this: IssueDeps, target, machineId, now) {
       return await probeGitState(
         { repoOp: (op, cwd, args) => this.readRepo(op as never, cwd, args, machineId) },
@@ -65,7 +65,7 @@ export function issueTestPlumbing(
      */
     store?: SessionStore
   } = {},
-): Pick<IssueDeps, 'funnel' | 'ledger' | 'readRepo' | 'gitState'> & {
+): Pick<IssueDeps, 'funnel' | 'ledger' | 'gitState'> & {
   /** The real Ledger behind `ledger`, for a test that reads the log back. */
   readonly changeLog: Ledger
 } {

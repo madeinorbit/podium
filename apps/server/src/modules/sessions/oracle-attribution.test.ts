@@ -70,22 +70,13 @@ async function provisionHost(o: Oracle): Promise<void> {
 /**
  * Answer the lifecycle RPC a stop/park makes of its daemon (POD-4302): `kill`
  * retires the process through the daemon, and without the confirmation the
- * kill fails after the tombstone committed. makeOracle's send arm answers
- * only `repoOpRequest`, so this re-attach replicates that arm (not drops it)
- * and adds the retirement confirmation.
+ * kill fails after the tombstone committed. This re-attach records every frame,
+ * as makeOracle's send arm does, and adds the retirement confirmation.
  */
 async function answerLifecycle(o: Oracle): Promise<void> {
   const host = o.store.hostMachine!.id
   await o.reg.gateway.attachDaemon(host, (msg) => {
     o.daemon.push(msg)
-    if (msg.type === 'repoOpRequest') {
-      o.reg.gateway.routeDaemonFrame(host, {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: true,
-        output: '',
-      })
-    }
     if (msg.type === 'runtimeLifecycleRequest') {
       o.reg.gateway.routeDaemonFrame(host, {
         type: 'runtimeLifecycleResult',

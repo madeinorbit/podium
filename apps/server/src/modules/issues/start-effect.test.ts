@@ -105,14 +105,6 @@ async function reattach(o: Oracle): Promise<void> {
     machineId,
     confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
       o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        void o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
     }),
   )
   await reportInventory(o)

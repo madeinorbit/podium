@@ -151,7 +151,6 @@ export class IssueGitWorkflowModule {
     this.rehome = this.rehome.bind(this)
     this.start = this.start.bind(this)
     this.createAndMaybeStart = this.createAndMaybeStart.bind(this)
-    this.action = this.action.bind(this)
     this.freeWorktreeKeepBranch = this.freeWorktreeKeepBranch.bind(this)
     this.releaseWorktreeIfIdle = this.releaseWorktreeIfIdle.bind(this)
     this.tryWorktreeGcObserved = this.tryWorktreeGcObserved.bind(this)
@@ -754,125 +753,12 @@ export class IssueGitWorkflowModule {
       : created
   }
 
-  async action(
-    ref: string,
-    kind: 'rebase' | 'pr' | 'merge',
-    opts: { onStage?: (stage: string) => Promise<void> } = {},
-  ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
-    // Progress for the effect record that runs this (POD-6394); a no-op otherwise.
-    const stage = async (name: string): Promise<void> => {
-      await opts.onStage?.(name)
-    }
-    /**
-     * NO DRAFT SPANS A GIT OP HERE [POD-3375].
-     *
-     * A draft is a copy pinned to the revision it was cut from and may not span a
-     * write to its own row (`IssueRegistry`, spec §3.6 (b)). `merge` runs up to four
-     * `repoOp` round trips before it writes the landing stamp, each a 35s-timeout
-     * request to another machine; once the store is async, every one of them is a
-     * point where another request commits this row. A draft cut at the top and
-     * persisted at the bottom would revert every field this action does not set, and
-     * its stale pin would make `upsertIssue`'s expectedRevision precondition refuse
-     * the write outright.
-     *
-     * Handled by HOISTING rather than by re-cutting: nothing between here and the
-     * stamp needs a draft at all. The git ops need five field VALUES, which are read
-     * once into the plan below, and the two writes (`prUrl`, `landedAt`/`landedSha`)
-     * cut their draft where they happen. Reading the plan once is also what keeps the
-     * merge coherent — the parent-branch guard and the merge itself must be talking
-     * about the same branch, not about whatever the row said at each separate read.
-     *
-     * The plan reads the committed row directly. The model forbids MUTATING the
-     * map's object, not reading it, and taking a draft to read five strings would
-     * put back the very thing this removed: an unpersisted copy in scope while the
-     * awaits run, for a later reader to mistake for the write's subject.
-     */
-    const planned = await this.store.rowOrThrow(ref)
-    // Resolved once: the CLI passes what the operator typed (`2254`), and the
-    // ephemeral maps below are keyed by the issue id, never by a ref.
-    const id = planned.id
-    if (!planned.worktreePath || !planned.branch) throw new IssueRefusal('issue not started')
-    // A planned worktree is not made yet (POD-8068): its run's first step makes it.
-    if (planned.worktreePendingSince) {
-      throw new IssueRefusal(
-        `the worktree of #${planned.seq} is not made yet — try again once its session has started`,
-      )
-    }
-    const worktreePath = planned.worktreePath
-    const branch = planned.branch
-    const { parentBranch, repoPath } = planned
-    // Keep the same machine for every git step; repo paths can match on other machines.
-    const machineId = planned.machineId ?? undefined
-    /** The issue as COMMITTED right now, for the report. A read wants no draft. */
-    const issueNow = async (): Promise<IssueProjection> =>
-      await this.store.projection(await this.store.rowOrThrow(id))
-    const gw = (await this.store.d.getSettings()).gitWorkflow
-    if (kind === 'rebase') {
-      await stage('rebasing')
-      const r = await this.store.d.repoOp('rebase', worktreePath, { parentBranch }, machineId)
-      return { ...r, issue: await issueNow() }
-    }
-    if (kind === 'pr') {
-      await stage('creating')
-      const r = await this.store.d.repoOp(
-        'prCreate',
-        worktreePath,
-        { branch, parentBranch },
-        machineId,
-      )
-      const row = await this.store.draftOrThrow(id)
-      if (r.ok) {
-        const url = r.output.match(/https?:\/\/\S+/)?.[0]
-        if (url) row.prUrl = url
-      }
-      return { ...r, issue: await this.store.persistRow(this.store.serverWriter, row) }
-    }
-    // merge
-    if (gw.autoRebaseBeforeMerge) {
-      await stage('rebasing')
-      const rb = await this.store.d.repoOp('rebase', worktreePath, { parentBranch }, machineId)
-      if (!rb.ok) return { ...rb, issue: await issueNow() }
-    }
-    // mergeFfOnly runs on the repo root (parent-branch checkout), NOT the worktree.
-    // The daemon's `git merge --ff-only <branch>` merges into whatever branch the repo
-    // ROOT currently has checked out. We must NOT auto-checkout the parent branch — the
-    // repo root is the LIVE deployment-source checkout and switching its branch can
-    // crash-loop the backend. Instead, GUARD: only merge if the root is already on the
-    // parent branch; otherwise fail clearly without merging.
-    await stage('checking')
-    const st = await this.store.d.readRepo('status', repoPath, undefined, machineId)
-    const current = this.parseCurrentBranch(st.output)
-    if (current !== parentBranch) {
-      return {
-        ok: false,
-        output: `repo root at ${repoPath} is on '${current}', not the parent branch '${parentBranch}'. Check out ${parentBranch} there before merging.`,
-        issue: await issueNow(),
-      }
-    }
-    // The tip we are about to land, read BEFORE the merge — afterwards the
-    // branch ref is unchanged, but reading first keeps the stamp honest if a
-    // concurrent push moves it mid-merge. Best-effort: a missing sha must not
-    // fail a merge that otherwise succeeded, so `landedAt` (the fact) is
-    // independent of `landedSha` (the evidence).
-    const tip = await this.store.d
-      .readRepo('revParseVerify', repoPath, { ref: branch }, machineId)
-      .catch(() => ({ ok: false, output: '' }))
-    await stage('merging')
-    const r = await this.store.d.repoOp('mergeFfOnly', repoPath, { branch }, machineId)
-    if (r.ok) {
-      await stage('closing')
-      const sha = tip.ok && tip.output.trim() !== '' ? tip.output.trim() : undefined
-      return { ...r, issue: await this.finishLanding(id, sha) }
-    }
-    return { ...r, issue: await issueNow() }
-  }
-
   /**
    * RECORD A LANDING THAT HAS HAPPENED, and close the issue: what a successful
-   * fast-forward is followed by. Public so a merge effect interrupted between the
-   * merge and its stamp can be finished by its recovery (POD-6394). Idempotent: a
-   * row already stamped keeps its stamp, and an issue already done is not closed
-   * again.
+   * fast-forward is followed by. The `issue.merge` command's end stamps the issue in its
+   * own transaction and schedules the job that calls this (`finish-landing-job.ts`,
+   * POD-8067). Idempotent: a row already stamped keeps its stamp, and an issue already
+   * done is not closed again.
    */
   async finishLanding(id: string, sha?: string): Promise<IssueProjection> {
     const now = await this.store.rowOrThrow(id)
@@ -925,28 +811,6 @@ export class IssueGitWorkflowModule {
       panel: detail?.panel,
       activityNotes: detail?.state?.text,
       notesUpdatedAt: detail?.state?.updatedAt,
-    }
-  }
-
-  /**
-   * Is this started issue's branch already in its parent branch, on the machine
-   * that holds the repo? `undefined` when the machine cannot say (offline, git
-   * failed in a way that is not "not merged"). For a merge effect's recovery.
-   */
-  async branchLanded(id: string): Promise<boolean | undefined> {
-    const row = await this.store.rowOrThrow(id)
-    if (row.landedAt) return true
-    if (!row.branch) return false
-    try {
-      const r = await this.store.d.readRepo(
-        'isMergedInto',
-        row.repoPath,
-        { branch: row.branch, parentBranch: row.parentBranch },
-        row.machineId ?? undefined,
-      )
-      return r.ok
-    } catch {
-      return undefined
     }
   }
 
@@ -1098,22 +962,6 @@ export class IssueGitWorkflowModule {
     const row = await this.store.rowOrThrow(id)
     const answer = await orderWorktreeRemoval(this.store.d.store, row.id, principal)
     return { ...answer, issue: await this.store.projection(await this.store.rowOrThrow(id)) }
-  }
-
-  /**
-   * Parse the current branch from `git status --porcelain=v1 -b` output.
-   * The first line is `## <branch>...<upstream>`, `## <branch>`, or
-   * `## HEAD (no branch)` when detached. Returns null for detached/unparseable.
-   */
-  private parseCurrentBranch(statusOutput: string): string | null {
-    const first = statusOutput.split('\n', 1)[0] ?? ''
-    if (!first.startsWith('## ')) return null
-    const rest = first.slice(3) // strip "## "
-    // Detached HEAD renders as "## HEAD (no branch)".
-    if (rest.startsWith('HEAD (no branch)')) return null
-    // `## <branch>...<upstream>` — the branch ends at the first "...".
-    const branch = (rest.split('...', 1)[0] ?? '').trim()
-    return branch || null
   }
 
   /**

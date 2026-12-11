@@ -65,7 +65,6 @@ async function makeRegistry() {
   const rpc = (
     reg.modules.sessions as unknown as {
       rpc: {
-        repoOp: (...args: unknown[]) => Promise<{ ok: boolean; output: string }>
         runtimeLifecycle: (
           input: { sessionId: string; verb: string },
           machineId: string,
@@ -73,7 +72,6 @@ async function makeRegistry() {
       }
     }
   ).rpc
-  rpc.repoOp = async () => ({ ok: true, output: '' })
   rpc.runtimeLifecycle = async (input) => {
     return { sessionId: input.sessionId, result: { ok: true, retirement: 'confirmed' } }
   }

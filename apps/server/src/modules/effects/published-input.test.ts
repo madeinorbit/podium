@@ -107,10 +107,10 @@ describe('effect input publication policy', () => {
   })
 
   it('publishes only served kinds, with whole inputs for kinds without a reduction rule', () => {
-    const worker = effectPublication(['session.answer', 'issue.merge'])
+    const worker = effectPublication(['session.answer', 'issue.stop'])
     expect(worker.get('file.write')).toBeUndefined()
-    expect(worker.get('issue.merge')?.publish).toBeUndefined()
-    expect(worker.get('issue.merge')?.kind).toBe('issue.merge')
+    expect(worker.get('issue.stop')?.publish).toBeUndefined()
+    expect(worker.get('issue.stop')?.kind).toBe('issue.stop')
   })
 
   it('keeps the fingerprinted policy serializable across compiled processes', () => {

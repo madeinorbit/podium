@@ -54,7 +54,7 @@ async function harness(
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: repoOp as IssueDeps['repoOp'],
+    readRepo: repoOp as IssueDeps['readRepo'],
     ...plumbing,
     setSessionArchived: vi.fn(),
     now: opts.now ?? (() => '2026-07-20T00:00:00.000Z'),
@@ -426,6 +426,8 @@ describe('POD-98 git-state service wiring', () => {
         startNow: false,
       })
     ).id
+    // Only the two refreshes' reads are counted, not the create's.
+    repoOp.mockClear()
     let releaseStatus!: () => void
     const statusGate = new Promise<void>((resolve) => {
       releaseStatus = resolve

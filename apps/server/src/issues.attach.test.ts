@@ -56,7 +56,7 @@ async function harness(
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     broadcast,
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
@@ -561,7 +561,7 @@ describe('attachSession', () => {
     const { svc, issueBySession, deps } = await harness([
       sess(asSessionId('s1'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',
@@ -596,7 +596,7 @@ describe('attachSession', () => {
     const { svc, issueBySession, deps } = await harness([
       sess(asSessionId('s1'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',
@@ -627,7 +627,7 @@ describe('attachSession', () => {
       sess(asSessionId('s1'), '/r/.worktrees/o'),
       sess(asSessionId('s2'), '/r/.worktrees/o'),
     ])
-    deps.repoOp = repoOp
+    deps.readRepo = repoOp
     const origin = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Origin work',

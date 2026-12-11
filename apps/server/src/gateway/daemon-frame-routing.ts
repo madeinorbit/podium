@@ -91,7 +91,6 @@ export const DAEMON_FRAME_PORTS = {
   hostMetrics: ['hosts', 'machines'],
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
-  repoOpResult: ['rpc'],
   dirListResult: ['rpc'],
   desktopResult: ['rpc'],
   serverTransferResult: ['rpc'],
@@ -190,7 +189,6 @@ export const MACHINE_SCOPE_CARRIER = {
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
   desktopResult: 'request-correlated',
-  repoOpResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.

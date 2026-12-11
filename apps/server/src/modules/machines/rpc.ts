@@ -1,5 +1,5 @@
 import type { MachineId, SessionId } from '@podium/model'
-import { asMachineId, machinePathsEqual } from '@podium/model'
+import { asMachineId } from '@podium/model'
 import type {
   AccessField,
   DesktopAction,
@@ -7,7 +7,6 @@ import type {
   DesktopResultMessage,
   DirListResultMessage,
   ObservationInputOrigin,
-  RepoChangeOp,
   ServerBindHost,
   ServerEndpointResultMessage,
   ServerTransferManifest,
@@ -32,7 +31,6 @@ import type {
 } from '@podium/protocol/daemon'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
-import { normalizeRepoPath } from '../../store/repos'
 import {
   DaemonRequestBroker,
   type DaemonRequestKind,
@@ -67,12 +65,6 @@ const RUNTIME_VERB_TIMEOUT_MS = 10_000
  * as system-side readers and never receive or interpret this value. */
 export type TranscriptReader = MemoryReader
 
-/** Outcome of a daemon-executed operation (git op / harness one-shot). */
-export interface OpResult {
-  ok: boolean
-  output: string
-}
-
 interface DaemonRpcDeps {
   broker?: DaemonRequestPort
   memory: Pick<MemoryService, 'transcriptPathHint'>
@@ -89,15 +81,9 @@ interface DaemonRpcDeps {
   machineNames(ids: readonly MachineId[]): Promise<ReadonlyMap<string, string>>
   onlineMachineIds(): MachineId[]
   /** The registered repository roots on a machine (POD-7501). A root-addressed file
-   *  or repo-op request carries the one its root is under, for the daemon's
+   *  request carries the one its root is under, for the daemon's
    *  realpath check; absent, every root-addressed request is refused. */
   repoPaths?(machineId: MachineId): Promise<string[]>
-  /** The linked worktrees of the registered repositories on a machine, as its
-   *  last scan found them (the `checkout` records, POD-6644). A repo op may name
-   *  one that lives outside its repository, such as the sibling the assistant's
-   *  `create_worktree` makes (POD-7505); the daemon then checks that git's data
-   *  there is the repository's own. */
-  worktreeCheckouts?(machineId: MachineId): Promise<ReadonlyArray<{ path: string; root: string }>>
 }
 
 /** A daemon reply's payload: the message minus its wire plumbing. */
@@ -116,7 +102,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * that read a requestId back off the wire, and nothing about this refactor is a
  * reason to renumber the world.
  */
-const REPO_OP = daemonRequestKind<OpResult>('ro')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
@@ -156,8 +141,6 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
  * no map, no timer, no delete. Settling belongs to the broker.
  */
 const RPC_REPLY_SETTLERS: { [K in RpcDaemonFrameType]: ReplySettler<K> } = {
-  repoOpResult: (broker, machineId, msg) =>
-    void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
   serverTransferResult: (broker, machineId, msg) =>
@@ -259,52 +242,6 @@ export class DaemonRpcService {
   }
 
   // ---- requests ----
-
-  async rootRepoOp(
-    op: RepoChangeOp,
-    root: string,
-    args?: Record<string, string>,
-    machineId?: MachineId,
-  ): Promise<OpResult> {
-    return await this.rootRequest(
-      {
-        kind: REPO_OP,
-        timeoutMs: 35_000,
-        onTimeout: () => ({ ok: false, output: 'no daemon answered the git request in time' }),
-        refuse: (error) => ({ ok: false, output: error }),
-        root,
-        machineId: asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, root))),
-        worktrees: true,
-      },
-      (requestId, repoRoot, worktreeRoot) => ({
-        type: 'repoOpRequest',
-        requestId,
-        op,
-        cwd: root,
-        ...(args ? { args } : {}),
-        repoRoot,
-        ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
-      }),
-    )
-  }
-
-  /** Allowlisted git op on a dev machine, in a folder the server holds on record. */
-  async repoOp(
-    op: RepoChangeOp,
-    cwd: string,
-    args?: Record<string, string>,
-    machineId?: MachineId,
-  ): Promise<OpResult> {
-    const target = asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, cwd)))
-    return await this.request(
-      REPO_OP,
-      35_000,
-      () => ({ ok: false, output: 'no daemon answered the git request in time' }),
-      (requestId) => ({ type: 'repoOpRequest', requestId, op, cwd, ...(args ? { args } : {}) }),
-      target,
-      async (cause) => ({ ok: false, output: await this.offlineText(target, cause) }),
-    )
-  }
 
   // ---- the Agent Runtime contract (POD-1761 W3) ----
   //
@@ -484,7 +421,7 @@ export class DaemonRpcService {
 
   /**
    * A REQUEST ADDRESSED BY A CALLER'S ROOT (POD-7501, POD-7503): a file read,
-   * write or listing, or a repo op whose folder came from a caller. The callers'
+   * write or listing whose folder came from a caller. The callers'
    * allowlists match the root as text; the daemon is the one that can see a
    * symlinked root, so the frame names the registered repository the root
    * matched and the daemon checks both realpaths.
@@ -503,21 +440,12 @@ export class DaemonRpcService {
       refuse: (error: string) => T
       root: string
       machineId: MachineId
-      /** Also match the repositories' linked worktrees on record. Repo ops only:
-       *  only the daemon's git check can tell a worktree's data is the repo's. */
-      worktrees?: boolean
     },
-    build: (requestId: string, repoRoot: string, worktreeRoot?: string) => ControlMessage,
+    build: (requestId: string, repoRoot: string) => ControlMessage,
   ): Promise<T> {
     const { machineId } = spec
     const roots = (await this.deps.repoPaths?.(machineId)) ?? []
-    let repoRoot = inferRepoFromRoots(roots, spec.root)
-    let worktreeRoot: string | undefined
-    if (repoRoot === undefined && spec.worktrees) {
-      const worktree = await this.worktreeOnRecord(machineId, roots, spec.root)
-      repoRoot = worktree?.root
-      worktreeRoot = worktree?.path
-    }
+    const repoRoot = inferRepoFromRoots(roots, spec.root)
     if (repoRoot === undefined) return spec.refuse(UNKNOWN_ROOT)
     if (
       this.deps.hasDaemon(machineId) &&
@@ -529,7 +457,7 @@ export class DaemonRpcService {
         spec.kind,
         spec.timeoutMs,
         spec.onTimeout,
-        (requestId) => build(requestId, repoRoot, worktreeRoot),
+        (requestId) => build(requestId, repoRoot),
         machineId,
         async (cause) => spec.refuse(await this.offlineText(machineId, cause)),
       )
@@ -537,29 +465,6 @@ export class DaemonRpcService {
       if (isRefusedSend(error)) return spec.refuse(error.message)
       throw error
     }
-  }
-
-  /** The innermost linked worktree on record that holds `root`, with the
-   *  registered repository it belongs to; undefined when that repository is no
-   *  longer registered on the machine. */
-  private async worktreeOnRecord(
-    machineId: MachineId,
-    registered: readonly string[],
-    root: string,
-  ): Promise<{ path: string; root: string } | undefined> {
-    const worktrees = (await this.deps.worktreeCheckouts?.(machineId)) ?? []
-    const path = inferRepoFromRoots(
-      worktrees.map((w) => w.path),
-      root,
-    )
-    if (path === undefined) return undefined
-    const worktree = worktrees.find((w) => machinePathsEqual(normalizeRepoPath(w.path), path))
-    const repo =
-      worktree &&
-      registered.find((r) =>
-        machinePathsEqual(normalizeRepoPath(r), normalizeRepoPath(worktree.root)),
-      )
-    return repo !== undefined && worktree ? { path, root: repo } : undefined
   }
 
   /** The machine a root-addressed file request goes to, named or the default. */

@@ -2,72 +2,10 @@ import { hostname } from 'node:os'
 import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type QueryAnswer } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
 import { githubCliList, githubCliStatus } from '../github-cli'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
-import { repoOpCommand } from '../repo-op'
-import { execRepoOpCommand } from '../repo-op-exec'
-import { checkRepoOpRoot } from '../repo-root-check'
-import type { ControlHandlers, DaemonContext } from './context'
-
-async function runRepoOp(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'repoOpRequest' }>,
-): Promise<void> {
-  const args = { ...(msg.args ?? {}) }
-  const cmd = repoOpCommand(msg.op, args)
-  if ('error' in cmd) {
-    ctx.send({ type: 'repoOpResult', requestId: msg.requestId, ok: false, output: cmd.error })
-    return
-  }
-  /**
-   * A CALLER'S ROOT IS CHECKED ON DISK (POD-7503).
-   *
-   * `repoRoot` arrives when `cwd` is a caller's text (the git panel, file
-   * search) rather than a server record. The server matched it against the
-   * registered repositories as text, which a symlink inside a repository passes
-   * while pointing at another checkout. Both are resolved here, a `cwd` outside
-   * the repository is refused, and git runs in the resolved folder so the link
-   * cannot be swapped between this check and the command. Git is then asked
-   * which working tree and repository data it would use there, and both must
-   * stay in the repository (or in the linked worktree the server recorded for
-   * it, `worktreeRoot`; POD-7505).
-   */
-  let cwd = msg.cwd
-  if (msg.repoRoot !== undefined) {
-    const checked = await checkRepoOpRoot({
-      cwd: msg.cwd,
-      repoRoot: msg.repoRoot,
-      worktreeRoot: msg.worktreeRoot,
-    })
-    if (!checked.ok) {
-      ctx.send({ type: 'repoOpResult', requestId: msg.requestId, ok: false, output: checked.error })
-      return
-    }
-    cwd = checked.cwd
-  }
-  try {
-    const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
-    if (['worktreeAdd', 'worktreeAddExisting', 'worktreeRemove'].includes(msg.op)) {
-      await ctx.refreshCheckouts?.()
-    }
-    ctx.send({
-      type: 'repoOpResult',
-      requestId: msg.requestId,
-      ok: true,
-      output: `${stdout}${stderr ? `\n${stderr}` : ''}`.trim(),
-    })
-  } catch (err) {
-    ctx.send({
-      type: 'repoOpResult',
-      requestId: msg.requestId,
-      ok: false,
-      output: err instanceof Error ? err.message : String(err),
-    })
-  }
-}
 
 // A usage scan reads every recently-active transcript — memo it (ctx.usageMemo)
 // so the status chip's poll doesn't redo the walk per client. The TTL must exceed
@@ -180,12 +118,6 @@ registerQueryKind(MACHINE_QUERY_KINDS.usageRead, async (request, context) => {
   if (!context.usage) throw new QueryFailure('This machine does not report token usage.')
   return await readUsage(context.usage, request)
 })
-
-export const execHandlers: Pick<ControlHandlers, 'repoOpRequest'> = {
-  repoOpRequest: (ctx, msg) => {
-    void runRepoOp(ctx, msg)
-  },
-}
 
 registerQueryKind(MACHINE_QUERY_KINDS.githubStatus, async () => ({
   status: await githubCliStatus(),

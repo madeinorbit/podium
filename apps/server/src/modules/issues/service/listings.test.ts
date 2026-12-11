@@ -64,7 +64,7 @@ function reportsOver(store: SessionStore, log = ''): IssueReportsModule {
   const issues = new IssueStore({
     store,
     ...sessionReadPorts(() => []),
-    repoOp: async () => ({ ok: true, output: log }),
+    readRepo: async () => ({ ok: true, output: log }),
   } as unknown as IssueDeps)
   return new IssueReportsModule(issues)
 }

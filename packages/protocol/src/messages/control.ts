@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
 import { DesktopRequestMessage } from './desktop'
-import { RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage } from './files'
 import { AgentRelayResultMessage } from './issues'
 import {
@@ -61,7 +60,6 @@ import { UpdateGrantMessage } from './update'
 // ---- Server -> daemon control frames ----
 export const ControlMessage = z.discriminatedUnion('type', [
   OauthLoopbackCallbackAckMessage,
-  RepoOpRequestMessage,
   AgentRelayResultMessage,
   UpdateGrantMessage,
   SpawnMessage,

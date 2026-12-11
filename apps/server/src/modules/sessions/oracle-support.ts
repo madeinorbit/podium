@@ -296,18 +296,6 @@ export async function makeOracle(
   const record = (msg: ControlMessage): void => {
     daemon.push(msg)
     for (const waiter of relayWaiters) waiter(msg)
-    // Answer the one RPC a session write makes of its daemon: `stop` inspects the
-    // worktree for unsaved work. A clean tree is the ordinary case; leaving it
-    // unanswered would turn every stop test into a 20s RPC timeout rather than a
-    // characterization. Tests that want the dirty-tree refusal drive it explicitly.
-    if (msg.type === 'repoOpRequest') {
-      reg.gateway.routeDaemonFrame(machineId, {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok: true,
-        output: '',
-      })
-    }
   }
   const peer = confirmingRetirement(
     reg,

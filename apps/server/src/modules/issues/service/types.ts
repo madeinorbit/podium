@@ -10,7 +10,7 @@ import type {
   SessionMeta,
   UserId,
 } from '@podium/model'
-import type { GitReadOp, RepoChangeOp } from '@podium/protocol'
+import type { GitReadOp } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
 import type { LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'
@@ -262,16 +262,10 @@ export interface IssueDeps {
   /**
    * Read-only git questions in issue workflows, including parent-branch detection. This port
    * asks git.read on the named machine; an unpinned checkout resolves from stored placement.
-   * Separate from changes so reads inside a write span stay visible to the span lint.
+   * Every change to a repository is a machine command (POD-8067, POD-8068, POD-8069).
    */
   readRepo(
     op: GitReadOp,
-    cwd: string,
-    args?: Record<string, string>,
-    machineId?: MachineId,
-  ): Promise<{ ok: boolean; output: string }>
-  repoOp(
-    op: RepoChangeOp,
     cwd: string,
     args?: Record<string, string>,
     machineId?: MachineId,

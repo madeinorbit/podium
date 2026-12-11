@@ -85,9 +85,6 @@ describe('issues.* capability gate', () => {
   it('subtree-scoped worker may start a CHILD inside its subtree without --outside-scope; outside issues are scope-blocked', async () => {
     const registry = await newRegistry()
     registries.push(registry)
-    // No daemon in this harness: a real repoOp would await a machine round-trip forever.
-    // Failing it fast keeps the test on what it proves — the AUTHZ gate decision.
-    registry.modules.rpc.repoOp = async () => ({ ok: false, output: 'no daemon in test harness' })
     const op = await caller(OPERATOR, registry)
     const epic = await op.issues.create({ repoPath: '/r', title: 'Epic', startNow: false })
     const child = await op.issues.create({

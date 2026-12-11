@@ -7,9 +7,8 @@ import { type RepoOpCommand, repoOpCommand } from './repo-op'
 const execFileAsync = promisify(execFile)
 
 /**
- * Run one allow-listed repository operation's command in `cwd` (POD-7677: shared by the
- * `repoOpRequest` handler and the daemon's own git work, the state probe and the ref watch).
- * Git runs with `-C cwd`; `gh` runs in `cwd`. Rejects as `execFile` does.
+ * Run one allow-listed repository operation's git command in `cwd` (POD-7677: the daemon's own
+ * git work, the state probe, the ref watch and the git reads). Rejects as `execFile` does.
  */
 export async function execRepoOpCommand(
   op: RepoOp,
@@ -17,20 +16,14 @@ export async function execRepoOpCommand(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
-  const runArgs = cmd.bin === 'git' ? ['-C', cwd, ...cmd.argv] : cmd.argv
-  const opts =
-    cmd.bin === 'git'
-      ? {
-          // Read output is collected above the 4 MiB query-answer limit, so an oversized
-          // diff gets result-too-large rather than a truncated patch. Search ranks the
-          // ls-files index here and returns at most 50 paths. Repository changes keep
-          // their existing 1 MiB process-output limit.
-          signal,
-          timeout: 120_000,
-          maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
-        }
-      : { cwd, signal, timeout: 120_000, maxBuffer: 1024 * 1024 }
-  const { stdout, stderr } = await execFileAsync(cmd.bin, runArgs, opts)
+  const { stdout, stderr } = await execFileAsync(cmd.bin, ['-C', cwd, ...cmd.argv], {
+    // Read output is collected above the 4 MiB query-answer limit, so an oversized diff gets
+    // result-too-large rather than a truncated patch. Search ranks the ls-files index here and
+    // returns at most 50 paths. Repository changes keep a 1 MiB process-output limit.
+    signal,
+    timeout: 120_000,
+    maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
+  })
   return { stdout: String(stdout), stderr: String(stderr) }
 }
 

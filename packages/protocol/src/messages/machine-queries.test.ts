@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { GitReadOp, RepoChangeOp, RepoOp, RepoOpRequestMessage } from './discovery'
+import { GitReadOp, RepoOp } from './discovery'
 import {
   MACHINE_QUERY_CONTROL_TYPES,
   MACHINE_QUERY_DEFAULT_ANSWER_BYTES,
@@ -160,17 +160,15 @@ describe('the frames', () => {
   })
 })
 
-it('partitions every repository operation, and refuses reads on the changing-operation frame', () => {
+it('reads are machine queries; the operations that change a repository are not (POD-8067)', () => {
   const reads = new Set<string>(GitReadOp.options)
-  const changes = new Set<string>(RepoChangeOp.options)
-  expect([...reads].filter((op) => changes.has(op))).toEqual([])
-  expect([...reads, ...changes].sort()).toEqual([...RepoOp.options].sort())
+  // Kept for the daemon's own commands (`localRepoOp`); no frame carries them.
+  expect(RepoOp.options.filter((op) => !reads.has(op)).sort()).toEqual([
+    'branchDelete',
+    'worktreeRemove',
+  ])
   for (const op of RepoOp.options) {
     const request = { op, cwd: '/repo' }
     expect(MACHINE_QUERY_KINDS.gitRead.request.safeParse(request).success).toBe(reads.has(op))
-    expect(
-      RepoOpRequestMessage.safeParse({ type: 'repoOpRequest', requestId: 'change', ...request })
-        .success,
-    ).toBe(changes.has(op))
   }
 })

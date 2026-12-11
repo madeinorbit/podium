@@ -18,18 +18,15 @@ describe('daemon-only protocol entry', () => {
 
   it('owns daemon/control parsing', () => {
     const request = ControlMessage.parse({
-      type: 'repoOpRequest',
-      requestId: 'request-1',
-      op: 'rebase',
-      cwd: '/repo',
-      args: { parentBranch: 'main' },
+      type: 'machineQueryCancel',
+      id: '00000000-0000-4000-8000-000000000001',
     })
     expect(parseControlMessage(encodeDaemonMessage(request))).toEqual(request)
     const result = DaemonMessage.parse({
-      type: 'repoOpResult',
-      requestId: 'request-1',
+      type: 'machineQueryAnswer',
+      id: '00000000-0000-4000-8000-000000000001',
       ok: true,
-      output: 'rebased',
+      answer: { done: true },
     })
     expect(parseDaemonMessage(encodeDaemonMessage(result))).toEqual(result)
   })

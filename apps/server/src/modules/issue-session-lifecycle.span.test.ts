@@ -90,7 +90,7 @@ describe('IssueService.onIssueClosed under the async store (POD-3820)', () => {
         sessionId: asSessionId('onclosed-test'),
         machine: 'machine-under-test',
       }),
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       // Production-shaped: `IssueSessionLifecycle.stopClosedIssue` reads the
       // issue back and stops its sessions. Nothing here is a mock.
       onIssueClosed: async ({ issueId }) => {

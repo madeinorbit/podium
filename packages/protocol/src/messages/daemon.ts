@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import { DesktopResultMessage } from './desktop'
-import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { HostMetricsMessage } from './host'
@@ -65,7 +64,6 @@ export const SessionResumeRefMessage = z.object({
 
 // ---- Daemon -> server ----
 export const DaemonMessage = z.discriminatedUnion('type', [
-  RepoOpResultMessage,
   OauthLoopbackCallbackMessage,
   AgentRelayRequestMessage,
   SessionResumeRefMessage,

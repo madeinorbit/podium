@@ -92,7 +92,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineReportsSaved: 'refuse',
   machineSessionsHeldRequest: 'refuse',
   // Requests: each carries a request id its caller waits on.
-  repoOpRequest: 'refuse',
   dirListRequest: 'refuse',
   serverTransferPrepareRequest: 'refuse',
   serverTransferChunkRequest: 'refuse',

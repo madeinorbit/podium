@@ -324,9 +324,11 @@ describe('machine scope and the writer class', () => {
     // 9 once a ChatGPT sign-in's listener became the machine command `chatgpt.listen` (POD-8189):
     // `oauthLoopbackResult` is gone and the relayed return goes to the machine-commands port.
     // 8 once an answer the driver applies became the machine command `session.answer`
-    // (POD-8064): the answer's reply is gone.
-    expect(rpcFrames.length).toBe(8)
+    // (POD-8064): the answer's reply is gone. 7 once an issue's rebase, pull request and merge
+    // became machine commands (POD-8067): the git request's reply `repoOpResult` is gone.
+    expect(rpcFrames.length).toBe(7)
     for (const gone of [
+      'repoOpResult',
       'transcriptReadResult',
       'usageResult',
       'runtimeContextReadResult',
@@ -358,7 +360,7 @@ describe('machine scope and the writer class', () => {
     // check that would fail if a new machine-adjacent frame were added and
     // routed without deciding how its scope travels.
     const audited = new Set(Object.keys(MACHINE_SCOPE_CARRIER))
-    const machineAdjacent = ['updateStatus', 'hostMetrics', 'machineQueryAnswer', 'repoOpResult']
+    const machineAdjacent = ['updateStatus', 'hostMetrics', 'machineQueryAnswer', 'desktopResult']
     for (const type of machineAdjacent) expect(audited.has(type)).toBe(true)
     for (const carrier of Object.values(MACHINE_SCOPE_CARRIER)) {
       expect(['principal', 'request-correlated']).toContain(carrier)

@@ -165,14 +165,6 @@ async function fixture(
           },
         })
       }
-      if (message.type === 'repoOpRequest') {
-        route({
-          type: 'repoOpResult',
-          requestId: message.requestId,
-          ok: true,
-          output: '',
-        })
-      }
       // The transcript a hand-off reads: one message, answered at once.
       if (message.type === 'machineQuery' && message.kind === 'transcript.read') {
         const answer = () =>

@@ -20,7 +20,6 @@ import {
   registerSessionAnswerEffect,
 } from '../modules/interactions/answer-effect'
 import { registerIssueArtifactEffects } from '../modules/issues/artifact-effects'
-import { registerIssueGitEffects } from '../modules/issues/git-effects'
 import { registerIssueStartEffect } from '../modules/issues/start-effect'
 import { registerIssueWorkEffects } from '../modules/issues/work-effects'
 import type { LocalRefreshFeed } from '../modules/local-refresh'
@@ -55,8 +54,8 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
   updateEffects: UpdateEffects
 } {
   const { modules, store } = deps
-  // The effect kinds (POD-6394..6396): each family registers its executors.
-  registerIssueGitEffects({ modules })
+  // The effect kinds: each family registers its executors. An issue's git actions are machine
+  // commands with no executor (POD-8067).
   // The issue commands that act on machines (POD-6414).
   registerIssueWorkEffects({ modules, users: store.users })
   // Adding, publishing and removing an issue's artifacts (POD-6420).

@@ -81,6 +81,9 @@ const COLUMN_NAME: Readonly<Record<WorktreeEndColumn, string>> = {
   machineId: 'the machine',
   repoPath: 'the repository path',
   stage: 'the stage',
+  landedAt: 'the landing time',
+  landedSha: 'the landed commit',
+  prUrl: 'the pull request',
 }
 
 /**

@@ -647,7 +647,7 @@ describe('launch selection travels in the spawn call — no machine round trip',
           },
         }),
       // Worktree I/O is unrelated to selection; no daemon transport is needed.
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       resolveMachine: async () => store.hostMachine!.id,
       ...issueTestPlumbing(() => {}, { store }),
     }

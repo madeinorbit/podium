@@ -146,8 +146,11 @@ describe('the cases cover every effect-record issue command', () => {
   })
 })
 
+// A cleanup and a git action are machine commands with no server executor to watch: their
+// records are covered by their own suites (`worktree-removal-commands.test.ts`,
+// `issue-git-commands.test.ts`, POD-8067).
 describe.each(
-  Object.keys(CASES).filter((name) => name !== 'cleanup'),
+  Object.keys(CASES).filter((name) => name !== 'cleanup' && name !== 'action'),
 )('issues.%s on sync.submit', (name) => {
   it('provenance, the receipt at the head, and a replay runs nothing', async () => {
     const o = await makeOracle()

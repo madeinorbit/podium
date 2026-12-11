@@ -39,10 +39,10 @@ function harness(defaultMachine = 'm1') {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }) as ControlMessage,
       machineId: machineId ? asMachineId(machineId) : undefined,
     })
@@ -79,10 +79,10 @@ describe('correlation', () => {
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
         build: (requestId) => ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }),
       }),
     ).rejects.toThrow(/upgrade.*daemon/i)
@@ -104,10 +104,10 @@ describe('correlation', () => {
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
         build: (requestId) => ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }),
       }),
     ).rejects.toThrow('not encrypted')
@@ -145,10 +145,10 @@ describe('correlation', () => {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }) as ControlMessage,
     })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
@@ -172,10 +172,10 @@ describe('correlation', () => {
       onTimeout: () => ({ answer: 'timeout' }),
       build: async (requestId) =>
         ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }) as ControlMessage,
     })
     const last = h.ask()
@@ -569,10 +569,10 @@ describe('a machine with no link here (POD-8023)', () => {
         onTimeout: () => ({ answer: 'timeout' }),
         ...(onOffline ? { onOffline } : {}),
         build: (requestId) => ({
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }),
         machineId: asMachineId(machineId),
       })
@@ -621,10 +621,10 @@ describe('a machine with no link here (POD-8023)', () => {
       build: async (requestId) => {
         links.delete('m1')
         return {
-          type: 'repoOpRequest',
+          type: 'dirListRequest',
           requestId,
-          op: 'mergeFfOnly',
-          cwd: '/tmp',
+          root: '/tmp',
+          path: '/tmp',
         }
       },
     })
@@ -665,21 +665,6 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     } as never)
     return { rpc, toMachine }
   }
-
-  it('a git request says the machine is offline, and sends nothing', async () => {
-    const { rpc, toMachine } = offlineRpc()
-    const machineId = asMachineId('laptop')
-    await expect(rpc.repoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
-      ok: false,
-      output: "machine 'Laptop' is offline",
-    })
-    await expect(rpc.rootRepoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
-      ok: false,
-      output: "machine 'Laptop' is offline",
-    })
-    expect(toMachine).not.toHaveBeenCalled()
-    expect(vi.getTimerCount()).toBe(0)
-  })
 
   it('a turn for an offline machine is refused as not running: nothing can have been typed', async () => {
     const { rpc, toMachine } = offlineRpc()

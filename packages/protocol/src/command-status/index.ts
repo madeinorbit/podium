@@ -32,6 +32,12 @@ export {
   harnessResumeStatus,
   harnessTakeSettingsStatus,
 } from './harness'
+export {
+  ISSUE_GIT_STATUSES,
+  issueMergeStatus,
+  issuePrStatus,
+  issueRebaseStatus,
+} from './issue-git'
 export { machineUninstallStatus, UNINSTALL_HOSTS_SERVER_TEXT } from './machine-uninstall'
 export {
   ABANDONED_REASON,
@@ -50,8 +56,8 @@ export {
 } from './removals'
 export { repoCloneStatus, SECRET_IN_URL_TEXT } from './repo-clone'
 export {
-  STOP_RETRACTED,
   type SessionInterruptResult,
+  STOP_RETRACTED,
   sessionInterruptStatus,
 } from './session-interrupt'
 export { sessionCompactStatus, sessionConfigureStatus } from './session-model'

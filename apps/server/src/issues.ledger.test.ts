@@ -57,7 +57,7 @@ async function harness() {
       }),
     spawnSession: async () => ({ sessionId: asSessionId('s1'), machine: 'machine-under-test' }),
     ...issueGitTestPorts(),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     funnel: {
       run: plumbing.funnel.run,
     },
@@ -645,7 +645,7 @@ describe('issue writes on the write-seam Ledger (#255)', () => {
       getSettings: async () => normalizeSettings({ sessionDefaults: { agent: 'claude-code' } }),
       spawnSession: async () => ({ sessionId: asSessionId('s1'), machine: 'machine-under-test' }),
       ...issueGitTestPorts(),
-      repoOp: async () => ({ ok: true, output: '' }),
+      readRepo: async () => ({ ok: true, output: '' }),
       funnel: {
         run: plumbing2.funnel.run,
       },

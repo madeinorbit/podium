@@ -35,7 +35,7 @@ async function fixture() {
       (await ports.sessionsById(ids)).filter((s) => !hiddenSessions.has(s.sessionId)),
     getSettings: async () => normalizeSettings({ sessionDefaults: { agent: 'codex' } }),
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'fixture' }),
-    repoOp: async () => ({ ok: true, output: '' }),
+    readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing(undefined, { store }),
   })
   const create = async (

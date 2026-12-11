@@ -176,7 +176,6 @@ export const CONTROL_PLANE_CLASS = {
   // The machine process applied a relayed ChatGPT sign-in return (POD-8189).
   oauthLoopbackCallbackAck: 'control.command',
   desktopRequest: 'control.command',
-  repoOpRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
   spawn: 'control.command',
@@ -280,7 +279,6 @@ export const CONTROL_PLANE_CLASS = {
 export const DAEMON_PLANE_CLASS = {
   oauthLoopbackCallback: 'control.command',
   desktopResult: 'control.command',
-  repoOpResult: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).

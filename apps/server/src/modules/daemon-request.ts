@@ -72,7 +72,7 @@ const log = createLogger('server:daemon-request')
  * phantom result type binding its request site to its settle site.
  *
  * `result` is never present at runtime and must never be read — it exists so
- * `DaemonRequestKind<ScanResult>` and `DaemonRequestKind<OpResult>` are distinct
+ * `DaemonRequestKind<ScanResult>` and `DaemonRequestKind<DirListResult>` are distinct
  * types rather than two spellings of `{ prefix: string }`.
  */
 export interface DaemonRequestKind<T> {

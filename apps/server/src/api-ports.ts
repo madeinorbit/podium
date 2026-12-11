@@ -164,7 +164,7 @@ export type MachineLinkPorts = Pick<
 >
 
 /** The daemon request plane (`rpc`): a request answered over this process's link. */
-export type DaemonRpcPorts = Pick<DaemonRpcService, 'repoOp' | 'listDir'>
+export type DaemonRpcPorts = Pick<DaemonRpcService, 'listDir'>
 
 /** Answering an agent's question: the keystrokes or the driver's reply, on the live session. */
 export interface AnswerPorts {
@@ -250,7 +250,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
       machineHome: true,
     }),
     daemonRpc: openPorts<DaemonRpcPorts>('daemonRpc', workspaceId, {
-      repoOp: true,
       listDir: true,
     }),
     answers: openPorts<AnswerPorts>('answers', workspaceId, {
@@ -475,13 +474,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8162',
     'the machines service: its daemon links (who is online) beside the machine rows (agentProfiles, issues, mail policy, workflows, automations, approvals, issueCommands)',
     'the machine rows and their stored presence',
-  ),
-  row(
-    'daemonRpc',
-    'repoOp',
-    'POD-8025',
-    'the daemon request plane: a git change over the link (issues)',
-    'a machine command record',
   ),
   row(
     'daemonRpc',

@@ -97,7 +97,7 @@ async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string 
       sessionId: asSessionId('s1'),
       machine: 'machine-under-test',
     })),
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    readRepo: vi.fn(async () => ({ ok: true, output: '' })),
     resolveMachine: vi.fn(async () => store.hostMachine!.id),
     broadcast,
     ...issueTestPlumbing((msg) => broadcast(msg), { store }),
@@ -193,7 +193,7 @@ const gitWorktreeList = (
     .join('')
 
 /** Record the git ops a free makes, and script the `status` each tree reports.
- *  Assigns `deps.repoOp` as the PORT it is declared as (same shape as `scriptOps`
+ *  Assigns `deps.readRepo` as the PORT it is declared as (same shape as `scriptOps`
  *  further down): the harness builds it with `vi.fn()`, but the assignment is
  *  typed by `IssueDeps`, so no mock API is visible on it.
  *
@@ -206,7 +206,7 @@ const recordOps = (
 ): { op: string; cwd: string; args?: Record<string, string> }[] => {
   const ops: { op: string; cwd: string; args?: Record<string, string> }[] = []
   let inspected: { path: string; branch?: string } | null = null
-  h.deps.repoOp = async (op: string, cwd, args) => {
+  h.deps.readRepo = async (op: string, cwd, args) => {
     ops.push({ op, cwd, ...(args ? { args } : {}) })
     const reported = typeof status === 'string' ? status : status(cwd)
     if (op === 'status') {
@@ -673,7 +673,7 @@ describe('IssueService unread (#124)', () => {
         sessionId: asSessionId('s1'),
         machine: 'machine-under-test',
       })),
-      repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+      readRepo: vi.fn(async () => ({ ok: true, output: '' })),
       broadcast,
       ...issueTestPlumbing((msg) => broadcast(msg), { store }),
       setSessionArchived: vi.fn(),
@@ -789,7 +789,7 @@ describe('IssueService tuck-away (POD-333)', () => {
         sessionId: asSessionId('s1'),
         machine: 'machine-under-test',
       })),
-      repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+      readRepo: vi.fn(async () => ({ ok: true, output: '' })),
       broadcast,
       ...issueTestPlumbing((msg) => broadcast(msg), { store }),
       setSessionArchived: vi.fn(),
@@ -1710,7 +1710,6 @@ describe('new agent after worktree free (POD-580)', () => {
     const { svc, deps } = await harness()
     const w = await freedWithBranch(svc)
     await svc.gitWorkflow.addSession(w.id)
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect((await svc.reports.get(w.id))!.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1742,7 +1741,6 @@ describe('new agent after worktree free (POD-580)', () => {
     const started = await svc.gitWorkflow.start(w.id)
     expect(started.worktreePath).toBe('/r/.worktrees/issue-x')
     expect(started.branch).toBe('issue/x')
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: '/r/.worktrees/issue-x',
@@ -1919,7 +1917,6 @@ describe('IssueService.start', () => {
     expect(started.worktreePath).toBe('/r/.worktrees/issue-1-fix-login')
     expect(started.machineId).toBe(store.hostMachine!.id)
     expect(deps.resolveMachine).toHaveBeenCalledWith(undefined, '/r')
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith({
       cwd: '/r/.worktrees/issue-1-fix-login',
       issueId: created.id,
@@ -2034,7 +2031,6 @@ describe('IssueService.start', () => {
       message: 'no machine for this worktree: /r',
     })
     expect(catalog).not.toHaveBeenCalled()
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).not.toHaveBeenCalled()
     expect((await svc.reports.get(created.id))?.stage).toBe('backlog')
   })
@@ -2226,7 +2222,6 @@ describe('IssueService.start', () => {
       worktreePending: true,
       stage: 'in_progress',
     })
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.resolveMachine).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2379,7 +2374,6 @@ describe('IssueService.start', () => {
     })
     await svc.gitWorkflow.addSession(created.id)
     const path = '/r/.worktrees/issue-1-freed'
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(deps.spawnSession).toHaveBeenCalledWith(
       expect.objectContaining({
         cwd: path,
@@ -2819,7 +2813,6 @@ describe('IssueService.start', () => {
       await expect(svc.gitWorkflow.start(a.id, undefined, { effort: 'banana' })).rejects.toThrow(
         /unknown effort "banana".*"low", "medium", "high"/s,
       )
-      expect(deps.repoOp).not.toHaveBeenCalled()
       expect(deps.spawnSession).not.toHaveBeenCalled()
       expect((await svc.reports.get(a.id))?.stage).toBe('backlog')
       // …and the rejected value is NOT left on the issue.
@@ -2964,7 +2957,7 @@ describe('IssueService.start', () => {
   })
 })
 
-describe('IssueService.action', () => {
+describe('IssueService.finishLanding (the close after an issue.merge command, POD-8067)', () => {
   async function started() {
     const { svc, deps, store } = await harness()
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
@@ -2977,49 +2970,6 @@ describe('IssueService.action', () => {
     return { svc, deps, id: c.id }
   }
 
-  it('rebase calls repoOp on the worktree with the parent branch', async () => {
-    const { svc, deps, id } = await started()
-    const r = await svc.gitWorkflow.action(id, 'rebase')
-    expect(r.ok).toBe(true)
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'rebase',
-      '/r/.worktrees/issue-1-x',
-      { parentBranch: 'main' },
-      TEST_MACHINE_ID,
-    )
-  })
-
-  it('pr captures the PR url from output', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      output: 'https://github.com/o/r/pull/42',
-    })
-    const r = await svc.gitWorkflow.action(id, 'pr')
-    expect(r.issue.prUrl).toBe('https://github.com/o/r/pull/42')
-  })
-
-  it('merge auto-rebases then ff-merges in the repo root', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## main...origin/main' : '' }
-    })
-    await svc.gitWorkflow.action(id, 'merge')
-    // revParseVerify reads the tip we are about to land, for the POD-1085 stamp.
-    expect(calls).toEqual(['rebase', 'status', 'revParseVerify', 'mergeFfOnly'])
-    expect(deps.repoOp).toHaveBeenCalledWith(
-      'mergeFfOnly',
-      '/r',
-      { branch: 'issue/1-x' },
-      TEST_MACHINE_ID,
-    )
-  })
-
-  // POD-1085, asserted through the wire rather than the row: what the sidebar
-  // reads is the contract, and the regression was that it went BACK to unmerged
-  // once the landing branch was rebased under an already-landed commit.
   const mergeProbeOutput = (op: string): string =>
     op === 'status'
       ? '## main...origin/main'
@@ -3035,30 +2985,18 @@ describe('IssueService.action', () => {
     const { svc, deps, id } = await started()
     // isMergedInto fails exactly as it does once main has been rebased under a
     // landed commit — the sha it is looking for no longer exists.
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: op !== 'isMergedInto',
       output: mergeProbeOutput(op),
     }))
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     await svc.gitWorkflow.refreshGitState(id)
     expect((await svc.reports.get(id))?.gitState?.merged).toBe(true)
   })
 
-  it('POD-1085: a REFUSED merge stamps nothing and stays unmerged', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: op !== 'mergeFfOnly' && op !== 'isMergedInto',
-      output: mergeProbeOutput(op),
-    }))
-    await svc.gitWorkflow.action(id, 'merge')
-    await svc.gitWorkflow.refreshGitState(id)
-    // The stamp must record a landing that HAPPENED, never one that was refused.
-    expect((await svc.reports.get(id))?.gitState?.merged).toBeUndefined()
-  })
-
   it('POD-2151: the landing stamp reaches the wire and settles a state the freed worktree cannot re-probe', async () => {
     const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: true,
       output: mergeProbeOutput(op),
     }))
@@ -3070,7 +3008,7 @@ describe('IssueService.action', () => {
       ahead: 1,
       dirtyFiles: 0,
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     // Closing frees the worktree before the post-merge probe runs.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -3090,38 +3028,9 @@ describe('IssueService.action', () => {
     expect(wire?.gitState).toMatchObject({ merged: true, ahead: 0 })
   })
 
-  it.each([
-    ['a seq', (row: { seq: number }) => String(row.seq)],
-    ['a display', (row: { displayRef: string }) => row.displayRef],
-  ])('settles the merge axis when the merge action is called with %s ref', async (_, refOf) => {
+  it('POD-2151: the landing settles the merge axis before close publishes', async () => {
     const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: true,
-      output: mergeProbeOutput(op),
-    }))
-    await svc.reports.store.setGitState(id, {
-      updatedAt: '2026-08-16T00:00:00Z',
-      branch: 'issue/1-x',
-      shared: false,
-      ahead: 1,
-      dirtyFiles: 2,
-    })
-    // The CLI passes what the operator typed (`--id 2254`), not the issue id.
-    const ref = refOf((await svc.reports.get(id))!)
-    expect(ref).not.toBe(id)
-    await svc.gitWorkflow.action(ref, 'merge')
-    expect((await svc.reports.store.gitState(ref)) !== undefined).toBe(false)
-    // The landed state carries no pre-merge dirt the freed worktree cannot correct.
-    expect((await svc.reports.get(id))?.gitState).toMatchObject({
-      merged: true,
-      ahead: 0,
-      dirtyFiles: 0,
-    })
-  })
-
-  it('POD-2151: the merge action settles the merge axis before close publishes', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
       ok: true,
       output: mergeProbeOutput(op),
     }))
@@ -3140,7 +3049,7 @@ describe('IssueService.action', () => {
       seen.push(await svc.reports.store.gitState(id))
       return await close(...args)
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ branch: 'issue/1-x', shared: false, merged: true, ahead: 0 })
   })
@@ -3156,7 +3065,7 @@ describe('IssueService.action', () => {
       probing = resolve
     })
     let gated = true
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
       if (op === 'statusProbe' && gated) {
         gated = false
         probing()
@@ -3170,7 +3079,7 @@ describe('IssueService.action', () => {
     })
     const refresh = svc.gitWorkflow.refreshGitState(id)
     await probeStarted
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     // Closing freed the worktree; the merge's own refresh coalesces into this one.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -3193,13 +3102,13 @@ describe('IssueService.action', () => {
   it('POD-2151: a landed, freed issue never probes a session fallback cwd', async () => {
     const { svc, deps, id } = await started()
     const calls: { op: string; cwd: string }[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockImplementation(
       async (op: string, cwd: string) => {
         calls.push({ op, cwd })
         return { ok: true, output: mergeProbeOutput(op) }
       },
     )
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
     const freed = row.worktreePath as string
@@ -3226,114 +3135,15 @@ describe('IssueService.action', () => {
     expect(calls.filter((c) => c.cwd === freed)).toEqual([])
   })
 
-  it('merge auto-closes the issue on success', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: true,
-      output: op === 'status' ? '## main...origin/main' : '',
-    }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
-    expect(res.ok).toBe(true)
-    expect(res.issue.stage).toBe('done')
-    expect(res.issue.closedReason).toBe('done')
-  })
-
-  it('merge does NOT close the issue when the merge fails', async () => {
-    const { svc, deps, id } = await started()
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => ({
-      ok: op !== 'mergeFfOnly', // rebase/status ok, mergeFfOnly fails
-      output: op === 'status' ? '## main...origin/main' : 'merge conflict',
-    }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
-    expect(res.ok).toBe(false)
-    expect(res.issue.stage).not.toBe('done')
-  })
-
-  it('merge short-circuits when the rebase fails and never ff-merges', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      if (op === 'rebase') return { ok: false, output: 'CONFLICT' }
-      return { ok: true, output: '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toBe('CONFLICT')
-    expect(calls).toEqual(['rebase'])
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-
-  it('merge refuses (no ff-merge) when the repo root is not on the parent branch', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## some-other-branch' : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toContain("is on 'some-other-branch'")
-    expect(r.output).toContain("not the parent branch 'main'")
-    expect(calls).toEqual(['rebase', 'status'])
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-
-  it('merge refuses (no ff-merge) when the repo root is detached', async () => {
-    const { svc, deps, id } = await started()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? '## HEAD (no branch)' : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    expect(r.ok).toBe(false)
-    expect(r.output).toContain("is on 'null'")
-    expect(calls).not.toContain('mergeFfOnly')
-  })
-})
-
-describe('IssueService.parseCurrentBranch', () => {
-  // parseCurrentBranch is private; exercise it through the merge guard, which only
-  // proceeds to mergeFfOnly when the parsed branch === parentBranch ('main').
-  async function startedSvc() {
-    const { svc, deps, store } = await harness()
-    const c = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(c.id)
-    await folderMade(store, c.id)
-    return { svc, deps, id: c.id }
-  }
-  async function mergedBranch(
-    statusOutput: string,
-  ): Promise<{ ok: boolean; output: string; calls: string[] }> {
-    const { svc, deps, id } = await startedSvc()
-    const calls: string[] = []
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op: string) => {
-      calls.push(op)
-      return { ok: true, output: op === 'status' ? statusOutput : '' }
-    })
-    const r = await svc.gitWorkflow.action(id, 'merge')
-    return { ok: r.ok, output: r.output, calls }
-  }
-
-  it('parses a plain branch (## main) and allows the ff-merge', async () => {
-    const { calls } = await mergedBranch('## main')
-    expect(calls).toContain('mergeFfOnly')
-  })
-
-  it('parses a branch with an upstream (## main...origin/main) and allows the ff-merge', async () => {
-    const { calls } = await mergedBranch('## main...origin/main')
-    expect(calls).toContain('mergeFfOnly')
-  })
-
-  it('treats detached HEAD (## HEAD (no branch)) as null and refuses the ff-merge', async () => {
-    const { ok, calls } = await mergedBranch('## HEAD (no branch)')
-    expect(ok).toBe(false)
-    expect(calls).not.toContain('mergeFfOnly')
+  it('finishLanding closes the issue, once', async () => {
+    const { svc, id } = await started()
+    const closed = await svc.gitWorkflow.finishLanding(id, 'abc123def')
+    expect(closed.stage).toBe('done')
+    expect(closed.closedReason).toBe('done')
+    expect(closed.landedSha).toBe('abc123def')
+    const close = vi.spyOn(svc.crud, 'close')
+    await svc.gitWorkflow.finishLanding(id, 'abc123def')
+    expect(close).not.toHaveBeenCalled()
   })
 })
 
@@ -3448,7 +3258,7 @@ describe('IssueService assistant', () => {
       servedBy: 'cred_fake' as never,
       label: 'fake',
     })
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3559,12 +3369,12 @@ describe('IssueService assistant', () => {
     // The choice comes from the repository rows (`resolveGitMachine`), not from this process's
     // daemon links: the links resolver would answer another machine and is never asked.
     deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
-    vi.mocked(deps.repoOp).mockClear()
+    vi.mocked(deps.readRepo).mockClear()
 
     await svc.gitWorkflow.refreshAssistant(c.id)
 
     expect(deps.resolveMachine).not.toHaveBeenCalled()
-    expect(vi.mocked(deps.repoOp).mock.calls).toEqual([
+    expect(vi.mocked(deps.readRepo).mock.calls).toEqual([
       ['status', '/r/wt', undefined, TEST_MACHINE_ID],
       ['log', '/r/wt', undefined, TEST_MACHINE_ID],
     ])
@@ -3583,13 +3393,12 @@ describe('IssueService assistant', () => {
     })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
     deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
-    vi.mocked(deps.repoOp).mockClear()
+    vi.mocked(deps.readRepo).mockClear()
     const complete = vi.spyOn(deps, 'complete')
 
     const result = await svc.gitWorkflow.refreshAssistant(c.id)
 
     expect(result.id).toBe(c.id)
-    expect(deps.repoOp).not.toHaveBeenCalled()
     expect(complete).not.toHaveBeenCalled()
     expect(await deps.store.issues.panel.state(c.id)).toBeUndefined()
   })
@@ -3604,7 +3413,7 @@ describe('IssueService assistant', () => {
     deps.complete = async () => {
       throw new Error(refusal)
     }
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3654,7 +3463,7 @@ describe('IssueService assistant', () => {
     // which reads as the imported OpenRouter key: there is none, so the call is
     // "not configured" and the digest says so instead of swallowing it.
     const { deps } = await harness([])
-    deps.repoOp = vi.fn(async (op: string) => ({
+    deps.readRepo = vi.fn(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## issue/1-x' : 'abc plan',
     })) as never
@@ -3718,7 +3527,7 @@ describe('IssueService assistant', () => {
       )
     }) as typeof fetch
     deps.complete = async (input) => await complete({ store, fetch: fakeFetch }, input)
-    deps.repoOp = vi.fn(async () => ({ ok: true, output: '' })) as never
+    deps.readRepo = vi.fn(async () => ({ ok: true, output: '' })) as never
     deps.getSettings = async () =>
       normalizeSettings({
         gitWorkflow: {
@@ -4954,7 +4763,7 @@ describe('IssueService orphans (P2b)', () => {
       title: 'Other',
       startNow: false,
     }) // seq 2, not referenced
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       ok: true,
       output: 'abc123 feat: implement login (#1)\ndef456 chore: tidy',
     })
@@ -4977,9 +4786,9 @@ describe('IssueService orphans (P2b)', () => {
     // asks this process's links resolver nor reads the same checkout twice.
     deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     const log = vi
-      .fn<IssueDeps['repoOp']>()
+      .fn<IssueDeps['readRepo']>()
       .mockResolvedValue({ ok: true, output: 'abc issue/1-first issue/2-second' })
-    deps.repoOp = log
+    deps.readRepo = log
 
     expect((await svc.reports.orphans('/r')).map((issue) => issue.seq)).toEqual([1, 2])
     expect(deps.resolveMachine).not.toHaveBeenCalled()
@@ -4993,7 +4802,7 @@ describe('IssueService orphans (P2b)', () => {
       title: 'X',
       startNow: false,
     })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, output: '' })
+    ;(deps.readRepo as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, output: '' })
     expect(await svc.reports.orphans('/r')).toEqual([])
   })
 })
@@ -5721,7 +5530,7 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
         ? { ok: true, output: 'shots/a.png\0a.png\0b.png\0' }
         : { ok: true, output: '' },
     )
-    h.deps.repoOp = repoOp as typeof h.deps.repoOp
+    h.deps.readRepo = repoOp as typeof h.deps.readRepo
     h.deps.artifacts = {
       snapshot,
       upload: vi.fn(async (o: { filename: string; dataBase64: string }) => ({
@@ -7159,29 +6968,6 @@ describe('IssueService agent mail (#103)', () => {
   })
 })
 
-describe('IssueService surfaces daemon argv-hardening rejections (issue #81)', () => {
-  it('action(pr) with a crafted leading-dash branch returns the readable unsafe-ref error', async () => {
-    const { svc, deps, store } = await harness()
-    const c = await svc.crud.create(svc.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'X',
-      startNow: false,
-    })
-    await svc.gitWorkflow.start(c.id)
-    await folderMade(store, c.id)
-    // A tampered stored branch column. The mock mirrors the daemon: it builds
-    // argv via the real repoOpCommand and returns builder errors as ok:false.
-    await svc.crud.update(svc.reports.store.serverWriter, c.id, { branch: '-D' })
-    ;(deps.repoOp as ReturnType<typeof vi.fn>).mockImplementation(async (op, _cwd, args) => {
-      const cmd = repoOpCommand(op as never, args as never)
-      return 'error' in cmd ? { ok: false, output: cmd.error } : { ok: true, output: '' }
-    })
-    const r = await svc.gitWorkflow.action(c.id, 'pr')
-    expect(r.ok).toBe(false)
-    expect(r.output).toBe("unsafe branch: must not start with '-' (got '-D')")
-  })
-})
-
 /**
  * The tail archive cannot reach (POD-564).
  *
@@ -7523,7 +7309,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
         await h.store.issues.upsertIssue(fixtureWriteScope(), { ...row, machineId: null }),
     )
     h.deps.resolveMachine = vi.fn(async () => undefined)
-    h.deps.repoOp = vi.fn(async () => ({
+    h.deps.readRepo = vi.fn(async () => ({
       ok: true,
       output: gitWorktreeList([
         { path: '/r', branch: 'main' },
@@ -7541,8 +7327,8 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     expect(inventory.candidates).toHaveLength(2)
     expect(inventory.skippedUnresolvedMachines).toBe(1)
     expect(inventory.orphans).toEqual([])
-    expect(h.deps.repoOp).toHaveBeenCalledWith('worktreeList', '/r', undefined, TEST_MACHINE_ID)
-    expect(h.deps.repoOp).toHaveBeenCalledWith('worktreeList', '/r', undefined, remote)
+    expect(h.deps.readRepo).toHaveBeenCalledWith('worktreeList', '/r', undefined, TEST_MACHINE_ID)
+    expect(h.deps.readRepo).toHaveBeenCalledWith('worktreeList', '/r', undefined, remote)
     const filtered = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE, remote)
     expect(filtered.candidates.map((candidate) => candidate.issueId)).toEqual([other])
   })
@@ -7576,7 +7362,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     )
     h.deps.resolveMachine = vi.fn(async () => undefined)
     recordOps(h)
-    const ops = vi.spyOn(h.deps, 'repoOp')
+    const ops = vi.spyOn(h.deps, 'readRepo')
     expect(
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, pinned, 'auto'),
@@ -7637,7 +7423,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     // An unattached resident still physically occupies the tree.
     sessions.push({ ...sess(`${path}/src`), machineId: TEST_MACHINE_ID })
     await seedGcSessions(h.store, sessions)
-    h.deps.repoOp = vi.fn(async (op) => ({
+    h.deps.readRepo = vi.fn(async (op) => ({
       ok: true,
       output:
         op === 'worktreeList'
@@ -7686,15 +7472,14 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     }
 
     expect((await h.svc.reports.get(occupied))?.worktreePath).toBe(path)
-    const removes = vi.mocked(h.deps.repoOp).mock.calls.filter(([op]) => op === 'worktreeRemove')
-    expect(removes).toEqual([])
+    expect(await openFreeCommands(h.store)).toEqual([])
   })
 
   it('reports a git worktree that no issue row claims as an orphan', async () => {
     const h = await gcHarness({ mode: 'propose', afterDays: 14 })
     await seedRows(h.store, async () => await h.store.repos.addRepo('/r', h.store.hostMachine!.id))
     const claimed = await closedIssueWithCheckout(h, { path: '/r/.worktrees/claimed' })
-    h.deps.repoOp = vi.fn(async (op) =>
+    h.deps.readRepo = vi.fn(async (op) =>
       op === 'worktreeList'
         ? {
             ok: true,
@@ -7735,7 +7520,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     await seedRows(h.store, async () => await h.store.repos.addRepo(root, h.store.hostMachine!.id))
     const worktree = root + '/.worktrees/claimed'
     const claimed = await closedIssueWithCheckout(h, { path: worktree })
-    h.deps.repoOp = vi.fn(async (op) =>
+    h.deps.readRepo = vi.fn(async (op) =>
       op === 'worktreeList'
         ? {
             ok: true,
@@ -8093,7 +7878,7 @@ describe('landing verdict over real git (POD-2151)', () => {
     // The merge stamp reads the wall clock, so the service's must too.
     h.deps.now = () => new Date().toISOString()
     const calls: { op: string; cwd: string }[] = []
-    h.deps.repoOp = vi.fn(async (op: string, cwd: string, args?: Record<string, string>) => {
+    h.deps.readRepo = vi.fn(async (op: string, cwd: string, args?: Record<string, string>) => {
       calls.push({ op, cwd })
       const cmd = repoOpCommand(op as never, args as never)
       if ('error' in cmd) return { ok: false, output: cmd.error }
@@ -8137,8 +7922,9 @@ describe('landing verdict over real git (POD-2151)', () => {
     }
     const land = async (message: string) => {
       const sha = commit(await worktree(), 'a.txt', message)
-      const merged = await svc.gitWorkflow.action(id, 'merge')
-      expect(merged.ok).toBe(true)
+      // The machine's merge (issue.merge, POD-8067), then the close it schedules.
+      run(root, 'merge', '-q', '--ff-only', sha)
+      await svc.gitWorkflow.finishLanding(id, sha)
       expect((await svc.reports.store.row(id))?.landedSha).toBe(sha)
       return sha
     }

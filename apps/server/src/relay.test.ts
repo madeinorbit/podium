@@ -430,14 +430,6 @@ describe('SessionRegistry', () => {
     const answerRepoOps =
       (machineId: string, frames: ControlMessage[]) => (message: ControlMessage) => {
         frames.push(message)
-        if (message.type === 'repoOpRequest') {
-          reg.gateway.routeDaemonFrame(machineId, {
-            type: 'repoOpResult',
-            requestId: message.requestId,
-            ok: true,
-            output: '',
-          })
-        }
       }
 
     try {
@@ -477,15 +469,9 @@ describe('SessionRegistry', () => {
 
       expect(hostStarted.machineId).toBe(store.hostMachine!.id)
       expect(remoteStarted.machineId).toBe('remote-first')
-      // The worktree is planned in rows and made by the run on each machine (POD-8068):
-      // the server sends neither machine a git request for it.
+      // The worktree is planned in rows and made by the run on each machine (POD-8068).
       expect(hostStarted.worktreePath?.startsWith('/host/project/')).toBe(true)
       expect(remoteStarted.worktreePath?.startsWith('/remote/project/')).toBe(true)
-      expect(
-        [...host, ...remote].filter(
-          (message) => message.type === 'repoOpRequest' && message.op === 'worktreeAdd',
-        ),
-      ).toHaveLength(0)
     } finally {
       await reg.dispose()
     }

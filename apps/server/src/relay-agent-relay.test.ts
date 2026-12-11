@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
+import { endCommandAsMachine } from './test-support/machine-command-end'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
@@ -261,38 +262,40 @@ describe('server agent relay handler (P1b)', () => {
     expect(top.ok).toBe(true)
   })
 
-  it('an agent merge through the relay runs as an effect record, as that agent (POD-6394)', async () => {
-    const wf = registry.modules.issues.gitWorkflow
-    const issue = await wf.projectionNow(A.id)
-    const landed = vi.spyOn(wf, 'branchLanded').mockResolvedValue(false)
-    const action = vi
-      .spyOn(wf, 'action')
-      .mockResolvedValue({ ok: true, output: 'Fast-forward', issue })
-    try {
-      const reply = captureReply(registry, machineId)
-      registry.gateway.routeDaemonFrame(machineId, {
-        type: 'agentRelayRequest',
-        requestId: 'ir-merge',
-        sessionId: asSessionId(sA),
-        router: 'issues',
-        proc: 'action',
-        input: { id: A.id, kind: 'merge' },
-      })
-      const r = await reply
-      expect(r.ok).toBe(true)
-      expect(r.result).toMatchObject({ ok: true, output: 'Fast-forward' })
-      const effectIds = (await store.sync.changesSince(0))
-        .filter((row) => row.entity === 'effect')
-        .map((row) => row.entityId)
-      expect(new Set(effectIds).size).toBe(1)
-      const record = await store.effects.get(effectIds[0] as string)
-      expect(record?.status).toBe('succeeded')
-      expect(record?.actor).toBe(`session:${sA}`)
-      expect(record?.target).toEqual({ kind: 'issue', id: A.id })
-    } finally {
-      landed.mockRestore()
-      action.mockRestore()
-    }
+  it('an agent merge through the relay is the machine command issue.merge, as that agent (POD-6394, POD-8067)', async () => {
+    await registry.issues.crud.update(registry.issues.reports.store.serverWriter, A.id, {
+      machineId: asMachineId(machineId),
+      branch: 'issue/1-a',
+      parentBranch: 'main',
+    })
+    const reply = captureReply(registry, machineId)
+    registry.gateway.routeDaemonFrame(machineId, {
+      type: 'agentRelayRequest',
+      requestId: 'ir-merge',
+      sessionId: asSessionId(sA),
+      router: 'issues',
+      proc: 'action',
+      input: { id: A.id, kind: 'merge' },
+    })
+    // This test's daemon takes no machine command: the machine's end is played here.
+    let commandId = ''
+    await vi.waitFor(async () => {
+      const open = await store.machineCommands.openOfKind(asMachineId(machineId), 'issue.merge')
+      expect(open).toHaveLength(1)
+      commandId = open[0]!.id
+    })
+    await endCommandAsMachine(store, commandId, {
+      state: 'succeeded',
+      result: { output: 'Fast-forward', landedSha: 'abc123', rebased: false },
+    })
+    const r = await reply
+    expect(r.ok).toBe(true)
+    expect(r.result).toMatchObject({ ok: true, output: 'Fast-forward' })
+    const record = await store.effects.get(commandId.replace(/^effect:/, ''))
+    expect(record?.status).toBe('succeeded')
+    expect(record?.actor).toBe(`session:${sA}`)
+    expect(record?.target).toEqual({ kind: 'issue', id: A.id })
+    expect(await registry.issues.reports.get(A.id)).toMatchObject({ landedSha: 'abc123' })
   })
 
   it('override lets a scoped op write outside its subtree', async () => {
@@ -696,20 +699,6 @@ describe('sessions.stop relay authz', () => {
         issueId: asIssueId(A.id),
       })
     ).sessionId
-    // stop free/unsaved paths call rpc.repoOp — stub clean so tests stay hermetic.
-    const rpc = (
-      registry.modules.sessions as unknown as {
-        rpc: {
-          repoOp: (
-            op: string,
-            cwd: string,
-            args?: Record<string, string>,
-            machineId?: string,
-          ) => Promise<{ ok: boolean; output: string }>
-        }
-      }
-    ).rpc
-    rpc.repoOp = async () => ({ ok: true, output: '## clean\n' })
   })
 
   afterEach(async () => {
@@ -891,12 +880,6 @@ describe('sessions.stop relay authz', () => {
   }, 60_000)
 
   it('a self-stop over unsaved work succeeds and leaves removal to the machine (POD-8069)', async () => {
-    const rpc = (
-      registry.modules.sessions as unknown as {
-        rpc: { repoOp: (...args: unknown[]) => Promise<{ ok: boolean; output: string }> }
-      }
-    ).rpc
-    rpc.repoOp = async () => ({ ok: true, output: '## issue-stop-a\n M src/a.ts\n' })
     const seen = await recordUntilReply(sA)
     const before = (await registry.modules.sessions.sessionById(asSessionId(sA)))?.status
     expect(before).toBe('live')

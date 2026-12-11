@@ -1076,14 +1076,6 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     // observes every frame and still gets its repo-op answers.
     await attachCommandDaemon(o.reg, host, (msg) => {
       o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        o.reg.gateway.routeDaemonFrame(host, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
       if (msg.type === 'runtimeLifecycleRequest') {
         o.reg.gateway.routeDaemonFrame(host, {
           type: 'runtimeLifecycleResult',

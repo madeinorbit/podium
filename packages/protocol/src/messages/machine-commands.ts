@@ -86,7 +86,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * `handoff.prepare`, `handoff.export`, `handoff.import`, `handoff.commit` and `handoff.abort` are
  * the legs of moving a session to another machine (POD-8072);
  * `chatgpt.listen` listens on the machine's loopback address for the browser's return of a
- * "sign in with ChatGPT" (POD-8189).
+ * "sign in with ChatGPT" (POD-8189);
+ * `issue.rebase`, `issue.pr` and `issue.merge` are an issue's git actions, each run whole by the
+ * machine (POD-8067).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -139,6 +141,9 @@ export const MACHINE_COMMAND_KINDS = [
   'handoff.abort',
   'chatgpt.listen',
   'session.answer',
+  'issue.rebase',
+  'issue.pr',
+  'issue.merge',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -385,6 +390,74 @@ export const WorktreeRemoveCommandResult = z.object({
   truncated: z.boolean().optional(),
 })
 export type WorktreeRemoveCommandResult = z.infer<typeof WorktreeRemoveCommandResult>
+
+/**
+ * AN ISSUE'S GIT ACTIONS (POD-8067): rebase, pull request and merge are each one machine command
+ * the machine runs whole, every git step and check its own, and reports one result. All three are
+ * in the partition `repo:<machine>:<repository path>`.
+ *
+ * - `issue.rebase`: rebase the worktree's branch onto `parentBranch`. A conflict is left in
+ *   progress for the agent to resolve.
+ * - `issue.pr`: the pull request of `branch` into `parentBranch`: an existing one is found and
+ *   answered, else one is created. The branch must already be on the remote; nothing is pushed.
+ * - `issue.merge`: fast-forward `parentBranch` in the repository's own folder to `branch`, after
+ *   a rebase when `autoRebase` and the worktree is there. The folder is never switched.
+ */
+export const IssueRebaseCommandBody = z.object({
+  issueId: z.string().min(1).max(512),
+  worktreePath: z.string().min(1).max(4096),
+  parentBranch: z.string().min(1).max(1024),
+})
+export type IssueRebaseCommandBody = z.infer<typeof IssueRebaseCommandBody>
+
+export const IssuePrCommandBody = z.object({
+  issueId: z.string().min(1).max(512),
+  worktreePath: z.string().min(1).max(4096),
+  branch: z.string().min(1).max(1024),
+  parentBranch: z.string().min(1).max(1024),
+})
+export type IssuePrCommandBody = z.infer<typeof IssuePrCommandBody>
+
+export const IssueMergeCommandBody = z.object({
+  issueId: z.string().min(1).max(512),
+  repoPath: z.string().min(1).max(4096),
+  /** Absent when the worktree was freed: the merge needs only the repository and the branch. */
+  worktreePath: z.string().min(1).max(4096).optional(),
+  branch: z.string().min(1).max(1024),
+  parentBranch: z.string().min(1).max(1024),
+  autoRebase: z.boolean(),
+})
+export type IssueMergeCommandBody = z.infer<typeof IssueMergeCommandBody>
+
+/** The most bytes of git output an issue git result keeps (the last 32 KB, `truncated`). */
+export const ISSUE_GIT_OUTPUT_MAX_BYTES = 32 * 1024
+
+/**
+ * What an issue git command reports, succeeded or failed. `output` is git's (or the GitHub
+ * CLI's) words, cut to their last 32 KB. `head`: the rebased branch's commit. `prUrl`: the pull
+ * request, `prExisted` when it was there already. `landedSha`: the commit the parent branch now
+ * holds; `alreadyLanded` when the branch was in the parent before the merge. `rebased` and
+ * `rebaseSkipped`: whether the merge rebased first, and why not. `currentBranch`: the branch the
+ * repository's own folder is on when it is not the parent. `lockFile`: a git lock file a restart
+ * check found left behind (never deleted).
+ */
+export const IssueGitCommandResult = z.object({
+  output: z
+    .string()
+    .max(ISSUE_GIT_OUTPUT_MAX_BYTES * 2)
+    .optional(),
+  truncated: z.literal(true).optional(),
+  head: z.string().max(128).optional(),
+  prUrl: z.string().max(2048).optional(),
+  prExisted: z.literal(true).optional(),
+  landedSha: z.string().max(128).optional(),
+  alreadyLanded: z.literal(true).optional(),
+  rebased: z.boolean().optional(),
+  rebaseSkipped: z.enum(['off', 'no-worktree', 'worktree-missing']).optional(),
+  currentBranch: z.string().max(1024).optional(),
+  lockFile: z.string().max(4096).optional(),
+})
+export type IssueGitCommandResult = z.infer<typeof IssueGitCommandResult>
 
 /** The largest text a `file.write` command saves, in bytes of its UTF-8. */
 export const FILE_WRITE_MAX_BYTES = 10 * 1024 * 1024
