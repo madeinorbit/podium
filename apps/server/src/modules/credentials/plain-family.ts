@@ -19,6 +19,8 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
     get health() {
       return state.modules.credentialHealth
     },
+    // Rows only (POD-8361): a renewal's notices and its sessions' restarts, in any process.
+    renewal: state.services.credentialRenewal,
     // Rows only: an unshare's stops are saved in its own transaction, in any process (POD-8188).
     stops: new DurableStops({ store: state.store }),
     // Rows only (POD-8189): a sign-in with ChatGPT and its machine's listener, in any process.

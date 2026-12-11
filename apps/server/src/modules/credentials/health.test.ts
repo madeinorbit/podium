@@ -3,7 +3,8 @@
  *
  * The handlers run over a real store and vault; the provider, the inbox and the
  * running sessions are fakes behind the health service's ports. Each describe
- * names the acceptance item it is evidence for. Every planted secret is
+ * names the acceptance item it is evidence for. A renewal's restarts are rows
+ * (`renewal.test.ts`). Every planted secret is
  * obviously fake, and each search for one first proves it can find it.
  */
 
@@ -43,6 +44,7 @@ import {
   type SessionStanding,
 } from './health'
 import type { Placements } from './placements'
+import { composeCredentialRenewal } from './renewal'
 import { withSecret } from './vault'
 
 const OWNER = asUserId('user:health-owner')
@@ -211,6 +213,7 @@ async function setup(opts: { now?: number } = {}) {
     store,
     callerUserId,
     health,
+    renewal: composeCredentialRenewal({ store, notices: notices.port, now: () => now }),
     stops: new DurableStops({ store }),
   })
   const handlers = CREDENTIAL_COMMANDS_TRPC
@@ -446,39 +449,6 @@ describe('acceptance 5: renew', () => {
     expect(await withSecret(f.store, credentialId, async (s) => s)).toBe(RENEWED)
     expect(f.notices.resolved).toContain(attentionNoticeKey(credentialId))
     expect(f.notices.open.has(attentionNoticeKey(credentialId))).toBe(false)
-  })
-
-  it('two sessions on the old secret restart with resume at their turn boundary; a turn in progress is not interrupted', async () => {
-    const f = await setup()
-    const { credentialId } = await f.add(GOOD)
-    const idle = asSessionId('ses_renew_idle')
-    const busy = asSessionId('ses_renew_busy')
-    f.sessions.on[credentialId] = [idle, busy]
-    f.sessions.standing.set(idle, 'between-turns')
-    f.sessions.standing.set(busy, 'in-turn')
-    await f.handlers.renew.handler(f.state(), { credentialId, secret: RENEWED })
-    // Between turns: restarted now. Mid-turn: left alone, waiting.
-    expect(f.sessions.restarted).toEqual([idle])
-    expect(f.health.waitingFor(busy)).toBe('restart')
-    // Its turn ends: now it restarts, once.
-    f.sessions.standing.set(busy, 'between-turns')
-    await f.health.onTurnBoundary(busy, credentialId)
-    await f.health.onTurnBoundary(busy, credentialId)
-    expect(f.sessions.restarted).toEqual([idle, busy])
-    expect(f.health.waitingFor(busy)).toBeUndefined()
-  })
-
-  it('a session whose next turn began before the restart keeps waiting for that turn to end', async () => {
-    const f = await setup()
-    const { credentialId } = await f.add(GOOD)
-    const racing = asSessionId('ses_renew_racing')
-    f.sessions.on[credentialId] = [racing]
-    f.sessions.standing.set(racing, 'in-turn')
-    await f.handlers.renew.handler(f.state(), { credentialId, secret: RENEWED })
-    // The boundary arrives, but a new turn opened before the restart could run.
-    await f.health.onTurnBoundary(racing, credentialId)
-    expect(f.sessions.restarted).toEqual([])
-    expect(f.health.waitingFor(racing)).toBe('restart')
   })
 })
 

@@ -1347,6 +1347,7 @@ describe('after the daemon reconnects (Task 5)', () => {
           store,
           callerUserId,
           health: reg.modules.credentialHealth,
+          renewal: reg.services.credentialRenewal,
           stops: new DurableStops({ store }),
         }) as const
       const sessionOf = async (ownerUserId: UserId, credentialId: CredentialId) => {

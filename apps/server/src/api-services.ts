@@ -80,6 +80,7 @@ import {
   composeChatgptSignIn,
 } from './modules/credentials/chatgpt-plan/service'
 import { credentialIdForRef } from './modules/credentials/credential-ref'
+import { type CredentialRenewal, composeCredentialRenewal } from './modules/credentials/renewal'
 import { awaitEffectSettled } from './modules/effects/await'
 import { withDeclaredPublication } from './modules/effects/declared-kinds'
 import { effectKinds } from './modules/effects/kind-table'
@@ -371,6 +372,11 @@ export interface ApiServices {
    * and the status, from rows; the machine process applies a relayed return through it.
    */
   readonly chatgptSignIn: ChatgptSignInFlow
+  /**
+   * What follows a renewal (POD-8361): its notices resolve and each running session on it gets
+   * one `session.run` restart, from rows; the machine process hands the restarts over.
+   */
+  readonly credentialRenewal: CredentialRenewal
   readonly shellImageUploads: ShellImageUploads
   readonly issues: IssueService
   /**
@@ -675,6 +681,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const notices = new NoticeService({
     notices: store.notices,
     now: () => new Date(now()).toISOString(),
+  })
+  // WHAT FOLLOWS A RENEWAL (POD-8361): rows only. The notices it resolves are the server's own
+  // writes, set off by a plain command (a renew, a ChatGPT sign-in again).
+  const credentialRenewal = composeCredentialRenewal({
+    store,
+    now,
+    notices: {
+      resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
+    },
   })
   const personMemory = new PersonMemoryService({
     facts: store.personMemory,
@@ -1894,25 +1909,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     updateTarget: {
       refreshTarget: async (channel) => await ports.updateTarget.call.refreshTarget(channel),
     },
+    credentialRenewal,
     chatgptSignIn: composeChatgptSignIn({
       store,
       now,
       fetch: parts.credentialProviderFetch,
-      // The saved credential stands either way: a process without the machine role cannot restart
-      // its running sessions (`credentialRenewals`, owner POD-8106), and says so.
-      afterRenew: async (record) => {
-        try {
-          await ports.credentialRenewals.call.afterRenew(record)
-        } catch (err) {
-          if (!(err instanceof MachineRoleRequired)) throw err
-          log.warn(
-            'a ChatGPT credential signed in again; its running sessions keep the old tokens',
-            {
-              credentialId: record.id,
-            },
-          )
-        }
-      },
+      // A sign-in again to an existing credential: the provider issued the tokens.
+      afterRenew: async (record) =>
+        await credentialRenewal.afterRenew(record, { providerChecked: true }),
     }),
   }
   assembled = services

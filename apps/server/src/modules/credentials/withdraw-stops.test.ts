@@ -82,7 +82,13 @@ function stateOf(callerUserId: UserId): CredentialsState {
       inputReleased: () => {},
     },
   })
-  return { store, callerUserId, health, stops: new DurableStops({ store }) }
+  return {
+    store,
+    callerUserId,
+    health,
+    renewal: undefined as never,
+    stops: new DurableStops({ store }),
+  }
 }
 
 async function credential(ownerUserId: UserId, label: string): Promise<CredentialId> {

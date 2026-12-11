@@ -814,6 +814,9 @@ process.on('message', (command: CoreTestCommand) => {
       ...(command.row.credentialId
         ? { credentialId: asCredentialId(command.row.credentialId) }
         : {}),
+      ...(command.row.requestedDriverId
+        ? { requestedDriverId: command.row.requestedDriverId }
+        : {}),
     })
     return null
   }

@@ -49,6 +49,7 @@ import { pastedIdentity } from './fingerprint'
 import type { CredentialHealth } from './health'
 import { CREDENTIAL_RESOURCE_KIND, type CredentialAccessLevel, mayUse } from './may-use'
 import { type NativeLoginState, useOnMyMachines } from './native-login-actions'
+import type { CredentialRenewal } from './renewal'
 import type { CodexServerAiMarker } from './server-ai-status'
 import { SignInRefused as HomeSignInRefused } from './sign-in'
 import { cancelSignIn, startSignIn } from './sign-in-attempts'
@@ -62,8 +63,10 @@ export type { CredentialsStore }
 export interface CredentialsState {
   readonly store: CredentialsStore
   readonly callerUserId: UserId
-  /** Verification, renewal follow-up, removal everywhere and share notices (Task 13). */
+  /** Verification, removal everywhere and share notices (Task 13). */
   readonly health: CredentialHealth
+  /** What follows a renewal: its notices and its sessions' restarts, rows only (POD-8361). */
+  readonly renewal: CredentialRenewal
   /**
    * The stops of the sessions a withdrawn grant or machine ends (POD-7591), judged from their
    * rows and saved in the withdrawing write's own transaction (POD-8188): any process serves it.
@@ -323,7 +326,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
         await state.store.credentials.setExpiresAt(record.id, verified.expiresAt)
       if (record.status !== 'ok') await state.store.credentials.setStatus(record.id, 'ok')
       await event(state, { kind: 'renew', credentialId: record.id, detail: `version ${stored}` })
-      await state.health.afterRenew(record, verified)
+      await state.renewal.afterRenew(record, verified)
       return { ok: true as const }
     }) satisfies CredentialHandler<In<'renew'>, unknown>,
   },

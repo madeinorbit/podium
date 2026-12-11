@@ -185,6 +185,8 @@ export type CoreSessionRowOp =
         issueId?: string
         /** The sign-in it runs on (POD-8188). */
         credentialId?: string
+        /** The driver it asks for (POD-8361: Codex on a ChatGPT plan runs `codex-app-server`). */
+        requestedDriverId?: string
       }
     }
   | { op: 'read'; sessionId: string }

@@ -17,6 +17,8 @@
  *  - RENEW: the same id and the next version; the notices resolve, the status
  *    returns to `ok`, and every session that holds the old secret restarts with
  *    resume at its next turn boundary. A turn in progress is never interrupted.
+ *    What follows a renewal is rows only, in any process (`renewal.ts`); here is
+ *    only the wait of a restart the daemon found in a turn.
  *  - REMOVE EVERYWHERE: the secrets go, the record becomes `revoked`, each
  *    placement is removed (or stays `removal-pending` until its machine
  *    confirms), and each session still running on it is stopped at once, its
@@ -572,26 +574,6 @@ export class CredentialHealth {
   }
 
   /**
-   * After a renewal is stored: its notices resolve, any limit is cleared, and
-   * every running session on it restarts with resume at its next turn boundary
-   * (now, when it is between turns). The renew event itself is the command's.
-   */
-  async afterRenew(
-    record: Pick<CredentialRecord, 'id'>,
-    verification: { providerChecked: boolean },
-  ): Promise<void> {
-    await this.store.credentials.setLimitReachedUntil(record.id, null)
-    if (verification.providerChecked) await this.markVerified(record.id)
-    await this.safeResolve(attentionNoticeKey(record.id))
-    await this.safeResolve(expiringNoticeKey(record.id))
-    for (const sessionId of await this.sessions.liveSessionIds(record.id)) {
-      if (this.stopWaits(sessionId)) continue
-      this.restarts.add(sessionId)
-      await this.actIfBetweenTurns(sessionId)
-    }
-  }
-
-  /**
    * Remove everywhere (§8): secrets deleted and the record `revoked`, its grants
    * gone, every placement's removal a machine command (POD-8075), every running
    * session flagged and stopped at once, its turn cut (POD-7591), and the event.
@@ -760,8 +742,8 @@ export class CredentialHealth {
    * Restart one session with resume at its next turn boundary (now, when it is
    * between turns), so that it starts again on freshly delivered access. A
    * stop already waiting wins. Used to hand a running Codex engine a new
-   * ChatGPT plan token before the one it holds runs out (epic Task 15); the
-   * same path `afterRenew` takes for every session on a renewed credential.
+   * ChatGPT plan token before the one it holds runs out (epic Task 15), and by a
+   * renewal's restart that its daemon found in a turn (`renewal.ts`).
    * Answers what the restart said when it was asked for now; nothing when it waits (for the
    * turn's end, or behind a stop) or there was nothing to restart.
    */

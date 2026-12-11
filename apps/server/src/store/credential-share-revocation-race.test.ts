@@ -47,6 +47,7 @@ const as = (store: SessionStore, callerUserId: UserId): CredentialsState => ({
   store,
   callerUserId,
   health,
+  renewal: undefined as never,
   stops: new DurableStops({ store }),
 })
 

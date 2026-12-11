@@ -2467,7 +2467,7 @@ export class SessionRegistry {
     const pendingUploads = data.services.pendingUploads
 
     // Sign in with ChatGPT and its keeper (§11). DEFERRED READ: health is built below.
-    const planHealth = new LifecyclePort<Pick<CredentialHealth, 'noteFailure' | 'afterRenew'>>(
+    const planHealth = new LifecyclePort<Pick<CredentialHealth, 'noteFailure'>>(
       'credential plan health',
     )
     const chatgptPlan = composeChatgptPlan({
@@ -3720,12 +3720,6 @@ export class SessionRegistry {
           },
           input,
         ),
-    })
-    // A sign-in with ChatGPT again to an existing credential (POD-8189's sign-in, in any process):
-    // its notices resolve and its running sessions restart, here.
-    ports.credentialRenewals.bind({
-      afterRenew: async (record) =>
-        await planHealth.read().afterRenew(record, { providerChecked: true }),
     })
     ports.updateTarget.bind({
       refreshTarget: async (channel) => await channelTargets.refreshTarget(channel),

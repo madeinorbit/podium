@@ -172,7 +172,7 @@ export class ChatgptSignInFlow {
 /**
  * The sign-in for a workspace's api services: its store, this server's host id, OpenAI (tests
  * pass a fake), and what follows a sign-in again to an existing credential (`afterRenew`: its
- * notices resolve and its running sessions restart, the machine process's today).
+ * notices resolve and its running sessions restart, rows only: `renewal.ts`).
  */
 export function composeChatgptSignIn(deps: {
   store: SessionStore

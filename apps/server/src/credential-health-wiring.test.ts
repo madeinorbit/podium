@@ -75,7 +75,7 @@ describe('the bound session port inside a credential command', () => {
       expect.objectContaining({ kind: 'credential-attention', recipientUserId: alice }),
     ])
     await withPlainCommand('credentials.renew', async () => {
-      await health.afterRenew(record, { providerChecked: true })
+      await registry.services.credentialRenewal.afterRenew(record, { providerChecked: true })
     })
     expect(await open()).toEqual([])
   })
