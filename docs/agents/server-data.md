@@ -198,6 +198,41 @@ The mutation receipt is the first guard built this way. `MutationLedger.apply` (
 
 Credential identity binding follows the same rule (POD-8111). `bindHomeLogin` and the default-home branch of `recordFoundLogins` read the owner's existing credential inside `store.transact`, then bind or insert it with its placements and audit event. Both run after an inventory report commits, in the machine process. Concurrent reports, including a link hand-over between service instances, find the first credential and attach to it or create nothing. No process-local identity queue or new uniqueness index is needed.
 
+### Follow-up work that must not be lost
+
+Some writes cause more work: a close parks the closer's sessions and frees the worktree. If the
+process that made the write runs the follow-up after the commit, from memory, a restart right
+after the commit loses it, and two processes can run it at once (POD-8114).
+
+- **First choice: write the follow-up in the reason's transaction.** When the follow-up is rows
+  and machine commands only, write them in the same transaction as the reason. The issue close is
+  the example: `IssueCrud.update`'s `afterWrite` calls `IssueSessionRows.stopClosedIssue` on the
+  close's own writer. That call parks each running session of the closer (its row and its
+  `session.park` command) and asks "free if unused" for the worktree. The close and its parks
+  commit together or not at all. A second close reads the issue already closed and parks
+  nothing. A machine process delivers the stored commands; no process keeps a tail of its own.
+- **Otherwise, a job keyed by what must not run twice at once.** Use a job when the follow-up
+  needs a call outside the database (a machine query, a provider, the file store), or more work
+  than one transaction should hold. Declare the kind (`defineJobKind`, a refs file, a line in
+  `server-kinds.ts`). Schedule it inside the transaction that creates the reason
+  (`scheduleJob(database, KIND, { workspaceId, key })`). The job row then exists exactly when the
+  reason committed.
+- **The handler reads the row again first.** When the reason is gone, it does nothing. Every
+  write it makes is safe to repeat.
+- **What the job guarantees:** one holder per key; a reason that arrives during a run makes the
+  job run once more; a dead holder's row is due again after `holdMs`. **Not guaranteed:** that
+  the handler runs only once.
+- **Bound each run.** A kind that is not `held` must end inside its hold: say what bounds a run
+  (`maxItems`, and `'more'` only while work remains).
+- **Keep the payload replaceable.** A later schedule replaces the payload, so put nothing in it
+  that a later reason may not overwrite. Read it from the row the reason changed (the close's
+  `closedByUserId`, not a "closed by" argument).
+
+Tests: the scenario `issues.close-park` (`test-support/issue-close-scenarios.ts`) runs the real
+`issues.close` request in two `api` processes at once. `modules/issues/close-parks-once.test.ts`
+covers a repeat, a rolled-back close, a new instance, a second closer, 30 sessions, and two
+workspaces.
+
 ### An effect outside the database, one at a time
 
 A call to a provider, a machine or the file store cannot run inside the write transaction, so the

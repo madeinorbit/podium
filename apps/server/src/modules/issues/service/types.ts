@@ -383,15 +383,15 @@ export interface IssueDeps {
   complete?(i: CompleteInput): Promise<CompleteResult>
   linearSearch?(key: string, q: string): Promise<LinearIssue[]>
   /**
-   * Fired after a durable closed-predicate flip so session teardown can begin.
+   * Called on a closed-predicate flip, inside the close's transaction (`update`'s
+   * `afterWrite`), so the close and its session stops commit together or not at all.
    *
    * PROMISE-TYPED BECAUSE IT WRITES THE STORE [POD-3820]: the composition root
-   * wires it to `stopClosedIssue`, which reads the issue back and stops its
-   * sessions. Typed `=> void` that `async` wiring
-   * was assignable anyway and the close dropped the promise mid-span — the
-   * POD-3802 shape. Awaited at the call site now; the cleanup itself still
-   * defers its own tail past the commit, so the close does not wait on worktree
-   * work.
+   * wires it to `stopClosedIssue`, which reads the issue back and parks the
+   * closer's sessions by row, with their park commands and the worktree's "free if
+   * unused" (POD-8156). Nothing runs after the commit and no process keeps a tail,
+   * so a restart right after the close loses nothing, and a second close reads the
+   * issue closed and stops nothing (POD-8114). The close asks no machine anything.
    */
   onIssueClosed?(input: {
     /** The close's own writer: the stop joins its transaction (POD-8156). */
