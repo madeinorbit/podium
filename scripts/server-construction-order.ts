@@ -226,7 +226,7 @@ function auditConstructorBody(
   const steps: AssemblyStep[] = declarations.map((declaration, index) => {
     const dependencies = new Set<string>()
     const deferredServiceClosures = new Set<string>()
-    const visit = (node: ts.Node): void => {
+    const visit = (node: ts.Node, deferred: boolean): void => {
       if (ts.isTypeNode(node)) return
       if (
         ts.isArrowFunction(node) &&
@@ -237,11 +237,17 @@ function auditConstructorBody(
         deferredServiceClosures.add(node.body.text)
       }
       if (ts.isIdentifier(node) && !isPropertyName(node) && positions.has(node.text)) {
-        dependencies.add(node.text)
+        // Where thunks are allowed, a LATER declaration read inside a closure or getter is
+        // late-bound on purpose (startServer's `serverProcess.children` getter, whose
+        // InstallationChildren takes serverProcess): it runs after the whole body, so it
+        // is no wiring-time dependency. An earlier one is listed as before.
+        const later = (positions.get(node.text) ?? -1) > index
+        if (!(deferred && later && !banDeferredClosures)) dependencies.add(node.text)
       }
-      ts.forEachChild(node, visit)
+      const nowDeferred = deferred || isDeferringFunction(node)
+      ts.forEachChild(node, (child) => visit(child, nowDeferred))
     }
-    if (declaration.node.initializer) visit(declaration.node.initializer)
+    if (declaration.node.initializer) visit(declaration.node.initializer, false)
     dependencies.delete(declaration.name)
     const future = [...dependencies].filter(
       (dependency) => (positions.get(dependency) ?? -1) > index,

@@ -58,6 +58,40 @@ describe('server construction order audit', () => {
   })
 })
 
+const SERVER_PATH = resolve(import.meta.dirname, '../apps/server/src/server.ts')
+
+const startServer = (body: string): string => `
+export async function startServer(): Promise<void> {
+${body}
+}
+`
+
+describe('construction order where late binding is allowed', () => {
+  it('allows a later declaration read inside a getter, as serverProcess.children is', () => {
+    const audit = auditConstructionSource(
+      startServer(`  const config = {}
+  const serverProcess = { config, get children() { return children } }
+  const children = { serverProcess }`),
+      SERVER_PATH,
+    )
+    expect(audit.steps.map((step) => [step.name, step.dependencies])).toEqual([
+      ['config', []],
+      ['serverProcess', ['config']],
+      ['children', ['serverProcess']],
+    ])
+  })
+
+  it('still rejects an eager read of a later declaration', () => {
+    expect(() =>
+      auditConstructionSource(
+        startServer(`  const serverProcess = { children }
+  const children = {}`),
+        SERVER_PATH,
+      ),
+    ).toThrow('serverProcess at line 3 depends on later service(s): children')
+  })
+})
+
 const WIRING_PATH = resolve(
   import.meta.dirname,
   '../apps/server/src/modules/sessions/session-wiring.ts',
