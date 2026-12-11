@@ -9,7 +9,8 @@ describe('saved context use in the client', () => {
     const f = sessionContextFixture()
     try {
       expect(f.model.contextPercent).toBeUndefined()
-      f.live.live.applyTopic('session.contextUse', 's1', knownReading(value, at))
+      // Received a minute after it was measured: the age reads the observation time.
+      f.live.live.applyTopic('session.contextUse', 's1', knownReading(value, at + 60_000, at))
       expect(f.model.contextPercent).toBe(42)
       expect(f.model.contextUsagePercent).toBe(42)
       expect(f.model.contextState).toBe('stale')
@@ -37,6 +38,37 @@ describe('saved context use in the client', () => {
       f.live.online('m1', false)
       expect(f.model.contextPercent).toBeUndefined()
       expect(f.model.contextLastAt).toBeUndefined()
+    } finally {
+      f.pool.dispose()
+    }
+  })
+  it('a known value that goes pending keeps its observation time as lastAt (POD-8047)', () => {
+    const f = sessionContextFixture()
+    try {
+      f.live.live.applyTopic('session.contextUse', 's1', knownReading(value, at + 60_000, at))
+      // The subscription restarts: pending, no value of its own; the store carries the held one.
+      f.live.live.applyTopic('session.contextUse', 's1', unknownReading(at + 70_000))
+      expect(f.live.live.readingsOf('session.contextUse').get('s1')).toMatchObject({
+        known: false,
+        last: value,
+        lastAt: at,
+      })
+      expect(f.model.contextLastAt).toBe(at)
+    } finally {
+      f.pool.dispose()
+    }
+  })
+  it('an offline cold start shows the cached value as last known with its observation time (POD-8047)', () => {
+    const f = sessionContextFixture()
+    try {
+      f.live.online('m1', false)
+      f.live.live.seedCachedReadings([
+        { topic: 'session.contextUse', id: 's1', value, observedAt: at },
+      ])
+      expect(f.model.contextPercent).toBe(42)
+      expect(f.model.contextProvenance).toBe('saved-measurement')
+      expect(f.model.contextLastAt).toBe(at)
+      expect(f.live.live.readingsOf('session.contextUse').get('s1')?.known).toBe(false)
     } finally {
       f.pool.dispose()
     }

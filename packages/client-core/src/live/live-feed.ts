@@ -82,7 +82,8 @@ export interface LiveFeedOptions {
 export function readingOfTopic<T>(state: TopicState<T>, now: number): Reading<T> {
   switch (state.status) {
     case 'value':
-      return knownReading(state.value, now)
+      // A saved reading's value carries its observation time (POD-8050); the disk cache keeps it.
+      return knownReading(state.value, now, state.at)
     case 'unknown':
       // A saved reading the server answers last known lands here, with its time (POD-8050).
       return unknownReading(state.since, state.last, state.lastAt)

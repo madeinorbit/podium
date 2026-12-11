@@ -58,6 +58,8 @@ export interface SideCache {
    * person's data back after it was removed (POD-6908).
    */
   seal(): void
+  /** Whether {@link seal} was called: every other writer of this person's storage asks (POD-8047). */
+  isSealed(): boolean
 }
 
 /**
@@ -129,5 +131,6 @@ export function createSideCache(init: SideCacheInit): SideCache {
     seal: () => {
       sealed = true
     },
+    isSealed: () => sealed,
   }
 }

@@ -1,5 +1,5 @@
 import type { Reading, SessionCondition, SessionFeedActivity } from '@podium/client-core/live'
-import { type LiveStore, lastValue } from '@podium/client-core/live'
+import { type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
 import {
   type IssueNavigationModel,
   issuePendingDecision,
@@ -1722,8 +1722,8 @@ export class SessionModel extends EntityModel {
   /** The saved source's observation time, used only to label historical output. */
   @lazy get contextLastAt(): number | undefined {
     if (!this.contextUsingSaved) return undefined
-    const reading = this.contextUseReading
-    return reading?.known ? reading.at : reading?.lastAt
+    // The observation time, never when this client app received it (POD-8047).
+    return lastObservedAt(this.contextUseReading)
   }
   @lazy get contextMeasuredAt(): string | undefined {
     if (this.contextUsingSaved) return this.savedContextUse?.measuredAt

@@ -40,6 +40,7 @@ import { FollowService } from '../runtime-root/services/follow-service'
 import { MarkReadService } from '../runtime-root/services/mark-read-service'
 import { NotificationService } from '../runtime-root/services/notification-service'
 import { PaneLinkService } from '../runtime-root/services/pane-link-service'
+import { ReadingCacheService } from '../runtime-root/services/reading-cache-service'
 import { TabPruningService } from '../runtime-root/services/tab-pruning-service'
 import { ViewStateService } from '../runtime-root/services/view-state-service'
 import type { FeedSinkPort, SocketHubOptions } from '../socket-transport'
@@ -172,6 +173,8 @@ export interface ClientServices {
   readonly viewState: import('./services/view-state-service').ViewStateService
   readonly notifications: import('./services/notification-service').NotificationService
   readonly draftResend: import('./services/draft-resend-service').DraftResendService
+  /** The disk cache of saved readings (POD-8047): fills the LiveStore at start, writes behind. */
+  readonly readingCache: import('./services/reading-cache-service').ReadingCacheService
 }
 
 /** The root's services. None of them is visible to components. */
@@ -566,6 +569,13 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       }),
       notifications: new NotificationService(this.services.connection.hub, this.visibility),
       draftResend: new DraftResendService(this.drafts, this.services.connection),
+      // Built here, in the constructor: it fills the LiveStore from the disk cache
+      // before any screen reads it (POD-8047).
+      readingCache: new ReadingCacheService({
+        live: this.live,
+        cache: this.replica.readingCache,
+        visibility: this.visibility,
+      }),
     }
     Object.assign(this.services, this.clientServices)
     this.urlMirror.adoptCurrent()

@@ -38,7 +38,12 @@ import type {
   WorkflowWire,
 } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
-import type { CollectionLoader, ExitKind } from '@podium/sync/replica'
+import type {
+  CachedReading,
+  CachedReadingKey,
+  CollectionLoader,
+  ExitKind,
+} from '@podium/sync/replica'
 import type { OutboxStorage } from '../outbox'
 import type { TranscriptCache } from '../transcript/contracts'
 import type { FeedCursor } from './feed'
@@ -242,6 +247,25 @@ export type ReplicaAddressedBatch =
       readonly rows: readonly { readonly kind: ReplicaKind; readonly id: string }[]
     }
 
+/**
+ * THE READING CACHE (POD-8047): the last value of every SAVED reading this client
+ * received, in the replica's own database (an object store or table beside the
+ * rows), so it is erased, expired and sealed with them. Shown only as last known;
+ * nothing is decided from it; it can be dropped at any time.
+ */
+export interface ReadingCache {
+  /** The cached readings as the replica held them when it opened: read once, before any screen. */
+  readonly loaded: readonly CachedReading[]
+  /** Whether the replica holds this record, in memory or only on disk. */
+  holds(entity: string, entityId: string): boolean
+  /**
+   * Write behind, in one transaction. Refused once the person's storage is sealed for
+   * an erase (the side cache's seal, POD-6908); the store writes a row only while its
+   * record's row is there and only over an older observation.
+   */
+  write(batch: readonly CachedReading[], removed: readonly CachedReadingKey[]): Promise<void>
+}
+
 export interface Replica {
   /** False when durable storage is unusable (private mode, quota). The replica
    *  still WORKS — the same collections, live queries, and outbox run over an
@@ -289,6 +313,9 @@ export interface Replica {
   /** This user's chat history on the device (POD-5801), in its own database.
    *  Absent where nothing is stored (tests, demo): chats then read the server. */
   readonly transcripts?: TranscriptCache
+  /** The saved readings cached beside this replica's rows (POD-8047). Absent where
+   *  nothing is stored (tests, demo): a cold start then shows no last-known reading. */
+  readonly readingCache?: ReadingCache
   /** The underlying entity collection for `kind` — the live-query seam (typed
    *  `unknown` so no implementation type leaks through the interface). */
   collection(kind: ReplicaKind): unknown

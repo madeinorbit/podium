@@ -5,8 +5,11 @@
  * go stale with time. Connection, ping and clock skew; machine online and
  * load; this account's quota and usage; this device's unsent writes.
  *
- * - Never saved. A fresh runtime starts with every reading unknown, so nothing
- *   from a previous run can be shown as current.
+ * - Never shown as current from a previous run. A fresh runtime starts with
+ *   every reading unknown. SAVED readings (POD-8050) are cached on disk beside
+ *   the replica as last-known values (POD-8047, `seedCachedReadings`): a cold
+ *   start shows them as `last` with their observation time, never as known, and
+ *   the first live value replaces them. Every other reading is never saved.
  * - Each new value replaces the old one whole (`@observableRef`, frozen maps).
  * - Unknown until the first reading. A reading that goes stale (the connection
  *   was declared lost) becomes unknown again, keeping `last` for "last seen".
@@ -28,6 +31,7 @@ import {
   type RecordDeclaration,
   type RecordLiveTopicKind,
   type RecordLiveTopicOf,
+  type SavedLiveTopic,
 } from '@podium/model'
 import type {
   AccountQuotaPayload,
@@ -43,17 +47,22 @@ import { action, type ObservableMap, observable, observableRef, runInAction } fr
 import type { OutboxDeadLetterEntry } from '../outbox'
 
 /**
- * A condition's reading (ADR 7 Amendment 2 D20). Unknown keeps the newest value it had as `last`;
- * `lastAt` is that value's observation time when the server sent one (a saved reading, POD-8050):
+ * A condition's reading (ADR 7 Amendment 2 D20). Known: `at` is when this client received the
+ * value, `observedAt` its observation time when the server sent one (a saved reading, POD-8050).
+ * Unknown keeps the newest value it had as `last`; `lastAt` is that value's observation time, for
+ * a value the server sent last known, for one that went unknown when its connection was declared
+ * lost, and for one read from the disk cache at a cold start (POD-8047). Observation times are
  * epoch milliseconds on the reporting machine's clock, so a screen that shows an age treats it as
- * approximate.
+ * approximate; an age is never taken from `since` or `at`, which are this client's.
  */
 export type Reading<T> =
-  | { readonly known: true; readonly value: T; readonly at: number }
+  | { readonly known: true; readonly value: T; readonly at: number; readonly observedAt?: number }
   | { readonly known: false; readonly last?: T; readonly lastAt?: number; readonly since: number }
 
-export const knownReading = <T>(value: T, at: number): Reading<T> =>
-  Object.freeze({ known: true, value, at })
+export const knownReading = <T>(value: T, at: number, observedAt?: number): Reading<T> =>
+  Object.freeze(
+    observedAt === undefined ? { known: true, value, at } : { known: true, value, at, observedAt },
+  )
 
 export const unknownReading = <T>(since: number, last?: T, lastAt?: number): Reading<T> =>
   Object.freeze(
@@ -67,6 +76,10 @@ export const unknownReading = <T>(since: number, last?: T, lastAt?: number): Rea
 /** The newest value a reading carries: the current one, or the last before it went unknown. */
 export const lastValue = <T>(reading: Reading<T> | undefined): T | undefined =>
   reading === undefined ? undefined : reading.known ? reading.value : reading.last
+
+/** The observation time of {@link lastValue}, when the server sent one. */
+export const lastObservedAt = (reading: Reading<unknown> | undefined): number | undefined =>
+  reading === undefined ? undefined : reading.known ? reading.observedAt : reading.lastAt
 
 /**
  * - `connecting`: no connection yet in this runtime (the first dial).
@@ -124,6 +137,17 @@ export interface LiveStoreOptions {
   readonly onActivityFeedDemand?: (watched: boolean) => void
 }
 
+/**
+ * One saved reading read from the disk cache at a cold start (POD-8047): shown as last known,
+ * with its observation time, until the first live value for its key replaces it.
+ */
+export interface CachedLiveReading {
+  readonly topic: SavedLiveTopic
+  readonly id: string
+  readonly value: unknown
+  readonly observedAt: number
+}
+
 /** One running session's entry of the activity feed (POD-8049). */
 export interface SessionFeedActivity {
   /** The fine activity time (ISO 8601, the machine's clock); null before the first. */
@@ -146,6 +170,12 @@ export type ActivityFeedFrame =
     }
   | { readonly kind: 'unknown' }
 
+const cachedKey = (topic: string, id: string): string => `${topic}\u0000${id}`
+const ACTIVITY_PREFIX = cachedKey('session.activity', '')
+/** The session id of a cached `session.activity` key; undefined for another topic. */
+const cachedActivityId = (key: string): string | undefined =>
+  key.startsWith(ACTIVITY_PREFIX) ? key.slice(ACTIVITY_PREFIX.length) : undefined
+
 const isoMs = (iso: string | null): number | undefined => {
   if (iso === null) return undefined
   const ms = Date.parse(iso)
@@ -158,7 +188,7 @@ const isoMs = (iso: string | null): number | undefined => {
  */
 const carry = <T>(held: Reading<T> | undefined, next: Reading<T>): Reading<T> =>
   !next.known && next.last === undefined && lastValue(held) !== undefined
-    ? unknownReading(next.since, lastValue(held), held && !held.known ? held.lastAt : undefined)
+    ? unknownReading(next.since, lastValue(held), lastObservedAt(held))
     : next
 
 /**
@@ -300,6 +330,11 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     { deep: false, name: 'LiveStore.sessionActivityFeed' },
   )
   private readonly activityFeedDemand
+  /**
+   * POD-8047 — the `topic\0id` keys whose reading is still the one read from the disk cache: no
+   * value from the server has replaced it yet. Read only by actions, never by a derivation.
+   */
+  private readonly cachedKeys = new Set<string>()
 
   constructor(options: LiveStoreOptions = {}) {
     super(RECORDS, options.onRecordDemand)
@@ -456,6 +491,9 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     reading: Reading<unknown> | undefined,
   ): void {
     if (this.disposed) return
+    // A pending reading keeps the cached value as `last`; anything else from the server replaces it.
+    if (reading === undefined || reading.known || reading.last !== undefined)
+      this.cachedKeys.delete(cachedKey(kind, id))
     if (this.applyRecordTopic(kind, id, reading)) return
     switch (kind) {
       case 'account.quota':
@@ -484,17 +522,27 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
         busy: entry.busy,
       })
       return entry.live
-        ? knownReading(value, now)
+        ? knownReading(value, now, isoMs(value.activityAt))
         : unknownReading(now, value, isoMs(value.activityAt))
     }
     for (const frame of frames) {
       switch (frame.kind) {
-        case 'snapshot':
+        case 'snapshot': {
           map.replace(frame.entries.map((entry) => [entry.id, readingOf(entry)] as const))
+          // A session the snapshot leaves out has no entry: a cached reading of it goes too.
+          const running = new Set(frame.entries.map((entry) => entry.id))
+          for (const key of [...this.cachedKeys]) {
+            const id = cachedActivityId(key)
+            if (id !== undefined && !running.has(id)) this.dropCachedActivity(id)
+          }
           break
+        }
         case 'update':
           for (const entry of frame.changed) map.set(entry.id, readingOf(entry))
-          for (const id of frame.removed) map.delete(id)
+          for (const id of frame.removed) {
+            map.delete(id)
+            this.dropCachedActivity(id)
+          }
           break
         case 'unknown':
           for (const [id, reading] of map) {
@@ -506,6 +554,36 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
           frame satisfies never
       }
     }
+  }
+
+  /**
+   * POD-8047 — the saved readings read from the disk cache, once, when the runtime starts: each
+   * becomes an unknown reading with its value as `last` and its observation time as `lastAt`,
+   * never known. A key that already has a reading keeps it (live always wins). A cached
+   * `session.activity` also fills the activity feed's entry, which lists read.
+   */
+  @action seedCachedReadings(rows: readonly CachedLiveReading[]): void {
+    if (this.disposed) return
+    const now = this.now()
+    for (const row of rows) {
+      const readings = this.readingsOf(row.topic) as ObservableMap<string, Reading<unknown>>
+      if (readings.has(row.id)) continue
+      readings.set(row.id, unknownReading(now, row.value, row.observedAt))
+      this.cachedKeys.add(cachedKey(row.topic, row.id))
+      if (row.topic !== 'session.activity' || this.activityFeedReadings.has(row.id)) continue
+      const { activityAt, busy } = row.value as LiveValueOf<typeof RECORDS, 'session.activity'>
+      this.activityFeedReadings.set(
+        row.id,
+        unknownReading(now, Object.freeze({ activityAt, busy }), row.observedAt),
+      )
+    }
+  }
+
+  /** A cached `session.activity` that the server's feed says has no entry: forget it. */
+  private dropCachedActivity(id: string): void {
+    const key = cachedKey('session.activity', id)
+    if (!this.cachedKeys.delete(key)) return
+    this.readingsOf('session.activity').delete(id)
   }
 
   @action setConnection(next: ConnectionCondition): void {
@@ -526,6 +604,7 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     this.usageDemand.clear()
     this.activityFeedDemand.clear()
     this.activityFeedReadings.clear()
+    this.cachedKeys.clear()
     this.quota = unknownReading(this.now())
     this.usageReading = unknownReading(this.now())
     this.outbox = EMPTY_OUTBOX
