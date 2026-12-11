@@ -54,12 +54,16 @@ async function held(cluster: Cluster, index: number, machineId: string): Promise
   })) as CredentialHeld
 }
 
-/** The two `api` processes hold nothing of the machine's credential: no connection, no link. */
+/**
+ * The two `api` processes hold nothing of the machine's credential: they build no live
+ * composition (POD-8102), so they hold no connection and no link by construction, and the
+ * question is refused as one no such process can answer.
+ */
 async function expectApiHoldsNone(cluster: Cluster, machineId: string): Promise<void> {
   for (const index of API) {
-    const state = await held(cluster, index, machineId)
-    expect(state.connections, `api process ${index} connections`).toBe(0)
-    expect(state.linked, `api process ${index} link`).toBe(false)
+    await expect(held(cluster, index, machineId), `api process ${index}`).rejects.toThrow(
+      'holds no live composition',
+    )
   }
 }
 
