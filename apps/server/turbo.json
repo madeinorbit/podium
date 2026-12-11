@@ -2280,6 +2280,7 @@
         "src/modules/messages/handlers/projections.ts",
         "src/modules/messages/handlers/reply.ts",
         "src/modules/messages/handlers/send.ts",
+        "src/modules/messages/handlers/spawn-agent.test.ts",
         "src/modules/messages/handlers/spawn-agent.ts",
         "src/modules/messages/mail-path.test.ts",
         "src/modules/messages/mailbox.ts",

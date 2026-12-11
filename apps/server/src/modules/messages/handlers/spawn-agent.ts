@@ -280,7 +280,7 @@ function spawnedEvent(
   }
 }
 
-/** A stored issue model/effort as a launch pick: `auto` (or empty) is no pick. */
+/** A stored issue agent/model/effort as a launch pick: `auto` (or empty) is no pick. */
 function stored(value: string | null | undefined): string | undefined {
   return value && value !== 'auto' ? value : undefined
 }
@@ -446,7 +446,9 @@ async function planSpawn(
   // filtered by it; SessionStart resolves the profile's first usable candidate.
   // A pinned step's pick is already made, and is passed on as it is.
   const harness =
-    step?.agentKind ?? input.harness ?? (input.agentProfile ? undefined : issue.defaultAgent)
+    step?.agentKind ??
+    input.harness ??
+    (input.agentProfile ? undefined : stored(issue.defaultAgent))
   // The issue's stored model/effort come with its harness pick (POD-7363), as on
   // `issue start` and spawn-on-wake: a spawn that names neither runs what the
   // issue says, not the harness default. Not under an explicit --profile (it
