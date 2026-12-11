@@ -364,6 +364,26 @@ describe('with no daemon to run it, the old command takes the record path and th
     await recorded('addShell', issue.id)
   })
 
+  it('creates a session on no machine but the pinned one: a refused start none, a shell one there', async () => {
+    const o = await makeOracle()
+    const issue = await pinnedAway(o, 'nowhere else', true)
+    const all = async () => await o.store.sessions.sessionsUnderPath('/')
+    const before = new Set((await all()).map((row) => row.id))
+    const created = async () =>
+      (await all())
+        .filter((row) => !before.has(row.id))
+        .map((row) => ({ agentKind: row.agentKind, machineId: row.machineId }))
+
+    await expect(o.call.issues.start({ id: issue.id })).rejects.toThrow(
+      `machine ${OFFLINE} has no advertised`,
+    )
+    expect(await created()).toEqual([])
+
+    // The canary: an accepted command's session is seen, and it is on the pinned machine.
+    await o.call.issues.addShell({ id: issue.id })
+    expect(await created()).toEqual([{ agentKind: 'shell', machineId: OFFLINE }])
+  })
+
   it('a start of an already-started issue stays a no-op: its projection', async () => {
     const o = await makeOracle()
     const issue = await pinnedAway(o, 'started away', true)
