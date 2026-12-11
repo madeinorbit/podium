@@ -1805,9 +1805,10 @@ describe('the update operation', () => {
 
   it('gives two concurrent starts one operation id', async () => {
     const { registry, caller } = await behindHarness({ requestCoordinatorRestart: () => {} })
+    // Either record may be the one that runs first; the other joins its operation.
     const [first, second] = await Promise.all([caller.updates.start(), caller.updates.start()])
     expect(second.operationId).toBe(first.operationId)
-    expect(second.alreadyRunning).toBe(true)
+    expect([first.alreadyRunning, second.alreadyRunning].sort()).toEqual([false, true])
     expect(await caller.operations.history({ kind: 'update' })).toHaveLength(1)
     await registry.dispose()
   })
@@ -1834,11 +1835,16 @@ describe('the update operation', () => {
 
   it('starts from a server.update effect record that every device reads on the feed (POD-6358)', async () => {
     const { registry, caller } = await behindHarness({ requestCoordinatorRestart: () => {} })
-    // Two presses at once: two records, one operation, named after the first.
-    const [started, again] = await Promise.all([caller.updates.start(), caller.updates.start()])
+    // Two presses at once: two records, one operation, named after the record that ran first
+    // (either may: they are claimed in the order the runner sees them).
+    const both = await Promise.all([caller.updates.start(), caller.updates.start()])
+    expect(both.map((answer) => answer.alreadyRunning).sort()).toEqual([false, true])
+    const started = both.find((answer) => !answer.alreadyRunning)!
     expect(started.operationId).toMatch(/^op_eff_/)
-    expect(again.operationId).toBe(started.operationId)
-    expect(again.alreadyRunning).toBe(true)
+    expect(both.map((answer) => answer.operationId)).toEqual([
+      started.operationId,
+      started.operationId,
+    ])
     const recordId = started.operationId.replace(/^op_/, '')
     const record = await registry.sessionStore.effects.get(recordId)
     expect(record).toMatchObject({

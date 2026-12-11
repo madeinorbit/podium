@@ -331,6 +331,25 @@ describe('operations (modules/operations/store.ts)', () => {
     expect((await ops.approvedTarget('dev'))?.version).toBe(`${tag}-2`)
   })
 
+  it.each(TAGS)('a cleanup pending in %s schedules its own operations.cleanup job', async (tag) => {
+    // The write that first leaves a finished operation's cleanup pending schedules the retry
+    // job (POD-8127) in the same transaction, in its own workspace only.
+    await stores[tag].operations.update(
+      operation(tag, 'live', {
+        state: 'canceled',
+        finishedAt: 2000,
+        updatedAt: 2000,
+        details: { cleanup: { status: 'pending' } },
+      }),
+    )
+    expect(await stores[tag].database.jobs.get(WS[tag], 'operations.cleanup', '')).toMatchObject({
+      kind: 'operations.cleanup',
+    })
+    expect(
+      await stores[tag].database.jobs.get(WS[other(tag)], 'operations.cleanup', ''),
+    ).toBeUndefined()
+  })
+
   it.each(TAGS)('a group held in the other workspace is free in %s', async (tag) => {
     const ops = stores[tag].operations
     // The other's live `lifecycle` operation, of the same id, does not hold this workspace's
