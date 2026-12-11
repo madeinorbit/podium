@@ -412,9 +412,10 @@ describe('POD-98 git-state service wiring', () => {
     }
   })
 
-  it('runs one trailing probe for attribution recorded during an active refresh', async () => {
-    const sessions: SessionMeta[] = []
-    const { svc, repoOp, broadcast } = await harness(sessions, {})
+  // POD-8188: no in-flight map and no timer. A refresh asked while another runs probes again;
+  // each saves its own answer, and the one saved last stands.
+  it('probes again for a refresh asked while another runs; the answer saved last stands', async () => {
+    const { svc, repoOp } = await harness([], {})
     const id = (
       await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/repo',
@@ -422,7 +423,6 @@ describe('POD-98 git-state service wiring', () => {
         startNow: false,
       })
     ).id
-    sessions.push(member(asSessionId('sess-1'), id))
     let releaseStatus!: () => void
     const statusGate = new Promise<void>((resolve) => {
       releaseStatus = resolve
@@ -431,42 +431,27 @@ describe('POD-98 git-state service wiring', () => {
     repoOp.mockImplementation(async (op: string) => {
       if (op === 'statusProbe') {
         statusCalls += 1
-        if (statusCalls === 1) await statusGate
-        return { ok: true, output: '## main' }
-      }
-      if (op === 'logIssueCommits') {
-        return statusCalls >= 2 ? { ok: true, output: 'late-sha' } : { ok: true, output: '' }
+        const call = statusCalls
+        if (call === 1) await statusGate
+        // The first probe, held, finds a file changed since the second one looked.
+        return { ok: true, output: call === 1 ? '## main\n M apps/late.ts' : '## main' }
       }
       return { ok: false, output: '' }
     })
-    broadcast.mockClear()
 
-    const initial = svc.gitWorkflow.refreshGitState(id, '/repo')
-    for (let i = 0; i < 50 && statusCalls === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1))
-    }
-    expect(statusCalls).toBe(1)
-    const recorded = svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {
-      commits: ['late-sha'],
-    })
-    // Recording finds the session's issue in the database (POD-6194): wait until
-    // it has asked the active refresh for a trailing probe, which is the case
-    // under test, before the probe settles.
-    const refreshes = (
-      svc.gitWorkflow as unknown as { gitRefreshes: Map<string, { rerun: boolean }> }
-    ).gitRefreshes
-    await vi.waitFor(() => expect(refreshes.get(id)?.rerun).toBe(true))
-    releaseStatus()
-    await initial
-    await recorded
-
+    const first = svc.gitWorkflow.refreshGitState(id, '/repo')
+    await vi.waitFor(() => expect(statusCalls).toBe(1))
+    // Asked while the first runs: it probes at once, and saves its answer.
+    await svc.gitWorkflow.refreshGitState(id, '/repo')
     expect(statusCalls).toBe(2)
+    const second = (await svc.reports.get(id))?.gitState
+    expect(second).toBeDefined()
+    releaseStatus()
+    await first
+
     expect(repoOp).toHaveBeenCalledTimes(8)
-    expect((await svc.reports.get(id))?.gitState?.commits).toEqual(['late-sha'])
-    // The observation carries the trailing probe's result in one targeted update.
-    expect(broadcast.mock.calls.map(([row]) => [row.entity, row.id, row.op])).toEqual([
-      ['issueGitState', id, 'upsert'],
-    ])
+    // The first answered last: its answer is the one saved.
+    expect((await svc.reports.get(id))?.gitState).not.toEqual(second)
   })
 
   it('drops archived sessions from file attribution but retains marked commits', async () => {

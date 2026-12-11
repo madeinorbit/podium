@@ -908,9 +908,8 @@ export class IssueGitWorkflowModule {
     // operator who pressed merge sees the "ready to merge" chip go rather than
     // watching it outlive the merge until the next watch tick. Siblings whose
     // own counts moved are the watch's job, not this action's.
-    // After the commit, not inside the span: the probe opens with a 10ms
-    // timer whose callback inherits this scope, and a span that has closed by
-    // then refuses every read the probe makes [POD-3806].
+    // After the commit, not inside the span: the probe is a machine query, and a span that
+    // has closed by its answer refuses every read the probe makes [POD-3806].
     afterCommit(() => {
       void this.refreshGitState(id).catch(() => {})
     }, 'issue-git-state-landed')
@@ -1342,10 +1341,6 @@ export class IssueGitWorkflowModule {
   // touched-path capture. Commit attribution uses that daemon HEAD-delta ledger
   // only for private worktrees; shared checkout counts come from issue markers
   // in history because another session can advance HEAD inside the bracket.
-  private gitRefreshes = new Map<
-    string,
-    { promise: Promise<void>; rerun: boolean; fallbackCwd?: string }
-  >()
   private gitCommitsBySession = new Map<string, string[]>()
   private gitTouchedBySession = new Map<string, Set<string>>()
 
@@ -1454,41 +1449,19 @@ export class IssueGitWorkflowModule {
     return row ? { row, sess } : null
   }
 
-  /** Queue a checkout probe. Requests arriving in the same short window share
-   * one probe; requests arriving while it runs share one trailing probe, so a
-   * late attribution update is never dropped. Scheduling happens before any
-   * list/Git work, keeping daemon hooks and turn-end handlers fire-and-forget. */
+  /**
+   * Probe the issue's checkout once and save what it answered (POD-8188). One machine query
+   * (`gitState`, POD-8025), asked through this process's link or its holder, so any process
+   * runs it; nothing here is kept between calls, and no timer waits. A refresh asked while
+   * another runs asks again: each saves its own answer, and the save that comes last stands.
+   * A failed probe saves nothing and leaves the last state.
+   */
   async refreshGitState(id: string, fallbackCwd?: string): Promise<void> {
-    const active = this.gitRefreshes.get(id)
-    if (active) {
-      active.rerun = true
-      active.fallbackCwd ??= fallbackCwd
-      return active.promise
-    }
-    const refresh = {
-      rerun: false,
-      fallbackCwd,
-      promise: Promise.resolve(),
-    }
-    refresh.promise = (async () => {
-      let observation: { state: IssueGitState; landedAt: string | null } | undefined
-      do {
-        // Coalesce rapid daemon messages/turn-end edges before starting four
-        // read-only repo operations. A request during the probe flips rerun and
-        // is folded into exactly one trailing pass.
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        refresh.rerun = false
-        observation = (await this.probeGitStateOnce(id, refresh.fallbackCwd)) ?? observation
-      } while (refresh.rerun)
-      if (observation) await this.store.setGitState(id, observation.state, observation.landedAt)
-    })().finally(() => {
-      if (this.gitRefreshes.get(id) === refresh) this.gitRefreshes.delete(id)
-    })
-    this.gitRefreshes.set(id, refresh)
-    return refresh.promise
+    const observation = await this.probeGitStateOnce(id, fallbackCwd)
+    if (observation) await this.store.setGitState(id, observation.state, observation.landedAt)
   }
 
-  /** Run one coalesced probe and retain its issue's final state for publication. */
+  /** Run one probe; its answer, or nothing when the probe failed or the issue moved on. */
   private async probeGitStateOnce(
     id: string,
     fallbackCwd?: string,
@@ -1506,8 +1479,7 @@ export class IssueGitWorkflowModule {
     const cwd = row.worktreePath ?? fallbackCwd
     if (!cwd) return undefined
     try {
-      const members = await this.store.sessionsFor(row)
-      const attribution = this.gitAttributionFor(members)
+      const attribution = await this.gitAttributionOf(row)
       const landingBranch = await this.store.landingBase(row.repoPath, row.machineId)
       const target: GitProbeTarget = {
         cwd,
@@ -1541,11 +1513,14 @@ export class IssueGitWorkflowModule {
 
   /** Union the attribution ledgers of an issue's member sessions. Absent (not
    *  empty) when NO member ever registered — that absence is what flips the
-   *  probe into disclosed fallback mode. */
-  private gitAttributionFor(members: SessionMeta[]): {
+   *  probe into disclosed fallback mode. The ledgers are the daemon reports this
+   *  process heard: a process that heard none (an api process) reads no members. */
+  private async gitAttributionOf(row: IssueRow): Promise<{
     commits?: string[]
     touched?: ReadonlySet<string>
-  } {
+  }> {
+    if (this.gitCommitsBySession.size === 0 && this.gitTouchedBySession.size === 0) return {}
+    const members = await this.store.sessionsFor(row)
     let seen = false
     const commits: string[] = []
     const touched = new Set<string>()

@@ -19,11 +19,10 @@ const log = createLogger('server:issues')
  * dismiss).
  *
  * The seam is real rather than cosmetic, and POD-1606 cut here for that reason. The
- * cohesive-owner argument POD-1385 accepted for `workflow.ts` says its fields "are one
- * debounce mechanism over one subject" — `gitRefreshes` holding the in-flight refresh
- * per repo, `gitCommitsBySession`/`gitTouchedBySession` the accumulations it publishes.
- * `assistantTimers` was never part of that mechanism: it debounces an LLM call, not a
- * git probe, and nothing here reads or writes any of the three git maps. Two debounces
+ * cohesive-owner argument POD-1385 accepted for `workflow.ts` was about its git fields
+ * (`gitCommitsBySession`/`gitTouchedBySession`, the accumulations a probe publishes).
+ * `assistantTimers` was never part of that: it debounces an LLM call, not a git probe,
+ * and nothing here reads or writes the git maps. Two debounces
  * over two subjects were sharing one owner because both happened to be triggered by
  * session activity, which is a trigger they have in common, not state.
  *
