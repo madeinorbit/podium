@@ -3547,7 +3547,7 @@ describe('IssueService assistant', () => {
     expect((await issues.getIssue(c.id))?.suggestedStage).toBe('in_progress')
   })
 
-  it('freezes one machine choice for an unpinned assistant refresh', async () => {
+  it('reads an unpinned assistant refresh on the machine its saved placement names', async () => {
     const { svc, deps } = await harnessWithLlm('{"activityNotes":"digest","blockedBy":[]}')
     const c = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -3556,19 +3556,17 @@ describe('IssueService assistant', () => {
     })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
-    const selected = asMachineId('assistant-checkout')
-    deps.resolveMachine = vi
-      .fn()
-      .mockResolvedValueOnce(selected)
-      .mockResolvedValue(asMachineId('other-checkout'))
+    // The choice comes from the repository rows (`resolveGitMachine`), not from this process's
+    // daemon links: the links resolver would answer another machine and is never asked.
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     vi.mocked(deps.repoOp).mockClear()
 
     await svc.gitWorkflow.refreshAssistant(c.id)
 
-    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r/wt')
+    expect(deps.resolveMachine).not.toHaveBeenCalled()
     expect(vi.mocked(deps.repoOp).mock.calls).toEqual([
-      ['status', '/r/wt', undefined, selected],
-      ['log', '/r/wt', undefined, selected],
+      ['status', '/r/wt', undefined, TEST_MACHINE_ID],
+      ['log', '/r/wt', undefined, TEST_MACHINE_ID],
     ])
   })
 
@@ -3579,9 +3577,12 @@ describe('IssueService assistant', () => {
       title: 'Legacy',
       startNow: false,
     })
-    await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
+    // A worktree under no saved repository or checkout: no row names its machine.
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, {
+      worktreePath: '/unregistered/wt',
+    })
     await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
-    deps.resolveMachine = vi.fn(async () => undefined)
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     vi.mocked(deps.repoOp).mockClear()
     const complete = vi.spyOn(deps, 'complete')
 
@@ -4962,28 +4963,27 @@ describe('IssueService orphans (P2b)', () => {
     expect(orphans[0]!.id).toBe(a.id)
   })
 
-  it('resolves and reads an unpinned checkout only once per report', async () => {
+  it('reads an unpinned checkout only once per report, leaving its machine to the git reader', async () => {
     const { svc, deps } = await harness()
     for (const title of ['First', 'Second']) {
-      await svc.crud.create(svc.reports.store.serverWriter, {
+      const issue = await svc.crud.create(svc.reports.store.serverWriter, {
         repoPath: '/r',
         title,
         startNow: false,
       })
+      await svc.crud.update(svc.reports.store.serverWriter, issue.id, { machineId: null })
     }
-    const selected = asMachineId('history-checkout')
-    deps.resolveMachine = vi
-      .fn()
-      .mockResolvedValueOnce(selected)
-      .mockResolvedValue(asMachineId('other-checkout'))
+    // The git reader resolves an unpinned checkout from saved placement; the report neither
+    // asks this process's links resolver nor reads the same checkout twice.
+    deps.resolveMachine = vi.fn(async () => asMachineId('linked-elsewhere'))
     const log = vi
       .fn<IssueDeps['repoOp']>()
       .mockResolvedValue({ ok: true, output: 'abc issue/1-first issue/2-second' })
     deps.repoOp = log
 
     expect((await svc.reports.orphans('/r')).map((issue) => issue.seq)).toEqual([1, 2])
-    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r')
-    expect(log).toHaveBeenCalledExactlyOnceWith('log', '/r', undefined, selected)
+    expect(deps.resolveMachine).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledExactlyOnceWith('log', '/r', undefined, undefined)
   })
 
   it('returns [] when repoOp(log) fails', async () => {
