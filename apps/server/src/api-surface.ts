@@ -527,7 +527,6 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['checkSpace'], spec('d', 'POD-8026')],
     [['approveProposal', 'checkNow'], spec('b', 'POD-8130')],
     [['start', 'retry', 'repairCompatibility', 'repairPayload'], spec('c', 'POD-8127')],
-    [['converge'], spec('f', 'POD-8127')],
   ]),
   ...procedures('logs', [
     // A stored crash is a data event (POD-8187).

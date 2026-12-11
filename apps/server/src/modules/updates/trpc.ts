@@ -1,7 +1,6 @@
 import { type CommandDef, defineCommands } from '@podium/commands'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import { serverBuildVersion } from '../../build-version'
 import {
   canSeeMachine,
   machineUseDecision,
@@ -9,17 +8,14 @@ import {
 } from '../../machine-access'
 import { t } from '../../trpc'
 import { familyState } from '../derived-family'
-import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import type { WriteRoute } from '../write-routes/builder'
 import { plainRoute } from '../write-routes/plain'
 import { syncRoute } from '../write-routes/sync'
 import {
   assertMayUpdate,
-  legacyConvergeResult,
   releaseProposalFor,
   serverPlacementOf,
   startUpdateOperation,
-  throwIfFailedOnStart,
   updateFleet,
 } from './handlers'
 import { UPDATE_OPERATION_KIND, UPDATE_STEP_MACHINES, type UpdateSurface } from './operation'
@@ -62,8 +58,7 @@ const updateEffectRoutes = defineCommands('updates', {
     exposure: ['trpc'],
   },
   retry: { input: z.object({ id: z.string() }), action: 'write', exposure: ['trpc'] },
-  converge: { input: z.undefined().optional(), action: 'write', exposure: ['trpc'] },
-} satisfies Record<'start' | 'retry' | 'converge', CommandDef>)
+} satisfies Record<'start' | 'retry', CommandDef>)
 
 const effectRoute = (name: keyof typeof updateEffectRoutes.defs) => ({
   command: { name: `updates.${name}`, def: updateEffectRoutes.defs[name] },
@@ -72,7 +67,7 @@ const effectRoute = (name: keyof typeof updateEffectRoutes.defs) => ({
 
 export function updateProcedures() {
   return {
-    /** Separate informational request. Never called by start/retry/converge. */
+    /** Separate informational request. Never called by start/retry. */
     checkSpace: t.procedure
       .input(
         z
@@ -191,47 +186,5 @@ export function updateProcedures() {
         }
       },
     }),
-
-    /**
-     * KEPT FOR ONE RELEASE (POD-2098): the shipped dialog's entry point, now a
-     * thin alias over `start`. It exists so this issue does not regress the live
-     * UI while the operation panel is built in its own issue; the moment that
-     * lands, this and its shape go.
-     */
-    converge: syncRoute({
-      ...effectRoute('converge'),
-      run: async ({ ctx }) => {
-        const state = familyState(ctx)
-        const engine = state.modules.operations.engine
-        const started = await startUpdateOperation(ctx)
-        /**
-         * THE ONE PLACE THAT WAITS, and only because the OLD contract does.
-         *
-         * `engine.start` deliberately no longer awaits the drive: a click must not
-         * be held for the length of the first runner. But this endpoint's shipped
-         * caller reads `done`, `total` and `grantedMachineIds` out of the
-         * response, and it has no way to hear about a failure except a rejection
-         * — so it needs the answer the old `startUpdate` gave, which was "the
-         * plan has run until something is genuinely in flight".
-         *
-         * `whenSettled` is EXACTLY that and no more: every runner here hands its
-         * work out and answers `running`, so the queue empties as soon as the plan
-         * blocks. It is not a poll, it has no sleep, and it goes away with this
-         * endpoint when the panel lands.
-         */
-        await engine.whenSettled(started.operationId)
-        const operation =
-          (await engine.active(LIFECYCLE_EXCLUSION_GROUP))?.operation ??
-          (await engine.history(UPDATE_OPERATION_KIND, 1))[0]?.operation ??
-          started.operation
-        throwIfFailedOnStart(operation)
-        return legacyConvergeResult(
-          state.modules.updates,
-          operation,
-          serverBuildVersion(),
-          serverPlacementOf(ctx),
-        )
-      },
-    }) as unknown as WriteRoute<void, Awaited<ReturnType<typeof legacyConvergeResult>>>,
   }
 }

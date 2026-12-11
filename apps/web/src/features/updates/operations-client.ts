@@ -1,18 +1,10 @@
 /**
- * THE CALLS THE PANEL MAKES, AND THE TOLERANCE THEY NEED (POD-2102).
+ * THE CALLS THE PANEL MAKES (POD-2102).
  *
- * The panel renders `operations.active` — bytes the server stores and serves
- * verbatim — but it also has to ACT, and the acting half of the contract is the
- * one place where a bundle and its server are routinely different builds. A web
- * bundle is swapped *during* the update it is driving (P8), and a shell can be
- * pointed at a server older than itself for weeks.
- *
- * So every mutation here is written twice: the operation verb the spec defines
- * (`updates.start`, `updates.retry`), and the pre-operation verb that server
- * still has (`updates.converge`). A server that has never heard of the first
- * answers NOT_FOUND, and the panel silently takes the second rather than
- * telling the user their update is impossible. This is the same law the read
- * side obeys — absent is never an error — applied to the write side.
+ * The panel renders `operations.active`, bytes the server stores and serves verbatim, and acts
+ * through `updates.start`, `updates.retry` and `operations.cancel`. Every released server has
+ * all three (POD-8127 deleted the fallback to the pre-operation verb), so a missing procedure
+ * is an ordinary error here.
  */
 import type { Operation } from '@podium/protocol'
 import { parseOperation } from '@podium/protocol'
@@ -91,7 +83,6 @@ export interface StartUpdateOutcome {
   operationId?: string
   alreadyRunning?: boolean
   operation: Operation | null
-  legacy: boolean
 }
 
 function startOutcome(answer: unknown): StartUpdateOutcome {
@@ -103,7 +94,6 @@ function startOutcome(answer: unknown): StartUpdateOutcome {
   const operation = parseOperation(value.operation)
   return {
     operation,
-    legacy: false,
     operationId: typeof value.operationId === 'string' ? value.operationId : operation?.id,
     alreadyRunning: value.alreadyRunning === true,
   }
@@ -162,29 +152,21 @@ export async function startUpdate(
   surface?: string,
   timeoutMs?: number,
 ): Promise<StartUpdateOutcome> {
-  try {
-    const answer = await withAnswerDeadline(
-      'start',
-      (signal) => trpc.updates.start.mutate(surface ? { surface } : undefined, { signal }),
-      timeoutMs,
-    )
-    noteStartAnswer('start', answer)
-    return startOutcome(answer)
-  } catch (error) {
-    if (!isMissingProcedure(error)) throw error
-    updatesLog.info('this server has no updates.start; falling back to converge', {})
-    await trpc.updates.converge.mutate()
-    return { operation: null, legacy: true }
-  }
+  const answer = await withAnswerDeadline(
+    'start',
+    (signal) => trpc.updates.start.mutate(surface ? { surface } : undefined, { signal }),
+    timeoutMs,
+  )
+  noteStartAnswer('start', answer)
+  return startOutcome(answer)
 }
 
 /**
  * What `updates.start` / `updates.retry` answered, as one forwarded line.
  *
  * The shape is `{ operationId, alreadyRunning, operation }` (updates/trpc.ts),
- * but this reads it DEFENSIVELY: the whole reason this module writes every verb
- * twice is that the bundle and the server are routinely different builds, and a
- * log line is the last thing that should throw when they disagree.
+ * but this reads it DEFENSIVELY: the bundle and the server are routinely different
+ * builds, and a log line is the last thing that should throw when they disagree.
  */
 function noteStartAnswer(action: 'start' | 'retry', answer: unknown): void {
   const value = (answer ?? {}) as {
@@ -223,21 +205,13 @@ export async function retryUpdate(
     updatesLog.info('retry had no operation to retry; starting a fresh one', {})
     return startUpdate(trpc, undefined, timeoutMs)
   }
-  try {
-    const answer = await withAnswerDeadline(
-      'retry',
-      (signal) => trpc.updates.retry.mutate({ id: operationId }, { signal }),
-      timeoutMs,
-    )
-    noteStartAnswer('retry', answer)
-    return startOutcome(answer)
-  } catch (error) {
-    if (!isMissingProcedure(error)) throw error
-    updatesLog.info('this server has no updates.retry; starting a fresh operation', {
-      operationId,
-    })
-    return startUpdate(trpc, undefined, timeoutMs)
-  }
+  const answer = await withAnswerDeadline(
+    'retry',
+    (signal) => trpc.updates.retry.mutate({ id: operationId }, { signal }),
+    timeoutMs,
+  )
+  noteStartAnswer('retry', answer)
+  return startOutcome(answer)
 }
 
 export interface CancelOutcome {

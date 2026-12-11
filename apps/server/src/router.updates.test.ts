@@ -6,6 +6,7 @@ import type { MobileWebIdentity, UpdateTarget } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
+import { updateOperationDetails } from './modules/updates/operation'
 import { SessionRegistry } from './relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -143,6 +144,34 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
       : {}),
   })
   return { registry, caller }
+}
+
+/**
+ * `updates.start`, then the drive until its plan blocks (the engine's queue is empty): what the
+ * deleted `updates.converge` route waited for in the request. Here the test waits, not a request
+ * (POD-8127). Answers the operation, its target version, its step counts and the fleet.
+ */
+async function startSettled(
+  registry: SessionRegistry,
+  caller: ReturnType<typeof appRouter.createCaller>,
+) {
+  const started = await caller.updates.start()
+  const engine = registry.modules.operations.engine
+  await engine.whenSettled(started.operationId)
+  const operation = (await engine.get(started.operationId))?.operation
+  if (!operation) throw new Error(`operation ${started.operationId} is not on record`)
+  const fleet = await caller.updates.fleet()
+  const steps = operation.steps ?? []
+  return {
+    operation,
+    version: updateOperationDetails(operation)?.target.version,
+    done: steps.filter((step) => step.state === 'done' || step.state === 'skipped').length,
+    total: steps.length,
+    fleet,
+    grantedMachineIds: fleet.machines
+      .filter((machine) => ['granted', 'downloading', 'restarting'].includes(machine.state))
+      .map((machine) => machine.id),
+  }
 }
 
 afterEach(async () => {
@@ -745,7 +774,7 @@ describe('updates tRPC', () => {
     process.env.PODIUM_APP_VERSION = '0.4.1'
     const { registry, caller } = await harness()
 
-    await expect(caller.updates.converge()).rejects.toMatchObject({
+    await expect(caller.updates.start()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
       message: 'Nothing has been published on the development channel yet.',
     })
@@ -769,7 +798,7 @@ describe('updates tRPC', () => {
       updatePreparation: () => ({ webReady: false, bundleReady: false, failureDetail: detail }),
     })
 
-    await expect(caller.updates.converge()).rejects.toMatchObject({
+    await expect(caller.updates.start()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
       message: detail,
     })
@@ -787,7 +816,7 @@ describe('updates tRPC', () => {
     )
     await registry.modules.updates.targets.setTarget(target())
 
-    await expect(caller.updates.converge()).rejects.toMatchObject({
+    await expect(caller.updates.start()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
       message: 'Podium is already at this version everywhere.',
     })
@@ -816,8 +845,9 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    const result = await caller.updates.converge()
-    expect(result).toMatchObject({ state: 'in-progress', version: 'dev+47a01e3' })
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
+    expect(result.version).toBe('dev+47a01e3')
     expect(requestWebRebuild).toHaveBeenCalledOnce()
     await registry.dispose()
   })
@@ -891,9 +921,9 @@ describe('updates tRPC', () => {
     const requestDestBundle = vi.fn().mockResolvedValue(undefined)
     const { registry, caller, grants } = await devFleet(requestDestBundle)
 
-    const result = await caller.updates.converge()
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
     expect(result).toMatchObject({
-      state: 'in-progress',
       version: 'dev+47a01e3',
       grantedMachineIds: ['source-machine'],
     })
@@ -912,7 +942,7 @@ describe('updates tRPC', () => {
     process.env.PODIUM_APP_VERSION = 'dev+47a01e3'
     const { registry, caller } = await devFleet(vi.fn().mockResolvedValue(undefined))
 
-    await caller.updates.converge()
+    await startSettled(registry, caller)
     await expect(caller.updates.fleet()).resolves.toMatchObject({ converging: 1 })
     await registry.dispose()
   })
@@ -954,9 +984,9 @@ describe('updates tRPC', () => {
 
     const fleet = await caller.updates.fleet()
     expect(fleet.behind).toBe(1)
-    const result = await caller.updates.converge()
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
     expect(result).toMatchObject({
-      state: 'in-progress',
       version: 'dev+47a01e3',
       grantedMachineIds: [],
     })
@@ -1005,8 +1035,9 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    const result = await caller.updates.converge()
-    expect(result).toMatchObject({ state: 'in-progress', version: 'dev+47a01e3' })
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
+    expect(result.version).toBe('dev+47a01e3')
     /**
      * ORDER REVERSED, DELIBERATELY (POD-2098). The old choreography rebuilt the
      * website first and then packed around it. The operation packs first,
@@ -1051,7 +1082,7 @@ describe('updates tRPC', () => {
     }
     try {
       await registry.modules.updates.targets.setTarget(approved)
-      await caller.updates.converge()
+      await startSettled(registry, caller)
       await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
       expect(await registry.sessionStore.operations.approvedTarget('dev')).toEqual(approved)
       expect(grants).toEqual([])
@@ -1114,7 +1145,7 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    const result = await caller.updates.converge()
+    const result = await startSettled(registry, caller)
     expect(result.grantedMachineIds).toEqual([])
     expect(grants).toEqual([])
     await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
@@ -1170,9 +1201,9 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    // The legacy alias has only one failure channel — a rejection — so that is
-    // how the shipped dialog still hears about it.
-    await expect(caller.updates.converge()).rejects.toThrow('compile failed')
+    // The start answers the operation; the drive fails it.
+    const { operation } = await startSettled(registry, caller)
+    expect(operation).toMatchObject({ state: 'failed' })
     expect(requestCoordinatorRestart).not.toHaveBeenCalled()
 
     // …and the operation itself is on record, typed and retryable.
@@ -1270,7 +1301,7 @@ describe('updates tRPC', () => {
     )
     await registry.gateway.attachDaemon(bundleMachine, (message) => grants.push(message))
 
-    await caller.updates.converge()
+    await startSettled(registry, caller)
     expect(requestCoordinatorRestart).not.toHaveBeenCalled()
     expect(
       (await registry.modules.operations.engine.active('lifecycle'))?.operation?.steps?.map(
@@ -1360,7 +1391,7 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    await caller.updates.converge()
+    await startSettled(registry, caller)
     await vi.waitFor(() => expect(requestDestBundle).toHaveBeenCalledOnce())
 
     // NO `server` STEP AT ALL. The coordinator is in the wave, and a machine the
@@ -1427,7 +1458,7 @@ describe('updates tRPC', () => {
       artifacts: { web: { digest: '47a01e3' } },
     })
 
-    await expect(caller.updates.converge()).rejects.toMatchObject({
+    await expect(caller.updates.start()).rejects.toMatchObject({
       code: 'PRECONDITION_FAILED',
       message: 'Podium is already at this version everywhere.',
     })
@@ -1467,8 +1498,9 @@ describe('updates tRPC', () => {
       })
       await settle(registry)
 
-      const result = await caller.updates.converge()
-      expect(result).toMatchObject({ state: 'in-progress', version: 'dev+47a01e3' })
+      const result = await startSettled(registry, caller)
+      expect(result.operation.state).not.toBe('failed')
+      expect(result.version).toBe('dev+47a01e3')
       expect(requestWebRebuild).toHaveBeenCalledOnce()
       await registry.dispose()
     })
@@ -1483,7 +1515,7 @@ describe('updates tRPC', () => {
       })
       await settle(registry)
 
-      await caller.updates.converge()
+      await startSettled(registry, caller)
       expect(requestWebRebuild).toHaveBeenCalledOnce()
       await registry.dispose()
     })
@@ -1498,7 +1530,7 @@ describe('updates tRPC', () => {
       })
       await settle(registry)
 
-      await expect(caller.updates.converge()).rejects.toMatchObject({
+      await expect(caller.updates.start()).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
         message: 'Podium is already at this version everywhere.',
       })
@@ -1516,7 +1548,7 @@ describe('updates tRPC', () => {
       })
       await settle(registry)
 
-      await expect(caller.updates.converge()).rejects.toMatchObject({
+      await expect(caller.updates.start()).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
       })
       expect(requestWebRebuild).not.toHaveBeenCalled()
@@ -1576,9 +1608,9 @@ describe('updates tRPC', () => {
     await registry.gateway.attachDaemon('remote-machine', (message) => grants.push(message))
     await registry.modules.updates.targets.setTarget(target())
 
-    const result = await caller.updates.converge()
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
     expect(result).toMatchObject({
-      state: 'in-progress',
       version: '0.4.2',
       total: 1,
       grantedMachineIds: ['remote-machine'],
@@ -1600,9 +1632,9 @@ describe('updates tRPC', () => {
     )
     await registry.modules.updates.targets.setTarget(target())
 
-    const result = await caller.updates.converge()
+    const result = await startSettled(registry, caller)
+    expect(result.operation.state).not.toBe('failed')
     expect(result).toMatchObject({
-      state: 'in-progress',
       version: '0.4.2',
       done: 0,
     })
@@ -1649,7 +1681,7 @@ describe('updates tRPC', () => {
     vi.spyOn(registry.modules.updates, 'tick').mockImplementation(() => {
       throw new Error('The update transport is unavailable.')
     })
-    await expect(caller.updates.converge()).rejects.toThrow('The update transport is unavailable.')
+    await expect(caller.updates.start()).rejects.toThrow('The update transport is unavailable.')
     await registry.dispose()
   })
 })
@@ -1657,10 +1689,9 @@ describe('updates tRPC', () => {
 /**
  * THE DURABLE UPDATE OPERATION, through the router (POD-2098).
  *
- * `updates.start` is what the panel calls; `updates.converge` above is the
- * shipped dialog's entry point, kept for one release and now a thin alias over
- * this. Everything here is about the properties the OPERATION adds: an identity,
- * single-flight, a queue, a remainder retry.
+ * `updates.start` is what the panel calls. Everything here is about the
+ * properties the OPERATION adds: an identity, single-flight, a queue, a
+ * remainder retry.
  */
 describe('the update operation', () => {
   async function behindHarness(options: Parameters<typeof harness>[0] = {}) {
@@ -1774,7 +1805,6 @@ describe('the update operation', () => {
       member: 'mem_2MEMBERMEMBERMEMBERMEMBERM',
     })
     await expect(caller.updates.start()).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(caller.updates.converge()).rejects.toMatchObject({ code: 'FORBIDDEN' })
     // Refused before it looks, so a member cannot learn which updates exist.
     await expect(caller.updates.retry({ id: 'op_none' })).rejects.toMatchObject({
       code: 'FORBIDDEN',

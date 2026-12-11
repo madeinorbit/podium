@@ -30,11 +30,9 @@ import {
   planUpdateOperation,
   UPDATE_OPERATION_KIND,
   UPDATE_STEP_MACHINES,
-  UPDATE_STEP_PREPARE,
   type UpdateOperationContext,
   type UpdatePlanInput,
   type UpdateSurface,
-  updateOperationDetails,
 } from './operation'
 import { ReleaseApprovalRefusal } from './release-approval'
 import type { ServerPlacement, UpdatesService } from './service'
@@ -191,7 +189,7 @@ export interface UpdateFleetSnapshot {
  *
  * The widening is exactly one channel wide, and the invariant it preserves is
  * the one POD-2100 was protecting: the set counted here is the set
- * `updates.converge`/`updates.start` would grant, because both ask
+ * `updates.start` would grant, because both ask
  * {@link UpdatesService.operationChannel}. Machines pinned elsewhere are still
  * left out of these counts and still keep their own per-row target, action and
  * standing reconciliation — they remain in `allMachines`, which is where
@@ -846,65 +844,6 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
 }
 
 /**
- * THE LEGACY SHAPE, computed from the operation.
- *
- * `updates.converge` is kept for one release so the shipped dialog and Settings
- * keep working while the panel is built (its own issue). Every number here now
- * comes from the operation's plan — which is the point of P2: there is one
- * computation of update progress, and this is a projection of it rather than a
- * fourth opinion.
- */
-export async function legacyConvergeResult(
-  updates: UpdatesService,
-  operation: Operation | null,
-  fallbackVersion: string,
-  serverPlacement: ServerPlacement,
-): Promise<{
-  state: 'in-progress'
-  version: string
-  done: number
-  total: number
-  fleet: UpdateFleetSnapshot
-  grantedMachineIds: string[]
-  includesBundle: boolean
-}> {
-  const steps = operation?.steps ?? []
-  const done = steps.filter((step) => step.state === 'done' || step.state === 'skipped').length
-  const fleet = await fleetSnapshot(updates, serverPlacement)
-  return {
-    state: 'in-progress',
-    version:
-      updateOperationDetails(operation ?? ({} as Operation))?.target.version ?? fallbackVersion,
-    done,
-    total: Math.max(1, steps.length),
-    fleet,
-    grantedMachineIds: fleet.machines
-      .filter((machine) => IN_FLIGHT.has(machine.state))
-      .map((machine) => machine.id),
-    includesBundle: steps.some((step) => step.id === UPDATE_STEP_PREPARE),
-  }
-}
-
-/**
- * A failure the FIRST PASS of the plan produced has to reach the OLD client as a
- * thrown error, because a thrown error is the only failure channel it has (see
- * `use-update-state.ts`'s catch → `describeUpdateFailure`). An operation that
- * failed that early failed before anything was handed out — a target the
- * transport cannot deliver, a publisher that refused outright — so throwing is
- * not losing it: it is recorded, retryable and in history either way.
- *
- * `updates.start`, the endpoint that replaces this one, never throws for a
- * failure: it answers the operation, and the panel renders the typed error.
- */
-export function throwIfFailedOnStart(operation: Operation | null): void {
-  if (operation?.state !== 'failed') return
-  throw new TRPCError({
-    code: 'PRECONDITION_FAILED',
-    message: operation.error?.detail ?? operation.error?.message ?? 'The update could not start.',
-  })
-}
-
-/**
  * THE UPDATE PANEL'S FOUR PLAIN COMMANDS (ADR 12 D8, POD-6419).
  *
  * Approving a development release, checking the release feed now, re-delivering
@@ -914,7 +853,7 @@ export function throwIfFailedOnStart(operation: Operation | null): void {
  * (exposure, the member floor, the action's role, then the parse) and a plain
  * handler that cannot write synced data. Their routes are their real doors.
  * Each handler keeps the administrator check and the words it always had.
- * Starting, retrying and converging an update are effect records (POD-6358).
+ * Starting and retrying an update are effect records (POD-6358).
  */
 /** Read policy: a non-admin sees absence, not a control they cannot use. */
 export async function releaseProposalFor(ctx: Context) {

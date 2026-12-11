@@ -54,7 +54,7 @@ export function buildWriteRoute(
 ): unknown {
   let builder = writeProcedure.meta(meta)
   for (const middleware of use) builder = builder.use(middleware) as typeof builder
-  // No parser at all: the procedure takes no input (`updates.converge`).
+  // No parser at all: the procedure takes no input.
   if (parser === undefined) return builder.mutation(resolve)
   return builder.input(parser as z.ZodTypeAny).mutation(resolve)
 }
