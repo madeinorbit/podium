@@ -44,6 +44,7 @@
  */
 import { createLogger, describeError } from '@podium/logger'
 import type { IssueId, SessionId } from '@podium/model'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import {
   type IssueWorktreeWrite,
   SESSION_RUN_IN_TURN,
@@ -203,11 +204,11 @@ async function sessionEnd(
       columns: {
         status: 'exited',
         exitCode: -1,
-        spawnFailure: (failure ?? 'the session could not be started').slice(0, 2000),
+        spawnFailure: (failure ?? sessionRunStatus.reasons['start-failed']).slice(0, 2000),
         // What the person reads (acceptance 16): the record shows the lifecycle failure.
         lifecycleFailure: JSON.stringify({
           revision: (row.lifecycle ?? NO_LIFECYCLE).revision,
-          reason: failure ?? 'the session could not be started',
+          reason: failure ?? sessionRunStatus.reasons['start-failed'],
         }),
         selectedDriverId: null,
         boundDriverId: null,

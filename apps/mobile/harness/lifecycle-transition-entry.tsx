@@ -24,7 +24,7 @@ function Harness() {
         transition={
           scene === 'timeout'
             ? { kind: 'resume-timeout', retryable: true }
-            : { kind: 'waiting-for-machine' }
+            : { kind: 'waiting-for-machine', machine: 'build-box' }
         }
         onEndAnyway={noop}
         onResume={noop}

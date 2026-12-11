@@ -380,7 +380,11 @@ describe('a start is re-authorized when it is acted on', () => {
     expect(await lifecycle(o, id)).toMatchObject({
       status: 'hibernated',
       desired: 'running',
-      failure: { revision: 3, reason: 'no longer allowed to use this machine' },
+      failure: {
+        revision: 3,
+        reason:
+          'The person who asked may no longer use the machine, so it was not sent. Nothing was done.',
+      },
     })
     expect(spawns(o, id)).toHaveLength(spawnedBefore)
   })

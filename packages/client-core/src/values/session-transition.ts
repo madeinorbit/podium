@@ -20,6 +20,7 @@
  */
 
 import { machinePresence, type SelectableMachine, type SessionMeta } from '@podium/model'
+import { commandStatusText, sessionRunStatus } from '@podium/protocol/command-status'
 
 export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
@@ -132,7 +133,13 @@ export function sessionTransitionLabel(t: SessionTransition): string {
     case 'hibernating':
       return 'Hibernating…'
     case 'waiting-for-machine':
-      return t.machine ? `Waiting for ${t.machine}…` : 'Waiting for the machine…'
+      return commandStatusText(sessionRunStatus, {
+        kind: sessionRunStatus.kind,
+        status: 'pending',
+        cancelRequested: false,
+        machineOnline: false,
+        machineName: t.machine,
+      }).line
     case 'cloning':
       return `Cloning onto ${t.machine ?? 'the machine'}… Stop or delete the session to cancel.`
     case 'branch-transfer': {

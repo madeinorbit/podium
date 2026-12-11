@@ -167,13 +167,14 @@ describe('the lifecycle transition bar (POD-6399)', () => {
         desired: 'running' as const,
         revision: 2,
         observedRevision: 1,
+        machineName: 'build-box',
       }
       act(() => root.render(<ResumeState session={session} machineOnline={false} />))
       const bar = () => container.querySelector('[data-testid="lifecycle-transition"]')
-      expect(bar()?.textContent).toContain('Waiting for the machine…')
+      expect(bar()?.textContent).toContain('Waiting for build-box (offline)')
       act(() => vi.advanceTimersByTime(RESUME_WAIT_MS * 10))
       expect(container.querySelector('[role="alert"]')).toBeNull()
-      expect(bar()?.textContent).toContain('Waiting for the machine…')
+      expect(bar()?.textContent).toContain('Waiting for build-box (offline)')
 
       act(() => root.render(<ResumeState session={session} machineOnline={true} />))
       expect(bar()?.textContent).toContain('Starting…')

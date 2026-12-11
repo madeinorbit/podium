@@ -7,13 +7,9 @@
  * the setup is added at the hand-over from the data of that moment; no Git, conversation or
  * `spawn` frame is sent; the result settles the row, the folder and the desired state.
  */
-import {
-  ACCESS_REFUSAL_MESSAGES,
-  asMachineId,
-  firstAdminMemberId,
-  type SessionId,
-} from '@podium/model'
+import { asMachineId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { CAP_SESSION_ACCESS } from '@podium/protocol'
+import { COMMAND_REASONS, sessionRunStatus } from '@podium/protocol/command-status'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
@@ -34,7 +30,12 @@ import {
   runStarted,
 } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
-import { cancelMachineCommand, expireDueCommands, getMachineCommand } from '../machine-commands'
+import {
+  cancelMachineCommand,
+  expireDueCommands,
+  getMachineCommand,
+  type MachineCommandView,
+} from '../machine-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import {
   disposeOracles,
@@ -43,7 +44,8 @@ import {
   stateMachineCommandMark,
   waitFor,
 } from './oracle-support'
-import { runFailureText } from './session-run'
+import type { Session } from './session'
+import { runFailureText, SessionRun, type SessionRunPorts } from './session-run'
 
 afterEach(() => disposeOracles())
 
@@ -279,9 +281,7 @@ describe('a first start is one session.run command (POD-7758)', () => {
       async () => (await getMachineCommand(o.store, firstStartRunId(id)))?.state === 'failed',
       'the hand-over to end the run',
     )
-    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe(
-      'the session ended before its start reached the machine',
-    )
+    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe('session-ended')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 })
@@ -410,7 +410,9 @@ describe('a first start, its acceptance (POD-7758)', () => {
     expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe('access-ended')
     users.get = get
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
-    expect(JSON.stringify(await listedOf(o, id))).toContain('no longer allowed to use this machine')
+    expect(JSON.stringify(await listedOf(o, id))).toContain(
+      COMMAND_REASONS['access-ended'].replace('{machine}', 'the machine'),
+    )
     expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 
@@ -439,7 +441,7 @@ describe('a first start, its acceptance (POD-7758)', () => {
     })
     await cancelMachineCommand(o.store, firstStartRunId(id))
     await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
-    expect(JSON.stringify(await listedOf(o, id))).toContain('the start was cancelled')
+    expect(JSON.stringify(await listedOf(o, id))).toContain(COMMAND_REASONS['cancel-requested'])
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await pause(20)
     expect(runCommandsSent(o.daemon, id)).toEqual([])
@@ -684,6 +686,55 @@ describe('a link that drops', () => {
 })
 
 describe('refusals at the hand-over', () => {
+  it.each([
+    'unknown-session',
+    'session-moved',
+    'session-archived',
+    'not-allowed',
+    'no-resume-ref',
+    'not-running',
+    'invalid-body',
+  ] as const)('refuses the hand-over with the reason name %s', async (reason) => {
+    const sessionId = newSessionId()
+    const machineId = asMachineId('machine')
+    const session = {
+      sessionId,
+      machineId,
+      ownerUserId: firstAdminMemberId(),
+      status: 'hibernated',
+      agentKind: 'claude-code',
+      resume: reason === 'no-resume-ref' ? undefined : RESUME,
+      neverBound: false,
+    } as unknown as Session
+    const run = new SessionRun({
+      sessions: new Map([[sessionId, session]]),
+      store: {
+        sessions: {
+          getSession: async () =>
+            reason === 'unknown-session'
+              ? undefined
+              : {
+                  machineId: reason === 'session-moved' ? asMachineId('other-machine') : machineId,
+                  archived: reason === 'session-archived',
+                  cwd: '/project',
+                },
+        },
+        users: { get: async () => (reason === 'not-allowed' ? undefined : {}) },
+      },
+    } as unknown as SessionRunPorts)
+    const command = {
+      machineId,
+      body:
+        reason === 'invalid-body'
+          ? {}
+          : {
+              sessionId,
+              wish: { origin: 'request', ...(reason === 'not-running' ? { replace: true } : {}) },
+            },
+    } as MachineCommandView
+    await expect(run.handOver(command)).rejects.toMatchObject({ reason })
+  })
+
   it('a member who lost the machine ends the run access-ended, unsent, and the wish carries it', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
@@ -707,7 +758,9 @@ describe('refusals at the hand-over', () => {
       const after = await lifecycleOf(o, id)
       return after.observedRevision === after.revision && after.failure !== null
     }, 'the refusal to be observed')
-    expect((await lifecycleOf(o, id)).failure?.reason).toBe('no longer allowed to use this machine')
+    expect((await lifecycleOf(o, id)).failure?.reason).toBe(
+      runFailureText({ state: 'failed', reason: 'access-ended' }),
+    )
   })
 
   it('a session archived before the hand-over ends the run with that refusal, unsent', async () => {
@@ -715,19 +768,23 @@ describe('refusals at the hand-over', () => {
     const id = await parkedSession(o)
     const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
     expect(answer).toMatchObject({ ok: true, requested: true })
-    await o.call.sessions.setArchived({ sessionId: id, archived: true })
+    await seedRows(
+      o.store,
+      async () =>
+        await o.store.sessions.updateColumns(fixtureWriteScope(), id, { archived: true }, {}),
+    )
     stateMachineCommandMark(o.reg, o.machineId, 0)
     await waitFor(async () => {
       const state = (await getMachineCommand(o.store, answer.commandId!))?.state
       return state === 'failed' || state === 'cancelled'
     }, 'the run to end at the hand-over')
     const ended = await getMachineCommand(o.store, answer.commandId!)
-    expect(ended?.reason).not.toBe('prepare-failed')
+    expect(ended?.reason).toBe('session-archived')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
     expect(await statusOf(o, id)).toBe('hibernated')
   })
 
-  it('an owner who left ends the run with that refusal’s own text, unsent', async () => {
+  it('an owner who left ends the run with a named refusal, unsent', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
     const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
@@ -742,7 +799,7 @@ describe('refusals at the hand-over', () => {
     )
     const ended = await getMachineCommand(o.store, answer.commandId!)
     expect(ended?.reason).not.toBe('prepare-failed')
-    expect(ended?.reason).toBe(ACCESS_REFUSAL_MESSAGES['not-yours'])
+    expect(ended?.reason).toBe('not-allowed')
     expect(runCommandsSent(o.daemon, id)).toEqual([])
     expect(await statusOf(o, id)).toBe('hibernated')
   })
@@ -953,16 +1010,81 @@ describe('a restart is one session.run command (POD-7759)', () => {
 })
 
 describe('runFailureText', () => {
-  it('says why a run ended without a start, in a person’s words', () => {
-    expect(runFailureText({ state: 'failed', reason: 'access-ended' })).toBe(
-      'no longer allowed to use this machine',
-    )
-    expect(runFailureText({ state: 'failed', reason: 'no resume ref' })).toBe('no resume ref')
-    expect(runFailureText({ state: 'cancelled', reason: 'cancel-requested' })).toBe(
-      'the start was cancelled',
-    )
+  it.each([
+    ['session-archived', 'The session is archived. Restore it, then start it again.'],
+    ['no-resume-ref', 'The session has no saved conversation to resume. Start a new session.'],
+    [
+      'session-moved',
+      'The session moved to another machine. Start it again on its current machine.',
+    ],
+    ['unknown-session', 'The session no longer exists. Start a new session.'],
+    [
+      'not-allowed',
+      'You may no longer start this session with its login. Check your workspace access and choose an available login, then try again.',
+    ],
+    ['not-running', 'The session is no longer running, so it was not restarted. Start it again.'],
+    [
+      'session-ended',
+      'The session ended before its start reached the machine. Start a new session.',
+    ],
+    [
+      'invalid-selection',
+      'The selected model or effort is unavailable. Choose another selection and start the session again.',
+    ],
+    [
+      'work-folder-unavailable',
+      'The session’s work folder is unavailable. Check its repository and worktree, then try again.',
+    ],
+    ['invalid-body', 'The server built a command the machine cannot take. Report this as a bug.'],
+    ['body-too-large', 'The command was too large to send to the machine. Report this as a bug.'],
+    [
+      'prepare-failed',
+      'The server could not prepare the command for the machine. Try again, and report it if it happens again.',
+    ],
+    [
+      'access-ended',
+      'The person who asked may no longer use the machine, so it was not sent. Nothing was done.',
+    ],
+  ])('looks up the declared reason %s for a person', (reason, text) => {
+    expect(runFailureText({ state: 'failed', reason })).toBe(text)
+  })
+
+  it.each([
+    [
+      'expired',
+      'start-by-passed',
+      'Too late: the machine did not connect in time. Nothing was done. Try again once it is online.',
+    ],
+    ['cancelled', 'cancel-requested', 'Cancelled before it started. Nothing was done.'],
+    [
+      'unknown',
+      'daemon-history-replaced',
+      'The machine lost its command history (its database was replaced). It may or may not have done this; check, then try again.',
+    ],
+    [
+      'unknown',
+      'machine-deleted',
+      'The machine was removed from the workspace before it reported back.',
+    ],
+  ] as const)('uses the shared text for %s / %s', (state, reason, text) => {
+    expect(runFailureText({ state, reason })).toBe(text)
+  })
+
+  it('uses declared fallbacks when an end has no named reason, and keeps daemon failure detail', () => {
     expect(runFailureText({ state: 'unknown', reason: null })).toBe(
-      'the machine lost the start (unknown)',
+      'The machine lost the start. Check whether the session is running before trying again.',
+    )
+    expect(runFailureText({ state: 'expired', reason: null })).toBe(
+      runFailureText({ state: 'expired', reason: 'start-by-passed' }),
+    )
+    expect(runFailureText({ state: 'cancelled', reason: 'cancelled before the start step' })).toBe(
+      COMMAND_REASONS['cancel-requested'],
+    )
+    expect(runFailureText({ state: 'failed', reason: null })).toBe(
+      sessionRunStatus.reasons['start-failed'],
+    )
+    expect(runFailureText({ state: 'failed', reason: 'spawn claude ENOENT' })).toBe(
+      'spawn claude ENOENT',
     )
   })
 })

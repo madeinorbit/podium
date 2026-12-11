@@ -1,3 +1,4 @@
+import { sessionTransition } from '@podium/client-core/values'
 import type { SessionMeta } from '@podium/model'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { act } from 'react'
@@ -15,6 +16,7 @@ vi.mock('expo-haptics', () => ({
 }))
 
 const { MobileSessionLifecycle } = await import('./SessionLifecycle')
+const { MobileLifecycleTransition } = await import('./MobileLifecycleTransition')
 
 function session(over: Partial<SessionMeta>): SessionMeta {
   return {
@@ -31,6 +33,24 @@ function session(over: Partial<SessionMeta>): SessionMeta {
 }
 
 describe('mobile session lifecycle surface', () => {
+  it('names the offline machine with the shared waiting line and no separate cancel action', () => {
+    const transition = sessionTransition({ status: 'starting', machineName: 'build-box' }, false)
+    if (!transition) throw new Error('the session should wait for its machine')
+    render(
+      <MobileLifecycleTransition
+        sessionId={session({}).sessionId}
+        transition={transition}
+        onEndAnyway={vi.fn()}
+        onResume={vi.fn()}
+        onHibernate={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('lifecycle-transition').textContent).toBe(
+      'Waiting for build-box (offline)',
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('shows the hibernated system note and invokes Resume', async () => {
     const onResume = vi.fn(async () => ({ ok: true as const }))
     render(

@@ -1,3 +1,4 @@
+import { commandStatusText, worktreeFreeStatus } from '@podium/protocol/command-status'
 import { describe, expect, it } from 'vitest'
 import { machineReachable, sessionTransition, sessionTransitionLabel } from './session-transition'
 
@@ -103,14 +104,16 @@ describe('sessionTransition (POD-6399)', () => {
   it('says a resume waits for its machine while the machine is not connected (POD-7680)', () => {
     const resuming = { desired: 'running' as const, revision: 2, observedRevision: 1 }
     expect(sessionTransition(resuming, false)).toEqual({ kind: 'waiting-for-machine' })
-    expect(sessionTransitionLabel({ kind: 'waiting-for-machine' })).toBe('Waiting for the machine…')
+    expect(sessionTransitionLabel({ kind: 'waiting-for-machine' })).toBe(
+      'Waiting for the machine (offline)',
+    )
     // A row that names its machine is waited for by name (POD-8068).
     expect(sessionTransition({ ...resuming, machineName: 'studio' }, false)).toEqual({
       kind: 'waiting-for-machine',
       machine: 'studio',
     })
     expect(sessionTransitionLabel({ kind: 'waiting-for-machine', machine: 'studio' })).toBe(
-      'Waiting for studio…',
+      'Waiting for studio (offline)',
     )
     // Connected, or not known: on its way as before.
     expect(sessionTransition(resuming, true)).toEqual({ kind: 'starting' })
@@ -121,6 +124,28 @@ describe('sessionTransition (POD-6399)', () => {
     })
     // Acknowledged, or live: nothing.
     expect(sessionTransition({ ...resuming, observedRevision: 2 }, false)).toBeUndefined()
+  })
+
+  it.each([
+    { status: 'starting' as const },
+    {
+      status: 'hibernated' as const,
+      desired: 'running' as const,
+      revision: 2,
+      observedRevision: 1,
+    },
+  ])('uses the command strip’s offline waiting line for a $status session on web and phone', (row) => {
+    const transition = sessionTransition({ ...row, machineName: 'build-box' }, false)
+    if (!transition) throw new Error('the session should wait for its machine')
+    const strip = commandStatusText(worktreeFreeStatus, {
+      kind: worktreeFreeStatus.kind,
+      status: 'pending',
+      cancelRequested: false,
+      machineOnline: false,
+      machineName: 'build-box',
+    })
+    expect(sessionTransitionLabel(transition)).toBe('Waiting for build-box (offline)')
+    expect(sessionTransitionLabel(transition)).toBe(strip.line)
   })
 
   it('says a new session waits for its machine while its row is starting and the machine is away (POD-7758)', () => {

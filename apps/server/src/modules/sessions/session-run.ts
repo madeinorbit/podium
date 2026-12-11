@@ -9,7 +9,7 @@
  * - {@link SessionRun.prepare}: at the hand-over (the command module's `prepare`, in the
  *   hand-over's transaction): the checks and writes the old wake made before its `spawn` frame,
  *   without any call to the daemon. Every check comes before the first write. A refusal ends the
- *   command `failed` with the refusal's own text.
+ *   command `failed` with a declared reason name.
  * - {@link SessionRun.startMaterial}: the daemon's server call at process start: the secret and
  *   the instructions, never stored in a command.
  * - THE END is `run-end.ts` (POD-8068): the session's columns, the issue's worktree, the
@@ -49,6 +49,7 @@ import {
 } from '@podium/model'
 import type { SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
 import { HOME_HARNESSES } from '@podium/protocol'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import {
   type ControlMessage,
   isMachineCommandEnded,
@@ -294,7 +295,7 @@ export class SessionRun {
     // writes itself (the resume reference, the binding).
     const row = await this.ports.store.sessions.getSession(session.sessionId)
     if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
-    if (row.archived) return { ok: false, reason: 'session is archived' }
+    if (row.archived) return { ok: false, reason: sessionRunStatus.reasons['session-archived'] }
     const status = row.status as Session['status']
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
@@ -422,12 +423,12 @@ export class SessionRun {
 
   /**
    * THE SETUP, at the hand-over, from the data of that moment. Every check comes before the
-   * first write; a refusal ends the command with its own text. A row that is not parked is not
-   * written and nothing is fenced: the daemon reports the process it holds.
+   * first write; a refusal ends the command with a declared reason name. A row that is not
+   * parked is not written and nothing is fenced: the daemon reports the process it holds.
    */
   async handOver(command: MachineCommandView): Promise<SessionRunCommandBody> {
     const parsed = SessionRunCommandBody.safeParse(command.body)
-    if (!parsed.success) throw new PrepareRefusal('the run command has no valid body')
+    if (!parsed.success) throw new PrepareRefusal('invalid-body')
     const { sessionId, wish } = parsed.data
     // ROW, NOT FOLLOWER (POD-8068, rule 15): the command's nudge can arrive before the change
     // log's wake-up, so the request-owned columns the hand-over decides on (the machine, the
@@ -435,7 +436,7 @@ export class SessionRun {
     // transaction, never from a resident copy alone. A first start's session is built from this
     // row here: nothing holds it before its hand-over.
     const row = await this.ports.store.sessions.getSession(sessionId)
-    if (!row || row.deletedAt) throw new PrepareRefusal('unknown session')
+    if (!row || row.deletedAt) throw new PrepareRefusal('unknown-session')
     const fresh: RowColumns = {
       machineId: row.machineId,
       issueId: row.issueId ?? undefined,
@@ -446,15 +447,15 @@ export class SessionRun {
     // after the run was asked for is placed by it too.
     const move = parseConversationMove(row.pendingConversationMoveJson)
     return await this.withSession(sessionId, 'session-run.hand-over', async (session) => {
-      if (!session) throw new PrepareRefusal('unknown session')
+      if (!session) throw new PrepareRefusal('unknown-session')
       if (fresh.machineId !== command.machineId) {
-        throw new PrepareRefusal('the session moved to another machine')
+        throw new PrepareRefusal('session-moved')
       }
-      if (row.archived) throw new PrepareRefusal('session is archived')
+      if (row.archived) throw new PrepareRefusal('session-archived')
       // A run in flight across its owner's leaving (POD-7594, security review F6): nothing is
       // sent for someone who is no longer a member.
       if (!(await this.ports.store.users.get(session.ownerUserId))) {
-        throw new PrepareRefusal(ACCESS_REFUSAL_MESSAGES['not-yours'])
+        throw new PrepareRefusal('not-allowed')
       }
       // The agent that wrote the wish narrows its writer's `use` (the writer's own `use` is the
       // kind's `recheck`).
@@ -472,7 +473,7 @@ export class SessionRun {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.
         if (session.status !== 'live') {
-          throw new PrepareRefusal(`the session is ${session.status}; nothing to restart`)
+          throw new PrepareRefusal('not-running')
         }
       } else if (!parked(session.status)) {
         return {
@@ -482,10 +483,10 @@ export class SessionRun {
         }
       }
       if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
-        throw new PrepareRefusal('no resume ref')
+        throw new PrepareRefusal('no-resume-ref')
       }
       const resolved = await this.credentialFor(session, fresh.credentialId)
-      if (!resolved.ok) throw new PrepareRefusal(resolved.reason)
+      if (!resolved.ok) throw new PrepareRefusal('not-allowed')
       const credential = resolved.credential
       let selection: ResolvedLaunchSelection | undefined
       if (wish.model !== undefined || wish.effort !== undefined || wish.forceUnknownModel) {
@@ -495,8 +496,8 @@ export class SessionRun {
             ...(wish.effort !== undefined ? { effort: wish.effort } : {}),
             ...(wish.forceUnknownModel ? { forceUnknownModel: true } : {}),
           })
-        } catch (error) {
-          throw new PrepareRefusal(error instanceof Error ? error.message : String(error))
+        } catch {
+          throw new PrepareRefusal('invalid-selection')
         }
       }
       const { subagentModel, seedCliTheme } = await this.ports.launchConfig.modelDefaults(
@@ -511,7 +512,7 @@ export class SessionRun {
       if (!wish.adoptedBinding && !wish.replace) {
         if (!this.issues) throw new Error('the session run has no issue workflow bound')
         const where = await this.ports.workspace.resumeWorkFolder(fresh, this.issues)
-        if (!where.ok) throw new PrepareRefusal(where.reason)
+        if (!where.ok) throw new PrepareRefusal('work-folder-unavailable')
         cwd = where.cwd
         workFolder = where.plan
       }
@@ -602,7 +603,7 @@ export class SessionRun {
       }
       const body: SessionRunCommandBody = { sessionId, wish, setup }
       if (jsonByteLength(body) > MACHINE_COMMAND_JSON_MAX_BYTES) {
-        throw new PrepareRefusal('the start does not fit in one machine command')
+        throw new PrepareRefusal('body-too-large')
       }
       // THE ONE WRITE: the row is `starting` from the hand-over on. The folder is written when
       // the result names it.
@@ -643,10 +644,10 @@ export class SessionRun {
     // Bound already (a start that reached the daemon by another way): report the process.
     if (session.status === 'live') return { sessionId, wish, setup: this.attachOnlySetup(session) }
     if (session.status !== 'starting') {
-      throw new PrepareRefusal('the session ended before its start reached the machine')
+      throw new PrepareRefusal('session-ended')
     }
     const resolved = await this.credentialFor(session, fresh.credentialId)
-    if (!resolved.ok) throw new PrepareRefusal(resolved.reason)
+    if (!resolved.ok) throw new PrepareRefusal('not-allowed')
     const credential = resolved.credential
     const reactions = this.reactions
     if (reactions) {
@@ -704,7 +705,7 @@ export class SessionRun {
     }
     const body: SessionRunCommandBody = { sessionId, wish, setup }
     if (jsonByteLength(body) > MACHINE_COMMAND_JSON_MAX_BYTES) {
-      throw new PrepareRefusal('the start does not fit in one machine command')
+      throw new PrepareRefusal('body-too-large')
     }
     return body
   }
@@ -765,7 +766,7 @@ export class SessionRun {
     let committed: PreparedSessionInstructions | undefined
     await this.withSession(sessionId, 'session-run.start-material', async (session) => {
       if (!session) return await refuse('unknown session')
-      if (session.archived) return await refuse('session is archived')
+      if (session.archived) return await refuse(sessionRunStatus.reasons['session-archived'])
       if (!(await this.ports.store.users.get(session.ownerUserId))) {
         return await refuse(ACCESS_REFUSAL_MESSAGES['not-yours'])
       }
