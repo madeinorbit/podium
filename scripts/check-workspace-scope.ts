@@ -142,6 +142,15 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a saved reading report kind, built from the code declarations',
   },
   { name: 'defineQuery', reason: 'a query table row: input, exposure and handler' },
+  {
+    name: 'machineQueryKind',
+    reason: "a machine query's schemas and transport limits; holds no requests or answers",
+  },
+  {
+    name: 'defineEffectKind',
+    reason:
+      "an effect kind's schema and callbacks; workspace rows and services are supplied per call",
+  },
   { name: 'daemonRequestKind', reason: 'a daemon request kind: its id prefix' },
   { name: 'refuseTarget', reason: 'a constant refusal' },
   {
@@ -180,6 +189,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineChatgptRenewJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineCredentialExpiry', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineFileCleanupJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
+  { name: 'defineFinishLandingJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineHousekeepingJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineIdentityChangeJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineIdentityExpiryJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
@@ -188,6 +198,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineMachineDiagnosticJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineMemberAccessFollowUp', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineMessageDeliveryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineOperationCleanupJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'definePairingCodeExpiryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQueuedInputJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQuotaHistoryPruneJob', reason: 'a job kind, registered in `jobKinds` (listed)' },

@@ -106,7 +106,6 @@ const CASE = {
   // POD-8181's and POD-8104's, in their own files.
   perf: `${S}server.on-demand.bun.test.ts#serves file queries and perf snapshots only from their workspace with matching ids`,
   versions: `${S}gateway/mobile-client-versions.test.ts#keeps the same client id in two workspaces on separate version histories`,
-  fleetLogs: `${S}modules/logs/fleet-store.test.ts#keeps the same machine id of two workspaces in two folders`,
   clientLogs: `${S}modules/logs/service.test.ts#keeps the same origin of two workspaces in two folders (POD-8104)`,
 }
 
@@ -502,6 +501,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'a record source declaration',
   ),
   // --- Modules: registries filled from code at module load ---
+  nothing(
+    `${S}modules/effects/declared-kinds.ts`,
+    'declared',
+    'effect kind',
+    'test kind definitions declared from code at module load; production uses the static kind table',
+  ),
   nothing(`${S}modules/jobs/kinds.ts`, 'jobKinds', 'job kind', 'the job kinds defined in code'),
   nothing(
     `${S}modules/jobs/inline-lane-allowlist.ts`,
@@ -1492,13 +1497,6 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     'workspace id, then connection',
     CASE.versions,
     'the connected client app versions per workspace (POD-8181)',
-  ),
-  scoped(
-    `${S}modules/logs/fleet-store.ts`,
-    'FleetLogStore.daemonDropped',
-    '(workspace id, machine id)',
-    CASE.fleetLogs,
-    'the records a daemon reported dropped (POD-8104)',
   ),
   scoped(
     `${S}modules/logs/queued-writer.ts`,
