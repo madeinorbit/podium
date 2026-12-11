@@ -6222,15 +6222,6 @@ type Output_telemetry_preview = (null) | ({
     sessions: Partial<Record<"antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell", number>>;
     version: string;
 });
-type Output_updates_converge = {
-    done: number;
-    fleet: UpdateFleetSnapshot;
-    grantedMachineIds: string[];
-    includesBundle: boolean;
-    state: "in-progress";
-    total: number;
-    version: string;
-};
 type Output_updates_repairPayload = {
     fleet: UpdateFleetSnapshot;
     outcome: {
@@ -8708,11 +8699,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 scope?: "all" | "operation" | undefined;
             });
             output: _podium_protocol.UpdateSpacePreview;
-            meta: unknown;
-        }>;
-        "converge": TRPC.TRPCMutationProcedure<{
-            input: void;
-            output: Output_updates_converge;
             meta: unknown;
         }>;
         "fleet": TRPC.TRPCQueryProcedure<{
