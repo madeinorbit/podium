@@ -597,6 +597,36 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261204203116_housekeeping-jobs/migration.sql',
+  {
+    reason:
+      'Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): housekeeping runs as workspace background jobs on the jobs table, and the fenced maintenance surface that leased and fenced its commands (apps/server/src/modules/maintenance, the janitor worker) was deleted with them. No code reads or writes the lease table or the fencing token since; the maintenance command rows themselves stay.',
+    admits: [
+      { kind: 'drop-table', table: 'maintenance_leases' },
+      { kind: 'drop-column', table: 'maintenance_commands', column: 'fencing_token' },
+    ],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210040855_chat-upload-move/migration.sql',
+  {
+    reason:
+      "Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): the rebuild only adds a CHECK on the new nullable `move` column (NULL, 'claiming' or 'releasing'), which SQLite cannot add in place. Every column and row is copied; existing rows hold NULL, which the check accepts, so the rebuild widens nothing away.",
+    admits: [{ kind: 'table-rebuild', table: 'pending_uploads' }],
+  },
+)
+
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210131106_command-file-parts/migration.sql',
+  {
+    reason:
+      'Coordinator assignment 2026-12-11 (POD-6951, for POD-8291): the rebuild relaxes `sha256` from NOT NULL to nullable for a file sent in parts, which SQLite cannot do in place. Every column and row is copied, and a writer that still sets sha256 is unaffected.',
+    admits: [{ kind: 'table-rebuild', table: 'machine_command_files' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [
