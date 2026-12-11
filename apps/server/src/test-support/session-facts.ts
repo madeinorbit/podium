@@ -2,7 +2,6 @@ import {
   asMachineId,
   firstAdminMemberId,
   type IssueId,
-  type MachineId,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -104,7 +103,6 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
     issues: readonly { worktreePath: string | null; issueId: IssueId }[],
   ): Promise<Map<IssueId, SessionFacts[]>>
   readSessionFactsByWorktree(worktreePath: string | null): Promise<SessionFacts[]>
-  readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   readSessionFactsWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]>
   readSessionFactsByIdPrefix(prefix: string): Promise<SessionFacts[]>
   readSessionFactsByBirthRef(
@@ -162,8 +160,6 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
       ),
     readSessionFactsByWorktree: async (worktreePath) =>
       worktreePath ? facts().filter((s) => isMemberCwd(worktreePath, s.cwd)) : [],
-    readSessionFactsByMachine: async (machineId) =>
-      facts().filter((s) => s.machineId === machineId),
     readSessionFactsWithStatuses: async (statuses) =>
       facts().filter((s) => statuses.includes(s.status)),
     readSessionFactsByIdPrefix: async (prefix) =>

@@ -1,36 +1,25 @@
-import type { GitReader } from '../git/read'
 /**
  * BRINGING A SESSION BACK (POD-1396, from POD-1385's god-object audit).
  *
  * One job: take an existing session — parked, on another machine, or identified
- * only by a resume ref — and make it live again. Five methods, one concern:
+ * only by a resume ref — and make it live again. Three methods, one concern:
  *
  *   resumeSession      find-or-mint by resume ref (reuse / resurrect / fresh)
  *   findLiveByResume   the canonical row for a conversation
  *   resurrectSession   ask for a parked row to run again: one `session.run`
  *                      machine command (POD-7680; `session-run.ts`)
- *   handoffSession     move a resumable worktree session to another machine
- *   handoffs           lazy factory for the single HandoffCoordinator
  *
- * They move together because resume calls resurrect, and handoffs wires
- * resume/resurrect as ports into the coordinator. Splitting them puts a call
- * across a boundary for no gain.
+ * They move together because resume calls resurrect. Moving a session to another machine is
+ * the move record's (`handoff/move.ts`, POD-8072), not this module's.
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS MODULE DOES NOT DECIDE
  * ---------------------------------------------------------------------------
  *
- * `machineUseGate` stays on SessionLifecycle — it is the assignable use-verb
- * seam (POD-381 / POD-1079), not a revival concern. It arrives here as a port.
- *
  * `spawn` is owned by SessionStart and arrives as a port. Resume reuses it for
  * the fresh-mint path; it does not re-implement spawn.
  *
- * Handoff coordinator internals (POD-1399) are not restructured here — only the
- * port assembly moves. POD-1409's missing sleep assertion still holds; do not
- * treat a green oracle-handoff suite as proof of the rollback contract.
- *
- * Dispose: none. The coordinator holds a single-flight map only; no timer.
+ * Dispose: none.
  *
  * Ambient: resumeSession's owner fallback (now `soleMemberFor`, POD-6285) moved here from
  * lifecycle. USAGE DELTA on the census must be 0.
@@ -46,12 +35,7 @@ import type { AutoContinueController } from '../../auto-continue'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
-import type { DurableIssueAccessIndex } from '../issues/access-index'
-import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
-import type { SessionFacts } from './facts'
-import { HandoffCoordinator } from './handoff/coordinator'
-import type { AssertMachineUse, HandoffCaller, HandoffPorts } from './handoff/ports'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
@@ -94,13 +78,6 @@ export interface SessionRevivalPorts {
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
   machines: MachinesService
-  rpc: DaemonRpcService
-  readRepo: GitReader
-  /** THE CHEAP FLEET READ [POD-3857]. Revival's only fleet question is the
-   *  handoff occupancy guard below — a target machine's sessions, running or
-   *  parked — so it reads that machine's sessions, not the reader-scoped
-   *  projection (POD-6160: from the database where they are not resident). */
-  readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   broadcastSessions(): void
   /** Awaited for a frame that carries a secret: its link is judged at the send. */
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
@@ -108,8 +85,6 @@ export interface SessionRevivalPorts {
   spawn: SessionStart['spawn']
   startTask: SessionStart['startTask']
   discardDraft: SessionStart['discardDraft']
-  machineUseGate(caller: HandoffCaller): Promise<AssertMachineUse>
-  issueAccess: DurableIssueAccessIndex
   instructionsForStart(input: {
     sessionId: SessionId
     cwd: string
@@ -120,15 +95,11 @@ export interface SessionRevivalPorts {
     existingOnly?: boolean
     ownerUserId?: UserId
   }): Promise<PreparedSessionInstructions>
-  onWorktreesChanged(repoPath: string, machineId?: MachineId): void
 }
 
 type ResurrectionResult = RunAnswer
 
 export class SessionRevival {
-  /** ONE coordinator for the life of this owner — its single-flight map is the
-   *  guard. A per-call coordinator would start every dispatch with an empty map. */
-  private handoffCoordinator: HandoffCoordinator | undefined
   /** The one way a parked session runs again (POD-7680). */
   readonly run: SessionRun
 
@@ -282,78 +253,6 @@ export class SessionRevival {
         return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
       })
       .at(0)
-  }
-
-  /**
-   * Move one resumable worktree session to another machine.
-   *
-   * THE COMPOSITION ROOT for the `sessions.handoff` command (POD-642). The
-   * choreography, the `use`-verb gate on both machines, the apply-time
-   * re-authorization and the single-flight idempotency live in
-   * {@link HandoffCoordinator}; this method's whole job is to build that
-   * coordinator's ports and hand it the transport caller.
-   *
-   * `machineUseGate` arrives as a port — it is not decided here.
-   */
-  async handoffSession(
-    input: { sessionId: SessionId; machineId: MachineId },
-    caller: HandoffCaller,
-    issues: SessionIssueWorkflowPort,
-  ): Promise<{ ok: true; newCwd: string }> {
-    return await this.handoffs(issues).handoff(
-      input,
-      caller,
-      await this.ports.machineUseGate(caller),
-    )
-  }
-
-  /**
-   * ONE coordinator for the life of this owner, not one per call: its
-   * single-flight map is the thing that stops a duplicate dispatch from forking
-   * the session, and a per-call coordinator would start every dispatch with an
-   * empty map — a guard that still looked implemented.
-   */
-  handoffs(issues: SessionIssueWorkflowPort): HandoffCoordinator {
-    if (this.handoffCoordinator) return this.handoffCoordinator
-    const ports: HandoffPorts = {
-      workspaceId: this.ports.store.workspaceId,
-      rpc: this.ports.rpc,
-      readRepo: this.ports.readRepo,
-      getSession: (sessionId) => this.ports.sessions.get(sessionId),
-      sessionsOnMachine: async (machineId) =>
-        (await this.ports.readSessionFactsByMachine(machineId)).map((facts) => ({
-          sessionId: facts.sessionId,
-          machineId: facts.machineId,
-          cwd: facts.cwd,
-          status: facts.status,
-        })),
-      listRepos: async () => await this.ports.store.repos.listRepos(),
-      listMachines: async () => await this.ports.machines.listMachines(),
-      issueMeta: async (issueId) => (await this.ports.issueAccess.getMeta(issueId)) ?? undefined,
-      rehomeIssue: async (issueId, where) => {
-        await issues.rehome(issueId, where)
-      },
-      ensureTargetRepo: async (sourceRepo, targetMachineId) =>
-        await this.ports.workspace.ensureTargetRepo(sourceRepo, targetMachineId),
-      write: (session, mutate) => this.ports.repository.write(this.ports.writer, session, mutate),
-      markHandoffTarget: (sessionId, target) => {
-        this.ports.repository.markHandoffTarget(sessionId, target)
-      },
-      broadcastSessions: () => this.ports.broadcastSessions(),
-      onSessionGone: (sessionId) => this.ports.autoContinue.onSessionGone(sessionId),
-      toMachine: (machineId, message) => this.ports.toMachine(machineId, message),
-      onWorktreesChanged: (repoPath, machineId) =>
-        this.ports.onWorktreesChanged(repoPath, machineId),
-      resumeSession: async (resumeInput) => await this.resumeSession(resumeInput, issues),
-      resurrectSession: async (resurrectInput) =>
-        await this.resurrectSession(resurrectInput, issues),
-      recordEvent: async (event) => {
-        await this.ports.store.events.appendEvent(event)
-      },
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    }
-    this.handoffCoordinator = new HandoffCoordinator(ports)
-    return this.handoffCoordinator
   }
 
   /**

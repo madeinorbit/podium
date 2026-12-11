@@ -10,7 +10,6 @@ import { z } from 'zod'
 // allowlisted enum (not a shell string) — the daemon maps each op to a fixed
 // git invocation.
 export const RepoOp = z.enum([
-  'clone',
   'status',
   // git-state probes [POD-98] — read-only, safe to run in the background against
   // a checkout agents are actively using. statusProbe differs from 'status' in
@@ -88,7 +87,6 @@ export type GitReadOp = z.infer<typeof GitReadOp>
 
 /** Repository changes retain the command RPC until their machine-command cutover. */
 export const RepoChangeOp = z.enum([
-  'clone',
   'worktreeAdd',
   'worktreeAddExisting',
   'rebase',

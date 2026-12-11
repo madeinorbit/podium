@@ -47,7 +47,12 @@ import {
 import type { z } from 'zod'
 import { DesktopPerson, DesktopStreamPath } from '../messages/desktop'
 import { HomeCredentialId } from '../messages/homes'
-import { HomeEnsureCommandBody, PeekSha, RepoCloneCommandBody } from '../messages/machine-commands'
+import {
+  HandoffMoveId,
+  HomeEnsureCommandBody,
+  PeekSha,
+  RepoCloneCommandBody,
+} from '../messages/machine-commands'
 import { ContextObservation } from '../messages/runtime'
 import { ToolMountName } from '../messages/terminal'
 import { TopicKeyField, topicKey } from '../planes/topics'
@@ -118,6 +123,8 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
   [CidrRange, () => '192.168.1.0/24'],
   // A workspace peek's git object ids (POD-8073): hex, not a path-derived string.
   [PeekSha, () => '0123456789abcdef0123456789abcdef01234567'],
+  // A session move's id (POD-8072): `mov_` and a uuid, not a path-derived string.
+  [HandoffMoveId, () => 'mov_00000000-0000-4000-8000-000000000000'],
   // Closed isLayoutKey vocabulary (POD-1350 / POD-402). Path-derived samples
   // like "" / "entityId" / "key" fail the refine; pin the first exact key.
   [LayoutKeyField, () => FIXTURE_LAYOUT_KEY],

@@ -28,7 +28,6 @@ export async function execRepoOpCommand(
           signal,
           timeout: 120_000,
           maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
-          ...(op === 'clone' ? { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } } : {}),
         }
       : { cwd, signal, timeout: 120_000, maxBuffer: 1024 * 1024 }
   const { stdout, stderr } = await execFileAsync(cmd.bin, runArgs, opts)

@@ -28,9 +28,16 @@
  * the command and ends it as `failed` with {@link MACHINE_COMMAND_UNKNOWN_KIND}, where a closed
  * enum would make an older daemon drop the frame and stop its mark for good.
  */
+
+import { AgentKind, IssueIdField, RepoIdField, ResumeRef, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { ApprovalChannelTarget } from './approvals'
 import { DesktopBrowserSummary, DesktopPerson } from './desktop'
+import {
+  HandoffBindingExportInstruction,
+  HandoffBindingImportInstruction,
+  HandoffBindingTransfer,
+} from './handoff'
 import { HomeHarness, parseHomeId } from './homes'
 import { RuntimeAttachmentRef, TurnReceipt } from './runtime'
 import { ObservationInputOrigin } from './runtime-state'
@@ -67,7 +74,9 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * back before it is typed (POD-8062);
  * `home.ensure` makes the harness home a sign-in on the machine signs in to (POD-8117);
  * `session.remove` ends a deleted session's process and, for a standalone delete, retires its
- * binding (POD-8066).
+ * binding (POD-8066);
+ * `handoff.prepare`, `handoff.export`, `handoff.import`, `handoff.commit` and `handoff.abort` are
+ * the legs of moving a session to another machine (POD-8072).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
@@ -113,6 +122,11 @@ export const MACHINE_COMMAND_KINDS = [
   'branch.export',
   'branch.import',
   'issue.cleanup',
+  'handoff.prepare',
+  'handoff.export',
+  'handoff.import',
+  'handoff.commit',
+  'handoff.abort',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -1143,3 +1157,180 @@ export const BranchImportCommandResult = z.object({
   existed: z.boolean().optional(),
 })
 export type BranchImportCommandResult = z.infer<typeof BranchImportCommandResult>
+
+/**
+ * MOVING A SESSION TO ANOTHER MACHINE (POD-8072): five kinds, each one leg on one side, created
+ * one after another by the server's end handlers (the move record `machine_moves`). Every leg
+ * names its move by `moveId`, which is also the `transferId` of the daemons' binding steps; each
+ * binding step's transition id is derived from it (`adopt:<move id>:<side>-<step>`), so a leg run
+ * again repeats the same transition and the binding store answers `unchanged`.
+ *
+ * - `handoff.prepare` on the TARGET changes nothing. Round 1: the commits the repository at
+ *   `repoPath` has for `candidates` and up to {@link HANDOFF_TIPS_ANCESTORS} ancestors of each,
+ *   at most {@link HANDOFF_TIPS_MAX}. Round 2: which of `ask` (the source's tips) it has. Own
+ *   limit {@link HANDOFF_PREPARE_LIMIT_MS}.
+ * - `handoff.export` on the SOURCE. FIRST the part of `basis` its own history has: none is
+ *   `failed` `no-common-base` with its own tips, before anything is stopped or claimed. Then it
+ *   stops the session's process and confirms its end (`retirement-unconfirmed` otherwise, no
+ *   claim), makes the source claim, builds the package against the basis it has and writes it as
+ *   the command file {@link HANDOFF_PACKAGE_FILE}. Any failure after the claim aborts that claim
+ *   before the answer. Own limit {@link HANDOFF_PACKAGE_LIMIT_MS}.
+ * - `handoff.import` on the TARGET: reads the package, creates (or reclaims) the worktree, makes
+ *   the target claim; answers where the session lands. Own limit {@link HANDOFF_PACKAGE_LIMIT_MS}.
+ * - `handoff.commit` on one side: that side's claim becomes final. Own limit
+ *   {@link HANDOFF_FINISH_LIMIT_MS}.
+ * - `handoff.abort` on one side: that side's claim is undone, and the worktree the import made
+ *   with it; a claim that was never made is a success. Own limit {@link HANDOFF_FINISH_LIMIT_MS}.
+ *
+ * THE PACKAGE holds the session's conversation and the worktree's tracked AND untracked
+ * contents; it rests in the server's file storage while the move is open and goes in the
+ * transaction that ends the move.
+ */
+/** How many ancestors of each candidate a round-1 `handoff.prepare` and `no-common-base` list. */
+export const HANDOFF_TIPS_ANCESTORS = 200
+/** The most commit ids one list holds (a result stays well under 64 KB). */
+export const HANDOFF_TIPS_MAX = 1000
+/** The daemon's own limit for one `handoff.prepare`. */
+export const HANDOFF_PREPARE_LIMIT_MS = 60_000
+/** The daemon's own limit for one `handoff.export` and one `handoff.import`. */
+export const HANDOFF_PACKAGE_LIMIT_MS = 30 * 60_000
+/** The daemon's own limit for one `handoff.commit` and one `handoff.abort`. */
+export const HANDOFF_FINISH_LIMIT_MS = 60_000
+/** The command file that carries the package from the export to the import. */
+export const HANDOFF_PACKAGE_FILE = 'package'
+
+/**
+ * Why a leg failed, as the daemon names it. `repo-busy` and `git-locked` are POD-8176's;
+ * `timed-out` is the handler's own limit; `refused` is a binding step the store refused (its
+ * detail says which); `export-interrupted` is an export a daemon restart cut after its claim.
+ */
+export const HANDOFF_REASONS = [
+  'no-common-base',
+  'retirement-unconfirmed',
+  'package-too-large',
+  'refused',
+  'unsupported-harness',
+  'timed-out',
+  'missing-repository',
+  'prepare-failed',
+  'export-failed',
+  'export-interrupted',
+  'import-failed',
+  'already-committed',
+  'commit-failed',
+  'abort-failed',
+  'repo-busy',
+  'git-locked',
+] as const
+export type HandoffReason = (typeof HANDOFF_REASONS)[number]
+
+const HandoffSha = PeekSha
+const HandoffRef = z.string().min(1).max(512)
+const HandoffPath = z.string().min(1).max(4096)
+/** A move's id (`mov_<uuid>`), which is also its binding steps' transfer id. */
+export const HandoffMoveId = z.string().regex(/^mov_[0-9a-f-]{36}$/)
+
+export const HandoffPrepareCommandBody = z.union([
+  z.object({
+    moveId: HandoffMoveId,
+    round: z.literal(1),
+    repoPath: HandoffPath,
+    candidates: z.array(HandoffRef).min(1).max(8),
+  }),
+  z.object({
+    moveId: HandoffMoveId,
+    round: z.literal(2),
+    repoPath: HandoffPath,
+    ask: z.array(HandoffSha).max(HANDOFF_TIPS_MAX),
+  }),
+])
+export type HandoffPrepareCommandBody = z.infer<typeof HandoffPrepareCommandBody>
+export const HandoffPrepareCommandResult = z.object({
+  have: z.array(HandoffSha).max(HANDOFF_TIPS_MAX),
+})
+export type HandoffPrepareCommandResult = z.infer<typeof HandoffPrepareCommandResult>
+
+export const HandoffExportCommandBody = z.object({
+  moveId: HandoffMoveId,
+  round: z.union([z.literal(1), z.literal(2)]),
+  sessionId: SessionIdField,
+  /** The session's durable label, so the daemon ends the right process. */
+  durableLabel: z.string().max(512).optional(),
+  /** The session's folder; the exporter moves the worktree that contains it. */
+  cwd: HandoffPath,
+  /** The issue's worktree, when `cwd` has drifted off any worktree. */
+  fallbackCwd: HandoffPath.optional(),
+  agentKind: AgentKind,
+  resume: ResumeRef,
+  branch: HandoffRef,
+  /** What the target has (its `handoff.prepare` answer). */
+  basis: z.array(HandoffSha).max(HANDOFF_TIPS_MAX),
+  /** The ref names whose tips a round-1 `no-common-base` answers. */
+  candidates: z.array(HandoffRef).min(1).max(8),
+  repoId: RepoIdField,
+  title: z.string().max(1024).optional(),
+  issueId: IssueIdField.optional(),
+  binding: HandoffBindingExportInstruction,
+})
+export type HandoffExportCommandBody = z.infer<typeof HandoffExportCommandBody>
+/** What the export made: the package's worktree name and size, and the binding to carry. */
+export const HandoffExportCommandResult = z.object({
+  worktreeName: z.string().min(1).max(1024),
+  sizeBytes: z.number().int().nonnegative(),
+  binding: HandoffBindingTransfer,
+})
+export type HandoffExportCommandResult = z.infer<typeof HandoffExportCommandResult>
+/** A failed export's detail: the source's own tips for a round-1 `no-common-base`. */
+export const HandoffExportFailure = z.object({
+  tips: z.array(HandoffSha).max(HANDOFF_TIPS_MAX).optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  error: z.string().max(2000).optional(),
+})
+export type HandoffExportFailure = z.infer<typeof HandoffExportFailure>
+
+export const HandoffImportCommandBody = z.object({
+  moveId: HandoffMoveId,
+  sessionId: SessionIdField,
+  repoPath: HandoffPath,
+  worktreeName: z.string().min(1).max(1024),
+  /**
+   * The folders of the target's other sessions, filled in at the hand-over: the import must not
+   * reset a checkout one of them still uses.
+   */
+  occupiedWorktreePaths: z.array(HandoffPath).max(2000),
+  binding: HandoffBindingImportInstruction,
+})
+export type HandoffImportCommandBody = z.infer<typeof HandoffImportCommandBody>
+export const HandoffImportCommandResult = z.object({
+  /** Where the agent resumes: the worktree root or a folder below it. */
+  cwd: HandoffPath,
+  worktreeRoot: HandoffPath,
+  observationGeneration: z.number().int().nonnegative(),
+})
+export type HandoffImportCommandResult = z.infer<typeof HandoffImportCommandResult>
+
+/** A commit or an abort of one side's claim. */
+export const HandoffFinishCommandBody = z.object({
+  moveId: HandoffMoveId,
+  sessionId: SessionIdField,
+  role: z.enum(['source', 'target']),
+  fromMachineId: z.string().min(1).max(256),
+  toMachineId: z.string().min(1).max(256),
+})
+export type HandoffFinishCommandBody = z.infer<typeof HandoffFinishCommandBody>
+export const HandoffAbortCommandResult = z.object({
+  /** No claim of this move was on this side: nothing was undone. */
+  nothingClaimed: z.boolean(),
+  /** The worktree the import made was removed. */
+  worktreeRemoved: z.boolean().optional(),
+})
+export type HandoffAbortCommandResult = z.infer<typeof HandoffAbortCommandResult>
+/** A binding step's detail when the store refused it. */
+export const HandoffBindingRefusal = z.object({ refusal: z.string().max(200).optional() })
+
+/** The transition id of one binding step of a move (`adopt:<move id>:<role>-<step>`). */
+export const handoffTransitionId = (
+  moveId: string,
+  role: 'source' | 'target',
+  step: 'claim' | 'commit' | 'abort' | 'launch' | 'rollback-launch',
+): string => `adopt:${moveId}:${role}-${step}`

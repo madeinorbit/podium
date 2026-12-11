@@ -303,6 +303,19 @@ async function writeEnd(
   }
   if (!row || row.deletedAt) return false
   await settlePlacedMove(store, scope, row, command, body)
+  // The first run of a session kept on a move's target that ends well used the move's binding
+  // (POD-8072): the column clears, only for that move (an older run never clears a newer one).
+  const adopted = body.wish.adoptedBinding
+  if (command.state === 'succeeded' && adopted?.role === 'target' && row.adoptMoveId) {
+    if (row.adoptMoveId === adopted.transferId) {
+      await store.sessions.updateColumns(
+        scope,
+        sessionId,
+        { adoptMoveId: null },
+        { adoptMoveId: adopted.transferId },
+      )
+    }
+  }
   if (
     command.state === 'failed' &&
     result.step === 'work-folder' &&

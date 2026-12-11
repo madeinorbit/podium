@@ -434,6 +434,13 @@ export const sessions = sqliteTable(
      * to move. Additive.
      */
     pendingConversationMoveJson: text('pending_conversation_move_json'),
+    /**
+     * THE MOVE WHOSE TARGET KEPT THIS SESSION (POD-8072, `target-kept`): the next `session.run`
+     * of the session carries the move's adopted binding (`adopt:<move id>:target-launch`), and
+     * that run's end clears it when it succeeded, `WHERE adopt_move_id = <the move it carried>`.
+     * Written by end handlers only. NULL: no move is owed. Additive.
+     */
+    adoptMoveId: text('adopt_move_id'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -2893,6 +2900,58 @@ export const chatgptSignInAttempts = sqliteTable(
     uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
     index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
     check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
+  ],
+)
+
+/**
+ * MOVING A SESSION TO ANOTHER MACHINE, AS A ROW (POD-8072). One row per move of one session:
+ * its id (`mov_<uuid>`, also the `transferId` of the daemons' binding steps), both machines, the
+ * step whose machine command is open and the base agreement's round, and how it ended. Every leg
+ * is a machine command named after the move (`handoff:<move id>:<leg>`); the end of each leg
+ * moves this row in its own transaction (`advanceMove`), in any server process. It serves the
+ * session handoff ONLY and has no free-form field. At most one open move per session (the
+ * partial unique index), decided by the database in any process. Whether a side holds a claim is
+ * read from that side's claim leg's command row (`handedOver`), never stored here.
+ */
+export const machineMoves = sqliteTable(
+  'machine_moves',
+  {
+    ...workspaceColumn(),
+    /** `mov_<uuid>`. */
+    id: text().notNull(),
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    sourceMachineId: text('source_machine_id').$type<MachineId>().notNull(),
+    targetMachineId: text('target_machine_id').$type<MachineId>().notNull(),
+    /** The step whose command is open (`cloning` … `aborting`), or the last one once ended. */
+    step: text().notNull(),
+    /** The base agreement's round (1, or 2 after a round-1 `no-common-base`). */
+    round: integer().notNull(),
+    /** NULL while open; `done`, `rolled-back`, `target-kept`, `failed`, `cancelled`, `session-deleted`. */
+    outcome: text(),
+    /** A named reason (`no-common-base`, `source-commit-failed`, …), never free text. */
+    reason: text(),
+    /** Who asked: `user:<id>`, or `session:<id>` for an agent. */
+    requestedBy: text('requested_by').notNull(),
+    /** The member the move runs for: the asker, or the member an agent acts for. */
+    accountableMember: text('accountable_member').$type<UserId>().notNull(),
+    /** The `session.handoff` effect record the person sees. */
+    effectId: text('effect_id').notNull(),
+    sourceRepoPath: text('source_repo_path').notNull(),
+    /** The repository's path on the target, once known (after its clone). */
+    targetRepoPath: text('target_repo_path'),
+    /** Where the session lands on the target, once the import answered. */
+    targetCwd: text('target_cwd'),
+    /** Each side's abort: NULL (none), `open`, `ended`, `failed`. */
+    sourceAbort: text('source_abort'),
+    targetAbort: text('target_abort'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'machine_moves_pk' }),
+    uniqueIndex('machine_moves_open_session')
+      .on(table.workspaceId, table.sessionId)
+      .where(sql`"outcome" IS NULL`),
   ],
 )
 

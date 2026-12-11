@@ -62,7 +62,7 @@ import {
 } from './conversation-move'
 import { createInterruptCommand } from './interrupt-command'
 import { runCommandId } from './run-command'
-import { createRunCommand } from './run-request'
+import { createRunCommand, HANDOFF_OPEN_TEXT } from './run-request'
 import type { SessionWriter } from './session-lifecycle-types'
 import { SessionRows } from './session-rows'
 import type { RestartEnd } from './session-run'
@@ -180,6 +180,8 @@ export async function switchSessionCredential(
           const row = await store.sessions.getSession(read.id)
           if (!row || row.deletedAt)
             throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
+          // A session under an open move takes no switch (POD-8072): its machine is changing.
+          if (row.handoffTargetMachineId) throw refused(HANDOFF_OPEN_TEXT)
           const from = (row.credentialId ?? null) as CredentialId | null
           const standing: SessionStanding = standingOf(row)
           // Already on it: nothing to record and nothing to restart.

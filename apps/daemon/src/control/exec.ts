@@ -1,6 +1,4 @@
-import { mkdirSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { dirname } from 'node:path'
 import { scanHostUsageSources, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
@@ -51,9 +49,6 @@ async function runRepoOp(
     cwd = checked.cwd
   }
   try {
-    if (msg.op === 'clone' && msg.args?.path) {
-      mkdirSync(dirname(msg.args.path), { recursive: true, mode: 0o700 })
-    }
     const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
     if (['worktreeAdd', 'worktreeAddExisting', 'worktreeRemove'].includes(msg.op)) {
       await ctx.refreshCheckouts?.()

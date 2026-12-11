@@ -47,6 +47,8 @@ export async function purgeEndedCommands(
   const removed = await store.machineCommands.purgeEnded(cutoff, maxItems)
   // A file row a flow never deleted goes with its command (POD-8060), by the command's key.
   if (removed.length > 0) await purgedCommandFiles(store, removed)
+  // A move of a session goes with its legs, once it has been ended as long (POD-8072).
+  await store.machineMoves.purgeEnded(cutoff)
   if (removed.length >= maxItems) return 'more'
   const oldest = await store.machineCommands.oldestEnded()
   return oldest === undefined ? 'done' : { again: { at: oldest + MACHINE_COMMAND_RETENTION_MS } }

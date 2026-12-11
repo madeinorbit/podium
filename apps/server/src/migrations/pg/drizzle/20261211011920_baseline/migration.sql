@@ -898,6 +898,29 @@ CREATE TABLE "machine_links" (
 	CONSTRAINT "machine_links_pk" PRIMARY KEY("workspace_id","machine_id")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_moves" (
+	"workspace_id" text COLLATE "C",
+	"id" text COLLATE "C",
+	"session_id" text COLLATE "C" NOT NULL,
+	"source_machine_id" text COLLATE "C" NOT NULL,
+	"target_machine_id" text COLLATE "C" NOT NULL,
+	"step" text COLLATE "C" NOT NULL,
+	"round" bigint NOT NULL,
+	"outcome" text COLLATE "C",
+	"reason" text COLLATE "C",
+	"requested_by" text COLLATE "C" NOT NULL,
+	"accountable_member" text COLLATE "C" NOT NULL,
+	"effect_id" text COLLATE "C" NOT NULL,
+	"source_repo_path" text COLLATE "C" NOT NULL,
+	"target_repo_path" text COLLATE "C",
+	"target_cwd" text COLLATE "C",
+	"source_abort" text COLLATE "C",
+	"target_abort" text COLLATE "C",
+	"created_at" bigint NOT NULL,
+	"updated_at" bigint NOT NULL,
+	CONSTRAINT "machine_moves_pk" PRIMARY KEY("workspace_id","id")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_nudges" (
 	"machine_id" text COLLATE "C",
 	"topic" text COLLATE "C",
@@ -1583,6 +1606,7 @@ CREATE TABLE "sessions" (
 	"start_waits_on" text COLLATE "C",
 	"start_run_json" json,
 	"pending_conversation_move_json" text COLLATE "C",
+	"adopt_move_id" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "sessions_pk" PRIMARY KEY("workspace_id","id"),
 	CONSTRAINT "sessions_stop_reason_check" CHECK (stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')),
@@ -2018,6 +2042,7 @@ CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("worksp
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
+CREATE UNIQUE INDEX "machine_moves_open_session" ON "machine_moves" ("workspace_id","session_id") WHERE "outcome" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_machine_pairing_codes_expiry" ON "machine_pairing_codes" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint

@@ -184,46 +184,6 @@ it.each([
 })
 
 it.each([
-  '/home/me',
-  String.raw`C:\Users\Me`,
-])('machine paths: clones into the target machine home %s', async (home) => {
-  const source = {
-    machineId: asMachineId('source'),
-    path: '/src/podium',
-    repoId: asRepoId('repo-12345678'),
-    originUrl: 'https://example.test/podium.git',
-    prefix: null,
-  }
-  const targetMachine = asMachineId('target')
-  const expected = home.startsWith('C:')
-    ? String.raw`C:\Users\Me\podium-repos\podium-12345678`
-    : '/home/me/podium-repos/podium-12345678'
-  const rows = [source]
-  const repoOp = vi.fn(async () => ({ ok: true, output: '' }))
-  const workspace = new SessionWorkspace({
-    rpc: { repoOp },
-    machineQueries: { ask: async () => ({ homePath: home }) },
-    store: {
-      repos: {
-        listRepos: async (machineId?: MachineId) =>
-          rows.filter((r) => !machineId || r.machineId === machineId),
-        addRepo: async (path: string, machineId: MachineId) => {
-          rows.push({ ...source, path, machineId })
-        },
-      },
-    },
-    onWorktreesChanged: vi.fn(),
-  } as unknown as SessionWorkspacePorts)
-  expect((await workspace.ensureTargetRepo(source, targetMachine)).path).toBe(expected)
-  expect(repoOp).toHaveBeenCalledWith(
-    'clone',
-    home,
-    { originUrl: source.originUrl, path: expected },
-    targetMachine,
-  )
-})
-
-it.each([
   ['/home/me', '/home/me/podium-repos/podium-12345678/src/app'],
   [String.raw`C:\Users\Me`, String.raw`C:\Users\Me\podium-repos\podium-12345678\src\app`],
   [undefined, '/src/podium/src/app'],
@@ -280,43 +240,4 @@ it.each([
   await expect(
     workspace.prepareTarget({ cwd: '/src/podium', machineId: asMachineId('target') }),
   ).rejects.toThrow(text)
-})
-
-it('registers a handoff clone through the repo write funnel, so its record is published (POD-6770)', async () => {
-  const source = {
-    machineId: asMachineId('source'),
-    path: '/src/podium',
-    repoId: asRepoId('repo-12345678'),
-    originUrl: 'https://example.test/podium.git',
-    prefix: null,
-  }
-  const targetMachine = asMachineId('target')
-  const rows = [source]
-  // The funnel as the server wires it: the registry write runs inside it.
-  const order: string[] = []
-  const commitRepoWrite = vi.fn(async <T>(write: () => Promise<T>) => {
-    order.push('commit opens')
-    const result = await write()
-    order.push('commit closes')
-    return result
-  })
-  const workspace = new SessionWorkspace({
-    rpc: { repoOp: async () => ({ ok: true, output: '' }) },
-    machineQueries: { ask: async () => ({ homePath: '/home/me' }) },
-    store: {
-      repos: {
-        listRepos: async (machineId?: MachineId) =>
-          rows.filter((r) => !machineId || r.machineId === machineId),
-        addRepo: async (path: string, machineId: MachineId) => {
-          order.push('row written')
-          rows.push({ ...source, path, machineId })
-        },
-      },
-    },
-    onWorktreesChanged: vi.fn(),
-    commitRepoWrite,
-  } as unknown as SessionWorkspacePorts)
-  await workspace.ensureTargetRepo(source, targetMachine)
-  expect(commitRepoWrite).toHaveBeenCalledTimes(1)
-  expect(order).toEqual(['commit opens', 'row written', 'commit closes'])
 })

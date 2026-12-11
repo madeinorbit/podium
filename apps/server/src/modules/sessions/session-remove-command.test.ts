@@ -21,6 +21,7 @@ import {
   asIssueId,
   asMachineId,
   asSessionId,
+  asUserId,
   firstAdminMemberId,
   type SessionId,
   type UserId,
@@ -55,7 +56,6 @@ import {
   cancelWaitingSessionCommands,
   onSessionRemoveEnded,
   removeSessionRows,
-  SESSION_MOVING_TEXT,
   SESSION_REMOVE_KIND,
   sessionRemoveCommandId,
 } from './session-remove-command'
@@ -578,15 +578,30 @@ describe('the end (11, B, C)', () => {
   })
 })
 
-describe('a session under an open move (point 10)', () => {
-  it('is refused handoff-open and nothing is written', async () => {
+describe('a session under an open move (point 10, POD-8072)', () => {
+  it('is deleted: its move ends session-deleted and the mark is cleared first', async () => {
     await seedSession(S, { handoffTargetMachineId: REVOKED })
-    await expect(kill()).rejects.toThrow(SESSION_MOVING_TEXT)
+    const opened = await h.store.machineMoves.insertOrOpen({
+      id: 'mov_00000000-0000-4000-8000-000000000010',
+      sessionId: S,
+      sourceMachineId: M,
+      targetMachineId: REVOKED,
+      step: 'preparing',
+      requestedBy: 'user:alice',
+      accountableMember: asUserId('user:alice'),
+      effectId: 'eff_moving',
+      sourceRepoPath: '/repo',
+      targetRepoPath: '/repo',
+      now: h.clock,
+    })
+    await kill()
     const row = (await h.store.sessions.getSession(S))!
-    expect(row.deletedAt).toBeNull()
-    expect(row.status).toBe('live')
-    expect(await removals()).toEqual([])
-    expect(await exits()).toEqual([])
+    expect(row.deletedAt).not.toBeNull()
+    expect(row.handoffTargetMachineId ?? null).toBeNull()
+    expect(await h.store.machineMoves.get(opened!.move.id)).toMatchObject({
+      outcome: 'session-deleted',
+    })
+    expect(await removals()).toHaveLength(1)
   })
 })
 

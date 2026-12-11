@@ -211,6 +211,9 @@ export interface SessionRow {
    *  `sessions.pending_conversation_move_json`: the stored JSON text, compared whole by the run's
    *  end. Written by the switch and the run's end only, never by the session object. Absent = none. */
   pendingConversationMoveJson?: string
+  /** The move whose target kept this session (POD-8072, `target-kept`): the next run carries its
+   *  adopted binding. Written and cleared by end handlers only, never by the session object. */
+  adoptMoveId?: string | null
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host

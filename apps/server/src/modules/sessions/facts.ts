@@ -273,12 +273,6 @@ export class SessionFactsReader {
     )
   }
 
-  async readByMachine(machineId: MachineId): Promise<SessionFacts[]> {
-    return this.withContext(
-      (await this.required().onMachine(machineId, 'facts.byMachine')).map(subjectFacts),
-    )
-  }
-
   /** Sessions in one of these statuses. */
   async readWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]> {
     return this.withContext(

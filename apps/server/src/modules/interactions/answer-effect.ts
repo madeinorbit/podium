@@ -147,6 +147,16 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
       return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
     }
     const sessionId = record.target.id as SessionId
+    // An answer to the session's process waits for no move (POD-8072): refused while one is open.
+    if (
+      (input.via === 'menu' || input.via === 'tool') &&
+      (await modules.sessions.sessionById(sessionId))?.handoffTargetMachineId
+    ) {
+      return failed(
+        'handoff-open',
+        'The session is moving to another machine; try again when it is there',
+      )
+    }
     switch (input.via) {
       case 'menu': {
         const outcome = await modules.sessions.answerAskUserQuestion({

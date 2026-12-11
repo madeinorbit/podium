@@ -81,6 +81,10 @@ export const TABLE_MANIFEST = {
     'random',
     'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
   ),
+  machine_moves: workspace(
+    'random',
+    'moves of a session to another machine (POD-8072), one open per session, moved by the end of each leg in any process; no free-form field; private server state',
+  ),
   credential_sign_in_attempts: workspace(
     'random',
     'sign-ins to an agent program on a machine, finished in any process; no secret; private server state (POD-8117)',

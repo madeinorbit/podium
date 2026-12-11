@@ -1,30 +1,20 @@
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
-  HANDOFF_HARNESS_KINDS,
-  IssueId,
   MachineId,
-  RepoId,
   ResumeRef,
   SessionId,
   TranscriptItem,
   UsageBucketWire,
   UsageSourceWire,
 } from '@podium/model'
-import { asMachineId, machinePathsEqual, resolveMachinePath } from '@podium/model'
+import { asMachineId, machinePathsEqual } from '@podium/model'
 import type {
   AccessField,
   DesktopAction,
   DesktopActionResult,
   DesktopResultMessage,
   DirListResultMessage,
-  HandoffBindingExportInstruction,
-  HandoffBindingFinalizeResultMessage,
-  HandoffBindingImportInstruction,
-  HandoffChunkReadResultMessage,
-  HandoffExportResultMessage,
-  HandoffImportChunkResultMessage,
-  HandoffImportResultMessage,
   InteractionAnswerOutcome,
   OauthLoopbackCallbackMessage,
   OauthLoopbackResultMessage,
@@ -71,7 +61,6 @@ import {
 import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
 import { DEPLOYMENT, perf } from '../perf/registry'
-import { type HandoffStageToken, stageTokenAsFrozenWireField } from '../sessions/handoff-transfer'
 import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
 import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
@@ -224,12 +213,6 @@ const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
 const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
 /** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
 const DESKTOP_TIMEOUT_MS = 25_000
-const HANDOFF_EXPORT = daemonRequestKind<Payload<HandoffExportResultMessage>>('he')
-const HANDOFF_READ = daemonRequestKind<Payload<HandoffChunkReadResultMessage>>('hr')
-const HANDOFF_WRITE = daemonRequestKind<Payload<HandoffImportChunkResultMessage>>('hw')
-const HANDOFF_IMPORT = daemonRequestKind<Payload<HandoffImportResultMessage>>('hi')
-const HANDOFF_BINDING_FINALIZE =
-  daemonRequestKind<Payload<HandoffBindingFinalizeResultMessage>>('hf')
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
@@ -297,16 +280,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     }),
   dirListResult: (broker, machineId, msg) =>
     void broker.settle(DIR_LIST, msg.requestId, machineId, payloadOf(msg)),
-  handoffExportResult: (broker, machineId, msg) =>
-    void broker.settle(HANDOFF_EXPORT, msg.requestId, machineId, payloadOf(msg)),
-  handoffChunkReadResult: (broker, machineId, msg) =>
-    void broker.settle(HANDOFF_READ, msg.requestId, machineId, payloadOf(msg)),
-  handoffImportChunkResult: (broker, machineId, msg) =>
-    void broker.settle(HANDOFF_WRITE, msg.requestId, machineId, payloadOf(msg)),
-  handoffImportResult: (broker, machineId, msg) =>
-    void broker.settle(HANDOFF_IMPORT, msg.requestId, machineId, payloadOf(msg)),
-  handoffBindingFinalizeResult: (broker, machineId, msg) =>
-    void broker.settle(HANDOFF_BINDING_FINALIZE, msg.requestId, machineId, payloadOf(msg)),
   serverTransferResult: (broker, machineId, msg) =>
     void broker.settle(SERVER_TRANSFER, msg.requestId, machineId, payloadOf(msg)),
   serverEndpointResult: (broker, machineId, msg) =>
@@ -806,130 +779,6 @@ export class DaemonRpcService {
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
     }
-  }
-
-  async handoffExport(
-    input: {
-      sessionId: SessionId
-      cwd: string
-      fallbackCwd?: string
-      agentKind: (typeof HANDOFF_HARNESS_KINDS)[number]
-      resume: { kind: string; value: string }
-      branch: string
-      baseShas: string[]
-      repoId: RepoId
-      title?: string
-      issueId?: IssueId
-      sourceMachineId: MachineId
-      binding: HandoffBindingExportInstruction
-    },
-    machineId: MachineId,
-  ): Promise<Omit<HandoffExportResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      HANDOFF_EXPORT,
-      120_000,
-      () => ({ ok: false, error: 'handoff export timed out' }),
-      (requestId) => ({ type: 'handoffExportRequest', requestId, ...input }),
-      machineId,
-    )
-  }
-
-  async handoffReadChunk(
-    stagePath: string,
-    offset: number,
-    length: number,
-    machineId: MachineId,
-  ): Promise<Omit<HandoffChunkReadResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      HANDOFF_READ,
-      30_000,
-      () => ({ ok: false, error: 'handoff read timed out' }),
-      (requestId) => ({ type: 'handoffChunkReadRequest', requestId, stagePath, offset, length }),
-      machineId,
-    )
-  }
-
-  /**
-   * A STAGE TOKEN, and the boundary where saying otherwise used to be free
-   * (POD-1171). This leg names the target daemon's stage `.tgz`; on two of the
-   * three transfer paths the value has never been a session id. Declaring it
-   * `SessionId` here still satisfied `HandoffTransferRpc` because method
-   * parameters are bivariant, so nothing caught the mismatch — the union is now
-   * stated where the value actually enters the wire.
-   *
-   * The wire field STAYS `sessionId`: the bytes are a compatibility surface with
-   * every deployed daemon, and this issue renames in-repo only.
-   */
-  async handoffWriteChunk(
-    stageToken: HandoffStageToken,
-    offset: number,
-    data: Buffer,
-    machineId: MachineId,
-  ): Promise<Omit<HandoffImportChunkResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      HANDOFF_WRITE,
-      30_000,
-      () => ({ ok: false, error: 'handoff write timed out' }),
-      (requestId) => ({
-        type: 'handoffImportChunk',
-        requestId,
-        sessionId: stageTokenAsFrozenWireField(stageToken),
-        offset,
-        data: data.toString('base64'),
-      }),
-      machineId,
-    )
-  }
-
-  async handoffImport(
-    sessionId: SessionId,
-    repoPath: string,
-    worktreeName: string,
-    machineId: MachineId,
-    occupiedWorktreePaths: string[] = [],
-    binding?: HandoffBindingImportInstruction,
-  ): Promise<Omit<HandoffImportResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      HANDOFF_IMPORT,
-      120_000,
-      () => ({ ok: false, error: 'handoff import timed out' }),
-      (requestId) => ({
-        type: 'handoffImportRequest',
-        requestId,
-        sessionId,
-        repoPath,
-        worktreeName,
-        ...(occupiedWorktreePaths.length > 0 ? { occupiedWorktreePaths } : {}),
-        ...(binding ? { binding } : {}),
-      }),
-      machineId,
-    )
-  }
-
-  async handoffBindingFinalize(
-    input: {
-      sessionId: SessionId
-      transitionId: string
-      machineAccess: 'allowed' | 'denied' | 'unreachable'
-      transferId: string
-      role: 'source' | 'target'
-      phase: 'commit' | 'abort'
-      fromMachineId: MachineId
-      toMachineId: MachineId
-    },
-    machineId: MachineId,
-  ): Promise<Omit<HandoffBindingFinalizeResultMessage, 'type' | 'requestId'>> {
-    return await this.request(
-      HANDOFF_BINDING_FINALIZE,
-      30_000,
-      () => ({ ok: false, error: 'handoff binding finalize timed out' }),
-      (requestId) => ({
-        type: 'handoffBindingFinalizeRequest',
-        requestId,
-        ...input,
-      }),
-      machineId,
-    )
   }
 
   /** The recorded segment path for a session's conversation, shaped for message

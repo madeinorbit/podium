@@ -2382,8 +2382,6 @@ export class SessionRegistry {
       memory,
       issueAccess,
       installedIssueProjection,
-      onWorktreesChanged: broadcastWorktreesChanged,
-      commitRepoWrite: async (write) => await this.commitServerRepoWrite(write),
       instructionsForStart: async (input) => {
         const prepared = await sessionInstructions.prepare(input)
         // A start that names no owner (none does today) gets no mounts: a provider needs it.
@@ -5125,7 +5123,11 @@ export class SessionRegistry {
       },
     })
     // Moving a session to another machine (POD-6422).
-    registerSessionHandoffEffect({ modules: () => this.modules, users: this.store.users })
+    registerSessionHandoffEffect({
+      modules: () => this.modules,
+      users: this.store.users,
+      store: this.store,
+    })
     // Software update and server move start from effect records; the
     // Operations engine is their executor (ADR 12 D5 E3, POD-6358).
     this.modules.updateEffects = registerUpdateEffect({

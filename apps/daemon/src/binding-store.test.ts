@@ -95,7 +95,10 @@ describe('BindingStore schema lifecycle', () => {
     const dir = join(root, 'runtime', 'session-bindings')
     const stateDir = join(root, 'state')
     await mkdir(stateDir, { recursive: true })
-    await writeFile(join(stateDir, 'machine.json'), JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }))
+    await writeFile(
+      join(stateDir, 'machine.json'),
+      JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }),
+    )
 
     const first = await BindingStore.open({ dir, legacyStateDir: stateDir })
     expect(first.legacyMigration).toBeNull()
@@ -185,14 +188,27 @@ describe('BindingStore records', () => {
     const dir = join(root, 'store')
     const store = await BindingStore.open({ dir })
     const sessionId = asSessionId('terminal-proof')
-    await store.ensureBinding({ sessionId, agentKind: 'claude-code', claimantMachineId: machine,
-      delegation: serverDelegation('terminal-proof') })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'claude-code',
+      claimantMachineId: machine,
+      delegation: serverDelegation('terminal-proof'),
+    })
     const one = { turnId: 'msg-one', text: 'Yes', typingStartedAt: '2026-10-01T08:19:35.000Z' }
     const two = { turnId: 'msg-two', text: 'Proceed', typingStartedAt: '2026-10-01T08:20:35.000Z' }
-    await Promise.all([store.saveTerminalProofWatch(sessionId, one), store.saveTerminalProofWatch(sessionId, two)])
-    await store.observe({ sessionId, channel: 'resume-ref', nativeKind: 'claude-session',
-      value: 'native-session', confidence: 'exact', source: 'native-hook',
-      observedAt: '2026-10-01T08:20:36.000Z' })
+    await Promise.all([
+      store.saveTerminalProofWatch(sessionId, one),
+      store.saveTerminalProofWatch(sessionId, two),
+    ])
+    await store.observe({
+      sessionId,
+      channel: 'resume-ref',
+      nativeKind: 'claude-session',
+      value: 'native-session',
+      confidence: 'exact',
+      source: 'native-hook',
+      observedAt: '2026-10-01T08:20:36.000Z',
+    })
     const reopened = await BindingStore.open({ dir })
     expect(await reopened.terminalProofWatches(sessionId)).toEqual([one, two])
     await reopened.removeTerminalProofWatch(sessionId, one.turnId)
@@ -435,10 +451,15 @@ describe('BindingStore records', () => {
       }),
     ).toBe(false)
     expect(
-      await store.acknowledgePendingReceipt(alice, aliceSession, {
-        kind: 'codex-thread',
-        value: `${alice}-thread`,
-      }, (await store.read(aliceSession))?.observations[0]?.receipt),
+      await store.acknowledgePendingReceipt(
+        alice,
+        aliceSession,
+        {
+          kind: 'codex-thread',
+          value: `${alice}-thread`,
+        },
+        (await store.read(aliceSession))?.observations[0]?.receipt,
+      ),
     ).toBe(true)
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([])
 
@@ -538,7 +559,12 @@ describe('legacy daemon-state migration', () => {
     await mkdir(receiptDir, { recursive: true })
     await writeFile(
       join(stateDir, 'machine.json'),
-      JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real', token: 'not-a-binding-fact' }),
+      JSON.stringify({
+        version: 1,
+        importedFiles: {},
+        machineId: 'machine-real',
+        token: 'not-a-binding-fact',
+      }),
     )
     const receipt = join(receiptDir, 'codex-pane.json')
     const claim = join(receiptDir, 'claimed-pane.json.123.11111111-1111-4111-8111-111111111111.ack')
@@ -662,7 +688,10 @@ describe('legacy daemon-state migration', () => {
     const receiptDir = join(stateDir, 'runtime', 'codex-identity-receipts')
     const storeDir = join(stateDir, 'runtime', 'session-bindings')
     await mkdir(receiptDir, { recursive: true })
-    await writeFile(join(stateDir, 'machine.json'), JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }))
+    await writeFile(
+      join(stateDir, 'machine.json'),
+      JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }),
+    )
     await writeFile(
       join(receiptDir, 'same-pane.json.123.11111111-1111-4111-8111-111111111111.ack'),
       JSON.stringify({ session_id: 'thread-old', hook_event_name: 'SessionStart' }),
@@ -701,7 +730,10 @@ describe('legacy daemon-state migration', () => {
     const receiptDir = join(stateDir, 'runtime', 'codex-identity-receipts')
     const storeDir = join(stateDir, 'runtime', 'session-bindings')
     await mkdir(receiptDir, { recursive: true })
-    await writeFile(join(stateDir, 'machine.json'), JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }))
+    await writeFile(
+      join(stateDir, 'machine.json'),
+      JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine-real' }),
+    )
     await writeFile(
       join(receiptDir, 'pane.json'),
       JSON.stringify({ session_id: 'native', hook_event_name: 'SessionStart' }),
@@ -758,7 +790,10 @@ describe('server-resolved legacy owners', () => {
     const root = await tempRoot()
     const receipts = join(root, 'receipts')
     await mkdir(receipts)
-    await writeFile(join(root, 'machine.json'), JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine' }))
+    await writeFile(
+      join(root, 'machine.json'),
+      JSON.stringify({ version: 1, importedFiles: {}, machineId: 'machine' }),
+    )
     const receipt = join(receipts, 'orphan.json')
     await writeFile(
       receipt,
@@ -1120,14 +1155,19 @@ it('folds a confirmed receipt using handshake placement without a legacy identit
   ])
 })
 
-
 it('replays the latest exact receipt after reopen and fences duplicate acknowledgements by incarnation', async () => {
   const dir = join(await tempRoot(), 'bindings')
   let store = await BindingStore.open({ dir })
   const sessionId = asSessionId('receipt-incarnation')
-  const ensure = (generation: number) => store.ensureBinding({ sessionId, agentKind: 'codex',
-    claimantMachineId: machine, observationGeneration: generation, attemptId: `attempt-${generation}`,
-    delegation: serverDelegation('actor', alice) })
+  const ensure = (generation: number) =>
+    store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      observationGeneration: generation,
+      attemptId: `attempt-${generation}`,
+      delegation: serverDelegation('actor', alice),
+    })
   await ensure(1)
   await store.recordPendingCodexReceipt(sessionId, 'native-a', 'native-hook')
   const first = (await store.read(sessionId))!.observations.at(-1)!.receipt!
@@ -1135,8 +1175,15 @@ it('replays the latest exact receipt after reopen and fences duplicate acknowled
   store = await BindingStore.open({ dir })
   const frames: import('@podium/protocol/daemon').DaemonMessage[] = []
   expect(await store.replayPendingReceiptsForOwner(alice, (frame) => frames.push(frame))).toBe(1)
-  expect(frames).toMatchObject([{ type: 'sessionResumeRef', resume: { value: 'native-b' },
-    confidence: 'exact', ackRequested: true, receipt: { ownerId: alice, attemptId: 'attempt-1' } }])
+  expect(frames).toMatchObject([
+    {
+      type: 'sessionResumeRef',
+      resume: { value: 'native-b' },
+      confidence: 'exact',
+      ackRequested: true,
+      receipt: { ownerId: alice, attemptId: 'attempt-1' },
+    },
+  ])
   const current = (await store.read(sessionId))!.observations.at(-1)!.receipt!
   const resume = { kind: 'codex-thread', value: 'native-b' }
   expect(await store.acknowledgePendingReceipt(alice, sessionId, resume, first)).toBe(false)
@@ -1151,29 +1198,43 @@ it('replays the latest exact receipt after reopen and fences duplicate acknowled
   expect(frames).toMatchObject([{ receipt: { attemptId: 'attempt-2', observerGeneration: 2 } }])
 })
 
-
 it('keeps hook and process evidence without replaying superseded same-value receipts', async () => {
   const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
   const sessionId = asSessionId('shared-native-discovery')
-  await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-    delegation: serverDelegation('actor', alice) })
+  await store.ensureBinding({
+    sessionId,
+    agentKind: 'codex',
+    claimantMachineId: machine,
+    delegation: serverDelegation('actor', alice),
+  })
   await store.recordPendingCodexReceipt(sessionId, 'native', 'process')
   await store.recordPendingCodexReceipt(sessionId, 'native', 'native-hook')
   const binding = (await store.read(sessionId))!
   expect(binding.state).toBe('bound')
   expect(binding.observations.map((entry) => entry.source)).toEqual(['process', 'native-hook'])
-  await store.acknowledgePendingReceipt(alice, sessionId, { kind: 'codex-thread', value: 'native' },
-    binding.observations.at(-1)!.receipt)
+  await store.acknowledgePendingReceipt(
+    alice,
+    sessionId,
+    { kind: 'codex-thread', value: 'native' },
+    binding.observations.at(-1)!.receipt,
+  )
   expect(await store.pendingReceiptsForOwner(alice)).toEqual([])
-  expect(await store.replayPendingReceiptForSession(sessionId, () => { throw new Error('unexpected replay') })).toBe(0)
+  expect(
+    await store.replayPendingReceiptForSession(sessionId, () => {
+      throw new Error('unexpected replay')
+    }),
+  ).toBe(0)
 })
-
 
 it('issues a new receipt after a machine move even when native identity and incarnation match', async () => {
   const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
   const sessionId = asSessionId('machine-receipt')
-  const input = { sessionId, agentKind: 'codex' as const, claimantMachineId: machine,
-    delegation: serverDelegation('actor', alice) }
+  const input = {
+    sessionId,
+    agentKind: 'codex' as const,
+    claimantMachineId: machine,
+    delegation: serverDelegation('actor', alice),
+  }
   await store.ensureBinding(input)
   await store.recordPendingCodexReceipt(sessionId, 'native', 'native-hook')
   const old = (await store.read(sessionId))!.observations.at(-1)!.receipt!
@@ -1192,74 +1253,143 @@ describe('pending receipt fencing (POD-4299)', () => {
   it('skips a pending receipt fenced by owner change', async () => {
     const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
     const sessionId = asSessionId('fenced-owner')
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 1, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', alice),
+    })
     await store.recordPendingCodexReceipt(sessionId, 'native-owner', 'native-hook')
     // Positive control: the receipt is pending before the owner moves.
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([
       { sessionId, nativeKind: 'codex-thread', value: 'native-owner' },
     ])
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 1, delegation: serverDelegation('actor', bob) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', bob),
+    })
     const binding = requiredBinding(await store.read(sessionId))
     // The superseded evidence stays on disk; only its replay is fenced.
     expect(binding.observations).toHaveLength(1)
-    expect(binding.observations[0]!.pendingServerAck).toEqual({ nativeKind: 'codex-thread', value: 'native-owner' })
+    expect(binding.observations[0]!.pendingServerAck).toEqual({
+      nativeKind: 'codex-thread',
+      value: 'native-owner',
+    })
     expect(binding.observations[0]!.receipt?.ownerId).toBe(alice)
     // The stale receipt must be skipped for the new owner, not acknowledged.
     expect(await store.pendingReceiptsForOwner(bob)).toEqual([])
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([])
-    expect(await store.replayPendingReceiptsForOwner(bob, () => { throw new Error('stale receipt replayed') })).toBe(0)
+    expect(
+      await store.replayPendingReceiptsForOwner(bob, () => {
+        throw new Error('stale receipt replayed')
+      }),
+    ).toBe(0)
   })
 
   it('skips a pending receipt fenced by attempt change', async () => {
     const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
     const sessionId = asSessionId('fenced-attempt')
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 1, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', alice),
+    })
     await store.recordPendingCodexReceipt(sessionId, 'native-attempt', 'native-hook')
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([
       { sessionId, nativeKind: 'codex-thread', value: 'native-attempt' },
     ])
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-2', observationGeneration: 1, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-2',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', alice),
+    })
     const binding = requiredBinding(await store.read(sessionId))
     expect(binding.observations).toHaveLength(1)
-    expect(binding.observations[0]!.pendingServerAck).toEqual({ nativeKind: 'codex-thread', value: 'native-attempt' })
+    expect(binding.observations[0]!.pendingServerAck).toEqual({
+      nativeKind: 'codex-thread',
+      value: 'native-attempt',
+    })
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([])
-    expect(await store.replayPendingReceiptsForOwner(alice, () => { throw new Error('stale receipt replayed') })).toBe(0)
+    expect(
+      await store.replayPendingReceiptsForOwner(alice, () => {
+        throw new Error('stale receipt replayed')
+      }),
+    ).toBe(0)
   })
 
   it('skips a pending receipt fenced by observation-generation change', async () => {
     const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
     const sessionId = asSessionId('fenced-generation')
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 1, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', alice),
+    })
     await store.recordPendingCodexReceipt(sessionId, 'native-generation', 'native-hook')
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([
       { sessionId, nativeKind: 'codex-thread', value: 'native-generation' },
     ])
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 2, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 2,
+      delegation: serverDelegation('actor', alice),
+    })
     const binding = requiredBinding(await store.read(sessionId))
     expect(binding.observations).toHaveLength(1)
-    expect(binding.observations[0]!.pendingServerAck).toEqual({ nativeKind: 'codex-thread', value: 'native-generation' })
+    expect(binding.observations[0]!.pendingServerAck).toEqual({
+      nativeKind: 'codex-thread',
+      value: 'native-generation',
+    })
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([])
-    expect(await store.replayPendingReceiptsForOwner(alice, () => { throw new Error('stale receipt replayed') })).toBe(0)
+    expect(
+      await store.replayPendingReceiptsForOwner(alice, () => {
+        throw new Error('stale receipt replayed')
+      }),
+    ).toBe(0)
   })
 
   it('preserves superseded evidence without replaying it over a newer binding', async () => {
     const store = await BindingStore.open({ dir: join(await tempRoot(), 'bindings') })
     const sessionId = asSessionId('fenced-superseded')
-    await store.ensureBinding({ sessionId, agentKind: 'codex', claimantMachineId: machine,
-      attemptId: 'attempt-1', observationGeneration: 1, delegation: serverDelegation('actor', alice) })
+    await store.ensureBinding({
+      sessionId,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      attemptId: 'attempt-1',
+      observationGeneration: 1,
+      delegation: serverDelegation('actor', alice),
+    })
     await store.recordPendingCodexReceipt(sessionId, 'native-old', 'native-hook')
     await store.recordPendingCodexReceipt(sessionId, 'native-new', 'native-hook')
     const binding = requiredBinding(await store.read(sessionId))
     // Both observations stay on disk with their pending state intact.
     expect(binding.observations.map((entry) => entry.value)).toEqual(['native-old', 'native-new'])
-    expect(binding.observations[0]!.pendingServerAck).toEqual({ nativeKind: 'codex-thread', value: 'native-old' })
-    expect(binding.observations[1]!.pendingServerAck).toEqual({ nativeKind: 'codex-thread', value: 'native-new' })
+    expect(binding.observations[0]!.pendingServerAck).toEqual({
+      nativeKind: 'codex-thread',
+      value: 'native-old',
+    })
+    expect(binding.observations[1]!.pendingServerAck).toEqual({
+      nativeKind: 'codex-thread',
+      value: 'native-new',
+    })
     // Only the latest observation replays; the superseded one is never replayed over it.
     expect(await store.pendingReceiptsForOwner(alice)).toEqual([
       { sessionId, nativeKind: 'codex-thread', value: 'native-new' },
@@ -1877,7 +2007,6 @@ describe('return handoff over handoff history (POD-7534)', () => {
   it('admits the import pre-check only for a return the claim would accept', async () => {
     const { store } = await exportedStore()
     expect(await store.admitsTargetClaim(returnClaim())).toBe(true)
-    expect(store.retainsHandoffHistory(moved)).toBe(true)
     // A non-fenced id is not this gate's business.
     expect(
       await store.admitsTargetClaim(returnClaim({ sessionId: asSessionId('not-fenced') })),

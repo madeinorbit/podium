@@ -4,7 +4,7 @@
  * names the mux and not a feature.
  */
 
-import { asAgentIdentityId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId } from '@podium/model'
 import {
   AGENT_RELAY_FRAMES,
   attributionOf,
@@ -326,8 +326,9 @@ describe('machine scope and the writer class', () => {
     // fetch and clean became machine commands (POD-8073): their three replies are gone. 20 once
     // a sign-in's home became the machine command `home.ensure` (POD-8117); 19 once a switched
     // session's conversation is placed by its next start (POD-8118): the conversation placement
-    // reply is gone.
-    expect(rpcFrames.length).toBe(19)
+    // reply is gone. 14 once a session's move became machine commands (POD-8072): the five
+    // handoff replies (export, chunk read, chunk write, import, binding finalize) are gone.
+    expect(rpcFrames.length).toBe(14)
     expect(rpcFrames.filter((type) => type.startsWith('runtimeConfigure'))).toEqual([])
     expect(rpcFrames.filter((type) => type.startsWith('workspace'))).toEqual([])
     expect(rpcFrames).not.toContain('machineQueryAnswer')
@@ -449,36 +450,6 @@ describe('attach / detach orchestration', () => {
     const bus = { emit: () => calls.push('emit') }
     new DaemonMux({ ports, bus: bus as never }).detachDaemon('m1', () => {})
     expect(calls).toEqual(['detach'])
-  })
-})
-
-describe('retired daemon attribution ingress', () => {
-  const frame = (): DaemonMessage => ({
-    type: 'handoffExportResult',
-    requestId: 'legacy',
-    ok: true,
-    error: 'user:sole is ordinary text here',
-    binding: {
-      transferId: 'transfer',
-      sessionId: asSessionId('old'),
-      agentKind: 'codex',
-      fromMachineId: asMachineId('source'),
-      toMachineId: asMachineId('target'),
-      observationGeneration: 1,
-      delegation: {
-        actor: asAgentIdentityId('old'),
-        onBehalfOf: asUserId('user:sole'),
-        grantedScope: { kind: 'all' },
-        parentBindingId: null,
-      },
-    },
-  })
-  it('routes legacy exports without inferring a delegating member', async () => {
-    const { ports, calls } = fakePorts()
-    const mux = new DaemonMux({ ports, bus: { emit: vi.fn() } })
-    const message = frame()
-    await mux.routeDaemonFrame('source', message)
-    expect(calls[0]?.args).toEqual([asMachineId('source'), message])
   })
 })
 

@@ -51,7 +51,7 @@ import {
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
 import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { type ControlMessage, handoffTransitionId } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
 import type { SessionBindingTransitionOutcome } from '../binding-store'
@@ -1299,6 +1299,32 @@ async function handleSpawn(ctx: DaemonContext, msg: SpawnControl): Promise<void>
   })
   const label = msg.durableLabel ?? ctx.durableLabelFor(msg.sessionId)
   if (msg.adoptedBinding) {
+    const adopted = msg.adoptedBinding
+    // A TARGET THE SERVER KEPT (POD-8072 `target-kept`): the move's target commit did not answer,
+    // and the server only sends a target launch for a move whose target won. A claim of that move
+    // still open here is made final first, under the commit leg's own transition id, so a commit
+    // that did run answers `unchanged`.
+    if (adopted.role === 'target') {
+      const current = await ctx.sessionBinding.read(msg.sessionId)
+      if (
+        current?.transfer?.transferId === adopted.transferId &&
+        current.transfer.side === 'target' &&
+        current.transfer.phase === 'claimed'
+      ) {
+        await ctx.sessionBinding.transition({
+          event: 'adopt',
+          transitionId: handoffTransitionId(adopted.transferId, 'target', 'commit'),
+          sessionId: msg.sessionId,
+          machineAccess: adopted.machineAccess,
+          transferId: adopted.transferId,
+          role: 'target',
+          phase: 'commit',
+          fromMachineId: asMachineId(adopted.fromMachineId),
+          toMachineId: asMachineId(adopted.toMachineId),
+          at: new Date().toISOString(),
+        })
+      }
+    }
     const outcome = await ctx.sessionBinding.transition({
       event: 'adopt',
       transitionId: msg.adoptedBinding.transitionId,

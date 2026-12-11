@@ -9,7 +9,6 @@ import {
   AgentDelegation,
   type AgentIdentityId,
   type AgentKind,
-  asAgentIdentityId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -1154,15 +1153,6 @@ export class BindingStore {
     })
   }
 
-  /** A history id for which a return is plausible, so its import frames may reach the gates. */
-  retainsHandoffHistory(sessionId: SessionId): boolean {
-    return (
-      this.recovery.get(sessionId) === 'retained-handoff-history' &&
-      this.historyPlacements.has(sessionId) &&
-      this.receiptDir !== undefined &&
-      this.sourceProcessProbe !== undefined
-    )
-  }
   private malformedBindings = new Set<SessionId>()
 
   /** History keeps the same execution fence as unresolved recovery. */

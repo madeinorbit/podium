@@ -13,7 +13,9 @@
  *     queued. A command already on the machine runs first; the removal, later in the same
  *     partition, then ends what it started.
  *  2. THE TOMBSTONE. A session under an open move (`handoff_target_machine_id`, POD-8072) is
- *     refused in the statement itself ({@link SessionMovingError}).
+ *     deleted all the same: the move ends `session-deleted` first (`onSessionDeleting`, which
+ *     undoes each side's claim that may exist and, past the source's commit, removes the session
+ *     from both machines) and the mark is cleared.
  *  3. THE SAVED `session.exited` ROW, and the sign-in and native-login attempts of a terminal that
  *     had not exited. The session's locks and open questions are released by the saved reactions
  *     on its row (`locks.release-for-ended-session`, `interactions.close-for-ended-session`), a
@@ -76,25 +78,6 @@ export const sessionRemoveCommandId = (
   deletedAtMs: number,
   machineId: MachineId,
 ): string => `remove:${sessionId}:${deletedAtMs}:${machineId}`
-
-/** The sentence a delete refused under an open move answers (POD-8066 point 10). */
-export const SESSION_MOVING_TEXT =
-  'The session is moving to another machine; try again when it is there'
-/** The same refusal for an issue's delete. */
-export const ISSUE_SESSION_MOVING_TEXT =
-  'A session of this issue is moving to another machine; delete the issue when it is there'
-
-/**
- * A delete of a session under an open move (`handoff-open`): nothing was written, and the
- * caller's transaction must roll back what it wrote before.
- */
-export class SessionMovingError extends Error {
-  readonly reason = 'handoff-open' as const
-  constructor(readonly sessionIds: readonly SessionId[]) {
-    super(SESSION_MOVING_TEXT)
-    this.name = 'SessionMovingError'
-  }
-}
 
 /** What one removal names. */
 export interface SessionRemovalTarget {
@@ -199,8 +182,8 @@ export interface SessionRowsRemoval {
  * messages that waited for it, a clone's wait): read the rows, tombstone them, write the saved
  * exit of each session that had not exited, and store each one's removal. Rows only.
  *
- * Throws {@link SessionMovingError} when a session is under an open move: nothing of it is
- * tombstoned, and the caller's transaction rolls back. Answers the sessions tombstoned.
+ * A session under an open move ends that move first, in this transaction. Answers the sessions
+ * tombstoned.
  */
 export async function removeSessionRows(
   store: SessionStore,
@@ -213,6 +196,20 @@ export async function removeSessionRows(
     if (row && !row.deletedAt) rows.push(row)
   }
   if (rows.length === 0) return []
+  const now = Date.parse(removal.deletedAt)
+  for (const row of rows) {
+    if (!row.handoffTargetMachineId) continue
+    // Loaded when first needed: the move's module brings the run's and the command module's.
+    const { onSessionDeleting } = await import('./handoff/move')
+    const { commandEndedContext } = await import('../machine-commands')
+    await onSessionDeleting(commandEndedContext(store), scope, row.id, removal.deletedAt, now)
+    await store.sessions.updateColumns(
+      scope,
+      row.id,
+      { handoffTargetMachineId: null },
+      { handoffTargetMachineId: row.handoffTargetMachineId },
+    )
+  }
   const ids = rows.map((row) => row.id)
   const tombstoned = await store.sessions.softDeleteSessions(
     scope,
@@ -221,9 +218,8 @@ export async function removeSessionRows(
     removal.source,
     removal.deletedByIssueId ?? null,
   )
-  const moving = ids.filter((id) => !tombstoned.includes(id))
-  if (moving.length > 0) throw new SessionMovingError(moving)
-  const now = Date.parse(removal.deletedAt)
+  const standing = ids.filter((id) => !tombstoned.includes(id))
+  if (standing.length > 0) throw new Error(`the delete left ${standing.join(', ')} standing`)
   for (const row of rows) {
     if (row.status !== 'exited') await writeSessionExited(store, row, removal.deletedAt, now)
     if (removal.noProcess?.has(row.id)) continue

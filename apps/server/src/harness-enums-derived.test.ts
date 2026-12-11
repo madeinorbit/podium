@@ -42,7 +42,7 @@ describe('POD-4539 derived harness enums — wire identity', () => {
     ])
   })
 
-  it('keeps the two-member subsets byte-identical (cloud-runtime, machines/rpc handoffExport)', () => {
+  it('keeps the two-member subsets byte-identical (cloud-runtime, session handoff)', () => {
     expect([...CLOUD_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
     expect([...HANDOFF_HARNESS_KINDS]).toEqual(['claude-code', 'codex'])
   })

@@ -16,20 +16,17 @@
 
 import { createLogger } from '@podium/logger'
 import { AgentKind, asUserId, type MachineId, type SessionId } from '@podium/model'
-import { asDelegationRef } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_CONTEXT_READ_V1,
-  RuntimeAttachmentRef,
   type RuntimeEvent,
 } from '@podium/protocol/daemon'
-import { MutationLedger, type SyncRepository } from '@podium/sync'
+import { MutationLedger } from '@podium/sync'
 import { AutoContinueController } from '../../auto-continue'
-import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
+import { userCommandPrincipal } from '../../command-principal'
 import { BrowserOpenGateway } from '../../gateway/browser-open'
 import { ClientRegistry } from '../../gateway/client-registry'
 import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
-import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
 import { SessionActivityHistory } from './activity-history'
@@ -48,9 +45,7 @@ import {
   archivedSessionSendReason,
   type InboxQueuePort,
   inboxActorColumns,
-  inboxActorFromColumns,
   initialPromptQueueId,
-  type QueuedInboxMessage,
   type QueuedWake,
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
@@ -97,7 +92,6 @@ import { SessionClientPlane } from './session-client-plane'
 import { SessionKill, type SessionKillPorts } from './session-kill'
 import { SessionMetaOps } from './session-meta-ops'
 import { SessionRevival } from './session-revival'
-import { DEFAULT_GEOMETRY } from './session-shared'
 import { SessionStart } from './session-start'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { SessionStateService } from './session-state/service'
@@ -327,15 +321,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       }),
   })
 
-  bag.workspace = new SessionWorkspace({
-    store,
-    rpc: bag.rpc,
-    machineQueries: bag.deps.machineQueries,
-    machines,
-    issueAccess: bag.deps.issueAccess,
-    onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
-    ...(bag.deps.commitRepoWrite ? { commitRepoWrite: bag.deps.commitRepoWrite } : {}),
-  })
+  bag.workspace = new SessionWorkspace({ store, issueAccess: bag.deps.issueAccess })
   bag.state = new SessionStateService({
     store,
     now: () => bag.now(),
@@ -1403,7 +1389,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   // Revival needs sessionStart.spawn, workspace, repository, launchConfig,
   // observerIdentity, state, autoContinue — all exist by this point.
-  // No dispose: the coordinator holds only a single-flight map.
+  // No dispose.
   bag.sessionRevival = new SessionRevival({
     writer: bag.deps.writers.lifecycle,
     store,
@@ -1417,17 +1403,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     machines,
-    rpc: bag.rpc,
-    readRepo: bag.deps.readRepo,
-    readSessionFactsByMachine: async (machineId) => await life.readSessionFactsByMachine(machineId),
     broadcastSessions: () => bag.broadcastSessions(),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     spawn: (input) => bag.sessionStart.spawn(input),
     startTask: (writer, input) => bag.sessionStart.startTask(writer, input),
     discardDraft: (writer, issueId) => bag.sessionStart.discardDraft(writer, issueId),
-    machineUseGate: (caller) => bag.machineUseGate(caller),
-    issueAccess: bag.deps.issueAccess,
     instructionsForStart: (i) => bag.deps.instructionsForStart(i),
-    onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
   })
 }

@@ -7,14 +7,9 @@ import {
   machinePathsEqual,
   type RepoId,
 } from '@podium/model'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
-import { MachineQueryRefused } from '../machine-queries/refusal'
-import type { MachineQueryService } from '../machine-queries/service'
-import type { DaemonRpcService } from '../machines/rpc'
-import type { MachinesService } from '../machines/service'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
 import { repoOnMachineByIdentity } from '../repos/identity'
 import { MANAGED_CLONES_FOLDER, managedCloneFolder } from '../repos/managed-folder'
@@ -24,18 +19,10 @@ import type { Session } from './session'
 
 export interface SessionWorkspacePorts {
   store: SessionStore
-  rpc: DaemonRpcService
-  /** Machine queries (POD-8022): the target machine's home folder. */
-  machineQueries: Pick<MachineQueryService, 'ask'>
-  machines: MachinesService
   issueAccess: DurableIssueAccessIndex
-  onWorktreesChanged(repoPath: string, machineId?: MachineId): void
-  /** The repo registry write funnel: the row and the logical repo's record
-   *  commit together (POD-6770). Absent: the write runs bare (fixtures). */
-  commitRepoWrite?<T>(write: () => Promise<T>): Promise<T>
 }
 
-/** Machine-scoped repository and worktree operations used by lifecycle and handoff. */
+/** Machine-scoped repository and worktree operations used by the session lifecycle. */
 export class SessionWorkspace {
   constructor(private readonly ports: SessionWorkspacePorts) {}
 
@@ -133,92 +120,6 @@ export class SessionWorkspace {
     if (!source) return null
     if (source.machineId === targetMachineId) return source.path
     return (await this.repoOnMachineByIdentity(source, targetMachineId))?.path ?? null
-  }
-
-  /**
-   * THE HANDOFF'S CLONE, LEFT FOR ITS ONE CALLER (POD-8115): a session's start no longer calls
-   * it (`prepareTarget` is rows only, and the start's clone is the saved `repo.clone` of
-   * `ensureRepoOnMachine`). The handoff's preflight still waits on it; POD-8072 converts that
-   * caller to `ensureRepoOnMachine` (`clone:handoff`) and deletes this, `repoOp('clone')` and
-   * the daemon's clone repo op.
-   */
-  async ensureTargetRepo(
-    sourceRepo: {
-      machineId: MachineId
-      path: string
-      originUrl: string | null
-      repoId: RepoId | null
-      prefix: string | null
-    },
-    targetMachineId: MachineId,
-  ): Promise<{
-    machineId: MachineId
-    path: string
-    originUrl: string | null
-    repoId: RepoId | null
-    prefix: string | null
-  }> {
-    // ONE IDENTITY RULE, shared with findRepoOnMachine (POD-1571). Fork it and the
-    // placement paths drift apart again — and a raw `repoId === repoId` here made
-    // every UNIDENTIFIED checkout (null repoId) match every other one.
-    const existing = await this.repoOnMachineByIdentity(sourceRepo, targetMachineId)
-    if (existing) return existing
-    if (!sourceRepo.originUrl || !sourceRepo.repoId) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'target machine lacks this repository and the source has no clone URL',
-      })
-    }
-    const home = await this.ports.machineQueries
-      .ask(MACHINE_QUERY_KINDS.dirBrowse, targetMachineId, {})
-      .catch((error: unknown) => {
-        if (!(error instanceof MachineQueryRefused)) throw error
-        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
-      })
-    // The one managed-folder rule, shared with `repo.clone` (POD-8082).
-    const folder = managedCloneFolder({
-      originUrl: sourceRepo.originUrl,
-      repoId: sourceRepo.repoId,
-    })
-    const targetPath = joinMachinePath(
-      home.homePath,
-      MANAGED_CLONES_FOLDER,
-      `${folder.name}-${folder.suffix}`,
-    )
-    const cloned = await this.ports.rpc.repoOp(
-      'clone',
-      home.homePath,
-      { originUrl: sourceRepo.originUrl, path: targetPath },
-      targetMachineId,
-    )
-    if (!cloned.ok)
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: `could not clone repository on target: ${cloned.output}`,
-      })
-    // Through the registry's write funnel, so the cloned repo's record reaches
-    // clients with the row. A bare write left it off the feed until the next
-    // boot reconcile (POD-6769's finding).
-    const originUrl = sourceRepo.originUrl
-    const register = async () =>
-      await this.ports.store.repos.addRepo(
-        targetPath,
-        targetMachineId,
-        originUrl,
-        sourceRepo.prefix ?? undefined,
-      )
-    await (this.ports.commitRepoWrite ? this.ports.commitRepoWrite(register) : register())
-    const registered = (await this.ports.store.repos.listRepos(targetMachineId)).find((repo) =>
-      machinePathsEqual(repo.path, targetPath),
-    )
-    if (!registered || registered.repoId !== sourceRepo.repoId) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: 'cloned repository identity does not match the handoff source',
-      })
-    }
-    this.ports.onWorktreesChanged(targetPath, targetMachineId)
-    return registered
   }
 
   /**

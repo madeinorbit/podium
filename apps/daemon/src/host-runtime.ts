@@ -12,6 +12,7 @@ import {
   harnessInstallationFor,
   harnessLoginReadEnv,
   harnessRoots,
+  harnessSupportsHandoff,
   launchPosture,
   manifestFor,
 } from '@podium/harness'
@@ -140,6 +141,7 @@ import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
 import { credentialPorts } from './control/credentials'
 import { readMemoryBreakdown } from './control/discovery'
+import { exportCwd } from './control/handoff'
 import {
   type InventoryReports,
   probeModelCatalog,
@@ -175,6 +177,7 @@ import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-back
 import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
+import { exportConversationViaDriver } from './handoff-driver-bridge'
 import { sweepHandoffStage, transcriptForExport } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
@@ -224,6 +227,7 @@ import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
 import { sendRuntimeTurn } from './runtime/handlers'
+import { handoffCommandKinds } from './runtime/handoff-commands'
 import { seedRuntimeHistory } from './runtime/history-seed'
 import {
   daemonRuntimeHost,
@@ -2438,6 +2442,35 @@ export async function createDaemonHostRuntime(args: {
         args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
     }),
   )
+  // Moving a session to another machine is five machine commands this daemon runs (POD-8072):
+  // the export stops the session's process the way a park does, and every binding step goes
+  // through this daemon's binding store.
+  const handoff = handoffCommandKinds({
+    machineId: ctx.machineId,
+    ...(ctx.homeDir ? { homeDir: () => ctx.homeDir as string } : {}),
+    stopSession: async (sessionId, durableLabel) => {
+      const held = heldSessions?.holds(sessionId) ?? false
+      const wasRunning = await sessionProcessAlive(sessionId).catch(() => false)
+      heldSessions?.release(sessionId)
+      const ended = await endSessionProcess(ctx, sessionId, durableLabel).catch(() => false)
+      return ended || (!wasRunning && !held)
+    },
+    transition: (input) => ctx.sessionBinding.transition(input),
+    readBinding: (sessionId) => ctx.sessionBinding.read(sessionId),
+    adoptTransfer: (binding, input) => ctx.sessionBinding.adoptTransfer(binding, input),
+    adoptObservations: (input) => ctx.sessionBinding.adoptObservations(input),
+    admitsTargetClaim: (input) => ctx.bindingStore.admitsTargetClaim(input),
+    exportConversation: (sessionId, expected) =>
+      exportConversationViaDriver(ctx, sessionId, expected),
+    exportCwd: (sessionId, root) => exportCwd(ctx, sessionId, root),
+    supportsHarness: (agentKind) => harnessSupportsHandoff(agentKind),
+    ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
+  })
+  args.machineCommandKinds?.register('handoff.prepare', handoff.prepare)
+  args.machineCommandKinds?.register('handoff.export', handoff.export)
+  args.machineCommandKinds?.register('handoff.import', handoff.import)
+  args.machineCommandKinds?.register('handoff.commit', handoff.commit)
+  args.machineCommandKinds?.register('handoff.abort', handoff.abort)
   // An issue started while it has sessions gets its worktree by one machine command (POD-8068):
   // the work-folder function, nothing else.
   args.machineCommandKinds?.register(

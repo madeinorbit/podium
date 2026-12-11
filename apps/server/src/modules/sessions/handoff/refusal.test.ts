@@ -13,10 +13,18 @@ import type { MachineId } from '@podium/model'
 import { asMachineId, asSessionId, asUserId, type UserId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { CommandPrincipal } from '../../../command-principal'
-import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../../machine-access'
+import {
+  checkMachineUse,
+  type MachineOwnershipIndex,
+  type MachineOwnershipRow,
+} from '../../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
-import { machineUseGateFor } from './access'
-import { HandoffRefusalError, handoffRefusalOf, refusalForMachineAccess } from './refusal'
+import {
+  HandoffRefusalError,
+  handoffRefusalOf,
+  machineUseRefusal,
+  refusalForMachineAccess,
+} from './refusal'
 
 const COLLEAGUE: UserId = asUserId('colleague')
 const CALLER: UserId = asUserId('caller')
@@ -71,7 +79,11 @@ const ownership: MachineOwnershipIndex = {
   },
 }
 
-const gate = machineUseGateFor({ principal: user(CALLER), ownership })
+/** What `openMove` does for each machine of a move: check `use`, refuse with the class. */
+const gate = (machineId: MachineId): void => {
+  const failure = checkMachineUse(user(CALLER), machineId, ownership)
+  if (failure !== undefined) throw machineUseRefusal(failure, machineId)
+}
 
 const refusalFor = (machineId: string): { reason: unknown; message: string } => {
   try {
@@ -115,8 +127,7 @@ describe('the handoff `use` gate classifies its refusals', () => {
     const arms = new Set([
       refusalFor('shared').reason,
       refusalFor('theirs').reason,
-      // `unreachable` is the coordinator's arm — the machine is usable and its
-      // daemon is not attached. Constructed here rather than driven through the
+      // `unreachable` is the open's arm for a target that runs no daemon. Constructed here rather than driven through the
       // whole choreography, because the property under test is that the
       // vocabulary has three inhabited arms and this one is reachable.
       new HandoffRefusalError('target machine is offline', 'unreachable').refusal,

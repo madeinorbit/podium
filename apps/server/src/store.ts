@@ -108,6 +108,7 @@ import { LocksRepository } from './store/locks'
 import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
 import { MachineLinksRepository } from './store/machine-links'
+import { MachineMovesRepository } from './store/machine-moves'
 import { MachineNudgesRepository } from './store/machine-nudges'
 import { MachinePairingCodesRepository } from './store/machine-pairing-codes'
 import { MachineReportsRepository } from './store/machine-reports'
@@ -1468,6 +1469,7 @@ export class SessionStore {
   readonly machineCommands: MachineCommandsRepository
   /** The files machine commands name (POD-8060). */
   readonly machineCommandFiles: MachineCommandFilesRepository
+  readonly machineMoves: MachineMovesRepository
   readonly machineReports: MachineReportsRepository
   /** The last-known values of live readings, outside the change log (POD-8050). */
   readonly savedReadings: SavedReadingsRepository
@@ -1676,6 +1678,7 @@ export class SessionStore {
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)
     this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
+    this.machineMoves = new MachineMovesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
     this.savedReadings = new SavedReadingsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)

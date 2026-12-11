@@ -89,6 +89,8 @@ const CREATED_AFTER_M1 = new Set([
   'machine_links',
   'machine_quota_readings',
   'session_context_use',
+  // Created already keyed by workspace: moves of a session to another machine (POD-8072).
+  'machine_moves',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

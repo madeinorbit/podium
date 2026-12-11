@@ -28,6 +28,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/sessions/model-commands.ts'),
   join(SRC, 'modules/sessions/workspace-peek.ts'),
   join(SRC, 'modules/issues/branch-transfer.ts'),
+  join(SRC, 'modules/sessions/handoff/move.ts'),
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
   join(SRC, 'modules/credentials/sign-in-attempts.ts'),

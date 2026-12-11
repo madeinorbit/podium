@@ -525,9 +525,7 @@ export function createdByForBinding(
       return { actor: actorUser(principal.userId), onBehalfOf: principal.userId }
     case 'agent':
       // POD-1164: the agent-session mint and the agent-identity mint are the
-      // same, which is why this coercion is a re-brand and not a lookup. It is
-      // the derivation `handoff/attribution.ts` already ships; a second spelling
-      // here would be two answers to "which agent" from one capability.
+      // same, which is why this coercion is a re-brand and not a lookup.
       return {
         actor: actorAgent(asAgentIdentityId(principal.parentBindingId)),
         onBehalfOf: delegatingHuman,

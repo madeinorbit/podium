@@ -42,7 +42,6 @@ describe('issue protocol types', () => {
   // replacement, also optional so pre-#175 payloads keep parsing (wire v1).
 
   it('accepts the new write RepoOps', () => {
-    expect(RepoOp.parse('clone')).toBe('clone')
     expect(RepoOp.parse('rebase')).toBe('rebase')
     expect(RepoOp.parse('mergeFfOnly')).toBe('mergeFfOnly')
     expect(RepoOp.parse('prCreate')).toBe('prCreate')

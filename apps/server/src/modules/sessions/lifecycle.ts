@@ -58,7 +58,6 @@ import type {
 } from '../../gateway/client-registry'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import type { Capability } from '../../issue-authz'
-import { ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
 import type { EventBus } from '../bus'
@@ -71,8 +70,6 @@ import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
 import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
-import { machineUseGateFor } from './handoff/access'
-import type { AssertMachineUse, HandoffCaller } from './handoff/ports'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { LifecycleSnapshot } from './lifecycle-controller'
@@ -571,10 +568,6 @@ export class SessionLifecycle {
     return await this.facts.readByWorktree(worktreePath)
   }
 
-  async readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]> {
-    return await this.facts.readByMachine(machineId)
-  }
-
   /** Sessions in one of these statuses, from the database (POD-6160). */
   async readSessionFactsWithStatuses(
     statuses: readonly SessionFacts['status'][],
@@ -1061,22 +1054,6 @@ export class SessionLifecycle {
     log.info('tab release retired an untouched shell', { sessionId, reason: decision.reason })
     await this.sessionKill.killSession(this.deps.writers.lifecycle, { sessionId })
   }
-  /** Move one resumable worktree session to another machine. */
-  async handoffSession(
-    input: { sessionId: SessionId; machineId: MachineId },
-    caller: HandoffCaller,
-    issues: SessionIssueWorkflowPort,
-  ): Promise<{ ok: true; newCwd: string }> {
-    return await this.leased(input.sessionId, 'handoff', () =>
-      this.sessionRevival.handoffSession(input, caller, issues),
-    )
-  }
-  /** HOW A CALLER'S `use` RIGHTS ON A MACHINE ARE RESOLVED — the seam, deliberately */
-  machineUseGate: (caller: HandoffCaller) => Promise<AssertMachineUse> = async (caller) =>
-    machineUseGateFor({
-      principal: await this.principalFor(caller.capability),
-      ownership: await ownershipSnapshotFromMachines(this.machines),
-    })
   /** Wake a hibernated/exited session under the same id. */
   async resurrectSession(
     input: Parameters<SessionRevival['resurrectSession']>[0],

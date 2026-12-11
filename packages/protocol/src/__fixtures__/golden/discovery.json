@@ -23,38 +23,38 @@
     {
       "schema": "RepoChangeOp",
       "variant": "minimal",
-      "wire": "clone",
+      "wire": "worktreeAdd",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"clone\""
+      "encoded": "\"worktreeAdd\""
     },
     {
       "schema": "RepoChangeOp",
       "variant": "full",
-      "wire": "clone",
+      "wire": "worktreeAdd",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"clone\""
+      "encoded": "\"worktreeAdd\""
     },
     {
       "schema": "RepoOp",
       "variant": "minimal",
-      "wire": "clone",
+      "wire": "status",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"clone\""
+      "encoded": "\"status\""
     },
     {
       "schema": "RepoOp",
       "variant": "full",
-      "wire": "clone",
+      "wire": "status",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"clone\""
+      "encoded": "\"status\""
     },
     {
       "schema": "RepoOpRequestMessage",
@@ -62,13 +62,13 @@
       "wire": {
         "type": "repoOpRequest",
         "requestId": "requestId",
-        "op": "clone",
+        "op": "worktreeAdd",
         "cwd": "cwd"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"clone\",\"cwd\":\"cwd\"}"
+      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"worktreeAdd\",\"cwd\":\"cwd\"}"
     },
     {
       "schema": "RepoOpRequestMessage",
@@ -76,7 +76,7 @@
       "wire": {
         "type": "repoOpRequest",
         "requestId": "requestId",
-        "op": "clone",
+        "op": "worktreeAdd",
         "cwd": "cwd",
         "args": {
           "args.key": "args.args.key"
@@ -87,7 +87,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"clone\",\"cwd\":\"cwd\",\"args\":{\"args.key\":\"args.args.key\"},\"repoRoot\":\"repoRoot\",\"worktreeRoot\":\"worktreeRoot\"}"
+      "encoded": "{\"type\":\"repoOpRequest\",\"requestId\":\"requestId\",\"op\":\"worktreeAdd\",\"cwd\":\"cwd\",\"args\":{\"args.key\":\"args.args.key\"},\"repoRoot\":\"repoRoot\",\"worktreeRoot\":\"worktreeRoot\"}"
     },
     {
       "schema": "RepoOpResultMessage",

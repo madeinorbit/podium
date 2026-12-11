@@ -4,13 +4,6 @@ import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './b
 import { DesktopRequestMessage } from './desktop'
 import { RepoOpRequestMessage } from './discovery'
 import { DirListRequestMessage } from './files'
-import {
-  HandoffBindingFinalizeRequestMessage,
-  HandoffChunkReadRequestMessage,
-  HandoffExportRequestMessage,
-  HandoffImportChunkMessage,
-  HandoffImportRequestMessage,
-} from './handoff'
 import { UsageRequestMessage } from './host'
 import { AgentRelayResultMessage } from './issues'
 import {
@@ -80,11 +73,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   OauthLoopbackCancelMessage,
   RepoOpRequestMessage,
   AgentRelayResultMessage,
-  HandoffExportRequestMessage,
-  HandoffChunkReadRequestMessage,
-  HandoffImportChunkMessage,
-  HandoffImportRequestMessage,
-  HandoffBindingFinalizeRequestMessage,
   UsageRequestMessage,
   UpdateGrantMessage,
   SpawnMessage,

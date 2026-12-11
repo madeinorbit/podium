@@ -96,7 +96,7 @@ import {
   onCommandEnded,
   shareCommandFile,
 } from '../machine-commands'
-import type { CloneFollowUp, CloneOutcome } from '../repos/clone-follow-ups'
+import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import { ensureRepoOnMachine, type SourceRepo } from '../repos/ensure-on-machine'
 import {
   createPlannedRun,
@@ -541,7 +541,7 @@ export async function branchImportEnded(
 export async function continueTransferAfterClone(
   command: MachineCommandView,
   ctx: CommandEndedContext,
-  followUp: CloneFollowUp,
+  followUp: CloneOfStart,
   outcome: CloneOutcome,
   now: string = new Date().toISOString(),
 ): Promise<void> {

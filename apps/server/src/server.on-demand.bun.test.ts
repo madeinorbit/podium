@@ -13,7 +13,7 @@
  *   of a workspace already live, whose idle time they therefore do not move (acceptance 4).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asIssueId, asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
@@ -34,7 +34,6 @@ import {
 } from './gateway/mobile-client-versions'
 import { perfPrincipal } from './modules/perf/principal'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
-import { transferHandoffPackage } from './modules/sessions/handoff-transfer'
 import { Session } from './modules/sessions/session'
 import { appRouter } from './router'
 import { memberFacts } from './store/fixtures/test-support'
@@ -397,7 +396,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
     }, 30_000)
 
-    it('keeps matching client ids and handoff tokens in their workspace records and folders', async () => {
+    it('keeps matching client ids in their workspace records', async () => {
       const a = await server.hosts.data.acquire(A, 'request')
       const b = await server.hosts.data.acquire(B, 'request')
       const versionsPath = join(stateDir, 'workspace-version-fixture.json')
@@ -408,26 +407,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
           [b.workspace, '1.0.0+13'],
         ] as const) {
           versions.connected(data.id, 'same-client', { role: 'mobile', v: version })
-          const payload = Buffer.from(`${data.id}-package`)
-          await transferHandoffPackage({
-            workspaceId: data.id,
-            stageToken: asSessionId('same-session'),
-            sourceMachineId: asMachineId('same-source'),
-            targetMachineId: asMachineId('same-target'),
-            sourceStagePath: '/package.tgz',
-            sizeBytes: payload.length,
-            rpc: {
-              handoffReadChunk: async () => ({ ok: true, data: payload.toString('base64') }),
-              handoffWriteChunk: async (_token, offset, bytes) => {
-                const dir = join(stateDir, 'handoff', data.id)
-                const files = readdirSync(dir)
-                expect(files).toHaveLength(1)
-                expect(readFileSync(join(dir, files[0]!)).equals(payload)).toBe(true)
-                expect(bytes.equals(payload)).toBe(true)
-                return { ok: true, sizeBytes: offset + bytes.length }
-              },
-            },
-          })
         }
         const file = JSON.parse(readFileSync(versionsPath, 'utf8')) as MobileVersionFile
         expect(mobileVersionHistory(file, B)?.versions.map((row) => row.appVersion)).toEqual([
@@ -436,9 +415,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(mobileVersionHistory(file, A)?.versions.map((row) => row.appVersion)).toEqual([
           '1.0.0+12',
         ])
-        expect(readdirSync(join(stateDir, 'handoff')).sort()).toEqual([A, B].sort())
-        expect(readdirSync(join(stateDir, 'handoff', A))).toEqual([])
-        expect(readdirSync(join(stateDir, 'handoff', B))).toEqual([])
       } finally {
         versions.close()
         a.release({ linger: false })

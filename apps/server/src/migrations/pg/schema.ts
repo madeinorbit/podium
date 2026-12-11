@@ -387,6 +387,45 @@ export const chatgptSignInAttempts = pgTable(
   ],
 )
 
+export const machineMoves = pgTable(
+  'machine_moves',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineMoves'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'machineMoves'>['id']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'machineMoves'>['sessionId']>(),
+    sourceMachineId: textC('source_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceMachineId']>(),
+    targetMachineId: textC('target_machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['targetMachineId']>(),
+    step: textC('step').notNull().$type<SqliteRow<'machineMoves'>['step']>(),
+    round: int8('round').notNull().$type<SqliteRow<'machineMoves'>['round']>(),
+    outcome: textC('outcome').$type<SqliteRow<'machineMoves'>['outcome']>(),
+    reason: textC('reason').$type<SqliteRow<'machineMoves'>['reason']>(),
+    requestedBy: textC('requested_by').notNull().$type<SqliteRow<'machineMoves'>['requestedBy']>(),
+    accountableMember: textC('accountable_member')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['accountableMember']>(),
+    effectId: textC('effect_id').notNull().$type<SqliteRow<'machineMoves'>['effectId']>(),
+    sourceRepoPath: textC('source_repo_path')
+      .notNull()
+      .$type<SqliteRow<'machineMoves'>['sourceRepoPath']>(),
+    targetRepoPath: textC('target_repo_path').$type<SqliteRow<'machineMoves'>['targetRepoPath']>(),
+    targetCwd: textC('target_cwd').$type<SqliteRow<'machineMoves'>['targetCwd']>(),
+    sourceAbort: textC('source_abort').$type<SqliteRow<'machineMoves'>['sourceAbort']>(),
+    targetAbort: textC('target_abort').$type<SqliteRow<'machineMoves'>['targetAbort']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineMoves'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineMoves'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_moves_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('machine_moves_open_session')
+      .on(table.workspaceId, table.sessionId)
+      .where(sql`"outcome" IS NULL`),
+  ],
+)
+
 export const credentialSignInAttempts = pgTable(
   'credential_sign_in_attempts',
   {
@@ -3306,6 +3345,7 @@ export const sessions = pgTable(
     pendingConversationMoveJson: textC('pending_conversation_move_json').$type<
       SqliteRow<'sessions'>['pendingConversationMoveJson']
     >(),
+    adoptMoveId: textC('adopt_move_id').$type<SqliteRow<'sessions'>['adoptMoveId']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [

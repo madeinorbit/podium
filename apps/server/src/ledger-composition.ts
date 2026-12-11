@@ -59,6 +59,9 @@ import './modules/sessions/session-remove-command'
 // process that starts the issue or ends the failed run; each leg's end, in whichever role ended
 // it (the worker's expiry included), creates the next one or finishes the start.
 import './modules/issues/branch-transfer'
+// Moving a session to another machine (POD-8072): the opening is a request; each leg's end, in
+// whichever role ended it (the worker's expiry included), moves the record and creates the next.
+import './modules/sessions/handoff/move'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

@@ -14,7 +14,7 @@
  * |------------------------------|--------------------------------------------|----------|
  * | a new session's first start  | `eff_clone-start_<session id>_<run number>`  | POD-8115 |
  * | a branch transfer            | `eff_clone-branch_<session id>_<run number>` | POD-8071 |
- * | a session handoff            | `eff_clone-handoff_<move id>` (POD-8072 adds it)    |  |
+ * | a session handoff            | `eff_clone-handoff_<move id>`                | POD-8072 |
  *
  * A prefix is added with the code that creates it: no flow here waits on a clone nothing creates.
  *
@@ -29,21 +29,29 @@ import {
   type MachineCommandView,
 } from '../machine-commands'
 
-/** The flows a clone can serve, by its id. */
-export type CloneFollowUp = {
+/** A session's start a clone serves: its first start, or the branch transfer of an issue's start. */
+export type CloneOfStart = {
   /** `start`: a new session's first start; `branch`: the branch transfer of an issue's start. */
   readonly kind: 'start' | 'branch'
   readonly sessionId: SessionId
   readonly run: number
 }
 
+/** The flows a clone can serve, by its id: a start, or a session's move (its own id is unique). */
+export type CloneFollowUp = CloneOfStart | { readonly kind: 'handoff'; readonly moveId: string }
+
 /** How the clone and its registration ended, for the flow that follows it. */
 export type CloneOutcome = { readonly repoPath: string } | { readonly failed: string }
 
-const PREFIX = { start: 'eff_clone-start_', branch: 'eff_clone-branch_' } as const
+const PREFIX = {
+  start: 'eff_clone-start_',
+  branch: 'eff_clone-branch_',
+  handoff: 'eff_clone-handoff_',
+} as const
 
 /** The effect id of the clone a flow needs. */
 export function cloneEffectId(followUp: CloneFollowUp): string {
+  if (followUp.kind === 'handoff') return `${PREFIX.handoff}${followUp.moveId}`
   return `${PREFIX[followUp.kind]}${followUp.sessionId}_${followUp.run}`
 }
 
@@ -51,6 +59,10 @@ export function cloneEffectId(followUp: CloneFollowUp): string {
 export function cloneFollowUpOf(commandId: string): CloneFollowUp | undefined {
   const effectId = effectIdOfCommand(commandId)
   if (effectId === undefined) return undefined
+  if (effectId.startsWith(PREFIX.handoff)) {
+    const moveId = effectId.slice(PREFIX.handoff.length)
+    return /^mov_[0-9a-f-]{36}$/.test(moveId) ? { kind: 'handoff', moveId } : undefined
+  }
   for (const kind of ['start', 'branch'] as const) {
     if (!effectId.startsWith(PREFIX[kind])) continue
     const rest = effectId.slice(PREFIX[kind].length)
@@ -64,8 +76,10 @@ export function cloneFollowUpOf(commandId: string): CloneFollowUp | undefined {
 }
 
 /** Whether a command id names a clone a session start waits on (a client's "Cloning"). */
-export const isCloneOfStart = (commandId: string): boolean =>
-  cloneFollowUpOf(commandId) !== undefined
+export const isCloneOfStart = (commandId: string): boolean => {
+  const followUp = cloneFollowUpOf(commandId)
+  return followUp !== undefined && followUp.kind !== 'handoff'
+}
 
 /**
  * THE ONE SWITCH, in the clone's ending transaction: the flow the id names goes on with the
@@ -91,6 +105,11 @@ export async function afterClone(
     case 'branch': {
       const { continueTransferAfterClone } = await import('../issues/branch-transfer')
       await continueTransferAfterClone(command, ctx, followUp, outcome)
+      return
+    }
+    case 'handoff': {
+      const { continueMoveAfterClone } = await import('../sessions/handoff/move')
+      await continueMoveAfterClone(command, ctx, followUp.moveId, outcome)
       return
     }
   }

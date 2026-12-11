@@ -12,15 +12,12 @@ import {
   type ResumeRef,
   type SessionId,
 } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from './control/access'
 import type { DaemonContext } from './control/context'
-import { handoffHandlers } from './control/handoff'
 import {
   archivePathParts,
   exportConversationViaDriver,
-  refuseUnsupportedHandoffHarness,
   validateConversationArchive,
 } from './handoff-driver-bridge'
 import { exportHandoffPackage, importHandoffPackage } from './handoff-package'
@@ -268,7 +265,10 @@ describe('handoff driver bridge (POD-4306 F16)', () => {
       bytes: '{}\n',
     })
     expect(() =>
-      validateConversationArchive({ ...base, files: [] }, { sessionId, agentKind: 'claude-code', resume }),
+      validateConversationArchive(
+        { ...base, files: [] },
+        { sessionId, agentKind: 'claude-code', resume },
+      ),
     ).toThrow(/conversation archive is empty/)
     expect(() =>
       validateConversationArchive(
@@ -390,55 +390,6 @@ describe('handoff driver bridge (POD-4306 F16)', () => {
       ...exportIdentity,
     })
     expect(parked.manifest.transcriptFilename).toBe(`${resume.value}.jsonl`)
-  })
-
-  it('refuses unsupported harnesses before package materialization on import', async () => {
-    expect(() => refuseUnsupportedHandoffHarness('grok')).toThrow(
-      /declares handoff unsupported/,
-    )
-    expect(() => refuseUnsupportedHandoffHarness('claude-code')).not.toThrow()
-    // Through the handler: repoPath must not be read for an unsupported family.
-    const sent: DaemonMessage[] = []
-    const sessionId = asSessionId('import-grok-unsupported')
-    const ctx = {
-      machineId: 'target-machine',
-      send: (message: DaemonMessage) => sent.push(message),
-      access: new SessionAccessStore({ markers: memoryMarkers() }),
-    } as unknown as DaemonContext
-    handoffHandlers.handoffImportRequest(ctx, {
-      type: 'handoffImportRequest',
-      requestId: 'request-grok',
-      sessionId,
-      repoPath: '/must-not-be-read',
-      worktreeName: 'must-not-be-read',
-      binding: {
-        transitionId: 'adopt:grok',
-        machineAccess: 'allowed',
-        transfer: {
-          transferId: 'transfer-grok',
-          sessionId,
-          agentKind: 'grok',
-          fromMachineId: asMachineId('source-machine'),
-          toMachineId: asMachineId('target-machine'),
-          observationGeneration: 1,
-          delegation: {
-            actor: { kind: 'user', id: 'user:alice' } as never,
-            onBehalfOf: asUserId('user:alice'),
-            grantedScope: { kind: 'all' as const },
-            parentBindingId: null,
-          },
-        },
-      },
-    })
-    await Promise.resolve()
-    expect(sent).toEqual([
-      {
-        type: 'handoffImportResult',
-        requestId: 'request-grok',
-        ok: false,
-        error: expect.stringMatching(/declares handoff unsupported/),
-      },
-    ])
   })
 
   it('refuses an empty landed transcript before the binding claim', async () => {
@@ -581,189 +532,5 @@ describe('handoff driver bridge (POD-4306 F16)', () => {
     expect(imported.worktreeRoot).toBe(join(target, '.worktrees', 'moved'))
     expect(imported.newCwd).toBe(join(imported.worktreeRoot, 'packages', 'model'))
     expect(basename(imported.nativeArtifactPath)).toBe(`${resume.value}.jsonl`)
-  })
-})
-
-describe('handoff export control bridge (live handle vs parked)', () => {
-  async function controlExport(input: {
-    source: string
-    sourceHome: string
-    sessionId: SessionId
-    resume: ResumeRef
-    liveArchive?: SessionArchive | Error
-    agentKind?: 'claude-code' | 'codex'
-    baseShas?: string[]
-  }): Promise<{ sent: DaemonMessage[]; ctx: DaemonContext }> {
-    const sent: DaemonMessage[] = []
-    const agentKind = input.agentKind ?? 'claude-code'
-    const handle =
-      input.liveArchive === undefined
-        ? undefined
-        : {
-            export: async () => {
-              if (input.liveArchive instanceof Error) throw input.liveArchive
-              return input.liveArchive as SessionArchive
-            },
-          }
-    const ctx = {
-      machineId: asMachineId('source'),
-      homeDir: input.sourceHome,
-      send: (message: DaemonMessage) => sent.push(message),
-      sessionCwdTracker: { rawCwd: () => undefined },
-      agentRuntime: {
-        handleFor: (id: SessionId) => (id === input.sessionId ? handle : undefined),
-      },
-      sessionBinding: {
-        transition: async () => ({
-          status: 'applied' as const,
-          binding: { agentKind },
-        }),
-        adoptTransfer: () => ({ agentKind }),
-      },
-      access: new SessionAccessStore({ markers: memoryMarkers() }),
-    } as unknown as DaemonContext
-    handoffHandlers.handoffExportRequest(ctx, {
-      type: 'handoffExportRequest',
-      requestId: `req-${String(input.sessionId)}`,
-      sessionId: input.sessionId,
-      cwd: input.source,
-      agentKind,
-      resume: input.resume,
-      branch: 'ignored',
-      baseShas: input.baseShas ?? ['ignored'],
-      repoId: asRepoId('repo'),
-      sourceMachineId: asMachineId('source'),
-      binding: {
-        transitionId: `adopt:${String(input.sessionId)}:source-claim`,
-        transferId: `transfer-${String(input.sessionId)}`,
-        targetMachineId: asMachineId('target'),
-        machineAccess: 'allowed' as const,
-        exportedBy: exportIdentity.exportedBy,
-        owner: exportIdentity.owner,
-        visibility: exportIdentity.visibility,
-      },
-    })
-    // The handler is `void` async: poll for the correlated result.
-    for (let i = 0; i < 200 && sent.length === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    return { sent, ctx }
-  }
-
-  it('packages live driver bytes through the control handler, not the stale file', async () => {
-    const origin = await repo('bridge-control-live')
-    const base = git(origin, 'rev-parse', 'HEAD')
-    void base
-    const source = await worktree(origin, 'issue/4306-control-live')
-    const sourceHome = await home('bridge-control-live')
-    const sessionId = asSessionId('handoff-bridge-control-live')
-    const resume = { kind: 'claude-session', value: 'uuid-control-live' } as const
-    await seedTranscript(sourceHome, source, resume.value, '{"stale":"file"}\n')
-    // Real base for the export: read it after the worktree exists.
-    const realBase = git(origin, 'rev-parse', 'HEAD')
-    void realBase
-    const witness = 'podium-witness-control-live'
-    const liveArchive = driverArchive({
-      sessionId,
-      agentKind: 'claude-code',
-      resume,
-      path: `${resume.value}.jsonl`,
-      bytes: `{"live":"${witness}"}\n`,
-      workdir: source,
-    })
-    // Patch baseShas via controlExport's ignored placeholder is replaced here:
-    // use the real base by exporting through the same helper with correct base.
-    // For this test the helper uses 'ignored' and would fail bundle bases, so
-    // drive the package directly through the handler with the real base below.
-    const sent: DaemonMessage[] = []
-    const handle = { export: async () => liveArchive }
-    const ctx = {
-      machineId: asMachineId('source'),
-      homeDir: sourceHome,
-      send: (message: DaemonMessage) => sent.push(message),
-      sessionCwdTracker: { rawCwd: () => undefined },
-      agentRuntime: { handleFor: (id: SessionId) => (id === sessionId ? handle : undefined) },
-      sessionBinding: {
-        transition: async () => ({ status: 'applied' as const, binding: { agentKind: 'claude-code' } }),
-        adoptTransfer: () => ({ agentKind: 'claude-code' }),
-      },
-      access: new SessionAccessStore({ markers: memoryMarkers() }),
-    } as unknown as DaemonContext
-    // Need the real base: recompute from the worktree's repo.
-    const { execFile } = await import('node:child_process')
-    const { promisify } = await import('node:util')
-    const runFile = promisify(execFile)
-    void runFile
-    const originBase = git(origin, 'rev-parse', 'HEAD')
-    handoffHandlers.handoffExportRequest(ctx, {
-      type: 'handoffExportRequest',
-      requestId: 'req-control-live',
-      sessionId,
-      cwd: source,
-      agentKind: 'claude-code',
-      resume,
-      branch: 'ignored',
-      baseShas: [originBase],
-      repoId: asRepoId('repo'),
-      sourceMachineId: asMachineId('source'),
-      binding: {
-        transitionId: 'adopt:control-live:source-claim',
-        transferId: 'transfer-control-live',
-        targetMachineId: asMachineId('target'),
-        machineAccess: 'allowed' as const,
-        exportedBy: exportIdentity.exportedBy,
-        owner: exportIdentity.owner,
-        visibility: exportIdentity.visibility,
-      },
-    })
-    for (let i = 0; i < 200 && sent.length === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    expect(sent[0]).toMatchObject({ type: 'handoffExportResult', ok: true })
-    const result = sent[0] as { stagePath: string }
-    const scratch = await mkdtemp(join(tmpdir(), 'podium-control-live-'))
-    roots.push(scratch)
-    const { execFileSync: sync } = await import('node:child_process')
-    sync('tar', ['-xzf', result.stagePath, '-C', scratch])
-    const packaged = await readFile(join(scratch, 'transcript.jsonl'), 'utf8')
-    // Deleting the `conversation` pass-through in control/handoff.ts leaves
-    // the stale file payload here and reds this.
-    expect(packaged).toContain(witness)
-    expect(packaged).not.toContain('stale')
-  })
-
-  it('falls back to the file when parked and refuses driver failures without residue', async () => {
-    const origin = await repo('bridge-control-parked')
-    const source = await worktree(origin, 'issue/4306-control-parked')
-    const sourceHome = await home('bridge-control-parked')
-    const sessionId = asSessionId('handoff-bridge-control-parked')
-    const resume = { kind: 'claude-session', value: 'uuid-control-parked' } as const
-    await seedTranscript(sourceHome, source, resume.value, '{"parked":"yes"}\n')
-    const originBase = git(origin, 'rev-parse', 'HEAD')
-    // Parked: no live handle, the file owns the bytes end to end.
-    const parked = await controlExport({
-      source,
-      sourceHome,
-      sessionId,
-      resume,
-      baseShas: [originBase],
-    })
-    expect(parked.sent[0]).toMatchObject({ type: 'handoffExportResult', ok: true })
-    const parkedStage = (parked.sent[0] as { stagePath: string }).stagePath
-    const parkedScratch = await mkdtemp(join(tmpdir(), 'podium-control-parked-'))
-    roots.push(parkedScratch)
-    const { execFileSync: syncParked } = await import('node:child_process')
-    syncParked('tar', ['-xzf', parkedStage, '-C', parkedScratch])
-    expect(await readFile(join(parkedScratch, 'transcript.jsonl'), 'utf8')).toContain('parked')
-    // Driver failure aborts before residue/stage: no data loss, retry clean.
-    const failing = await controlExport({
-      source,
-      sourceHome,
-      sessionId: asSessionId('handoff-bridge-control-fail'),
-      resume,
-      liveArchive: new DriverRefusalError({ reason: 'no_resume_ref' }, 'export'),
-    })
-    expect(failing.sent[0]).toMatchObject({ type: 'handoffExportResult', ok: false })
-    expect(JSON.stringify(failing.sent[0])).toMatch(/no resume reference/)
   })
 })

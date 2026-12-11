@@ -551,12 +551,6 @@ describe('SessionFactsReader [POD-3857]', () => {
     it('byWorktree of no path is empty, not everything', async () => {
       expect(await readerOver(CORPUS()).readByWorktree(null)).toEqual([])
     })
-
-    it('byMachine partitions the fleet', async () => {
-      const corpus = CORPUS()
-      expect(await readerOver(corpus).readByMachine(MACHINE)).toHaveLength(corpus.length)
-      expect(await readerOver(corpus).readByMachine(asMachineId('m2'))).toEqual([])
-    })
   })
 })
 

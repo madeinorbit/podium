@@ -21,6 +21,7 @@ import {
   type AsyncMachineRowSource,
   checkMachineUse,
   checkMachineVerb,
+  type MachineAccessFailure,
   type MachineOwnershipIndex,
   ownershipSnapshotFromMachines,
 } from '../../machine-access'
@@ -115,6 +116,37 @@ async function memberMay(
 }
 
 /**
+ * Why `member` may not use `machineId` now, from stored rows only; `undefined` when it may.
+ * `absent` is a machine that does not exist or that the member cannot see, with one answer
+ * for both; a member who is gone or disabled may use nothing (`unauthorized`).
+ */
+export async function memberMachineUseFailure(
+  store: SessionStore,
+  member: UserId,
+  machineId: MachineId,
+): Promise<MachineAccessFailure | undefined> {
+  let failure: MachineAccessFailure | undefined = 'unauthorized'
+  await memberMay(store, member, (principal, ownership) => {
+    failure = checkMachineUse(principal, machineId, ownership)
+    return failure === undefined
+  })
+  return failure
+}
+
+/** Whether `member` may use `machineId` now, from stored rows only: any process, any role. */
+export async function memberMayUseMachine(
+  store: SessionStore,
+  member: UserId,
+  machineId: MachineId,
+): Promise<boolean> {
+  return await memberMay(
+    store,
+    member,
+    (principal, ownership) => checkMachineUse(principal, machineId, ownership) === undefined,
+  )
+}
+
+/**
  * The machine query service of a process with no live composition of `store`'s workspace that
  * serves a member's ask: no link here, member access from stored facts, every ask relayed.
  */
@@ -138,11 +170,7 @@ export function memberMachineQueriesFromStore(
     access: {
       machines: storedMachines(store),
       mayUseMachine: async (member, machineId) =>
-        await memberMay(
-          store,
-          member,
-          (principal, ownership) => checkMachineUse(principal, machineId, ownership) === undefined,
-        ),
+        await memberMayUseMachine(store, member, machineId),
     },
     mayManageMachine: async (member, machineId) =>
       await memberMay(

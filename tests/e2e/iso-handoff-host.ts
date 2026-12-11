@@ -12,7 +12,7 @@
  *   GET  /state              → { machines, sessions }
  *   POST /spawn   {cwd,title?}          → createSession (claude-code, local)
  *   POST /send    {sessionId,text}      → sendText
- *   POST /handoff {sessionId,machineId} → sessions.handoffSession (awaited)
+ *   POST /handoff {sessionId,machineId} → a session.handoff record (awaited)
  *   POST /scan                          → RepoRegistry.scanReposAll()
  */
 import { createServer } from 'node:http'
@@ -25,12 +25,13 @@ import {
   type LaunchOptions,
   type LaunchSpec,
 } from '@podium/harness'
-import type { AgentKind } from '@podium/model'
+import { type AgentKind, firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { runIndexRefreshJob, runMemoryBreakdownJob } from '../../apps/daemon/src/discovery-jobs'
 import type { WorkerJob } from '../../apps/daemon/src/discovery-worker'
 import { DiscoveryWorkerClient, type WorkerLike } from '../../apps/daemon/src/worker-client'
-import { OPERATOR } from '../../apps/server/src/issue-authz'
+import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { sha256 } from '../../apps/server/src/modules/machines/service'
 import { RepoRegistry } from '../../apps/server/src/repo-registry'
@@ -139,9 +140,11 @@ const control = createServer(handoffControl({
     ...(body as { cwd: string; title?: string }),
   }),
   sendText: (body) => mods.sessions.sendText(body as { sessionId: string; text: string }),
-  // Match the tRPC operator principal seam on both participating machines.
-  handoffSession: (body) => mods.sessions.handoffSession(
-    body as { sessionId: string; machineId: string }, { capability: OPERATOR },
+  // The tRPC route's path: a session.handoff record whose run opens the move (POD-8072).
+  handoffSession: (body) => handoffThroughEffect(
+    mods,
+    userCommandPrincipal(store.workspaceId, firstAdminMemberId(), 'admin'),
+    body as { sessionId: SessionId; machineId: MachineId },
   ),
   scanRepos: () => repoRegistry.scanReposAll(),
 }))

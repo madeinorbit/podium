@@ -227,6 +227,7 @@ type BothGroup =
   | 'stopping'
   | 'startWait'
   | 'conversationMove'
+  | 'adoptMove'
 const BOTH_GROUP: Record<BothColumn, BothGroup> = {
   machineId: 'placement',
   cwd: 'placement',
@@ -239,6 +240,7 @@ const BOTH_GROUP: Record<BothColumn, BothGroup> = {
   startWaitsOn: 'startWait',
   startRunJson: 'startWait',
   pendingConversationMoveJson: 'conversationMove',
+  adoptMoveId: 'adoptMove',
 }
 const BOTH_GROUP_COLUMNS: Record<BothGroup, SessionsColumn[]> = {
   placement: ['machineId', 'cwd'],
@@ -249,6 +251,8 @@ const BOTH_GROUP_COLUMNS: Record<BothGroup, SessionsColumn[]> = {
   startWait: ['startWaitsOn', 'startRunJson'],
   // Never in the object (POD-8118): the switch request and the run's end write it.
   conversationMove: ['pendingConversationMoveJson'],
+  // Never in the object (POD-8072): the move's end and the run's end write it.
+  adoptMove: ['adoptMoveId'],
 }
 /** Each group's condition, from the row the committed baseline describes (`session-columns.ts`). */
 const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionColumnCondition> = {
@@ -260,6 +264,7 @@ const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionCo
   // Never in the object (POD-8115): only the start's own statements write the pair.
   startWait: (prev) => ({ startWaitsOn: prev.startWaitsOn }),
   conversationMove: () => ({}),
+  adoptMove: (prev) => ({ adoptMoveId: prev.adoptMoveId }),
 }
 
 export class SessionRepository {

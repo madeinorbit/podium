@@ -6,17 +6,14 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import type { LedgerWriter } from '@podium/sync'
-import { TRPCError } from '@trpc/server'
 import { systemPrincipal } from '../command-principal'
 import type { SessionStore } from '../store'
 import { afterCommit } from '../store/executor/executor'
 import type { IssueService } from './issues/service'
 import { IssueNotFound } from './issues/service/not-found'
 import { freeWorktreeIfUnused } from './issues/worktree-free-command'
-import type { HandoffCaller } from './sessions/handoff/ports'
 import type { SessionIssueWorkflowPort } from './sessions/issue-workflow-port'
 import type { SessionLifecycle, SessionLifecycleDeps } from './sessions/lifecycle'
-import { ISSUE_SESSION_MOVING_TEXT, SessionMovingError } from './sessions/session-remove-command'
 
 export interface DeleteIssueResult {
   issue: IssueProjection
@@ -140,13 +137,6 @@ export class IssueSessionLifecycle {
     })
   }
 
-  /** Carry the transport-derived caller through every handoff apply point. */
-  async handoffSession(
-    input: Parameters<SessionLifecycle['handoffSession']>[0],
-    caller: HandoffCaller,
-  ) {
-    return await this.deps.sessions.handoffSession(input, caller, this.sessionWorkflow())
-  }
   /** Soft-delete an issue and tombstone all of its local member sessions.
    *  Both durable entity changes land in one ledger transaction, with each
    *  session's `session.remove` (POD-8066); broadcasts follow the commit. */
@@ -174,29 +164,22 @@ export class IssueSessionLifecycle {
     )
     const issuePlan = await this.deps.issues.crud.prepareSoftDelete(current.id)
 
-    try {
-      await this.deps.arbitrate(writer).commit({
-        // Rows only (POD-8066): the sessions' tombstones, their saved exits and their
-        // `session.remove` commands, with the issue's delete. The machine process's session
-        // follower tears its resident copies down from the tombstones.
-        write: async (scope) => {
-          await sessionPlan.write(scope)
-          await issuePlan.write(scope)
-        },
-        apply: (_result, changes) => {
-          const ledgerCursor = changes.at(-1)?.seq
-          if (ledgerCursor === undefined) {
-            throw new Error('issue/session delete committed no changes')
-          }
-          sessionPlan.apply(changes, ledgerCursor)
-        },
-      })
-    } catch (err) {
-      // A session of the issue under an open move: nothing was deleted (POD-8066 point 10).
-      if (err instanceof SessionMovingError)
-        throw new TRPCError({ code: 'CONFLICT', message: ISSUE_SESSION_MOVING_TEXT, cause: err })
-      throw err
-    }
+    await this.deps.arbitrate(writer).commit({
+      // Rows only (POD-8066): the sessions' tombstones, their saved exits and their
+      // `session.remove` commands, with the issue's delete. The machine process's session
+      // follower tears its resident copies down from the tombstones.
+      write: async (scope) => {
+        await sessionPlan.write(scope)
+        await issuePlan.write(scope)
+      },
+      apply: (_result, changes) => {
+        const ledgerCursor = changes.at(-1)?.seq
+        if (ledgerCursor === undefined) {
+          throw new Error('issue/session delete committed no changes')
+        }
+        sessionPlan.apply(changes, ledgerCursor)
+      },
+    })
     // The two BROADCASTS are mechanism 3, not mechanism 1, and they are
     // registered separately for that reason: a fan-out failure is an external
     // effect nobody waits for, and routing it through the commit application

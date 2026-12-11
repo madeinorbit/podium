@@ -1,15 +1,5 @@
 import { execFile } from 'node:child_process'
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  open,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -579,61 +569,6 @@ export function bundleStagePath(home: string, token: string): string {
   return join(stageDirFor(home), `${basename(token)}.tgz`)
 }
 
-/**
- * POD-1171 deleted `stagePathFor(home, sessionId)`, the thin alias that took
- * `bundleStagePath`'s honest `token` and re-labelled it a session id. A transfer
- * through this file need not carry a session — a `ref-` base-ref transfer stages
- * here too (a workspace fetch's `ws-` did, until POD-8073) — so the alias was the
- * daemon end of the same mislabelling the server end had. Both callers now say what they mean:
- * the chunk append takes a token, the import takes the session it is importing.
- */
-export async function appendImportChunk(input: {
-  homeDir?: string
-  /** The server's stage token. On the handoff path it happens to BE the session
-   *  id; on the workspace-fetch and base-ref paths it is not, and the wire field
-   *  that carries it is called `sessionId` only for compatibility. */
-  stageToken: string
-  offset: number
-  data: Buffer
-}): Promise<number> {
-  const path = bundleStagePath(input.homeDir ?? homedir(), input.stageToken)
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const handle = await open(path, input.offset === 0 ? 'w' : 'r+')
-  try {
-    await handle.write(input.data, 0, input.data.length, input.offset)
-    return (await handle.stat()).size
-  } finally {
-    await handle.close()
-  }
-}
-
-export async function readExportChunk(input: {
-  homeDir?: string
-  stagePath: string
-  offset: number
-  length: number
-}): Promise<{ data: Buffer; sizeBytes: number; eof: boolean }> {
-  const root = resolve(input.homeDir ?? homedir(), '.podium', 'handoff')
-  const path = resolve(input.stagePath)
-  if (path !== root && !path.startsWith(`${root}${sep}`)) throw new Error('denied')
-  const handle = await open(path, 'r')
-  let result: { data: Buffer; sizeBytes: number; eof: boolean }
-  try {
-    const sizeBytes = (await handle.stat()).size
-    const data = Buffer.alloc(Math.min(input.length, Math.max(0, sizeBytes - input.offset)))
-    const { bytesRead } = await handle.read(data, 0, data.length, input.offset)
-    result = {
-      data: data.subarray(0, bytesRead),
-      sizeBytes,
-      eof: input.offset + bytesRead >= sizeBytes,
-    }
-  } finally {
-    await handle.close()
-  }
-  if (result.eof) await rm(path, { force: true })
-  return result
-}
-
 export async function importHandoffPackage(input: {
   homeDir?: string
   sessionId: SessionId
@@ -645,6 +580,8 @@ export async function importHandoffPackage(input: {
   newCwd: string
   worktreeRoot: string
   nativeArtifactPath: string
+  /** The import made the worktree (a reused round-trip worktree predates it). */
+  createdWorktree: boolean
 }> {
   const home = input.homeDir ?? homedir()
   const archive = bundleStagePath(home, input.sessionId)
@@ -794,7 +731,13 @@ export async function importHandoffPackage(input: {
       `${HANDOFF_REF_ROOT}/${manifest.sessionId}`,
     ]).catch(() => '')
     await rm(residuePathFor(home, input.sessionId), { force: true })
-    return { manifest, newCwd, worktreeRoot, nativeArtifactPath: transcriptTarget }
+    return {
+      manifest,
+      newCwd,
+      worktreeRoot,
+      nativeArtifactPath: transcriptTarget,
+      createdWorktree,
+    }
   } catch (error) {
     // Only unwind a worktree WE created — a reused round-trip worktree predates
     // this import and must survive a failed attempt.

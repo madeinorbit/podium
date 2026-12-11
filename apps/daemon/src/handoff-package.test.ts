@@ -19,7 +19,6 @@ import {
   codexTranscriptPlacement,
   exportHandoffPackage as exportAuthenticatedHandoffPackage,
   importHandoffPackage,
-  readExportChunk,
   readHandoffManifest,
   resolveExportSource,
   STAGE_TTL_MS,
@@ -660,14 +659,6 @@ describe('handoff package', () => {
     const targetArchive = join(targetHome, '.podium', 'handoff', 'handoff-roundtrip.tgz')
     await mkdir(dirname(targetArchive), { recursive: true })
     await copyFile(exported.stagePath, targetArchive)
-    const finalChunk = await readExportChunk({
-      homeDir: sourceHome,
-      stagePath: exported.stagePath,
-      offset: 0,
-      length: 8 * 1024 * 1024,
-    })
-    expect(finalChunk.eof).toBe(true)
-    await expect(access(exported.stagePath)).rejects.toThrow()
     const imported = await importHandoffPackage({
       sessionId: asSessionId('handoff-roundtrip'),
       repoPath: target,

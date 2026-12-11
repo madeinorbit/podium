@@ -378,7 +378,7 @@ describe('2: the target has no repository', () => {
     // The clone's id names this transfer: its run is the start's revision.
     const followUp = cloneFollowUpOf(clone!.id)
     expect(followUp).toMatchObject({ kind: 'branch', sessionId })
-    const revision = followUp!.run
+    const revision = followUp?.kind === 'branch' ? followUp.run : -1
     expect(clone?.id).toBe(
       commandIdOfEffect(cloneEffectId({ kind: 'branch', sessionId, run: revision })),
     )

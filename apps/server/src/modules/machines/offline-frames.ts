@@ -93,11 +93,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // Requests: each carries a request id its caller waits on.
   oauthLoopbackRequest: 'refuse',
   repoOpRequest: 'refuse',
-  handoffExportRequest: 'refuse',
-  handoffChunkReadRequest: 'refuse',
-  handoffImportChunk: 'refuse',
-  handoffImportRequest: 'refuse',
-  handoffBindingFinalizeRequest: 'refuse',
   usageRequest: 'refuse',
   transcriptMirrorRead: 'refuse',
   transcriptRead: 'refuse',

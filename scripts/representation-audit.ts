@@ -659,7 +659,6 @@ export const NOT_A_REPRESENTATION: readonly {
       ['packages/protocol/src/messages/terminal.ts', 'AttachedMessage'],
       ['packages/protocol/src/messages/terminal.ts', 'ControllerChangedMessage'],
       ['packages/protocol/src/messages/transcript.ts', 'TranscriptReadRequestMessage'],
-      ['packages/protocol/src/messages/handoff.ts', 'HandoffExportRequestMessage'],
       ['packages/protocol/src/messages/headless.ts', 'HeadlessBindMessage'],
     ] as const
   ).map(([file, symbol]) => ({

@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { SessionInterruptCommandBody, SessionInterruptCommandResult } from '@podium/protocol/daemon'
+import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import {
   commandIdOfEffect,
@@ -21,6 +22,7 @@ import {
   effectIdOfCommand,
   type MachineCommandView,
 } from '../machine-commands'
+import { HANDOFF_OPEN_TEXT } from './run-request'
 
 /** How long the daemon waits for the stopped turn to end; the effect record's deadline too. */
 export const SESSION_INTERRUPT_DEADLINE_MS = 30_000
@@ -64,6 +66,10 @@ export async function createInterruptCommand(
   input: CreateInterruptCommandInput,
 ): Promise<MachineCommandView> {
   const now = input.now ?? Date.now()
+  // NOTHING STARTS UNDER AN OPEN MOVE (POD-8072), decided on the row in this transaction.
+  if ((await store.sessions.getSession(input.sessionId))?.handoffTargetMachineId) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: HANDOFF_OPEN_TEXT })
+  }
   const body: SessionInterruptCommandBody = {
     sessionId: input.sessionId,
     ...(input.turn !== undefined ? { turn: input.turn } : {}),

@@ -16,7 +16,6 @@ import { serverTransferHandlers } from '../server-transfer'
 import type { ControlHandlers, DaemonContext } from './context'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
-import { handoffHandlers } from './handoff'
 import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
@@ -39,7 +38,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...transcriptHandlers,
   ...fileHandlers,
   ...execHandlers,
-  ...handoffHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
   ...serverTransferHandlers,

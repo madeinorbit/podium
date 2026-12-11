@@ -122,18 +122,6 @@ describe('repoOpCommand', () => {
       argv: ['--no-optional-locks', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     })
   })
-  it('builds clone with an absolute destination and literal origin', () => {
-    expect(
-      repoOpCommand('clone', { originUrl: '--upload-pack=evil', path: '/home/u/src/repo' }),
-    ).toEqual({
-      bin: 'git',
-      argv: ['clone', '--', '--upload-pack=evil', '/home/u/src/repo'],
-    })
-    expect(
-      repoOpCommand('clone', { originUrl: 'https://example.test/repo.git', path: 'relative' }),
-    ).toEqual({ error: 'clone path must be absolute' })
-    expect(repoOpCommand('clone', {})).toEqual({ error: 'missing args' })
-  })
   it('worktreeAdd with and without start point (options before --, positionals after)', () => {
     expect(repoOpCommand('worktreeAdd', { path: '/r/wt', branch: 'issue/1-x' })).toEqual({
       bin: 'git',

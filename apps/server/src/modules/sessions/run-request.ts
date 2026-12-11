@@ -8,12 +8,21 @@
  * api process's credential switch (a restart) alike.
  */
 import type { MachineId, SessionId, UserId } from '@podium/model'
-import { SessionRunCommandBody, type SessionRunWish } from '@podium/protocol/daemon'
+import {
+  handoffTransitionId,
+  SessionRunCommandBody,
+  type SessionRunWish,
+} from '@podium/protocol/daemon'
+import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import { cancelIssueWorktreeFrees, cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand, type MachineCommandView, viewOfRow } from '../machine-commands'
 import { cancelOpenParks } from './park-command'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
+
+/** What a person reads when a session under an open move is asked to do something (POD-8072). */
+export const HANDOFF_OPEN_TEXT =
+  'handoff-open: The session is moving to another machine; try again when it is there'
 
 /** Whether a stored run body is a restart's (POD-7759). */
 export const isRestartBody = (body: unknown): boolean => {
@@ -57,21 +66,53 @@ export async function createRunCommand(
     // A previous cleanup may already have removed the folder and be waiting only to delete
     // its branch. Its repository partition has no folder, so cancel it by the session's issue.
     const row = await store.sessions.getSession(input.sessionId)
+    // NOTHING STARTS UNDER AN OPEN MOVE (POD-8072): the move's own launches are created after it
+    // cleared the mark, in the same transaction.
+    if (row?.handoffTargetMachineId) {
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: HANDOFF_OPEN_TEXT })
+    }
     if (row?.issueId) await cancelIssueWorktreeFrees(store, row.issueId)
     // A restart joins only an open restart: another open run (one only reporting the live
     // process) runs first in the session's partition, and the restart after it.
     if (open && open.id !== input.id && (!restart || isRestartBody(viewOfRow(open).body))) {
       return { command: viewOfRow(open), created: false }
     }
+    // A SESSION KEPT ON A MOVE'S TARGET (POD-8072, END `target-kept`) resumes with that move's
+    // adopted binding, carried in the body; the run's successful end clears the column.
+    const wish = await withAdoptedMove(store, row, input)
     return await createMachineCommand(store, {
       id: input.id,
       machineId: input.machineId,
       kind: SESSION_RUN_KIND,
       partition: sessionPartition(input.sessionId),
-      body: { sessionId: input.sessionId, wish: input.wish } satisfies SessionRunCommandBody,
+      body: { sessionId: input.sessionId, wish } satisfies SessionRunCommandBody,
       // The person who asked, whose use of the machine the hand-over checks again. A run with
       // no person behind it (a queued message, a handoff, the server's own) checks nobody's.
       ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
     })
   })
+}
+
+/** The wish, with the binding of the move the session was kept on when it names one. */
+async function withAdoptedMove(
+  store: SessionStore,
+  row: { readonly adoptMoveId?: string | null; readonly machineId: MachineId } | undefined,
+  input: RunCommandInput,
+): Promise<SessionRunWish> {
+  if (!row?.adoptMoveId || input.wish.adoptedBinding || row.machineId !== input.machineId) {
+    return input.wish
+  }
+  const move = await store.machineMoves.get(row.adoptMoveId)
+  if (!move || move.targetMachineId !== input.machineId) return input.wish
+  return {
+    ...input.wish,
+    adoptedBinding: {
+      transitionId: handoffTransitionId(move.id, 'target', 'launch'),
+      machineAccess: 'allowed',
+      transferId: move.id,
+      role: 'target',
+      fromMachineId: move.sourceMachineId,
+      toMachineId: move.targetMachineId,
+    },
+  }
 }

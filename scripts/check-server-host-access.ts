@@ -46,10 +46,6 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     path: 'gateway/mobile-client-versions.ts',
     reason: 'Persists the installation mobile-client compatibility ledger.',
   },
-  {
-    path: 'modules/sessions/handoff-transfer.ts',
-    reason: 'Stages temporary files for daemon-to-daemon handoff transfers.',
-  },
   { path: 'server.ts', reason: 'Reads installation TLS files at the server composition root.' },
   {
     path: 'setup-enrollment.ts',

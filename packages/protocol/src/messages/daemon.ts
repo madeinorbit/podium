@@ -6,13 +6,6 @@ import { DesktopResultMessage } from './desktop'
 import { RepoOpResultMessage } from './discovery'
 import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
-import {
-  HandoffBindingFinalizeResultMessage,
-  HandoffChunkReadResultMessage,
-  HandoffExportResultMessage,
-  HandoffImportChunkResultMessage,
-  HandoffImportResultMessage,
-} from './handoff'
 import { HostMetricsMessage, UsageResultMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
 import {
@@ -82,11 +75,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   OauthLoopbackResultMessage,
   OauthLoopbackCallbackMessage,
   AgentRelayRequestMessage,
-  HandoffExportResultMessage,
-  HandoffChunkReadResultMessage,
-  HandoffImportChunkResultMessage,
-  HandoffImportResultMessage,
-  HandoffBindingFinalizeResultMessage,
   UsageResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,

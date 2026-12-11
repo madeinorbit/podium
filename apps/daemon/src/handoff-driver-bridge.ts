@@ -1,5 +1,4 @@
 import { isDriverRefusal, type SessionArchive } from '@podium/harness/driver/host'
-import { harnessSupportsHandoff } from '@podium/harness'
 import type { ResumeRef, SessionId } from '@podium/model'
 import type { DaemonContext } from './control/context'
 
@@ -65,7 +64,10 @@ export function validateConversationArchive(
 ): void {
   if (archive.harness !== expected.agentKind)
     throw new Error('handoff refused: conversation harness mismatch')
-  if (archive.resume.kind !== expected.resume.kind || archive.resume.value !== expected.resume.value)
+  if (
+    archive.resume.kind !== expected.resume.kind ||
+    archive.resume.value !== expected.resume.value
+  )
     throw new Error('handoff refused: conversation identity mismatch')
   if (archive.binding.sessionId !== expected.sessionId)
     throw new Error('handoff refused: conversation session mismatch')
@@ -73,8 +75,7 @@ export function validateConversationArchive(
     throw new Error('handoff refused: conversation harness mismatch')
   if (Object.hasOwn(archive.binding, 'process') || Object.hasOwn(archive.binding, 'bindingVersion'))
     throw new Error('handoff refused: conversation archive carries process identity')
-  if (archive.files.length === 0)
-    throw new Error('handoff refused: conversation archive is empty')
+  if (archive.files.length === 0) throw new Error('handoff refused: conversation archive is empty')
   const first = archive.files[0]
   if (!first || first.bytes.byteLength === 0)
     throw new Error('handoff refused: conversation archive is empty')
@@ -90,12 +91,6 @@ export function validateConversationArchive(
     first.path.split(/[\\/]/).some((part) => part === '')
   )
     throw new Error('handoff refused: conversation archive path escapes the archive root')
-}
-
-/** Refuse an unsupported harness before package materialization. */
-export function refuseUnsupportedHandoffHarness(agentKind: string): void {
-  if (!harnessSupportsHandoff(agentKind))
-    throw new Error(`harness ${agentKind} declares handoff unsupported`)
 }
 
 /**

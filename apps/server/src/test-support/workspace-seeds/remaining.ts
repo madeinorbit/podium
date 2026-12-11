@@ -53,6 +53,7 @@ export const TABLES = [
   'machine_pairing_codes',
   'chatgpt_sign_in_attempts',
   'credential_sign_in_attempts',
+  'machine_moves',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */

@@ -73,11 +73,7 @@ import {
 } from '../machine-commands'
 import { nudgeMachine } from '../machine-nudges'
 import { spawnServerShell } from '../sessions/server-spawn'
-import {
-  cancelWaitingSessionCommands,
-  removeSessionRows,
-  SessionMovingError,
-} from '../sessions/session-remove-command'
+import { cancelWaitingSessionCommands, removeSessionRows } from '../sessions/session-remove-command'
 import { homeHarnessFor } from './home-removers'
 import { homePartition, requestSignInHomeRemoval } from './removal-commands'
 import { bindHomeLogin, refused, reportedLogin, SignInRefused, type SignInStatus } from './sign-in'
@@ -371,9 +367,8 @@ async function removeAttemptHome(
  * End the sign-in terminal from rows, as a standalone delete (POD-8066): its waiting commands
  * cancelled, its row tombstoned with its queued input, and one `session.remove` stored for its
  * machine, which ends the process and retires its binding when it is handed over. The machine
- * process's session follower tears its resident copy down on the tombstone. A terminal under an
- * open move cannot be one (a sign-in terminal never moves); its delete would be refused and the
- * attempt still ends.
+ * process's session follower tears its resident copy down on the tombstone. A sign-in terminal
+ * never moves.
  */
 async function endSignInTerminal(
   ctx: Pick<CommandEndedContext, 'store' | 'ledger'>,
@@ -384,28 +379,21 @@ async function endSignInTerminal(
   const row = await store.sessions.getSession(sessionId)
   if (!row || row.deletedAt) return
   const writer = ctx.ledger.writes.system('sessions.lifecycle')
-  try {
-    await asSystemWrite(
-      async () =>
-        await writer.commit({
-          write: async (scope) => {
-            await cancelWaitingSessionCommands(store, sessionId)
-            await removeSessionRows(store, scope, {
-              sessionIds: [sessionId],
-              deletedAt: new Date(now).toISOString(),
-              source: 'standalone',
-              retire: true,
-            })
-            await store.sync.deleteQueuedMessagesForSession(sessionId)
-          },
-        }),
-    )
-  } catch (err) {
-    // Our own refusal, thrown after the statements succeeded: the commit's savepoint rolled
-    // back and the attempt's end goes on (never thrown on, rule 3b).
-    if (!(err instanceof SessionMovingError)) throw err
-    log.warn('a sign-in terminal under a move was not deleted', { sessionId })
-  }
+  await asSystemWrite(
+    async () =>
+      await writer.commit({
+        write: async (scope) => {
+          await cancelWaitingSessionCommands(store, sessionId)
+          await removeSessionRows(store, scope, {
+            sessionIds: [sessionId],
+            deletedAt: new Date(now).toISOString(),
+            source: 'standalone',
+            retire: true,
+          })
+          await store.sync.deleteQueuedMessagesForSession(sessionId)
+        },
+      }),
+  )
 }
 
 /**

@@ -43,7 +43,7 @@ import {
   MachineCommandRefusedError,
   type MachineCommandView,
 } from '../machine-commands'
-import type { CloneFollowUp, CloneOutcome } from '../repos/clone-follow-ups'
+import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import type { SourceRepo } from '../repos/ensure-on-machine'
 import { ensureDeliverCommands } from './deliver-command'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
@@ -123,7 +123,7 @@ export function plannedStartOf(row: SessionRow): PlannedStart | undefined {
 export async function continueStartAfterClone(
   command: MachineCommandView,
   ctx: CommandEndedContext,
-  followUp: CloneFollowUp,
+  followUp: CloneOfStart,
   outcome: CloneOutcome,
   now: string = new Date().toISOString(),
 ): Promise<void> {
@@ -141,7 +141,7 @@ async function writeAfterClone(
   store: SessionStore,
   scope: WriteScope,
   command: MachineCommandView,
-  followUp: CloneFollowUp,
+  followUp: CloneOfStart,
   outcome: CloneOutcome,
   now: string,
 ): Promise<void> {

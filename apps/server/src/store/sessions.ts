@@ -921,6 +921,7 @@ export function sessionColumnValues(row: SessionRow) {
     // Never in the session object (POD-8118): an insert writes the row's value, a machine
     // write never differs on it, so only the switch and the run's end write it.
     pendingConversationMoveJson: row.pendingConversationMoveJson ?? null,
+    adoptMoveId: row.adoptMoveId ?? null,
   }
   return values
 }
@@ -3198,6 +3199,7 @@ function mapSession(r: SessionSelect): SessionRow {
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),
     ...(r.startWaitsOn ? { startWaitsOn: r.startWaitsOn } : {}),
     ...(r.startRunJson ? { startRunJson: r.startRunJson } : {}),
+    ...(r.adoptMoveId ? { adoptMoveId: r.adoptMoveId } : {}),
     ...(r.pendingConversationMoveJson != null
       ? { pendingConversationMoveJson: r.pendingConversationMoveJson }
       : {}),

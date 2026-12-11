@@ -115,6 +115,7 @@ export const SESSION_COLUMN_OWNER = {
   startWaitsOn: 'both',
   startRunJson: 'both',
   pendingConversationMoveJson: 'both',
+  adoptMoveId: 'both',
   // tombstone
   deletedAt: 'tombstone',
   deletedByIssueId: 'tombstone',
@@ -194,6 +195,12 @@ export const BOTH_COLUMN_CONDITIONS: Record<
       'the credential switch (`SessionRows.switchCredential`, with the credential): WHERE it still holds the value read in the same transaction; never in the object',
     machine:
       "cleared, or moved on to the account the run placed the conversation for, by a succeeded `session.run`'s end WHERE it still holds what that end read; never in the object",
+  },
+  adoptMoveId: {
+    request:
+      'written by the end of a move whose target kept the session (`target-kept`), with the re-home, WHERE machine_id = <the source>; never in the object',
+    machine:
+      "cleared by a succeeded `session.run`'s end WHERE adopt_move_id = <the move the run carried>; never in the object",
   },
 }
 

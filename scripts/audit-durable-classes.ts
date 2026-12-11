@@ -270,6 +270,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'automations', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'automation_runs', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'effects', kind: 'drizzle-table', row: 'effect-records' },
+  {
+    store: 'machine_moves',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of one session being moved to another machine (POD-8072): its step, its round, its legs and how it ended, written only by the end handlers of its machine commands. Nobody owns it and no client reads it: what a person sees is the `session.handoff` effect record it settles (class `effect-records`) and the session row it re-homes. It is deleted with its legs once it has been ended as long as they have.',
+  },
   { store: 'maintenance_commands', kind: 'drizzle-table', row: 'maintenance-command-receipts' },
   { store: 'steward_state', kind: 'drizzle-table', row: 'steward-state' },
   { store: 'notification_facts', kind: 'drizzle-table', row: 'notification-facts' },
@@ -306,11 +313,15 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     store: '<stateDir>/handoff',
     kind: 'filesystem',
     row: 'handoff-bundle',
-    writeSites: [
-      'apps/server/src/modules/sessions/handoff-transfer.ts',
-      'apps/daemon/src/handoff-package.ts',
-      'apps/daemon/src/workspace-package.ts',
-    ],
+    writeSites: ['apps/daemon/src/handoff-package.ts', 'apps/daemon/src/workspace-package.ts'],
+  },
+  {
+    store: '<stateDir>/handoff-moves',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      "A daemon's own restart memory for the session moves it takes part in (POD-8072): the answer an export or import leg already gave, keyed by move id, so a leg run again after a restart answers the same without a second claim. It holds no conversation and no file of the session, nobody reads it but the leg that wrote it, and it is removed once the server has saved that answer, or by the move's commit or abort on this machine.",
+    writeSites: ['apps/daemon/src/runtime/handoff-commands.ts'],
   },
 
   // -- §10 Sync infrastructure ----------------------------------------------
