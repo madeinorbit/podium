@@ -385,10 +385,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await cluster.start(MACHINE)
       expect(await hello(cluster, revoked)).toContain('auth-failed')
       const back = await linked(cluster, other)
+      // The refusal reads the machine row: the restarted process holds no link of the revoked
+      // machine and no memory of a revoke it never saw (its fence is only for a handshake
+      // racing a revoke it does see).
       expect(await held(cluster, MACHINE, revoked.machineId)).toEqual({
         connections: 0,
         linked: false,
-        revoked: true,
+        revoked: false,
       })
       await delay(500)
       expect(back.readyState).toBe(back.OPEN)
