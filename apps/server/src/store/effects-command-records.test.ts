@@ -9,6 +9,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { countStatements } from '../test-support/statement-count'
 
 const M1 = asMachineId('machine-one')
 const M2 = asMachineId('machine-two')
@@ -47,6 +48,41 @@ const end = async (id: string, to: EffectStatus, at: number) =>
   await store.effects.settle(scope, id, to, {}, at)
 
 describe('a machine command’s record', () => {
+  it('inserts a trouble record already ended in one statement, without a pending move', async () => {
+    const inserted = await countStatements(store, () =>
+      store.effects.insertEndedCommand(
+        scope,
+        {
+          id: 'trouble',
+          kind: 'session.park',
+          target: { kind: 'session', id: 'ses_one' },
+          input: {},
+          deadlineAt: undefined,
+          createdBy: null,
+          machineId: M1,
+        },
+        {
+          status: 'failed',
+          settlement: {
+            error: { code: 'machine-deleted', message: 'The machine was removed.' },
+            result: { wasRunning: true },
+          },
+        },
+        T0,
+      ),
+    )
+    expect(inserted.statements).toBe(1)
+    expect(inserted.result).toMatchObject({
+      status: 'failed',
+      revision: 1,
+      startedAt: undefined,
+      finishedAt: T0,
+      machineId: M1,
+      error: { code: 'machine-deleted', message: 'The machine was removed.' },
+      result: { wasRunning: true },
+    })
+  })
+
   it('keeps its machine, and starts only when it is a command’s record', async () => {
     expect((await insert('cmd', { machineId: M1 })).machineId).toBe(M1)
     expect((await insert('server')).machineId).toBeUndefined()

@@ -95,6 +95,7 @@ import { EchoHud, echoHudEnabled } from './EchoHud'
 import { HandoverPane, useHandoverView } from './HandoverPane'
 import { hibernateAction } from './lifecycle-actions'
 import { PaneGitStamp } from './PaneGitStamp'
+import { SessionCommandStatusStrip } from './SessionCommandStatusStrip'
 import {
   ExitedBanner,
   ExitedPane,
@@ -979,6 +980,7 @@ export const AgentPanel = observer(function AgentPanel({
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
+      <SessionCommandStatusStrip sessionId={sessionId} />
       {session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}

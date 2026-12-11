@@ -186,7 +186,11 @@ const insertEffect = prepared((db, t) =>
         targetKind: P('targetKind'),
         targetId: P('targetId'),
         inputJson: P('inputJson'),
+        resultJson: P('resultJson'),
         status: P('status'),
+        errorCode: P('errorCode'),
+        errorMessage: P('errorMessage'),
+        finishedAt: P('finishedAt'),
         stage: P('stage'),
         decision: P('decision'),
         deciders: P('deciders'),
@@ -920,6 +924,12 @@ export interface EffectSettlement {
   readonly stage?: string
 }
 
+/** A command first becomes visible when it ends in trouble (POD-8018). */
+export interface EndedCommandEffect {
+  readonly status: 'failed' | 'unknown'
+  readonly settlement: EffectSettlement
+}
+
 export class EffectsRepository {
   private readonly scope: WorkspaceDb
   private readonly transact: TransactionRunner
@@ -969,6 +979,24 @@ export class EffectsRepository {
   }
 
   async insert(_scope: WriteScope, effect: NewEffect, now: number): Promise<EffectRow> {
+    return await this.insertRow(effect, now)
+  }
+
+  /** One INSERT, already ended: no pending record or intermediate feed change. */
+  async insertEndedCommand(
+    _scope: WriteScope,
+    effect: NewEffect & { readonly machineId: MachineId },
+    end: EndedCommandEffect,
+    now: number,
+  ): Promise<EffectRow> {
+    return await this.insertRow(effect, now, end)
+  }
+
+  private async insertRow(
+    effect: NewEffect,
+    now: number,
+    end?: EndedCommandEffect,
+  ): Promise<EffectRow> {
     const row = await this.one(
       async () =>
         await insertEffect(this.db).all({
@@ -977,8 +1005,13 @@ export class EffectsRepository {
           targetKind: effect.target.kind,
           targetId: effect.target.id,
           inputJson: JSON.stringify(effect.input ?? null),
-          status: 'pending',
-          stage: effect.stage ?? null,
+          resultJson:
+            end?.settlement.result === undefined ? null : JSON.stringify(end.settlement.result),
+          status: end?.status ?? 'pending',
+          errorCode: end?.settlement.error?.code ?? null,
+          errorMessage: end?.settlement.error?.message ?? null,
+          finishedAt: end === undefined ? null : now,
+          stage: end?.settlement.stage ?? effect.stage ?? null,
           decision: effect.gated === true ? 'awaiting' : null,
           deciders: effect.deciders === undefined ? null : JSON.stringify(effect.deciders),
           deadlineAt: effect.deadlineAt ?? null,

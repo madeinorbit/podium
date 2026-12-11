@@ -9,6 +9,7 @@ import {
   commandStatusText,
   fileWriteStatus,
   repoCloneStatus,
+  sessionParkStatus,
   worktreeFreeStatus,
 } from '@podium/protocol/command-status'
 import { createRoot } from 'react-dom/client'
@@ -56,6 +57,49 @@ const record = (
 })
 
 const SCENES: { label: string; records: CommandRecordLike[]; closed?: boolean }[] = [
+  {
+    label: 'Park: the machine could not end the session’s process',
+    closed: false,
+    records: [
+      record(
+        'park-failed',
+        {
+          status: 'failed',
+          cancelRequested: false,
+          machineName: 'build-box',
+          error: {
+            code: 'failed',
+            message: sessionParkStatus.failed!('its end was not confirmed').replace(
+              '{machine}',
+              'build-box',
+            ),
+          },
+        },
+        { inFlight: false, canCancel: false },
+        sessionParkStatus,
+      ),
+    ],
+  },
+  {
+    label: 'Park: the machine lost track of ending the process',
+    closed: false,
+    records: [
+      record(
+        'park-unknown',
+        {
+          status: 'unknown',
+          cancelRequested: false,
+          machineName: 'build-box',
+          error: {
+            code: 'daemon-history-replaced',
+            message: sessionParkStatus.unknown!.replace('{machine}', 'build-box'),
+          },
+        },
+        { inFlight: false, canCancel: false },
+        sessionParkStatus,
+      ),
+    ],
+  },
   {
     label: 'Waiting: the machine is offline',
     records: [

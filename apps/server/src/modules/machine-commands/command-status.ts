@@ -1,13 +1,14 @@
 /**
  * A MACHINE COMMAND'S EFFECT RECORD (POD-8015, design POD-8010 §4).
  *
- * A kind that declares a `status` gets one effect record per command, the record a person sees.
- * One command, one record: the record's kind is the command's kind, and the command's id is
- * `effect:<effect id>` ({@link commandIdOfEffect}). The record has the command's machine
+ * A kind that declares a `status` gets the effect record a person sees. By default its command
+ * id is `effect:<effect id>` ({@link commandIdOfEffect}) and the record follows every move.
+ * With `record: 'on-trouble'`, the command keeps its own id and only a failed or unknown end
+ * inserts a record, already ended. `about` may suppress a command's record entirely. Each record has the command's machine
  * (`effects.machine_id`), so the effect runner never claims, expires or recovers it.
  *
  * Every write here is in the command's own transaction, through the effects repository:
- * - the creation of the command writes the record, `pending` ({@link insertCommandRecord});
+ * - the creation of an `always` command writes the record, `pending` ({@link insertCommandRecord});
  * - a start report that moved the command to `running` claims it ({@link commandStarted});
  * - every end of the command (a result, an expiry, a cancel of an unsent command, a deleted
  *   machine, a replaced daemon database) settles it ({@link commandEnded}), with the failure
@@ -24,7 +25,11 @@
 import { randomUUID } from 'node:crypto'
 import type { EffectStatus, EffectTarget, MachineId, UserId } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
-import { type AnyCommandStatus, commandReasonText } from '@podium/protocol/command-status'
+import {
+  type AnyCommandStatus,
+  commandReasonText,
+  withMachine,
+} from '@podium/protocol/command-status'
 import type { LedgerWriter, WriteScope } from '@podium/sync'
 import type { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
@@ -137,11 +142,16 @@ export type RecordEndAmend = Pick<MachineCommandView, 'state' | 'reason' | 'resu
 export interface ServerCommandStatus<Body> {
   /** The shared declaration (`@podium/protocol/command-status`). */
   readonly view: AnyCommandStatus
-  /** What the command is about: the record's target, which decides who sees it. */
-  about(body: Body, machineId: MachineId): EffectTarget
+  /** Default `always`; `on-trouble` writes only an already-ended failed or unknown record. */
+  readonly record?: 'always' | 'on-trouble'
+  /** What the command is about; `undefined` means no record, including no supersede. */
+  about(body: Body, machineId: MachineId): EffectTarget | undefined
+  /** Access to existing records when no person may request the command. */
+  readonly allowed?: CommandStatusRequest<Body>['allowed']
   /**
    * A new record of the kind on a target removes the ENDED records of the kind on that target,
    * in its transaction: one closed issue does not collect a failed removal per session ended.
+   * An `on-trouble` kind also removes its ended records when a later command succeeds.
    */
   readonly supersede?: true
   /** Only for a kind a person may ask for directly. */
@@ -231,8 +241,10 @@ export async function insertCommandRecord(
   record: NewCommandRecord,
   now: number,
   writer?: CommitWriter,
-): Promise<EffectRow> {
+): Promise<EffectRow | undefined> {
+  if (status.record === 'on-trouble') return undefined
   const target = status.about(record.body, record.machineId)
+  if (target === undefined) return undefined
   const write = async (scope: WriteScope): Promise<EffectRow> => {
     const row = await store.effects.insert(
       scope,
@@ -323,7 +335,9 @@ export async function commandStarted(
   kind: ServerCommandKind | undefined,
   row: MachineCommandRow,
 ): Promise<void> {
-  if (kind?.status === undefined) return
+  const status = kind?.status
+  if (status === undefined || status.record === 'on-trouble') return
+  if (status.about(JSON.parse(row.bodyJson ?? 'null'), row.machineId) === undefined) return
   const effectId = effectIdOfCommand(row.id)
   if (effectId === undefined) return
   await systemWrite(store, effectId, async (scope, now) =>
@@ -367,6 +381,7 @@ const ended = (
 export function recordEndOf(
   view: AnyCommandStatus,
   command: Pick<MachineCommandView, 'state' | 'reason' | 'result'>,
+  machineName?: string,
 ): RecordEnd | undefined {
   switch (command.state) {
     case 'succeeded': {
@@ -377,12 +392,40 @@ export function recordEndOf(
         // A result of another shape is no shortfall the kind can name: it succeeded.
         shortfall = undefined
       }
-      if (shortfall !== undefined)
-        return ended('failed', view, shortfall, shortfall, command.result)
+      if (shortfall !== undefined) {
+        const end = ended('failed', view, shortfall, shortfall, command.result)
+        if (view.failed === undefined) return end
+        return {
+          ...end,
+          settlement: {
+            ...end.settlement,
+            error: {
+              code: shortfall,
+              message: withMachine(
+                view.failed(commandReasonText(view, shortfall, machineName) ?? shortfall),
+                machineName,
+              ),
+            },
+          },
+        }
+      }
       return { status: 'succeeded', settlement: withResult(command.result) }
     }
     case 'failed': {
       const reason = command.reason ?? 'failed'
+      const declared = commandReasonText(view, reason, machineName)
+      if (view.failed !== undefined) {
+        return {
+          status: 'failed',
+          settlement: {
+            error: {
+              code: declared === undefined ? 'failed' : reason,
+              message: withMachine(view.failed(declared ?? reason), machineName),
+            },
+            ...withResult(command.result),
+          },
+        }
+      }
       // The result is kept: a kind's failure can carry what the person needs (a save's conflict
       // carries the file's base, a refusal its detail; POD-8060).
       if (commandReasonText(view, reason) !== undefined)
@@ -402,6 +445,12 @@ export function recordEndOf(
       return ended('expired', view, 'start-by-passed', 'It was not started in time.')
     case 'unknown': {
       const reason = command.reason ?? 'unknown'
+      if (view.unknown !== undefined) {
+        return {
+          status: 'unknown',
+          settlement: { error: { code: reason, message: withMachine(view.unknown, machineName) } },
+        }
+      }
       return ended('unknown', view, reason, reason)
     }
     default:
@@ -414,13 +463,50 @@ export async function commandEnded(
   store: SessionStore,
   kind: ServerCommandKind | undefined,
   command: MachineCommandView,
+  machineName?: string,
 ): Promise<void> {
   const status = kind?.status
   if (status === undefined) return
+  const target = status.about(command.body, command.machineId)
+  if (target === undefined) return
+  const end = recordEndOf(status.view, command, machineName)
+  if (end === undefined) return
+  if (status.record === 'on-trouble') {
+    if (end.status !== 'failed' && end.status !== 'unknown') {
+      // Only a success clears earlier trouble. A wake or a skipped park did not end it.
+      if (end.status === 'succeeded' && status.supersede) {
+        await systemWrite(store, command.id, async (scope, now) =>
+          store.effects.supersedeEnded(scope, command.kind, target, '', now),
+        )
+      }
+      return
+    }
+    const effectId = mintCommandEffectId()
+    const trouble = { status: end.status, settlement: end.settlement }
+    await systemWrite(store, effectId, async (scope, now) => {
+      await store.effects.insertEndedCommand(
+        scope,
+        {
+          id: effectId,
+          kind: command.kind,
+          target,
+          input: command.body,
+          machineId: command.machineId,
+          createdBy: command.onBehalfOf,
+          actor: command.onBehalfOf,
+          deadlineAt: undefined,
+        },
+        trouble,
+        now,
+      )
+      if (status.supersede) {
+        await store.effects.supersedeEnded(scope, command.kind, target, effectId, now)
+      }
+    })
+    return
+  }
   const effectId = effectIdOfCommand(command.id)
   if (effectId === undefined) return
-  const end = recordEndOf(status.view, command)
-  if (end === undefined) return
   await systemWrite(store, effectId, async (scope, now) =>
     store.effects.settle(scope, effectId, end.status, end.settlement, now),
   )

@@ -94,12 +94,12 @@ const BACKLOG_LIMITS: BacklogLimits = {
 
 export interface CreateMachineCommandInput {
   /**
-   * Chosen from the thing the command serves. For a kind with a `status` it is
+   * Chosen from the thing the command serves, including an `on-trouble` kind. For an `always` status it is
    * `effect:<effect id>`, and is derived: leave it out.
    */
   readonly id?: string
   /**
-   * For a kind with a `status`: the id of its effect record, when a client app minted it (a
+   * For a kind with an `always` status: the id of its effect record, when a client app minted it (a
    * person's create). Absent, one is minted.
    */
   readonly effectId?: string
@@ -195,6 +195,20 @@ export async function announceEnded(
   // Every end of a command passes here: the removal job is due when the earliest of these
   // leaves its retention (POD-7291).
   await scheduleCommandPurge(store, rows)
+  // Full end texts name the machine. One read for the batch, including a kind's mapped end;
+  // no read at creation, at a start, or when no ending kind declares full end texts.
+  const named = rows.filter((row) => {
+    const status = kinds.get(row.kind)?.status
+    return (
+      status !== undefined &&
+      (status.view.failed !== undefined || status.view.unknown !== undefined) &&
+      status.about(viewOf(row).body, row.machineId) !== undefined
+    )
+  })
+  const machines =
+    named.length === 0
+      ? undefined
+      : await store.machines.getMachines(named.map((row) => row.machineId))
   for (const row of rows) {
     const kind = kinds.get(row.kind)
     const handlers = kinds.endedHandlers(row.kind)
@@ -203,7 +217,12 @@ export async function announceEnded(
     // A kind with a status: its record ends first, then the kind's own handlers (POD-8015). A
     // kind whose own end decides what the record says runs that end first (POD-8082).
     const amended = await kind?.status?.ended?.(view, ctx)
-    await commandEnded(store, kind, amended === undefined ? view : { ...view, ...amended })
+    await commandEnded(
+      store,
+      kind,
+      amended === undefined ? view : { ...view, ...amended },
+      machines?.get(row.machineId)?.name,
+    )
     for (const handler of handlers) await handler(view, ctx)
   }
   // After every handler of the batch read them: the command's files go, and a body holding a
@@ -261,8 +280,12 @@ export async function createMachineCommand(
   const kinds = opts.kinds ?? machineCommandKinds
   const kind = kinds.get(input.kind)
   const status = kind?.status
-  // One command, one record (POD-8015): a kind with a status names its command after its record.
-  const effectId = status === undefined ? undefined : (input.effectId ?? mintCommandEffectId())
+  // An always-recorded command names its record. Trouble-only commands keep their own id:
+  // no record exists until a mapped failed or unknown end (POD-8018).
+  const effectId =
+    status === undefined || status.record === 'on-trouble'
+      ? undefined
+      : (input.effectId ?? mintCommandEffectId())
   const id = effectId === undefined ? input.id : commandIdOfEffect(effectId)
   if (id === undefined) throw new Error(`a '${input.kind}' command needs an id`)
   if (effectId !== undefined && input.id !== undefined && input.id !== id) {
@@ -340,8 +363,9 @@ export async function createMachineCommand(
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).
     if (row.startBy !== null) await scheduleCommandExpiry(store, row.startBy)
+    let recordId: string | undefined
     if (status !== undefined && effectId !== undefined) {
-      await insertCommandRecord(
+      const record = await insertCommandRecord(
         store,
         status as Parameters<typeof insertCommandRecord>[1],
         {
@@ -356,9 +380,14 @@ export async function createMachineCommand(
         now,
         opts.record?.writer,
       )
+      recordId = record?.id
     }
     await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
-    return { command: viewOf(row), created: true, ...(effectId === undefined ? {} : { effectId }) }
+    return {
+      command: viewOf(row),
+      created: true,
+      ...(recordId === undefined ? {} : { effectId: recordId }),
+    }
   })
 }
 

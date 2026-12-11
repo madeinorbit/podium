@@ -56,7 +56,7 @@ export interface CommandStripView {
 }
 
 export function commandStripView(
-  issue: CommandStripIssue,
+  issue: CommandStripIssue | undefined,
   commands: readonly CommandRecordLike[],
 ): CommandStripView {
   const rows: CommandStripRow[] = []
@@ -75,7 +75,7 @@ export function commandStripView(
     })
   }
   const applies =
-    issue.closed &&
+    issue?.closed &&
     !issue.deleted &&
     issue.worktreePath !== null &&
     issue.worktreePath !== issue.repoPath

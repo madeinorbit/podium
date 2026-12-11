@@ -125,6 +125,10 @@ export function commandStatusText(
       return { title, line: done ?? 'Done', tone: 'success' }
     }
     case 'failed':
+      // A kind's full end text is written with the machine's name by the ending transaction.
+      if (view?.failed !== undefined && input.error !== undefined) {
+        return withDetail({ title, line: input.error.message, tone: 'failure' })
+      }
       return withDetail({ title, line: `Failed: ${failureText()}`, tone: 'failure' })
     case 'cancelled': {
       const skipped =
@@ -141,6 +145,13 @@ export function commandStatusText(
       return { title, line, tone: 'failure' }
     }
     default:
+      if (input.status === 'unknown' && view?.unknown !== undefined) {
+        return withDetail({
+          title,
+          line: input.error?.message || withMachine(view.unknown, input.machineName),
+          tone: 'failure',
+        })
+      }
       // `unknown`, and a status this reader does not know: it cannot tell, and says so.
       return withDetail({
         title,

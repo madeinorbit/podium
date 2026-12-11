@@ -10,8 +10,9 @@
  * - THE COMMAND WAITS for an offline machine: it has no latest start, and it is handed over when
  *   the machine connects. Nothing about it is kept in this process.
  * - A PARK IS ORDERED, NOT CONFIRMED. Callers answer once the row and the command are stored.
- *   The end is logged when it is not a success ({@link onParkEnded}); nothing
- *   retries on a timer.
+ *   A failed or unknown end gets a status record on the session and is logged
+ *   ({@link onParkEnded}); a success writes no record and clears an earlier warning. Nothing
+ *   retries on a timer. Access stops keep their own flag and create no status record.
  * - A WAKE CANCELS: {@link cancelOpenParks} before a session is woken, so a park that still waits
  *   on the server is never sent after the wake.
  * - AN OPEN PARK WINS over the daemon's held list (`machine-reconciler.ts`): while one has not
@@ -23,6 +24,7 @@
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type MachineId, type SessionId } from '@podium/model'
+import { sessionParkStatus } from '@podium/protocol/command-status'
 import { SessionParkCommandBody } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
@@ -35,6 +37,9 @@ import {
   type MachineCommandView,
   onCommandEnded,
 } from '../machine-commands'
+import { NO_TARGET } from '../sync-write/registry'
+import { assertMayCommandSession, resolveSessionTarget } from './session-access'
+import { rowSessionAccess } from './session-gate-rows'
 
 const log = createLogger('server:session-park')
 
@@ -64,6 +69,22 @@ defineCommandKind({
   kind: SESSION_PARK_KIND,
   schema: SessionParkCommandBody,
   neverRefusedForBacklog: true,
+  status: {
+    view: sessionParkStatus,
+    record: 'on-trouble',
+    about: (body) =>
+      body.stop === undefined ? { kind: 'session', id: body.sessionId } : undefined,
+    supersede: true,
+    allowed: async (target, principal, { store }) => {
+      if (target.kind !== 'session' || principal.kind === 'system') return undefined
+      const access = rowSessionAccess(store)
+      const resolved = await resolveSessionTarget(principal, asSessionId(target.id), access)
+      if (resolved.kind !== 'visible' || resolved.session.sessionId !== target.id) return undefined
+      // Putting away a warning needs session access, even if its machine was deleted.
+      await assertMayCommandSession(principal, resolved.session, 'effects.dismiss', access)
+      return NO_TARGET
+    },
+  },
   prepare: async (command, store) => {
     const handOver = handOvers.get(store)
     if (handOver && (command.body as { stop?: unknown } | null)?.stop !== undefined) {

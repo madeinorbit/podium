@@ -182,17 +182,18 @@ const statusOf = (
 
 /**
  * Who may act on a machine command's record (POD-8015): its kind's request check on the
- * record's target. A kind no person may ask for has none yet, and refuses.
+ * record's target, or the status's existing-record check for a server-ordered command.
  */
 async function commandRecordTarget(
   deps: Pick<EffectCommandDeps, 'kinds' | 'store' | 'modules'>,
   row: Pick<EffectRow, 'kind' | 'target'>,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
-  const request = statusOf(deps, row.kind)?.request
-  return request === undefined
+  const status = statusOf(deps, row.kind)
+  const allowed = status?.allowed ?? status?.request?.allowed
+  return allowed === undefined
     ? undefined
-    : await request.allowed(row.target, principal, requestContext(deps))
+    : await allowed(row.target, principal, requestContext(deps))
 }
 
 // The modules are read only when a kind's request check reads them: `machine_role_required`
@@ -231,7 +232,8 @@ async function recordTarget(
   return await effectRecordTarget(deps, await deps.repo.get(id), ctx.principal)
 }
 
-const sameTarget = (a: EffectTarget, b: EffectTarget): boolean => a.kind === b.kind && a.id === b.id
+const sameTarget = (a: EffectTarget | undefined, b: EffectTarget): boolean =>
+  a !== undefined && a.kind === b.kind && a.id === b.id
 
 /** A refusal's text for a person: the reason's text when it is a name, else the message. */
 const refusalText = (status: ServerCommandStatus<unknown>, error: MachineCommandRefusedError) =>

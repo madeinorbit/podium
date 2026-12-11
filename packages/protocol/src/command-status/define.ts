@@ -32,6 +32,10 @@ export interface CommandStatusDeclaration<Result = unknown, Reason extends strin
   readonly running: string
   /** The line once it succeeded, from its result. Absent: "Done". */
   readonly done?: (result: Result) => string
+  /** Full failure text written by the server, including the reason and what to do. */
+  readonly failed?: (reason: string) => string
+  /** Full text written by the server when the outcome is unknown. */
+  readonly unknown?: string
   /** When a person may cancel it. */
   readonly cancel: CommandCancelRule
   /**

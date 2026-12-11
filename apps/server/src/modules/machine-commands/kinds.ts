@@ -86,9 +86,9 @@ export interface ServerCommandKind<Body = unknown> {
    */
   readonly writeTurns?: (body: unknown) => readonly string[]
   /**
-   * What a person sees of the kind's commands (POD-8015): with it, every command of the kind
-   * has an effect record, written with the command and moved by its start and end, in their
-   * transactions (`command-status.ts`). Its id is `effect:<effect id>`.
+   * What a person sees of the kind's commands (POD-8015): by default an effect record follows
+   * creation, start and end. `record: 'on-trouble'` only inserts an already-ended record for a
+   * failed or unknown end (POD-8018). Every record write is in the command's transaction.
    */
   readonly status?: ServerCommandStatus<Body>
   /**

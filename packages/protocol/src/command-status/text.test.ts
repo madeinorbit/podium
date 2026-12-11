@@ -7,6 +7,7 @@ import {
   commandStatusOf,
   commandStatusText,
   defineCommandStatus,
+  sessionParkStatus,
   worktreeFreeStatus,
 } from './index'
 
@@ -178,6 +179,28 @@ describe('commandStatusText (POD-8015)', () => {
       worktreeFreeStatus.reasons['in-use'],
     )
     expect(commandReasonText(undefined, 'free text')).toBeUndefined()
+  })
+})
+
+describe('park trouble text (POD-8018)', () => {
+  it.each([
+    'failed',
+    'unknown',
+  ])('keeps the full stored %s text, including the machine and recovery step', (status) => {
+    const message =
+      status === 'failed'
+        ? sessionParkStatus.failed!('its end was not confirmed').replace('{machine}', 'build-box')
+        : sessionParkStatus.unknown!.replace('{machine}', 'build-box')
+    expect(
+      commandStatusText(sessionParkStatus, {
+        ...base,
+        kind: 'session.park',
+        status,
+        error: { code: status === 'failed' ? 'failed' : 'daemon-history-replaced', message },
+      }),
+    ).toEqual({ title: "End the session's process", line: message, tone: 'failure' })
+    expect(message).toContain('It may still be running there.')
+    if (status === 'failed') expect(message).toContain('Resume the session and end it again')
   })
 })
 
