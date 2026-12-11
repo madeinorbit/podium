@@ -4,6 +4,7 @@
  */
 export {
   createMachineQueryKinds,
+  defineMachineControl,
   defineQueryKind,
   type MachineQueryKinds,
   type MayAskInput,
@@ -14,6 +15,9 @@ export { MACHINE_QUERY_QUERIES, type MachineQueryResult } from './queries'
 export { isMachineQueryRefused, MachineQueryRefused } from './refusal'
 export {
   type AskOptions,
+  CONTROL_MAY_HAVE_HAPPENED,
+  type ControlOutcome,
+  type HolderRead,
   type MachineLink,
   MachineQueryService,
   type MachineQueryServiceDeps,

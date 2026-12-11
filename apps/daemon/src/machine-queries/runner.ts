@@ -14,8 +14,12 @@
  * A cancel from the server raises the signal and answers nothing. The end of the link raises
  * every signal and answers nothing: the server ended those queries `link-lost` already.
  *
+ * A LIVE CONTROL frame (POD-8123) carries `seq`, numbered on the link by the server process that
+ * sent it. It runs in arrival order as every frame does; a number out of line is logged, never
+ * dropped (nothing is ever run twice by the server, and a gap means a frame the link lost).
+ *
  * In memory only: the running queries (id to abort handle and timer), emptied by the answer, a
- * cancel and the end of the link. Nothing is written to the daemon's database and nothing
+ * cancel and the end of the link, and the last control number seen on this link. Nothing is written to the daemon's database and nothing
  * survives a restart; a query whose answer is lost is asked again by its caller.
  */
 import { createLogger } from '@podium/logger'
@@ -47,6 +51,8 @@ interface Running {
 
 export class MachineQueryRunner {
   private readonly running = new Map<string, Running>()
+  /** The last live control number seen on this link; 0 at its start. */
+  private lastSeq = 0
 
   constructor(private readonly deps: MachineQueryRunnerDeps) {}
 
@@ -59,6 +65,16 @@ export class MachineQueryRunner {
     const { id, kind } = message
     // A repeated id is the same query: the first one answers.
     if (this.running.has(id)) return
+    if (message.seq !== undefined) {
+      if (message.seq !== this.lastSeq + 1) {
+        log.warn('a live control frame arrived out of line', {
+          kind,
+          seq: message.seq,
+          expected: this.lastSeq + 1,
+        })
+      }
+      this.lastSeq = Math.max(this.lastSeq, message.seq)
+    }
     if (this.running.size >= MACHINE_QUERY_IN_FLIGHT_ON_DAEMON) {
       this.refuse(id, 'busy')
       return
@@ -122,6 +138,8 @@ export class MachineQueryRunner {
   linkDown(): void {
     const all = [...this.running.values()]
     this.running.clear()
+    // A new link numbers its control frames from 1 again.
+    this.lastSeq = 0
     for (const running of all) {
       clearTimeout(running.timer)
       running.abort.abort()

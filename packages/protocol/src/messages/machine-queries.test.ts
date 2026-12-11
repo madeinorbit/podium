@@ -14,8 +14,10 @@ import {
   MACHINE_QUERY_REASONS,
   MachineQueryAnswerMessage,
   MachineQueryMessage,
+  machineControlKind,
   machineQueryKind,
   machineQueryMessage,
+  TEST_CONTROL,
   TEST_ECHO_QUERY,
 } from './machine-queries'
 import { DAEMON_PLANE_CLASS } from './message-class'
@@ -114,6 +116,39 @@ describe('declaring a machine query kind', () => {
       timeoutMs: 10_000,
       askedBy: ['member', 'server'],
     })
+  })
+})
+
+describe('declaring a live control kind (POD-8123)', () => {
+  it('is server-asked control, never a secret; a query is not control', () => {
+    const control = machineControlKind({ ...base, kind: 'test.declared-control' })
+    expect(control).toMatchObject({ control: true, askedBy: ['server'], secret: false })
+    expect(machineQueryKind(base).control).toBe(false)
+    expect(TEST_CONTROL.control).toBe(true)
+    expect(MACHINE_QUERY_KINDS_BY_NAME.has(TEST_CONTROL.kind)).toBe(false)
+  })
+
+  it('declares desktop.act as the one production control kind, under the largest answer', () => {
+    const controls = Object.values(MACHINE_QUERY_KINDS).filter((kind) => kind.control)
+    expect(controls.map((kind) => kind.kind)).toEqual(['desktop.act'])
+    expect(MACHINE_QUERY_KINDS.desktopAct).toMatchObject({
+      timeoutMs: 25_000,
+      maxAnswerBytes: 4 * 1024 * 1024,
+      askedBy: ['server'],
+    })
+  })
+
+  it('a control frame carries its link number; a query frame need not', () => {
+    const frame = {
+      type: 'machineQuery',
+      id: '00000000-0000-4000-8000-000000000001',
+      kind: 'desktop.act',
+      request: {},
+      timeoutMs: 1_000,
+    }
+    expect(MachineQueryMessage.parse({ ...frame, seq: 3 }).seq).toBe(3)
+    expect(MachineQueryMessage.safeParse({ ...frame, seq: 0 }).success).toBe(false)
+    expect(MachineQueryMessage.parse(frame).seq).toBeUndefined()
   })
 })
 

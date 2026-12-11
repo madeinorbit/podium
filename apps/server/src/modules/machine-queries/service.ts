@@ -33,8 +33,29 @@
  * {@link RELAY_MARGIN_MS}) covers a link holder that hangs; the caller's signal closes the call,
  * and the link holder cancels the query on the machine.
  *
+ * LIVE CONTROL (POD-8123; `machineControlKind`, the closed list: `desktop.act`): {@link
+ * MachineQueryService.act}, the same order and the same two branches, with three differences
+ * enforced here, never by the caller:
+ * - AT MOST ONCE. The frame is sent once, and nothing sends it again: no cancel, no retry on a
+ *   time-out or a reconnect, one pipe call on a connection of its own, and a link holder that
+ *   sends a relayed call's id once (a repeated id is answered `unknown`, never sent).
+ * - DOUBT IS `unknown`. Once the frame may have left (the time limit ran out, the link or the pipe
+ *   broke after the send, the caller went away, the daemon's handler ran out of time), the answer
+ *   is `{ status: 'unknown' }`, "The action may have happened". A refusal is thrown only when the
+ *   action is known not to have run.
+ * - NOTHING WAITS FOR A LINK. No row in `machine_links` is `machine-offline` at once; nothing is
+ *   queued anywhere.
+ * The process that holds the link numbers every control frame it sends on that link (`seq`, at
+ * the send): every asker's actions meet there, so the daemon gets them in one numbered line.
+ *
+ * A HOLDER READ (POD-8123: `desktop.frame`): a question the process that holds a machine's link
+ * answers from its own live memory, without the machine ({@link MachineQueryService.readHolder}).
+ * Asked where the link is, it is answered here; elsewhere it is passed over the same pipe. It is a
+ * read: it may be asked again.
+ *
  * In memory only: the queries waiting on this process's own links (id, machine, the link it went
- * out on, its timer). That is live state about sockets, not a copy of a table. Nothing of a query
+ * out on, its timer), each link's last control number, and the ids of the relayed control calls
+ * this process sent lately (a bounded list). That is live state about sockets, not a copy of a table. Nothing of a query
  * is written to the database (the row of `machine_links` names a machine, a process and an
  * address), and while nothing is in flight there is no timer, poll, row or read. Bodies are never
  * logged: a log line names the kind, the machine, the duration, the reason and the sizes.
@@ -79,6 +100,37 @@ export type MachineLink = object
 
 /** How much longer than the kind's limit an asker waits on a relayed query: the pipe's time. */
 export const RELAY_MARGIN_MS = 2_000
+
+/** The sentence of a live control action whose outcome nobody knows (POD-8123). */
+export const CONTROL_MAY_HAVE_HAPPENED = 'The action may have happened.'
+
+/** How many relayed control call ids a link holder remembers, to never send one twice. */
+const RECENT_CONTROL_CALLS = 4096
+
+/**
+ * A LIVE CONTROL ACTION'S OUTCOME (POD-8123): the machine's answer, or that the action was sent
+ * and nobody can say whether it happened. A refusal (nothing was sent) is thrown instead.
+ */
+export type ControlOutcome<A> =
+  | { readonly status: 'answered'; readonly answer: A }
+  | { readonly status: 'unknown'; readonly message: string }
+
+/**
+ * A HOLDER READ (POD-8123): a kind, by its shape, that the process holding the machine's link
+ * answers from its own memory (`desktop.frame`: the desktop picture its topic holds).
+ */
+export interface HolderRead {
+  readonly spec: AnyMachineQueryKind
+  readonly answer: (request: unknown) => unknown | Promise<unknown>
+}
+
+/** A live control frame left, and its end is not known: the waiter answers `unknown`. */
+class ControlUnknown extends Error {
+  constructor(message: string = CONTROL_MAY_HAVE_HAPPENED) {
+    super(message)
+    this.name = 'ControlUnknown'
+  }
+}
 
 /** This process's side of the relay (POD-8030). */
 export interface MachineQueryRelay {
@@ -131,6 +183,11 @@ export interface MachineQueryServiceDeps {
   readonly store: MayAskInput['store']
   /** Management access for queries that inspect a Podium-owned harness home. */
   readonly mayManageMachine?: (member: UserId, machineId: MachineId) => Promise<boolean>
+  /**
+   * The holder reads this process answers from its own memory, by name (POD-8123). Absent in a
+   * process without links: it answers none, and asks the link holder.
+   */
+  readonly holderReads?: (kind: string) => HolderRead | undefined
   readonly now?: () => number
 }
 
@@ -150,12 +207,22 @@ interface Pending {
   readonly startedAt: number
   readonly timer: ReturnType<typeof setTimeout>
   readonly resolve: (answer: unknown) => void
-  readonly reject: (refusal: MachineQueryRefused) => void
+  readonly reject: (refusal: MachineQueryRefused | ControlUnknown) => void
   readonly unlisten: () => void
+}
+
+/** The request as it goes out, and its time limit. */
+interface Prepared {
+  readonly request: unknown
+  readonly timeoutMs: number
 }
 
 export class MachineQueryService {
   private readonly pending = new Map<string, Pending>()
+  /** Each link's last live control number (POD-8123), given at the send. */
+  private readonly controlSeq = new WeakMap<MachineLink, number>()
+  /** The relayed control call ids this process sent lately, oldest first (POD-8123). */
+  private readonly recentControlCalls = new Set<string>()
   private readonly kinds: MachineQueryKinds
   private readonly now: () => number
 
@@ -183,6 +250,12 @@ export class MachineQueryService {
   ): Promise<QueryAnswer<Q>> {
     const startedAt = this.now()
     try {
+      if (kind.control) {
+        throw new MachineQueryRefused(
+          'unknown-kind',
+          `'${kind.kind}' is live control: it is acted, not asked.`,
+        )
+      }
       return (await this.askOnce(kind, machineId, request, options, startedAt)) as QueryAnswer<Q>
     } catch (error) {
       if (error instanceof MachineQueryRefused) {
@@ -195,6 +268,88 @@ export class MachineQueryService {
       }
       throw error
     }
+  }
+
+  /**
+   * ACT ON A MACHINE: one LIVE CONTROL action of `kind` (POD-8123), sent at most once. Answers the
+   * machine's answer, or `unknown` once the frame may have left without an answer. Throws a
+   * {@link MachineQueryRefused} only when nothing was sent: the machine is offline (at once, never
+   * queued), too old, busy, or the request or the asker does not fit.
+   */
+  async act<Q extends AnyMachineQueryKind>(
+    kind: Q,
+    machineId: MachineId,
+    request: QueryRequest<Q>,
+    options: AskOptions = {},
+  ): Promise<ControlOutcome<QueryAnswer<Q>>> {
+    const startedAt = this.now()
+    try {
+      if (!kind.control) {
+        throw new MachineQueryRefused(
+          'unknown-kind',
+          `'${kind.kind}' is a query: it is asked, not acted.`,
+        )
+      }
+      const prepared = await this.prepare(kind, machineId, request, options)
+      const link = this.deps.link(machineId)
+      const outcome =
+        link !== undefined
+          ? await this.actHere(
+              kind,
+              machineId,
+              link,
+              prepared,
+              options.signal,
+              randomUUID(),
+              startedAt,
+            )
+          : await this.actThere(kind, machineId, prepared, options)
+      if (outcome.status === 'unknown') {
+        log.info('a live control action ended unknown', {
+          kind: kind.kind,
+          machineId,
+          durationMs: this.now() - startedAt,
+        })
+      }
+      return outcome as ControlOutcome<QueryAnswer<Q>>
+    } catch (error) {
+      if (error instanceof MachineQueryRefused) {
+        log.info('a live control action was refused', {
+          kind: kind.kind,
+          machineId,
+          reason: error.reason,
+          durationMs: this.now() - startedAt,
+        })
+      }
+      throw error
+    }
+  }
+
+  /**
+   * A HOLDER READ (POD-8123): `read` answered by the process that holds the machine's link, from
+   * its own memory; the machine is not asked. Here when this process holds the link, else over the
+   * pipe. A read: a caller may ask again. Throws a {@link MachineQueryRefused}.
+   */
+  async readHolder<Q extends AnyMachineQueryKind>(
+    read: Q,
+    machineId: MachineId,
+    request: QueryRequest<Q>,
+    options: Pick<AskOptions, 'signal'> = {},
+  ): Promise<QueryAnswer<Q>> {
+    const parsed = read.request.safeParse(request)
+    if (!parsed.success) {
+      throw new MachineQueryRefused('invalid', `The request does not fit '${read.kind}'.`)
+    }
+    if (this.deps.link(machineId) !== undefined) {
+      return (await this.readHere(read, machineId, parsed.data)) as QueryAnswer<Q>
+    }
+    return (await this.askThere(
+      read,
+      machineId,
+      parsed.data,
+      read.timeoutMs,
+      options,
+    )) as QueryAnswer<Q>
   }
 
   /**
@@ -218,6 +373,11 @@ export class MachineQueryService {
         message.reason !== undefined && DAEMON_REASONS.has(message.reason)
           ? message.reason
           : 'invalid'
+      // A control handler that ran out of time on the machine may have acted (POD-8123).
+      if (query.spec.control && (reason === 'timeout' || reason === 'cancelled')) {
+        this.finish(message.id, new ControlUnknown())
+        return
+      }
       this.finish(message.id, new MachineQueryRefused(reason, message.message))
       return
     }
@@ -237,19 +397,30 @@ export class MachineQueryService {
     this.finish(message.id, undefined, checked.answer)
   }
 
-  /** A link of this process ended: every query sent on it ends `link-lost`, at once. */
+  /**
+   * A link of this process ended: every query sent on it ends `link-lost`, at once; every live
+   * control action sent on it ends `unknown` (it may have run before the link went).
+   */
   linkEnded(machineId: MachineId, link: MachineLink): void {
     for (const [id, query] of [...this.pending]) {
       if (query.machineId === machineId && query.link === link) {
-        this.finish(id, new MachineQueryRefused('link-lost'))
+        this.finish(
+          id,
+          query.spec.control ? new ControlUnknown() : new MachineQueryRefused('link-lost'),
+        )
       }
     }
   }
 
   /** End every waiting query, for a shutdown. */
   close(): void {
-    for (const id of [...this.pending.keys()]) {
-      this.finish(id, new MachineQueryRefused('link-lost', 'The server is stopping.'))
+    for (const [id, query] of [...this.pending]) {
+      this.finish(
+        id,
+        query.spec.control
+          ? new ControlUnknown()
+          : new MachineQueryRefused('link-lost', 'The server is stopping.'),
+      )
     }
   }
 
@@ -269,11 +440,20 @@ export class MachineQueryService {
     if (link === undefined) return { held: false }
     const startedAt = this.now()
     try {
+      const read = this.deps.holderReads?.(call.kind)
+      if (read !== undefined) {
+        const parsed = read.spec.request.safeParse(call.request)
+        if (!parsed.success) {
+          throw new MachineQueryRefused('invalid', `The request does not fit '${call.kind}'.`)
+        }
+        return { ok: true, answer: await this.readHere(read.spec, machineId, parsed.data) }
+      }
       const definition = this.kinds.get(call.kind)
       if (definition === undefined) {
         throw new MachineQueryRefused('unknown-kind', `The server does not ask '${call.kind}'.`)
       }
       const spec = definition.kind
+      if (spec.control) return await this.actRelayed(spec, machineId, link, call, startedAt)
       // The asker prepared the request (server-owned fields filled from stored facts); its
       // shape declares those fields, so this parse keeps them. Neither the access check nor the
       // preparation runs again here.
@@ -316,6 +496,28 @@ export class MachineQueryService {
     options: AskOptions,
     startedAt: number,
   ): Promise<unknown> {
+    const prepared = await this.prepare(spec, machineId, request, options)
+    return await this.route(
+      spec,
+      machineId,
+      prepared.request,
+      prepared.timeoutMs,
+      options,
+      startedAt,
+    )
+  }
+
+  /**
+   * Steps 1 to 3 and the kind's preparation, for a query and a live control action alike: the kind
+   * is defined here, the asker is one it lists, the request fits, a member passes `mayAsk`, and
+   * the server-owned fields are filled.
+   */
+  private async prepare(
+    spec: AnyMachineQueryKind,
+    machineId: MachineId,
+    request: unknown,
+    options: AskOptions,
+  ): Promise<Prepared> {
     const definition = this.kinds.get(spec.kind)
     if (definition === undefined || definition.kind !== spec) {
       throw new MachineQueryRefused('unknown-kind', `The server does not ask '${spec.kind}'.`)
@@ -362,7 +564,7 @@ export class MachineQueryService {
     }
     if (options.signal?.aborted) throw new MachineQueryRefused('cancelled')
     const timeoutMs = Math.min(options.timeoutMs ?? spec.timeoutMs, spec.timeoutMs)
-    return await this.route(spec, machineId, outgoing.data, timeoutMs, options, startedAt)
+    return { request: outgoing.data, timeoutMs }
   }
 
   /**
@@ -403,6 +605,13 @@ export class MachineQueryService {
     signal: AbortSignal | undefined,
     startedAt: number,
   ): Promise<unknown> {
+    await this.mayGoOut(spec, machineId)
+    this.goesOutNow(machineId, link, signal)
+    return await this.send(spec, machineId, link, request, timeoutMs, signal, startedAt)
+  }
+
+  /** May the frame go over this machine's link at all: its capabilities, and a secret's safety. */
+  private async mayGoOut(spec: AnyMachineQueryKind, machineId: MachineId): Promise<void> {
     if (!this.deps.linkSupports(machineId)) throw new MachineQueryRefused('machine-too-old')
     const capability = this.kinds.get(spec.kind)?.linkCapability
     if (capability !== undefined && this.deps.linkOffers?.(machineId, capability) !== true) {
@@ -412,14 +621,197 @@ export class MachineQueryService {
       const unsafe = await this.deps.secretLinkUnsafe(machineId)
       if (unsafe !== undefined) throw new MachineQueryRefused('unsafe-link', unsafe)
     }
-    // The link routed (and, for a secret, judged) is the one the frame goes out on.
+  }
+
+  /**
+   * The last checks, synchronous with the send that follows them: the link routed (and, for a
+   * secret, judged) is the one the frame goes out on, and the count of waiting queries holds.
+   */
+  private goesOutNow(
+    machineId: MachineId,
+    link: MachineLink,
+    signal: AbortSignal | undefined,
+  ): void {
     if (this.deps.link(machineId) !== link) throw new MachineQueryRefused('link-lost')
-    // Nothing is awaited from here to the send, so the link and the count hold.
     if (this.waitingOn(machineId) >= MACHINE_QUERY_IN_FLIGHT_PER_MACHINE) {
       throw new MachineQueryRefused('busy')
     }
     if (signal?.aborted) throw new MachineQueryRefused('cancelled')
-    return await this.send(spec, machineId, link, request, timeoutMs, signal, startedAt)
+  }
+
+  /**
+   * HERE, LIVE CONTROL (POD-8123): the checks of a query, then ONE send under `id`. From the send
+   * on, any end but the machine's answer or refusal is `unknown`.
+   */
+  private async actHere(
+    spec: AnyMachineQueryKind,
+    machineId: MachineId,
+    link: MachineLink,
+    prepared: Prepared,
+    signal: AbortSignal | undefined,
+    id: string,
+    startedAt: number,
+  ): Promise<ControlOutcome<unknown>> {
+    await this.mayGoOut(spec, machineId)
+    this.goesOutNow(machineId, link, signal)
+    try {
+      const answer = await this.send(
+        spec,
+        machineId,
+        link,
+        prepared.request,
+        prepared.timeoutMs,
+        signal,
+        startedAt,
+        id,
+      )
+      return { status: 'answered', answer }
+    } catch (error) {
+      if (error instanceof ControlUnknown) return { status: 'unknown', message: error.message }
+      throw error
+    }
+  }
+
+  /**
+   * THERE, LIVE CONTROL (POD-8123): one read of the machine's row and ONE call to its link holder,
+   * on a connection of its own, never made again. No row: `machine-offline` at once. A pipe that
+   * nothing listened on never carried it (a refusal); any other break, the time limit or the
+   * caller's going away after the call started is `unknown`.
+   */
+  private async actThere(
+    spec: AnyMachineQueryKind,
+    machineId: MachineId,
+    prepared: Prepared,
+    options: AskOptions,
+  ): Promise<ControlOutcome<unknown>> {
+    const row = await this.deps.links.of(machineId)
+    if (row === undefined) throw new MachineQueryRefused('machine-offline')
+    const relay = this.deps.relay
+    if (relay === undefined) {
+      throw new MachineQueryRefused('link-lost', 'This server process has no pipe to the others.')
+    }
+    if (row.holder === relay.holder) {
+      // Left over: this process holds no link to the machine, whatever its row says.
+      await this.releaseRow(machineId, row.holder)
+      throw new MachineQueryRefused('machine-offline')
+    }
+    if (options.signal?.aborted) throw new MachineQueryRefused('cancelled')
+    const unknown = (message = CONTROL_MAY_HAVE_HAPPENED): ControlOutcome<unknown> => ({
+      status: 'unknown',
+      message,
+    })
+    const call = new AbortController()
+    let ended = false
+    const end = (): void => {
+      ended = true
+      call.abort(new ControlUnknown())
+    }
+    const timer = setTimeout(end, prepared.timeoutMs + RELAY_MARGIN_MS)
+    timer.unref?.()
+    options.signal?.addEventListener('abort', end, { once: true })
+    let result: RelayResult
+    try {
+      result = await relay.pipe.call(
+        row.address,
+        {
+          workspaceId: relay.workspaceId,
+          machineId,
+          kind: spec.kind,
+          request: prepared.request,
+          timeoutMs: prepared.timeoutMs,
+          callId: randomUUID(),
+          ...(options.member === undefined ? {} : { member: options.member }),
+        },
+        { signal: call.signal },
+      )
+    } catch (error) {
+      if (ended) return unknown()
+      // Nothing listened at the holder's address: the call never reached it.
+      if (error instanceof PipeBroken && error.undelivered) {
+        throw new MachineQueryRefused('link-lost')
+      }
+      log.warn('a relayed live control call broke after it may have been sent', {
+        kind: spec.kind,
+        machineId,
+        err: error,
+      })
+      return unknown()
+    } finally {
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', end)
+    }
+    if (ended) return unknown()
+    if ('held' in result) {
+      // A process answers at the row's address but holds no link: the row is stale, nothing went.
+      await this.releaseRow(machineId, row.holder)
+      throw new MachineQueryRefused('machine-offline')
+    }
+    if ('unknown' in result) return unknown(result.message)
+    if (!result.ok) throw new MachineQueryRefused(result.reason, result.message)
+    return { status: 'answered', answer: this.checkedAnswer(spec, machineId, result.answer).answer }
+  }
+
+  /**
+   * THE LINK HOLDER'S SIDE OF A RELAYED LIVE CONTROL CALL (POD-8123): sent once under the call's
+   * id. An id this process sent lately is answered `unknown` and not sent again. The asker going
+   * away does not cancel it: an action that left is never called back.
+   */
+  private async actRelayed(
+    spec: AnyMachineQueryKind,
+    machineId: MachineId,
+    link: MachineLink,
+    call: RelayCall,
+    startedAt: number,
+  ): Promise<RelayResult> {
+    const id = call.callId
+    if (id === undefined) {
+      throw new MachineQueryRefused('invalid', `A call of '${spec.kind}' must name its id.`)
+    }
+    if (this.recentControlCalls.has(id)) {
+      log.warn('a live control call came again; it is not sent twice', {
+        kind: spec.kind,
+        machineId,
+      })
+      return { unknown: true, message: CONTROL_MAY_HAVE_HAPPENED }
+    }
+    const parsed = spec.request.safeParse(call.request)
+    if (!parsed.success) {
+      throw new MachineQueryRefused('invalid', `The request does not fit '${spec.kind}'.`)
+    }
+    this.recentControlCalls.add(id)
+    if (this.recentControlCalls.size > RECENT_CONTROL_CALLS) {
+      const oldest = this.recentControlCalls.values().next().value
+      if (oldest !== undefined) this.recentControlCalls.delete(oldest)
+    }
+    const timeoutMs = Math.min(call.timeoutMs, spec.timeoutMs)
+    const outcome = await this.actHere(
+      spec,
+      machineId,
+      link,
+      { request: parsed.data, timeoutMs },
+      undefined,
+      id,
+      startedAt,
+    )
+    return outcome.status === 'answered'
+      ? { ok: true, answer: outcome.answer }
+      : { unknown: true, message: outcome.message }
+  }
+
+  /** A holder read answered from this process's memory, measured and parsed with its shape. */
+  private async readHere(
+    spec: AnyMachineQueryKind,
+    machineId: MachineId,
+    request: unknown,
+  ): Promise<unknown> {
+    const read = this.deps.holderReads?.(spec.kind)
+    if (read === undefined || read.spec !== spec) {
+      throw new MachineQueryRefused(
+        'unknown-kind',
+        `This server process does not answer '${spec.kind}'.`,
+      )
+    }
+    return this.checkedAnswer(spec, machineId, await read.answer(request)).answer
   }
 
   /**
@@ -499,6 +891,8 @@ export class MachineQueryService {
       await this.releaseRow(machineId, row.holder)
       throw new MachineQueryRefused('machine-offline')
     }
+    // Only a live control call is answered `unknown`; a query never is.
+    if ('unknown' in result) throw new MachineQueryRefused('link-lost', result.message)
     if (!result.ok) throw new MachineQueryRefused(result.reason, result.message)
     return this.checkedAnswer(spec, machineId, result.answer).answer
   }
@@ -572,16 +966,31 @@ export class MachineQueryService {
     timeoutMs: number,
     signal: AbortSignal | undefined,
     startedAt: number,
+    id: string = randomUUID(),
   ): Promise<unknown> {
-    const id = randomUUID()
+    // A LIVE CONTROL frame (POD-8123) is never called back: no cancel goes after it, and an end
+    // other than the machine's answer is `unknown`.
+    const control = spec.control
     return new Promise<unknown>((resolve, reject) => {
+      if (this.pending.has(id)) {
+        reject(new MachineQueryRefused('invalid', 'This action is already on its way.'))
+        return
+      }
       const onAbort = (): void => {
         if (!this.pending.has(id)) return
+        if (control) {
+          this.finish(id, new ControlUnknown())
+          return
+        }
         this.cancelOnDaemon(machineId, id)
         this.finish(id, new MachineQueryRefused('cancelled'))
       }
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return
+        if (control) {
+          this.finish(id, new ControlUnknown())
+          return
+        }
         this.cancelOnDaemon(machineId, id)
         this.finish(id, new MachineQueryRefused('timeout'))
       }, timeoutMs)
@@ -597,14 +1006,22 @@ export class MachineQueryService {
         reject,
         unlisten: () => signal?.removeEventListener('abort', onAbort),
       })
+      // The link's next control number, given at the send: every asker's actions meet here.
+      const seq = control ? (this.controlSeq.get(link) ?? 0) + 1 : undefined
       const sent = this.deps.send(machineId, {
         type: 'machineQuery',
         id,
         kind: spec.kind,
         request,
         timeoutMs,
+        ...(seq === undefined ? {} : { seq }),
       })
-      if (!sent) this.finish(id, new MachineQueryRefused('link-lost'))
+      if (!sent) {
+        // Not sent: nothing left, and the number stays free for the next frame.
+        this.finish(id, new MachineQueryRefused('link-lost'))
+        return
+      }
+      if (seq !== undefined) this.controlSeq.set(link, seq)
     })
   }
 
@@ -616,7 +1033,11 @@ export class MachineQueryService {
     }
   }
 
-  private finish(id: string, refusal: MachineQueryRefused | undefined, answer?: unknown): void {
+  private finish(
+    id: string,
+    refusal: MachineQueryRefused | ControlUnknown | undefined,
+    answer?: unknown,
+  ): void {
     const query = this.pending.get(id)
     if (!query) return
     this.pending.delete(id)

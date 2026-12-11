@@ -2,13 +2,15 @@
  * The machine query service (POD-8022) with the test kind `test.echo`, over fake links: the order
  * of `ask`, each refusal of the closed list, and that nothing outlives a query. The relay
  * (POD-8030) over a fake pipe and a fake `machine_links`: the asker's branch, the link holder's
- * side, and two services joined by an in-memory pipe.
+ * side, and two services joined by an in-memory pipe. Live control (POD-8123): every test counts
+ * the frames the machine got, under a time-out, a dropped link and a lost answer on each hop.
  */
 import { asMachineId, asUserId, type MachineId } from '@podium/model'
 import {
   MACHINE_QUERY_IN_FLIGHT_PER_MACHINE,
   MACHINE_QUERY_KINDS,
   machineQueryKind,
+  TEST_CONTROL,
   TEST_ECHO_QUERY,
 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
@@ -16,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import '../fleet/dir-browse'
 import '../checkouts/query'
+import '../desktop/live-control'
 import '../desktop/sign-ins'
 import type { MachineLinkRow } from '../../store/machine-links'
 import '../files/asset-query'
@@ -33,7 +36,13 @@ import '../usage-summary'
 import { createMachineQueryKinds, machineQueryKinds, type ServerQueryKind } from './kinds'
 import { PipeBroken, type RelayCall, type RelayResult } from './pipe'
 import { MachineQueryRefused } from './refusal'
-import { MachineQueryService, type MachineQueryServiceDeps, RELAY_MARGIN_MS } from './service'
+import {
+  CONTROL_MAY_HAVE_HAPPENED,
+  type HolderRead,
+  MachineQueryService,
+  type MachineQueryServiceDeps,
+  RELAY_MARGIN_MS,
+} from './service'
 
 const LAPTOP = asMachineId('laptop')
 const MEMBER = asUserId('user:ada')
@@ -104,12 +113,14 @@ function harness(
     rows?: readonly MachineLinkRow[]
     pipe?: ReturnType<typeof fakePipe>
     prepare?: Partial<ServerQueryKind<typeof TEST_ECHO_QUERY>>
+    holderReads?: MachineQueryServiceDeps['holderReads']
   } = {},
 ) {
   const kinds = createMachineQueryKinds()
   kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: options.mayAsk ?? (() => {}), ...options.prepare })
   kinds.define({ kind: SECRET_QUERY })
   kinds.define({ kind: GUARDED_QUERY, linkCapability: 'test.guard.v1' })
+  kinds.define({ kind: TEST_CONTROL })
   const offers = new Set<string>()
   const links = new Map<MachineId, object>([[LAPTOP, { name: 'first link' }]])
   const supports = new Set<MachineId>([LAPTOP])
@@ -138,6 +149,7 @@ function harness(
       } as never,
       mayUseMachine: async () => true,
     },
+    ...(options.holderReads ? { holderReads: options.holderReads } : {}),
   })
   const queries = () => sent.filter((s) => s.message.type === 'machineQuery')
   const lastQueryId = (): string => {
@@ -1010,5 +1022,305 @@ describe('small query access', () => {
     expect(Date.now() - started).toBeLessThan(200)
     expect(sent).toEqual([])
     expect(service.inFlight).toBe(0)
+  })
+})
+
+/** The frames of `test.control` a fake link got, in order. */
+function controlFrames(sent: readonly { message: ControlMessage }[]) {
+  return sent
+    .map((s) => s.message)
+    .filter(
+      (m): m is Extract<ControlMessage, { type: 'machineQuery' }> =>
+        m.type === 'machineQuery' && m.kind === TEST_CONTROL.kind,
+    )
+}
+
+describe('live control: sent at most once (POD-8123)', () => {
+  it('sends one numbered frame and returns the answer', async () => {
+    const { service, sent } = harness()
+    const acted = service.act(TEST_CONTROL, LAPTOP, { text: 'click' })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(1))
+    const frame = controlFrames(sent)[0]!
+    expect(frame.seq).toBe(1)
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: frame.id,
+      ok: true,
+      answer: { text: 'done' },
+    })
+    await expect(acted).resolves.toEqual({ status: 'answered', answer: { text: 'done' } })
+    expect(service.inFlight).toBe(0)
+  })
+
+  it('a time-out after the send is unknown: one frame, no cancel, nothing sent again', async () => {
+    const { service, sent } = harness()
+    const outcome = await service.act(TEST_CONTROL, LAPTOP, { text: 'click' }, { timeoutMs: 20 })
+    expect(outcome).toEqual({ status: 'unknown', message: CONTROL_MAY_HAVE_HAPPENED })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(sent.map((s) => s.message.type)).toEqual(['machineQuery'])
+    expect(service.inFlight).toBe(0)
+  })
+
+  it('the caller going away after the send is unknown, and no cancel follows', async () => {
+    const { service, sent } = harness()
+    const caller = new AbortController()
+    const acted = service.act(TEST_CONTROL, LAPTOP, { text: 'click' }, { signal: caller.signal })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(1))
+    caller.abort()
+    await expect(acted).resolves.toMatchObject({ status: 'unknown' })
+    expect(sent.map((s) => s.message.type)).toEqual(['machineQuery'])
+  })
+
+  it('the link drops after the send: unknown at once; the new link gets nothing, and numbers from 1', async () => {
+    const { service, sent, links } = harness()
+    const acted = service.act(TEST_CONTROL, LAPTOP, { text: 'click' })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(1))
+    const first = links.get(LAPTOP)!
+    links.set(LAPTOP, { name: 'second link' })
+    service.linkEnded(LAPTOP, first)
+    await expect(acted).resolves.toMatchObject({ status: 'unknown' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The daemon received one action; nothing was sent after the reconnect.
+    expect(controlFrames(sent)).toHaveLength(1)
+    const next = service.act(TEST_CONTROL, LAPTOP, { text: 'next' })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(2))
+    expect(controlFrames(sent)[1]?.seq).toBe(1)
+    service.close()
+    await next
+  })
+
+  it("the daemon's handler running out of time is unknown; its refusal is a refusal", async () => {
+    const { service, sent, refusal } = harness()
+    const timedOut = service.act(TEST_CONTROL, LAPTOP, { text: 'a' })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(1))
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: controlFrames(sent)[0]!.id,
+      ok: false,
+      reason: 'timeout',
+    })
+    await expect(timedOut).resolves.toMatchObject({ status: 'unknown' })
+    const failed = service.act(TEST_CONTROL, LAPTOP, { text: 'b' })
+    await vi.waitFor(() => expect(controlFrames(sent)).toHaveLength(2))
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: controlFrames(sent)[1]!.id,
+      ok: false,
+      reason: 'failed',
+      message: 'No such window.',
+    })
+    expect(await refusal(failed)).toMatchObject({ reason: 'failed', message: 'No such window.' })
+    expect(controlFrames(sent)).toHaveLength(2)
+  })
+
+  it('machine offline: refused at once; nothing sent, nothing passed on, no row written', async () => {
+    const { service, sent, links, linkRows, pipe, refusal } = harness()
+    links.clear()
+    expect(await refusal(service.act(TEST_CONTROL, LAPTOP, { text: 'click' }))).toMatchObject({
+      reason: 'machine-offline',
+    })
+    expect(sent).toHaveLength(0)
+    expect(pipe.calls).toHaveLength(0)
+    expect(linkRows.rows.size).toBe(0)
+    expect(service.inFlight).toBe(0)
+  })
+
+  it('a query kind is not acted, and a control kind is not asked', async () => {
+    const { service, sent, refusal } = harness()
+    expect(await refusal(service.act(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).toMatchObject({
+      reason: 'unknown-kind',
+    })
+    expect(await refusal(service.ask(TEST_CONTROL, LAPTOP, { text: '' }))).toMatchObject({
+      reason: 'unknown-kind',
+    })
+    expect(sent).toHaveLength(0)
+  })
+})
+
+describe('live control over the relay: never a second send (POD-8123)', () => {
+  /**
+   * Two processes: the holder has the laptop's link; `asking` has none and calls the holder over
+   * `toHolder`, whose behaviour a test replaces to lose an answer on one hop.
+   */
+  function relayed() {
+    const rows = fakeLinks([rowOf('holder-here', 'unix:/run/here.sock')])
+    const holder = harness()
+    const holderDeps = (holder.service as unknown as { deps: MachineQueryServiceDeps }).deps
+    const holderService = new MachineQueryService({
+      ...holderDeps,
+      links: rows,
+      relay: { holder: 'holder-here', workspaceId: WORKSPACE, pipe: fakePipe() },
+    })
+    const toHolder = fakePipe(
+      async (call, signal) => await holderService.answerRelayed(call, signal),
+    )
+    const asker = (pipe = toHolder, name = 'holder-asking') =>
+      new MachineQueryService({
+        kinds: holderDeps.kinds,
+        link: () => undefined,
+        linkSupports: () => false,
+        send: () => false,
+        links: rows,
+        relay: { holder: name, workspaceId: WORKSPACE, pipe },
+        secretLinkUnsafe: async () => undefined,
+        store: {} as never,
+      })
+    return { holder, holderService, toHolder, asking: asker(), asker, rows }
+  }
+
+  it("reaches the machine once through the holder, and the holder's answer comes back", async () => {
+    const { holder, holderService, asking, toHolder } = relayed()
+    const acted = asking.act(TEST_CONTROL, LAPTOP, { text: 'click' })
+    await vi.waitFor(() => expect(controlFrames(holder.sent)).toHaveLength(1))
+    const frame = controlFrames(holder.sent)[0]!
+    // The call names its id, and the frame goes out under it.
+    expect(toHolder.calls[0]?.call.callId).toBe(frame.id)
+    holderService.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: frame.id,
+      ok: true,
+      answer: { text: 'done' },
+    })
+    await expect(acted).resolves.toEqual({ status: 'answered', answer: { text: 'done' } })
+    expect(toHolder.calls).toHaveLength(1)
+  })
+
+  it('the answer lost between the holder and the asker: unknown, one frame', async () => {
+    const { holder, holderService, asking, toHolder } = relayed()
+    toHolder.state.answer = async (call, signal) => {
+      void holderService.answerRelayed(call, signal)
+      await vi.waitFor(() => expect(controlFrames(holder.sent)).toHaveLength(1))
+      throw new PipeBroken('the connection was reset', { code: 'ECONNRESET' })
+    }
+    const outcome = await asking.act(TEST_CONTROL, LAPTOP, { text: 'click' })
+    expect(outcome).toEqual({ status: 'unknown', message: CONTROL_MAY_HAVE_HAPPENED })
+    expect(toHolder.calls).toHaveLength(1)
+    expect(controlFrames(holder.sent)).toHaveLength(1)
+    holderService.close()
+  })
+
+  it("the machine's answer lost between the machine and the holder: unknown, one frame", async () => {
+    const { holder, asking, toHolder } = relayed()
+    const outcome = await asking.act(TEST_CONTROL, LAPTOP, { text: 'click' }, { timeoutMs: 30 })
+    expect(outcome).toMatchObject({ status: 'unknown' })
+    expect(toHolder.calls).toHaveLength(1)
+    expect(controlFrames(holder.sent)).toHaveLength(1)
+    expect(holder.sent.map((s) => s.message.type)).toEqual(['machineQuery'])
+  })
+
+  it('a pipe that never reached the holder is a refusal: nothing was sent', async () => {
+    const { holder, asking, toHolder, refusal } = { ...relayed(), refusal: harness().refusal }
+    toHolder.state.answer = async () => {
+      throw new PipeBroken('connect refused', { code: 'ECONNREFUSED' })
+    }
+    expect(await refusal(asking.act(TEST_CONTROL, LAPTOP, { text: 'click' }))).toMatchObject({
+      reason: 'link-lost',
+    })
+    expect(holder.sent).toHaveLength(0)
+  })
+
+  it('the same call passed to the holder twice is sent once; the second is unknown', async () => {
+    const { holder, holderService, asking, toHolder } = relayed()
+    let second: Promise<RelayResult> | undefined
+    toHolder.state.answer = async (call, signal) => {
+      const first = holderService.answerRelayed(call, signal)
+      second = holderService.answerRelayed(call, signal)
+      return await first
+    }
+    const acted = asking.act(TEST_CONTROL, LAPTOP, { text: 'click' })
+    await vi.waitFor(() => expect(controlFrames(holder.sent)).toHaveLength(1))
+    await expect(second).resolves.toEqual({ unknown: true, message: CONTROL_MAY_HAVE_HAPPENED })
+    holderService.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: controlFrames(holder.sent)[0]!.id,
+      ok: true,
+      answer: { text: 'done' },
+    })
+    await expect(acted).resolves.toMatchObject({ status: 'answered' })
+    expect(controlFrames(holder.sent)).toHaveLength(1)
+  })
+
+  it('actions of two askers in two processes and the holder itself are numbered in one line, none dropped', async () => {
+    const { holder, holderService, asking, asker } = relayed()
+    const other = asker(undefined, 'holder-other-api')
+    const outcomes = [
+      asking.act(TEST_CONTROL, LAPTOP, { text: 'a1' }),
+      other.act(TEST_CONTROL, LAPTOP, { text: 'b1' }),
+      holderService.act(TEST_CONTROL, LAPTOP, { text: 'm1' }),
+      asking.act(TEST_CONTROL, LAPTOP, { text: 'a2' }),
+      other.act(TEST_CONTROL, LAPTOP, { text: 'b2' }),
+    ]
+    await vi.waitFor(() => expect(controlFrames(holder.sent)).toHaveLength(5))
+    const frames = controlFrames(holder.sent)
+    expect(frames.map((f) => f.seq)).toEqual([1, 2, 3, 4, 5])
+    // One asker's actions arrive in the order it asked them.
+    const texts = frames.map((f) => (f.request as { text: string }).text)
+    expect(texts.indexOf('a1')).toBeLessThan(texts.indexOf('a2'))
+    expect(texts.indexOf('b1')).toBeLessThan(texts.indexOf('b2'))
+    for (const frame of frames) {
+      holderService.onAnswer(LAPTOP, {
+        type: 'machineQueryAnswer',
+        id: frame.id,
+        ok: true,
+        answer: { text: (frame.request as { text: string }).text, seq: frame.seq },
+      })
+    }
+    const answers = await Promise.all(outcomes)
+    expect(answers.map((a) => a.status)).toEqual(Array(5).fill('answered'))
+    expect(controlFrames(holder.sent)).toHaveLength(5)
+  })
+})
+
+describe('a holder read (POD-8123)', () => {
+  const READ = machineQueryKind({
+    kind: 'test.holder-read',
+    request: z.object({ key: z.string() }),
+    answer: z.object({ value: z.string().nullable() }),
+    timeoutMs: 1_000,
+    askedBy: ['server'],
+  })
+  const held: HolderRead = {
+    spec: READ,
+    answer: (request) => ({ value: (request as { key: string }).key === 'k' ? 'v' : null }),
+  }
+
+  it("is answered from the link holder's memory, here and through the pipe; the machine is not asked", async () => {
+    const rows = fakeLinks([rowOf('holder-here', 'unix:/run/here.sock')])
+    const holder = harness({ holderReads: (kind) => (kind === READ.kind ? held : undefined) })
+    expect(await holder.service.readHolder(READ, LAPTOP, { key: 'k' })).toEqual({ value: 'v' })
+    const holderDeps = (holder.service as unknown as { deps: MachineQueryServiceDeps }).deps
+    const holderService = new MachineQueryService({
+      ...holderDeps,
+      links: rows,
+      relay: { holder: 'holder-here', workspaceId: WORKSPACE, pipe: fakePipe() },
+    })
+    const asking = new MachineQueryService({
+      kinds: holderDeps.kinds,
+      link: () => undefined,
+      linkSupports: () => false,
+      send: () => false,
+      links: rows,
+      relay: {
+        holder: 'holder-asking',
+        workspaceId: WORKSPACE,
+        pipe: fakePipe(async (call, signal) => await holderService.answerRelayed(call, signal)),
+      },
+      secretLinkUnsafe: async () => undefined,
+      store: {} as never,
+    })
+    expect(await asking.readHolder(READ, LAPTOP, { key: 'k' })).toEqual({ value: 'v' })
+    expect(await asking.readHolder(READ, LAPTOP, { key: 'other' })).toEqual({ value: null })
+    expect(holder.sent).toHaveLength(0)
+  })
+
+  it('a process holding the link that keeps no such read refuses it; no row is no answer', async () => {
+    const { service, refusal, links } = harness()
+    expect(await refusal(service.readHolder(READ, LAPTOP, { key: 'k' }))).toMatchObject({
+      reason: 'unknown-kind',
+    })
+    links.clear()
+    expect(await refusal(service.readHolder(READ, LAPTOP, { key: 'k' }))).toMatchObject({
+      reason: 'machine-offline',
+    })
   })
 })

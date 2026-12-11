@@ -2,7 +2,6 @@ import { ResumeRef, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
-import { DesktopResultMessage } from './desktop'
 import { DirListResultMessage } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { HostMetricsMessage } from './host'
@@ -122,8 +121,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** A server call of a `session.run` command (POD-7680): the start material, asked at process
    *  start. Appended at the END for index stability. */
   SessionStartMaterialRequestMessage,
-  /** Reply to `desktopRequest` (POD-7526), appended at the END for index stability. */
-  DesktopResultMessage,
   /** The one answer to a machine query (POD-8022), appended at the END for index stability; sent
    *  only to a server that accepted `CAP_MACHINE_QUERIES_V1`. */
   MachineQueryAnswerMessage,

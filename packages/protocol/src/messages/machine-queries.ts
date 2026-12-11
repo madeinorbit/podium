@@ -22,6 +22,16 @@
  *
  * Both sides use these only once the other accepted {@link CAP_MACHINE_QUERIES_V1}. There is no
  * second path: a link without it is refused with `machine-too-old`.
+ *
+ * LIVE CONTROL (POD-8123). A kind declared with {@link machineControlKind} CHANGES the machine and
+ * wants its answer now: a click, a key, a screenshot on a session's desktop. It travels on the same
+ * frames and the same relay as a query, with three differences the transport enforces, not the
+ * caller: it is sent AT MOST ONCE (no retry on a time-out, a reconnect or by the relay); any doubt
+ * after the send (the link dropped, no answer in time) is answered `unknown`, "The action may have
+ * happened"; and it is refused at once when no server process holds the machine's link
+ * (`machine-offline`), never queued. The server process that holds the link numbers every control
+ * frame it sends on it (`seq`), and the daemon runs them in arrival order. The list of live control
+ * kinds is closed (docs/adr/0015-server-and-daemon-work-split.md): terminal input, `desktop.act`.
  */
 import {
   AgentKind,
@@ -43,7 +53,12 @@ import {
   LoginInstallAnswer,
   LoginInstallRequest,
 } from './credentials'
-import { DesktopBrowserSummary, DesktopPerson } from './desktop'
+import {
+  DesktopActionResult,
+  DesktopActRequest,
+  DesktopBrowserSummary,
+  DesktopPerson,
+} from './desktop'
 import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
@@ -126,6 +141,12 @@ export interface MachineQueryKind<
   readonly askedBy: readonly MachineQueryAsker[]
   /** The request or the answer may hold a secret: never asked by a member, never logged. */
   readonly secret: boolean
+  /**
+   * LIVE CONTROL (POD-8123): the kind changes the machine. Sent at most once, `unknown` on any
+   * doubt after the send, refused at once without a link. Declared with
+   * {@link machineControlKind}; a query is `false`.
+   */
+  readonly control: boolean
 }
 
 export type AnyMachineQueryKind = MachineQueryKind<string, z.ZodTypeAny, z.ZodTypeAny>
@@ -185,7 +206,27 @@ export function machineQueryKind<
     timeoutMs,
     askedBy: [...askedBy],
     secret,
+    control: false,
   }
+}
+
+/**
+ * Declare a LIVE CONTROL kind (POD-8123): the same limits as a query, asked by server code only
+ * (the asking feature checks the person itself), never a secret. The list is closed: adding one
+ * needs the reason a machine command does not fit (docs/adr/0015-server-and-daemon-work-split.md).
+ */
+export function machineControlKind<
+  K extends string,
+  Req extends z.ZodTypeAny,
+  Ans extends z.ZodTypeAny,
+>(declaration: {
+  readonly kind: K
+  readonly request: Req
+  readonly answer: Ans
+  readonly maxAnswerBytes?: number
+  readonly timeoutMs: number
+}): MachineQueryKind<K, Req, Ans> {
+  return { ...machineQueryKind({ ...declaration, askedBy: ['server'] }), control: true }
 }
 
 /** Git output includes JSON escaping; 4 MiB also covers the largest measured recent diff. */
@@ -621,6 +662,21 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 60_000,
     askedBy: ['member'],
   }),
+  /**
+   * `desktop.act` (POD-8123; POD-7526): one action on a Concertmaster session's desktop, LIVE
+   * CONTROL: sent at most once and answered now or `unknown`. The asking server process checked
+   * who may act (the session's agent, or its person) and filled `person` and `cwd` from the
+   * session's row. The largest answer is a stream resource (3 MiB of `stream.body`), under the
+   * mechanism's 4 MiB; a screenshot answers its file's path on the machine. Starting the desktop
+   * waits up to 10 s and typing a long text a few, so 25 s.
+   */
+  desktopAct: machineControlKind({
+    kind: 'desktop.act',
+    request: DesktopActRequest,
+    answer: DesktopActionResult,
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 25_000,
+  }),
   dirBrowse: machineQueryKind({
     kind: 'dir.browse',
     request: z.object({
@@ -660,6 +716,21 @@ export const TEST_ECHO_QUERY = machineQueryKind({
   askedBy: ['member', 'server'],
 })
 
+/**
+ * THE LIVE CONTROL KIND THE TESTS REGISTER ON BOTH SIDES (POD-8123), kept out of
+ * {@link MACHINE_QUERY_KINDS} as {@link TEST_ECHO_QUERY} is. `wait` holds the handler that long.
+ */
+export const TEST_CONTROL = machineControlKind({
+  kind: 'test.control',
+  request: z.object({
+    text: z.string().max(4096),
+    wait: z.number().int().nonnegative().max(60_000).optional(),
+  }),
+  answer: z.object({ text: z.string(), seq: z.number().int().optional() }),
+  maxAnswerBytes: 1024,
+  timeoutMs: 5_000,
+})
+
 /** The size the mechanism measures an answer with: bytes of its JSON text. */
 export const machineQueryAnswerBytes: (answer: unknown) => number = jsonByteLength
 
@@ -672,6 +743,12 @@ export const MachineQueryMessage = z.object({
   kind: z.string().min(1).max(MACHINE_QUERY_KIND_MAX),
   request: z.unknown(),
   timeoutMs: z.number().int().positive().max(MACHINE_QUERY_MAX_TIMEOUT_MS),
+  /**
+   * A live control frame's number (POD-8123): given by the server process that holds the link,
+   * when it sends on it, one higher for every control frame on that link. All askers' sends meet
+   * there, so it orders them. Absent on a query.
+   */
+  seq: z.number().int().positive().optional(),
 })
 export type MachineQueryMessage = z.infer<typeof MachineQueryMessage>
 

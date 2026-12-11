@@ -11,6 +11,10 @@
  * the machine is linked, capable and not too busy is the mechanism's (`service.ts`), not the
  * kind's: a kind author writes none of it. The daemon side registers the same kind with the code
  * that answers it (`apps/daemon/src/machine-queries/`).
+ *
+ * A LIVE CONTROL kind (POD-8123, `machineControlKind`) is declared with {@link defineMachineControl}
+ * and acted with `MachineQueryService.act`, never asked: it is asked by server code only (the
+ * feature that acts checks the person itself, from rows, before it acts).
  */
 import type { MachineId, UserId } from '@podium/model'
 import type { AnyMachineQueryKind } from '@podium/protocol'
@@ -95,5 +99,23 @@ export const machineQueryKinds: MachineQueryKinds = createMachineQueryKinds()
 export function defineQueryKind<Q extends AnyMachineQueryKind>(
   definition: ServerQueryKind<Q>,
 ): void {
+  if (definition.kind.control) {
+    throw new Error(
+      `'${definition.kind.kind}' is live control: declare it with defineMachineControl`,
+    )
+  }
+  machineQueryKinds.define(definition)
+}
+
+/**
+ * Declare a LIVE CONTROL kind with the server (POD-8123). One call per kind, at module load, by an
+ * import every server role makes. No `mayAsk`: only server code acts.
+ */
+export function defineMachineControl<Q extends AnyMachineQueryKind>(
+  definition: Omit<ServerQueryKind<Q>, 'mayAsk' | 'serverFields'>,
+): void {
+  if (!definition.kind.control) {
+    throw new Error(`'${definition.kind.kind}' is a query: declare it with defineQueryKind`)
+  }
   machineQueryKinds.define(definition)
 }

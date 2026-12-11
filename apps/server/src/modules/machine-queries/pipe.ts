@@ -4,8 +4,13 @@
  * A server process that holds a machine's link (the link holder) listens on this pipe; any
  * server process can call it. One call passes one machine query and gets its result back:
  *
- *     { workspaceId, machineId, kind, request, timeoutMs, member? }   in
- *     { ok: true, answer } | { ok: false, reason, message? } | { held: false }   out
+ *     { workspaceId, machineId, kind, request, timeoutMs, member?, callId? }   in
+ *     { ok: true, answer } | { ok: false, reason, message? } | { held: false }
+ *       | { unknown: true, message? }   out
+ *
+ * A LIVE CONTROL call (POD-8123) names its `callId`: the link holder sends it to the machine under
+ * that id at most once, and answers `unknown` when it sent it and cannot say whether it happened.
+ * The asker never calls twice for one action.
  *
  * One HTTP request per call (`POST /machine-query`), so closing the call is closing the request:
  * the link holder's handler gets an aborted signal and cancels the query on the machine, and an
@@ -78,6 +83,8 @@ export const RelayCall = z
     timeoutMs: z.number().int().positive().max(MACHINE_QUERY_MAX_TIMEOUT_MS),
     /** The member who asked, already checked by the asking process; the holder trusts it. */
     member: UserIdField.optional(),
+    /** A live control call's id (POD-8123): the frame's id on the machine, sent at most once. */
+    callId: z.string().uuid().optional(),
   })
   .strict()
 export type RelayCall = z.infer<typeof RelayCall>
@@ -93,6 +100,13 @@ export const RelayResult = z.union([
     })
     .strict(),
   z.object({ held: z.literal(false) }).strict(),
+  /** A live control action the holder sent, and whether it happened is not known (POD-8123). */
+  z
+    .object({
+      unknown: z.literal(true),
+      message: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
+    })
+    .strict(),
 ])
 export type RelayResult = z.infer<typeof RelayResult>
 
@@ -128,14 +142,30 @@ const GONE_CODES: ReadonlySet<string> = new Set([
   'EPIPE',
 ])
 
+/**
+ * The error codes of a call that never reached the other end: nothing listens on the port, or the
+ * socket file is gone. A reset or a closed connection may come after the request was read.
+ */
+const UNDELIVERED_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ConnectionRefused',
+  'ENOENT',
+])
+
 /** The pipe could not be opened, or broke before the answer came. */
 export class PipeBroken extends Error {
   /** The connection was refused or reset: nothing listens at the address (POD-8180). */
   readonly gone: boolean
+  /**
+   * The call never reached the other end (POD-8123): nothing listened. Only then is a live control
+   * action known not to have been sent.
+   */
+  readonly undelivered: boolean
   constructor(message: string, options?: { code?: string | undefined }) {
     super(message)
     this.name = 'PipeBroken'
     this.gone = options?.code !== undefined && GONE_CODES.has(options.code)
+    this.undelivered = options?.code !== undefined && UNDELIVERED_CODES.has(options.code)
   }
 }
 
@@ -221,7 +251,11 @@ function callAddress(
   signal: AbortSignal,
   secret: string | undefined,
 ): Promise<RelayResult> {
-  return postTo(address, MACHINE_QUERY_PIPE_PATH, body, signal, secret, RelayResult)
+  return postTo(address, MACHINE_QUERY_PIPE_PATH, body, signal, secret, RelayResult, {
+    // A live control call goes on a connection of its own (POD-8123): never on a kept one that a
+    // client may send again on a fresh connection when the kept one turns out closed.
+    fresh: body.callId !== undefined,
+  })
 }
 
 /** The asker's side of `holds`. */
@@ -245,6 +279,7 @@ async function postTo<T>(
   signal: AbortSignal,
   secret: string | undefined,
   shape: z.ZodType<T>,
+  options: { readonly fresh?: boolean } = {},
 ): Promise<T> {
   let url: string
   const init: RequestInit & { unix?: string } = {
@@ -252,6 +287,7 @@ async function postTo<T>(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
     signal,
+    ...(options.fresh ? { keepalive: false } : {}),
   }
   if (address.startsWith('unix:')) {
     url = `http://localhost${path}`

@@ -11,6 +11,11 @@
  * command (`../machine-commands/`). The one exception is `login.install` (POD-8027): a command is
  * saved and a login file must never be, and its identity guard makes a repeat harmless. Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
+ *
+ * A LIVE CONTROL KIND (POD-8123, `machineControlKind`: `desktop.act`) is registered the same way
+ * and DOES change the machine: the server sends it at most once, so its handler runs at most once
+ * for one ask. The runner starts the control frames in the order they arrive; a handler that must
+ * not overlap its own earlier actions keeps its own line (the desktop's per session).
  */
 
 import type { CredentialHandlerPorts } from '@podium/harness/inventory'

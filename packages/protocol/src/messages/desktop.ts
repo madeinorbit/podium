@@ -7,11 +7,11 @@
  *
  * Two paths cross the wire:
  *
- *  - ACTIONS: `desktopRequest` (server → the session's daemon) carries one
- *    {@link DesktopAction}; `desktopResult` answers it with the desktop's state
- *    and, for a screenshot, the PNG's path on that machine (the agent that asked
- *    runs there, so it reads the file itself). Sent only to a daemon that
- *    accepted {@link CAP_DESKTOP_V1}.
+ *  - ACTIONS: the live control kind `desktop.act` (POD-8123,
+ *    `machine-queries.ts`) carries one {@link DesktopAction} to the session's
+ *    machine, sent at most once, and answers with {@link DesktopActionResult}:
+ *    the desktop's state and, for a screenshot, the PNG's path on that machine
+ *    (the agent that asked runs there, so it reads the file itself).
  *  - FRAMES: the `session.desktop` topic (planes/topics.ts). The daemon
  *    publishes {@link DesktopTopicPublish} while anyone watches: the state, and
  *    when the screen changed, the whole screen as a PNG. The server keeps the
@@ -33,16 +33,6 @@
 
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
-
-/** This daemon runs desktops and answers `desktopRequest`. */
-export const CAP_DESKTOP_V1 = 'desktop.v1'
-export const CAP_DESKTOP_STREAM_V1 = 'desktop.stream.v1'
-/**
- * This daemon gives each person's desktop apps their own home (POD-7732): it
- * reads `person` on `desktopRequest`. The person's signed-in summary and Clear
- * sign-ins are a machine query and a machine command (POD-8075).
- */
-export const CAP_DESKTOP_HOME_V1 = 'desktop.home.v1'
 
 /**
  * The key of a person's desktop home on a machine: the folder
@@ -266,30 +256,19 @@ export const DesktopActionResult = z.object({
 })
 export type DesktopActionResult = z.infer<typeof DesktopActionResult>
 
-/** Server → daemon: run one action on the session's desktop. */
-export const DesktopRequestMessage = z.object({
-  type: z.literal('desktopRequest'),
-  requestId: z.string(),
+/**
+ * What `desktop.act` carries (POD-8123): one action on a session's desktop.
+ * `person` is the session's person (POD-7732): the desktop's apps get that
+ * person's own home on the machine and their kept browser profile.
+ */
+export const DesktopActRequest = z.object({
   sessionId: SessionIdField,
   /** Where `open` runs and the desktop's apps start (the session's folder). */
   cwd: z.string().max(4_096).optional(),
-  /**
-   * The person the session works for (POD-7732): the desktop's apps get that
-   * person's own home on the machine and their kept browser profile. Absent
-   * from a server older than CAP_DESKTOP_HOME_V1; the daemon then gives the
-   * desktop a home of its own session, never its own user's HOME.
-   */
   person: DesktopPerson.optional(),
   action: DesktopAction,
 })
-export type DesktopRequestMessage = z.infer<typeof DesktopRequestMessage>
-
-/** Daemon → server: the answer to one `desktopRequest`. */
-export const DesktopResultMessage = DesktopActionResult.extend({
-  type: z.literal('desktopResult'),
-  requestId: z.string(),
-})
-export type DesktopResultMessage = z.infer<typeof DesktopResultMessage>
+export type DesktopActRequest = z.infer<typeof DesktopActRequest>
 
 /**
  * Where a person's browser sign-ins on a machine stand (POD-7732), as the

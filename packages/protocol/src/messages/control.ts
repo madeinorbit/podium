@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
-import { DesktopRequestMessage } from './desktop'
 import { DirListRequestMessage } from './files'
 import { AgentRelayResultMessage } from './issues'
 import {
@@ -125,9 +124,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  secret and the instructions of a `session.run` command's process start. Appended at the
    *  END for index stability; carries a secret (listed below). */
   SessionStartMaterialMessage,
-  /** Run one action on a Concertmaster's desktop (POD-7526). Appended at the END
-   *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_V1`. */
-  DesktopRequestMessage,
   /** Machine queries (POD-8022): the two generic frames of every kind. Appended at the END for
    *  index stability; sent only to a daemon that accepted `CAP_MACHINE_QUERIES_V1`, never
    *  queued. */
