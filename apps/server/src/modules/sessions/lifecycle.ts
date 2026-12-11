@@ -259,7 +259,6 @@ export class SessionLifecycle {
   readonly queueText!: SessionInbox['queueText']
   readonly retractQueuedMessage!: SessionInbox['retract']
   readonly hasQueuedMessage!: SessionInbox['hasQueuedMessage']
-  readonly queuedMessagePosition!: SessionInbox['queuedMessagePosition']
   readonly resumeAndSend!: SessionInbox['resumeAndSend']
   readonly answerAskUserQuestion!: (input: {
     /** Whose write the answer's admission is (POD-6602). */

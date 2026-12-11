@@ -1001,18 +1001,6 @@ export class SessionInbox {
     )
   }
 
-  /** Current FIFO position for a message-ledger row already handed to the
-   * SessionInbox queue. The lookup is intentionally live so a drained head
-   * immediately moves the remaining row to its honest new ordinal. */
-  async queuedMessagePosition(
-    sessionId: SessionId,
-    sourceMessageId: string,
-  ): Promise<number | undefined> {
-    const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
-    const position = (await queuedRows).findIndex((row) => row.sourceMessageId === sourceMessageId)
-    return position >= 0 ? position + 1 : undefined
-  }
-
   /** Reconstruct a lost wake intent from the durable queue after liveness proof. */
   async reconcileQueuedWake(sessionId: SessionId): Promise<void> {
     const session = this.deps.getSession(sessionId)

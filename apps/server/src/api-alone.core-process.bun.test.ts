@@ -18,7 +18,7 @@
  *   fails by name.
  */
 import { expect, test } from 'bun:test'
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, asSessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
@@ -26,6 +26,7 @@ import {
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
+import { autoContinueMessageId } from './message-ids'
 import {
   type ApiAloneAnswer,
   type ApiAloneHarness,
@@ -42,6 +43,9 @@ import {
 import type { AgentCall } from './test-support/core-test-api-alone'
 
 const ENGINES = ['sqlite', 'pg'] as const
+
+/** When the errored fixtures' turns errored (`test-support/api-alone.ts`). */
+const ERRORED_SINCE = '2026-12-01T00:00:00.000Z'
 
 /** A planted entry point of the fixture process (`core-test-api-alone.ts`), driven as a row. */
 const planted = (name: 'noop' | 'rowRead' | 'notRunning' | 'swallowedLiveOf'): DrivenRow => ({
@@ -557,54 +561,66 @@ async function duplicateWorkflowAnswers(harness: ApiAloneHarness): Promise<void>
 }
 
 for (const engine of ENGINES) {
-  test(`${engine}: an api-only process orders an errored shell continue for its machine`, async () => {
+  test(`${engine}: an api-only process orders an errored continue for its machine, shell and agent`, async () => {
     const harness = await startApiAlone(engine, { machineCommandMark: false })
     try {
       const row = drivenRows().find((row) => row.entry === 'trpc:sessions.continue')
       if (!row) throw new Error('sessions.continue is not driven')
+      // Every case answers on A as on C, the errored agent's included (POD-8372).
       expect(await harness.drive([row])).toEqual([])
+      const { erroredShellId, erroredAgentId, parkedShellId } = harness.fixtures
+      for (const sessionId of [erroredShellId, erroredAgentId]) {
+        expect(
+          dataOf(await sendProcedure(harness.a, 'sessions.continue', 'mutation', { sessionId })),
+        ).toEqual({ ok: true })
+      }
       expect(
         dataOf(
           await sendProcedure(harness.a, 'sessions.continue', 'mutation', {
-            sessionId: harness.fixtures.erroredShellId,
-          }),
-        ),
-      ).toEqual({ ok: true })
-      expect(
-        dataOf(
-          await sendProcedure(harness.a, 'sessions.continue', 'mutation', {
-            sessionId: harness.fixtures.parkedShellId,
+            sessionId: parkedShellId,
           }),
         ),
       ).toEqual({ ok: false })
       expect(harness.liveProblems(await harness.census())).toEqual([])
-      // Only M holds the socket. A committed the row without reaching any live port; M hands
-      // its command over once the daemon says which commands it holds.
+      // Only M holds the socket. A committed the rows without reaching any live port; M hands
+      // each session its command once the daemon says which commands it holds.
       const socket = await harness.linkDaemon([CAP_MACHINE_COMMANDS_V1])
-      const received = new Promise<ControlMessage>((resolve) => {
+      const waiting = new Set<string>([erroredShellId, erroredAgentId])
+      const frames = new Map<string, ControlMessage>()
+      const received = new Promise<void>((resolve) => {
         const onMessage = (raw: WebSocket.RawData) => {
           const frame = JSON.parse(raw.toString()) as ControlMessage
           if (frame.type !== 'machineCommand' || frame.kind !== 'session.deliver') return
-          if ((frame.body as { sessionId?: string }).sessionId !== harness.fixtures.erroredShellId)
-            return
+          const sessionId = (frame.body as { sessionId?: string }).sessionId
+          if (sessionId === undefined || !waiting.delete(sessionId)) return
+          frames.set(sessionId, frame)
+          if (waiting.size > 0) return
           socket.off('message', onMessage)
-          resolve(frame)
+          resolve()
         }
         socket.on('message', onMessage)
       })
       socket.send(
         JSON.stringify({
           type: 'machineCommandsReceived',
-          databaseId: 'shell-continue-test',
+          databaseId: 'continue-test',
           epoch: 0,
           mark: 0,
         }),
       )
-      expect(await received).toMatchObject({
-        type: 'machineCommand',
-        kind: 'session.deliver',
-        body: { sessionId: harness.fixtures.erroredShellId, origin: 'auto_continue' },
-      })
+      await received
+      for (const sessionId of [erroredShellId, erroredAgentId]) {
+        expect(frames.get(sessionId)).toMatchObject({
+          type: 'machineCommand',
+          kind: 'session.deliver',
+          // The row is the continue's message, by its id: one per errored turn.
+          body: {
+            sessionId,
+            rowId: autoContinueMessageId(asSessionId(sessionId), `since:${ERRORED_SINCE}`),
+            origin: 'auto_continue',
+          },
+        })
+      }
     } finally {
       await harness.close()
     }

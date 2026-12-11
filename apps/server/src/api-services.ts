@@ -167,6 +167,11 @@ import {
   SessionRecordLiveSlot,
 } from './modules/records/session-lifecycle-record'
 import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
+import {
+  type AgentTurnRowParts,
+  recordInboxSendOnRows,
+  sendAgentTurnOnRows,
+} from './modules/sessions/agent-turn-rows'
 import { SessionContextReads } from './modules/sessions/context-reads'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { createSpawnLaunchInUnit, spawnThroughLaunchRecord } from './modules/sessions/launch-submit'
@@ -174,6 +179,7 @@ import { LifecycleWishes } from './modules/sessions/lifecycle-wish'
 import { registerOfferCommands } from './modules/sessions/offer-sync-write'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { SessionRecords } from './modules/sessions/records'
+import { queuedMessagePosition } from './modules/sessions/queued-row'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
@@ -1100,6 +1106,17 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   })
 
   // ---- messages ----
+  // A turn for a running agent, on rows (POD-8372). Late-bound: the hand-off is the messages
+  // service's own, composed next.
+  const agentTurns: AgentTurnRowParts = {
+    store,
+    columns: sessionColumns,
+    handingOn: async (writer, messageId, sessionId) =>
+      await messages.onQueuedInputHandingOn(writer, messageId, sessionId),
+    chatUploadOwner: async (issueId, uploadId) =>
+      await issues.crud.chatUploadOwner(issueId, uploadId),
+    now,
+  }
   const messages = new MessageDeliveryService({
     soleActiveMember: async () => {
       const sole = await store.users.soleActiveMember()
@@ -1125,6 +1142,16 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         await sessionRecords.factsByWorktree(worktreePath),
       // Handing a message to a session, and its queue: the resident inbox (POD-8062).
       ...ports.sessionInbox.call,
+      // The queue's rows, read in any process (POD-8372).
+      queuedMessagePosition: async (sessionId, sourceMessageId) =>
+        await queuedMessagePosition(store.sync, sessionId, sourceMessageId),
+      hasQueuedMessage: async (sessionId, sourceMessageId) =>
+        (await queuedMessagePosition(store.sync, sessionId, sourceMessageId)) !== undefined,
+      // A running agent's turn is a queued row and its `session.deliver`, from the row
+      // (POD-8372); a parked agent's wake and a shell's terminal stay the machine's.
+      receiptSend: async (via, input, onReceipt) =>
+        (await sendAgentTurnOnRows(agentTurns, via, input, onReceipt)) ??
+        (await ports.sessionInbox.call.receiptSend(via, input, onReceipt)),
     },
     mirrorIssueMail: async (row) =>
       await funnel.run({ write: async () => await store.issues.addIssueMessage(row) }),
@@ -1856,20 +1883,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       order: async (input) => {
         const sessionId = input.row.sessionId
         await orderAnswerCommand(store, { ...input, now: now() })
-        // What a send into the session writes (`prepareInboxSend`): activity ends every
-        // person's snooze of it, and a PERSON answering moves the conversation past its offer.
-        const writer = writes.system('interactions.answer')
-        if (await store.sessions.hasAnySnooze(sessionId)) {
-          await writer.commit({
-            write: async (scope) => await store.sessions.clearAllSnoozes(scope, sessionId),
-          })
-        }
-        if (input.principal.kind === 'user') await sessionColumns.clearOffer(writer, sessionId)
-        await store.events.appendEvent({
-          ts: new Date(now()).toISOString(),
-          kind: 'session.inbox.answer',
-          subject: sessionId,
-          payload: { sessionId, attribution: input.principal.attribution },
+        // What a send into the session writes: a PERSON answering moves past its offer.
+        await recordInboxSendOnRows(agentTurns, writes.system('interactions.answer'), sessionId, {
+          attribution: input.principal.attribution,
+          kind: 'answer',
+          clearOffer: input.principal.kind === 'user',
         })
       },
     },

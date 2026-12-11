@@ -821,9 +821,12 @@ export async function startApiAlone(
     })
     const erroredShellId = `sess-api-alone-${mintDeviceId('as_').slice(3, 15)}`
     const parkedShellId = `sess-api-alone-${mintDeviceId('ps_').slice(3, 15)}`
-    for (const [id, status] of [
-      [erroredShellId, 'live'],
-      [parkedShellId, 'hibernated'],
+    // A running claude-code agent whose turn errored (POD-8372).
+    const erroredAgentId = `sess-api-alone-${mintDeviceId('ea_').slice(3, 15)}`
+    for (const [id, status, agentKind] of [
+      [erroredShellId, 'live', 'shell'],
+      [parkedShellId, 'hibernated', 'shell'],
+      [erroredAgentId, 'live', 'claude-code'],
     ] as const) {
       await world.sessionRow(M, {
         op: 'seed',
@@ -831,7 +834,7 @@ export async function startApiAlone(
           sessionId: id,
           machineId: daemon.machineId,
           status,
-          agentKind: 'shell',
+          agentKind,
           agentState: {
             phase: 'errored',
             since: '2026-12-01T00:00:00.000Z',
@@ -992,6 +995,7 @@ export async function startApiAlone(
       otherSessionId,
       erroredShellId,
       parkedShellId,
+      erroredAgentId,
       columnSessionId,
       movableSessionId,
       issues,

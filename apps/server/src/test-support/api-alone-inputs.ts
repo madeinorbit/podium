@@ -31,6 +31,8 @@ export interface ApiAloneFixtures {
   /** Shell continuation fixtures: running/parked, with the last turn errored. */
   readonly erroredShellId: string
   readonly parkedShellId: string
+  /** A running claude-code agent of that machine whose turn errored (POD-8372). */
+  readonly erroredAgentId: string
   /** A running session of that machine for the session-column cases, with an agent offer
    *  stamped {@link API_ALONE_OFFER_AT} (POD-8156). */
   readonly columnSessionId: string
@@ -1052,6 +1054,10 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   ],
   'trpc:sessions.continue': [
     { name: 'a running agent whose turn did not error', input: ({ sessionId }) => ({ sessionId }) },
+    {
+      name: 'an errored running agent',
+      input: ({ erroredAgentId }) => ({ sessionId: erroredAgentId }),
+    },
     {
       name: 'an errored running shell',
       input: ({ erroredShellId }) => ({ sessionId: erroredShellId }),

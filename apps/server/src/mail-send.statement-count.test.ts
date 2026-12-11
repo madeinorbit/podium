@@ -360,7 +360,10 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // snooze: 4 statements) five times more in one send, and who is connected is read
   // from machine_links twice: 115 -> 137.
   // VM baseline 2a64444d3c runs 117 (the 115 pin had drifted): 137 -> 139.
-  const trpcSessionStatements = 139
+  // POD-8372 (statement diff against 2467825cd6): the turn to the running agent is queued from
+  // its row in any process, which reads the session row where the machine read its resident
+  // session: +1. 139 -> 140.
+  const trpcSessionStatements = 140
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -438,7 +441,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // One registry read per transaction removes six round trips: 169 -> 163.
       // POD-8162: the statements above (+22): 163 -> 185.
       // VM baseline 2a64444d3c makes 165 (the 163 pin had drifted): 185 -> 187.
-      187,
+      // POD-8372: the session row read the queued turn makes: 187 -> 188.
+      188,
     )
   })
 
@@ -580,7 +584,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // snooze: 4 statements) seven times more in one send, and who is connected is read
   // from machine_links twice: 95 -> 125.
   // VM baseline 2a64444d3c runs 97 (the 95 pin had drifted): 125 -> 127.
-  const relaySessionStatements = 127
+  // POD-8372: as over tRPC, the session row read the queued turn makes: 127 -> 128.
+  const relaySessionStatements = 128
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -615,7 +620,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // One registry read per transaction removes six round trips: 143 -> 137.
     // POD-8162: the statements above (+30): 137 -> 167.
     // VM baseline 2a64444d3c makes 139 (the 137 pin had drifted): 167 -> 169.
-    await expectConstantRoundTrips(relayToSession, 169)
+    // POD-8372: the session row read the queued turn makes: 169 -> 170.
+    await expectConstantRoundTrips(relayToSession, 170)
   })
 
   it('through the agent relay, to its own issue', async () => {

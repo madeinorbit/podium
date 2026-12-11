@@ -4,7 +4,7 @@
  * (`deliver-command.ts`), which reads its rows from the store in any process.
  */
 import { createLogger } from '@podium/logger'
-import { asUserId } from '@podium/model'
+import { asUserId, type SessionId } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
 import { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { SyncRepository } from '@podium/sync'
@@ -56,4 +56,19 @@ export function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
       ? { deliveryWaitingReason: row.deliveryWaitingReason }
       : {}),
   }
+}
+
+/**
+ * The 1-based place in `sessionId`'s queue of the row that carries the message
+ * `sourceMessageId`, read live so a delivered head moves the rest up; undefined when no row
+ * carries it (POD-8372: a row read, in any process).
+ */
+export async function queuedMessagePosition(
+  sync: Pick<SyncRepository, 'listQueuedMessages'>,
+  sessionId: SessionId,
+  sourceMessageId: string,
+): Promise<number | undefined> {
+  const rows = await sync.listQueuedMessages(sessionId)
+  const position = rows.findIndex((row) => row.sourceMessageId === sourceMessageId)
+  return position >= 0 ? position + 1 : undefined
 }

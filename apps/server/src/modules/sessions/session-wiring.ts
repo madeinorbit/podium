@@ -777,8 +777,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     leased(sessionId, 'retract', () => bag.inbox.retract(sessionId, sourceMessageId))
   bag.hasQueuedMessage = (sessionId: SessionId, sourceMessageId: string) =>
     bag.inbox.hasQueuedMessage(sessionId, sourceMessageId)
-  bag.queuedMessagePosition = (sessionId: SessionId, sourceMessageId: string) =>
-    bag.inbox.queuedMessagePosition(sessionId, sourceMessageId)
   bag.resumeAndSend = (input: any) =>
     leased(input.sessionId, 'resumeAndSend', () => bag.inbox.resumeAndSend(input))
   bag.answerAskUserQuestion = (input: any) =>
