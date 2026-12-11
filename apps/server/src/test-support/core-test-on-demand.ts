@@ -51,6 +51,8 @@ export type CoreWorkspaceOp =
   | { op: 'renewalSignIn'; workspaceId: string; accountId: string }
   /** Data-level login events observed by the test listener in this process. */
   | { op: 'authLogins' }
+  /** What the test plugin recorded in this process (`core-test-plugin.ts`, POD-8184). */
+  | { op: 'pluginTrace' }
   /** The current principal of each client connection in the workspace. */
   | { op: 'clientRoles'; workspaceId: string }
   /**

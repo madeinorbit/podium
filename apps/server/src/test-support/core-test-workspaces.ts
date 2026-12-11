@@ -26,6 +26,7 @@ import {
   type CoreWorkspaceOp,
   onDemandWorkspaces,
 } from './core-test-on-demand'
+import { corePluginTrace } from './core-test-plugin'
 import { seedSessionRow } from './session-row-seed'
 import { cookieOf } from './test-identity'
 
@@ -127,6 +128,7 @@ export function watchHostDrops(server: Server, sequenceFile?: string): void {
 export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promise<unknown> {
   if (op.op === 'hosts') return hostsOf(server)
   if (op.op === 'authLogins') return authLogins
+  if (op.op === 'pluginTrace') return corePluginTrace(server)
   if (op.op === 'logRecords') return coreLogRecords(op.msgs)
   if (op.op === 'logDir') return logDir()
   const id = asWorkspaceId(op.workspaceId)

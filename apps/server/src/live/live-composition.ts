@@ -49,6 +49,7 @@ import { connectScanThroughEffect } from '../modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
+import { openPluginHooks } from '../plugin-workspace-hooks'
 import { SessionRegistry } from '../relay'
 import type { ServerProcess } from '../server-process-context'
 import { type PersistStep, runPersistenceSteps } from '../shutdown'
@@ -269,8 +270,11 @@ async function composeOnRegistry(
   // A member's sign-in ended on another process: this workspace's sockets of that member
   // re-check now (POD-7288), and only this workspace's (a member id is unique only in it).
   registry.memberAccess.recheckSockets = (memberId) => sockets.recheckMember(memberId)
+  // A PLUGIN'S HOOKS (POD-8184): ended first at the close, while the registry still runs.
+  let endPlugins: () => void = () => undefined
   // The shutdown steps of these parts, in order (design 3.5; POD-611: each isolated).
   const closing: readonly PersistStep[] = [
+    ['plugins.end', () => endPlugins()],
     // A frame that arrives from here on is dropped and not acknowledged (design 3.6).
     ['sockets.stopFrames', () => sockets.stopFrames()],
     // The loops first (design 3.5): an effect run told now that its process stops answers
@@ -295,6 +299,21 @@ async function composeOnRegistry(
     ['registry.dispose', () => registry.dispose()],
     ['store.effectsSettled', () => store.effectsSettled()],
   ]
+  // EVERY PLUGIN, PER LIVE WORKSPACE (POD-8184): only here, in a process with the `machine`
+  // role. A hook that throws fails the load: these parts stop, the caller disposes the registry
+  // and releases the data hold.
+  try {
+    endPlugins = openPluginHooks(options.plugins, api.id, (plugin) =>
+      plugin.onMachineWorkspace?.({
+        id: api.id,
+        modules: registry.modules,
+        bus: registry.bus,
+      }),
+    )
+  } catch (error) {
+    await runPersistenceSteps(closing)
+    throw error
+  }
   let closed: Promise<void> | undefined
   return {
     id: api.id,

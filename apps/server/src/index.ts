@@ -2,6 +2,9 @@
  * @podium/server — session registry + Hono/ws/tRPC server. Exports the tRPC AppRouter type.
  */
 
+// A plugin's per-workspace hooks (POD-8184): what `onWorkspace` and `onMachineWorkspace` are given.
+export type { ApiServices } from './api-services'
+export type { DataEventMap, DataEvents } from './data-events'
 export type {
   MemberOfRequest,
   MemberRefusal,
@@ -10,7 +13,13 @@ export type {
 export { createMemberOfRequest, refusalAnswer } from './identity/member-of-request'
 // The identity seam of a hosted composition root (docs/design/people-and-sign-in.md, section 3).
 export type { ExistingMember, IdentitySeam, IdentitySeamDeps } from './identity/server-identity'
-export type { PodiumPlugin, PodiumPluginHooks } from './plugins'
+export type { EventBus, EventMap } from './modules/bus'
+export type {
+  PluginMachineWorkspace,
+  PluginWorkspace,
+  PodiumPlugin,
+  PodiumPluginHooks,
+} from './plugins'
 export * from './relay'
 export type { ServerRoleConfig } from './roles'
 export type { AppRouter } from './router'

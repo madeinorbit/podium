@@ -755,7 +755,7 @@ export async function startLiveInstallation(
     data: { store, identity, credentials },
   } = machine
   const installation = process.installation.read() as Installation
-  // LEGACY(remove-after: 2027-03): forwards auth.login, issue.created and client.crashed to the one-workspace plugin bus until POD-8184 and POD-8095; removing it drops the cloud analytics signals of a plugin on register({ bus })
+  // LEGACY(remove-after: 2027-03): forwards every data event (auth.login, issue.created, client.crashed) to the one-workspace plugin bus until POD-8095; removing it drops them for a plugin on register({ bus }), which onWorkspace replaces
   const stopAuthLogin = machine.data.events.on('auth.login', (event) =>
     registry.modules.bus.emit('auth.login', event),
   )

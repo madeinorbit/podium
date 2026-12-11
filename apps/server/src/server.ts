@@ -1205,8 +1205,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   if (!hosted && permanent?.live && !recoveryOnly && !rehearsal)
     void permanent.live.registry.runRecovery()
   /**
-   * THE PERMANENT COMPOSITIONS (design point 9): only the plugin hooks' `modules` and `bus` still
-   * read them (POD-8184, POD-8095); every route reads its request's composition (POD-8090,
+   * THE PERMANENT COMPOSITIONS (design point 9): only the one-workspace plugin hook's `modules`
+   * and `bus` still read them (POD-8095 removes it); every route reads its request's composition (POD-8090,
    * POD-8091). In a process that has none they answer `503 route_not_converted`.
    */
   const permanentCompositions = (): {
@@ -1995,14 +1995,18 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   // core surface so a plugin can't shadow one, and BEFORE the static SPA
   // catch-alls below so plugin routes are reachable at all. Awaited in order;
   // a failing plugin aborts startup loudly rather than half-composing.
-  // Plugins keep the permanent live composition's modules and bus (design point 9).
-  if ((opts.plugins ?? []).length > 0 && !permanent)
-    throw new Error("plugins need POD-8184's per-workspace hooks in hosted mode")
+  // A server of many workspaces gives a plugin each workspace through its compositions
+  // (`onWorkspace`, `onMachineWorkspace`; POD-8184), and `register` no registry.
   for (const plugin of opts.plugins ?? []) {
     await plugin.register({
       hono: app,
-      modules: liveProxy(() => permanentLive().registry.modules),
-      bus: liveProxy(() => permanentLive().registry.bus),
+      // LEGACY(remove-after: 2027-03): the one-workspace plugin hook of today's hosted root; POD-8095 removes it
+      ...(permanent
+        ? {
+            modules: liveProxy(() => permanentLive().registry.modules),
+            bus: liveProxy(() => permanentLive().registry.bus),
+          }
+        : {}),
       config,
       role,
     })

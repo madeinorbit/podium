@@ -79,6 +79,7 @@ import {
   ON_DEMAND_SEQUENCE_FILE_ENV,
   onDemandWorkspaces,
 } from './core-test-on-demand'
+import { CORE_TEST_PLUGIN_ENV, corePlugin } from './core-test-plugin'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestSavedReadings } from './core-test-saved-readings'
 import {
@@ -282,6 +283,8 @@ const startingServer = startServer({
   ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
+  // The test plugin with both per-workspace hooks (POD-8184).
+  ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' ? { plugins: [corePlugin] } : {}),
 })
 // Every drop and drain, with its reason, for the on-demand tests (POD-8102).
 void startingServer.then(

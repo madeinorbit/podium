@@ -30,6 +30,7 @@ import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composi
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
+import { openPluginHooks } from './plugin-workspace-hooks'
 import type { ServerCapabilities } from './server-mode'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
@@ -211,7 +212,9 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     },
     memberCredentials: credentials,
   })
-  return {
+  // A PLUGIN'S HOOKS (POD-8184): ended first at the close, before the events stop.
+  let endPlugins: () => void = () => undefined
+  const composition: DataComposition = {
     id,
     store,
     ledger,
@@ -243,6 +246,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     },
     // The identity holds nothing to close: its core lives on the store's database.
     close: async () => {
+      endPlugins()
       try {
         await ledger.flush()
       } finally {
@@ -251,6 +255,17 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       }
     },
   }
+  // EVERY PLUGIN, PER WORKSPACE (POD-8184): its services and data events, in every process that
+  // builds this composition. A hook that throws fails the load: the composition closes.
+  try {
+    endPlugins = openPluginHooks(process.options.plugins, id, (plugin) =>
+      plugin.onWorkspace?.({ id, services, events }),
+    )
+  } catch (error) {
+    await composition.close()
+    throw error
+  }
+  return composition
 }
 
 /** What a feed position reads of the workspace's authority. */

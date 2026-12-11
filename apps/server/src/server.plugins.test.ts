@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { PodiumPluginHooks } from './plugins'
+import type { PluginMachineWorkspace, PluginWorkspace, PodiumPluginHooks } from './plugins'
 import { startServer } from './server'
 
 // The cloud plugin seam (docs/offline-sync-architecture.md §4 rule 2, issue
@@ -18,6 +18,10 @@ describe('startServer plugin seam', () => {
   let seen: PodiumPluginHooks | undefined
   const registered: string[] = []
   const logins: unknown[] = []
+  // The per-workspace hooks (POD-8184), on the same path as in a server of many workspaces.
+  const workspaces: PluginWorkspace[] = []
+  const machineWorkspaces: PluginMachineWorkspace[] = []
+  const workspaceLogins: unknown[] = []
 
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-plugin-'))
@@ -35,16 +39,27 @@ describe('startServer plugin seam', () => {
           // Async on purpose: startServer must AWAIT registration before it listens.
           register: async (hooks) => {
             seen = hooks
-            hooks.bus.on('auth.login', (event) => {
+            const { bus, modules } = hooks
+            if (!bus || !modules) throw new Error('a self-hosted server gives register its bus')
+            bus.on('auth.login', (event) => {
               logins.push(event)
             })
             registered.push('test-cloud')
             hooks.hono.get('/cloud/ping', async (c) =>
               c.json({
                 pong: true,
-                sessions: (await hooks.modules.sessions.listSessions(undefined, 'rpc')).length,
+                sessions: (await modules.sessions.listSessions(undefined, 'rpc')).length,
               }),
             )
+          },
+          onWorkspace: (workspace) => {
+            workspaces.push(workspace)
+            return workspace.events.on('auth.login', (event) => {
+              workspaceLogins.push(event)
+            })
+          },
+          onMachineWorkspace: (workspace) => {
+            machineWorkspaces.push(workspace)
           },
         },
         // Plugins run in order — the seam is a list, not a set.
@@ -70,6 +85,17 @@ describe('startServer plugin seam', () => {
     expect(seen?.bus).toBe(handle.registry.bus)
     expect(seen?.role).toEqual({ hub: true })
     expect(seen?.config).toBeTypeOf('object')
+  })
+
+  it('the per-workspace hooks get the one workspace, once each', () => {
+    const data = handle.permanent?.data
+    expect(workspaces).toHaveLength(1)
+    expect(workspaces[0]?.id).toBe(data?.id)
+    expect(workspaces[0]?.services).toBe(data?.services)
+    expect(workspaces[0]?.events).toBe(data?.events)
+    expect(machineWorkspaces).toHaveLength(1)
+    expect(machineWorkspaces[0]?.modules).toBe(handle.registry.modules)
+    expect(machineWorkspaces[0]?.bus).toBe(handle.registry.bus)
   })
 
   it('plugins register in list order, awaited', () => {
@@ -104,5 +130,6 @@ describe('startServer plugin seam', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, memberId: joined.memberId })
     expect(logins).toEqual([{ userId: joined.memberId, delivery: 'cookie' }])
+    expect(workspaceLogins).toEqual(logins)
   })
 })
