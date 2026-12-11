@@ -1142,6 +1142,8 @@ export class SessionRegistry {
             hostMachine: resolvedStore.hostMachine,
             servesHub: options.servesHub !== false,
             installationId: async () => options.installationId,
+            // The registry's own pairing codes, one manager for its services and its machines.
+            ...(options.pairing ? { pairingCodes: () => options.pairing as PairingCodes } : {}),
             ...(options.memberCredentials ? { memberCredentials: options.memberCredentials } : {}),
             ...(options.mailAwait ? { mailAwait: options.mailAwait } : {}),
           })
