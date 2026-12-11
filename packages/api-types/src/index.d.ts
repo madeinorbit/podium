@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, UpdateChannel, MachinePresenceSource, TranscriptItem, ArtifactId, IssueProjection, AgentKind, CredentialId, AgentPhase, EffectRecordWire, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, TranscriptItem, EffectRecordWire, AgentKind, CredentialId, AgentPhase, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as _podium_protocol from '@podium/protocol';
@@ -288,8 +288,8 @@ type SettingSource = 'env' | 'file' | 'settings' | 'default';
 declare const logsSetLevelInput: z.ZodObject<{
     /** `null` puts the matched clients back to their boot default. */
     level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** How long the raise lasts. Absent leaves the duration to the client's own
-     *  default, which is the thing holding the timer. */
+    /** How long the raise lasts. The server saves an absolute deadline: 30 minutes by default,
+     *  capped at 24 hours (POD-8164). */
     ttlMs: z.ZodOptional<z.ZodNumber>;
     /** Absent means every connected client — see {@link logLevelTarget}. */
     target: z.ZodOptional<z.ZodObject<{
@@ -361,6 +361,96 @@ interface UserAccountRow {
     createdAt: string;
     /** ADR 9's disable-before-remove. A disabled account is not an actor. */
     disabledAt: string | null;
+}
+
+/**
+ * The send vocabulary — the nouns every messages module and every caller of the
+ * delivery service speaks (POD-1397).
+ *
+ * These types were declared in `service.ts` and imported from there by the issue
+ * registry, the session command plane and the mailbox surface. They live here so
+ * that a module which speaks them does not have to import the service that
+ * implements them: a type-only cycle still binds two files together in a
+ * reader's head, and it is the same "each half reaches into the other" shape a
+ * split is supposed to remove.
+ *
+ * `service.ts` re-exports them, so existing importers are unaffected.
+ */
+
+/** What actually happened to a send, surfaced to the sender so a message that
+ *  reached no one is never a bare success [POD-834 §04b]:
+ *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
+ *                   or injection-is-delivery for an unwrapped operator body;
+ *   - `queued`      handed on toward the target (the daemon's delivery queue, or
+ *                   held for a parked target's next run) — NOT yet confirmed;
+ *                   the daemon's settlement confirms it later [POD-4661];
+ *   - `held`        issue-addressed, issue live but NO live session — held for
+ *                   the issue's next session (delivered at its next boundary);
+ *   - `spawning`    a wake spawned a fresh agent to receive it;
+ *   - `dead_letter` the target was gone; NOT delivered. */
+type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
+
+/** One artifact's stored content, as `panelArtifactRead` answers it. */
+interface IssueArtifactContent {
+    /** 1-based position in the issue's artifact list — what the CLI prints. */
+    index: number;
+    /** Source path the artifact was added from. */
+    path: string;
+    title?: string;
+    addedAt: string;
+    artifactId: ArtifactId;
+    /** Primary file of the snapshot bundle. */
+    entry: string;
+    files: {
+        path: string;
+        size: number;
+    }[];
+    /** Relpath actually read (`entry` unless the caller asked for another). */
+    file: string;
+    contentType: string;
+    size: number;
+    /** Streaming alternative to `dataBase64`, on the same server. */
+    url: string;
+    dataBase64: string;
+}
+
+/**
+ * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
+ *
+ * A session's seat answers one question: may it talk to the user, or does it ask a
+ * coordinator? Only a session with no coordinator above it may talk to the user —
+ * the top coordinator, or the lone session of a single-issue mission. Every other
+ * session asks the NEAREST coordinator at or above its own issue, by issue mail.
+ *
+ * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
+ * marker counts only while it can answer — the issue is open and the session still
+ * exists unarchived — so a coordinator that is gone never leaves a session blocked
+ * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
+ * coordinator above it, and the top coordinator asks nobody.
+ *
+ * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
+ * human: the person it belongs to. A coordinator counts only while it acts for that
+ * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
+ * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
+ * Alice's task asks Bob, never the task's assignee. On a one-member instance every
+ * session has the same human and nothing is skipped.
+ */
+
+interface SeatCoordinator {
+    issueId: IssueId;
+    /** Human-facing ref (`POD-12`), as commands take it. */
+    ref: string;
+    title: string;
+    sessionId: SessionId;
+}
+
+/** One page of `issues.searchNormalized` (POD-7108). */
+interface IssueSearchPage {
+    hits: (IssueProjection & {
+        displayRef: string;
+    })[];
+    /** Continues the answer after the last hit; `null` when it is complete. */
+    next: string | null;
 }
 
 interface WaveMachine {
@@ -511,262 +601,6 @@ interface TranscriptSlice {
     };
 }
 
-type OperationActionResult = Record<string, unknown>;
-
-/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
-
-declare const TunnelHealthReport: z.ZodObject<{
-    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
-    url: z.ZodNullable<z.ZodString>;
-    lastOkAt: z.ZodNullable<z.ZodNumber>;
-    failedSince: z.ZodNullable<z.ZodNumber>;
-    lastError: z.ZodNullable<z.ZodString>;
-}, "strip", z.ZodTypeAny, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}>;
-type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
-type TunnelHealth = TunnelHealthReport & {
-    reportedAt: number;
-};
-
-/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
-type ConsentState = 'on' | 'off' | 'absent';
-/** Why telemetry is force-disabled, for UI that must explain itself. */
-type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
-interface TelemetryState {
-    usage: ConsentState;
-    crash: ConsentState;
-    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
-    installId?: string;
-    /** Epoch ms the clock started — set with installId (D5). */
-    since?: number;
-    /** Set ⇒ both tiers are forced off regardless of the stored values. */
-    suppressedBy?: SuppressionReason;
-    /** Where reports would be POSTed (resolved through the full precedence). */
-    endpoint: string;
-}
-
-type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
-
-type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
-type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
-interface CloudProviderCapabilities {
-    provider: string;
-    cloudMachines: boolean;
-    cloudAgents: boolean;
-    previews: boolean;
-    artifacts: boolean;
-    wake: boolean;
-    suspend: boolean;
-    destroy: boolean;
-}
-interface CloudRuntime {
-    id: string;
-    kind: CloudRuntimeKind;
-    tenantId: string;
-    state: CloudRuntimeState;
-    provider: string;
-    displayName: string;
-    machineId: MachineId;
-    createdAt: string;
-    updatedAt: string;
-    previewBaseUrl?: string | undefined;
-    metadata?: Record<string, unknown> | undefined;
-}
-
-/**
- * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
- * probe a public URL from the outside and say precisely why it does not work;
- * these are the codes it can answer with, and the one human sentence each one
- * is shown as during setup.
- *
- * Pure strings, no IO — which is why this lives in @podium/runtime rather than
- * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
- * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
- * without either dragging the other's transport along.
- */
-type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
-/** Connect cannot probe this port. No opinion about the address's reachability. */
- | 'PORT_UNSUPPORTED'
-/** Connect itself could not be reached or refused the request. Never a failed check. */
- | 'CONNECT_UNAVAILABLE';
-
-/**
- * The send vocabulary — the nouns every messages module and every caller of the
- * delivery service speaks (POD-1397).
- *
- * These types were declared in `service.ts` and imported from there by the issue
- * registry, the session command plane and the mailbox surface. They live here so
- * that a module which speaks them does not have to import the service that
- * implements them: a type-only cycle still binds two files together in a
- * reader's head, and it is the same "each half reaches into the other" shape a
- * split is supposed to remove.
- *
- * `service.ts` re-exports them, so existing importers are unaffected.
- */
-
-/** What actually happened to a send, surfaced to the sender so a message that
- *  reached no one is never a bare success [POD-834 §04b]:
- *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
- *                   or injection-is-delivery for an unwrapped operator body;
- *   - `queued`      handed on toward the target (the daemon's delivery queue, or
- *                   held for a parked target's next run) — NOT yet confirmed;
- *                   the daemon's settlement confirms it later [POD-4661];
- *   - `held`        issue-addressed, issue live but NO live session — held for
- *                   the issue's next session (delivered at its next boundary);
- *   - `spawning`    a wake spawned a fresh agent to receive it;
- *   - `dead_letter` the target was gone; NOT delivered. */
-type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
-
-/** One artifact's stored content, as `panelArtifactRead` answers it. */
-interface IssueArtifactContent {
-    /** 1-based position in the issue's artifact list — what the CLI prints. */
-    index: number;
-    /** Source path the artifact was added from. */
-    path: string;
-    title?: string;
-    addedAt: string;
-    artifactId: ArtifactId;
-    /** Primary file of the snapshot bundle. */
-    entry: string;
-    files: {
-        path: string;
-        size: number;
-    }[];
-    /** Relpath actually read (`entry` unless the caller asked for another). */
-    file: string;
-    contentType: string;
-    size: number;
-    /** Streaming alternative to `dataBase64`, on the same server. */
-    url: string;
-    dataBase64: string;
-}
-
-/**
- * THE SEAT RULE (POD-6108, ANALYSIS.md D3 + D5).
- *
- * A session's seat answers one question: may it talk to the user, or does it ask a
- * coordinator? Only a session with no coordinator above it may talk to the user —
- * the top coordinator, or the lone session of a single-issue mission. Every other
- * session asks the NEAREST coordinator at or above its own issue, by issue mail.
- *
- * Derived, never stored: the only fact is each issue's `coordinatorSessionId`. A
- * marker counts only while it can answer — the issue is open and the session still
- * exists unarchived — so a coordinator that is gone never leaves a session blocked
- * with nobody to ask. The walk skips the session's OWN marker: a phase lead asks the
- * coordinator above it, and the top coordinator asks nobody.
- *
- * ONE HUMAN PER CHAIN (POD-6296, design §2.3). "The user" is the session's own
- * human: the person it belongs to. A coordinator counts only while it acts for that
- * same human, so Bob's worker under a task Alice's agent coordinates skips Alice's
- * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
- * Alice's task asks Bob, never the task's assignee. On a one-member instance every
- * session has the same human and nothing is skipped.
- */
-
-interface SeatCoordinator {
-    issueId: IssueId;
-    /** Human-facing ref (`POD-12`), as commands take it. */
-    ref: string;
-    title: string;
-    sessionId: SessionId;
-}
-
-/** One page of `issues.searchNormalized` (POD-7108). */
-interface IssueSearchPage {
-    hits: (IssueProjection & {
-        displayRef: string;
-    })[];
-    /** Continues the answer after the last hit; `null` when it is complete. */
-    next: string | null;
-}
-
-interface SessionSpawnResult {
-    sessionId: SessionId;
-    agentId: string;
-    harness: AgentKind;
-    model: string | null;
-    effort: string | null;
-    machine: string;
-    machineId: MachineId;
-    /** The credential the session runs on; `null`: none, the harness's own login. */
-    credentialId: CredentialId | null;
-    /** The task prompt as its spawner's message, when a session spawned this one
-     *  and the prompt is queued rather than launched with the process (POD-4778):
-     *  the id the spawner checks with `podium mail status`. */
-    promptMessageId?: string;
-}
-
-/**
- * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
- * Flight Deck waterfall's segmented bars.
- *
- * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
- * `workingMsTotal` folds all past stretches into one integer, so "worked,
- * waited for review, worked again" is unreconstructable from `SessionMeta`.
- * The bus, however, already narrates every transition (`session.stateChanged`
- * carries prev AND next), and `podium_events` is subject-indexed. This module
- * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
- * one `session.phase_sample` event per real phase flip, keyed by the session id.
- *
- * The log is observational. Append failures are swallowed for the same reason
- * the concurrency recorder swallows them: a full or read-only event store must
- * never interfere with the agent-state transition it is watching. Absence of
- * rows is a legal state (sessions born before this feature, pruned history) —
- * readers must treat "no samples" as "no segmentation known", not as idle.
- */
-
-interface SessionPhaseSample {
-    /** ISO timestamp of the transition. */
-    at: string;
-    phase: AgentPhase;
-}
-interface SessionActivityHistoryResult {
-    sampledAt: string;
-    /** Missing key = no recorded history for that session (NOT "always idle"). */
-    sessions: Record<string, SessionPhaseSample[]>;
-}
-
-interface AgentConcurrencyBucket {
-    start: string;
-    count: number;
-}
-interface AgentConcurrencyHistoryResult {
-    sampledAt: string;
-    bucketMs: number;
-    peak: number;
-    buckets: AgentConcurrencyBucket[];
-}
-
-/**
- * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the
- * sign-in, the keeper, and the daemon that listens for the browser's return.
- * The credential commands reach it as `CredentialsState.chatgpt`; the
- * composition root builds it with {@link composeChatgptPlan}
- * (`registry.modules.chatgptPlan`).
- */
-
-type ChatgptSignInVia = 'machine' | 'paste';
-
-type NativeLoginAttemptStatus = NativeLoginAttemptState;
-interface NativeLoginAttempt {
-    readonly sessionId: SessionId;
-    readonly machineId: MachineId;
-    readonly machineName: string;
-    readonly status: NativeLoginAttemptStatus;
-    readonly error?: string;
-}
-
 /** What the command line app reads of one record. */
 interface CommandRecordReply {
     readonly record: EffectRecordWire;
@@ -808,10 +642,6 @@ interface RaisedDaemon {
     name: string;
     /** Whether its daemon is connected, from the saved machine record. */
     connected: boolean;
-    /** Records this machine reported dropping since this server booted. */
-    dropped?: number;
-    /** Records this server dropped under its own ingestion backpressure. */
-    serverDropped?: number;
 }
 interface SetDaemonLevelResult {
     level: LogsSetDaemonLevelInput['level'];
@@ -825,46 +655,36 @@ interface SetDaemonLevelResult {
  * `logs.setLevel` — THE OPERATOR REACHING A RUNNING CLIENT (POD-1920, chunk 7 of
  * [spec:2026-08-11-logging-strategy-design]).
  *
- * Everything else in this epic built the pipe: the logger, the three client
- * sinks, ingestion, the per-origin files. This is the valve. Its whole job is to
- * turn "raise this one user's client to `debug`" into frames on the connections
- * that are open right now.
+ * Its whole job is to turn "raise this one user's client to `debug`" into `setLogLevel` frames
+ * on the client app connections that match a selector.
  *
  * ---------------------------------------------------------------------------
- * IT PUSHES DOWN THE CHANNEL THAT ALREADY EXISTS
+ * THE RAISE IS A ROW, WITH AN ABSOLUTE DEADLINE (POD-8164)
  * ---------------------------------------------------------------------------
- * The `/client` socket already carries server-initiated commands — the
- * browser-open family is a daemon→server→client request, not an RPC — so a raise
- * is one more `ServerMessage` through `ClientRegistry.deliver`, which is the
- * narrow waist every write to a client socket goes through. There is no second
- * channel here and there must not be one.
- *
- * ---------------------------------------------------------------------------
- * NO STATE, ON PURPOSE
- * ---------------------------------------------------------------------------
- * This remembers nothing. A raise is delivered to the connections that match it
- * and is then the CLIENT's, held under the client's own TTL. Two things follow,
- * and both are the design rather than a gap:
- *
- *   - a client that reconnects (or reloads) is at its default again, and nobody
- *     has to remember to put it back;
- *   - a client that was offline during the call was not raised, which the reply
- *     says by not listing it.
- *
- * A server-side "clients that should be at debug" table would give the operator
- * a raise that survives a reload — and, with it, the one failure mode this whole
- * feature is written to avoid: a client stuck at `debug` because the row outlived
- * everyone's memory of why it was written.
+ * Any process may take the command, an api process too, and it holds no client socket. So the
+ * command saves the workspace's newest raise (`settings.saveClientLogLevel`: level, selector,
+ * deadline) and, after the commit, sends the `client-log-level` wake-up. Every process holding
+ * client sockets ({@link ClientLogLevelHolder}) reads the row and pushes the frame down the
+ * `/client` socket of each matching connection, with the time left until the deadline. It also
+ * pushes it to a matching client that says `hello` before the deadline. A client never holds a
+ * raise past the deadline the operator was told: a reconnect or a reload gets only the time
+ * left, and after the deadline nothing is pushed. A null level puts the matching clients back
+ * to their default and ends the saved raise.
  *
  * ---------------------------------------------------------------------------
  * THE REPLY IS THE DISCOVERY MECHANISM
  * ---------------------------------------------------------------------------
- * There is no separate "list connected clients" query. The reply names every
- * connection the command reached, with the self-description that connection sent
- * in `hello` — the same role/version/machine tuple the server files its forwarded
- * records under. So an operator with no idea what is connected raises everything,
- * reads who that was, and narrows on the next call. One command, and no surface
- * that exists only to be looked at.
+ * There is no separate "list connected clients" query. Each socket holder writes which of its
+ * connections it reached (`settings.saveClientLogLevelAnswer`, one row per holder) and sends the
+ * wake-up again; the command waits for the first answer to its raise, a few seconds at most,
+ * and replies with the connections the answers name, each with the self-description it sent in
+ * `hello`. So an operator with no idea what is connected raises everything, reads who that
+ * was, and narrows on the next call. When no holder answers in time, the reply has no
+ * `clients`: the raise is saved and reaches matching clients as they connect.
+ *
+ * A `clientId` selector names one connection, as a previous reply listed it. When that
+ * connection is gone by the time a holder reads the raise, nothing happens, and a new
+ * connection never matches it: its id is new.
  */
 
 /** One connection a raise reached, as the operator needs to see it. */
@@ -877,8 +697,10 @@ interface RaisedClient {
 interface SetLevelResult {
     /** What the level now is on the clients below; `null` means "their default". */
     level: LogsSetLevelInput['level'];
-    /** Every connection the command reached, in registry order. */
-    clients: RaisedClient[];
+    /** The saved raise's deadline, Unix milliseconds. */
+    until: number;
+    /** The connections the socket holders reached; absent when none answered in time. */
+    clients?: RaisedClient[];
 }
 
 /**
@@ -1031,6 +853,172 @@ interface MemoryPreview {
     readonly tokens: number;
     readonly enabled: boolean;
     readonly budgetTokens: number;
+}
+
+/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
+
+declare const TunnelHealthReport: z.ZodObject<{
+    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
+    url: z.ZodNullable<z.ZodString>;
+    lastOkAt: z.ZodNullable<z.ZodNumber>;
+    failedSince: z.ZodNullable<z.ZodNumber>;
+    lastError: z.ZodNullable<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}>;
+type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
+type TunnelHealth = TunnelHealthReport & {
+    reportedAt: number;
+};
+
+/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
+type ConsentState = 'on' | 'off' | 'absent';
+/** Why telemetry is force-disabled, for UI that must explain itself. */
+type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
+interface TelemetryState {
+    usage: ConsentState;
+    crash: ConsentState;
+    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
+    installId?: string;
+    /** Epoch ms the clock started — set with installId (D5). */
+    since?: number;
+    /** Set ⇒ both tiers are forced off regardless of the stored values. */
+    suppressedBy?: SuppressionReason;
+    /** Where reports would be POSTed (resolved through the full precedence). */
+    endpoint: string;
+}
+
+type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
+
+type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
+type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
+interface CloudProviderCapabilities {
+    provider: string;
+    cloudMachines: boolean;
+    cloudAgents: boolean;
+    previews: boolean;
+    artifacts: boolean;
+    wake: boolean;
+    suspend: boolean;
+    destroy: boolean;
+}
+interface CloudRuntime {
+    id: string;
+    kind: CloudRuntimeKind;
+    tenantId: string;
+    state: CloudRuntimeState;
+    provider: string;
+    displayName: string;
+    machineId: MachineId;
+    createdAt: string;
+    updatedAt: string;
+    previewBaseUrl?: string | undefined;
+    metadata?: Record<string, unknown> | undefined;
+}
+
+/**
+ * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
+ * probe a public URL from the outside and say precisely why it does not work;
+ * these are the codes it can answer with, and the one human sentence each one
+ * is shown as during setup.
+ *
+ * Pure strings, no IO — which is why this lives in @podium/runtime rather than
+ * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
+ * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
+ * without either dragging the other's transport along.
+ */
+type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
+/** Connect cannot probe this port. No opinion about the address's reachability. */
+ | 'PORT_UNSUPPORTED'
+/** Connect itself could not be reached or refused the request. Never a failed check. */
+ | 'CONNECT_UNAVAILABLE';
+
+type OperationActionResult = Record<string, unknown>;
+
+interface SessionSpawnResult {
+    sessionId: SessionId;
+    agentId: string;
+    harness: AgentKind;
+    model: string | null;
+    effort: string | null;
+    machine: string;
+    machineId: MachineId;
+    /** The credential the session runs on; `null`: none, the harness's own login. */
+    credentialId: CredentialId | null;
+    /** The task prompt as its spawner's message, when a session spawned this one
+     *  and the prompt is queued rather than launched with the process (POD-4778):
+     *  the id the spawner checks with `podium mail status`. */
+    promptMessageId?: string;
+}
+
+/**
+ * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
+ * Flight Deck waterfall's segmented bars.
+ *
+ * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
+ * `workingMsTotal` folds all past stretches into one integer, so "worked,
+ * waited for review, worked again" is unreconstructable from `SessionMeta`.
+ * The bus, however, already narrates every transition (`session.stateChanged`
+ * carries prev AND next), and `podium_events` is subject-indexed. This module
+ * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
+ * one `session.phase_sample` event per real phase flip, keyed by the session id.
+ *
+ * The log is observational. Append failures are swallowed for the same reason
+ * the concurrency recorder swallows them: a full or read-only event store must
+ * never interfere with the agent-state transition it is watching. Absence of
+ * rows is a legal state (sessions born before this feature, pruned history) —
+ * readers must treat "no samples" as "no segmentation known", not as idle.
+ */
+
+interface SessionPhaseSample {
+    /** ISO timestamp of the transition. */
+    at: string;
+    phase: AgentPhase;
+}
+interface SessionActivityHistoryResult {
+    sampledAt: string;
+    /** Missing key = no recorded history for that session (NOT "always idle"). */
+    sessions: Record<string, SessionPhaseSample[]>;
+}
+
+interface AgentConcurrencyBucket {
+    start: string;
+    count: number;
+}
+interface AgentConcurrencyHistoryResult {
+    sampledAt: string;
+    bucketMs: number;
+    peak: number;
+    buckets: AgentConcurrencyBucket[];
+}
+
+/**
+ * THE CHATGPT PLAN MODULE (credential management §11; epic Task 14): the
+ * sign-in, the keeper, and the daemon that listens for the browser's return.
+ * The credential commands reach it as `CredentialsState.chatgpt`; the
+ * composition root builds it with {@link composeChatgptPlan}
+ * (`registry.modules.chatgptPlan`).
+ */
+
+type ChatgptSignInVia = 'machine' | 'paste';
+
+type NativeLoginAttemptStatus = NativeLoginAttemptState;
+interface NativeLoginAttempt {
+    readonly sessionId: SessionId;
+    readonly machineId: MachineId;
+    readonly machineName: string;
+    readonly status: NativeLoginAttemptStatus;
+    readonly error?: string;
 }
 
 interface UpdateFleetMachine {
@@ -7698,6 +7686,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: Input_perf_report;
             output: {
                 ok: true;
+                process?: _podium_protocol.PerfProcess;
             };
             meta: unknown;
         }>;
@@ -7707,6 +7696,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             } & {});
             output: {
                 ok: true;
+                process?: _podium_protocol.PerfProcess;
             };
             meta: unknown;
         }>;
