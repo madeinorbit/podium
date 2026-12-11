@@ -78,3 +78,15 @@ describe('workspace-composition.ts', () => {
     expect(live).toContain('relay.ts')
   })
 })
+
+describe('background-worker.ts', () => {
+  it('loads the Stop command status without the live composition (POD-8395)', () => {
+    // Walk the production child's entry: importing a command directly in a store test would
+    // register it for that test and conceal an omission from the worker's composition.
+    const names = [...loadedFrom('background-worker.ts').keys()].map((file) =>
+      relative(SRC, file),
+    )
+    expect(names).toContain('modules/sessions/interrupt-command.ts')
+    expect(names.filter(isLive)).toEqual([])
+  })
+})
