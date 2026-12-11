@@ -1037,10 +1037,11 @@ export class SessionRegistry {
   /**
    * THE RECOVERY PASS (POD-8102, design 3.3): repair what a holder of this workspace left when
    * it ended without closing it. The effects left `running` with no live run here go to their
-   * executors' `recover`, which checks the world; the board projection drains through its cursor. It runs only on evidence: once when
-   * a self-hosted server starts, and when this registry's own effect sweep reads a record left
-   * running. One pass at a time; a pass asked for during one joins it. It holds the workspace
-   * for its run.
+   * executors' `recover`, which checks the world; the board projection drains through its
+   * cursor. It runs only on evidence: after a load that found rows or a live-holder mark another
+   * process left (an unclean end, POD-8124; on a self-hosted server, its own earlier process),
+   * and when this registry's own effect sweep reads a record left running. One pass at a time;
+   * a pass asked for during one joins it. It holds the workspace for its run.
    */
   async runRecovery(): Promise<void> {
     if (this.recoveryOnly || !this.liveLoops || this.stopping) return

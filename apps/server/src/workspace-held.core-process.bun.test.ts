@@ -9,8 +9,9 @@
  * - acceptance 2: a deploy with overlap: M1 stops while M2 runs; M1 closes A and deletes its
  *   rows before its sockets get 4503; the daemon redials to M2, which loads A; the recovery pass
  *   runs once in all, on M2, after M1's close; the two live intervals do not overlap;
- * - acceptance 3: the known gap: A on M1 with a client socket only (no row); a client dial to
- *   M2 loads A there too;
+ * - acceptance 3 (POD-8124): A on M1 with a client socket only (no row): M1's live-holder mark
+ *   names it, so a client dial to M2 is refused 4504; M1 killed, the dial to M2 finds the mark
+ *   of a process that is gone, loads A and runs the recovery pass once;
  * - acceptance 4: a crash: M1 is killed with A live; the daemon dials M2, which finds the rows,
  *   is refused twice, deletes them, loads A and runs the recovery pass once; a late detach write
  *   with M1's epoch changes nothing;
@@ -429,23 +430,37 @@ test.each(
 
 test.each(
   ENGINES,
-)('%s: the known gap: A on M1 with a client socket only has no row, so a client dial to M2 loads A there too (acceptance 3)', async (engine) => {
+)('%s: A on M1 with a client socket only: its mark refuses a dial to M2; M1 killed, M2 loads A and recovers once (acceptance 3, POD-8124)', async (engine) => {
   const run = await shape(engine)
   const { cluster } = run
   const sockets: WebSocket[] = []
   try {
-    const owner = await memberIn(cluster, 'gap-owner')
+    const owner = await memberIn(cluster, 'mark-owner')
     const first = await clientDial(cluster, M1, owner.cookie)
     if (!('open' in first)) throw new Error(`the client on M1 closed: ${JSON.stringify(first)}`)
     sockets.push(first.open)
     expect((await hostsOf(cluster, M1)).live?.ids).toEqual([A])
-    // GAP 2 OF DESIGN 5.3: no `machine_links` row, so the check sees nobody. When a lease closes
-    // the gap (POD-7710), this dial is refused and this test changes.
+    const m1 = (await processOf(cluster, M1)).holderId
+    // No `machine_links` row: the live-holder mark alone names M1 (design 5.3's second gap).
+    const refused = await clientDial(cluster, M2, owner.cookie)
+    expect(refused).toEqual({ closed: { code: 4504, reason: 'workspace_held_elsewhere' } })
+    const route = cluster.routeIn(M2, A, owner.cookie)
+    const plain = await fetch(route.clientSocketUrl.replace(/^ws/, 'http'), {
+      headers: route.clientHeaders,
+    })
+    expect(plain.status).toBe(503)
+    expect(await plain.json()).toEqual({ error: 'workspace_held_elsewhere', holder: m1 })
+    expect((await hostsOf(cluster, M2)).live?.ids).toEqual([])
+
+    // M1 dies with A live: its mark stays, and is the only evidence of the unclean end.
+    await cluster.kill(M1)
     const second = await clientDial(cluster, M2, owner.cookie)
     if (!('open' in second)) throw new Error(`the client on M2 closed: ${JSON.stringify(second)}`)
     sockets.push(second.open)
     expect((await hostsOf(cluster, M2)).live?.ids).toEqual([A])
-    expect((await hostsOf(cluster, M1)).live?.ids).toEqual([A])
+    await until(async () => (await passesOf(cluster, M2)) >= 1, 'M2 runs the recovery pass')
+    await delay(2_000)
+    expect(await passesOf(cluster, M2)).toBe(1)
   } finally {
     for (const socket of sockets) socket.terminate()
     await run.close()

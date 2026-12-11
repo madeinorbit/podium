@@ -723,6 +723,8 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // (store/update-recovery.ts, machine-record-context.ts): its own machines (POD-8192).
   { key: 'updates.execution.v1' },
   { key: 'machines.fleet-channel.v1' },
+  // The process that has the workspace live, until its clean close (store/live-holder-mark.ts).
+  { key: 'live-holder.v1' },
 ]
 
 /** THE INSTALL SECRETS of `server_secrets`; held to a migrated and booted database as `meta`. */

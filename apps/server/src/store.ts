@@ -104,6 +104,7 @@ import {
   type LegacyPlaintextJobRunner,
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
+import { LiveHolderMarkRepository } from './store/live-holder-mark'
 import { LocksRepository } from './store/locks'
 import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
@@ -1483,6 +1484,8 @@ export class SessionStore {
   readonly machineNudges: MachineNudgesRepository
   /** Which server process holds a machine's link, for the machine query relay (POD-8030). */
   readonly machineLinks: MachineLinksRepository
+  /** Which process has the workspace live, until its clean close (POD-8124). */
+  readonly liveHolderMark: LiveHolderMarkRepository
   /** Where queued input waits on a running session: the queued input retry's reads (POD-7916). */
   readonly queuedInput: QueuedInputRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1686,6 +1689,7 @@ export class SessionStore {
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.machineLinks = new MachineLinksRepository(this.queries)
+    this.liveHolderMark = new LiveHolderMarkRepository(this.queries)
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)

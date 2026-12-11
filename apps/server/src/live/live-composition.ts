@@ -79,8 +79,9 @@ export interface LiveComposition {
   /**
    * In order (design 3.5): stop the loops; flush drafts and the activity and access-move marks;
    * run the detach work of every daemon link still open; dispose the registry (it awaits its
-   * owned work); await the workspace's after-commit effects; unsubscribe its wake-ups; release
-   * the `'live'` hold on the data composition. Its sockets stay open: they close last.
+   * owned work); await the workspace's after-commit effects; unsubscribe its wake-ups; when all
+   * of that succeeded, delete the live-holder mark (POD-8124); release the `'live'` hold on the
+   * data composition. Its sockets stay open: they close last.
    */
   close(): Promise<void>
 }
@@ -93,6 +94,12 @@ export interface LiveCompositionHolds {
   effect(): Promise<(() => void) | undefined>
   /** The recovery pass's hold on the workspace; undefined while it closes here. */
   recovery(): Promise<(() => void) | undefined>
+  /**
+   * Delete this process's live-holder mark (POD-8124): called once, after every close step
+   * succeeded and before the data hold ends. A close with a failed step keeps the mark, so the
+   * next holder in another process runs the recovery pass.
+   */
+  closedCleanly?(): Promise<void>
 }
 
 export async function composeLive(
@@ -325,7 +332,8 @@ async function composeOnRegistry(
     close: () => {
       closed ??= (async () => {
         try {
-          await runPersistenceSteps(closing)
+          if ((await runPersistenceSteps(closing)) && holds.closedCleanly)
+            await runPersistenceSteps([['liveHolderMark.clear', holds.closedCleanly]])
         } finally {
           holds.releaseData()
         }

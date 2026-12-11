@@ -198,6 +198,7 @@ import {
 } from './store'
 import { probeStatements } from './store/executor/statement-probe'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
+import type { LiveHolderMark } from './store/live-holder-mark'
 import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -994,15 +995,24 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     ? new WorkspaceHost<LiveComposition>({
         compose: async (id) => {
           const data = await dataHost.acquire(id, 'live')
+          const marks = data.workspace.store.liveHolderMark
+          let mark: LiveHolderMark | undefined
           try {
-            const verdict = await holderCheck?.check(id, data.workspace.store.machineLinks)
+            const verdict = await holderCheck?.check(id, data.workspace.store.machineLinks, marks)
+            // THIS PROCESS HAS IT LIVE (POD-8124): the mark its clean close deletes. Written
+            // before the load, so a process that dies while it loads leaves it too.
+            const address = machineQueryPipe?.pipe.address
+            if (holderCheck && address !== undefined) mark = await marks.write(holderId, address)
+            const written = mark
             const composition = await composeLive(serverProcess, data.workspace, {
               releaseData: () => data.release(),
               effect: async () => await holdFor(id, 'effect'),
               recovery: async () => await holdFor(id, 'recovery'),
+              ...(written ? { closedCleanly: async () => await marks.clear(written) } : {}),
             })
-            // AN UNCLEAN END (design 3.3, trigger 1): the load found rows another process left.
-            // The pass runs once, after the load, holding the workspace for its run.
+            // AN UNCLEAN END (design 3.3): the load found rows or a mark another process left,
+            // here or before this process started (a self-hosted server killed or crashed). The
+            // pass runs once, after the load, holding the workspace for its run.
             if (verdict?.uncleanEnd)
               void composition.registry.runRecovery().catch((err: unknown) =>
                 log.warn('the recovery pass after an unclean end failed', {
@@ -1012,6 +1022,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               )
             return composition
           } catch (error) {
+            // A load that failed left nothing running: its mark goes with it.
+            if (mark)
+              await marks.clear(mark).catch((err: unknown) =>
+                log.warn('could not delete the live-holder mark of a failed load', {
+                  workspaceId: id,
+                  err,
+                }),
+              )
             data.release({ linger: false })
             if (error instanceof HostRefusal && error.heldElsewhere)
               log.warn('a live load was refused: another process holds the workspace', {
@@ -1200,10 +1218,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       live = await startLiveInstallation(serverProcess, liveComposition)
     permanent ??= { data, live: liveComposition }
   }
-  // THE RECOVERY PASS AT A SELF-HOSTED START (design point 12): once, on the permanent
-  // composition, as owned work after the start.
-  if (!hosted && permanent?.live && !recoveryOnly && !rehearsal)
-    void permanent.live.registry.runRecovery()
   const api = permanent?.data
   const machine = permanent?.live
   // THE INSTALLATION IDENTITY: one row of the database, whatever this process holds.

@@ -104,7 +104,9 @@ export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
 
   // 2. Persist state — before waiting on ANY http socket, each step isolated
   //    so one failure can't skip the rest.
-  const persist = async (): Promise<void> => runPersistenceSteps(deps.persist, logError)
+  const persist = async (): Promise<void> => {
+    await runPersistenceSteps(deps.persist, logError)
+  }
   try {
     if (deps.drainStore) await deps.drainStore(persist)
     else await persist()
@@ -156,16 +158,22 @@ export async function closeServerFast(deps: CloseServerDeps): Promise<void> {
   })
 }
 
-/** Shared by normal shutdown and failed listen: cleanup failures never skip close. */
+/**
+ * Shared by normal shutdown and failed listen: cleanup failures never skip close. Answers
+ * whether every step succeeded.
+ */
 export async function runPersistenceSteps(
   steps: readonly PersistStep[],
   logError: (message: string, error?: unknown) => void = structuredLogError,
-): Promise<void> {
+): Promise<boolean> {
+  let clean = true
   for (const [name, run] of steps) {
     try {
       await run()
     } catch (error) {
+      clean = false
       logError(`[podium:server] shutdown step '${name}' failed: ${describeError(error)}`, error)
     }
   }
+  return clean
 }

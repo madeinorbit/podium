@@ -21,16 +21,22 @@
  *   that follows the previous one by more than 30 seconds starts a new run, since nobody asked
  *   in between and the holder may have answered.
  *
+ * The workspace's live-holder mark (POD-8124, `store/live-holder-mark.ts`) names a holder too:
+ * the process that loaded it live and has not closed it, also where it had no daemon link. Its
+ * holder is asked as a row's is; a mark left over is deleted (only where it is still the one
+ * read) and makes the load an unclean end. A mark that cannot be read is left over.
+ *
  * THIS IS A CHECK, NOT A LOCK. What it cannot see (design 5.3, closed by the lease of POD-7710):
- * a holder silent for longer than 30 seconds that still holds its sockets; a workspace held with
- * client sockets only (no `machine_links` row); two first dials at the same moment on two
- * processes; a late write of an old holder (only the availability write carries an epoch).
+ * a holder silent for longer than 30 seconds that still holds its sockets; two first dials at
+ * the same moment on two processes; a late write of an old holder (only the availability write
+ * carries an epoch).
  */
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
+import type { LiveHolderMarkRepository } from '../store/live-holder-mark'
 import type { MachineLinksRepository } from '../store/machine-links'
 import { HostRefusal } from '../workspace-host'
 import { clearLiveTimer, type LiveTimer, liveTimeout } from './live-census'
@@ -60,9 +66,15 @@ export interface HolderCheckOptions {
   readonly takeOverAfterMs?: number
 }
 
+/** The holder named in a verdict for a live-holder mark that could not be read. */
+export const UNREADABLE_MARK = '(unreadable mark)'
+
 /** The check's verdict when the load may go on. */
 export interface HolderVerdict {
-  /** Left-over rows were found and deleted: the load runs the recovery pass once after it. */
+  /**
+   * Left-over rows or a left-over live-holder mark were found and deleted: the load runs the
+   * recovery pass once after it.
+   */
   readonly uncleanEnd: boolean
   /** The holders whose rows were deleted, and why. */
   readonly tookOver: readonly { readonly holder: string; readonly why: TakeOverReason }[]
@@ -98,24 +110,44 @@ export class HolderCheck {
   }
 
   /**
-   * Run the check for `workspaceId` on its rows. Throws a {@link HostRefusal}
-   * `workspace_held_elsewhere` when another process holds it or has not answered for less than
-   * the take-over time.
+   * Run the check for `workspaceId` on its rows and its live-holder mark. Throws a
+   * {@link HostRefusal} `workspace_held_elsewhere` when another process holds it or has not
+   * answered for less than the take-over time.
    */
   async check(
     workspaceId: WorkspaceId,
     links: Pick<MachineLinksRepository, 'otherHolders' | 'releaseAll'>,
+    mark: Pick<LiveHolderMarkRepository, 'read' | 'clear'>,
   ): Promise<HolderVerdict> {
     const others = await links.otherHolders(this.options.holder)
+    const marked = await mark.read()
+    // The mark's holder is asked once, with the rows' holders, unless it is this process.
+    const markedOther =
+      marked !== undefined &&
+      marked.holder !== this.options.holder &&
+      marked.holder !== undefined &&
+      marked.address !== undefined &&
+      !others.some((other) => other.holder === marked.holder)
+        ? { holder: marked.holder, address: marked.address }
+        : undefined
     const tookOver: { holder: string; why: TakeOverReason }[] = []
-    for (const { holder, address } of others) {
+    for (const { holder, address } of markedOther ? [...others, markedOther] : others) {
       const why = await this.judge(workspaceId, holder, address)
       await links.releaseAll(holder)
+      if (marked?.holder === holder) await mark.clear(marked)
       tookOver.push({ holder, why })
       log.warn('rows of another process were left over: this load is an unclean end', {
         workspaceId,
         holder,
         why,
+      })
+    }
+    // A mark this code did not write names nobody to ask: left over.
+    if (marked !== undefined && marked.holder === undefined) {
+      await mark.clear(marked)
+      tookOver.push({ holder: UNREADABLE_MARK, why: 'left-over' })
+      log.warn('an unreadable live-holder mark was left over: this load is an unclean end', {
+        workspaceId,
       })
     }
     return { uncleanEnd: tookOver.length > 0, tookOver }

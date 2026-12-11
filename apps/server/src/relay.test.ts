@@ -171,9 +171,9 @@ it('runs no recovery pass at its load; a pass the start asks for runs once and j
   const replay = vi
     .spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection')
     .mockReturnValue(held)
-  // Since POD-8102 the recovery pass runs on evidence (a self-hosted start, an unclean end, a
-  // record left running), asked for by the server, which holds the workspace for its run: the
-  // registry's load runs none.
+  // Since POD-8102 the recovery pass runs on evidence (an unclean end, a record left running),
+  // asked for by the server, which holds the workspace for its run: the registry's load runs
+  // none.
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'startup-ownership',
