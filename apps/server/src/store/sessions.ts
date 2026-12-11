@@ -1328,6 +1328,166 @@ const deleteAllReadAtOf = prepared((db, t) =>
   ).prepare(),
 )
 
+// ---- the per-person rows of a live session, by statement (POD-8157) ----
+//
+// A request writes a person's read mark or snooze with NO session object: the session's
+// existence is decided inside the write statement, never by a session in this process's memory.
+
+/** The session of the write, live (not a tombstone): the condition every write below carries. */
+const liveSessionOfWrite = (t: StoreTables): SQL | undefined =>
+  inWorkspace(
+    t.sessions,
+    eq(t.sessions.id, param(t.sessions.id, 'sessionId')),
+    isNull(t.sessions.deletedAt),
+  )
+
+/** `EXISTS` the live session of the write, for a delete of its per-person rows. */
+const liveSessionExists = (t: StoreTables): SQL =>
+  sql`exists (select 1 from ${t.sessions} where ${liveSessionOfWrite(t)})`
+
+/** The workspace as an INSERT ... SELECT item, bare (see `conversations/registry.ts`). */
+const workspaceSelectItem = sql`${WORKSPACE}` as unknown as SQL.Aliased<unknown>
+
+/** A bound time as the engine stores a read mark: typed on Postgres, text on SQLite. */
+const boundTime = (db: StoreDrizzle, name: string): SQL =>
+  dialectOf(db) === 'pg'
+    ? sql`CAST(${sql.placeholder(name)} AS timestamptz)`
+    : sql`${sql.placeholder(name)}`
+
+/** Who owns a live session: the narrow read of a per-person write's visibility check. */
+const liveSessionOwner = prepared((db, t) =>
+  db
+    .select({ owner: t.sessions.ownerUserId })
+    .from(t.sessions)
+    .where(liveSessionOfWrite(t))
+    .prepare(),
+)
+
+/**
+ * THE READ MARK BY THE MARK-READ RULE, IN ONE STATEMENT (POD-8157). The value is
+ * `graceAt` when it is bound and the session's `last_active_at` (the row's) is at or before
+ * `observedAt`, else `observedAt`; the caller decides the rest of the rule from the request
+ * alone (`SessionUserState.markRead`). A mark already at or past the value is kept: the
+ * update's condition, so a delayed receipt never moves a mark back.
+ */
+const upsertReadAtByRule = prepared((db, t) => {
+  const grace = boundTime(db, 'graceAt')
+  const observed = boundTime(db, 'observedAt')
+  return captureWrite(
+    db
+      .insert(t.sessionUserState)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            readAt:
+              sql`case when ${grace} is not null and ${t.sessions.lastActiveAt} <= ${observed} then ${grace} else ${observed} end`.as(
+                'read_at',
+              ),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [
+          t.sessionUserState.workspaceId,
+          t.sessionUserState.userId,
+          t.sessionUserState.sessionId,
+        ],
+        set: { readAt: sql`excluded.read_at` },
+        setWhere: sql`${t.sessionUserState.readAt} is null or ${t.sessionUserState.readAt} < excluded.read_at`,
+      })
+      .returning({ readAt: t.sessionUserState.readAt }),
+  ).prepare()
+})
+
+/** A person's read mark set to exactly `readAt`, on a live session. */
+const upsertLiveReadAt = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.sessionUserState)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            readAt: sql`${boundTime(db, 'readAt')}`.as('read_at'),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [
+          t.sessionUserState.workspaceId,
+          t.sessionUserState.userId,
+          t.sessionUserState.sessionId,
+        ],
+        set: { readAt: sql`excluded.read_at` },
+      })
+      .returning({ readAt: t.sessionUserState.readAt }),
+  ).prepare(),
+)
+
+/** A person's snooze of a live session. */
+const upsertLiveSnooze = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.snoozes)
+      .select(
+        db
+          .select({
+            workspaceId: workspaceSelectItem,
+            userId: sql`${sql.placeholder('userId')}`.as('user_id'),
+            sessionId: t.sessions.id,
+            snoozedUntil: sql`${sql.placeholder('snoozedUntil')}`.as('snoozed_until'),
+            createdAt: sql`${boundTime(db, 'createdAt')}`.as('created_at'),
+          })
+          .from(t.sessions)
+          .where(liveSessionOfWrite(t)),
+      )
+      .onConflictDoUpdate({
+        target: [t.snoozes.workspaceId, t.snoozes.userId, t.snoozes.sessionId],
+        set: { snoozedUntil: sql`excluded.snoozed_until` },
+      })
+      .returning({ sessionId: t.snoozes.sessionId }),
+  ).prepare(),
+)
+
+/** A person's read mark of a live session, deleted (unread). */
+const deleteLiveReadAt = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.sessionUserState)
+      .where(
+        inWorkspace(
+          t.sessionUserState,
+          eq(t.sessionUserState.userId, param(t.sessionUserState.userId, 'userId')),
+          eq(t.sessionUserState.sessionId, param(t.sessionUserState.sessionId, 'sessionId')),
+          liveSessionExists(t),
+        ),
+      ),
+  ).prepare(),
+)
+
+/** A person's snooze of a live session, deleted. */
+const deleteLiveSnooze = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.snoozes)
+      .where(
+        inWorkspace(
+          t.snoozes,
+          eq(t.snoozes.userId, param(t.snoozes.userId, 'userId')),
+          eq(t.snoozes.sessionId, param(t.snoozes.sessionId, 'sessionId')),
+          liveSessionExists(t),
+        ),
+      ),
+  ).prepare(),
+)
+
 /** One user's read markers for a set of sessions (POD-6160). */
 const readAtOfUserSessions = preparedFamily((db, t, size: number) =>
   db
@@ -2731,6 +2891,85 @@ export class SessionsRepository {
       sessionId: asSessionId(sessionId.trim()),
     })
     return cleared.map((row) => row.userId)
+  }
+
+  // ---- a person's rows of a live session, by statement (POD-8157) ----
+
+  /**
+   * The owner of a live session: `undefined` when there is no such session or it is a
+   * tombstone. The narrow read of a per-person write's visibility check (the owner only).
+   */
+  async liveSessionOwner(sessionId: SessionId): Promise<UserId | null | undefined> {
+    const row = await liveSessionOwner(this.db).get({ sessionId: asSessionId(sessionId.trim()) })
+    return row === undefined ? undefined : row.owner
+  }
+
+  /**
+   * A person reads a live session, by the mark-read rule (`SessionUserState.markRead`): the
+   * mark is `graceAt` when it is set and the row's `last_active_at` is at or before
+   * `observedAt`, else `observedAt`, and it never moves back. Answers the mark written, or
+   * `undefined` when nothing was written (no live session, or the mark already at or past it).
+   */
+  async markReadByRule(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    rule: { readonly observedAt: string; readonly graceAt: string | null },
+  ): Promise<string | undefined> {
+    requireUserId(userId)
+    const rows = await upsertReadAtByRule(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      observedAt: rule.observedAt,
+      graceAt: rule.graceAt,
+    })
+    return rows[0]?.readAt ?? undefined
+  }
+
+  /** A person's read mark of a live session set to exactly `readAt`. False: no live session. */
+  async setLiveReadAt(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    readAt: string,
+  ): Promise<boolean> {
+    requireUserId(userId)
+    const rows = await upsertLiveReadAt(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      readAt,
+    })
+    return rows.length > 0
+  }
+
+  /** A person's read mark of a live session deleted (unread; see {@link markSessionUnread}). */
+  async clearLiveReadAt(_scope: WriteScope, userId: UserId, sessionId: SessionId): Promise<void> {
+    requireUserId(userId)
+    await deleteLiveReadAt(this.db).run({ userId, sessionId: asSessionId(sessionId.trim()) })
+  }
+
+  /** A person's snooze of a live session (see {@link setSnooze}). False: no live session. */
+  async setLiveSnooze(
+    _scope: WriteScope,
+    userId: UserId,
+    sessionId: SessionId,
+    until: string | null,
+    createdAt: string,
+  ): Promise<boolean> {
+    requireUserId(userId)
+    const rows = await upsertLiveSnooze(this.db).all({
+      userId,
+      sessionId: asSessionId(sessionId.trim()),
+      snoozedUntil: until,
+      createdAt,
+    })
+    return rows.length > 0
+  }
+
+  /** A person's snooze of a live session deleted. */
+  async clearLiveSnooze(_scope: WriteScope, userId: UserId, sessionId: SessionId): Promise<void> {
+    requireUserId(userId)
+    await deleteLiveSnooze(this.db).run({ userId, sessionId: asSessionId(sessionId.trim()) })
   }
 
   // ---- agent action offers ----

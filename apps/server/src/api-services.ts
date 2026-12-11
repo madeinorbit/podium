@@ -20,10 +20,13 @@ import type { WriteReceipt } from '@podium/protocol'
 import { MutationLedger } from '@podium/sync'
 import type { FeedPosition } from './gateway/feed-position'
 import type { LedgerComposition } from './ledger-composition'
+import { registerSessionUserStateRecord } from './modules/records/session-user-state-record'
 import { SessionRecords } from './modules/sessions/records'
 import { registerRename } from './modules/sessions/rename-target-path'
 import type { Session } from './modules/sessions/session'
 import { SessionRows } from './modules/sessions/session-rows'
+import { SessionUserState } from './modules/sessions/session-user-state'
+import { registerSessionUserStateCommands } from './modules/sessions/session-user-state-sync-write'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
 import { SyncWriteEntry } from './modules/sync-write/entry'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
@@ -39,6 +42,12 @@ export interface ApiServices {
    * a machine process's request path reads the row as an api process does.
    */
   readonly sessionRecords: SessionRecords
+  /**
+   * A person's read marks and snoozes, by row (POD-8157): no session object and no write turn,
+   * since they are not columns of the session row. The machine process's own writes (new
+   * output re-arms unread, an ended turn clears the snoozes) use it too.
+   */
+  readonly sessionUserState: SessionUserState
   /** THE workspace's one dedup ledger (POD-382): a second would be a second in-flight map. */
   readonly mutations: MutationLedger
   /** The sync write entry point (ADR 12 D2) and its registry of registrations. */
@@ -55,7 +64,17 @@ export interface ApiServiceParts {
 }
 
 /** The registrations written against {@link ApiServices}: served by every process. */
-export const API_SYNC_REGISTRATIONS = ['sessions.rename', 'sessions.title'] as const
+export const API_SYNC_REGISTRATIONS = [
+  'sessions.rename',
+  'sessions.title',
+  // A person's read mark and snooze, by row (POD-8157).
+  'sessions.markRead',
+  'sessions.markUnread',
+  'snoozes.set',
+  'snoozes.clear',
+  'records.sessionUserState.edit',
+  'records.sessionUserState.remove',
+] as const
 
 /** No session is resident where these services read: the records come from rows. */
 const NO_RESIDENT_SESSIONS: ReadonlyMap<SessionId, Session> = new Map<SessionId, Session>()
@@ -92,10 +111,13 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const services: ApiServices = {
     sessionRows: new SessionRows(store),
     sessionRecords: new SessionRecords({ store, sessions: NO_RESIDENT_SESSIONS }),
+    sessionUserState: new SessionUserState({ store, now }),
     mutations,
     syncWrite,
   }
   registerRename(syncWrite.registry, services)
   registerSessionTitle(syncWrite.registry, services)
+  registerSessionUserStateCommands(syncWrite.registry, services)
+  registerSessionUserStateRecord(syncWrite.registry, services)
   return services
 }

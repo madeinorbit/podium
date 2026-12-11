@@ -306,7 +306,7 @@ describe('record builders (POD-6763)', () => {
         agentKind: 'codex',
         cwd: '/other/w1',
       })
-      await reg.modules.sessions.state.markRead(
+      await reg.modules.sessions.userState.markRead(
         reg.modules.sessions.serverWriter,
         await reg.modules.sessions.view.principalForTrustedUser(owner),
         sessionId,
@@ -429,7 +429,7 @@ describe('record builders (POD-6763)', () => {
         agentKind: 'codex',
         cwd: '/other/w1',
       })
-      await reg.modules.sessions.state.markRead(
+      await reg.modules.sessions.userState.markRead(
         reg.modules.sessions.serverWriter,
         await reg.modules.sessions.view.principalForTrustedUser(owner),
         sessionId,

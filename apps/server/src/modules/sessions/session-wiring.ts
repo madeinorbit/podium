@@ -314,6 +314,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
 
   bag.workspace = new SessionWorkspace({ store, issueAccess: bag.deps.issueAccess })
+  // A person's read marks and snoozes are rows (POD-8157): the api services' member.
+  bag.userState = deps.userState
   bag.state = new SessionStateService({
     store,
     now: () => bag.now(),
@@ -324,15 +326,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // the port's own comment for why the two-parameter form was unsafe.
     sessionOwner: ({ sessionId, memo }) => ownership.sessionOwner(sessionId, memo),
     primeOwnerMemo: (memo, sessionIds) => bag.primeOwnerMemo(memo, sessionIds),
-    persistSession: async (writer, sessionId, additionalWrite) => {
-      const session = bag.sessions.get(sessionId)
-      if (session) return bag.repository.persist(writer, session, additionalWrite)
-    },
     mutateSession: (writer, sessionId, mutate) => {
       return bag.mutateSessionMeta(writer, sessionId, (draft: SessionDurableState) => mutate(draft))
     },
     liveWriter: bag.deps.writers.live,
-    broadcastSessions: () => bag.broadcastSessions(),
     broadcastToClients: (message, options) => bag.broadcastToClients(message, options),
     deliverToClient: (clientId, message) => {
       const client = bag.clients.get(clientId)
@@ -347,7 +344,12 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   // The durable records of sessions read from the database (POD-6160).
   bag.records = new SessionRecords({ store, sessions: bag.sessions })
-  bag.view = new SessionView({ records: bag.records, store, state: bag.state })
+  bag.view = new SessionView({
+    records: bag.records,
+    store,
+    state: bag.state,
+    userState: bag.userState,
+  })
   // A session's live readings, as topics (POD-6764). A session nothing here
   // runs answers from its row, read once per snapshot and never made resident.
   bag.liveTopics = new SessionLiveTopics({
@@ -1238,6 +1240,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     autoContinue: bag.autoContinue,
     inbox,
     state: bag.state,
+    userState: bag.userState,
     projection: bag.daemonProjection,
     store,
     memory: bag.deps.memory,
@@ -1275,7 +1278,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.sessionKill.retiredByMachine(bag.deps.writers.daemon, sessionId),
     // A closed issue's worktree is freed once its last session is gone (POD-7674).
     sessionGone: (session) => freeAfterSessionGone(store, session),
-    rearmUnread: (sessionId) => bag.state.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
+    rearmUnread: (sessionId) => bag.userState.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
     onSessionsHeld: (principal, msg) => machineReconciler.onSessionsHeld(principal, msg),
     runtimeEvents: bag.runtimeGateway,
     queueDrainAbandoned: {
@@ -1369,6 +1372,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sessionTeardown: bag.sessionTeardown,
     sessions: bag.sessions,
     state: bag.state,
+    userState: bag.userState,
     store,
     toPtyInput: (mid: string, input: unknown) => bag.toPtyInput(mid, input),
     // An agent's continue is a message from system:auto-continue (POD-4846),

@@ -24,6 +24,7 @@ import { activityAfter, activityMs, later, personInputMs } from './session-activ
 import type { SessionWriter } from './session-lifecycle-types'
 import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
+import type { SessionUserState } from './session-user-state'
 
 const log = createLogger('server:sessions')
 
@@ -61,6 +62,8 @@ export interface SessionDaemonLifecyclePorts {
   autoContinue: AutoContinueController
   inbox: SessionInbox
   state: SessionStateService
+  /** A person's snoozes, by row (POD-8157): an ended attention clears every person's. */
+  userState: Pick<SessionUserState, 'clearAllSnoozes'>
   projection: SessionDaemonProjection
   store: DaemonObservationStore
   memory: Pick<MemoryService, 'ensureConversationIdentity' | 'linkConversationSegment'>
@@ -776,7 +779,7 @@ export class SessionDaemonLifecycle {
     // Leaving attention clears the snoozes. An idle turn that ended on a question or an
     // approval still asks the user (POD-415), so needs_user -> idle/question keeps them.
     if (isAttentionPhase(prev) && !isAttentionPhase(next)) {
-      await this.state.clearAllSnoozes(this.ports.writer, sessionId)
+      await this.ports.userState.clearAllSnoozes(this.ports.writer, sessionId)
     }
     // The board's "attention" ends an "until next message" defer on the issue that owns the
     // session. The union of the two old rules (POD-7682): entering attention (the observation

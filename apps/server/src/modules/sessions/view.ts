@@ -26,6 +26,7 @@ import type {
   SessionStatePrincipal,
   SessionStateService,
 } from './session-state/service'
+import type { SessionUserState } from './session-user-state'
 
 /** Immutable inputs for one projection. No live service is reachable by wireSession. */
 export interface ProjectionPass {
@@ -47,6 +48,8 @@ export interface SessionViewPorts {
   records: Pick<SessionRecordReads, 'all' | 'issueMembers' | 'resolve' | 'page'>
   store: SessionStore
   state: SessionStateService
+  /** A person's read marks and snoozes, by row (POD-8157). */
+  userState: Pick<SessionUserState, 'overlay'>
 }
 
 export type SessionListCaller = 'bootstrap' | 'rpc' | 'listAllTool'
@@ -256,7 +259,7 @@ export class SessionView {
   /** `userId`'s personal state on one session. Sessions are private, so the
    *  only person with state worth reading is the owner (POD-6285). */
   async overlay(userId: UserId, sessionId: SessionId): Promise<SessionUserOverlay> {
-    return await this.ports.state.overlay(userId, sessionId)
+    return await this.ports.userState.overlay(userId, sessionId)
   }
 
   /**

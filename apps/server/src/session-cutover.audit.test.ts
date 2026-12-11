@@ -433,6 +433,7 @@ describe('AC2 · framework idempotency is the single implementation', () => {
       {
         sessions: o.reg.modules.sessions,
         state: o.reg.modules.sessions.state,
+        userState: o.reg.modules.sessions.userState,
 
         mutations: o.reg.modules.mutations,
       },
@@ -1102,6 +1103,7 @@ describe('AC7 · the command surface is not an existence oracle', () => {
       {
         sessions: o.reg.modules.sessions,
         state: o.reg.modules.sessions.state,
+        userState: o.reg.modules.sessions.userState,
 
         mutations: o.reg.modules.mutations,
       },

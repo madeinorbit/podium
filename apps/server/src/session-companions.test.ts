@@ -80,17 +80,18 @@ describe('S1 session companion records', () => {
   ] as const)('publishes the %s mutation as an explicit acting-user row', async (verb) => {
     const f = await fixture()
     if (verb === 'unread')
-      await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'clear')
-      await f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
+      await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
     const cursor = await f.reg.changeLedger.cursor()
-    if (verb === 'read') await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    if (verb === 'read')
+      await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'unread')
-      await f.sessions.state.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
     if (verb === 'snooze')
-      await f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
+      await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null)
     if (verb === 'clear')
-      await f.sessions.state.clearSnooze(f.sessions.serverWriter, f.b, f.sessionId)
+      await f.sessions.userState.clearSnooze(f.sessions.serverWriter, f.b, f.sessionId)
     const result = await feedDelta(f.reg, cursor, wirePrincipal(B))
     if (result.kind !== 'delta') throw new Error('expected delta')
     expect(result.changes.filter((change) => change.entity === 'sessionUserState')).toEqual([
@@ -111,12 +112,17 @@ describe('S1 session companion records', () => {
     const f = await fixture()
     const { sessions, sessionId, aSessionId, A, a, b } = f
     const cursor = await f.reg.changeLedger.cursor()
-    await sessions.state.markRead(sessions.serverWriter, a, aSessionId)
-    await sessions.state.setSnooze(sessions.serverWriter, a, aSessionId, null)
-    await sessions.state.setSnooze(sessions.serverWriter, b, sessionId, '2026-10-03T00:00:00.000Z')
+    await sessions.userState.markRead(sessions.serverWriter, a, aSessionId)
+    await sessions.userState.setSnooze(sessions.serverWriter, a, aSessionId, null)
+    await sessions.userState.setSnooze(
+      sessions.serverWriter,
+      b,
+      sessionId,
+      '2026-10-03T00:00:00.000Z',
+    )
     // Neither reaches the other's session: both writes are refused.
-    expect(await sessions.state.markRead(sessions.serverWriter, a, sessionId)).toBe(false)
-    expect(await sessions.state.markRead(sessions.serverWriter, b, aSessionId)).toBe(false)
+    expect(await sessions.userState.markRead(sessions.serverWriter, a, sessionId)).toBe(false)
+    expect(await sessions.userState.markRead(sessions.serverWriter, b, aSessionId)).toBe(false)
     const rows = await f.stateRows(A)
     expect(rows).toEqual([
       { userId: A, sessionId: aSessionId, readAt: new Date(NOW).toISOString(), snoozedUntil: null },
@@ -148,10 +154,10 @@ describe('S1 session companion records', () => {
       'handoffTarget',
     ])
       expect(row).not.toHaveProperty(key)
-    await sessions.state.markRead(sessions.serverWriter, b, sessionId)
+    await sessions.userState.markRead(sessions.serverWriter, b, sessionId)
     expect((await f.stateRows(B))[0]?.readAt).toBe(new Date(NOW).toISOString())
-    await sessions.state.markUnread(sessions.serverWriter, b, sessionId)
-    await sessions.state.clearSnooze(sessions.serverWriter, b, sessionId)
+    await sessions.userState.markUnread(sessions.serverWriter, b, sessionId)
+    await sessions.userState.clearSnooze(sessions.serverWriter, b, sessionId)
     // A cleared row is absent from a start-up load, which is built from the
     // tables: the client reads absence as cleared (POD-6770).
     expect(await f.stateRows(B)).toEqual([])
@@ -165,17 +171,17 @@ describe('S1 session companion records', () => {
       [a, aSessionId],
       [b, sessionId],
     ] as const) {
-      await sessions.state.markRead(sessions.serverWriter, principal, id)
-      await sessions.state.setSnooze(sessions.serverWriter, principal, id, null)
+      await sessions.userState.markRead(sessions.serverWriter, principal, id)
+      await sessions.userState.setSnooze(sessions.serverWriter, principal, id, null)
     }
-    await sessions.state.clearAllSnoozes(sessions.serverWriter, sessionId)
+    await sessions.userState.clearAllSnoozes(sessions.serverWriter, sessionId)
     expect((await f.stateRows(B)).find((row) => row.sessionId === sessionId)).toEqual({
       userId: B,
       sessionId,
       readAt: new Date(NOW).toISOString(),
     })
-    expect(await sessions.state.isSnoozed(A, aSessionId)).toBe(true)
-    await sessions.state.rearmUnreadForAll(sessions.serverWriter, sessionId)
+    expect(await sessions.userState.isSnoozed(A, aSessionId)).toBe(true)
+    await sessions.userState.rearmUnreadForAll(sessions.serverWriter, sessionId)
     // Unread again: no row, so no record in a start-up load (POD-6770).
     expect((await f.stateRows(B)).find((row) => row.sessionId === sessionId)).toBeUndefined()
     expect((await f.stateRows(A)).find((row) => row.sessionId === aSessionId)).toEqual({
@@ -188,14 +194,14 @@ describe('S1 session companion records', () => {
 
   it('a failed append rolls back the sources and personal authority row', async () => {
     const f = await fixture()
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
     const before = await f.stateRows(B)
     const cursor = await f.reg.changeLedger.cursor()
     const append = vi
       .spyOn(f.store.sync, 'appendChanges')
       .mockRejectedValueOnce(new Error('planted append failure'))
     await expect(
-      f.sessions.state.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null),
+      f.sessions.userState.setSnooze(f.sessions.serverWriter, f.b, f.sessionId, null),
     ).rejects.toThrow('planted append failure')
     append.mockRestore()
     expect(await f.stateRows(B)).toEqual(before)
@@ -205,9 +211,9 @@ describe('S1 session companion records', () => {
 
   it('boot reconciliation carries the personal rows; a cleared row is absent', async () => {
     const f = await fixture()
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.b, f.sessionId)
-    await f.sessions.state.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
-    await f.sessions.state.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.markUnread(f.sessions.serverWriter, f.b, f.sessionId)
+    await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
     await f.sessions.loadFromStore()
     // Read, then unread: no row is left, and the boot keeps no marker for it.
     expect(await f.stateRows(B)).toEqual([])
@@ -219,8 +225,8 @@ describe('S1 session companion records', () => {
   it('sessions.list checks caller visibility and keeps personal markers off shared rows', async () => {
     const f = await fixture()
     // A's markers on A's own session: they are A's alone.
-    await f.sessions.state.markRead(f.sessions.serverWriter, f.a, f.aSessionId)
-    await f.sessions.state.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
+    await f.sessions.userState.markRead(f.sessions.serverWriter, f.a, f.aSessionId)
+    await f.sessions.userState.setSnooze(f.sessions.serverWriter, f.a, f.aSessionId, null)
     const asCaller = (userId: typeof f.A, sessionState: typeof f.a) =>
       ({
         caller: { userId, sessionState },

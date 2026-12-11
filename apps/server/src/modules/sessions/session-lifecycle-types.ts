@@ -83,6 +83,12 @@ export interface SessionLifecycleDeps {
   /** Deployment-qualified durable namespace, injected by the composition root. */
   durableLabelFor(sessionId: SessionId): string
   store: SessionStore
+  /**
+   * A person's read marks and snoozes, by row (POD-8157): the api services' member, so the
+   * machine process's own writes about a session (new output, an ended turn) use the rows as
+   * a request does.
+   */
+  userState: import('./session-user-state').SessionUserState
   /** The saved readings (POD-8050): `session.activity` is a session's terminal activity. */
   savedReadings: import('../live-readings').SavedReadings
   now(): number

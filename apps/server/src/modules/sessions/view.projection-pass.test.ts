@@ -28,6 +28,7 @@ import { Session } from './session'
 import { SessionAuthz } from './session-authz'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { type SessionStatePrincipal, SessionStateService } from './session-state/service'
+import { SessionUserState } from './session-user-state'
 import { SessionView } from './view'
 
 const reader = asUserId('projection-reader')
@@ -174,19 +175,21 @@ async function fixture(count: number) {
     machineName: async () => 'Build box',
     agentLoginCondition: async () => 'logged-out' as const,
   }
+  const userState = new SessionUserState({ store, now: () => Date.now() })
   const view = new SessionView({
     records: residentRecords(sessions),
     store,
     state,
+    userState,
   })
   // Reader-scoped calls use their admitted principal; feed projection asks for no person.
   vi.spyOn(store.users, 'earliestAdmin')
-  return { store, rows, sessions, authz, state, machines, view }
+  return { store, rows, sessions, authz, state, userState, machines, view }
 }
 
 /** Frozen pre-pass wire algorithm: the oracle deliberately performs row reads. */
 async function legacyWire(s: Session, f: Awaited<ReturnType<typeof fixture>>) {
-  const overlay = await f.state.overlay(reader, s.sessionId)
+  const overlay = await f.userState.overlay(reader, s.sessionId)
   const meta = {
     ...s.toMeta(),
     readAt: overlay.readAt,
@@ -235,7 +238,7 @@ describe('one projection pass', () => {
     const f = await fixture(5)
     try {
       const prefixes = vi.spyOn(f.store.repos, 'prefixResolver')
-      const overlays = vi.spyOn(f.state, 'overlaySnapshot')
+      const overlays = vi.spyOn(f.userState, 'overlaySnapshot')
       const machines = vi.spyOn(f.store.machines, 'listMachines')
       const pass = await f.view.buildProjectionPass(f.rows)
       const rows = f.rows.map((row) => f.view.wire(row, pass))

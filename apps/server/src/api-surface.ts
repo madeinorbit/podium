@@ -50,7 +50,7 @@ export interface SurfaceRow {
 
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
- * session's name. Add a row here in the commit that converts it; a write's inputs go in
+ * session's name, POD-8157 a person's read mark and snooze. Add a row here in the commit that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
 export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
@@ -58,6 +58,18 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:sessions.rename',
   'sync:sessions.rename',
   'sync:sessions.title',
+  // A person's read mark and snooze, by row (POD-8157).
+  'trpc:sessions.markRead',
+  'trpc:sessions.markUnread',
+  'trpc:snoozes.set',
+  'trpc:snoozes.clear',
+  'trpc:snoozes.list',
+  'sync:sessions.markRead',
+  'sync:sessions.markUnread',
+  'sync:snoozes.set',
+  'sync:snoozes.clear',
+  'sync:records.sessionUserState.edit',
+  'sync:records.sessionUserState.remove',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -81,7 +93,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // By row, with no session object, in every process (POD-8186).
     [['rename'], A],
     [['setArchived', 'setWorkState', 'dismissOffer'], spec('b', 'POD-8156')],
-    [['markRead', 'markUnread'], spec('b', 'POD-8157')],
+    // A person's read mark, by row, in every process (POD-8157).
+    [['markRead', 'markUnread'], A],
     [['stop', 'hibernate', 'resurrect'], spec('b', 'POD-8158')],
     [['kill'], spec('c', 'POD-8066')],
     [['create', 'resume', 'continue', 'switchCredential'], spec('c', 'POD-8161', 'POD-8068')],
@@ -96,7 +109,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['concurrencyHistory'], spec('b', 'POD-8049')],
     [['activityHistory'], A],
   ]),
-  ...procedures('snoozes', [[['set', 'clear', 'list'], spec('b', 'POD-8157')]]),
+  // A person's snooze, by row, in every process (POD-8157).
+  ...procedures('snoozes', [[['set', 'clear', 'list'], A]]),
   ...procedures('sync', [[['submit'], spec('b', 'POD-8158')]]),
   ...procedures('messages', [
     [['send', 'reply', 'cancel'], spec('c', 'POD-8062')],
@@ -352,8 +366,9 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['records.pin.remove', A],
   ['records.session.edit', spec('b', 'POD-8158')],
   ['records.session.remove', spec('c', 'POD-8066')],
-  ['records.sessionUserState.edit', spec('b', 'POD-8157')],
-  ['records.sessionUserState.remove', spec('b', 'POD-8157')],
+  // By row, in every process (POD-8157).
+  ['records.sessionUserState.edit', A],
+  ['records.sessionUserState.remove', A],
   ['records.subscription.edit', A],
   ['records.subscription.remove', A],
   ['records.tabOrder.edit', A],

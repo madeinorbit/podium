@@ -118,6 +118,7 @@ import type { SessionStart } from './session-start'
 import { SessionStateRegistry } from './session-state/registry'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionTeardown } from './session-teardown'
+import type { SessionUserState } from './session-user-state'
 import { wireSessionLifecycle } from './session-wiring'
 import type { SessionListCaller, SessionView } from './view'
 import type { SessionWorkspace } from './workspace'
@@ -246,8 +247,11 @@ export class SessionLifecycle {
   private readonly rpc!: DaemonRpcService
   private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
     this.machines.toPtyInput(machineId, input)
-  /** Durable viewer/shared-surface state, isolated behind explicit ports. */
+  /** The live half of the viewer state (priorities, held and watched) and the shared
+   *  session facts, isolated behind explicit ports. */
   readonly state!: SessionStateService
+  /** A person's read marks and snoozes, by row (POD-8157): the api services' member. */
+  readonly userState!: SessionUserState
   /** Backend auto-continue loop — re-arms retryable errored agents. */
   private readonly autoContinue!: AutoContinueController
   private readonly autoContinueSettings!: import('./settings-refresh').AutoContinueSettingsRefresh
@@ -617,18 +621,15 @@ export class SessionLifecycle {
   // here: authority/feed identity (packages/sync/src/feed), the change envelope's
   // origin/causation/mutation identity (packages/model/src/provenance), and the
   // reserved node-peer capabilities (packages/protocol/src/handshake).
+  // A person's rows (POD-8157): no lease, no resident session.
   setSnooze(
     writer: SessionWriter,
     input: { userId: UserId; sessionId: SessionId; until: string | null },
   ): Promise<void> {
-    return this.leased(input.sessionId, 'setSnooze', () =>
-      this.sessionMetaOps.setSnooze(writer, input),
-    )
+    return this.sessionMetaOps.setSnooze(writer, input)
   }
   clearSnooze(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'clearSnooze', () =>
-      this.sessionMetaOps.clearSnooze(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.clearSnooze(writer, userId, sessionId)
   }
   /**
    * SPELLED OUT, NOT `(...args: any[]): any` [POD-3507].
@@ -771,6 +772,7 @@ export class SessionLifecycle {
       {
         sessions: this,
         state: this.state,
+        userState: this.userState,
         mutations: this.mutations,
       },
       this.deps.writers.live,
@@ -805,18 +807,15 @@ export class SessionLifecycle {
       this.sessionMetaOps.tryAutoArchiveStoppedObserved(...args),
     )
   }
+  // A person's rows, not the session's (POD-8157): no lease, no resident session.
   markSessionRead(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'markRead', () =>
-      this.sessionMetaOps.markSessionRead(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.markSessionRead(writer, userId, sessionId)
   }
   markSessionUnread(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.leased(sessionId, 'markUnread', () =>
-      this.sessionMetaOps.markSessionUnread(writer, userId, sessionId),
-    )
+    return this.sessionMetaOps.markSessionUnread(writer, userId, sessionId)
   }
   private async rearmUnread(writer: SessionWriter, sessionId: SessionId): Promise<void> {
-    await this.state.rearmUnreadForAll(writer, sessionId)
+    await this.userState.rearmUnreadForAll(writer, sessionId)
   }
   setSessionIssueId(...args: Parameters<SessionMetaOps['setSessionIssueId']>): Promise<void> {
     return this.leased(args[1], 'setSessionIssueId', () =>

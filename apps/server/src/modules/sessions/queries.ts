@@ -183,5 +183,9 @@ const noInput = z.object({}).passthrough().optional()
 /** PER-USER STATE (POD-380): the CALLER's, not the instance's. Pins and tab
  *  orders are synced records since POD-6673 and have no request. */
 export const SNOOZE_QUERIES = {
-  list: q(noInput, async (s) => await s.modules.sessions.state.listSnoozes(s.caller.sessionState)),
+  // By row, in every process (POD-8157): the api services' `SessionUserState`.
+  list: q(
+    noInput,
+    async (s) => await s.services.sessionUserState.listSnoozes(s.caller.sessionState),
+  ),
 } as const

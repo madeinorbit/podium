@@ -479,6 +479,12 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       op: 'seed',
       row: { sessionId, machineId: daemon.machineId, status: 'live' },
     })
+    // Its owner is the person the harness signs in: the per-person rows are theirs (POD-8157).
+    const seeded = (await world.sessionRow(M, { op: 'read', sessionId })) as {
+      ownerUserId?: string
+    } | null
+    if (!seeded?.ownerUserId) throw new Error('the seeded session has no owner')
+    const userId = seeded.ownerUserId
     const cookie = world.route(A).clientHeaders.cookie
     if (cookie === undefined) throw new Error('the api process signed nobody in')
     const workspaceId = world.route(A).workspaceId
@@ -499,7 +505,12 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     sockets.push(await world.connectDaemon(M, daemon))
     sockets.push(await reference.connectDaemon(0, daemon))
 
-    const fixtures: ApiAloneFixtures = { workspaceId, machineId: daemon.machineId, sessionId }
+    const fixtures: ApiAloneFixtures = {
+      workspaceId,
+      machineId: daemon.machineId,
+      sessionId,
+      userId,
+    }
     const ref = reference
     const a: ApiAloneProcess = {
       name: 'A',

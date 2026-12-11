@@ -153,6 +153,7 @@ async function twoUserOracle() {
     {
       sessions: o.reg.modules.sessions,
       state: o.reg.modules.sessions.state,
+      userState: o.reg.modules.sessions.userState,
 
       mutations: o.reg.modules.mutations,
     },

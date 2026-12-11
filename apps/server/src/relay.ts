@@ -2273,6 +2273,8 @@ export class SessionRegistry {
       durableLabelFor: (sessionId) => durableSessionLabel(sessionId, instanceId),
       ...(options.sessionResidency ? { residency: options.sessionResidency } : {}),
       store: this.store,
+      // A person's read marks and snoozes, by row: the api services' (POD-8157).
+      userState: data.services.sessionUserState,
       now: () => this.now(),
       bus: this.bus,
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),

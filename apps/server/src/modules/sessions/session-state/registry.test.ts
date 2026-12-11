@@ -67,7 +67,7 @@ async function fixture() {
     {
       sessions: reg.modules.sessions,
       state: reg.modules.sessions.state,
-
+      userState: reg.modules.sessions.userState,
       mutations: reg.modules.mutations,
     },
     reg.modules.sessions.serverWriter,
@@ -259,10 +259,10 @@ describe('per-user writes are SELF-SCOPED', () => {
     const stranger = asUser(BOB, 'self')
     const missing = asSessionId('00000000-0000-4000-8000-000000000000')
 
-    expect(await reg.modules.sessions.state.readOverlay(stranger, sessionId)).toEqual(
-      await reg.modules.sessions.state.readOverlay(stranger, missing),
+    expect(await reg.modules.sessions.userState.readOverlay(stranger, sessionId)).toEqual(
+      await reg.modules.sessions.userState.readOverlay(stranger, missing),
     )
-    expect(await reg.modules.sessions.state.readOverlay(stranger, sessionId)).toEqual({
+    expect(await reg.modules.sessions.userState.readOverlay(stranger, sessionId)).toEqual({
       kind: 'absent',
     })
   })
@@ -584,7 +584,7 @@ describe('the composer draft rejects a stale revision instead of overwriting', (
       {
         sessions: reg.modules.sessions,
         state: reg.modules.sessions.state,
-
+        userState: reg.modules.sessions.userState,
         mutations: reg.modules.mutations,
       },
       reg.modules.sessions.serverWriter,

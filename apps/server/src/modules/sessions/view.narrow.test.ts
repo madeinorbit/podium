@@ -16,6 +16,7 @@ import {
   asUserId,
   firstAdminMemberId,
   type IssueId,
+  NO_SESSION_USER_STATE,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -101,6 +102,7 @@ function viewOver(sessions: Session[], hidden: Set<string> = new Set()) {
       overlaySnapshot: async () => new Map(),
       overlay: () => ({}),
     } as unknown as SessionViewPorts['state'],
+    userState: { overlay: async () => NO_SESSION_USER_STATE },
   }
   return { view: new SessionView(ports), canReadCalls, ports }
 }
@@ -327,6 +329,7 @@ describe('displayRef implies the parts it is formatted from [POD-3857]', () => {
         overlaySnapshot: async () => new Map(),
         overlay: async () => ({}),
       } as unknown as SessionViewPorts['state'],
+      userState: { overlay: async () => NO_SESSION_USER_STATE },
     }
     const view = new SessionView(ports)
     return view.wire(row, await view.buildProjectionPass([row]))
@@ -656,6 +659,7 @@ describe('SessionView visibility is awaited [POD-3534]', () => {
         overlaySnapshot: async () => new Map(),
         overlay: async () => ({}),
       } as unknown as SessionViewPorts['state'],
+      userState: { overlay: async () => NO_SESSION_USER_STATE },
     }
     return { view: new SessionView(ports), perSessionGrantReads }
   }

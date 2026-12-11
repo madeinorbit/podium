@@ -9,9 +9,10 @@
  * envelope's dedup: a second `apply` under the same mutationId, inside the entry
  * point's, would wait on itself.
  *
- *  - SESSION STATE (`session-state/registry.ts`): pins, tab order, snoozes, read
- *    marks, archive, work state, offer dismissal. The target is everything that
- *    envelope checks before `authorize`.
+ *  - SESSION STATE (`session-state/registry.ts`): archive, work state, offer
+ *    dismissal. The target is everything that envelope checks before `authorize`.
+ *    Snoozes and read marks are rows of the person, registered by the api services
+ *    (`session-user-state-sync-write.ts`, POD-8157).
  *  - RENAME (`rename-target-path.ts`, POD-351's target path): the owned target
  *    and the live delegation ceiling. A rename the precedence rule refuses
  *    (SP-eb60) is a definitive `conflict`.
@@ -61,6 +62,7 @@ import {
 } from './command-plane'
 import type { SessionWriter } from './lifecycle'
 import {
+  SESSION_USER_STATE_COMMANDS,
   type SessionStateDeps,
   sessionStateCommandForSync,
   sessionStatePrincipalFor,
@@ -351,7 +353,14 @@ export function registerSessionCommands(
   registry: SyncWriteRegistry,
   deps: SessionSyncWriteDeps,
 ): void {
-  registerSessionState(registry, deps, QUEUED_SESSION_STATE_COMMANDS)
+  // A person's read mark and snooze are the api services' (POD-8157,
+  // `session-user-state-sync-write.ts`): registered there, in every process.
+  const perPerson: readonly string[] = SESSION_USER_STATE_COMMANDS
+  registerSessionState(
+    registry,
+    deps,
+    QUEUED_SESSION_STATE_COMMANDS.filter((name) => !perPerson.includes(name)),
+  )
   registerSends(registry, deps)
 }
 

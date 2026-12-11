@@ -40,6 +40,7 @@ import type { SessionStartPorts } from './session-start'
 import type { SessionStateRegistry } from './session-state/registry'
 import type { SessionStateService } from './session-state/service'
 import { ownedSessions, type SessionTeardown } from './session-teardown'
+import type { SessionUserState } from './session-user-state'
 import type { SessionView } from './view'
 
 const log = createLogger('server:sessions:meta')
@@ -57,16 +58,11 @@ export interface SessionMetaOpsPorts {
   >
   sessionTeardown: Pick<SessionTeardown, 'tryAutoArchiveStoppedObserved'>
   sessions: Map<SessionId, Session>
-  state: Pick<
-    SessionStateService,
-    | 'setSnooze'
-    | 'clearSnooze'
-    | 'markRead'
-    | 'markUnread'
-    | 'setWorkState'
-    | 'setConcertmaster'
-    | 'setArchived'
-    | 'clearAllSnoozes'
+  state: Pick<SessionStateService, 'setWorkState' | 'setConcertmaster' | 'setArchived'>
+  /** A person's read marks and snoozes, by row (POD-8157). */
+  userState: Pick<
+    SessionUserState,
+    'markRead' | 'markUnread' | 'setSnooze' | 'clearSnooze' | 'clearAllSnoozes'
   >
   store: SessionStore
   toPtyInput: MachinesService['toPtyInput']
@@ -248,7 +244,7 @@ export class SessionMetaOps {
       until: string | null
     },
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .setSnooze(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
@@ -259,7 +255,7 @@ export class SessionMetaOps {
   }
 
   async clearSnooze(writer: SessionWriter, userId: UserId, sessionId: SessionId): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .clearSnooze(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
@@ -285,7 +281,7 @@ export class SessionMetaOps {
     userId: UserId,
     sessionId: SessionId,
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .markRead(writer, await this.ports.view.principalForTrustedUser(asUserId(userId)), sessionId)
       .then(() => undefined)
   }
@@ -299,7 +295,7 @@ export class SessionMetaOps {
     userId: UserId,
     sessionId: SessionId,
   ): Promise<void> {
-    return this.ports.state
+    return this.ports.userState
       .markUnread(
         writer,
         await this.ports.view.principalForTrustedUser(asUserId(userId)),
@@ -539,7 +535,7 @@ export class SessionMetaOps {
   ): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return
-    await this.ports.state.clearAllSnoozes(writer, sessionId)
+    await this.ports.userState.clearAllSnoozes(writer, sessionId)
     // A PERSON sending into the session moves the conversation past the offer.
     // Mail delivery, a cron/automation wake or an auto-continue is not a person
     // — it must leave a standing offer for the human who has not seen it yet

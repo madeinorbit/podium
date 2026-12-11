@@ -25,7 +25,6 @@ import { registerIssueUserStateRecord } from './issue-user-state-record'
 import { registerMachineRecord } from './machine-record'
 import { registerRetiredCursor } from './retired-cursor'
 import { registerSessionLifecycleRecord } from './session-lifecycle-record'
-import { registerSessionUserStateRecord } from './session-user-state-record'
 
 export interface RecordCommandDeps {
   /** The composed modules, read per call (composed after the entry point). */
@@ -39,7 +38,6 @@ export interface RecordCommandDeps {
 export function registerRecordCommands(registry: SyncWriteRegistry, deps: RecordCommandDeps): void {
   registerRetiredCursor(registry)
   registerIssueRecord(registry, deps)
-  registerSessionUserStateRecord(registry, deps)
   registerIssueUserStateRecord(registry, deps)
   registerSessionLifecycleRecord(registry, deps)
   registerUserRecords(registry, {

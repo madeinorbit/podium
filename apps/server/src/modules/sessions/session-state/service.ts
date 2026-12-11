@@ -7,8 +7,10 @@
  * module owns durable state around a session and keeps its three subjects
  * explicit:
  *
- * - viewer state (`readAt`, snooze, pins, tab order), keyed by the calling
- *   principal's HUMAN user id and never shared;
+ * - viewer state, keyed by the calling principal's HUMAN user id and never
+ *   shared: the read mark and the snooze are rows, written by `SessionUserState`
+ *   (`session-user-state.ts`, POD-8157) with no session object; pins and tab
+ *   order are synced records; what stays here is who may read a session;
  * - shared session facts (`archived`, `workState`), one owner/grant-governed
  *   value visible to every authorized viewer;
  * - the shared composer document, deliberately NOT keyed by user. Its stored
@@ -40,7 +42,6 @@ import {
   type IssueId,
   type MachineId,
   type SessionId,
-  type SessionUserOverlay,
   type UserId,
   type WorkState,
   type WorkspaceId,
@@ -50,13 +51,12 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { actsInOrReport } from '../../../command-principal'
 import type { ClientConn } from '../../../gateway/client-registry'
 import { mayReachPrivate } from '../../../issue-authz'
-import type { SessionStore, SnoozeMap } from '../../../store'
+import type { SessionStore } from '../../../store'
 import type { StoredDraftDoc } from '../../../store/sessions'
 import type { Session, SessionDurableState } from '../session'
 
 const log = createLogger('server:sessions')
 
-import type { WriteScope } from '@podium/sync'
 import type { SessionWriter } from '../session-lifecycle-types'
 
 export interface SessionStatePrincipal {
@@ -157,14 +157,6 @@ export interface SessionStatePorts {
     memo: SessionOwnerMemo,
     sessionIds: readonly SessionId[],
   ) => Promise<void>
-  /** Persist one session and an optional satellite-row write atomically. The
-   *  session's own durable fields are UNCHANGED by this write — one that changes
-   *  them goes through {@link mutateSession}. */
-  readonly persistSession: (
-    writer: SessionWriter,
-    sessionId: SessionId,
-    additionalWrite?: (scope: WriteScope) => void | Promise<void>,
-  ) => Promise<void>
   /** Shared session-field mutation through the host's canonical metadata seam
    *  — the funnel span and the broadcast that makes it visible. */
   readonly mutateSession: (
@@ -174,7 +166,6 @@ export interface SessionStatePorts {
   ) => Promise<void>
   /** The draft tag a composer's live edits write (`sessions.live`, POD-6601). */
   readonly liveWriter: SessionWriter
-  readonly broadcastSessions: () => void
   readonly broadcastToClients: (
     message: LiveServerMessage,
     options?: {
@@ -196,11 +187,6 @@ export interface SessionStatePorts {
   /** Lifecycle owns process parking and issue cleanup after archive. */
   readonly onArchived: (writer: SessionWriter, sessionId: SessionId) => Promise<void>
 }
-
-export type SessionStateReadResult<T> =
-  | { readonly kind: 'found'; readonly value: T }
-  /** Invisible and nonexistent intentionally collapse to the same result. */
-  | { readonly kind: 'absent' }
 
 export class SessionStateService {
   private readonly lastPriority = new Map<SessionId, string>()
@@ -314,197 +300,6 @@ export class SessionStateService {
       if (await this.ports.sessionOwner({ sessionId, memo })) found.add(sessionId)
     }
     return found
-  }
-
-  /**
-   * Projection overlay for a caller already proven able to see the session:
-   * the reader's own read marker and snooze, read from the database
-   * (POD-6160; there is no per-user cache to drop on every write).
-   */
-  async overlay(userId: UserId, sessionId: SessionId): Promise<SessionUserOverlay> {
-    return (
-      (await this.overlaySnapshot(userId, [sessionId])).get(sessionId) ?? {
-        readAt: null,
-        snoozedUntil: undefined,
-      }
-    )
-  }
-
-  /** One reader's overlays of a set of sessions, read together; the returned
-   *  overlays have no service access. */
-  async overlaySnapshot(
-    userId: UserId,
-    sessionIds: readonly SessionId[],
-  ): Promise<ReadonlyMap<SessionId, SessionUserOverlay>> {
-    const rows = await this.ports.store.sessions.userStateOf(userId, sessionIds)
-    return new Map(
-      sessionIds.map((id) => {
-        const row = rows.get(id)
-        return [
-          id,
-          {
-            readAt: row?.readAt ?? null,
-            snoozedUntil: row && 'snoozedUntil' in row ? row.snoozedUntil : undefined,
-          },
-        ]
-      }),
-    )
-  }
-
-  async readOverlay(
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-  ): Promise<SessionStateReadResult<SessionUserOverlay>> {
-    if (!(await this.canReadSession(principal, sessionId))) return { kind: 'absent' }
-    return { kind: 'found', value: await this.overlay(principal.userId, sessionId) }
-  }
-
-  async isSnoozed(userId: UserId, sessionId: SessionId): Promise<boolean> {
-    return (await this.overlay(userId, sessionId)).snoozedUntil !== undefined
-  }
-
-  private async persistPerUser(
-    writer: SessionWriter,
-    sessionId: SessionId,
-    write: (scope: WriteScope) => void | Promise<void>,
-  ): Promise<boolean> {
-    if (!this.ports.getSession(sessionId)) return false
-    await this.ports.persistSession(writer, sessionId, async (scope) => {
-      await write(scope)
-    })
-    this.ports.broadcastSessions()
-    return true
-  }
-
-  async markRead(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-    observedAt?: string,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    const previous = await this.ports.store.sessions.getReadAt(principal.userId, sessionId)
-    const now = new Date(this.ports.now()).toISOString()
-    const activity = this.ports.getSession(sessionId)?.lastActiveAt
-    // Preserve post-read grace for quiet historical sessions. A delayed receipt
-    // cannot advance past activity that arrived after the observation.
-    const readAt =
-      !observedAt || (activity && activity <= observedAt && now > observedAt) ? now : observedAt
-    if (previous && previous >= readAt) return true
-    return this.persistPerUser(
-      writer,
-      sessionId,
-      async (scope) =>
-        await this.ports.store.sessions.markSessionRead(scope, principal.userId, sessionId, readAt),
-    )
-  }
-
-  async markUnread(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    return this.persistPerUser(
-      writer,
-      sessionId,
-      async (scope) =>
-        await this.ports.store.sessions.markSessionUnread(scope, principal.userId, sessionId),
-    )
-  }
-
-  /**
-   * Set the caller's read mark to exactly this value (null marks the session
-   * unread): the generic record edit (ADR 12 D3, `modules/records`), where the
-   * patch the device shows IS the value written. `markRead`'s receipt rules
-   * (covering activity, post-read grace) belong to that command, not to a
-   * plain edit. False when the session is gone or not the caller's to read.
-   */
-  async setReadAt(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-    readAt: string | null,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    const store = this.ports.store.sessions
-    return this.persistPerUser(writer, sessionId, async (scope) =>
-      readAt === null
-        ? await store.markSessionUnread(scope, principal.userId, sessionId)
-        : await store.markSessionRead(scope, principal.userId, sessionId, readAt),
-    )
-  }
-
-  /** Forget the caller's own state on this session (read mark and snooze) in one
-   *  write: the generic record remove. */
-  async clearUserState(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    const store = this.ports.store.sessions
-    return this.persistPerUser(writer, sessionId, async (scope) => {
-      await store.markSessionUnread(scope, principal.userId, sessionId)
-      await store.clearSnooze(scope, principal.userId, sessionId)
-    })
-  }
-
-  async rearmUnreadForAll(writer: SessionWriter, sessionId: SessionId): Promise<void> {
-    if (!this.ports.getSession(sessionId)) return
-    await this.ports.persistSession(writer, sessionId, async (scope) => {
-      await this.ports.store.sessions.clearAllReadAt(scope, sessionId)
-    })
-    this.ports.broadcastSessions()
-  }
-
-  async setSnooze(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-    until: string | null,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    return this.persistPerUser(
-      writer,
-      sessionId,
-      async (scope) =>
-        await this.ports.store.sessions.setSnooze(scope, principal.userId, sessionId, until),
-    )
-  }
-
-  async clearSnooze(
-    writer: SessionWriter,
-    principal: SessionStatePrincipal,
-    sessionId: SessionId,
-  ): Promise<boolean> {
-    if (!(await this.canReadSession(principal, sessionId))) return false
-    return this.persistPerUser(
-      writer,
-      sessionId,
-      async (scope) =>
-        await this.ports.store.sessions.clearSnooze(scope, principal.userId, sessionId),
-    )
-  }
-
-  /** Shared session activity invalidates every viewer's snooze independently. */
-  async clearAllSnoozes(writer: SessionWriter, sessionId: SessionId): Promise<void> {
-    if (!this.ports.getSession(sessionId)) return
-    if (!(await this.ports.store.sessions.hasAnySnooze(sessionId))) return
-    await this.ports.persistSession(writer, sessionId, async (scope) => {
-      await this.ports.store.sessions.clearAllSnoozes(scope, sessionId)
-    })
-    this.ports.broadcastSessions()
-  }
-
-  async listSnoozes(principal: SessionStatePrincipal): Promise<SnoozeMap> {
-    const rows = await this.ports.store.sessions.listSnoozes(principal.userId)
-    const visible: SnoozeMap = {}
-    for (const [rawId, until] of Object.entries(rows)) {
-      const sessionId = rawId as SessionId
-      if (await this.canReadSession(principal, sessionId)) visible[sessionId] = until
-    }
-    return visible
   }
 
   // -------------------------------------------------------------------------
