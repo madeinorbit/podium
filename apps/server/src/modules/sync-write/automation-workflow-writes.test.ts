@@ -30,7 +30,6 @@ import { seedRows } from '../../test-support/seed-rows'
 import { storeSql } from '../../test-support/store-sql'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { workflowRelayWrite } from '../workflows/rpc'
-import type { WorkflowServiceDeps } from '../workflows/service'
 import { appliedReply, envelope, expectAppliedOnPath, rowsOf, submit } from './outbox-test-support'
 
 afterEach(() => disposeOracles())
@@ -503,12 +502,12 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       await o.reg.modules.sessions.capabilityForSession(worker),
       { parentSessionOf: async () => undefined, onBehalfOfFor: async () => firstAdminMemberId() },
     )
-    const deps = (o.reg.modules.workflows as unknown as { deps: WorkflowServiceDeps }).deps
-    const notify = vi.spyOn(deps, 'notifyCoordinator' as never) as unknown as ReturnType<
-      typeof vi.fn
-    >
-    notify.mockResolvedValue(undefined)
-    return { run, principal, notify }
+    // The coordinator's notices, as saved: a message row each (POD-8188).
+    const notices = async () =>
+      (await o.store.messages.listMessagesFor({ kind: 'session', id: coordinator })).filter((m) =>
+        m.body.startsWith('Workflow step'),
+      )
+    return { run, principal, notices }
   }
 
   const checkpoint = (runId: string) => ({
@@ -518,9 +517,9 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     summary: 'built',
   })
 
-  it('a rolled-back checkpoint sends no notice; a committed one sends exactly one', async () => {
+  it('a rolled-back checkpoint saves no notice; a committed one saves exactly one', async () => {
     const o = await makeOracle()
-    const { run, principal, notify } = await runWithWorker(o)
+    const { run, principal, notices } = await runWithWorker(o)
     const next = vi
       .spyOn(o.reg.modules.workflows, 'nextPacket')
       .mockRejectedValueOnce(new Error('forced failure after the notice was registered'))
@@ -529,7 +528,8 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       submitAs(o, principal, 'workflows.checkpoint', checkpoint(run.id), 'mut_cp_fail', 'relay'),
     ).rejects.toThrow('forced failure')
     await o.reg.modules.sessions.flushBroadcasts()
-    expect(notify).not.toHaveBeenCalled()
+    // The notice was saved in the checkpoint's transaction, and rolled back with it.
+    expect(await notices()).toEqual([])
     const untouched = await o.store.workflows.getRunSteps(run.id)
     expect(untouched.find((s) => s.stepId === 'build')?.status).not.toBe('complete')
 
@@ -543,8 +543,9 @@ describe("a worker's checkpoint and its coordinator notice", () => {
       'relay',
     )
     expect(appliedReply(reply).result).toMatchObject({ message: 'Step complete. Next: Ship' })
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1))
-    expect(notify.mock.calls[0]?.[0]).toBe(run.coordinatorSessionId)
+    // Saved with the checkpoint's commit: no after-commit step to wait for.
+    expect(await notices()).toHaveLength(1)
+    expect((await notices())[0]?.toId).toBe(run.coordinatorSessionId)
 
     // The replay answers the recorded packet and sends nothing more.
     const replay = await submitAs(
@@ -557,12 +558,12 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     )
     expect(appliedReply(replay).replayed).toBe(true)
     await o.reg.modules.sessions.flushBroadcasts()
-    expect(notify).toHaveBeenCalledTimes(1)
+    expect(await notices()).toHaveLength(1)
   })
 
   it("an older CLI's relay call goes onto the entry point as the relay", async () => {
     const o = await makeOracle()
-    const { run, principal, notify } = await runWithWorker(o)
+    const { run, principal, notices } = await runWithWorker(o)
     const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
     const write = workflowRelayWrite(o.reg.modules.syncWrite, async () => principal, false)
 
@@ -571,7 +572,7 @@ describe("a worker's checkpoint and its coordinator notice", () => {
     expect(
       entry.mock.calls.map(([env, , transport]) => [env.command, env.mutationId, transport]),
     ).toEqual([['workflows.checkpoint', mutationId, 'relay']])
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1))
+    expect(await notices()).toHaveLength(1)
 
     // Not the coordinator: refused by the handler, in its words, as before.
     await expect(write('skip', { runId: run.id, stepId: 'ship', reason: 'no' })).rejects.toThrow(

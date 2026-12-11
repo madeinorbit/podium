@@ -262,15 +262,6 @@ export interface WorkflowHandlerContext {
    * POD-730's oracle, which is the one thing that must not happen.
    */
   engine: WorkflowEngine
-  /**
-   * Run work outside the database once the command's write has committed, and
-   * never if it rolls back. Through the sync write entry point this is the
-   * unit of work's own `afterCommit` (POD-6418), which also runs the step
-   * outside the write's provenance: a coordinator notice is not part of the
-   * checkpoint the receipt covers. Absent on the other doors (the approval
-   * broker's server ops), which fall back to the store's post-commit hook.
-   */
-  afterCommit?: (step: () => void | Promise<void>, label: string) => void
 }
 
 // ---------------------------------------------------------------------------

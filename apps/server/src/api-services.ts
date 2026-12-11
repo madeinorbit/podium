@@ -1105,18 +1105,29 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
       repoIdForPath: async (path) => await store.repos.resolveRepoIdForPath(path),
       agentProfile: async (ref) => await agentProfiles.find(ref),
       changes: writes.system('feed.workflows'),
+      // Saved in the checkpoint's transaction, in a savepoint of its own (POD-8188): a notice
+      // that cannot be saved is logged and leaves the checkpoint applied, as before.
       notifyCoordinator: async (sessionId, text) => {
-        await messages.send(
-          writes.system('messages.server'),
-          { kind: 'system', name: 'workflow' },
-          {
-            to: { kind: 'session', id: sessionId },
-            body: text,
-            kind: 'notification',
-            urgency: 'fyi',
-            lifecycle: 'wait',
-          },
-        )
+        try {
+          await store.transact(
+            async () =>
+              await messages.sendInTransaction(
+                writes.system('messages.server'),
+                { kind: 'system', name: 'workflow' },
+                {
+                  to: { kind: 'session', id: sessionId },
+                  body: text,
+                  kind: 'notification',
+                  urgency: 'fyi',
+                  lifecycle: 'wait',
+                },
+              ),
+          )
+        } catch (err) {
+          // An open port is no outcome of the notice: the checkpoint answers 503 with it.
+          if (err instanceof MachineRoleRequired) throw err
+          log.warn('workflow coordinator notice not saved', { err, sessionId })
+        }
       },
     },
     {

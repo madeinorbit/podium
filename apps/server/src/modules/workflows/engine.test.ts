@@ -3847,7 +3847,7 @@ describe('POD-730 workflow mutation characterization', () => {
       }
     })
 
-    it('nothing about a run is volatile: notifyCoordinator is the ONLY out-of-band effect and it is fire-and-forget', async () => {
+    it('nothing about a run is volatile: notifyCoordinator is its ONLY effect outside the workflow tables', async () => {
       const path = join(dir, 'volatile.sqlite')
       const before = await makeHarness(path)
       const { run } = await twoStepRun(before)
@@ -3870,9 +3870,10 @@ describe('POD-730 workflow mutation characterization', () => {
 
       const after = await makeHarness(path)
       try {
-        // the coordinator notice is NOT persisted and NOT replayed. A
-        // restart between the checkpoint and the coordinator reading its inbox
-        // loses the nudge; only the blocked STATE survives.
+        // The notice is the dep's: this harness keeps it in memory, so a reopen
+        // does not replay it. The server saves it as a message row in the
+        // checkpoint's own transaction (POD-8188, `api-services.ts`), so there it
+        // survives a restart with the step it reports.
         expect(after.notices).toEqual([])
         // The "ONLY" in this test's name, actually checked: a full run wrote
         // nothing to either broadcast table, so there is no client fan-out to
@@ -3891,12 +3892,12 @@ describe('POD-730 workflow mutation characterization', () => {
 })
 
 /**
- * `notifyCoordinator` is a `void`-typed dep wired at the composition root to
- * `messagesSvc.send`, which opens its own store transaction. `advances.ts` calls
- * it unawaited from the checkpoint tail, so under the async executor that
- * transaction JOINS whatever span the checkpoint is running inside, as a
- * savepoint: the span's next statement is refused and the savepoint dies orphaned
- * when the span closes [POD-3806]. Same shape as the lock bug (POD-3802).
+ * `notifyCoordinator` is wired at the composition root to the message service's
+ * `sendInTransaction`, inside a store transaction of its own, which JOINS the
+ * checkpoint's span as a savepoint. Called unawaited, the span's next statement
+ * was refused and the savepoint died orphaned when the span closed [POD-3806].
+ * `advances.ts` awaits it (POD-8188): the savepoint closes before the next
+ * statement, and the notice commits with the checkpoint.
  */
 describe('WorkflowService under the async store (POD-3806)', () => {
   it('the coordinator notice does not break the span the checkpoint runs in', async () => {

@@ -127,11 +127,10 @@ export interface WorkflowServiceDeps {
   /** An agent profile by id or name (POD-6114); a run pins what this returns. */
   agentProfile(ref: string): Promise<AgentProfileWire | null>
   /**
-   * Out-of-band nudge to the run's coordinator. PROMISE-TYPED BECAUSE IT WRITES
-   * THE STORE [POD-3820]: the composition root wires it to `messagesSvc.send`,
-   * which opens its own transaction. Typed `=> void` that wiring compiled and
-   * the promise was dropped inside the checkpoint's span — the POD-3802 shape.
-   * The honest type forces the `afterCommit` hand-off in `advances.ts`.
+   * A notice to the run's coordinator, saved IN THE CALLER'S TRANSACTION (POD-8188): the
+   * composition root wires it to the message service's `sendInTransaction`, so the notice
+   * commits with the checkpoint that caused it. PROMISE-TYPED BECAUSE IT WRITES THE STORE
+   * [POD-3820]: `advances.ts` awaits it, so its savepoint closes inside the checkpoint's span.
    */
   notifyCoordinator?(sessionId: SessionId, text: string): Promise<void>
   /**
@@ -807,7 +806,7 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
     proc: N,
     rawInput: unknown,
-    opts: Pick<WorkflowHandlerContext, 'afterCommit'> & {
+    opts: {
       /** The command's writer: the operation's rows and their change entries
        *  commit on it (POD-6676). Absent: the service's own. */
       writer?: WorkflowChangeWriter
@@ -818,7 +817,6 @@ export class WorkflowService implements WorkflowEngine {
       deps: this.deps,
       access: this.access,
       engine: this,
-      ...(opts.afterCommit !== undefined ? { afterCommit: opts.afterCommit } : {}),
     }
     return this.committed(
       opts.writer,
@@ -840,14 +838,12 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
     input: { targetKind: WorkflowBindingTarget; targetId: string; revisionId: string },
     writer?: WorkflowChangeWriter,
-    afterCommit?: WorkflowHandlerContext['afterCommit'],
   ): Promise<WorkflowBindingWire> {
     const ctx: WorkflowHandlerContext = {
       caller,
       deps: this.deps,
       access: this.access,
       engine: this,
-      ...(afterCommit !== undefined ? { afterCommit } : {}),
     }
     return await this.committed(writer, async () => await assignHandler(ctx, input))
   }

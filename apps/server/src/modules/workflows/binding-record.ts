@@ -69,11 +69,7 @@ export function registerWorkflowBindingRecord(
       const caller = await callerOf(ctx, deps.roleOf)
       if (caller === undefined) throw new SyncWriteRefused({ kind: 'target-not-found' })
       try {
-        await deps
-          .modules()
-          .workflows.assign(caller, { ...key, revisionId }, ctx.ledger, (step, label) =>
-            ctx.afterCommit(step, label),
-          )
+        await deps.modules().workflows.assign(caller, { ...key, revisionId }, ctx.ledger)
       } catch (error) {
         const refusal = workflowRefusalOf(error)
         if (refusal !== undefined) throw new SyncWriteRefused(refusal, { cause: error })

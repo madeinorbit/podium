@@ -17,10 +17,9 @@
  * and an invisible one), because callers read them: the workflow CLI turns
  * "approval required" into an approval request.
  *
- * WORK OUTSIDE THE DATABASE. Only `checkpoint` has any: a worker's checkpoint
- * notifies the run's coordinator, a message delivered to that session's
- * machine. It runs through the unit's `afterCommit`: once the checkpoint has
- * committed, never on a rollback, and outside its provenance.
+ * NO WORK OUTSIDE THE DATABASE. A worker's checkpoint notifies the run's
+ * coordinator: a message row saved in the checkpoint's own unit of work
+ * (POD-8188), delivered to that session's machine from the row.
  *
  * THE CALLER. A workflow decision grades by the account's role NOW (admin is
  * `protectedWrite`) and by the agent's scope, which the caller's out-of-scope
@@ -66,7 +65,6 @@ export interface WorkflowWriteState {
   /** The command's own writer: its rows' change entries commit on it. */
   readonly writer: SyncFamilyState['writer']
   caller(): Promise<WorkflowCaller>
-  afterCommit(step: () => void | Promise<void>, label: string): void
 }
 
 export function selectWorkflowWriteState(state: SyncFamilyState): WorkflowWriteState {
@@ -81,7 +79,6 @@ export function selectWorkflowWriteState(state: SyncFamilyState): WorkflowWriteS
       const role = human === null ? undefined : await state.roleOf(human)
       return workflowCallerForPrincipal(principal, role, state.confirmed)
     },
-    afterCommit: (step, label) => state.afterCommit(step, label),
   }
 }
 
@@ -99,10 +96,7 @@ export type WorkflowSyncCommands = { readonly [N in WorkflowProcName]: WorkflowS
 
 function syncCommand<N extends WorkflowProcName>(proc: N): WorkflowSyncCommand<N> {
   const handler = async (state: WorkflowWriteState, input: unknown): Promise<unknown> =>
-    await state.workflows.execute(await state.caller(), proc, input, {
-      writer: state.writer,
-      afterCommit: (step, label) => state.afterCommit(step, label),
-    })
+    await state.workflows.execute(await state.caller(), proc, input, { writer: state.writer })
   // `execute` is typed per proc through a conditional the compiler cannot
   // resolve for a generic `N`; the value IS that proc's handler's answer.
   return {
