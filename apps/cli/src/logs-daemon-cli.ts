@@ -26,10 +26,6 @@ export interface RaisedDaemonWire {
   machineId: MachineId
   name: string
   connected: boolean
-  /** Records this machine reported dropping since the server booted. */
-  dropped?: number
-  /** Records the SERVER dropped under its own ingestion backpressure. */
-  serverDropped?: number
 }
 
 export interface SetDaemonLevelReply {
@@ -210,15 +206,9 @@ export function fleetFileFor(
 function describe(daemon: RaisedDaemonWire): string {
   // The machine id is what the next call is typed against (`--machine …`), so it
   // sits alone in its own column rather than in the run of key=values.
+  // Drops are in the machine's log file, where the server writes each batch's count: any
+  // process may answer this command, and none holds another's counters (POD-8164).
   const meta = [`name=${daemon.name}`, `connected=${daemon.connected}`]
-  // A drop count is the difference between "this daemon went quiet" and "this
-  // daemon's queue overflowed", which are opposite diagnoses — so it is on the
-  // line the operator reads BEFORE they go looking at the file. The two counts
-  // are named apart because they have different fixes: `dropped` is a lossy link
-  // or a daemon louder than its socket, `serverDropped` is this server unable to
-  // keep up with what it accepted.
-  if (daemon.dropped !== undefined) meta.push(`dropped=${daemon.dropped}`)
-  if (daemon.serverDropped !== undefined) meta.push(`serverDropped=${daemon.serverDropped}`)
   return `  ${daemon.machineId}  ${meta.join(' ')}`.trimEnd()
 }
 

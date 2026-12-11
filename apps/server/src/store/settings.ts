@@ -56,7 +56,7 @@ import {
   resolveSetting,
 } from '@podium/runtime/config'
 import { TIER_DEFAULTS } from '@podium/telemetry'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, gte, lt, sql } from 'drizzle-orm'
 import type { workspaceMeta } from '../migrations/schema'
 import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
@@ -110,6 +110,14 @@ function needsTelemetryIdentity(
 /** The workspace key holding the hibernation policy's revision (POD-7681). */
 const HIBERNATION_REVISION_KEY = 'hibernation_revision'
 const APPLIED_MEMBERSHIP_VERSION_KEY = 'identity.appliedMembershipVersion'
+/**
+ * A client app's log level (POD-8164): the raise, and one answer per process holding client
+ * sockets, `client_log_level_reached:<holder>`. The answers are the keys from the first to the
+ * last, `:` and the next character `;` bounding them: no LIKE pattern, whose `_` is a wildcard.
+ */
+const CLIENT_LOG_LEVEL_KEY = 'client_log_level'
+const CLIENT_LOG_ANSWER_FIRST = 'client_log_level_reached:'
+const CLIENT_LOG_ANSWER_END = 'client_log_level_reached;'
 /** An install key of `meta`: the migrator reads it before any repository exists. */
 const LEGACY_LINKS_IMPORTED_KEY = 'identity.legacyLinksImported'
 
@@ -128,6 +136,34 @@ const modelCatalogValues = preparedFamily((db, t, size: number) =>
     .from(t.workspaceMeta)
     .where(inWorkspace(t.workspaceMeta, inListOf(t.workspaceMeta.key, size)))
     .prepare(),
+)
+
+/** The workspace's keys from `first` (included) to `end` (excluded), with their values. */
+const workspaceValuesBetween = prepared((db, t) =>
+  db
+    .select({ key: t.workspaceMeta.key, value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(
+      inWorkspace(
+        t.workspaceMeta,
+        and(
+          gte(t.workspaceMeta.key, param(t.workspaceMeta.key, 'first')),
+          lt(t.workspaceMeta.key, param(t.workspaceMeta.key, 'end')),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+const deleteWorkspaceValue = prepared((db, t) =>
+  captureWrite(
+    db
+      .delete(t.workspaceMeta)
+      .where(
+        inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))),
+      )
+      .returning(),
+  ).prepare(),
 )
 
 const upsertWorkspaceValue = prepared((db, t) =>
@@ -404,6 +440,50 @@ export class SettingsRepository {
 
   async recordAppliedMembershipVersion(version: number): Promise<void> {
     await this.writeMeta(APPLIED_MEMBERSHIP_VERSION_KEY, String(version))
+  }
+
+  /**
+   * A CLIENT APP'S LOG LEVEL (POD-8164): the newest raise of the workspace's client apps, as
+   * JSON (`modules/logs/level-director.ts` owns its shape), and the answer of the process that
+   * holds the client sockets: which connections it pushed that raise to. Read and written by any
+   * process; the `client-log-level` wake-up says that one changed.
+   */
+  async clientLogLevel(): Promise<string | undefined> {
+    return (await workspaceValue(this.db).get({ key: CLIENT_LOG_LEVEL_KEY }))?.value
+  }
+
+  async saveClientLogLevel(json: string): Promise<void> {
+    await this.writeMeta(CLIENT_LOG_LEVEL_KEY, json)
+  }
+
+  /** Every socket holder's answer, by holder. */
+  async clientLogLevelAnswers(): Promise<{ holder: string; json: string }[]> {
+    const rows = await workspaceValuesBetween(this.db).all({
+      first: CLIENT_LOG_ANSWER_FIRST,
+      end: CLIENT_LOG_ANSWER_END,
+    })
+    return rows.map((row) => ({
+      holder: row.key.slice(CLIENT_LOG_ANSWER_FIRST.length),
+      json: row.value,
+    }))
+  }
+
+  /** Save `holder`'s answer and delete the answers of `stale` holders, in one transaction. */
+  async saveClientLogLevelAnswer(
+    holder: string,
+    json: string,
+    stale: readonly string[],
+  ): Promise<void> {
+    await this.createOrJoinTransaction(async () => {
+      await this.writeMeta(`${CLIENT_LOG_ANSWER_FIRST}${holder}`, json)
+      for (const other of stale) {
+        await this.committedRows.write(
+          async () =>
+            await deleteWorkspaceValue(this.db).all({ key: `${CLIENT_LOG_ANSWER_FIRST}${other}` }),
+          'delete',
+        )
+      }
+    })
   }
 
   /** Import receipt: prevents replay and permits retirement of the source storage. */

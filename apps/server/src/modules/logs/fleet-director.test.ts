@@ -4,7 +4,7 @@ import type { SessionStore } from '../../store'
 import { FleetLogLevelDirector } from './fleet-director'
 
 // Storage and delivery are exercised against real databases in store/machine-log-level.test.ts.
-it('reports the existing drop counters separately for every saved target', async () => {
+it('nudges every saved target inside the transaction that saved it (POD-8164)', async () => {
   const machineId = asMachineId('machine-a')
   const machine = {
     id: machineId,
@@ -12,17 +12,27 @@ it('reports the existing drop counters separately for every saved target', async
     revokedAt: null,
     connected: false,
   }
-  const changed = vi.fn(async () => undefined)
+  let open = false
+  const changed = vi.fn(async () => {
+    expect(open).toBe(true)
+  })
   const director = new FleetLogLevelDirector({
     store: {
-      transact: async (run: () => Promise<unknown>) => await run(),
+      transact: async (run: () => Promise<unknown>) => {
+        open = true
+        try {
+          return await run()
+        } finally {
+          open = false
+        }
+      },
       machines: { logLevelTargets: async () => [machine], setLogLevels: async () => {} },
     } as unknown as SessionStore,
     settingChanged: changed,
-    drops: { droppedFor: () => 12, serverDroppedFor: () => 40 },
   })
+  // No per-process counters: the reply is the same from every process.
   expect((await director.setLevel({ level: 'debug' })).daemons).toEqual([
-    { machineId, name: 'Machine A', connected: false, dropped: 12, serverDropped: 40 },
+    { machineId, name: 'Machine A', connected: false },
   ])
   expect(changed).toHaveBeenCalledWith(machineId)
 })

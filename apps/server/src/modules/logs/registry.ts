@@ -19,7 +19,7 @@ import {
 } from '@podium/commands'
 import type { z } from 'zod'
 import type { FleetLogLevelDirector } from './fleet-director'
-import type { ClientLogLevelDirector } from './level-director'
+import type { ClientLogLevels } from './level-director'
 import type { CrashTelemetry, WorkspaceLogIngest } from './service'
 
 /** Exactly what the logs family reaches. */
@@ -31,7 +31,7 @@ export interface LogsState {
    * handler needs it, the widening is VISIBLE on the family, and the handler
    * still never sees a `ctx`.
    */
-  readonly levels: ClientLogLevelDirector
+  readonly levels: ClientLogLevels
   /**
    * The operator's reach into running DAEMONS (POD-3156). A third member for the
    * same reason as the second: exactly one handler needs it, the widening is

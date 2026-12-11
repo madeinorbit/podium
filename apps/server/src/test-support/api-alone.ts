@@ -46,7 +46,13 @@ import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
 import { appRouter } from '../router'
 import { API_ALONE_INPUTS, type ApiAloneCase, type ApiAloneFixtures } from './api-alone-inputs'
 import type { CoreApiAloneOp, CoreChangeRow, CoreSnapshot } from './core-test-api-alone'
-import { type CoreTestDaemon, type CoreTestRoute, startCoreTestCluster } from './core-test-cluster'
+import {
+  type CoreTestDaemon,
+  type CoreTestRoute,
+  type FeedTestClient,
+  openFeedClient,
+  startCoreTestCluster,
+} from './core-test-cluster'
 import {
   connectPgTest,
   pgUrlForDatabase,
@@ -82,6 +88,24 @@ export const BACKGROUND_COLUMNS: Readonly<Record<string, { columns: string[]; wh
   // The sign-ins: `session` on Postgres, `identity_session` on SQLite.
   session: SIGN_IN_LAST_USE,
   identity_session: SIGN_IN_LAST_USE,
+  machines: {
+    columns: ['availability_json'],
+    why: "the link holder writes its link's availability, with its own link epoch, when the daemon links (a daemon level writes the same row, POD-8164)",
+  },
+}
+
+/**
+ * Rows a request writes whose ids each world mints for itself, also in a LATER case, where the
+ * row is already known and its id is not judged new: in a matching row every UUID becomes
+ * `<minted>` before it is compared.
+ */
+export const MINTED_ROWS: Readonly<
+  Record<string, { row: (row: Record<string, unknown>) => boolean; why: string }>
+> = {
+  workspace_meta: {
+    row: (row) => String(row.key).startsWith('client_log_level'),
+    why: "a client log level's raise id is minted by each request, and its answer row is named by the socket holder process of each world (POD-8164)",
+  },
 }
 
 /**
@@ -105,8 +129,10 @@ export const BACKGROUND_ROWS: Readonly<
 function comparedRow(table: string, row: string): string | undefined {
   const columns = BACKGROUND_COLUMNS[table]
   const rows = BACKGROUND_ROWS[table]
-  if (columns === undefined && rows === undefined) return row
+  const minted = MINTED_ROWS[table]
+  if (columns === undefined && rows === undefined && minted === undefined) return row
   const parsed = JSON.parse(row) as Record<string, unknown>
+  if (minted?.row(parsed) === true) return row.replace(UUID_IN_TEXT, '<minted>')
   if (rows?.row(parsed) === true) return undefined
   if (columns === undefined) return row
   for (const column of columns.columns) delete parsed[column]
@@ -453,6 +479,13 @@ export interface ApiAloneHarness {
   stopMachine(): Promise<void>
   /** Start process M again, and link the daemon to it. */
   startMachine(): Promise<void>
+  /**
+   * Link the fixture daemon to M again, saying it holds `caps` (POD-8164: the machine settings
+   * capability, to receive its log level). Replaces the link the harness made.
+   */
+  linkDaemon(caps: readonly string[]): Promise<WebSocket>
+  /** A client app's request socket (`/client`) on M, signed in as the harness's person. */
+  openClient(): Promise<FeedTestClient>
   /** An op on the machine process (M), which holds every service: a fixture A cannot write. */
   machineOp(op: CoreApiAloneOp): Promise<unknown>
   close(): Promise<void>
@@ -512,7 +545,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
   })
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
+  const clients: FeedTestClient[] = []
   const close = async () => {
+    for (const client of clients) client.socket.terminate()
     for (const socket of sockets) socket.terminate()
     await reference?.close()
     await world.close()
@@ -659,6 +694,21 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       async startMachine() {
         await world.start(M)
         sockets.push(await world.connectDaemon(M, daemon))
+      },
+      async linkDaemon(caps) {
+        const socket = await world.connectDaemon(M, daemon, caps)
+        sockets.push(socket)
+        return socket
+      },
+      async openClient() {
+        const route = world.route(M)
+        // The person A signed in: one sign-in serves every process of the database.
+        const client = await openFeedClient(route.clientSocketUrl, {
+          ...route.clientHeaders,
+          cookie,
+        })
+        clients.push(client)
+        return client
       },
       machineOp: (op) => world.apiAlone(M, op),
       liveProblems,

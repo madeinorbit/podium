@@ -1,8 +1,10 @@
 /**
  * The daemon log level is a saved machine setting with an absolute end time.
  *
- * Every server process selects and writes the same registered machines from the database;
- * the settings mechanism delivers changes across processes and repairs a lost send on reconnect.
+ * Every server process selects and writes the same registered machines from the database, and
+ * nudges each machine in the same transaction (POD-8164): the process holding its daemon's link
+ * sends the new value, and the settings mechanism repairs a lost send on reconnect. Any process
+ * can set it, an api process included.
  * There is no server timer or remembered raise. The deadline prevents a raise held through an
  * outage from opening a fresh investigation window later, and prevents a saved debug level from
  * forwarding a host's contents indefinitely. The daemon owns the remaining-time expiry.
@@ -30,10 +32,6 @@ export interface RaisedDaemon {
   name: string
   /** Whether its daemon is connected, from the saved machine record. */
   connected: boolean
-  /** Records this machine reported dropping since this server booted. */
-  dropped?: number
-  /** Records this server dropped under its own ingestion backpressure. */
-  serverDropped?: number
 }
 
 export interface SetDaemonLevelResult {
@@ -44,17 +42,10 @@ export interface SetDaemonLevelResult {
   daemons: RaisedDaemon[]
 }
 
-/** The existing per-process ingestion counters. */
-export interface FleetDropCounts {
-  droppedFor(machineId: MachineId): number
-  serverDroppedFor(machineId: MachineId): number
-}
-
 export interface FleetLogLevelDeps {
   readonly store: SessionStore
-  /** machineSettings.changed, after the value's commit. */
+  /** Tell the process holding the machine's link, in the value's transaction (`nudgeMachine`). */
   readonly settingChanged: (machineId: MachineId) => Promise<unknown>
-  readonly drops?: FleetDropCounts
   readonly now?: () => number
 }
 
@@ -77,21 +68,14 @@ export class FleetLogLevelDirector {
         machines.map((machine) => machine.id),
         value,
       )
+      for (const machine of machines) await this.deps.settingChanged(machine.id)
       return machines
     })
-    const daemons: RaisedDaemon[] = []
-    for (const machine of selected) {
-      await this.deps.settingChanged(machine.id)
-      const dropped = this.deps.drops?.droppedFor(machine.id) ?? 0
-      const serverDropped = this.deps.drops?.serverDroppedFor(machine.id) ?? 0
-      daemons.push({
-        machineId: machine.id,
-        name: machine.name,
-        connected: machine.connected,
-        ...(dropped > 0 ? { dropped } : {}),
-        ...(serverDropped > 0 ? { serverDropped } : {}),
-      })
-    }
+    const daemons: RaisedDaemon[] = selected.map((machine) => ({
+      machineId: machine.id,
+      name: machine.name,
+      connected: machine.connected,
+    }))
     log.info('daemon log level setting saved', {
       to: input.level,
       until: value.until,

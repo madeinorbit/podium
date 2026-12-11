@@ -207,6 +207,11 @@ export interface ClientMuxDeps {
   /** Non-session bootstrap assembled after every contributing feature exists. */
   readonly bootstrap: (conn: ClientConn) => Promise<void>
   /**
+   * A client's `hello` was applied, its self-description (`origin`) included: the saved client
+   * log level reaches it here (POD-8164). Not awaited; it owns its failures.
+   */
+  readonly greeted?: (conn: ClientConn) => void
+  /**
    * A connection was registered (POD-7288): the member-access follower reads the member's
    * row for it, so a change made between the upgrade's read and now is not missed.
    */
@@ -438,6 +443,15 @@ export class ClientMux {
         max: msg.wireVersion ?? 1,
       })
       if (conn.entityServingRefused) return Promise.resolve(completion)
+      const { greeted } = this.deps
+      if (greeted) {
+        void Promise.resolve(completion).then(
+          () => {
+            if (!conn.entityServingRefused) greeted(conn)
+          },
+          () => {},
+        )
+      }
       this.deps.registry.deliver(conn, {
         type: 'welcome',
         wireVersion: conn.wireVersion,

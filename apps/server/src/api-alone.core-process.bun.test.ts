@@ -15,6 +15,12 @@
  */
 import { expect, test } from 'bun:test'
 import {
+  type ControlMessage,
+  DAEMON_LOG_LEVEL_SETTING_KEY,
+  MACHINE_SETTINGS_CAPABILITY,
+} from '@podium/protocol/daemon'
+import type WebSocket from 'ws'
+import {
   type ApiAloneAnswer,
   type ApiAloneHarness,
   type DrivenRow,
@@ -197,6 +203,108 @@ async function perfIsPerProcess(harness: ApiAloneHarness): Promise<void> {
   expect(c1.sinceAt).toBe(c0.sinceAt)
 }
 
+type LevelSetting = Extract<ControlMessage, { type: 'machineSettingSet' }>
+
+/** The daemon log level settings a daemon socket receives; resolves the first that matches. */
+function daemonLevels(socket: WebSocket) {
+  const frames: LevelSetting[] = []
+  socket.on('message', (raw) => {
+    try {
+      const message = JSON.parse(raw.toString()) as LevelSetting
+      if (message.type === 'machineSettingSet' && message.key === DAEMON_LOG_LEVEL_SETTING_KEY)
+        frames.push(message)
+    } catch {
+      // Binary terminal traffic is not a setting.
+    }
+  })
+  return async (until: number): Promise<LevelSetting> => {
+    const deadline = Date.now() + 15_000
+    for (;;) {
+      const frame = frames.find((each) => (each.value as { until?: number }).until === until)
+      if (frame) return frame
+      if (Date.now() >= deadline)
+        throw new Error(`no daemon log level until ${until}: ${JSON.stringify(frames)}`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+}
+
+const dataOf = <T>(answer: ApiAloneAnswer): T => {
+  const data = (answer.body as { result?: { data?: T } }).result?.data
+  if (data === undefined) throw new Error(`no answer data: ${JSON.stringify(answer)}`)
+  return data
+}
+
+interface ClientLevelAnswer {
+  readonly level: string | null
+  readonly until: number
+  readonly clients?: readonly { readonly clientId: string }[]
+}
+
+/**
+ * POD-8164 acceptance 1 (A): a client app's level set through A reaches the client app whose
+ * socket is on M, by its connection id and at its `hello`; a daemon level set through A reaches
+ * the daemon linked to M (linked again with the settings capability; the harness closes it).
+ */
+async function levelsReachMachine(harness: ApiAloneHarness): Promise<void> {
+  const setLevel = async (input: unknown) =>
+    dataOf<ClientLevelAnswer>(await sendProcedure(harness.a, 'logs.setLevel', 'mutation', input))
+  const first = await harness.openClient()
+  const firstId = String((await first.frame('welcome')).clientId)
+  // One connection, named by the id a previous reply listed (`podium logs level --client`).
+  const one = await setLevel({ level: 'debug', ttlMs: 60_000, target: { clientId: firstId } })
+  expect(one.clients?.map((client) => client.clientId)).toEqual([firstId])
+  const pushed = await first.frame('setLogLevel')
+  expect(pushed).toMatchObject({ level: 'debug' })
+  expect(Number(pushed.ttlMs)).toBeLessThanOrEqual(60_000)
+  // A raise of every client reaches one that connects after it, with the time left.
+  const every = await setLevel({ level: 'info', ttlMs: 60_000 })
+  expect(every.clients?.map((client) => client.clientId)).toContain(firstId)
+  const later = await harness.openClient()
+  const atHello = await later.frame('setLogLevel')
+  expect(atHello).toMatchObject({ level: 'info' })
+  expect(Number(atHello.ttlMs)).toBeLessThanOrEqual(60_000)
+  const reset = await setLevel({ level: null })
+  expect(reset.level).toBeNull()
+  await first.close()
+  await later.close()
+
+  // The daemon: linked to M with the settings capability, its level set through A.
+  const socket = await harness.linkDaemon([MACHINE_SETTINGS_CAPABILITY])
+  const next = daemonLevels(socket)
+  socket.send(JSON.stringify({ type: 'machineSettingsHeld', complete: true, settings: [] }))
+  const { machineId } = harness.fixtures
+  const raised = dataOf<{ until: number; daemons: { machineId: string }[] }>(
+    await sendProcedure(harness.a, 'logs.setDaemonLevel', 'mutation', {
+      level: 'debug',
+      ttlMs: 60_000,
+      target: { machineId },
+    }),
+  )
+  expect(raised.daemons.map((daemon) => daemon.machineId)).toEqual([machineId])
+  expect((await next(raised.until)).value).toEqual({ level: 'debug', until: raised.until })
+}
+
+/**
+ * POD-8164 acceptance 3 (A): a daemon level set through A while M is down reaches the daemon
+ * once it is linked to M again.
+ */
+async function levelWhileMachineDown(harness: ApiAloneHarness): Promise<void> {
+  const { machineId } = harness.fixtures
+  const saved = dataOf<{ until: number }>(
+    await sendProcedure(harness.a, 'logs.setDaemonLevel', 'mutation', {
+      level: 'trace',
+      ttlMs: 120_000,
+      target: { machineId },
+    }),
+  )
+  await harness.startMachine()
+  const socket = await harness.linkDaemon([MACHINE_SETTINGS_CAPABILITY])
+  const next = daemonLevels(socket)
+  socket.send(JSON.stringify({ type: 'machineSettingsHeld', complete: true, settings: [] }))
+  expect((await next(saved.until)).value).toEqual({ level: 'trace', until: saved.until })
+}
+
 async function machineRuns(harness: ApiAloneHarness): Promise<void> {
   const census = await harness.machineCensus()
   // What a machine process holding the workspace, with a daemon linked, has built.
@@ -278,6 +386,8 @@ for (const engine of ENGINES) {
       // POD-8164 acceptance 1 (H): `perf.*` names the process that answers, and a reset resets
       // only it.
       await perfIsPerProcess(harness)
+      // POD-8164 acceptance 1 (A): log levels set through A reach M's clients and daemon.
+      await levelsReachMachine(harness)
 
       // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming
       // the port, and A's log names it. One of each kind: a session fact, a session write, a
@@ -332,7 +442,9 @@ for (const engine of ENGINES) {
       const whileDown = await openPortAnswer(harness, 'lock.status', 'query', lock)
       expect(whileDown).toMatchObject({ status: 200 })
       expect(JSON.stringify(whileDown.body)).toContain(sessionId)
-      await harness.startMachine()
+      // POD-8164 acceptance 3 (A): a level saved while M is down reaches the daemon once it is
+      // linked to M again (this starts M).
+      await levelWhileMachineDown(harness)
       const afterRestart = await openPortAnswer(harness, 'lock.status', 'query', lock)
       // The same lock and holder (its lease's seconds left have run on).
       expect(afterRestart.status).toBe(200)

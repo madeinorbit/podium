@@ -374,8 +374,8 @@ export const MAX_SET_LEVEL_TTL_MS = 24 * 60 * 60 * 1000
 export const logsSetLevelInput = z.object({
   /** `null` puts the matched clients back to their boot default. */
   level: forwardedLogLevel.nullable(),
-  /** How long the raise lasts. Absent leaves the duration to the client's own
-   *  default, which is the thing holding the timer. */
+  /** How long the raise lasts. The server saves an absolute deadline: 30 minutes by default,
+   *  capped at 24 hours (POD-8164). */
   ttlMs: z.number().int().positive().max(MAX_SET_LEVEL_TTL_MS).optional(),
   /** Absent means every connected client — see {@link logLevelTarget}. */
   target: logLevelTarget.optional(),
@@ -412,8 +412,9 @@ export const logsSetLevelContract = {
       'ADMIN, where the rest of this family is member: forwarding your own diagnostics is ' +
       'ordinary client traffic, while reaching into another user’s running client and changing ' +
       'what it emits is an administrative act on the deployment. `manage` rather than `write` ' +
-      'because it mutates no state at all — it pushes a frame at live connections, and a client ' +
-      'that has gone offline in the meantime simply is not among them. `resource: global` for ' +
+      'because it changes no record: it saves the newest raise with an absolute deadline, which ' +
+      'the processes holding client sockets push to the matching connections and to a matching ' +
+      'client that connects before the deadline (POD-8164). `resource: global` for ' +
       'the same reason as its siblings: the target is the deployment’s set of connected ' +
       'clients, not a row and not a machine. No confirmation — the act is bounded by a TTL and ' +
       'reversible by re-issuing it with a null level.',
@@ -422,11 +423,10 @@ export const logsSetLevelContract = {
   delivery: {
     class: 'online-only',
     outboxReconciliation:
-      'NEVER queued, and this is the strongest case in the family. The command addresses ' +
-      'CONNECTIONS that exist right now; a raise held through an offline period and delivered ' +
-      'later would arrive at whichever clients happen to be connected then, after the incident ' +
-      'it was issued for, turning up a client nobody is investigating. Re-issuing is one ' +
-      'keystroke and is always the right answer.',
+      'NEVER queued by the client app: a raise held through an offline period and sent later ' +
+      'would start after the incident it was issued for. The server saves the deadline when it ' +
+      'takes the command, so a client that connects later gets only the time left, and none ' +
+      'after the deadline. Re-issuing is one keystroke and is always the right answer.',
     applyTimeReauthorization:
       'Not reachable in practice, since the class forbids queuing; stated for totality (ADR 3 ' +
       'D8). A held command would be re-authorized live at apply and dropped on refusal.',
@@ -437,9 +437,9 @@ export const logsSetLevelContract = {
     outputPaths: [],
     note:
       'Carries no user data in either direction. The input is a level, a duration and a ' +
-      'selector over self-descriptions clients already sent in `hello`; the output is the list ' +
-      'of connections it reached, which is the same self-description echoed back so the ' +
-      'operator can see WHO they just turned up. Nothing here is content.',
+      'selector over self-descriptions clients already sent in `hello`; the output is the ' +
+      'deadline and the list of connections it reached, which is the same self-description ' +
+      'echoed back so the operator can see WHO they just turned up. Nothing here is content.',
   },
   ownership: CREATES_NOTHING,
   attribution: LOGS_ATTRIBUTION,

@@ -50,7 +50,8 @@ export interface SurfaceRow {
 
 /**
  * THE ROWS THE API-ALONE HARNESS DRIVES, by entry. POD-8185 left it empty; POD-8186 converted the
- * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics. Add a row here in the commit that converts it; a write's inputs go in
+ * session's name, POD-8157 a person's read mark and snooze, POD-8164 the perf diagnostics and the
+ * log levels. Add a row here in the commit that converts it; a write's inputs go in
  * `test-support/api-alone-inputs.ts`.
  */
 export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
@@ -166,6 +167,9 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:perf.report',
   'trpc:perf.snapshot',
   'trpc:perf.reset',
+  // A client app's and a daemon's log level, by row (POD-8164).
+  'trpc:logs.setLevel',
+  'trpc:logs.setDaemonLevel',
 ])
 
 type Spec = readonly [verdict: Verdict, owners: readonly string[]]
@@ -379,7 +383,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('logs', [
     // A stored crash is a data event (POD-8187).
     [['forward', 'crash'], A],
-    [['setLevel', 'setDaemonLevel'], spec('b', 'POD-8164')],
+    // A level is a saved row; the processes holding client sockets and daemon links act on its
+    // wake-up or nudge (POD-8164).
+    [['setLevel', 'setDaemonLevel'], A],
   ]),
   // Per process by nature: each answer names the process whose numbers it holds (POD-8164).
   ...procedures('perf', [[['report', 'snapshot', 'reset'], A]]),

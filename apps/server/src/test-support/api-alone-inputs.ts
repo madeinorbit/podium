@@ -406,6 +406,37 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
       perProcess: { keys: ['process'], why: 'it resets the registry of the process named' },
     },
   ],
+  // A client app's log level (POD-8164): saved, then pushed by the process holding the client
+  // sockets (M for A, C for itself), which answers with the connections it reached (none here).
+  'trpc:logs.setLevel': [
+    { name: 'a raise of every client', input: () => ({ level: 'debug', ttlMs: 60_000 }) },
+    {
+      name: 'a raise of one role on one machine',
+      input: ({ machineId }) => ({ level: 'debug', target: { role: 'web', machineId } }),
+    },
+    {
+      name: 'a connection that is gone',
+      input: () => ({ level: 'trace', target: { clientId: 'c404' } }),
+    },
+    { name: 'a reset', input: () => ({ level: null }) },
+  ],
+  // A daemon's log level (POD-8164): a machine setting, nudged to the link holder. The fixture
+  // daemon holds no settings capability, so nothing is sent to it.
+  'trpc:logs.setDaemonLevel': [
+    { name: 'a raise of the fleet', input: () => ({ level: 'debug', ttlMs: 60_000 }) },
+    {
+      name: 'a raise of one machine',
+      input: ({ machineId }) => ({ level: 'info', target: { machineId } }),
+    },
+    {
+      name: 'a machine that is not there',
+      input: () => ({ level: 'debug', target: { machineId: 'machine-api-alone-absent' } }),
+    },
+    {
+      name: 'a reset of one machine',
+      input: ({ machineId }) => ({ level: null, target: { machineId } }),
+    },
+  ],
   'trpc:logs.crash': [
     {
       name: 'a crash with no snapshot',

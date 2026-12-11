@@ -53,7 +53,7 @@ function director(settingChanged: (id: MachineId) => Promise<unknown> = async ()
 }
 
 describe('saved daemon log level', () => {
-  it('saves every registered agent machine, including offline ones, before sending any change', async () => {
+  it('saves every registered agent machine, including offline ones, before nudging any', async () => {
     await enroll(M1)
     await enroll(M2)
     await enroll(SERVER, false)
@@ -74,7 +74,7 @@ describe('saved daemon log level', () => {
     await store.attachChangeLog()
     const before = await store.machines.listMachines()
     const changed = vi.fn(async (_id: MachineId) => {
-      // All targets, with the same deadline, are committed before the first delivery starts.
+      // All targets, with the same deadline, are written before the first nudge.
       expect(await store.machines.getLogLevel(M1)).toEqual({
         revision: 1,
         value: { level: 'debug', until: NOW + 60_000 },

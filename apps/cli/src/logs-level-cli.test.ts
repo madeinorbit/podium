@@ -26,15 +26,19 @@ function client(reply: SetLevelReply): LogsLevelClient & { calls: unknown[] } {
   }
 }
 
+const UNTIL = 1_800_000
 const TWO_CLIENTS: SetLevelReply = {
   level: 'debug',
+  until: UNTIL,
   clients: [
     { clientId: 'c3', role: 'web', v: '0.4.1', machineId: asMachineId('ludovico') },
     { clientId: 'c7', role: 'mobile' },
   ],
 }
 
-const NOBODY: SetLevelReply = { level: 'debug', clients: [] }
+const NOBODY: SetLevelReply = { level: 'debug', until: UNTIL, clients: [] }
+/** No process holding client sockets answered in time (POD-8164). */
+const UNANSWERED: SetLevelReply = { level: 'debug', until: UNTIL }
 
 // ---------------------------------------------------------------------------
 // Durations
@@ -136,17 +140,26 @@ describe('renderSetLevelReply', () => {
     expect(text).not.toMatch(/^Raised/m)
   })
   it('the client listing admits that it also put everyone back', () => {
-    const text = renderSetLevelReply('clients', { level: null, clients: TWO_CLIENTS.clients }, {})
+    const text = renderSetLevelReply(
+      'clients',
+      { level: null, until: UNTIL, clients: TWO_CLIENTS.clients },
+      {},
+    )
     expect(text).toContain('2 clients connected')
     expect(text).toContain('boot default')
   })
   it('reports an empty deployment plainly', () => {
-    expect(renderSetLevelReply('clients', { level: null, clients: [] }, {})).toContain(
-      'No clients connected',
-    )
+    expect(
+      renderSetLevelReply('clients', { level: null, until: UNTIL, clients: [] }, {}),
+    ).toContain('No clients connected')
+  })
+  it('a raise nobody answered says it is saved for connecting clients (POD-8164)', () => {
+    const text = renderSetLevelReply('raise', UNANSWERED, { ttlMs: 30 * 60_000 })
+    expect(text).toContain('No server process holding client connections answered')
+    expect(text).toContain('saved for 30m')
   })
   it('a reset that matched nothing is not a failure', () => {
-    const text = renderSetLevelReply('reset', { level: null, clients: [] }, {})
+    const text = renderSetLevelReply('reset', { level: null, until: UNTIL, clients: [] }, {})
     expect(text).toContain('already at its default')
   })
 })
@@ -168,8 +181,15 @@ describe('runLogsLevelCli', () => {
     expect(result.ok).toBe(false)
     expect(result.text).toContain('No connected client matched')
   })
+  it('a raise nobody answered is ok: it is saved (POD-8164)', async () => {
+    const result = await runLogsLevelCli(['level', 'debug'], client(UNANSWERED))
+    expect(result.ok).toBe(true)
+  })
   it('a reset that reached nobody is still ok', async () => {
-    const result = await runLogsLevelCli(['level', 'reset'], client({ level: null, clients: [] }))
+    const result = await runLogsLevelCli(
+      ['level', 'reset'],
+      client({ level: null, until: UNTIL, clients: [] }),
+    )
     expect(result.ok).toBe(true)
   })
   it('--json prints the reply verbatim under the usual envelope', async () => {

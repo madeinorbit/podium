@@ -167,7 +167,7 @@ podium logs level reset --role web               # put it back
 
 The selector flags are `--role`, `--machine` and `--client`; they AND together,
 and no selector at all means every connected client. `--for` takes `90s`, `30m`
-or `2h`, defaults to the client's own 30 minutes, and is capped at 24h.
+or `2h`, defaults to 30 minutes, and is capped at 24h.
 
 Two things to know before you use it:
 
@@ -181,8 +181,13 @@ Two things to know before you use it:
   reaches no connection, and the server has no way to call that an error (see
   below).
 
-Underneath it is one call to `logs.setLevel` (tRPC, admin), which pushes a level
-down the client socket to the connections open right now:
+Underneath it is one call to `logs.setLevel` (tRPC, admin). It saves the raise
+with an absolute deadline; the server process holding the client sockets pushes
+the level down the socket of each matching connection open now, and to a
+matching client that connects before the deadline, with only the time left
+(POD-8164). A reload never extends a raise, and nothing is pushed after its
+deadline. A `--client` raise names one connection: if it is gone, nothing
+happens, and a new connection never matches it.
 
 ```jsonc
 // every connected client, for half an hour
@@ -193,11 +198,13 @@ down the client socket to the connections open right now:
 { "level": null }
 ```
 
-The reply lists every connection it reached, with the role/version/machine that
-connection reported — which is the same tuple `clients/<workspace>/<origin>.ndjson` is named
+The reply gives the deadline (`until`) and lists every connection it reached,
+with the role/version/machine that connection reported — which is the same tuple `clients/<workspace>/<origin>.ndjson` is named
 after, and is how you find out what is connected in the first place. An unknown
 `clientId` is not an error; it simply reaches nobody. The CLI prints that
-reached-list verbatim for exactly this reason.
+reached-list verbatim for exactly this reason. When no process holding client
+sockets answers within a few seconds, the reply has no list and the CLI says the
+raise is saved for clients that connect.
 
 The CLI talks to the local server over `/trpc` with the operator's credential,
 **not** through the agent relay: `logs.setLevel` reaches across into somebody
@@ -265,13 +272,13 @@ capped at 24h — plus three differences that are the whole design:
   *authenticated as*, so `fleet/<workspace>/<id>.ndjson` is a claim the server made, where
   `clients/<workspace>/<origin>.ndjson` is a claim the client made about itself.
 
-A raise that a machine misses because it was offline is simply not delivered —
-the command sends only to machines with a live socket and lists what it reached.
-Re-issue it; nothing is queued, deliberately.
-
-Underneath it is one call to `logs.setDaemonLevel` (tRPC, admin) — the sibling
-of `logs.setLevel` above, same admin floor, same "no state on the server" rule —
-which pushes a `setDaemonLogLevel` control frame down the daemon socket.
+Underneath it is one call to `logs.setDaemonLevel` (tRPC, admin), the sibling
+of `logs.setLevel` above with the same admin floor. It saves the level as a
+machine setting with an absolute deadline, for every selected machine, offline
+ones included, and the server process holding each daemon's link sends it. A
+machine that was offline gets it when its daemon reconnects, with only the time
+left. Drop counts are in the machine's fleet log file, where the server writes
+each batch's count.
 
 ## Where the logs are
 

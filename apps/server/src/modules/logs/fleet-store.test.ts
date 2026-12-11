@@ -46,8 +46,6 @@ function storeIn(deps: Omit<FleetLogStoreDeps, 'dir'> = {}) {
   const door = shared.forWorkspace(W)
   return {
     append: door.append.bind(door),
-    droppedFor: door.droppedFor.bind(door),
-    serverDroppedFor: door.serverDroppedFor.bind(door),
     pendingWrites: () => shared.pendingWrites(),
     close: () => shared.close(),
   }
@@ -178,17 +176,6 @@ describe('fleet daemon log ingestion', () => {
     expect(lines[1]).toMatchObject({ msg: 'after the gap' })
   })
 
-  it('accumulates reported drops per machine for the operator’s reply', () => {
-    const store = storeIn()
-
-    store.append(asMachineId('flatblock'), { records: [record('a')], dropped: 3 })
-    store.append(asMachineId('flatblock'), { records: [record('b')], dropped: 4 })
-    store.append(asMachineId('ludovico'), { records: [record('c')] })
-
-    expect(store.droppedFor(asMachineId('flatblock'))).toBe(7)
-    expect(store.droppedFor(asMachineId('ludovico'))).toBe(0)
-  })
-
   /** The bound exists so one fleet cannot turn the log dir into a file per
    *  machine; the overflow bucket is where the rest land, visibly. */
   it('folds machines past the file budget into one shared file', async () => {
@@ -231,8 +218,6 @@ describe('fleet daemon log ingestion', () => {
         .map((line) => (JSON.parse(line) as { msg: string }).msg)
     expect(lines('ws_a')).toEqual(['daemon dropped records before this batch', 'in a'])
     expect(lines('ws_b')).toEqual(['in b'])
-    expect(a.droppedFor(flatblock)).toBe(2)
-    expect(b.droppedFor(flatblock)).toBe(0)
   })
 
   /** A filename built from an id gets an allowlist, not a blocklist. */
@@ -314,17 +299,18 @@ describe('ingestion backpressure and event-loop occupancy', () => {
     const flatblock = asMachineId('flatblock')
 
     // 12 000 records with no chance to drain: far past the 5 000 bound.
+    let last: ReturnType<typeof store.append> | undefined
     for (let b = 0; b < 24; b++) {
-      store.append(flatblock, {
+      last = store.append(flatblock, {
         records: Array.from({ length: 500 }, (_, i) => record(`b${b}-r${i}`)),
       })
     }
 
     expect(store.pendingWrites()).toBe(5000)
-    expect(store.serverDroppedFor(flatblock)).toBe(7000)
+    expect(last?.serverDropped).toBe(7000)
     // The daemon reported none — the loss was entirely on this side, and the two
-    // counters must not be confusable.
-    expect(store.droppedFor(flatblock)).toBe(0)
+    // counts must not be confusable.
+    expect(last?.dropped).toBe(0)
     await store.close()
   })
 

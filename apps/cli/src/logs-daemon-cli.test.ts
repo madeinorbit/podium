@@ -148,14 +148,15 @@ describe('renderSetDaemonLevelReply', () => {
     expect(text).toContain('Listing IS a reset')
   })
 
-  it('shows a drop count, which is the difference between quiet and lossy', () => {
+  it('names each machine with its connection, and no per-process counter (POD-8164)', () => {
     const text = renderSetDaemonLevelReply(
       'reset',
-      { level: null, until: 1_800_000, daemons: [{ ...flatblock, dropped: 12 }] },
+      { level: null, until: 1_800_000, daemons: [flatblock] },
       {},
     )
 
-    expect(text).toContain('dropped=12')
+    expect(text).toContain(`${flatblock.machineId}  name=${flatblock.name} connected=`)
+    expect(text).not.toContain('dropped=')
   })
 })
 

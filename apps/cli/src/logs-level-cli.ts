@@ -76,8 +76,8 @@ export type RaiseLevel = (typeof LEVELS)[number]
  *  error out of a tRPC envelope. */
 const MAX_TTL_MS = 24 * 60 * 60 * 1000
 
-/** What the client applies when a raise names no duration
- *  (`DEFAULT_LEVEL_TTL_MS` in client-core). Only ever printed. */
+/** What the server saves when a raise names no duration
+ *  (`DEFAULT_CLIENT_LEVEL_TTL_MS` on the server). Only ever printed. */
 const CLIENT_DEFAULT_TTL_MS = 30 * 60 * 1000
 
 /** One connection the command reached, as `SetLevelResult` reports it. */
@@ -90,7 +90,10 @@ export interface RaisedClientWire {
 
 export interface SetLevelReply {
   level: string | null
-  clients: RaisedClientWire[]
+  /** The saved raise's deadline, Unix milliseconds (POD-8164). */
+  until: number
+  /** Absent when no process holding client sockets answered in time (POD-8164). */
+  clients?: RaisedClientWire[]
 }
 
 /** The one procedure this command calls. Structural, so the direct tRPC client
@@ -326,16 +329,26 @@ export function renderSetLevelReply(
   opts: { ttlMs?: number },
 ): string {
   const { clients } = reply
+  const window = opts.ttlMs
+    ? formatDuration(opts.ttlMs)
+    : `${formatDuration(CLIENT_DEFAULT_TTL_MS)} (the default)`
+  if (clients === undefined) {
+    // The raise is saved: it reaches a matching client that connects before its deadline.
+    return [
+      'No server process holding client connections answered in time.',
+      kind === 'raise'
+        ? `The raise is saved for ${window}; a matching client gets it when it connects.`
+        : 'The reset is saved; clients that connect get their boot default.',
+    ].join('\n')
+  }
   if (kind === 'raise') {
     if (clients.length === 0) {
       return [
-        'No connected client matched. Nothing was raised.',
+        'No connected client matched. The raise is saved for ' +
+          `${window}; a matching client gets it when it connects.`,
         'Run `podium logs clients` to see what is connected right now.',
       ].join('\n')
     }
-    const window = opts.ttlMs
-      ? formatDuration(opts.ttlMs)
-      : `${formatDuration(CLIENT_DEFAULT_TTL_MS)} (the client default)`
     return [
       `Raised ${plural(clients.length, 'client')} to ${reply.level} for ${window}:`,
       ...clients.map(describe),
@@ -384,7 +397,7 @@ export async function runLogsLevelCli(
   if (isHelp(argv)) return { text: logsLevelHelpText(), ok: true }
   const plan = parseLogsLevelArgs(argv)
   const reply = (await client.logs.setLevel.mutate(plan.input)) as SetLevelReply
-  const ok = plan.kind !== 'raise' || reply.clients.length > 0
+  const ok = plan.kind !== 'raise' || reply.clients === undefined || reply.clients.length > 0
   const command = plan.kind === 'clients' ? 'logs clients' : 'logs level'
   const window = plan.input.ttlMs !== undefined ? { ttlMs: plan.input.ttlMs } : {}
   return {

@@ -102,13 +102,17 @@ import { issueWorkEffectPort } from './modules/issues/work-effects'
 import { LayoutService } from './modules/layout/service'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
+import { FleetLogLevelDirector } from './modules/logs/fleet-director'
+import { ClientLogLevels } from './modules/logs/level-director'
 import type { LogIngestService } from './modules/logs/service'
 import { WorkspaceLogIngest } from './modules/logs/service'
 import { machineCommandKinds } from './modules/machine-commands'
+import { nudgeMachine } from './modules/machine-nudges'
 import { LinkProbe } from './modules/machine-queries/link-probe'
 import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { MachineQueryService } from './modules/machine-queries/service'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
 import { HostSetup } from './modules/machines/host-setup'
 import { repoHostRefusal } from './modules/machines/repo-host'
 import type { MachinesService } from './modules/machines/service'
@@ -284,6 +288,10 @@ export interface ApiServices {
   /** Host health requests (the reclaim estimate); the live samples are the machine's. */
   readonly hosts: HostsService
   readonly logs: WorkspaceLogIngest
+  /** `logs.setLevel`: the saved client log level, and the socket holders' answers (POD-8164). */
+  readonly clientLogLevels: ClientLogLevels
+  /** `logs.setDaemonLevel`: a machine setting, nudged to the link holder (POD-8164). */
+  readonly fleetLogLevels: FleetLogLevelDirector
   readonly issueArtifacts: IssueArtifactStore
   readonly pendingUploads: PendingUploadStore
   readonly issues: IssueService
@@ -536,6 +544,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   const logs = new WorkspaceLogIngest(parts.logIngest, store.workspaceId, (event) =>
     parts.events.emit('client.crashed', event),
   )
+  const clientLogLevels = new ClientLogLevels(store)
+  const fleetLogLevels = new FleetLogLevelDirector({
+    store,
+    settingChanged: async (machineId) =>
+      await nudgeMachine(store, machineId, MACHINE_SETTINGS_NUDGE),
+  })
   const issueArtifacts = new IssueArtifactStore({
     files: parts.files,
     uploads: store.artifactUploads,
@@ -1544,6 +1558,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     costs,
     hosts,
     logs,
+    clientLogLevels,
+    fleetLogLevels,
     issueArtifacts,
     pendingUploads,
     issues,

@@ -119,9 +119,15 @@ export type SavedReadingWakeUpListener = (names: readonly string[] | undefined) 
  */
 export type MachineLinkWakeUpListener = (machineIds: readonly string[] | undefined) => void
 
+/**
+ * A client app's log level, or what its socket holder did with it, changed (POD-8164): the
+ * name says which (`raise`, `reached`); undefined after a reconnect means re-read both.
+ */
+export type ClientLogLevelWakeUpListener = (names: readonly string[] | undefined) => void
+
 /** The signals that carry a workspace and a list of names, each reaching its own listeners. */
-type NamedSignal = 'saved-reading' | 'machine-link'
-const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link']
+type NamedSignal = 'saved-reading' | 'machine-link' | 'client-log-level'
+const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link', 'client-log-level']
 const isNamedSignal = (signal: WakeUpSignal): signal is NamedSignal =>
   (NAMED_SIGNALS as readonly WakeUpSignal[]).includes(signal)
 
@@ -145,7 +151,8 @@ export function parseSavedReadingName(
  * (POD-7288); `effect`, an off-feed effect changed; `credential`, a credential's secret or status changed
  * (POD-8106: credentials are no client records, so no log row says so); `saved-reading`, a
  * saved reading's value changed (POD-8050); `machine-link`, a machine's link row was written
- * or deleted (POD-8050). Each reaches only its own listeners.
+ * or deleted (POD-8050); `client-log-level`, a client app's log level or its socket holder's
+ * answer was saved (POD-8164). Each reaches only its own listeners.
  */
 export type WakeUpSignal =
   | 'log'
@@ -157,6 +164,7 @@ export type WakeUpSignal =
   | 'credential'
   | 'saved-reading'
   | 'machine-link'
+  | 'client-log-level'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
@@ -266,6 +274,15 @@ export interface WorkspaceWakeUps {
    */
   subscribeMachineLinks(workspaceId: WorkspaceId, listener: MachineLinkWakeUpListener): () => void
   publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void
+  /**
+   * A client app's log level (POD-8164) has no log row: after the commit that saved the raise
+   * (`raise`) or the socket holder's answer (`reached`), the name goes to every process.
+   */
+  subscribeClientLogLevels(
+    workspaceId: WorkspaceId,
+    listener: ClientLogLevelWakeUpListener,
+  ): () => void
+  publishClientLogLevels(workspaceId: WorkspaceId, names: readonly string[]): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -650,6 +667,17 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   publishMachineLinks(workspaceId: WorkspaceId, machineIds: readonly string[]): void {
     this.publishNamed('machine-link', workspaceId, machineIds)
+  }
+
+  subscribeClientLogLevels(
+    workspaceId: WorkspaceId,
+    listener: ClientLogLevelWakeUpListener,
+  ): () => void {
+    return this.subscribeNamed('client-log-level', workspaceId, listener)
+  }
+
+  publishClientLogLevels(workspaceId: WorkspaceId, names: readonly string[]): void {
+    this.publishNamed('client-log-level', workspaceId, names)
   }
 
   private subscribeNamed(

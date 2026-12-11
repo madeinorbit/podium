@@ -345,6 +345,7 @@ export {
   forwardedLogRecord,
   LOGS_CONTRACT_NAMES,
   LOGS_CONTRACTS,
+  type LogLevelTarget,
   type LogOrigin,
   type LogsContractName,
   type LogsCrashInput,
@@ -363,6 +364,7 @@ export {
   MAX_CRASH_SNAPSHOT_RECORDS,
   MAX_FORWARDED_RECORDS,
   MAX_REPORTED_DROPS,
+  MAX_SET_LEVEL_TTL_MS,
 } from './logs/contracts'
 export {
   type AddressDeps,

@@ -235,10 +235,6 @@ export class FleetLogStore {
    * WHOSE NAME lives here.
    */
   private readonly writer: QueuedRecordWriter
-  /** Drops the DAEMON reported, per machine, since boot. Kept here rather than
-   *  in the writer because they are the SENDER's losses: the writer counts only
-   *  what this server itself dropped, and the two must not be confusable. */
-  private readonly daemonDropped = new Map<string, number>()
 
   constructor(deps: FleetLogStoreDeps = {}) {
     this.writer = new QueuedRecordWriter({
@@ -279,7 +275,6 @@ export class FleetLogStore {
     // (`fleetLogFile`), unless the file budget sent the machine to its workspace's `other`.
     const file = `logs/fleet/${name}.ndjson`
     const dropped = batch.dropped ?? 0
-    if (dropped > 0) this.daemonDropped.set(key, (this.daemonDropped.get(key) ?? 0) + dropped)
     if (this.writer.closed) {
       return { accepted: 0, file, dropped, serverDropped: this.writer.droppedFor(key) }
     }
@@ -312,16 +307,6 @@ export class FleetLogStore {
     return this.writer.pendingWrites()
   }
 
-  /** Drops the DAEMON reported for this machine of the workspace since the server booted. */
-  droppedFor(workspaceId: WorkspaceId, machineId: MachineId): number {
-    return this.daemonDropped.get(fleetKey(workspaceId, machineId)) ?? 0
-  }
-
-  /** Drops THIS SERVER made under its own backpressure, for this machine of the workspace. */
-  serverDroppedFor(workspaceId: WorkspaceId, machineId: MachineId): number {
-    return this.writer.droppedFor(fleetKey(workspaceId, machineId))
-  }
-
   /** One workspace's door to this store: what its registry holds (POD-8104). */
   forWorkspace(workspaceId: WorkspaceId): WorkspaceFleetLogs {
     return new WorkspaceFleetLogs(this, workspaceId)
@@ -351,13 +336,5 @@ export class WorkspaceFleetLogs {
     batch: { records: readonly DaemonLogRecordWire[]; dropped?: number; v?: string },
   ): FleetIngestResult {
     return this.shared.append(this.workspaceId, machineId, batch)
-  }
-
-  droppedFor(machineId: MachineId): number {
-    return this.shared.droppedFor(this.workspaceId, machineId)
-  }
-
-  serverDroppedFor(machineId: MachineId): number {
-    return this.shared.serverDroppedFor(this.workspaceId, machineId)
   }
 }

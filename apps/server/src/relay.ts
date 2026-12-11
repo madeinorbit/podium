@@ -52,7 +52,6 @@ import {
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
-  DAEMON_LOG_LEVEL_SETTING_KEY,
   GIT_WATCHED_REFS_SETTING_KEY,
   HIBERNATION_SESSION_SETTING_KEY,
   HIBERNATION_SETTING_KEY,
@@ -204,9 +203,8 @@ import { SavedReadings } from './modules/live-readings'
 import { localRefreshOf } from './modules/local-refresh'
 import type { LockCommandDispatcher } from './modules/lock/registry'
 import type { LockService } from './modules/lock/service'
-import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import type { WorkspaceFleetLogs } from './modules/logs/fleet-store'
-import { ClientLogLevelDirector } from './modules/logs/level-director'
+import { ClientLogLevelHolder } from './modules/logs/level-director'
 import type { WorkspaceLogIngest } from './modules/logs/service'
 import {
   answerCommandFileRead,
@@ -320,7 +318,7 @@ export type { ScanReposResult } from './modules/checkouts/query'
 // result shapes from './relay'.
 export type { OpResult } from './modules/machines/rpc'
 
-import { createLogger } from '@podium/logger'
+import { createLogger, describeError } from '@podium/logger'
 
 const log = createLogger('server:relay')
 const repoDiscoveryLog = createLogger('server:repo-discovery')
@@ -728,16 +726,10 @@ export interface RegistryModules {
   /** Client log + crash ingestion (chunk 3 of the logging strategy) — the
    *  door behind `logs.forward` / `logs.crash` to the process's one service (POD-8148). */
   logs: WorkspaceLogIngest
-  /** The operator's runtime log-level control over connected clients — the
-   *  service behind `logs.setLevel` (POD-1920). Holds no state: it selects
-   *  connections and pushes a frame. */
-  clientLogLevels: ClientLogLevelDirector
   /** Where a raised REMOTE DAEMON's records land (POD-3156). A separate store
    *  from `logs` above, deliberately — see `modules/logs/fleet-store.ts`. This
    *  workspace's door to the process's one store, which names it (POD-8104). */
   fleetLogs: WorkspaceFleetLogs
-  /** Saved daemon verbosity with an absolute expiry. Machine settings own delivery and repair. */
-  fleetLogLevels: FleetLogLevelDirector
   /** Framework idempotency (POD-382) — the ONE mutationId dedup, exposed on the
    *  module seam so a transport wires the framework's implementation rather than
    *  reaching into a service for it. */
@@ -941,6 +933,8 @@ export class SessionRegistry {
   private readonly now: () => number
   private localDaemonPortableState: LocalPortableStateControl | undefined
   private unsubscribeAccessChanges: (() => void) | undefined
+  /** Stop the client log level holder's wake-up subscription (POD-8164). */
+  private closeClientLogLevels: (() => void) | undefined
   private uninstallSessionRecordLive: (() => void) | undefined
   /** Disposer for the runtime's config-write seam bridged onto the bus (POD-3840). */
   private readonly configChangedBridge: () => void
@@ -1283,10 +1277,9 @@ export class SessionRegistry {
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:
     // the gateway owns it (POD-390), and the mux below is what mutates it.
     const clientRegistry = new ClientRegistry()
-    // The operator's log-level valve over that same connection set (POD-1920).
-    // Stateless: it selects connections and delivers a frame, so a client that
-    // reconnects is back at its own default with nothing to clean up.
-    const clientLogLevels = new ClientLogLevelDirector(clientRegistry)
+    // The operator's log-level valve over that same connection set (POD-1920): the saved raise
+    // reaches the matching connections here, on its wake-up and at their `hello` (POD-8164).
+    const clientLogLevels = new ClientLogLevelHolder(this.store, clientRegistry, { now: this.now })
     // FLEET DAEMON LOG CAPTURE (POD-3156, POD-3184): the process's store (POD-8148), through
     // this workspace's door, which files its machines in its own folder (POD-8104).
     const fleetLogs = logWriters.fleetLogs.forWorkspace(this.store.workspaceId)
@@ -1438,15 +1431,6 @@ export class SessionRegistry {
     const machineSettingsChanges = new LifecyclePort<Pick<MachineSettingsService, 'changed'>>(
       'machine settings changes',
     )
-    const fleetLogLevels = new FleetLogLevelDirector({
-      store: this.store,
-      settingChanged: async (machineId) =>
-        await machineSettingsChanges
-          .read()
-          .changed('machine', machineId, DAEMON_LOG_LEVEL_SETTING_KEY),
-      drops: fleetLogs,
-      now: this.now,
-    })
     const updatesService = new UpdatesService({
       recovery: {
         read: () => boot.updateRecovery,
@@ -3768,9 +3752,7 @@ export class SessionRegistry {
       logs,
       sessionToolMounts,
       sessionToolTokens,
-      clientLogLevels,
       fleetLogs,
-      fleetLogLevels,
       mutations,
     }
     // THE API SERVICES' PORTS, BOUND TO THIS PROCESS'S LIVE PARTS (POD-8187; `api-ports.ts`).
@@ -4250,6 +4232,11 @@ export class SessionRegistry {
       bootstrap: async (client): Promise<void> => {
         hostMetrics.snapshotFor(client.send)
       },
+      greeted: (client) => {
+        void clientLogLevels.greeted(client).catch((error: unknown) => {
+          log.warn('client log level not pushed at hello', { error: describeError(error) })
+        })
+      },
     })
     memberClientGateway.install(this.clientGateway)
     // ACCESS CHANGES TAKE EFFECT AT THEIR COMMIT (POD-6293). A disable or removal
@@ -4266,6 +4253,7 @@ export class SessionRegistry {
     this.unsubscribeAccessChanges = () => {
       for (const unsubscribe of accessChangeSubscriptions) unsubscribe()
     }
+    this.closeClientLogLevels = () => clientLogLevels.close()
     this.memberAccess.start()
     // NUDGES (POD-7688): a write on any process reaches the process holding a machine's socket.
     // Counted here, not in its class: the data composition loads the class for its create half.
@@ -4555,6 +4543,7 @@ export class SessionRegistry {
     this.stopping = true
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
+    this.closeClientLogLevels?.()
     this.uninstallSessionRecordLive?.()
     await this.memberAccess.close()
     // FIRST, and before store.close() further down the shutdown's persist list:
