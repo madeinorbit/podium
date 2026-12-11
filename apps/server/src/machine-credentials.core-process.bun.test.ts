@@ -9,6 +9,11 @@
  *    refused; the person sees the machine as revoked. The `api` processes hold no connection of
  *    the machine at any moment.
  *  - S2: a hello racing the revoke never leaves a live link on the revoked machine.
+ *  - S3: a supersede served by an `api` process closes the old machine's link the same way (it
+ *    sets `revoked_at`); a transfer of a linked machine leaves its link open (POD-8188).
+ *  - S4: a revoke written while the machine process is down: nothing is closed then, and once the
+ *    machine process is back the revoked daemon's hello is refused while another machine's link
+ *    is unaffected (POD-8188, acceptance 3).
  *  - S5: a transfer and a revoke of one machine at the same moment, on the two `api` processes:
  *    the later transaction reads the earlier's commit; the transfer is applied or refused as an
  *    unknown machine, the revoke is applied once.
@@ -143,6 +148,27 @@ async function closedWithin(socket: WebSocket, timeoutMs: number): Promise<void>
   await once(socket, 'close', { signal: AbortSignal.timeout(timeoutMs) })
 }
 
+/** The daemon's hello on the machine process: `connected`, or the handshake's refusal. */
+async function hello(cluster: Cluster, daemon: CoreTestDaemon): Promise<string> {
+  return await cluster.connectDaemon(MACHINE, daemon).then(
+    (again) => {
+      again.terminate()
+      return 'connected'
+    },
+    (error: unknown) => refusalOf(error),
+  )
+}
+
+/** Link `daemon` on the machine process and wait until that process registered it. */
+async function linked(cluster: Cluster, daemon: CoreTestDaemon): Promise<WebSocket> {
+  const socket = await cluster.connectDaemon(MACHINE, daemon)
+  await until(
+    async () => (await held(cluster, MACHINE, daemon.machineId)).connections === 1,
+    'the machine process registered the link',
+  )
+  return socket
+}
+
 for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: a revoke on an api process closes the daemon's link on the machine process`, async () => {
     const cluster = await startCoreTestCluster(engine, {
@@ -155,11 +181,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // S1. The daemon is linked to the machine process; the revoke goes to an api process.
       const daemon = await paired(cluster)
       const { machineId } = daemon
-      const socket = await cluster.connectDaemon(MACHINE, daemon)
-      await until(
-        async () => (await held(cluster, MACHINE, machineId)).connections === 1,
-        'the machine process registered the link',
-      )
+      const socket = await linked(cluster, daemon)
       await expectApiHoldsNone(cluster, machineId)
       const started = performance.now()
       await cluster.client(0).machines.revoke.mutate({ id: machineId })
@@ -170,19 +192,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
       console.info(
         `[${engine}] revoke answered in ${answered.toFixed(0)} ms; link closed ${closedMs.toFixed(0)} ms after the request`,
       )
-      expect(closedMs).toBeLessThan(5_000)
+      // Within 3 s of the request (POD-8188 acceptance 1B).
+      expect(closedMs).toBeLessThan(3_000)
       const machineHeld = await held(cluster, MACHINE, machineId)
       expect(machineHeld).toEqual({ connections: 0, linked: false, revoked: true })
       await expectApiHoldsNone(cluster, machineId)
       // The daemon's next hello is refused, on the machine process: the generic denial.
-      const hello = await cluster.connectDaemon(MACHINE, daemon).then(
-        (again) => {
-          again.terminate()
-          return 'connected'
-        },
-        (error: unknown) => refusalOf(error),
-      )
-      expect(hello).toContain('auth-failed')
+      expect(await hello(cluster, daemon)).toContain('auth-failed')
       // The person sees the machine as revoked, through either api process; the row holds it,
       // and nothing the machine process wrote when the link closed replaced it.
       for (const index of API) {
@@ -276,6 +292,124 @@ for (const engine of ['sqlite', 'pg'] as const) {
     } catch (error) {
       throw new Error(
         `${error instanceof Error ? error.message : String(error)}\n--- 0 ---\n${cluster.output(0)}\n--- 1 ---\n${cluster.output(1)}`,
+        { cause: error },
+      )
+    } finally {
+      await cluster.close()
+    }
+  }, 240_000)
+  test(`${engine}: a supersede on an api process closes the old link; a transfer leaves it open`, async () => {
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: ROLES,
+      wakeUpPollMs: 60_000,
+    })
+    try {
+      // S3. A transfer ends no link: the machine keeps its key, only its custodian changes.
+      const { memberId } = await cluster.addMember(0, { role: 'member', name: 'bea' })
+      const kept = await paired(cluster)
+      const keptSocket = await linked(cluster, kept)
+      await cluster
+        .client(0)
+        .machines.transferOwnership.mutate({ id: kept.machineId, newOwnerUserId: memberId })
+      await delay(500)
+      expect(keptSocket.readyState).toBe(keptSocket.OPEN)
+      expect(await held(cluster, MACHINE, kept.machineId)).toMatchObject({
+        connections: 1,
+        revoked: false,
+      })
+
+      // A supersede through the other api process closes the old machine's link within 3 s.
+      const old = await paired(cluster)
+      const replacement = await paired(cluster)
+      const oldSocket = await linked(cluster, old)
+      const started = performance.now()
+      await cluster
+        .client(1)
+        .machines.supersede.mutate({ id: old.machineId, replacementId: replacement.machineId })
+      await closedWithin(oldSocket, 10_000)
+      const closedMs = performance.now() - started
+      console.info(`[${engine}] supersede: link closed ${closedMs.toFixed(0)} ms after the request`)
+      expect(closedMs).toBeLessThan(3_000)
+      expect(await held(cluster, MACHINE, old.machineId)).toEqual({
+        connections: 0,
+        linked: false,
+        revoked: true,
+      })
+      expect(await hello(cluster, old)).toContain('auth-failed')
+      // The replacement links as before, and the transferred machine's link is still open.
+      ;(await linked(cluster, replacement)).terminate()
+      expect(keptSocket.readyState).toBe(keptSocket.OPEN)
+      await expectApiHoldsNone(cluster, old.machineId)
+      expect(await audits(cluster, engine, 'machines.supersede', old.machineId)).toBe(1)
+      keptSocket.terminate()
+    } catch (error) {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\n--- 1 ---\n${cluster.output(1)}\n--- 2 ---\n${cluster.output(2)}`,
+        { cause: error },
+      )
+    } finally {
+      await cluster.close()
+    }
+  }, 240_000)
+
+  test(`${engine}: a revoke written while the machine process is down refuses the reconnect`, async () => {
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: ROLES,
+      wakeUpPollMs: 60_000,
+    })
+    try {
+      // S4. Two machines linked on the machine process, which then stops: both links end.
+      const revoked = await paired(cluster)
+      const other = await paired(cluster)
+      const revokedSocket = await linked(cluster, revoked)
+      const otherSocket = await linked(cluster, other)
+      const closes = Promise.all([
+        closedWithin(revokedSocket, 30_000),
+        closedWithin(otherSocket, 30_000),
+      ])
+      await cluster.stop(MACHINE)
+      await closes
+
+      // The revoke is served by an api process alone, with no machine process running.
+      await cluster.client(0).machines.revoke.mutate({ id: revoked.machineId })
+      expect(await revokedAt(cluster, engine, revoked.machineId)).not.toBeNull()
+      expect(await audits(cluster, engine, 'machines.revoke', revoked.machineId)).toBe(1)
+      await expectApiHoldsNone(cluster, revoked.machineId)
+
+      // The machine process starts again from the rows: the revoked daemon's hello is refused,
+      // the other machine links as before and stays linked.
+      await cluster.start(MACHINE)
+      expect(await hello(cluster, revoked)).toContain('auth-failed')
+      const back = await linked(cluster, other)
+      expect(await held(cluster, MACHINE, revoked.machineId)).toEqual({
+        connections: 0,
+        linked: false,
+        revoked: true,
+      })
+      await delay(500)
+      expect(back.readyState).toBe(back.OPEN)
+      expect(await held(cluster, MACHINE, other.machineId)).toMatchObject({
+        connections: 1,
+        revoked: false,
+      })
+      // Both api processes show the revoke on their next read.
+      for (const index of API) {
+        const listed = await cluster.client(index).machines.list.query()
+        expect(listed.find((machine) => machine.id === revoked.machineId)?.revokedAt).toEqual(
+          expect.any(String),
+        )
+        expect(listed.find((machine) => machine.id === other.machineId)?.revokedAt ?? null).toBe(
+          null,
+        )
+      }
+      back.terminate()
+    } catch (error) {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\n--- 0 ---\n${cluster.output(0)}\n--- 2 ---\n${cluster.output(2)}`,
         { cause: error },
       )
     } finally {
