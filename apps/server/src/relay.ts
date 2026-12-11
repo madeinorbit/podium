@@ -950,6 +950,7 @@ export class SessionRegistry {
   private readonly configChangedBridge: () => void
 
   private stopping = false
+  private disposal: Promise<void> | undefined
   private readonly backgroundTasks = new Set<Promise<void>>()
   private readonly holds: SessionRegistryOptions['holds']
   /**
@@ -4549,7 +4550,13 @@ export class SessionRegistry {
     )
   }
 
-  async dispose(): Promise<void> {
+  /** All callers await one shutdown, even after its live ports have been released. */
+  dispose(): Promise<void> {
+    this.disposal ??= this.disposeOnce()
+    return this.disposal
+  }
+
+  private async disposeOnce(): Promise<void> {
     this.stopping = true
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()

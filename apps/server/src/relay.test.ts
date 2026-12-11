@@ -116,6 +116,50 @@ function sink() {
   return { send: (m: ServerMessage) => sent.push(m), sent }
 }
 
+it('joins an in-flight disposal and leaves released ports alone on later calls', async () => {
+  const store = await openTestStore(':memory:')
+  const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered!: () => void
+  const closing = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const closeMemberAccess = registry.memberAccess.close.bind(registry.memberAccess)
+  const memberAccess = vi.spyOn(registry.memberAccess, 'close').mockImplementation(async () => {
+    entered()
+    await held
+    await closeMemberAccess()
+  })
+  const memory = vi.spyOn(registry.modules.memory, 'dispose')
+  try {
+    const first = registry.dispose()
+    await closing
+    let joinedSettled = false
+    const joined = registry.dispose().then(() => {
+      joinedSettled = true
+    })
+    await Promise.resolve()
+    expect(joinedSettled).toBe(false)
+    expect(memberAccess).toHaveBeenCalledTimes(1)
+
+    release()
+    await Promise.all([first, joined])
+    expect(joinedSettled).toBe(true)
+    expect(memory).toHaveBeenCalledTimes(1)
+    await registry.dispose()
+    expect(memory).toHaveBeenCalledTimes(1)
+  } finally {
+    release()
+    await registry.dispose()
+    memory.mockRestore()
+    memberAccess.mockRestore()
+    await store.close()
+  }
+})
+
 it('runs no recovery pass at its load; a pass the start asks for runs once and joins', async () => {
   let release!: () => void
   const held = new Promise<void>((resolve) => {
