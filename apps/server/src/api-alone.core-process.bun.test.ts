@@ -158,6 +158,37 @@ async function machineRuns(harness: ApiAloneHarness): Promise<void> {
   }
 }
 
+/** A racing create and a later submit refuse the taken name, on both process compositions. */
+async function duplicateWorkflowAnswers(harness: ApiAloneHarness): Promise<void> {
+  const input = { scope: 'global', name: 'duplicate workflow name' }
+  const message = `an active workflow named '${input.name}' already exists in this scope`
+  for (const process of [harness.a, harness.c]) {
+    const racing = await Promise.all([
+      sendProcedure(process, 'workflows.create', 'mutation', input),
+      sendProcedure(process, 'workflows.create', 'mutation', input),
+    ])
+    expect(racing.map((answer) => answer.status).sort()).toEqual([200, 409])
+    expect(racing.find((answer) => answer.status === 409)).toMatchObject({
+      body: { error: { message, data: { code: 'CONFLICT' } } },
+    })
+    const duplicate = await sendProcedure(process, 'sync.submit', 'mutation', {
+      command: 'workflows.create',
+      mutationId: 'mut_api_alone_duplicate_workflow',
+      version: 1,
+      input,
+    })
+    expect(duplicate).toMatchObject({
+      status: 200,
+      body: {
+        result: {
+          data: { outcome: 'rejected', refusal: { kind: 'conflict', message } },
+        },
+      },
+    })
+  }
+  expect(harness.liveProblems(await harness.census())).toEqual([])
+}
+
 for (const engine of ENGINES) {
   test(`${engine}: an api process alone holds nothing live, and the harness catches a planted difference`, async () => {
     const started = performance.now()
@@ -183,6 +214,7 @@ for (const engine of ENGINES) {
       for (const failure of agentFailures) console.info(JSON.stringify(failure))
       expect(drivenFailures).toEqual([])
       expect(agentFailures).toEqual([])
+      await duplicateWorkflowAnswers(harness)
       const drivenSetMs = performance.now() - started
 
       // POD-8187 acceptance 3: an open port met in A answers 503 `machine_role_required` naming

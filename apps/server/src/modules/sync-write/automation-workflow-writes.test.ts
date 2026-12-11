@@ -19,6 +19,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
 import { currentPlainCommand } from '../../plain-command-scope'
@@ -26,6 +27,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { AutomationRow, AutomationRunRow } from '../../store/automations'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { seedRows } from '../../test-support/seed-rows'
+import { storeSql } from '../../test-support/store-sql'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { workflowRelayWrite } from '../workflows/rpc'
 import type { WorkflowServiceDeps } from '../workflows/service'
@@ -278,6 +280,91 @@ describe('workflows on the entry point', () => {
     )
     expect(result).toMatchObject({ workflow: { name: 'library' } })
     expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { scope: 'global' as const },
+    { scope: 'repository' as const, scopeRef: 'repo-8327' },
+    { scope: 'task' as const, scopeRef: 'issue-8327' },
+  ])('a duplicate active name in $scope is a conflict on both routes', async (scope) => {
+    const o = await makeOracle()
+    const input = { ...scope, name: 'taken', description: 'original', instructions: 'x', steps: [] }
+    const created = await o.call.workflows.create(input)
+    const duplicate = { ...input, description: 'replacement' }
+    const message = "an active workflow named 'taken' already exists in this scope"
+
+    expect(await submit(o, envelope('workflows.create', duplicate, 'mut_wf_duplicate'))).toEqual({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict', message },
+    })
+    await expect(o.call.workflows.create(duplicate)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message,
+    })
+    expect(await rowsOf(o, 'mut_wf_duplicate')).toEqual([])
+    expect(await o.store.workflows.listWorkflows()).toEqual([created.workflow])
+    expect(await o.store.workflows.listRevisions(created.workflow.id)).toEqual([created.revision])
+  })
+
+  it('the same name is available in other scopes and scope references', async () => {
+    const o = await makeOracle()
+    for (const scope of [
+      { scope: 'global' as const },
+      { scope: 'repository' as const, scopeRef: 'one' },
+      { scope: 'repository' as const, scopeRef: 'two' },
+      { scope: 'task' as const, scopeRef: 'one' },
+      { scope: 'task' as const, scopeRef: 'two' },
+    ]) {
+      await o.call.workflows.create({ ...scope, name: 'shared name' })
+    }
+    // The active-name index compares names exactly, even though library sorting folds case.
+    await o.call.workflows.create({ scope: 'global', name: 'Shared name' })
+    expect(await o.store.workflows.listWorkflows()).toHaveLength(6)
+  })
+
+  it('an archived name can be reused, including a retry of the refused mutation', async () => {
+    const o = await makeOracle()
+    const input = { scope: 'global' as const, name: 'reusable' }
+    const original = await o.call.workflows.create(input)
+    const env = envelope('workflows.create', input, 'mut_wf_reuse')
+    expect(await submit(o, env)).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'conflict' },
+    })
+    await seedRows(
+      o.store,
+      async () =>
+        await storeSql(o.store).run(sql`UPDATE workflows
+        SET archived_at = ${'2026-12-01T00:00:00.000Z'}
+        WHERE workspace_id = ${o.store.workspaceId} AND id = ${original.workflow.id}`),
+    )
+
+    const retried = appliedReply(await submit(o, env))
+    expect(retried.replayed).toBe(false)
+    expect(retried.result).toMatchObject({ workflow: { name: input.name, archivedAt: null } })
+    expect(await o.store.workflows.listWorkflows()).toHaveLength(1)
+    expect(await o.store.workflows.listWorkflows({ includeArchived: true })).toHaveLength(2)
+  })
+
+  it.each([
+    new Error('database unavailable'),
+    new Error("UNIQUE constraint failed: index 'another_index'"),
+    Object.assign(new Error('duplicate key value violates unique constraint "another_index"'), {
+      code: '23505',
+      constraint_name: 'another_index',
+    }),
+  ])('an unrelated insertion failure still propagates: %s', async (cause) => {
+    const o = await makeOracle()
+    vi.spyOn(o.store.workflows, 'insertWorkflow').mockRejectedValueOnce(
+      new Error('workflow insert failed', { cause }),
+    )
+    await expect(
+      submit(
+        o,
+        envelope('workflows.create', { scope: 'global', name: 'available' }, 'mut_wf_failure'),
+      ),
+    ).rejects.toThrow('workflow insert failed')
+    expect(await o.store.workflows.listWorkflows()).toEqual([])
   })
 
   it('revise and publish apply through the entry point', async () => {
