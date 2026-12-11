@@ -873,33 +873,33 @@ async function residentMb(pid: number): Promise<number | undefined> {
 test.each([
   ['pg'],
   ['sqlite'],
-] as const)("in the API worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s)", async (engine) => {
+] as const)("in the machine worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it (%s)", async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
-    // API 0 serves the request and supervises the jobs; machine 1 runs the stop effect.
-    roles: { 0: 'api,worker', 1: 'machine' },
-    backgroundWorker: { 0: 'child' },
+    // API 0 saves the request; machine 1 runs the stop and supervises its worker child.
+    roles: { 0: 'api', 1: 'machine,worker' },
+    backgroundWorker: { 1: 'child' },
     jobPollMs: 500,
   })
   try {
     const child = await until('the background worker is running', async () => {
-      const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+      const status = (await cluster.jobDiagnostics(1)).backgroundWorker
       return status?.state === 'running' ? status : undefined
     })
-    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 1, 0)
+    const { record, pressedAt, effectId } = await stopOnOfflineMachine(cluster, 1, 1)
     expect(record).toMatchObject({ status: 'failed', error: { code: 'unreachable' } })
     // Start-by (5 s), the poll and a run: far inside the last bound (30 s deadline + 5 s).
     expect(Date.now() - pressedAt).toBeLessThan(15_000)
     // The child expired it: the serving process has no runner of lane `worker`.
     expect(
-      (await cluster.jobDiagnostics(0)).runners.filter((runner) => runner.lane === 'worker'),
+      (await cluster.jobDiagnostics(1)).runners.filter((runner) => runner.lane === 'worker'),
     ).toEqual([])
     expect(
       await cluster.machineCommand(0, { op: 'get', commandId: `effect:${effectId}` }),
     ).toMatchObject({ state: 'expired' })
     // Still the same child: it did not restart on the way.
-    expect((await cluster.jobDiagnostics(0)).backgroundWorker?.pid).toBe(child.pid)
+    expect((await cluster.jobDiagnostics(1)).backgroundWorker?.pid).toBe(child.pid)
   } finally {
     await cluster.close()
   }
@@ -908,14 +908,13 @@ test.each([
 test.each([
   ['pg'],
   ['sqlite'],
-] as const)('a write by a job in the API worker child reaches a device on the server (%s)', async (engine) => {
+] as const)('a write by a job in the API worker child reaches a device on the Sync process (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 2,
-    sqliteProcesses: 2,
-    roles: { 0: 'api,worker', 1: 'machine' },
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api,worker', 1: 'machine', 2: 'sync' },
     backgroundWorker: { 0: 'child' },
-    // The device's `/feed` is relayed to the Sync child, as a self-hosted server does.
-    syncChild: { 0: true },
+    // Named hosted roles use a separate Sync process, rather than a Sync child.
     jobPollMs: 200,
   })
   try {
@@ -924,7 +923,7 @@ test.each([
       return status?.state === 'running' ? status : undefined
     })
     const daemon = await enrollCoreTestMachine(cluster, 1)
-    const device = await openDevice(cluster.route(0))
+    const device = await openDevice(cluster.route(2))
     const sessionId = `sess-child-${mintDeviceId('jb_')}`
     const at = Date.now()
     await cluster.scheduleTestJob(0, {

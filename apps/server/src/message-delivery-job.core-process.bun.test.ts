@@ -88,7 +88,7 @@ function answering(socket: WebSocket, databaseId: string) {
       )
       .catch((error) => console.error(error))
   })
-  return { frames, send }
+  return { frames, send, settled: () => ending }
 }
 
 /**
@@ -186,7 +186,7 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
           .resident === 'live',
       `session ${sessionId} to bind`,
     )
-  return { daemon, socket, frames, sessionIds }
+  return { daemon, socket, frames, sessionIds, settled: daemonEnd.settled }
 }
 
 /** The rows handed to a session's machine as `session.deliver` commands, by row id. */
@@ -222,11 +222,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       roles: { 0: 'api', 1: 'machine', 2: 'machine' },
       jobPollMs: 50,
     })
-    const sockets: { terminate(): void }[] = []
+    const holders: Awaited<ReturnType<typeof liveSessions>>[] = []
     try {
       const a = await liveSessions(cluster, 1, 5)
       const b = await liveSessions(cluster, 2, 5)
-      sockets.push(a.socket, b.socket)
+      holders.push(a, b)
       const sessionIds = [...a.sessionIds, ...b.sessionIds]
       const messages = sessionIds.flatMap((sessionId) =>
         Array.from({ length: 5 }, (_, i) => ({
@@ -284,7 +284,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         'the finished jobs to go',
       )
     } finally {
-      for (const socket of sockets) socket.terminate()
+      for (const holder of holders) {
+        await holder.settled()
+        holder.socket.terminate()
+      }
       await cluster.close()
     }
   }, 120_000)
@@ -318,6 +321,7 @@ test('Postgres: a delivery job run by a process with no link of the workspace ha
     const [row] = (await state(cluster, 1, [id], [sessionId])).messages
     expect(row?.deliveryStatus).not.toBe('stored')
   } finally {
+    await holder.settled()
     holder.socket.terminate()
     await cluster.close()
   }
@@ -403,6 +407,7 @@ test.skipIf(process.platform === 'win32')(
         )
         expect(Date.now() - committedAt).toBeLessThan(40_000)
       } finally {
+        await daemonEnd.settled()
         socket.terminate()
       }
     } finally {

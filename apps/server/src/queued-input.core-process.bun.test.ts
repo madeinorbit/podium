@@ -260,6 +260,7 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
         await delay(1_500)
         expect(forwardsOf(connected.frames, rowId)).toHaveLength(1)
       } finally {
+        await connected.settled()
         connected.socket.terminate()
       }
     } catch (error) {
@@ -310,6 +311,7 @@ for (const engine of ['sqlite', 'pg'] as const satisfies readonly Engine[]) {
           body: { rowId, recovery: false },
         })
       } finally {
+        await connected.settled()
         connected.socket.terminate()
       }
     } catch (error) {
@@ -364,6 +366,7 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
         JSON.stringify(serving.runners.map((runner) => [runner.lane, runner.kinds[KIND]])),
       ).toBe(true)
     } finally {
+      await connected.settled()
       connected.socket.terminate()
     }
   } catch (error) {
@@ -406,6 +409,7 @@ test("SQLite: the machine process's worker child runs the job", async () => {
       expect(serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0)).toBe(true)
       expect(serving.backgroundWorker?.state).toBe('running')
     } finally {
+      await connected.settled()
       connected.socket.terminate()
     }
   } catch (error) {
@@ -461,6 +465,7 @@ test.skipIf(process.platform === 'win32')(
           20_000,
         )
       } finally {
+        await after.settled()
         after.socket.terminate()
       }
     } catch (error) {
