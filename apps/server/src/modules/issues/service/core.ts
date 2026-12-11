@@ -1,4 +1,3 @@
-import { createLogger } from '@podium/logger'
 import {
   asIssueId,
   type Instant,
@@ -32,8 +31,6 @@ import { issueProjectionRows, issueRowToProjection } from '../projection'
 import { IssueNotFound } from './not-found'
 import { IssueRefusal } from './refusal'
 import type { IssueDeps, IssueWriter } from './types'
-
-const log = createLogger('server:issues')
 
 /** The columns a repository-scope test reads off a row. */
 type IssueScopeRow = Pick<IssueRow, 'repoId' | 'repoPath' | 'machineId'>
@@ -717,9 +714,8 @@ export class IssueStore {
           const repo = await lookup
           if (!repo) return { ref, id: null }
           const legacy = atSeq.some((row) => row.repoId === null)
-          const resolve = legacy
-            ? await (resolver ??= this.deps.store.repos.issueRepoIdResolver())
-            : undefined
+          if (legacy) resolver ??= this.deps.store.repos.issueRepoIdResolver()
+          const resolve = legacy ? await resolver : undefined
           return { ref, id: referenceInRepoOf(atSeq, repo.repoId, resolve) }
         }
         return { ref, id: atSeq.length === 1 ? (atSeq[0]?.id ?? null) : null }
@@ -817,7 +813,8 @@ export class IssueStore {
       const labels = await this.deps.store.issues.labelsOfIssues(page.map((row) => row.id))
       const projections = issueProjectionRows(page, (id) => labels.get(id) ?? [])
       if (!projections) return undefined
-      projections.forEach((projection, index) => projected.push({ row: page[index]!, projection }))
+      for (const [index, projection] of projections.entries())
+        projected.push({ row: page[index]!, projection })
     }
     return inRepositoryOrder(projected, (entry) => entry.row).map((entry) => entry.projection)
   }
