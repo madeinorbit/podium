@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sessionTransition, sessionTransitionLabel } from './session-transition'
+import { machineReachable, sessionTransition, sessionTransitionLabel } from './session-transition'
 
 describe('sessionTransition (POD-6399)', () => {
   it('is nothing for a session nobody has edited', () => {
@@ -139,5 +139,43 @@ describe('sessionTransition (POD-6399)', () => {
     expect(
       sessionTransition({ status: 'starting', desired: 'stopped', revision: 2 }, false),
     ).toEqual({ kind: 'stopping' })
+  })
+
+  it('says a stop or hibernate waits for a machine that is not reachable (POD-8158)', () => {
+    const stop = { desired: 'stopped' as const, revision: 2, observedRevision: 1 }
+    const park = { desired: 'hibernated' as const, revision: 2, observedRevision: 1 }
+    expect(sessionTransition(stop, true, false)).toEqual({
+      kind: 'machine-unreachable',
+      desired: 'stopped',
+    })
+    expect(sessionTransitionLabel({ kind: 'machine-unreachable', desired: 'stopped' })).toBe(
+      'Machine not reachable. The session stops when it reconnects.',
+    )
+    expect(sessionTransitionLabel({ kind: 'machine-unreachable', desired: 'hibernated' })).toBe(
+      'Machine not reachable. The session hibernates when it reconnects.',
+    )
+    expect(sessionTransition(park, undefined, false)).toEqual({
+      kind: 'machine-unreachable',
+      desired: 'hibernated',
+    })
+    // Reachable or unknown: on its way.
+    expect(sessionTransition(stop, true, true)).toEqual({ kind: 'stopping' })
+    expect(sessionTransition(stop)).toEqual({ kind: 'stopping' })
+    // Acknowledged: nothing, reachable or not.
+    expect(sessionTransition({ ...stop, observedRevision: 2 }, false, false)).toBeUndefined()
+    // A resume keeps its own wait.
+    expect(sessionTransition({ desired: 'running', revision: 2 }, false, false)).toEqual({
+      kind: 'waiting-for-machine',
+    })
+  })
+
+  it('a machine is reachable only when known online (POD-8158)', () => {
+    expect(machineReachable({ online: true, onlineKnown: true })).toBe(true)
+    expect(machineReachable({ online: false, onlineKnown: true })).toBe(false)
+    // The live connection lost or not read yet: the link's holder is out of reach.
+    expect(machineReachable({ online: false, onlineKnown: false })).toBe(false)
+    expect(
+      machineReachable({ online: true, onlineKnown: true, availability: { daemon: false } }),
+    ).toBe(false)
   })
 })

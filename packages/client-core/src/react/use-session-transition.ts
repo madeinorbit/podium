@@ -26,11 +26,13 @@ type SessionTransitionInput = Pick<
 export function useSessionTransition(
   session: SessionTransitionInput | undefined,
   machineOnline?: boolean,
+  /** Whether the machine is known connected now (`machineReachable`, POD-8158). */
+  machineReachable?: boolean,
 ): {
   transition: SessionTransition | undefined
   waking: boolean
 } {
-  const transition = sessionTransition(session, machineOnline)
+  const transition = sessionTransition(session, machineOnline, machineReachable)
   const waking = sessionWaking(session)
   const waiting =
     transition?.kind === 'starting' ||

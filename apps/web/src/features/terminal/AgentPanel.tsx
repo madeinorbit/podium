@@ -31,7 +31,12 @@ export { effectivePanelMode, effectivePanelMode as initialPanelMode, type PanelM
 
 import { issueAgentKind } from '@podium/client-core/agent-models'
 import { attentionGroup } from '@podium/client-core/focus'
-import { formatClock, panelLabel, resumeCommand } from '@podium/client-core/values'
+import {
+  formatClock,
+  machineReachable,
+  panelLabel,
+  resumeCommand,
+} from '@podium/client-core/values'
 import { assignConcertmaster } from '@podium/client-graph/concertmaster'
 import type { SessionId } from '@podium/model/browser'
 import { isMachineOfflineForLiveTerminal, isSnoozed } from '@podium/model/browser'
@@ -157,6 +162,8 @@ export const AgentPanel = observer(function AgentPanel({
   const { transition, waking } = useSessionTransition(
     session,
     sessionMachine ? !isMachineOfflineForLiveTerminal(sessionMachine) : undefined,
+    // A stop or hibernate it cannot act on yet says so (POD-8158).
+    sessionMachine ? machineReachable(sessionMachine) : undefined,
   )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =

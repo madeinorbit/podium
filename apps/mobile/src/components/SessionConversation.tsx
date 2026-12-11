@@ -19,6 +19,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import {
   composerState,
   defaultChatCapable,
+  machineReachable,
   matchesQuestionInteraction,
   OPTIMISTIC_SEND_CEILING_MS,
   pendingAskFromState,
@@ -491,6 +492,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const { transition } = useSessionTransition(
     session,
     machine ? !isMachineOfflineForLiveTerminal(machine) : undefined,
+    // A stop or hibernate it cannot act on yet says so (POD-8158).
+    machine ? machineReachable(machine) : undefined,
   )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =
