@@ -174,16 +174,15 @@ for (const engine of ENGINES) {
         const row = await until(async () => ended(await effectOn(machine, id)), `${id} to run`)
         expect(row).toMatchObject({ status: 'succeeded', attempts: 1 })
       }
-      // The issue's start runs once there too; this machine has no agent runtime, so it ends
-      // refused by M (not by A, and not before the machine came back).
+      // The issue's start runs once there too, using the fake daemon's advertised terminal
+      // runtime (POD-8376), after M came back. A never ran its executor.
       const issueRan = await until(
         async () => ended(await effectOn(machine, issueRoute.effectId)),
         'the issue start to run',
       )
       expect(issueRan).toMatchObject({
-        status: 'failed',
+        status: 'succeeded',
         attempts: 1,
-        error: { code: 'PRECONDITION_FAILED' },
       })
       // 5: recovered once, by M: nothing had started under its id.
       const recovered = await until(

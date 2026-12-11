@@ -45,8 +45,10 @@
  */
 import { type AddressInfo, createServer } from 'node:net'
 import { asMutationId, mintDeviceId } from '@podium/model'
-import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   contextReadFailure,
   type DaemonMessage,
@@ -57,6 +59,7 @@ import { API_SURFACE } from '../api-surface'
 import { LIVE_CONSTRUCTORS, type LiveCensus } from '../live/live-census'
 import { appRouter } from '../router'
 import { startApiAloneCloud } from './api-alone-cloud'
+import { API_ALONE_FIRST_FRAMES, apiAloneDaemon } from './api-alone-daemon'
 import {
   API_ALONE_INPUTS,
   API_ALONE_ISSUES,
@@ -102,10 +105,12 @@ export const BACKGROUND_TABLES: Readonly<Record<string, string>> = {
   machine_links: "the link holder renews its link's lease on its own clock (POD-8030)",
   steward_state:
     "the steward's poll job moves its event cursor over the change log on its own clock, in whichever process runs the job (POD-8163: it landed inside the planted no-op on SQLite)",
+  git_watch_lists:
+    "GitRefWatchRefresh rebuilds the machine's derived watched-ref setting on its own debounce boundary after saved-record changes; a started worktree can reach that boundary in different cases on M and C",
 }
 
 /**
- * Columns a process stamps on its own clock in a table a request may also write: left out of
+ * Columns a process maintains on its own schedule in a table a request may also write: left out of
  * the row comparison, so a row whose only difference is one of them is no difference.
  */
 const SIGN_IN_LAST_USE = {
@@ -120,6 +125,10 @@ export const BACKGROUND_COLUMNS: Readonly<Record<string, { columns: string[]; wh
   machines: {
     columns: ['availability_json'],
     why: "the link holder writes its link's availability, with its own link epoch, when the daemon links (a daemon level writes the same row, POD-8164)",
+  },
+  session_parking_facts: {
+    columns: ['revision'],
+    why: "the derived setting's revision counts observed viewer attach/detach transitions, which its refresh queue can coalesce differently in each world; the facts themselves are compared",
   },
 }
 
@@ -581,6 +590,8 @@ export interface ApiAloneHarness {
   liveProblems(census: LiveCensus): string[]
   /** Drive rows; every failure, by entry and case. */
   drive(rows: readonly DrivenRow[]): Promise<RowFailure[]>
+  /** Advertise or withdraw the fake terminal driver in both worlds (the explicit refusal row). */
+  terminalDriver(available: boolean): Promise<void>
   /** The last output of process A (its log). */
   apiOutput(): string
   /** Stop process M, the machine process (POD-8187 acceptance 6: A serves on). */
@@ -655,14 +666,22 @@ async function copyPgDatabase(url: string): Promise<string> {
   return pgUrlForDatabase(url, copy)
 }
 
-/** The fake daemon's link to process `index`, answering machine queries. */
+/** The fake daemon's link to process `index`, answering queries and running fake terminals. */
 async function linkDaemon(
   cluster: Cluster,
   index: number,
   daemon: CoreTestDaemon,
+  runtime: ReturnType<typeof apiAloneDaemon>,
+  receiveCommands: boolean,
 ): Promise<WebSocket> {
-  const socket = await cluster.connectDaemon(index, daemon, [CAP_MACHINE_QUERIES_V1])
+  const socket = await cluster.connectDaemon(index, daemon, [
+    CAP_MACHINE_QUERIES_V1,
+    CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_REPORTS_V1,
+    CAP_SESSION_ACCESS,
+  ])
   answerMachineQueries(socket)
+  await runtime.attach(socket, receiveCommands)
   return socket
 }
 
@@ -748,7 +767,12 @@ function machineAnswer(kind: string, request: unknown): unknown {
  * Boot the harness on `engine`: A (`api`) and M (`machine`) on one database with the fixtures,
  * then C (every role) on a copy of it.
  */
-export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHarness> {
+export async function startApiAlone(
+  engine: TestStoreEngine,
+  opts: {
+    /** Withhold the daemon's mark so a test can take commands itself. */ machineCommandMark?: false
+  } = {},
+): Promise<ApiAloneHarness> {
   const pipe = await pipeEnv(engine)
   // Every process provisions through the harness's own cloud control plane (POD-8364).
   const cloud = await startApiAloneCloud()
@@ -771,6 +795,8 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
   let reference: Cluster | undefined
   const sockets: WebSocket[] = []
   const clients: FeedTestClient[] = []
+  const machineDaemon = apiAloneDaemon()
+  const referenceDaemon = apiAloneDaemon()
   const close = async () => {
     for (const client of clients) client.socket.terminate()
     for (const socket of sockets) socket.terminate()
@@ -947,10 +973,17 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     await world.start(B)
     await world.start(M)
     // The same daemon linked to the machine process and to the reference: a fake one, which
-    // says hello and answers the machine queries the driven rows ask, the same on both links.
-    let machineSocket: WebSocket | undefined = await linkDaemon(world, M, daemon)
+    // answers queries and runs each session.run through start material, bind and first output.
+    const receiveCommands = opts.machineCommandMark !== false
+    let machineSocket: WebSocket | undefined = await linkDaemon(
+      world,
+      M,
+      daemon,
+      machineDaemon,
+      receiveCommands,
+    )
     sockets.push(machineSocket)
-    sockets.push(await linkDaemon(reference, 0, daemon))
+    sockets.push(await linkDaemon(reference, 0, daemon, referenceDaemon, receiveCommands))
 
     const fixtures: ApiAloneFixtures = {
       workspaceId,
@@ -994,6 +1027,41 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
     const mintedC = new MintedIds()
     let cases = 0
 
+    /** New runs of this case, whether or not the daemon has received them yet. */
+    const newRuns = (before: CoreSnapshot, after: CoreSnapshot) => {
+      const known = new Set(
+        (before.tables.machine_commands ?? []).map((text) => JSON.parse(text).id as string),
+      )
+      return (after.tables.machine_commands ?? [])
+        .map((text) => JSON.parse(text) as { id: string; kind: string; body_json: unknown })
+        .filter((row) => row.kind === 'session.run' && !known.has(row.id))
+        .map((row) => ({
+          id: row.id,
+          sessionId: (typeof row.body_json === 'string' ? JSON.parse(row.body_json) : row.body_json)
+            .sessionId as string,
+        }))
+    }
+
+    /** A real client on the socket holder receives the fake PTY's first bytes. */
+    const firstOutput = async (route: CoreTestRoute, sessionId: string) => {
+      const client = await openFeedClient(route.clientSocketUrl, route.clientHeaders)
+      clients.push(client)
+      try {
+        await client.frame('welcome')
+        client.socket.send(JSON.stringify({ type: 'attach', sessionId }))
+        const attached = await client.frame('attached')
+        if (attached.sessionId !== sessionId) throw new Error('attached to a different session')
+        const output = await client.frame('outputFrame')
+        const expected = Buffer.from(API_ALONE_FIRST_FRAMES.join('')).toString('base64')
+        if (output.sessionId !== sessionId || output.data !== expected)
+          throw new Error(`unexpected first terminal output: ${JSON.stringify(output)}`)
+        return output
+      } finally {
+        await client.close()
+        clients.splice(clients.indexOf(client), 1)
+      }
+    }
+
     async function driveCase(row: DrivenRow, which: ApiAloneCase): Promise<string[]> {
       const caseNo = ++cases
       const problems: string[] = []
@@ -1019,6 +1087,30 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         })(),
         settle(c),
       ])
+      const [launchedA, launchedC] = (await Promise.all([
+        a.op({ op: 'snapshot' }),
+        c.op({ op: 'snapshot' }),
+      ])) as [CoreSnapshot, CoreSnapshot]
+      const runsA = newRuns(beforeA, launchedA)
+      const runsC = newRuns(beforeC, launchedC)
+      const hasRuns = runsA.length > 0 || runsC.length > 0
+      if (which.starts !== undefined)
+        console.info(
+          `api-alone starts (${engine}, ${row.entry}, ${which.name}): following ${runsA.length} run(s) on M and ${runsC.length} on C; expected ${which.starts}`,
+        )
+      const outputs = await Promise.all(
+        [
+          { runtime: machineDaemon, route: world.route(M), runs: runsA },
+          { runtime: referenceDaemon, route: c.route, runs: runsC },
+        ].map(async ({ runtime, route, runs }) => {
+          await runtime.completed(runs.map((run) => run.id))
+          const frames = []
+          for (const run of runs) frames.push(await firstOutput(route, run.sessionId))
+          return frames
+        }),
+      )
+      // The command result's reactions and the bind have completed before the final snapshot.
+      if (hasRuns) await Promise.all([settle(machine), settle(c)])
       const census1 = await censusOf(a.route)
       problems.push(...liveProblems(census1).map((problem) => `after: ${problem}`))
       const thrown = census1.machineRoleRequired - census0.machineRoleRequired
@@ -1030,10 +1122,13 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       if (isMachineRoleRequired(answerA)) {
         problems.push(`the api process answered machine_role_required: ${show(answerA.body)}`)
       }
-      const [afterA, afterC] = (await Promise.all([
-        a.op({ op: 'snapshot' }),
-        c.op({ op: 'snapshot' }),
-      ])) as [CoreSnapshot, CoreSnapshot]
+      // Only a run changed the database after the settled snapshots above.
+      const [afterA, afterC] = hasRuns
+        ? ((await Promise.all([a.op({ op: 'snapshot' }), c.op({ op: 'snapshot' })])) as [
+            CoreSnapshot,
+            CoreSnapshot,
+          ])
+        : [launchedA, launchedC]
       const [changesA, changesC] = (await Promise.all([
         a.op({ op: 'changes', after: beforeA.head }),
         c.op({ op: 'changes', after: beforeC.head }),
@@ -1045,6 +1140,10 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       const idsC = mintedC.namesFor(knownC, caseNo)
       const shownA = normalize(withoutPerProcess(answerA, which), idsA)
       const shownC = normalize(withoutPerProcess(answerC, which), idsC)
+      const outputA = normalize(outputs[0], idsA)
+      const outputC = normalize(outputs[1], idsC)
+      if (JSON.stringify(outputA) !== JSON.stringify(outputC))
+        problems.push(`the first terminal frames differ: A ${show(outputA)} | C ${show(outputC)}`)
       if (JSON.stringify(shownA) !== JSON.stringify(shownC)) {
         problems.push(
           `the answers differ: A ${show(shownA)} | C ${show(shownC)} (first at ${firstDifference(shownA, shownC)})`,
@@ -1053,7 +1152,9 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       const logA = changesA.map((change) => normalize(change, idsA))
       const logC = changesC.map((change) => normalize(change, idsC))
       if (JSON.stringify(logA) !== JSON.stringify(logC)) {
-        problems.push(`the change-log entries differ: A ${show(logA)} | C ${show(logC)}`)
+        problems.push(
+          `the change-log entries differ: A ${show(logA)} | C ${show(logC)} (first at ${firstDifference(logA, logC)})`,
+        )
       }
       const rowsA = normalizedChanges(
         rowChanges(beforeA, afterA),
@@ -1065,6 +1166,24 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         idsC,
         MintedIds.peek(mintedC, knownC),
       )
+      for (const [name, runs, snapshot] of [
+        ['A', runsA, afterA],
+        ['C', runsC, afterC],
+      ] as const) {
+        if (which.starts !== undefined && runs.length !== which.starts)
+          problems.push(`${name}: expected ${which.starts} started session(s), got ${runs.length}`)
+        const sessions = (snapshot.tables.sessions ?? []).map((text) => JSON.parse(text))
+        const commands = (snapshot.tables.machine_commands ?? []).map((text) => JSON.parse(text))
+        for (const run of runs) {
+          const session = sessions.find((row) => row.id === run.sessionId)
+          if (session?.status !== 'live')
+            problems.push(
+              `${name}: started session ${run.sessionId} is ${session?.status ?? 'absent'}`,
+            )
+          if (commands.find((row) => row.id === run.id)?.state !== 'succeeded')
+            problems.push(`${name}: run ${run.id} did not succeed`)
+        }
+      }
       if (which.expect !== undefined) {
         const addedIn = (changes: ReturnType<typeof rowChanges>) =>
           Object.fromEntries(Object.entries(changes).map(([table, { added }]) => [table, added]))
@@ -1090,6 +1209,10 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       fixtures,
       a,
       c,
+      terminalDriver: async (available) => {
+        await machineDaemon.inventory(available)
+        await referenceDaemon.inventory(available)
+      },
       census: () => censusOf(a.route),
       machineCensus: () => censusOf(world.route(M)),
       apiOutput: () => world.output(A),
@@ -1098,7 +1221,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
       },
       async startMachine() {
         await world.start(M)
-        machineSocket = await linkDaemon(world, M, daemon)
+        machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
       },
       async stopApi() {
@@ -1117,7 +1240,7 @@ export async function startApiAlone(engine: TestStoreEngine): Promise<ApiAloneHa
         machineSocket?.terminate()
       },
       async relinkDaemon() {
-        machineSocket = await linkDaemon(world, M, daemon)
+        machineSocket = await linkDaemon(world, M, daemon, machineDaemon, receiveCommands)
         sockets.push(machineSocket)
       },
       async openClient() {

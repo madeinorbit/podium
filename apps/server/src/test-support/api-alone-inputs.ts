@@ -107,6 +107,8 @@ export interface ApiAloneCase {
   readonly input: (fixtures: ApiAloneFixtures) => unknown
   /** A `sync:` entry's contract version (`sync.submit`'s `version`); 1 when absent. */
   readonly version?: number
+  /** Expected new session runs; each must become live and emit the fake PTY's first frames. */
+  readonly starts?: number
   /**
    * THE ANSWER'S PER-PROCESS VALUES (POD-8164: `perf.*`), by key of the answer's data: each one
    * present is replaced by `<per-process>` in both answers before they are compared, so the
@@ -154,6 +156,7 @@ const CLOUD_AGENT = {
 const ISSUE_CREATES: readonly ApiAloneCase[] = [
   {
     name: 'started at once on the machine',
+    starts: 1,
     input: ({ machineId }) => ({
       repoPath: '/srv/repo',
       machineId,
@@ -163,6 +166,7 @@ const ISSUE_CREATES: readonly ApiAloneCase[] = [
   },
   {
     name: 'started at once, placed by the start',
+    starts: 1,
     input: () => ({ repoPath: '/srv/repo', title: 'api-alone placed', startNow: true }),
   },
   {
@@ -325,6 +329,32 @@ const throughRoute = (cases: readonly ApiAloneCase[], tag: string): ApiAloneCase
       mutationId: `mut_api_alone_${tag}_${at}`,
     }),
   }))
+
+/** The former shared failure, retained once as an explicit driverless-machine case. */
+export const NO_TERMINAL_DRIVER: ApiAloneCase = {
+  name: 'a machine with no advertised terminal runtime driver',
+  starts: 0,
+  input: ({ issues }) => ({ issue: issues.spawnAuto, prompt: 'x' }),
+  expect: ({ answer, added }) => {
+    const data = (answer.body as { result?: { data?: { ok?: boolean } } } | null)?.result?.data
+    const launches = (added.effects ?? [])
+      .map((row) => JSON.parse(row) as Record<string, unknown>)
+      .filter((row) => row.kind === 'session.launch')
+    const launch = launches[0]
+    const input = launch?.input_json
+    const machineId = (typeof input === 'string' ? JSON.parse(input) : input)?.machineId
+    return answer.status === 200 &&
+      data?.ok === true &&
+      launches.length === 1 &&
+      Number(launch?.attempts) === 1 &&
+      launch?.status === 'failed' &&
+      launch?.error_code === 'refused' &&
+      launch?.error_message ===
+        `machine ${machineId} has no advertised terminal runtime driver for claude-code`
+      ? []
+      : [`the driverless launch was not refused once: ${JSON.stringify({ answer, launches })}`]
+  },
+}
 
 /** The person's row of a session as a generic record: its id names the person and the session. */
 const rowId = ({ userId, sessionId }: ApiAloneFixtures) =>
@@ -980,13 +1010,13 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'sync:notices.markAllRead': [{ name: 'every notice', input: () => ({}) }],
   // THE SESSION COMMANDS CREATED FROM ROWS (POD-8161): each writes rows and a record or a
   // machine command in its request, and the machine process runs what it wrote. The fixture
-  // daemon answers no command, so a case is one whose answer does not wait on the daemon: a
-  // start answers once its record's run has written the session and its run command.
+  // daemon runs session.run through a fake PTY bind and first output (POD-8376).
   'trpc:sessions.create': [
     {
       // Outside a repository: in one, the start files a draft task whose id each world mints,
       // which every later issue read would show.
       name: 'an agent on the machine, outside a repository',
+      starts: 1,
       input: ({ machineId }) => ({
         agentKind: 'claude-code',
         cwd: '/srv/scratch',
@@ -996,6 +1026,18 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     },
   ],
   'trpc:sessions.resume': [
+    {
+      name: 'a conversation on the machine, outside a repository',
+      starts: 1,
+      input: ({ machineId }) => ({
+        agentKind: 'claude-code',
+        cwd: '/srv/scratch',
+        resume: { kind: 'session-id', value: 'conv-api-alone-resumed' },
+        conversationId: 'conv-api-alone-resumed',
+        machineId,
+        mutationId: 'mut_api_alone_session_resume_live',
+      }),
+    },
     {
       name: 'a conversation on a machine that is not there',
       input: () => ({
@@ -1060,6 +1102,7 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:shells.forWorktree': [
     {
       name: "the dock's shell of a worktree, on the machine",
+      starts: 1,
       input: ({ machineId }) => ({ worktreePath: '/srv/repo', machineId }),
     },
     {
@@ -1082,17 +1125,20 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   // own; the harness names them by creation order, so a later read compares them too. A start
   // that answers before its record ran is compared after M (and C) ran it.
   'trpc:issues.start': [
-    byId('start', 'start'),
+    { ...byId('start', 'start'), starts: 1 },
     // Started already: the projection, nothing spawned again.
-    byId('start', 'start_again'),
-    byId('startProposed', 'start_proposed'),
+    { ...byId('start', 'start_again'), starts: 0 },
+    { ...byId('startProposed', 'start_proposed'), starts: 1 },
     { name: 'a task that does not exist', input: () => ({ id: ABSENT_ISSUE }) },
   ],
   'trpc:issues.addSession': [
-    byId('start', 'add_session'),
+    { ...byId('start', 'add_session'), starts: 1 },
     byId('unstarted', 'add_session_unstarted'),
   ],
-  'trpc:issues.addShell': [byId('start', 'add_shell'), byId('unstarted', 'add_shell_unstarted')],
+  'trpc:issues.addShell': [
+    { ...byId('start', 'add_shell'), starts: 1 },
+    byId('unstarted', 'add_shell_unstarted'),
+  ],
   // Podium's own model call, run on M (POD-8161 acceptance 5b): a task with no worktree answers
   // its projection; the started one asks its machine for git status and log first.
   'trpc:issues.refreshAssistant': [
@@ -1100,20 +1146,46 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     byId('start', 'assistant_started'),
   ],
   'trpc:issues.create': throughRoute(ISSUE_CREATES, 'issue_create'),
-  'sync:issues.create': ISSUE_CREATES,
+  // The direct row command refuses startNow: a synced start uses an issue.start effect.
+  'sync:issues.create': ISSUE_CREATES.map(
+    (which): ApiAloneCase => ({
+      ...which,
+      starts: 0,
+      expect:
+        which.starts === 1
+          ? ({ answer }) => {
+              const data = (
+                answer.body as {
+                  result?: {
+                    data?: { outcome?: string; refusal?: { kind: string; message: string } }
+                  }
+                }
+              ).result?.data
+              return answer.status === 200 &&
+                data?.outcome === 'rejected' &&
+                data.refusal?.kind === 'invalid' &&
+                data.refusal.message ===
+                  'Start a new task with its agent through an issue.start effect record.'
+                ? []
+                : [`the row command did not require a start record: ${JSON.stringify(answer)}`]
+            }
+          : undefined,
+    }),
+  ),
   // An agent's spawn is a launch record on rows (POD-8161); the mail gate reads machine
   // ownership from rows (POD-8162).
   'trpc:messages.spawnAgent': [
     {
       name: 'onto a task, its harness named',
+      starts: 1,
       input: ({ issues }) => ({ issue: issues.spawn, prompt: 'x', harness: 'claude-code' }),
     },
     {
       // The stored `auto` is no pick: the coding role's default runs (POD-8373; before, the
-      // record's input failed to parse `agentKind: 'auto'`, a 500). The fixture daemon advertises
-      // no terminal runtime, so the launch run on M, once, is refused after it chose the agent:
-      // the refusal names the role's default, claude-code.
+      // record's input failed to parse `agentKind: 'auto'`, a 500). It must reach a running
+      // claude-code session, rather than agree on a later shared refusal (POD-8376).
       name: "onto a task whose agent is auto, no harness: the coding role's default",
+      starts: 1,
       input: ({ issues }) => ({ issue: issues.spawnAuto, prompt: 'x' }),
       expect: ({ answer, added }) => {
         const data = (answer.body as { result?: { data?: { ok?: unknown } } } | null)?.result?.data
@@ -1133,11 +1205,11 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
           ...(launches.length === 1 &&
           picked === undefined &&
           Number(launch?.attempts) === 1 &&
-          launch?.status === 'failed' &&
-          launch?.error_code === 'refused' &&
-          String(launch?.error_message).endsWith(
-            'has no advertised terminal runtime driver for claude-code',
-          )
+          launch?.status === 'succeeded' &&
+          (added.sessions ?? []).some((text) => {
+            const session = JSON.parse(text)
+            return session.agent_kind === 'claude-code' && session.status === 'live'
+          })
             ? []
             : [
                 `the spawn's launch did not run once to the role default, claude-code: ${JSON.stringify(launches)}`,
@@ -1147,6 +1219,7 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
     },
     {
       name: 'onto a new task',
+      starts: 1,
       input: () => ({
         newTitle: 'api-alone spawned task',
         repo: '/srv/repo',

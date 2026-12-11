@@ -1,0 +1,207 @@
+/** The api-alone harness's fake PTY: real run commands, start material, bind and first output. */
+import { asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
+import type {
+  ControlMessage,
+  MachineCommandMessage,
+  SessionRunCommandBody,
+} from '@podium/protocol/daemon'
+import type WebSocket from 'ws'
+import { daemonReportHistory, inventoryValueItems, type ReportLink } from './machine-reports'
+
+export const API_ALONE_FIRST_FRAMES = ['api-alone terminal ready\r\n', '> ']
+export const API_ALONE_TERMINAL_DRIVER = 'claude-pty'
+
+/** Buffered control frames with event-driven waits; closing the socket rejects every waiter. */
+function controlLink(socket: WebSocket): ReportLink {
+  const frames: ControlMessage[] = []
+  const waiters = new Set<{
+    matches(frame: ControlMessage): boolean
+    resolve(frame: ControlMessage): void
+    reject(error: Error): void
+  }>()
+  socket.on('message', (raw, binary) => {
+    if (binary) return
+    const frame = JSON.parse(raw.toString()) as ControlMessage
+    frames.push(frame)
+    for (const waiter of waiters) {
+      if (!waiter.matches(frame)) continue
+      waiters.delete(waiter)
+      waiter.resolve(frame)
+    }
+  })
+  socket.on('close', () => {
+    for (const waiter of waiters) waiter.reject(new Error('the fake daemon link closed'))
+    waiters.clear()
+  })
+  return {
+    send: (frame) => socket.send(JSON.stringify(frame)),
+    async waitFor<T extends ControlMessage>(matches: (frame: ControlMessage) => frame is T) {
+      const found = frames.find(matches)
+      if (found) return found
+      return await new Promise<T>((resolve, reject) => {
+        waiters.add({ matches, resolve: (frame) => resolve(frame as T), reject })
+      })
+    },
+  }
+}
+
+/** Each world's daemon keeps its command mark and report history across reconnects. */
+export function apiAloneDaemon() {
+  const databaseId = 'api-alone-daemon'
+  const reports = daemonReportHistory(databaseId)
+  let link: ReportLink
+  let epoch = 0
+  let mark = 0
+  let running = Promise.resolve()
+  const seen = new Set<string>()
+  const started = new Set<string>()
+  const printed = new Set<string>()
+  const watched = new Set<string>()
+  const completions = new Map<
+    string,
+    {
+      promise: Promise<void>
+      resolve(): void
+      reject(error: unknown): void
+      released: Promise<void>
+      release(): void
+    }
+  >()
+  const completion = (id: string) => {
+    let found = completions.get(id)
+    if (!found) {
+      let resolve!: () => void
+      let reject!: (error: unknown) => void
+      const promise = new Promise<void>((yes, no) => {
+        resolve = yes
+        reject = no
+      })
+      let release!: () => void
+      const released = new Promise<void>((yes) => {
+        release = yes
+      })
+      // The command can fail before the harness asks for its completion.
+      void promise.catch(() => {})
+      found = { promise, resolve, reject, released, release }
+      completions.set(id, found)
+    }
+    return found
+  }
+  const stateMark = () => link.send({ type: 'machineCommandsReceived', databaseId, epoch, mark })
+  const print = (sessionId: string) => {
+    if (!started.has(sessionId) || !watched.has(sessionId) || printed.has(sessionId)) return
+    printed.add(sessionId)
+    link.send({
+      type: 'agentFrameBatch',
+      sessionId: asSessionId(sessionId),
+      frames: API_ALONE_FIRST_FRAMES.map((text) => Buffer.from(text).toString('base64')),
+    })
+  }
+  const inventory = async (terminalDriver: boolean) => {
+    const saved = await reports.send(
+      inventoryValueItems({
+        os: 'linux',
+        arch: 'x64',
+        homePath: '/home/u',
+        agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+          kind,
+          installed: true,
+          login: { state: 'in' as const },
+        })),
+        tools: [],
+        runtimeDrivers: terminalDriver
+          ? [{ harness: 'claude-code', id: API_ALONE_TERMINAL_DRIVER, family: 'terminal' }]
+          : [],
+      }),
+    )
+    if (saved.refused.length) throw new Error(`inventory refused: ${JSON.stringify(saved)}`)
+  }
+  const run = async (command: MachineCommandMessage) => {
+    const body = command.body as SessionRunCommandBody
+    const setup = body.setup
+    if (!setup) throw new Error(`the run ${command.id} carries no setup`)
+    const workFolder = setup.workFolder
+      ? { path: setup.workFolder.path, branch: setup.workFolder.branch, created: true }
+      : undefined
+    const cwd = workFolder?.path ?? setup.spawn.cwd
+    const requestId = `material:${command.id}`
+    link.send({
+      type: 'sessionStartMaterialRequest',
+      requestId,
+      commandId: command.id,
+      sessionId: body.sessionId,
+      cwd,
+    })
+    const material = await link.waitFor(
+      (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
+        frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
+    )
+    if (!material.ok) throw new Error(`start material refused: ${material.reason}`)
+    link.send({
+      type: 'bind',
+      sessionId: body.sessionId,
+      cmd: setup.spawn.agentKind,
+      agentKind: setup.spawn.agentKind,
+      cwd,
+      geometry: setup.spawn.geometry ?? { cols: 80, rows: 24 },
+      ...(setup.spawn.agentKind === 'shell' ? {} : { driverId: API_ALONE_TERMINAL_DRIVER }),
+    })
+    started.add(body.sessionId)
+    print(body.sessionId)
+    const saved = await reports.send([
+      {
+        kind: 'machineCommandResult',
+        body: {
+          epoch: command.epoch,
+          id: command.id,
+          state: 'succeeded',
+          result: { cwd, ...(workFolder ? { workFolder } : {}) },
+        },
+      },
+    ])
+    if (saved.refused.length) throw new Error(`run result refused: ${JSON.stringify(saved)}`)
+  }
+  return {
+    inventory,
+    async attach(socket: WebSocket, receiveCommands = true) {
+      link = controlLink(socket)
+      socket.on('message', (raw, binary) => {
+        if (binary) return
+        const frame = JSON.parse(raw.toString()) as ControlMessage
+        if (frame.type === 'machineCommandsResume') {
+          epoch = frame.epoch
+          mark = frame.after
+          stateMark()
+        } else if (frame.type === 'sessionPriority') {
+          if (frame.attached) watched.add(frame.sessionId)
+          else watched.delete(frame.sessionId)
+          print(frame.sessionId)
+        } else if (frame.type === 'machineCommand') {
+          epoch = frame.epoch
+          mark = Math.max(mark, frame.seq)
+          stateMark()
+          if (seen.has(frame.id)) return
+          seen.add(frame.id)
+          if (frame.kind !== 'session.run') return
+          const done = completion(frame.id)
+          running = running
+            .then(() => done.released)
+            .then(() => run(frame))
+            .then(done.resolve, done.reject)
+        }
+      })
+      await reports.attach(link)
+      await inventory(true)
+      if (receiveCommands) stateMark()
+    },
+    /**
+     * Run the fake PTYs after the launch records settled, then wait for their saved results.
+     * Receipt stays immediate; bind cannot race the launch's own change-log entries on M/C.
+     */
+    async completed(ids: readonly string[]) {
+      const pending = ids.map(completion)
+      for (const run of pending) run.release()
+      await Promise.all(pending.map((run) => run.promise))
+    },
+  }
+}

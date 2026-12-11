@@ -34,7 +34,11 @@ import {
   sendProcedure,
   startApiAlone,
 } from './test-support/api-alone'
-import { type ApiAloneFixtures, WAIT_RECORDS } from './test-support/api-alone-inputs'
+import {
+  type ApiAloneFixtures,
+  NO_TERMINAL_DRIVER,
+  WAIT_RECORDS,
+} from './test-support/api-alone-inputs'
 import type { AgentCall } from './test-support/core-test-api-alone'
 
 const ENGINES = ['sqlite', 'pg'] as const
@@ -554,7 +558,7 @@ async function duplicateWorkflowAnswers(harness: ApiAloneHarness): Promise<void>
 
 for (const engine of ENGINES) {
   test(`${engine}: an api-only process orders an errored shell continue for its machine`, async () => {
-    const harness = await startApiAlone(engine)
+    const harness = await startApiAlone(engine, { machineCommandMark: false })
     try {
       const row = drivenRows().find((row) => row.entry === 'trpc:sessions.continue')
       if (!row) throw new Error('sessions.continue is not driven')
@@ -620,6 +624,21 @@ for (const engine of ENGINES) {
       })
       expect(status.status).toBe(200)
       await machineRuns(harness)
+
+      // The former shared refusal remains one explicit row; every successful start below must
+      // instead reach a live session and first terminal output on M, as on C (POD-8376).
+      await harness.terminalDriver(false)
+      expect(
+        await harness.drive([
+          {
+            entry: 'trpc:messages.spawnAgent',
+            cases: [NO_TERMINAL_DRIVER],
+            send: async (to, input) =>
+              await sendProcedure(to, 'messages.spawnAgent', 'mutation', input),
+          },
+        ]),
+      ).toEqual([])
+      await harness.terminalDriver(true)
 
       // The driven set: every row answers on A as on C.
       const rows = drivenRows()
