@@ -496,6 +496,9 @@ const peopleGroup: Group = {
       read: async ({ store }) => ({
         optIns: await store.nativeLogins.optInsFor(people.user()),
         transfers: await store.nativeLogins.transfersFor(people.user()),
+        attempt: await store.nativeLogins.attemptOf(people.user(), 'claude-code'),
+        ofTerminal: await store.nativeLogins.attemptOfSession(people.LOGIN_TERMINAL),
+        refreshing: await store.nativeLogins.refreshingOnMachine(people.machine()),
       }),
       write: async ({ store }) => {
         await store.nativeLogins.setOptIn(
@@ -505,6 +508,22 @@ const peopleGroup: Group = {
           false,
           AT,
         )
+        await store.nativeLogins.moveAttempt({
+          userId: people.user(),
+          harness: 'claude-code',
+          sessionId: people.LOGIN_TERMINAL,
+          from: 'refreshing',
+          to: 'succeeded',
+          error: null,
+          now: Date.parse(LATER),
+        })
+        await store.nativeLogins.putAttempt({
+          userId: people.user(),
+          harness: 'codex',
+          machineId: people.machine(),
+          sessionId: asSessionId('login-terminal-2'),
+          now: Date.parse(LATER),
+        })
       },
     },
     credentials: {
@@ -921,6 +940,45 @@ const remainingGroup: Group = {
           createdAt: remaining.SEEN,
           expiresAt: remaining.SEEN + 60_000,
           deleteAt: remaining.SEEN + 120_000,
+        })
+      },
+    },
+    credentialSignInAttempts: {
+      read: async ({ store }) => ({
+        open: await store.credentialSignInAttempts.get(remaining.SIGN_IN.open),
+        ended: await store.credentialSignInAttempts.get(remaining.SIGN_IN.ended),
+        ofCredential: await store.credentialSignInAttempts.openOf(remaining.SIGN_IN.credential(1)),
+        ofTerminal: await store.credentialSignInAttempts.openOfSession(
+          remaining.SIGN_IN.terminal(1),
+        ),
+        inHome: await store.credentialSignInAttempts.openInHome(
+          remaining.COMMAND_MACHINE,
+          remaining.SIGN_IN.home,
+        ),
+        ofMachine: await store.credentialSignInAttempts.openOfMachine(remaining.COMMAND_MACHINE),
+        reporting: await store.credentialSignInAttempts.waitingForReport(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store, tag }) => {
+        await store.credentialSignInAttempts.end(
+          remaining.SIGN_IN.open,
+          { state: 'cancelled', reason: `${tag}: cancelled`, outcomeJson: null },
+          remaining.SEEN + 1,
+        )
+        await store.credentialSignInAttempts.deleteEnded(
+          remaining.SIGN_IN.ended,
+          remaining.SEEN + 60 * 60_000,
+        )
+        await store.credentialSignInAttempts.insertOrOpen({
+          id: 'signin_same-new',
+          credentialId: remaining.SIGN_IN.credential(1),
+          renews: true,
+          userId: asUserId(`${tag}-new`),
+          machineId: remaining.COMMAND_MACHINE,
+          credentialType: 'anthropic.claude-login',
+          harness: 'claude-code',
+          label: null,
+          expiresAt: remaining.SEEN + 30 * 60_000,
+          now: remaining.SEEN + 2,
         })
       },
     },

@@ -14,8 +14,10 @@ import {
   asCredentialId,
   asIssueId,
   asMachineId,
+  asSessionId,
   asUserId,
   type MachineId,
+  type SessionId,
   type UserId,
 } from '@podium/model'
 import { sql } from 'drizzle-orm'
@@ -66,6 +68,8 @@ export function idsFor(p = '') {
 export type Ids = ReturnType<typeof idsFor>
 export const SHARED = idsFor()
 export const user = SHARED.user
+/** The terminal of alice's native login in both workspaces (POD-8117): the same session id. */
+export const LOGIN_TERMINAL: SessionId = asSessionId('login-terminal-1')
 export const machine = SHARED.machine
 export const ROOT = SHARED.root
 /** The credential both workspaces hold under the same id. */
@@ -95,6 +99,7 @@ export const TABLES = [
   'account_machine_sends',
   'native_login_opt_ins',
   'native_login_transfers',
+  'native_login_attempts',
   'credentials',
   'credential_secrets',
   'credential_placements',
@@ -326,6 +331,24 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     outcome: 'installed',
     at,
     revision: 1,
+  })
+  // Her latest native login, the same key and terminal in both workspaces, its terminal exited
+  // and waiting for the machine's inventory (POD-8117).
+  await store.nativeLogins.putAttempt({
+    userId: alice,
+    harness: 'claude-code',
+    machineId: m1,
+    sessionId: LOGIN_TERMINAL,
+    now: Date.parse(at),
+  })
+  await store.nativeLogins.moveAttempt({
+    userId: alice,
+    harness: 'claude-code',
+    sessionId: LOGIN_TERMINAL,
+    from: 'running',
+    to: 'refreshing',
+    error: null,
+    now: Date.parse(at),
   })
 
   for (const label of ['login', 'mobile', 'upstream']) {

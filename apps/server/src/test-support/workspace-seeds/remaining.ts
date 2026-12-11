@@ -7,6 +7,7 @@
  */
 
 import {
+  asCredentialId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -51,6 +52,7 @@ export const TABLES = [
   'memory_fact_evidence',
   'machine_pairing_codes',
   'chatgpt_sign_in_attempts',
+  'credential_sign_in_attempts',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -71,6 +73,20 @@ export const EXPIRED_PAIRING_CODE = 'OLD0-CODE'
 export const CHATGPT_ATTEMPT = 'chatgpt_same-attempt'
 export const CHATGPT_ATTEMPT_STATE = 'same-attempt-state'
 export const ENDED_CHATGPT_ATTEMPT = 'chatgpt_ended-attempt'
+
+/**
+ * Sign-ins to an agent program on a machine both workspaces hold (POD-8117), the same ids,
+ * credentials, home and terminals: one waiting for the person, one waiting for the machine's
+ * login report, one ended.
+ */
+export const SIGN_IN = {
+  open: 'signin_same-open',
+  reporting: 'signin_same-reporting',
+  ended: 'signin_same-ended',
+  credential: (n: number) => asCredentialId(`credential-signin-${n}`),
+  home: 'home-signin-1',
+  terminal: (n: number) => asSessionId(`signin-terminal-${n}`),
+} as const
 
 /** A setting's delivery state on a machine (POD-7689), the same key in both workspaces. */
 export const SETTING = {
@@ -334,6 +350,38 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
       deleteAt: createdAt + 20 * 60_000,
     })
   }
+
+  // Sign-ins to an agent program (POD-8117), each owned by a member of its own workspace.
+  for (const [n, id] of [SIGN_IN.open, SIGN_IN.reporting, SIGN_IN.ended].entries()) {
+    await store.credentialSignInAttempts.insertOrOpen({
+      id,
+      credentialId: SIGN_IN.credential(n + 1),
+      renews: false,
+      userId: asUserId(`${tag}-owner`),
+      machineId: COMMAND_MACHINE,
+      credentialType: 'anthropic.claude-login',
+      harness: 'claude-code',
+      label: `${tag} sign-in ${n + 1}`,
+      expiresAt: SEEN + 30 * 60_000,
+      now: SEEN,
+    })
+  }
+  for (const [n, id] of [SIGN_IN.open, SIGN_IN.reporting].entries()) {
+    await store.credentialSignInAttempts.homeReady(id, SIGN_IN.home, n === 0, SEEN)
+    await store.credentialSignInAttempts.sessionStarted(id, SIGN_IN.terminal(n + 1), SEEN)
+  }
+  await store.credentialSignInAttempts.exitRecorded(SIGN_IN.reporting, 0, SEEN)
+  await store.credentialSignInAttempts.awaitReport(
+    SIGN_IN.reporting,
+    `${tag}: no login report`,
+    SEEN + 60_000,
+    SEEN,
+  )
+  await store.credentialSignInAttempts.end(
+    SIGN_IN.ended,
+    { state: 'failed', reason: `${tag}: failed`, outcomeJson: null },
+    SEEN,
+  )
 
   await store.quotaHistory.saveReading(
     COMMAND_MACHINE,
