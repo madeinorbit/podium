@@ -173,6 +173,8 @@ function factsOf(session: SessionIdentity & SessionDurableFields): SessionFacts 
     name: session.name,
     ...(session.spawnedBy ? { spawnedBy: session.spawnedBy } : {}),
     createdAt: session.createdAt,
+    // The record's time, on purpose (POD-8055): written on events that matter, so a session in a
+    // long turn shows the turn's start or its last submit, not its last event. No second read.
     lastActiveAt: session.lastActiveAt,
     ...(session.stoppedAt ? { stoppedAt: session.stoppedAt } : {}),
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),

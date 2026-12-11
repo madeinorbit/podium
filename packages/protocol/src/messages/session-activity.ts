@@ -17,13 +17,10 @@
  *
  * The two windows are shared constants, not settings.
  *
- * THE LAST-ACTIVE TIME (POD-7678, POD-8052; ADR 15 D6). The daemon also sets, per session, the
- * time of the last runtime event it sent (all but `metadata` and `transcript-reset`) or of the last
- * observation of its agent working (phase `working` or `compacting`, not replayed history), cut
- * to whole seconds, as the value kind `sessionLastActive`. The kind's smallest gap is
- * {@link SESSION_LAST_ACTIVE_MIN_GAP_MS}: the first activity after a quiet time reaches the server
- * at once, continuous activity one value per gap, and the last value always goes. The server moves
- * `sessions.last_active_at` forward from it and stamps no time of its own on a runtime event.
+ * THE LAST-ACTIVE TIME is not reported (POD-8055): the session record's `lastActiveAt` is written by
+ * the server on the events that matter (creation, a change of the state word, a submit, a shell's
+ * busy edge, the session leaving the running set). The fine activity time between those events is
+ * this report's `activityAt`, the saved reading `session.activity`.
  */
 import { SessionContextUseSaved, SessionIdField } from '@podium/model'
 import { z } from 'zod'
@@ -71,28 +68,6 @@ export const SessionActivityReport = z.object({
   observedAt: z.string().datetime(),
 })
 export type SessionActivityReport = z.infer<typeof SessionActivityReport>
-
-/**
- * The smallest gap between two `sessionLastActive` reports of one session (POD-8052). Every
- * observation of a working agent sets the value, so with a shorter gap an agent that works
- * silently would rewrite its session record more often than the agent state did before. At most
- * half of `CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS`, so an agent observed working stays confirmed
- * working (a test checks it).
- */
-export const SESSION_LAST_ACTIVE_MIN_GAP_MS = 5 * 60 * 1_000
-/** The largest body of `sessionLastActive`, in bytes of its JSON text: a session id and a time. */
-export const SESSION_LAST_ACTIVE_REPORT_MAX_BYTES = 512
-
-/**
- * The body of a `sessionLastActive` report: the time of the session's last runtime event or of the
- * last observation of its agent working.
- */
-export const SessionLastActiveReport = z.object({
-  sessionId: SessionIdField,
-  /** ISO 8601, whole seconds. */
-  at: z.string().datetime(),
-})
-export type SessionLastActiveReport = z.infer<typeof SessionLastActiveReport>
 
 /** Input of this origin is input a person is responsible for. */
 export const isHumanInputOrigin = (origin: string | undefined): boolean =>

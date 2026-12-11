@@ -21,10 +21,6 @@
  * set only when the session turns active or quiet, busy or not busy, with no smallest gap (the two
  * windows bound the rate). The keeper seeds itself from them after a restart and removes a
  * session's value when the session is gone.
- * `sessionLastActive` (POD-7678) keeps its current values in the generic table, one per session:
- * the time of its last runtime event or of the last observation of its agent working (POD-8052),
- * whole seconds. A value that is not newer stores nothing; the smallest gap
- * `SESSION_LAST_ACTIVE_MIN_GAP_MS` (5 minutes) bounds what is sent.
  * `sessionModel`, `sessionMode` and `sessionColor` (POD-8002) keep their current values in the
  * generic table, one per session, with no smallest gap: equal bodies store nothing, and a model
  * without an effort keeps the stored effort. `session-facts.ts` sets and removes them.
@@ -46,7 +42,6 @@ import {
   MACHINE_REPORT_KINDS,
   type MachineReportBody,
   machineDiagnosticKey,
-  SESSION_LAST_ACTIVE_MIN_GAP_MS,
 } from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
 import {
@@ -89,7 +84,6 @@ export interface DaemonReportKinds {
   readonly repositoryCheckouts: ReportValue<MachineReportBody<'repositoryCheckouts'>>
   readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
   readonly sessionContextUse: ReportValue<MachineReportBody<'sessionContextUse'>>
-  readonly sessionLastActive: ReportValue<MachineReportBody<'sessionLastActive'>>
   readonly sessionModel: ReportValue<MachineReportBody<'sessionModel'>>
   readonly sessionMode: ReportValue<MachineReportBody<'sessionMode'>>
   readonly sessionColor: ReportValue<MachineReportBody<'sessionColor'>>
@@ -259,13 +253,6 @@ function declareDaemonReportKinds(
         a.usedTokens === b.usedTokens &&
         a.capacityTokens === b.capacityTokens &&
         a.percent === b.percent,
-    }),
-    // The time of the session's last runtime event or observation of its agent working (POD-7678,
-    // POD-8052): only a newer time is a change.
-    sessionLastActive: store.value(kinds.sessionLastActive, {
-      key: (body) => body.sessionId,
-      minGapMs: SESSION_LAST_ACTIVE_MIN_GAP_MS,
-      equals: (stored, next) => Date.parse(next.at) <= Date.parse(stored.at),
     }),
     // The model with its effort (POD-8002): an omitted effort is not a reset.
     sessionModel: store.value(kinds.sessionModel, {

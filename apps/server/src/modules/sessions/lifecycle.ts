@@ -212,11 +212,12 @@ export interface SessionMachineReports {
     machineId: MachineId,
     body: MachineReportBody<'sessionCwd'>,
   ): Promise<ReportAfterCommit | undefined>
+  /** `rowStatus`: the session's status as the batch's ownership read found it in the row. */
   activity(
     machineId: MachineId,
     body: MachineReportBody<'sessionActivity'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined>
-  lastActive(machineId: MachineId, body: MachineReportBody<'sessionLastActive'>): Promise<undefined>
 }
 
 export class SessionLifecycle {
@@ -1235,8 +1236,8 @@ export class SessionLifecycle {
     color: (machineId, body) => this.daemonLifecycle.reportColor(machineId, body),
     auth: (machineId, body) => this.daemonLifecycle.reportAuth(machineId, body),
     cwd: (machineId, body) => this.daemonLifecycle.reportCwd(machineId, body),
-    activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
-    lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
+    activity: (machineId, body, rowStatus) =>
+      this.daemonLifecycle.reportActivity(machineId, body, rowStatus),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

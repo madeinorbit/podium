@@ -120,13 +120,17 @@ function snap(s: SessionMeta, deps: MailHandlerContext['deps']): Record<string, 
   return {
     sessionId: s.sessionId,
     // As shown: `reconnecting` while the server has no daemon link to its machine.
-    status: shownSessionStatus(s.status, s.machineId ? deps.machineOnline?.(s.machineId) : undefined),
+    status: shownSessionStatus(
+      s.status,
+      s.machineId ? deps.machineOnline?.(s.machineId) : undefined,
+    ),
     ...(s.agentState?.phase ? { phase: s.agentState.phase } : {}),
     // Carry need/error so a blocked parent can act without a second lookup.
     ...(s.agentState?.need ? { need: s.agentState.need } : {}),
     ...(s.agentState?.error ? { error: s.agentState.error } : {}),
     title: s.title,
     ...(s.issueId ? { issueId: s.issueId } : {}),
+    // The record's time (POD-8055): in a long turn, the turn's start or the last submit.
     ...(s.lastActiveAt ? { lastActiveAt: s.lastActiveAt } : {}),
     ...(s.queuedMessageCount ? { queuedMessageCount: s.queuedMessageCount } : {}),
   }

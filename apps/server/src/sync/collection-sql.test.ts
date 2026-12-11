@@ -23,7 +23,6 @@ import {
   type RuleArgs,
   type SessionId,
 } from '@podium/model'
-import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import { collectRecords } from '@podium/sync/record-builders'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { getTableName, sql } from 'drizzle-orm'
@@ -71,7 +70,8 @@ const PLANTED: readonly Planted[] = [
   ].flatMap(({ name, eventAt }) =>
     [
       { suffix: 'exact', lag: 0 },
-      { suffix: 'coarse', lag: SESSION_LAST_ACTIVE_MIN_GAP_MS },
+      // A record time behind the last activity: written on events that matter (POD-8055).
+      { suffix: 'coarse', lag: 5 * 60_000 },
     ].map(({ suffix, lag }) => ({
       id: `s-recency-${name}-${suffix}`,
       row: { status: 'exited' as const, lastActiveAt: new Date(eventAt - lag).toISOString() },

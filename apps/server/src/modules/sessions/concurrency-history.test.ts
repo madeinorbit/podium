@@ -3,8 +3,8 @@ import {
   asMachineId,
   asSessionId,
   CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
+  recordOf,
 } from '@podium/model'
-import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -374,24 +374,32 @@ describe('AgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
-  it('counts a thirty-minute working turn throughout five-minute reports of runtime events (POD-8051)', () => {
+  it('counts a silently working thirty-minute turn through the activity reading alone (POD-8055, 11)', () => {
+    // The record keeps the turn's start; the daemon's activity value moves once per gap.
+    const gap = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 60_000
     const session = live('working')
+    let readingAt = NOW
     let lastSent = NOW
-    let previousEvent = NOW
-    // At a gap boundary the sender can pump before that step's runtime event, so the
-    // delivered value is one event behind. Check every 5 s, including the end of each gap.
+    let previousObservation = NOW
+    // At a gap boundary the value can be one observation behind. Check every 5 s.
     for (let elapsed = 0; elapsed <= 30 * 60_000; elapsed += 5_000) {
       const now = NOW + elapsed
-      if (now - lastSent >= SESSION_LAST_ACTIVE_MIN_GAP_MS) {
-        session.lastActiveAt = new Date(previousEvent).toISOString()
+      if (now - lastSent >= gap) {
+        readingAt = previousObservation
         lastSent = now
       }
       expect(
-        workingAgentCount([session], now, (id) => id === CONNECTED),
+        workingAgentCount(
+          [session],
+          now,
+          (id) => id === CONNECTED,
+          () => new Date(readingAt).toISOString(),
+        ),
         `at ${elapsed} ms`,
       ).toBe(1)
-      previousEvent = now
+      previousObservation = now
     }
+    expect(session.lastActiveAt).toBe(new Date(NOW).toISOString())
   })
 
   it('counts only agents that are both alive and computing', () => {

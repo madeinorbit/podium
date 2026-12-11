@@ -892,7 +892,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await event1Completion
-    // A runtime event moves no recency (POD-7678): the daemon's sessionLastActive report does.
+    // A runtime event moves no recency (POD-7678, POD-8055): it moves the activity reading only.
     expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(legacyAt)
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({

@@ -141,24 +141,15 @@ export const sessionContextUseReport =
 /**
  * The daemon's activity facts of a session (POD-7679), the source of the saved reading
  * `session.activity` (POD-8050). The long form of `defineSavedReadingKind`: its merge, the busy
- * edge and the offer (`reportActivity`).
+ * edge, the submit and the offer (`reportActivity`). On any stored session of the machine,
+ * running or not: the final value of a session that stopped still arrives (POD-8055).
  */
 export const sessionActivityReport = define({
   kind: K.sessionActivity,
   subject: 'session',
-  apply: (body, ctx) => ctx.ports.sessions.activity(ctx.machineId, body),
-  afterCommit: runAfter,
-})
-
-/**
- * The time of a session's last runtime event (POD-7678): moves `last_active_at` forward on any
- * stored session of the machine, running or not. Devices get it through the synced record.
- */
-export const sessionLastActiveReport = define({
-  kind: K.sessionLastActive,
-  subject: 'session',
   loads: 'any',
-  apply: (body, ctx) => ctx.ports.sessions.lastActive(ctx.machineId, body),
+  apply: (body, ctx) => ctx.ports.sessions.activity(ctx.machineId, body, ctx.sessionStatus),
+  afterCommit: runAfter,
 })
 
 /**
@@ -310,7 +301,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     repositoryCheckoutsReport,
     sessionActivityReport,
     sessionContextUseReport,
-    sessionLastActiveReport,
     sessionModelReport,
     sessionModeReport,
     sessionColorReport,

@@ -144,8 +144,8 @@ export interface RuntimeEventGatePorts {
   ): Promise<void>
   /**
    * A commit of `write` on the session's write turn that writes no session row (POD-7678): the
-   * event rows and the checkpoint of events that change no session field. The server stamps no
-   * time on a runtime event; the last-active time is the daemon's `sessionLastActive` report.
+   * event rows and the checkpoint of events that change no session field. A runtime event moves
+   * the activity reading (`session.activity`), never the record's last-active time (POD-8055).
    */
   append(sessionId: SessionId, write: () => Promise<void>): Promise<void>
   /**
@@ -269,8 +269,8 @@ function endsClosedTurn(event: RuntimeEvent): boolean {
  * WHAT ONE SESSION-LEDGER TRANSACTION MAY CARRY SEVERAL OF (POD-7429).
  *
  * A complete transcript item changes no turn, state, ask or fence: its only
- * durable effects are its event row and the restart head (the session's recency is the
- * daemon's sessionLastActive report, POD-7678).
+ * durable effects are its event row and the restart head (it moves the activity reading, not
+ * the record's last-active time, POD-8055).
  * A run of them from one session (a turn-end reconcile, a catch-up) commits as
  * one transaction, so change capture rebuilds the session record once per batch
  * instead of once per item. Every other arm keeps its own transaction.

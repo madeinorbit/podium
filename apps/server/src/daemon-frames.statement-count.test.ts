@@ -255,13 +255,12 @@ const IDENTITY_STATEMENTS = 27
 const ACTIVITY_STATEMENTS = 5
 
 /**
- * The last-active report of one session (POD-7678), measured on vega3 over integrate 2bd7423b01
- * (the mail re-check is a local refresh there, POD-7843): the mechanism's
- * statements, the session row's write and, because the session record carries the time, its
- * capture and publication (the projection's reads of the record's other sources). At most one
- * per session per `SESSION_LAST_ACTIVE_MIN_GAP_MS`.
+ * The final activity value of a session that stopped (POD-8055), which arrives after its exit:
+ * the session is made resident again (`loads: 'any'`), the value is saved and the record's
+ * last-active time moves to its `activityAt`, with the record's capture and publication.
+ * Measured on vega.
  */
-const LAST_ACTIVE_STATEMENTS = 15
+const FINAL_ACTIVITY_STATEMENTS = 21
 
 const pin = (
   name: string,
@@ -323,41 +322,41 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     expectGrantReads(counts, 0)
   })
 
-  it('sessionLastActive (a later runtime event) of one session among many', async () => {
+  it('sessionActivity, the final value of a session that stopped, moves its record (POD-8055)', async () => {
     const counts = await expectConstantStatements(
-      pin(
-        'sessionLastActive',
-        async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) }),
-        async (f) => {
-          expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
-        },
-      ),
-      LAST_ACTIVE_STATEMENTS,
-    )
-    expect(counts.small.statements).toBeGreaterThan(0)
-    expectGrantReads(counts, 0)
-  })
-
-  it('sessionLastActive that is not newer writes no row', async () => {
-    await expectConstantStatements(
       {
         ...pin(
-          'stale sessionLastActive',
-          async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(1) }),
+          'final sessionActivity',
+          async (f) =>
+            await report(f, 'sessionActivity', {
+              sessionId: f.ids[0],
+              active: false,
+              busy: false,
+              lastInputAt: null,
+              lastHumanInputAt: null,
+              lastOutputAt: null,
+              activityAt: LATER(40),
+              submittedAt: null,
+              personSubmittedAt: null,
+              observedAt: LATER(40),
+            }),
           async (f) => {
-            expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
+            expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
+              status: 'exited',
+              lastActiveAt: LATER(40),
+            })
           },
         ),
         setup: async (size) => {
           const f = await fixture(size)
-          await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) })
+          await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0, observerGeneration: 1 })
           return f
         },
       },
-      // The session's read and the mechanism's bookkeeping alone: the time is compared with the
-      // session in memory and nothing is written.
-      3,
+      FINAL_ACTIVITY_STATEMENTS,
     )
+    expect(counts.small.statements).toBeGreaterThan(0)
+    expectGrantReads(counts, 0)
   })
 
   it('sessionObserverIdentity (the observer learned its provider session) of one session among many', async () => {
@@ -703,12 +702,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // reactions now; recording their job replaces the inline follow-ups: 26 -> 22.
     // POD-8045: no session object holds a draft time; the session projection reads the draft
     // times from the table, one statement per pass: 22 -> 23.
-    const counts = await expectConstantStatements(exit, 23)
+    // POD-8055: the stop rule reads the session's saved activity in the exit's write: 23 -> 24.
+    const counts = await expectConstantStatements(exit, 24)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 23, (f) => {
+    await expectArmed(exit, 24, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')

@@ -54,10 +54,8 @@ import {
 } from './repository-checkouts'
 import {
   SESSION_ACTIVITY_REPORT_MAX_BYTES,
-  SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
   SessionActivityReport,
   SessionContextUseReport,
-  SessionLastActiveReport,
 } from './session-activity'
 import {
   SessionAgentStateReport,
@@ -311,16 +309,6 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionContextUseReport,
     maxBytes: 1024,
-  }),
-  /**
-   * The time of the session's last runtime event, whole seconds (POD-7678): at most one per
-   * `SESSION_LAST_ACTIVE_MIN_GAP_MS`, the last one always.
-   */
-  sessionLastActive: machineReportKind({
-    kind: 'sessionLastActive',
-    form: 'value',
-    body: SessionLastActiveReport,
-    maxBytes: SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
   }),
   /**
    * The model producing the session's turns, with its effort (POD-8002). A sighting without an

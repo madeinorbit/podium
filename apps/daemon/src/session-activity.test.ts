@@ -7,7 +7,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ObservedAgentState } from '@podium/harness'
-import { asSessionId, recordOf } from '@podium/model'
+import { asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, recordOf } from '@podium/model'
 import {
   type DaemonMessage,
   SESSION_ACTIVE_WINDOW_MS,
@@ -35,7 +35,6 @@ import {
   type SessionActivityFacts,
   TIMES_GAP_MS,
 } from './session-activity'
-import { createSessionLastActive } from './session-last-active'
 
 const SHELL = asSessionId('activity-shell')
 const AGENT = asSessionId('activity-agent')
@@ -410,7 +409,7 @@ describe('observedAt, stamped by the value store (POD-8050)', () => {
 const iso = (ms: number) => new Date(ms).toISOString()
 
 /** A stored agent state of `phase`, observed at `at`. */
-function observedState(phase: 'working' | 'idle', at: string): ObservedAgentState {
+function observedState(phase: ObservedAgentState['phase'], at: string): ObservedAgentState {
   return {
     phase,
     since: iso(START),
@@ -493,39 +492,68 @@ describe('the declaration and the at-once mark (POD-8054)', () => {
 })
 
 describe('the fine activity time (POD-8054, 4)', () => {
-  /** A keeper told by the last-active time, as the daemon wires them. */
-  function wired() {
-    const d = daemon()
-    const lastActive = createSessionLastActive({
-      releaseGap: () => {},
-      activity: (sessionId, atMs) => d.keeper.activity(sessionId, atMs),
-    })
-    return { ...d, lastActive }
-  }
-
   it('an idle agent whose terminal redraws every second keeps its activity time', () => {
-    const d = wired()
+    const d = daemon()
     d.keeper.bound(AGENT, 'claude-code')
-    d.lastActive.sent(runtimeEvent(AGENT, 'item', iso(START)))
+    d.keeper.sent(runtimeEvent(AGENT, 'item', iso(START)))
     for (let i = 0; i < 120; i++) {
       vi.advanceTimersByTime(1_000)
       d.keeper.output(AGENT)
-      d.lastActive.observed(AGENT, observedState('idle', iso(Date.now())), false)
+      d.keeper.observed(AGENT, observedState('idle', iso(Date.now())), false)
     }
     expect(d.keeper.current(AGENT)?.activityAt).toBe(iso(START))
     expect(d.keeper.current(AGENT)?.lastOutputAt).toBe(iso(Date.now()))
   })
 
   it('a silently working agent that is observed moves it; a replayed state does not', () => {
-    const d = wired()
+    const d = daemon()
     d.keeper.bound(AGENT, 'claude-code')
-    d.lastActive.observed(AGENT, observedState('working', iso(START + 5_000)), false)
+    d.keeper.observed(AGENT, observedState('working', iso(START + 5_000)), false)
     expect(d.keeper.current(AGENT)?.activityAt).toBe(iso(START + 5_000))
-    d.lastActive.observed(AGENT, observedState('working', iso(START + 9_000)), true)
+    d.keeper.observed(AGENT, observedState('working', iso(START + 9_000)), true)
     expect(d.keeper.current(AGENT)?.activityAt).toBe(iso(START + 5_000))
     // An older time never moves it back.
     d.keeper.activity(AGENT, START)
     expect(d.keeper.current(AGENT)?.activityAt).toBe(iso(START + 5_000))
+  })
+
+  it('a runtime event moves it to the event time, cut to whole seconds (POD-8055)', () => {
+    const d = daemon()
+    d.keeper.bound(AGENT, 'claude-code')
+    d.keeper.sent(runtimeEvent(AGENT, 'item', '2026-12-03T10:00:05.750Z'))
+    expect(d.keeper.current(AGENT)?.activityAt).toBe('2026-12-03T10:00:05.000Z')
+  })
+
+  it('metadata, transcript resets, frames that are no runtime event and bad times move nothing', () => {
+    const d = daemon()
+    d.keeper.bound(AGENT, 'claude-code')
+    d.keeper.sent(runtimeEvent(AGENT, 'metadata', '2026-12-03T10:00:05.000Z'))
+    d.keeper.sent(runtimeEvent(AGENT, 'transcript-reset', '2026-12-03T10:00:06.000Z'))
+    d.keeper.sent({ type: 'agentExit', sessionId: AGENT, code: 0 } as DaemonMessage)
+    d.keeper.sent(runtimeEvent(AGENT, 'item', 'not a time'))
+    expect(d.keeper.current(AGENT)?.activityAt).toBeNull()
+  })
+
+  it('a live compacting agent moves it; idle, waiting and unobserved states do not', () => {
+    const d = daemon()
+    d.keeper.bound(AGENT, 'claude-code')
+    for (const phase of ['idle', 'needs_user', 'unknown', 'errored', 'ended'] as const)
+      d.keeper.observed(AGENT, observedState(phase, '2026-12-03T10:00:05.000Z'), false)
+    const { stateObservedAt: _at, ...unobserved } = observedState(
+      'working',
+      '2026-12-03T10:00:07.000Z',
+    )
+    d.keeper.observed(AGENT, unobserved as ObservedAgentState, false)
+    expect(d.keeper.current(AGENT)?.activityAt).toBeNull()
+    d.keeper.observed(AGENT, observedState('compacting', '2026-12-03T10:00:09.500Z'), false)
+    expect(d.keeper.current(AGENT)?.activityAt).toBe('2026-12-03T10:00:09.000Z')
+  })
+
+  it('its smallest gap is at most half the age a working agent stays confirmed for (POD-8055)', () => {
+    // An agent observed working sets the reading at most once per gap; the confirmed-working
+    // predicate reads that time, so it must not age out between two values.
+    expect(TIMES_GAP_MS).toBe(60_000)
+    expect(TIMES_GAP_MS).toBeLessThanOrEqual(CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS / 2)
   })
 
   it("a shell's output moves it only while busy", () => {
@@ -659,10 +687,6 @@ function linked(server: FakeReportServerState, dir?: string) {
     store,
     keeper,
     up: true,
-    lastActive: createSessionLastActive({
-      releaseGap: () => {},
-      activity: (sessionId, atMs) => keeper.activity(sessionId, atMs),
-    }),
     frames: sent,
     /** The sessionActivity reports the server saved, in order. */
     saved: () =>
@@ -752,7 +776,7 @@ describe('through the sender (POD-8054)', () => {
     for (let second = 5; second <= 600; second += 5) {
       await vi.advanceTimersByTimeAsync(5_000)
       d.keeper.output(AGENT)
-      d.lastActive.observed(AGENT, observedState('working', iso(Date.now())), false)
+      d.keeper.observed(AGENT, observedState('working', iso(Date.now())), false)
     }
     expect(d.store.pending(100).filter((row) => row.type === 'sessionActivity')).toHaveLength(1)
     const newest = d.keeper.current(AGENT)
@@ -790,8 +814,8 @@ describe('through the sender (POD-8054)', () => {
       // runtime event every 10 s.
       d.keeper.output(AGENT)
       if (second % 5 === 0)
-        d.lastActive.observed(AGENT, observedState('working', iso(Date.now())), false)
-      if (second % 10 === 0) d.lastActive.sent(runtimeEvent(AGENT, 'item', iso(Date.now())))
+        d.keeper.observed(AGENT, observedState('working', iso(Date.now())), false)
+      if (second % 10 === 0) d.keeper.sent(runtimeEvent(AGENT, 'item', iso(Date.now())))
       if (second === 300) activityBeforeSend(d.keeper, turnStartedNow(AGENT, 'human'))
       await vi.advanceTimersByTimeAsync(1_000)
       await settle(d)

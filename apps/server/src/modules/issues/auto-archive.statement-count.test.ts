@@ -10,7 +10,7 @@
  * does not grow with the number of closed issues.
  */
 
-import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
+import { recordOf } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -71,8 +71,10 @@ async function world(n: number, now?: () => number) {
 }
 
 describe('auto-archive sweep statement count (POD-7036)', () => {
-  for (const delay of [0, SESSION_LAST_ACTIVE_MIN_GAP_MS]) {
-    it(`post-read activity arriving ${delay} ms late keeps a done issue unread and out of the sweep (POD-8051)`, async () => {
+  // The activity reading's smallest gap: the longest a final value can trail its last change.
+  const TIMES_GAP_MS = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 0
+  for (const delay of [0, TIMES_GAP_MS]) {
+    it(`post-read activity arriving ${delay} ms after the stop keeps a done issue unread and out of the sweep (POD-8051, POD-8055)`, async () => {
       let now = Date.now()
       const { reg, members, writer } = await world(1, () => now)
       const { issueId, sessionId } = members[0]!
@@ -82,9 +84,18 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
       const readAt = now
       const eventAt = readAt + 1_000
       now = eventAt + delay
-      await reportToServer(reg, TEST_MACHINE_ID, 'sessionLastActive', {
+      // The stopped session's final activity value (POD-8055): it moves the record's time.
+      await reportToServer(reg, TEST_MACHINE_ID, 'sessionActivity', {
         sessionId,
-        at: new Date(eventAt).toISOString(),
+        active: false,
+        busy: false,
+        lastInputAt: null,
+        lastHumanInputAt: null,
+        lastOutputAt: null,
+        activityAt: new Date(eventAt).toISOString(),
+        submittedAt: null,
+        personSubmittedAt: null,
+        observedAt: new Date(now).toISOString(),
       })
       expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(true)
       const sweepAt = now + 9 * 24 * 3600_000

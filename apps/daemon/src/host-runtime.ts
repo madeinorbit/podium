@@ -267,6 +267,7 @@ import {
   type SessionActivityKeeper,
 } from './session-activity'
 import { SessionBinding } from './session-binding'
+import type { SessionContextUse } from './session-context-use'
 import { createSessionFacts, type SessionFactsDeps } from './session-facts'
 import {
   driverHarnessContextFrom,
@@ -275,7 +276,6 @@ import {
   sessionHomeSide,
 } from './session-harness-context'
 import { dropInstallsOfLostSessions, ledgerSessionInstalls } from './session-installs'
-import type { SessionLastActive } from './session-last-active'
 import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
@@ -504,9 +504,7 @@ export async function createDaemonHostRuntime(args: {
   /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
    *  three are not reported. */
   sessionFactReports?: SessionFactsDeps
-  /** The last-active values (POD-7678), set at `daemon.ts`'s send point; dropped here. */
-  sessionLastActive?: Pick<SessionLastActive, 'drop' | 'retain'>
-  sessionContextUse?: Pick<SessionLastActive, 'drop' | 'retain'>
+  sessionContextUse?: Pick<SessionContextUse, 'drop' | 'retain'>
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
@@ -575,14 +573,13 @@ export async function createDaemonHostRuntime(args: {
   })
   /**
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
-   * (POD-7679), its last-active time (POD-7678), its model, mode and colour (POD-8002), its
+   * (POD-7679), its context use (POD-8046), its model, mode and colour (POD-8002), its
    * sign-in (POD-8003) and its folder (POD-8004). A report of any that already waits is still
    * sent. `retain` does the same for every session not held at start.
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
       activity.drop(sessionId)
-      args.sessionLastActive?.drop(sessionId)
       args.sessionContextUse?.drop(sessionId)
       facts.drop(sessionId)
       args.sessionAuthReport?.remove(sessionId)
@@ -590,7 +587,6 @@ export async function createDaemonHostRuntime(args: {
     },
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
-      args.sessionLastActive?.retain(sessionIds)
       args.sessionContextUse?.retain(sessionIds)
       facts.retain(sessionIds)
       args.sessionAuthReport?.retain(sessionIds)

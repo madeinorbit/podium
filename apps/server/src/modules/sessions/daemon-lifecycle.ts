@@ -798,10 +798,16 @@ export class SessionDaemonLifecycle {
    * shell: it saves the last report and nothing else. The long form of `defineSavedReadingKind`,
    * for the merge, the busy edge, the submit and the offer:
    *
-   * - A report for a session that is not `starting` or `live`, or not this machine's, is dropped.
+   * - A report for a session that is not this machine's is dropped (the mechanism refused it
+   *   already, and a tombstoned one with it).
    * - The value saved: the flags as reported, each time the later of the saved and the reported
    *   one (`activityAfter`), with the report's `observedAt`. A value of the same machine that is
    *   not newer saves nothing (`saveReading`); nothing else below happens then.
+   * - A SESSION THAT STOPPED (`hibernated` or `exited`, POD-8055): its final value, which can
+   *   arrive after the stop, is saved with `busy` and `active` false, and the last-active time
+   *   moves forward to the report's `activityAt` (or a newer submit). The offer is left alone.
+   *   The stop rule (`lastActiveAtStop`) does the same when the value arrives first: either way
+   *   the record of a stopped session ends with its true final activity time.
    * - When `busy` changed, the last-active time moves forward to the latest of the report's times,
    *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
    * - THE RECORD WRITER FOR INPUT (POD-8054): when the report's `submittedAt` is newer than the
@@ -822,18 +828,21 @@ export class SessionDaemonLifecycle {
   async reportActivity(
     machineId: MachineId,
     report: MachineReportBody<'sessionActivity'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined> {
     const sessionId = report.sessionId as SessionId
     const session = this.sessions.get(sessionId)
-    if (
-      !session ||
-      session.machineId !== machineId ||
-      (session.status !== 'starting' && session.status !== 'live')
-    )
-      return undefined
+    if (!session || session.machineId !== machineId) return undefined
+    // Stopped when the row says so (a person's stop writes rows only, and this process's copy
+    // follows it a moment later) or this copy does (a stop earlier in the same batch).
+    const isRunning = (status: Session['status'] | undefined) =>
+      status === 'starting' || status === 'live'
+    const running = isRunning(session.status) && (rowStatus === undefined || isRunning(rowStatus))
     const saved = (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))
       ?.value
-    const next = activityAfter(saved, report)
+    const merged = activityAfter(saved, report)
+    // A session that does not run is neither busy nor active.
+    const next = running ? merged : { ...merged, busy: false, active: false }
     const changed = await this.ports.savedReadings.saveReading(
       'session.activity',
       sessionId,
@@ -843,7 +852,7 @@ export class SessionDaemonLifecycle {
     )
     if (!changed) return undefined
     const busyChanged = next.busy !== (saved?.busy ?? false)
-    const offer = session.offer
+    const offer = running ? session.offer : undefined
     const offerAt = offer ? Date.parse(offer.createdAt) : Number.NaN
     const state = session.agentState
     const retireOffer =
@@ -871,7 +880,9 @@ export class SessionDaemonLifecycle {
       activityMs(next.submittedAt) > activityMs(saved?.submittedAt)
         ? activityMs(next.submittedAt)
         : 0
-    const latest = Math.max(edgeAt, submitAt)
+    // A stopped session's final value: its activity time is the session's last (POD-8055).
+    const finalAt = running ? 0 : activityMs(report.activityAt)
+    const latest = Math.max(edgeAt, submitAt, finalAt)
     const moveLastActive = latest > Date.parse(session.lastActiveAt)
     // One session write for both: the offer row is a synced row, written in the write's
     // change-log commit; the offer leaves this process's copy in the same breath.
@@ -879,10 +890,14 @@ export class SessionDaemonLifecycle {
       await this.write(
         session,
         (draft) => {
-          if (draft.status !== 'starting' && draft.status !== 'live') return
           if (moveLastActive && latest > Date.parse(draft.lastActiveAt))
             draft.lastActiveAt = new Date(latest).toISOString()
-          if (hide && draft.offer?.createdAt === offer?.createdAt) draft.offer = undefined
+          if (
+            hide &&
+            (draft.status === 'starting' || draft.status === 'live') &&
+            draft.offer?.createdAt === offer?.createdAt
+          )
+            draft.offer = undefined
         },
         hide
           ? async () => {
@@ -902,26 +917,6 @@ export class SessionDaemonLifecycle {
         await this.clearOffer(sessionId)
       }
     }
-  }
-
-  /**
-   * THE TIME OF A SESSION'S LAST RUNTIME EVENT (POD-7678), as the daemon reported it: moves
-   * `last_active_at` forward through the session's own write, and writes nothing when it is not
-   * newer. Any stored session of the machine, running or not: a late value is still a true time.
-   * Devices get it through the synced record; nothing runs after the commit.
-   */
-  async reportLastActive(
-    machineId: MachineId,
-    report: MachineReportBody<'sessionLastActive'>,
-  ): Promise<undefined> {
-    const session = this.sessions.get(report.sessionId as SessionId)
-    if (!session || session.machineId !== machineId) return undefined
-    const at = Date.parse(report.at)
-    if (!Number.isFinite(at) || at <= Date.parse(session.lastActiveAt)) return undefined
-    await this.write(session, (draft) => {
-      if (at > Date.parse(draft.lastActiveAt)) draft.lastActiveAt = new Date(at).toISOString()
-    })
-    return undefined
   }
 
   /** The `sessionTitle` report (POD-7671): the projection applies it. */

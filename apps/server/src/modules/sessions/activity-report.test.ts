@@ -3,16 +3,23 @@
  * to the saved reading `session.activity` (`session_activity`), never the session row; busy moves
  * the last-active time forward; a report of a session that does not run changes nothing; input
  * that follows an offer hides it on the offer row; and a person's input after an offer retires it
- * once the session is working. And its `sessionLastActive` report (POD-7678): the time moves
- * forward only, on a session of any status, and a time that is not newer writes no row.
+ * once the session is working. And the record's last-active time (POD-8055): written on the
+ * events that matter, never while the agent works, and at the stop moved forward to the final
+ * activity, whichever of the stop and the final value comes first. Numbers in parentheses in the
+ * POD-8055 block are the points of its acceptance list.
  */
+import { subtreeUnread } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model'
 import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
+import {
+  reportBatchToServer,
+  reportToServer,
+  TEST_DAEMON_DATABASE_ID,
+} from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { runEnded } from '../../test-support/session-run'
 import { storeSql } from '../../test-support/store-sql'
@@ -227,28 +234,6 @@ describe('the sessionActivity report on the server', () => {
     await s.report({ ...quiet, active: true, busy: false, lastOutputAt: at(3) }, at(3))
     expect(save).toHaveLastResolvedWith(false)
     expect(await s.reading()).toMatchObject({ value: { busy: true }, observedAt: at(4) })
-  })
-
-  it('changes nothing for a session that does not run', async () => {
-    const s = await shell()
-    await s.reg.gateway.routeDaemonFrame(s.machineId, {
-      type: 'agentExit',
-      sessionId: s.sessionId,
-      code: 0,
-    })
-    await s.report({
-      active: true,
-      busy: true,
-      lastInputAt: at(1),
-      lastHumanInputAt: at(1),
-      lastOutputAt: null,
-      activityAt: null,
-      submittedAt: null,
-      personSubmittedAt: null,
-    })
-    expect(await s.store.savedReadings.sessionActivities([s.sessionId as SessionId])).toEqual(
-      new Map(),
-    )
   })
 
   it('(9) a stopped session reads at rest from its last known value: not busy, not active', async () => {
@@ -530,59 +515,274 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
   })
 })
 
-describe('the sessionLastActive report on the server (POD-7678)', () => {
-  const lastActive = (s: Awaited<ReturnType<typeof shell>>, time: string) =>
-    reportToServer(s.reg, s.machineId, 'sessionLastActive', { sessionId: s.sessionId, at: time })
+describe('the record is written on events that matter (POD-8055)', () => {
+  const T0 = Date.parse('2999-01-01T00:00:00.000Z')
+  const MIN = 60_000
+  const t = (ms: number) => new Date(T0 + ms).toISOString()
 
-  it('moves the stored last-active time forward, never back, and writes nothing for an older one', async () => {
-    const s = await shell()
-    await lastActive(s, at(10))
-    expect(s.session().lastActiveAt).toBe(at(10))
-    expect((await s.row()).lastActiveAt).toBe(at(10))
-    const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
-    const writes = vi.spyOn(s.store.sessions, 'updateColumns')
-    await lastActive(s, at(5))
-    await lastActive(s, at(10))
-    expect(writes).not.toHaveBeenCalled()
-    expect(
-      (await s.store.sync.changesSince(from, 10_000)).filter(
-        (change) => change.entity === 'session',
-      ),
-    ).toEqual([])
-    expect((await s.row()).lastActiveAt).toBe(at(10))
-  })
-
-  it('twenty minutes of five-minute reports and the final stop value append six session changes (POD-8051)', async () => {
-    const s = await shell()
-    const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
-    const start = Date.parse(at(0))
-    // The daemon fake-clock test supplies this sequence for runtime events every 5 s:
-    // the sender pumps just before the event on a boundary, then stop releases the final one.
-    const times = [0, 295, 595, 895, 1195, 1200].map((second) =>
-      new Date(start + second * 1000).toISOString(),
-    )
-    for (const time of times) await lastActive(s, time)
-    const changes = (await s.store.sync.changesSince(from, 10_000)).filter(
-      (change) => change.entity === 'session' && change.entityId === s.sessionId,
-    )
-    expect(changes).toHaveLength(6)
-    expect(
-      changes.map(
-        (change) => (JSON.parse(change.payload!) as { lastActiveAt: string }).lastActiveAt,
-      ),
-    ).toEqual(times)
-  })
-
-  it('moves the time of a session that no longer runs', async () => {
-    const s = await shell()
-    await s.reg.gateway.routeDaemonFrame(s.machineId, {
-      type: 'agentExit',
-      sessionId: s.sessionId,
-      code: 0,
+  /** `count` bound agent sessions on one issue, with the daemon's reports and the two unread rules. */
+  async function issueAgents(count = 1) {
+    const store = await openTestStore(':memory:')
+    const machineId = store.hostMachine!.id
+    await store.repos.addRepo('/r', machineId)
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    await attachHostDaemon(reg)
+    const writer = reg.modules.issues.reports.store.serverWriter
+    const issue = await reg.modules.issues.crud.create(writer, {
+      repoPath: '/r',
+      title: 'Activity',
+      startNow: false,
     })
-    s.reg.modules.sessions.residency.sweep()
-    await lastActive(s, at(20))
-    expect((await s.row()).lastActiveAt).toBe(at(20))
+    const ids: SessionId[] = []
+    for (let i = 0; i < count; i++) {
+      const { sessionId } = await reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/r',
+        issueId: issue.id,
+      })
+      await reg.gateway.routeDaemonFrame(machineId, {
+        type: 'bind',
+        sessionId,
+        cmd: 'claude',
+        cwd: '/r',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      // The fixture daemon's own run-end report goes first (POD-8305).
+      await runEnded(reg, sessionId)
+      ids.push(sessionId as SessionId)
+    }
+    /** The daemon's stamp: strictly increasing, as its value store keeps it. */
+    let stamp = T0
+    const activityBody = (sessionId: SessionId, activityAt: string, observedAt?: string) => ({
+      sessionId,
+      ...quiet,
+      active: true,
+      lastOutputAt: null,
+      activityAt,
+      observedAt: observedAt ?? new Date(++stamp).toISOString(),
+    })
+    let readAt: string | null = null
+    const record = async (sessionId: SessionId) => (await store.sessions.getSession(sessionId))!
+    return {
+      reg,
+      store,
+      machineId,
+      ids,
+      /** The machine's activity value: the fine activity time at `activityAt`. */
+      activity: (sessionId: SessionId, activityAt: string, observedAt?: string) =>
+        reportToServer(
+          reg,
+          machineId,
+          'sessionActivity',
+          activityBody(sessionId, activityAt, observedAt),
+        ),
+      activityBody,
+      state: (sessionId: SessionId, phase: 'working' | 'idle', since: string) =>
+        reportToServer(reg, machineId, 'sessionAgentState', {
+          sessionId,
+          state: { phase, since, nativeSubagentCount: 0 },
+        }),
+      /** The three stops: the process exit (W4), the machine's park (W1), a person's stop. */
+      stop: async (sessionId: SessionId, how: 'exit' | 'park' | 'person') => {
+        if (how === 'exit')
+          await reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
+        else if (how === 'park')
+          await reportToServer(reg, machineId, 'sessionEnded', {
+            sessionId,
+            end: { kind: 'parked', because: 'memory' },
+          })
+        else {
+          // Rows only: this process's copy follows the row a moment later.
+          await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+          await vi.waitFor(() =>
+            expect(['starting', 'live']).not.toContain(
+              reg.modules.sessions.sessions.get(sessionId)?.status,
+            ),
+          )
+        }
+        await reg.machineReports.settled()
+      },
+      record,
+      read: async (at?: string) => {
+        await reg.modules.issues.crud.markIssueRead(writer, issue.id, at)
+        readAt = (await reg.modules.issues.reports.store.issueOverlay(issue.id)).readAt ?? null
+      },
+      /** Unread by the server's `computeUnread` and by the client app's rule, which agree. */
+      unread: async () => {
+        const server = await reg.modules.issues.reports.unreadFor(issue.id)
+        const row = (await store.issues.getIssue(issue.id))!
+        const sessions = await Promise.all(ids.map(record))
+        const client = subtreeUnread({ readAt, updatedAt: row.updatedAt, sessions })
+        expect(client).toBe(server)
+        return server
+      },
+      sessionChanges: async (from: number, sessionId: SessionId) =>
+        (await store.sync.changesSince(from, 10_000)).filter(
+          (change) => change.entity === 'session' && change.entityId === sessionId,
+        ),
+      lastSeq: async () => (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0,
+    }
+  }
+
+  it('(2) thirty minutes of activity in a turn append no session change after its start (before: six)', async () => {
+    const w = await issueAgents()
+    const [id] = w.ids as [SessionId]
+    await w.state(id, 'working', t(0))
+    const start = (await w.record(id)).lastActiveAt
+    const from = await w.lastSeq()
+    // The daemon sets the activity value once a minute while runtime events come every 5 s.
+    for (let minute = 1; minute <= 30; minute++) await w.activity(id, t(minute * MIN))
+    expect(await w.sessionChanges(from, id)).toEqual([])
+    expect((await w.record(id)).lastActiveAt).toBe(start)
+  })
+
+  it('(3) read at minute 1 of a 20 minute turn: unread only when the turn ends', async () => {
+    const w = await issueAgents()
+    const [id] = w.ids as [SessionId]
+    await w.state(id, 'working', t(0))
+    await w.read(t(MIN))
+    expect(await w.unread()).toBe(false)
+    for (let minute = 2; minute <= 20; minute++) {
+      await w.activity(id, t(minute * MIN))
+      expect(await w.unread()).toBe(false)
+    }
+    await w.state(id, 'idle', t(20 * MIN))
+    expect(await w.unread()).toBe(true)
+  })
+
+  for (const how of ['exit', 'park', 'person'] as const) {
+    it(`(4a, 7) killed at minute 20 by ${how}, the final value first: unread at the stop`, async () => {
+      const w = await issueAgents()
+      const [id] = w.ids as [SessionId]
+      await w.state(id, 'working', t(0))
+      await w.read(t(MIN))
+      await w.activity(id, t(20 * MIN))
+      expect(await w.unread()).toBe(false)
+      await w.stop(id, how)
+      const row = await w.record(id)
+      expect(row.status === 'hibernated' || row.status === 'exited').toBe(true)
+      expect(row.lastActiveAt).toBe(t(20 * MIN))
+      expect(await w.unread()).toBe(true)
+    })
+
+    it(`(4b) killed at minute 20 by ${how}, the final value after the stop: unread when it arrives`, async () => {
+      const w = await issueAgents()
+      const [id] = w.ids as [SessionId]
+      await w.state(id, 'working', t(0))
+      const start = (await w.record(id)).lastActiveAt
+      await w.read(t(MIN))
+      await w.stop(id, how)
+      expect((await w.record(id)).lastActiveAt).toBe(start)
+      expect(await w.unread()).toBe(false)
+      w.reg.modules.sessions.residency.sweep()
+      await w.activity(id, t(20 * MIN))
+      const row = await w.record(id)
+      expect(row.status === 'hibernated' || row.status === 'exited').toBe(true)
+      expect(row.lastActiveAt).toBe(t(20 * MIN))
+      expect(await w.unread()).toBe(true)
+      // Saved at rest: a session that does not run is neither busy nor active.
+      expect((await w.store.savedReadings.sessionActivities([id])).get(id)?.value).toMatchObject({
+        busy: false,
+        active: false,
+        activityAt: t(20 * MIN),
+      })
+    })
+  }
+
+  it('(5) an idle session parked two hours after its turn writes no last-active time and stays read', async () => {
+    const w = await issueAgents()
+    const [id] = w.ids as [SessionId]
+    await w.state(id, 'working', t(0))
+    await w.activity(id, t(20 * MIN))
+    await w.state(id, 'idle', t(20 * MIN))
+    await w.read(t(21 * MIN))
+    await w.stop(id, 'park')
+    expect(await w.record(id)).toMatchObject({ status: 'hibernated', lastActiveAt: t(20 * MIN) })
+    expect(await w.unread()).toBe(false)
+  })
+
+  it('(5) two hundred idle sessions parked in one sweep change no last-active time', async () => {
+    const w = await issueAgents(200)
+    await reportBatchToServer(
+      w.reg,
+      w.machineId,
+      w.ids.map((sessionId) => ({
+        kind: 'sessionAgentState' as const,
+        body: { sessionId, state: { phase: 'idle', since: t(20 * MIN), nativeSubagentCount: 0 } },
+      })),
+    )
+    await reportBatchToServer(
+      w.reg,
+      w.machineId,
+      w.ids.map((sessionId) => ({
+        kind: 'sessionActivity' as const,
+        body: w.activityBody(sessionId, t(20 * MIN)),
+      })),
+    )
+    await reportBatchToServer(
+      w.reg,
+      w.machineId,
+      w.ids.map((sessionId) => ({
+        kind: 'sessionEnded' as const,
+        body: { sessionId, end: { kind: 'parked', because: 'count' } },
+      })),
+    )
+    const rows = await Promise.all(w.ids.map(w.record))
+    expect(rows.filter((row) => row.status === 'hibernated')).toHaveLength(200)
+    expect(rows.filter((row) => row.lastActiveAt !== t(20 * MIN))).toEqual([])
+  })
+
+  it('(6) a runtime event of an idle session reaches the record at the park, not before', async () => {
+    const w = await issueAgents()
+    const [id] = w.ids as [SessionId]
+    await w.state(id, 'working', t(0))
+    await w.state(id, 'idle', t(20 * MIN))
+    await w.read(t(21 * MIN))
+    await w.activity(id, t(60 * MIN))
+    expect((await w.record(id)).lastActiveAt).toBe(t(20 * MIN))
+    expect(await w.unread()).toBe(false)
+    await w.stop(id, 'park')
+    expect((await w.record(id)).lastActiveAt).toBe(t(60 * MIN))
+    expect(await w.unread()).toBe(true)
+  })
+
+  it('(8) of two parked sessions the later worker is the most recent; a read covers its final time', async () => {
+    const w = await issueAgents(2)
+    const [early, late] = w.ids as [SessionId, SessionId]
+    for (const id of w.ids) await w.state(id, 'working', t(0))
+    await w.activity(early, t(5 * MIN))
+    await w.activity(late, t(10 * MIN))
+    for (const id of w.ids) await w.stop(id, 'park')
+    // The mail wake and the resume picks sort by the record's time.
+    expect((await w.record(early)).lastActiveAt).toBe(t(5 * MIN))
+    expect((await w.record(late)).lastActiveAt).toBe(t(10 * MIN))
+    expect(await w.unread()).toBe(true)
+    // markRead without a time takes the covering time: the records' final times.
+    await w.read()
+    expect(await w.unread()).toBe(false)
+  })
+
+  it('(9) a final value delivered twice moves the record once; an older one and a tombstoned session move nothing', async () => {
+    const w = await issueAgents()
+    const [id] = w.ids as [SessionId]
+    await w.state(id, 'working', t(0))
+    await w.stop(id, 'exit')
+    const from = await w.lastSeq()
+    const observedAt = t(20 * MIN)
+    await w.activity(id, t(20 * MIN), observedAt)
+    await w.activity(id, t(20 * MIN), observedAt)
+    expect(await w.sessionChanges(from, id)).toHaveLength(1)
+    // Same machine, older observation: the saved value is newer, nothing moves.
+    await w.activity(id, t(30 * MIN), t(10 * MIN))
+    expect((await w.record(id)).lastActiveAt).toBe(t(20 * MIN))
+    await w.reg.modules.sessions.killSession(w.reg.modules.sessions.serverWriter, {
+      sessionId: id,
+    })
+    expect(
+      await reportToServer(w.reg, w.machineId, 'sessionActivity', w.activityBody(id, t(40 * MIN))),
+    ).toBe('not-yours')
   })
 })
 
@@ -600,56 +800,5 @@ describe('a terminal size the daemon reported (POD-7678, 25)', () => {
     expect(await s.store.sessions.getSession(s.sessionId as SessionId)).toMatchObject({
       geometry: { cols: 132, rows: 40 },
     })
-  })
-})
-
-describe('the work list on a second client app (POD-7678, 15)', () => {
-  it('follows activity within one gap, with the server clock frozen and no timer', async () => {
-    // The server's clock stands still: whatever moves the order is the report, not a timer.
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2999-01-01T00:00:00.000Z') })
-    try {
-      const store = await openTestStore(':memory:')
-      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-      registries.push(reg)
-      await attachHostDaemon(reg, () => {})
-      const machineId = reg.sessionStore.hostMachine!.id
-      const ids: string[] = []
-      for (const cwd of ['/older', '/newer']) {
-        const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd })
-        await reg.gateway.routeDaemonFrame(machineId, {
-          type: 'bind',
-          sessionId,
-          cmd: 'bash',
-          cwd,
-          agentKind: 'shell',
-          geometry: { cols: 80, rows: 24 },
-        })
-        ids.push(sessionId)
-      }
-      const [older, newer] = ids as [string, string]
-      const from = (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
-      const lastActive = (sessionId: string, time: string) =>
-        reportToServer(reg, machineId, 'sessionLastActive', {
-          sessionId: sessionId as SessionId,
-          at: time,
-        })
-      /** The work list as a client app that applied the synced session changes orders it. */
-      const workList = async () => {
-        const latest = new Map<string, string>()
-        for (const change of await store.sync.changesSince(from, 10_000)) {
-          if (change.entity !== 'session' || change.payload === null) continue
-          const value = JSON.parse(change.payload) as { lastActiveAt?: string }
-          if (value.lastActiveAt) latest.set(change.entityId, value.lastActiveAt)
-        }
-        return [...latest].sort((a, b) => (a[1] < b[1] ? 1 : -1)).map(([id]) => id)
-      }
-      await lastActive(newer, at(10))
-      expect(await workList()).toEqual([newer])
-      // The older session becomes active, 30 s later: under one gap.
-      await lastActive(older, at(40))
-      expect(await workList()).toEqual([older, newer])
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })

@@ -12,11 +12,15 @@
  *   terminal. A session that is not a shell is never busy.
  * - ACTIVE: input or output within the last {@link SESSION_ACTIVE_WINDOW_MS}.
  *
- * THE FINE ACTIVITY TIME (POD-8054): the newest of the last runtime event the daemon sent and the
- * last observation of its agent working (`session-last-active.ts` tells the keeper each time it
- * would set its own value, {@link SessionActivityKeeper.activity}), and for a shell its last output
- * while busy. Raw output of an agent is not in it: a terminal that redraws while its agent is
- * idle does not look active.
+ * THE FINE ACTIVITY TIME (POD-8054, POD-8055): the newest of the last runtime event the daemon sent
+ * ({@link SessionActivityKeeper.sent}: every event but `metadata` and `transcript-reset`, at the
+ * event's time) and the last observation of its agent working ({@link SessionActivityKeeper.observed}:
+ * a live `working` or `compacting` state, at its observation time, so an agent that works silently
+ * stays confirmed working), both cut to whole seconds, and for a shell its last output while
+ * busy. Raw output of an agent is not in it: a terminal that redraws while its agent is idle does
+ * not look active, and neither an idle agent polled again nor replayed history (a resume or a
+ * reattach) moves it. It is a reading only: the session record's last-active time is written on
+ * the events that matter, by the server (POD-8055).
  *
  * A SUBMIT (POD-8054): a live turn the daemon starts (a person's message, a delivered message, a
  * queued message that starts), or terminal input whose bytes contain CR or LF. A turn that opens
@@ -48,6 +52,7 @@
  * moves a deadline; the timer that fires early checks again and re-arms, so a busy session costs
  * no timer work per output batch.
  */
+import type { ObservedAgentState } from '@podium/harness'
 import { createLogger } from '@podium/logger'
 import { type AgentKind, recordOf, type SessionId } from '@podium/model'
 import {
@@ -135,6 +140,13 @@ export interface SessionActivityKeeper {
    * does not hold is ignored.
    */
   activity(sessionId: SessionId, atMs: number): void
+  /** A frame the daemon sends upstream: a runtime event moves its session's activity time. */
+  sent(message: DaemonMessage): void
+  /**
+   * The agent state owner stored a state: a live (not `replayed`) `working` or `compacting` state
+   * with an observation time moves the session's activity time to it. Any other moves nothing.
+   */
+  observed(sessionId: SessionId, state: ObservedAgentState, replayed: boolean): void
   /** The session's terminal ended: a running command ends, and busy with it. */
   terminalEnded(sessionId: SessionId): void
   /** The session ended, was parked or retired: set its unsent times, forget it, remove its value. */
@@ -153,6 +165,12 @@ const LF = 0x0a
 
 const iso = (ms: number | undefined): string | null =>
   ms === undefined ? null : new Date(ms).toISOString()
+
+/** A time cut to whole seconds, in epoch milliseconds; undefined for a time that does not parse. */
+function activitySecond(at: string): number | undefined {
+  const ms = Date.parse(at)
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) * 1000 : undefined
+}
 
 const parseMs = (text: string | null): number | undefined => {
   if (text === null) return undefined
@@ -325,7 +343,7 @@ export function createSessionActivityKeeper(
     log.warn('could not read the stored session activity', { err })
   }
 
-  return {
+  const keeper: SessionActivityKeeper = {
     bound(sessionId, agentKind) {
       const known = sessions.has(sessionId)
       const f = of(sessionId)
@@ -388,6 +406,20 @@ export function createSessionActivityKeeper(
       f.activityAtMs = atMs
       timesMoved(sessionId, f)
     },
+    sent(message) {
+      if (message.type !== 'runtimeEvent') return
+      const event = message.event
+      if (event.t === 'metadata' || event.t === 'transcript-reset') return
+      const at = activitySecond(event.at)
+      if (at !== undefined) keeper.activity(message.sessionId, at)
+    },
+    observed(sessionId, state, replayed) {
+      if (replayed) return
+      if (state.phase !== 'working' && state.phase !== 'compacting') return
+      if (state.stateObservedAt === undefined) return
+      const at = activitySecond(state.stateObservedAt)
+      if (at !== undefined) keeper.activity(sessionId, at)
+    },
     terminalEnded(sessionId) {
       const f = sessions.get(sessionId)
       if (!f) return
@@ -442,6 +474,7 @@ export function createSessionActivityKeeper(
       }
     },
   }
+  return keeper
 }
 
 /**

@@ -1,5 +1,4 @@
 import { sessionValues } from '@podium/client-core/session-values'
-import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
 /**
@@ -271,7 +270,7 @@ describe('oracle: setArchived', () => {
 
 describe('oracle: read state', () => {
   for (const afterRead of [false, true]) {
-    it(`${MUST_NOT_CHANGE}: a last-active report five minutes late ${afterRead ? 'reopens unread after' : 'stays read before'} readAt (POD-8051)`, async () => {
+    it(`${MUST_NOT_CHANGE}: a submit reported a minute late ${afterRead ? 'reopens unread after' : 'stays read before'} readAt (POD-8051, POD-8055)`, async () => {
       let now = Date.now()
       const o = await makeOracle({ now: () => now })
       const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
@@ -284,10 +283,19 @@ describe('oracle: read state', () => {
       expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(readAt)
       expect((await o.meta(sessionId)).unread).toBe(false)
       const eventAt = new Date(now + (afterRead ? 1_000 : -1_000)).toISOString()
-      now = Date.parse(eventAt) + SESSION_LAST_ACTIVE_MIN_GAP_MS
-      await reportToServer(o.reg, o.store.hostMachine!.id, 'sessionLastActive', {
+      now = Date.parse(eventAt) + 60_000
+      // A submitted input is one of the events that write the record (POD-8055).
+      await reportToServer(o.reg, o.store.hostMachine!.id, 'sessionActivity', {
         sessionId,
-        at: eventAt,
+        active: false,
+        busy: false,
+        lastInputAt: eventAt,
+        lastHumanInputAt: eventAt,
+        lastOutputAt: null,
+        activityAt: null,
+        submittedAt: eventAt,
+        personSubmittedAt: eventAt,
+        observedAt: new Date(now).toISOString(),
       })
       const meta = await o.meta(sessionId)
       expect(meta.lastActiveAt).toBe(eventAt)

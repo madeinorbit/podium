@@ -446,8 +446,6 @@ describe('ownership over the whole registry (6)', () => {
           measuredAt: '2999-01-01T00:00:00.000Z',
           observedAt: '2999-01-01T00:00:00.000Z',
         }
-      case 'sessionLastActive':
-        return { sessionId, at: '2999-01-01T00:00:00.000Z' }
       case 'sessionModel':
         return { sessionId, model: 'claude-opus-5', effort: 'high' }
       case 'sessionMode':

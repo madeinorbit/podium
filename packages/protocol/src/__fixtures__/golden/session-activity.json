@@ -73,30 +73,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"usedTokens\":1,\"capacityTokens\":1,\"percent\":1,\"measuredAt\":\"2026-01-02T03:04:05.000Z\",\"sessionId\":\"sessionId\",\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
-    },
-    {
-      "schema": "SessionLastActiveReport",
-      "variant": "minimal",
-      "wire": {
-        "sessionId": "sessionId",
-        "at": "2026-01-02T03:04:05.000Z"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
-    },
-    {
-      "schema": "SessionLastActiveReport",
-      "variant": "full",
-      "wire": {
-        "sessionId": "sessionId",
-        "at": "2026-01-02T03:04:05.000Z"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
     }
   ]
 }

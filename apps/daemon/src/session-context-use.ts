@@ -21,6 +21,9 @@ export interface SessionContextUseDeps {
   readonly now?: () => number
 }
 
+/** The context use values: set at `daemon.ts`'s send point, dropped by the host runtime. */
+export type SessionContextUse = ReturnType<typeof createSessionContextUse>
+
 export function createSessionContextUse(deps: SessionContextUseDeps) {
   return {
     sent(message: DaemonMessage): void {

@@ -349,6 +349,7 @@ export class SessionReadToolkit {
     const members = await this.deps.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
     const live = selectMailNudgeSession(members)
     if (live) return members.find((s) => s.sessionId === live)
+    // Most recent by the record's time (POD-8055): a stopped session's carries its final activity.
     return [...members]
       .filter((s) => s.agentKind !== 'shell')
       .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))

@@ -43,7 +43,6 @@ import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
 import { createSessionActivityKeeper } from './session-activity'
 import { createSessionContextUse } from './session-context-use'
-import { createSessionLastActive } from './session-last-active'
 import { createDaemonSettings } from './settings'
 
 export type { DurableBackend } from './control/context'
@@ -257,21 +256,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     report: machineReportsOf(reportStore).kinds.sessionContextUse,
     releaseGap: (key) => machineReports.releaseGap(key),
   })
-  // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
-  // the daemon and where every observation of a working agent is stored (POD-8052); the server
-  // stamps no time of its own on an event.
   // THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679), seeded from the values it last
-  // set before any frame passes; the last-active time tells it the fine activity time (POD-8054).
+  // set before any frame passes. Its fine activity time moves where every runtime event leaves
+  // the daemon and where every observation of a working agent is stored (POD-8054); the server
+  // stamps no time of its own on an event and the daemon sends no last-active time (POD-8055).
   const sessionActivity = createSessionActivityKeeper({
     report: machineReportsOf(reportStore).kinds.sessionActivity,
   })
-  const lastActive = createSessionLastActive({
-    report: machineReportsOf(reportStore).kinds.sessionLastActive,
-    releaseGap: (valueKey) => machineReports.releaseGap(valueKey),
-    activity: (sessionId, atMs) => sessionActivity.activity(sessionId, atMs),
-  })
   agentState.onChange((sessionId, state, replayed) =>
-    lastActive.observed(sessionId, state, replayed),
+    sessionActivity.observed(sessionId, state, replayed),
   )
   const host = await createDaemonHostRuntime({
     options,
@@ -283,7 +276,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     send: (message) => {
       contextUse.sent(message)
       if (message.type === 'runtimeEvent') {
-        lastActive.sent(message)
+        sessionActivity.sent(message)
         const outgoing = prepareRuntimeEventDelivery(runtimeEventOutbox, message)
         connection?.send(outgoing)
         return
@@ -332,7 +325,6 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       mode: machineReportsOf(reportStore).kinds.sessionMode,
       color: machineReportsOf(reportStore).kinds.sessionColor,
     },
-    sessionLastActive: lastActive,
     sessionContextUse: contextUse,
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
     deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
