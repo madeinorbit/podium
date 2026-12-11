@@ -4,7 +4,6 @@ import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { PairingManager } from './hub/pairing'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
@@ -37,7 +36,7 @@ async function machineCaller() {
     server: true,
     agentExecution: true,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   return {
     registry,
@@ -148,7 +147,7 @@ describe('machines.pairingCode as a member', () => {
       instanceId: 'default',
       pairing: new PairingManager({ store }),
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     return appRouter.createCaller({
       registry,
@@ -209,7 +208,7 @@ describe('sessions.create with machineId', () => {
     await store.machines.setMachineInventory('m2', JSON.stringify(inventory))
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     const call = appRouter.createCaller({
       registry,
@@ -242,7 +241,7 @@ describe('sessions.create with machineId', () => {
       server: true,
       agentExecution: true,
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     const call = appRouter.createCaller({
       registry,

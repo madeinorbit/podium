@@ -55,7 +55,6 @@ import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/d
 
 import { IN_PROCESS_DAEMON_LINK } from '../../gateway/daemon-link-kind'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -348,7 +347,7 @@ export async function makeOracle(
   })
   // The same app's `/feed` socket: saved data reaches `client` there (POD-7769).
   relayFeed(reg).attach((msg) => client.push(msg))
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).

@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -113,7 +112,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
   if (hostUpdateReceiver !== false)
     await registry.gateway.attachDaemon(hostMachineId, hostUpdateReceiver)
   await registry.modules.machines.setUpdateChannel(hostMachineId, 'dev')
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   const readServedWeb =
     typeof opts.servedWebDigest === 'function'

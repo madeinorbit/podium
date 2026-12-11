@@ -37,7 +37,6 @@ import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@pod
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -121,7 +120,7 @@ async function fixture(size: number): Promise<Fixture> {
   }
   // POD-7725 (f65d60f897): the connect handshake is setup, not part of each state report.
   await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   const call = appRouter.createCaller({
     registry: reg,

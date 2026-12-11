@@ -2,7 +2,6 @@ import { asIssueId, asMachineId, asRepoId, asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { disposeOracles, makeOracle } from './modules/sessions/oracle-support'
 import { readSessionRefs, type SessionRefFacts } from './modules/sessions/refs'
-import { RepoRegistry } from './repo-registry'
 import type { IssueRow } from './store'
 
 afterEach(async () => {
@@ -115,7 +114,7 @@ describe('S4 server consumers', () => {
   it('the wired toolkit observes prefix and machine renames from source while old records remain intact', async () => {
     const o = await makeOracle()
     const machineId = o.store.hostMachine!.id
-    const repos = new RepoRegistry(o.reg, o.store)
+    const repos = o.reg.services.repos
     await o.store.repos.addRepo('/source', machineId)
     await repos.setPrefix(repos.serverWriter, '/source', 'SRC', machineId)
     const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {

@@ -21,7 +21,6 @@ import {
   CLOUD_SESSION_READ_FAILED,
 } from './modules/cloud/service'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -53,7 +52,7 @@ async function caller(
     instanceId: 'default',
   })
   await attachHostDaemon(registry, onDaemon)
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   // The operator as the edge of this registry's workspace mints it (POD-7558):
   // its first admin, who owns the sessions a test starts without naming an owner.
@@ -1029,7 +1028,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     }
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     // Each person on a machine of their own: custody grants them `use` there.
     const sessionOf = new Map<UserId, SessionId>()
@@ -1289,7 +1288,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
     }
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     const sessionOf = new Map<UserId, SessionId>()
     for (const id of [ADMIN, ALICE]) {

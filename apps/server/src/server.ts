@@ -1884,11 +1884,12 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         // behind this context runs over its store.
         contextPrincipal(principal, data.id)
         return {
-          // THE LIVE BRIDGE (design point 8; a row of live-bridge-allowlist.ts): the registry,
-          // its repos and modules of the request's workspace, when it is live in this process.
+          // THE LIVE BRIDGE (design point 8; a row of live-bridge-allowlist.ts): the registry
+          // and modules of the request's workspace, when it is live in this process.
           // Read lazily: a procedure that reads none of them never asks.
           registry: liveProxy(() => liveOf(request).registry),
-          repos: liveProxy(() => liveOf(request).repos),
+          // The registered repositories, from rows and machine queries (POD-8196).
+          repos: data.services.repos,
           // Its store, identity and api services (POD-8186): what a converted procedure reads.
           workspace: data,
           boundWorkspace,

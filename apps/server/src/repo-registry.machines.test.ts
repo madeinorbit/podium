@@ -6,7 +6,6 @@ import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -29,7 +28,7 @@ async function regWithTwoDaemons() {
     assignment: { server: false, agentExecution: true },
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(reg, store)
+  const repos = reg.services.repos
   const actualQueryAsk = reg.modules.machineQueries.ask.bind(reg.modules.machineQueries)
   vi.spyOn(reg.modules.machineQueries, 'ask').mockImplementation(
     async (kind, machineId, request, options) =>

@@ -23,7 +23,6 @@ import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { probeStatements } from './store/executor/statement-probe'
@@ -65,7 +64,7 @@ async function fleet() {
         ? { repositories: [], diagnostics: [] }
         : await actualQueryAsk(kind, machineId, request, options),
   )
-  const repos = new RepoRegistry(registry, store)
+  const repos = registry.services.repos
 
   return {
     registry,

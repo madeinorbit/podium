@@ -20,7 +20,6 @@ import {
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../../relay'
-import { RepoRegistry } from '../../../repo-registry'
 import { appRouter } from '../../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
@@ -64,8 +63,8 @@ async function harness() {
     instanceId: 'default',
     credentialProviderFetch: openai.fetch,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const store = registry.sessionStore
   for (const id of [OWNER, STRANGER]) {
     await memberFacts(store).create(

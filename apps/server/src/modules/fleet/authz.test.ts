@@ -45,7 +45,6 @@ import { PairingManager } from '../../hub/pairing'
 
 import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-access'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { renameMachine } from '../../test-support/machine-records'
@@ -663,7 +662,7 @@ describe('the derived fleet router actually calls the gate', () => {
           ? { repositories: [], diagnostics: [] }
           : await actualQueryAsk(kind, machineId, request, options),
     )
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     return {
       store,

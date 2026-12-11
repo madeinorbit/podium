@@ -11,7 +11,6 @@ import { confirmSetupEnrollment, prepareSetupEnrollment } from '@podium/runtime/
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { desktopUpdaterEndpoint, InstanceService } from './modules/instance/service'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { HostedModeRefusal, type ServerMode, serverCapabilities } from './server-mode'
@@ -84,8 +83,8 @@ async function makeHarness(
   })
   opened.push(registry)
   if (store.hostMachine) registry.gateway.attachDaemon(store.hostMachine.id, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   return {
     registry,
@@ -130,8 +129,8 @@ async function activationHarness(opts: {
   })
   opened.push(registry)
   registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   return appRouter.createCaller({
     registry,
@@ -290,8 +289,8 @@ describe('setup tRPC', () => {
     })
     opened.push(registry)
     registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+    const repos = registry.services.repos
+
     const publicUrlChanged = vi.fn()
     const api = appRouter.createCaller({
       registry,

@@ -15,7 +15,6 @@ import type { Capability } from '@podium/model'
 import { asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -73,8 +72,8 @@ describe('acceptance 4: no secret leaves add or renew', () => {
       // Adding a key asks its provider; a test never reaches a real one (Task 13).
       credentialProviderFetch: acceptingProviderFetch,
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+    const repos = registry.services.repos
+
     const store = registry.sessionStore
     await memberFacts(store).create(
       {

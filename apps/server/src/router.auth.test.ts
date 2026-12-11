@@ -6,7 +6,6 @@ import { asUserId, firstAdminMemberId } from '@podium/model'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
@@ -32,8 +31,8 @@ async function harness(
     memberCredentials: identity.credentials,
   })
   await attachHostDaemon(registry, () => {})
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   const loginRequired = (): Promise<boolean> => identity.workspace.signInRequired()
   const memberId = member

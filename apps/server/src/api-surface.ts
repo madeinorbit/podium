@@ -341,16 +341,22 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ]),
   ...procedures('repos', [
     [['list', 'listDetailed', 'inferFromPath'], A],
-    [
-      ['remove', 'setPrefix', 'setDefaultParentBranch', 'add', 'addMany'],
-      spec('b', 'POD-8195', 'POD-8191'),
-    ],
+    // The repository registry is an api service (POD-8196): rows, and the `checkout.scan` and
+    // `git.read` queries through the relay. What still reads the machine process is the fleet
+    // gate's ownership and a default machine for a write that names none (POD-8162's ports).
+    [['remove', 'setPrefix'], spec('b', 'POD-8162')],
+    [['setDefaultParentBranch', 'add', 'addMany'], spec('d', 'POD-8162')],
     [['cloneGithub', 'createFolder', 'createRepo', 'renameFolder'], spec('c', 'POD-8060')],
   ]),
   ...procedures('discovery', [
     // Under the scan's fleet gate, which reads machine ownership (machineLinks.ownershipRows).
     [['lastMachineScan'], spec('b', 'POD-8162')],
-    [['refreshRepos', 'scanFolder', 'scanMachine'], spec('c', 'POD-8195', 'POD-8191')],
+    // A person's rescan asks each machine `machine.refresh`; the machines it may use are the
+    // machine list (POD-8162).
+    [['refreshRepos'], spec('d', 'POD-8162')],
+    // Effect records whose executors ask `checkout.scan` (POD-8191); creating one in an api
+    // process needs the effect kinds as data (POD-8161).
+    [['scanFolder', 'scanMachine'], spec('c', 'POD-8161')],
   ]),
   ...procedures('hosts', [[['reclaimInventory'], spec('d', 'POD-8026')]]),
   ...procedures('credentials', [
@@ -398,7 +404,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // The host machine's setup by rows (`HostSetup`, POD-8187).
     [['complete'], A],
     [['setChannel'], spec('b', 'POD-8131')],
-    [['connect'], spec('c', 'POD-8125', 'POD-8195')],
+    // It scans nothing (POD-8196 checked): the host's mode and its enrollment.
+    [['connect'], spec('c', 'POD-8125')],
   ]),
   ...procedures('auth', [
     [['profile', 'status', 'setDisplayName', 'setEmail', 'setPassword', 'setLoginRequired'], A],

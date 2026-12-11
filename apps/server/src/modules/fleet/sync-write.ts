@@ -48,7 +48,12 @@ import {
   type SyncWriteRegistry,
   type SyncWriteTarget,
 } from '../sync-write/registry'
-import { type FleetAuthzDeps, fleetAuthzDepsFor, fleetAuthzFailure } from './authz'
+import {
+  type FleetAuthzDeps,
+  type FleetAuthzMachines,
+  fleetAuthzDepsFor,
+  fleetAuthzFailure,
+} from './authz'
 import type { FleetSyncHandler, FleetWriteEnv } from './handlers'
 import { FLEET_COMMANDS } from './registry'
 
@@ -60,8 +65,10 @@ export type FleetSyncCommandName = SyncedFleetCommand
 export const isFleetSyncCommand = isSyncedFleetCommand
 
 export interface FleetSyncDeps {
-  /** The composed modules, read per call. */
+  /** The composed modules, read per call, only by a handler that still needs them. */
   modules(): RegistryModules
+  /** The machines the permission check reads (`ApiServices.machines`, POD-8196). */
+  machines(): FleetAuthzMachines
   roleOf(user: UserId): Promise<UserRole | undefined>
   /** The repository registry over the store (stateless). */
   repos(): RepoRegistry
@@ -76,7 +83,7 @@ const NOT_ON_THIS_SERVER = 'not available: this server does not run the hub role
 async function authzFor(deps: FleetSyncDeps, principal: CommandPrincipal): Promise<FleetAuthzDeps> {
   const user = onBehalfOfUser(principal)
   const role = user === null ? undefined : await deps.roleOf(user)
-  return await fleetAuthzDepsFor(deps.modules().machines, principal, role)
+  return await fleetAuthzDepsFor(deps.machines(), principal, role)
 }
 
 /** A gate refusal (a `TRPCError`) as the target's answer, in its own words. */
@@ -147,7 +154,10 @@ export function registerFleetCommands(registry: SyncWriteRegistry, deps: FleetSy
       },
       handle: async (ctx, input) => {
         const env: FleetWriteEnv = {
-          modules: deps.modules(),
+          // Read when a handler asks: the repository writes never do (POD-8196).
+          get modules() {
+            return deps.modules()
+          },
           principal: ctx.principal,
           authz: await authzFor(deps, ctx.principal),
           repos: deps.repos(),

@@ -52,7 +52,6 @@ import { registerMachineHousekeeping } from '../modules/housekeeping/machine-wor
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
 import { SessionRegistry } from '../relay'
-import { RepoRegistry } from '../repo-registry'
 import type { ServerProcess } from '../server-process-context'
 import { type PersistStep, runPersistenceSteps } from '../shutdown'
 import type { DataComposition } from '../workspace-composition'
@@ -68,7 +67,6 @@ export interface LiveComposition {
   /** The data composition this one is built on. Held (a `'live'` hold), not extended. */
   readonly data: DataComposition
   readonly registry: SessionRegistry
-  readonly repos: RepoRegistry
   /** A separate identity database's changes, followed here (POD-7947), when this process runs them. */
   readonly identityFollowing: IdentityFollowing | undefined
   /**
@@ -249,7 +247,7 @@ async function composeLiveIn(
   }
 }
 
-/** The parts built on the registry: identity following, repos, the sockets. */
+/** The parts built on the registry: identity following, the housekeeping adapters, the sockets. */
 async function composeOnRegistry(
   process: ServerProcess,
   api: DataComposition,
@@ -282,7 +280,6 @@ async function composeOnRegistry(
       )
     }
   }
-  const repos = new RepoRegistry(registry, store)
   // The housekeeping jobs' adapters onto this workspace's machine links (not a route).
   registerMachineHousekeeping(store, {
     modules: registry.modules,
@@ -330,7 +327,6 @@ async function composeOnRegistry(
     id: api.id,
     data: api,
     registry,
-    repos,
     identityFollowing,
     sockets,
     endSockets: (reason) => sockets.endSockets(reason),

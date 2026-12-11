@@ -12,7 +12,6 @@ import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -39,8 +38,8 @@ const AGENT_FOR_ADMIN: Capability = {
 
 async function harness(capability: Capability) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const users = registry.sessionStore.users
   await memberFacts(registry.sessionStore).create(
     {

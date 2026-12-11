@@ -411,11 +411,14 @@ export async function fleetAuthzDeps(ctx: Context): Promise<FleetAuthzDeps> {
  * sync write entry point's (POD-6417), which has no request. `role` is the
  * account's role NOW (ADR 3 D16).
  */
+/** What the gate reads of the machines: `ApiServices.machines` (rows and the machine ports). */
+export type FleetAuthzMachines = Pick<
+  RegistryModules['machines'],
+  'ownershipRows' | 'grantsForMachines' | 'defaultMachine' | 'effectiveOwner'
+>
+
 export async function fleetAuthzDepsFor(
-  machines: Pick<
-    RegistryModules['machines'],
-    'ownershipRows' | 'grantsForMachines' | 'defaultMachine' | 'effectiveOwner'
-  >,
+  machines: FleetAuthzMachines,
   principal: CommandPrincipal,
   role: UserRole | undefined,
 ): Promise<FleetAuthzDeps> {

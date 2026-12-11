@@ -6,7 +6,6 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ScanReposResult, SessionRegistry } from '../relay'
 import { deriveRepoId } from '../repo-id'
-import { RepoRegistry } from '../repo-registry'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -53,7 +52,7 @@ async function world() {
   })
   await registry.gateway.attachDaemon(MACHINE, daemon, ['machine.queries.v1'])
   daemon.mockClear()
-  const repos = new RepoRegistry(registry, store)
+  const repos = registry.services.repos
   const row = async () => (await store.repos.listRepos(MACHINE)).find((repo) => repo.path === path)
   return {
     path,

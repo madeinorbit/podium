@@ -61,7 +61,7 @@ describe('the live bridge and the live layer (POD-8102)', () => {
     expect(
       LIVE_BRIDGE_ALLOWLIST.map((row) => `${row.kind} ${row.file}: ${row.caller}`).sort(),
     ).toEqual([
-      'debt server.ts: the tRPC context getters ctx.registry, ctx.repos and ctx.modules',
+      'debt server.ts: the tRPC context getters ctx.registry and ctx.modules',
       'machine-route server.ts: the /desktop-stream/* HTTP handlers',
     ])
   })

@@ -32,7 +32,6 @@ import { migratePg } from '../migrations/pg/index'
 import * as pgSchema from '../migrations/pg/schema'
 import { syncServerTables } from '../migrations/sync-server-tables'
 import { SessionRegistry } from '../relay'
-import { RepoRegistry } from '../repo-registry'
 import { appRouter } from '../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
@@ -168,7 +167,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
       'blocked-by',
     )
     // Mail through the client's own door, to a session and to an issue.
-    const repos = new RepoRegistry(reg, reg.sessionStore)
+    const repos = reg.services.repos
 
     const call = appRouter.createCaller({
       registry: reg,

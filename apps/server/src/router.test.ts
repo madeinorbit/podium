@@ -5,7 +5,6 @@ import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
@@ -21,7 +20,7 @@ async function caller() {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   // The host reports `/p`: a draft issue is placed under a machine that reported its repo (2b803efb5).
   await attachHostDaemon(registry, () => {}, { repos: ['/p'] })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   return {
     registry,
@@ -44,7 +43,7 @@ describe('appRouter', () => {
       byAgent: { grok: [{ value: 'grok-build', label: 'grok-build' }] },
       probedAt: 1,
     })
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     const call = appRouter.createCaller({
       registry,
@@ -69,7 +68,7 @@ describe('appRouter', () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => daemon.push(m))
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
 
     const call = appRouter.createCaller({
       registry,
@@ -209,7 +208,7 @@ describe('appRouter', () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const readTranscript = vi.spyOn(registry.modules.rpc, 'readTranscript')
     await attachHostDaemon(registry, (m) => daemon.push(m))
-    const repos = new RepoRegistry(registry, registry.sessionStore)
+    const repos = registry.services.repos
     const call = appRouter.createCaller({
       registry,
       repos,
@@ -254,7 +253,7 @@ describe('appRouter', () => {
 /** `repos` are reported by the host; the repos-router cases list the registry, so it defaults empty. */
 async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] } = {}) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
   const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
   await attachHostDaemon(registry, (m) => daemon.push(m), { repos: reported })
   const actualQueryAsk = registry.modules.machineQueries.ask.bind(registry.modules.machineQueries)

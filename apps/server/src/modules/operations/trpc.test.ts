@@ -3,7 +3,6 @@ import { type Operation, parseOperation } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
@@ -35,8 +34,8 @@ async function harness() {
     instanceId: 'operations-test',
   })
   registries.push(registry)
-  const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+  const repos = registry.services.repos
+
   const caller = appRouter.createCaller({
     registry,
     repos,

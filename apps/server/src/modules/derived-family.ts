@@ -19,9 +19,8 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
  * closed list rather than the request context.
  *
  * `modules` is the composed service seam. `repos` is the repo registry, which is
- * ALSO a singleton service (`new RepoRegistry(registry, store)`, built once at
- * assembly and put on every context) that simply never made it onto
- * `RegistryModules`. Two families here — `files` and `hosts` — need it for the
+ * ALSO an api service (`ApiServices.repos`, POD-8196, built once per workspace and
+ * put on every context) that never made it onto `RegistryModules`. Two families here — `files` and `hosts` — need it for the
  * repo-root allowlist, and the honest options were to widen `RegistryModules`
  * for everyone or to name it here. Naming it here is the smaller claim: it does
  * not change the seam eight other issues depend on, and it keeps the property

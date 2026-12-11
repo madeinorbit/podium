@@ -16,7 +16,6 @@ import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
@@ -90,7 +89,7 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     instanceId: 'default',
     memberCredentials: identity.credentials,
   })
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   const users = registry.sessionStore.users
   const caller = appRouter.createCaller({

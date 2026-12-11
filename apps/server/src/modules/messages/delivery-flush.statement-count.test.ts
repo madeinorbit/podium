@@ -26,7 +26,6 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { MessageRow, SessionStore } from '../../store'
@@ -425,7 +424,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     agentKind: 'shell',
     geometry: { cols: 80, rows: 24 },
   } as never)
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   const call = appRouter.createCaller({
     registry: reg,

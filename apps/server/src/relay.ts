@@ -301,7 +301,6 @@ import { asSystemWrite } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
 import { MachineRepoDiscovery } from './repo-discovery'
-import { RepoRegistry } from './repo-registry'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
@@ -3894,8 +3893,7 @@ export class SessionRegistry {
     ports.effectKinds.bind({ executor: (kind) => effectExecutors.get(kind) })
     // THE SYNCED WRITES are the api services' registrations (POD-8187); a family that still
     // reads the registry's services reaches them through this port.
-    const fleetRepos = new RepoRegistry(this, this.store)
-    ports.registry.bind({ modules: () => this.modules, fleetRepos: () => fleetRepos })
+    ports.registry.bind({ modules: () => this.modules })
     const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
       roots: (id) => memoryBreakdownRoots(this.store, id),

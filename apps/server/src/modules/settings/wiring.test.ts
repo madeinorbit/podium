@@ -40,7 +40,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from '../../hub/pairing'
 
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
@@ -65,7 +64,7 @@ async function harness(role: UserRole | undefined) {
   const users = store.users as { roleOf: (id: UserId) => Promise<UserRole | undefined> }
   const storedRoleOf = users.roleOf.bind(users)
   users.roleOf = async (id: UserId) => (id === firstAdminMemberId() ? role : storedRoleOf(id))
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   const capability = {
     ...OPERATOR,

@@ -13,7 +13,6 @@ import { userCommandPrincipal } from './command-principal'
 import { createMemberOfRequest } from './identity/member-of-request'
 import { sha256 } from './modules/machines/enrollment'
 
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { type ServerHandle, startServer } from './server'
@@ -69,7 +68,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(admin.id), 'admin')
       caller = appRouter.createCaller({
         registry: server.registry,
-        repos: new RepoRegistry(server.registry.sessionStore),
+        repos: server.registry.services.repos,
 
         principal,
         capability: principal.capability,

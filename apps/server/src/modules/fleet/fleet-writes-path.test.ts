@@ -389,6 +389,7 @@ describe('the target check is the fleet gate, before the handler', () => {
     const o = await oracle()
     const deps: FleetSyncDeps = {
       modules: () => o.reg.modules,
+      machines: () => o.reg.services.machines,
       roleOf: async (user) => await o.store.users.roleOf(user),
       repos: () => {
         throw new Error('not asked')

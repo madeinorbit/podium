@@ -31,7 +31,6 @@ import type { MessageDeliveryDeps } from './modules/messages/service'
 import type { SessionLifecycle } from './modules/sessions/lifecycle'
 import type { SessionSpawnResult } from './modules/sessions/session-start'
 import type { RegistryModules } from './relay'
-import type { RepoRegistry } from './repo-registry'
 
 /** The tasks that resolve a port (design POD-8105, section 8.1), and the owners outside it. */
 export type ApiPortOwner =
@@ -50,7 +49,6 @@ export type ApiPortOwner =
   | 'POD-8162'
   | 'POD-8163'
   | 'POD-8190'
-  | 'POD-8195'
 
 /** One port: a closure of an api service over the live part. */
 export interface ApiPortRow {
@@ -245,8 +243,6 @@ export interface EffectKindPorts {
  */
 export interface RegistryPorts {
   modules(): RegistryModules
-  /** The repository registry of the fleet writes (`repos.add`, …), built on the registry. */
-  fleetRepos(): RepoRegistry
 }
 
 /** Every port group of a workspace's api services. */
@@ -353,7 +349,6 @@ export function openApiPorts(workspaceId: WorkspaceId): ApiPortGroups {
     effectKinds: openPorts<EffectKindPorts>('effectKinds', workspaceId, { executor: true }),
     registry: openPorts<RegistryPorts>('registry', workspaceId, {
       modules: true,
-      fleetRepos: true,
     }),
   }
 }
@@ -809,13 +804,6 @@ export const API_PORTS: readonly ApiPortRow[] = [
     'POD-8190',
     "the registry's services, for a sync family that still reads them (the sync twin of the tRPC live bridge; each family's owner is its API_SURFACE row)",
     'the family reads ApiServices',
-  ),
-  row(
-    'registry',
-    'fleetRepos',
-    'POD-8195',
-    'the repository registry of the fleet writes (repos.add, setPrefix, ...), built on the registry',
-    'rows and a machine query (POD-8191)',
   ),
   row(
     'effectKinds',

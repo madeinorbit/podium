@@ -13,7 +13,6 @@ import { userCommandPrincipal } from './command-principal'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
 import { handoffThroughEffect } from './modules/sessions/session-handoff-effect'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { withReadScope } from './store/executor/read-scope'
@@ -589,7 +588,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
       .filter((call) => call.envelope.command === 'effects.create')
 
   const callerFor = async (reg: SessionRegistry) => {
-    const repos = new RepoRegistry(reg, reg.sessionStore)
+    const repos = reg.services.repos
 
     return appRouter.createCaller({
       registry: reg,

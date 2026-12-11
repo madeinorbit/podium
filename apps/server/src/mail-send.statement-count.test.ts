@@ -18,7 +18,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { CONFIRMED_PER_SESSION } from './modules/message-feed/feed'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -118,7 +117,7 @@ async function fixture(
   const target = await start('/repo/.worktrees/mail', issue.id)
   const others: SessionId[] = []
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
-  const repos = new RepoRegistry(reg, reg.sessionStore)
+  const repos = reg.services.repos
 
   const call = appRouter.createCaller({
     registry: reg,

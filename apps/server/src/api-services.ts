@@ -162,7 +162,7 @@ import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { SyncWriteRegistry } from './modules/sync-write/registry'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
-import { inferRepoFromRoots } from './repo-registry'
+import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import type { ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
 import type { SessionStore } from './store'
@@ -295,6 +295,11 @@ export interface ApiServices {
   readonly issueArtifacts: IssueArtifactStore
   readonly pendingUploads: PendingUploadStore
   readonly issues: IssueService
+  /**
+   * The registered repositories (`repos.*`, POD-8196): rows, the `checkout.scan` and `git.read`
+   * queries, and the machines' ports for a request that names no machine.
+   */
+  readonly repos: RepoRegistry
   /** The write funnel the issue and message writes run through. */
   readonly funnel: WriteFunnel
   readonly issueArbitration: IssueAuthorityArbitration
@@ -789,6 +794,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
         log.warn('reassignment notices failed', { err, issueId: facts_.issueId })
       }
     },
+  })
+
+  // ---- the repository registry (POD-8196): rows, the machine queries and the machine ports ----
+  const repos = new RepoRegistry({
+    store,
+    repoWrites: issues.reports.store,
+    machineQueries,
+    readRepo,
+    machines: machineLinks,
   })
 
   // ---- the mail policy, one object for the delivery and the gate ----
@@ -1563,6 +1577,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
     issueArtifacts,
     pendingUploads,
     issues,
+    repos,
     funnel,
     issueArbitration,
     issueCommands,
@@ -1605,7 +1620,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<Compos
   registerFamilyCommands(syncWrite.registry, {
     ...syncFamilyDeps,
     fleet: {
-      repos: () => ports.registry.call.fleetRepos(),
+      repos: () => services.repos,
+      machines: () => services.machines,
       store: () => store,
       servesHub: () => parts.servesHub,
     },

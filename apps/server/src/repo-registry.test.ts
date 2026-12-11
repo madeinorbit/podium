@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asMachineId, asRepoId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
-import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { inferRepoFromRoots, RepoRegistry, type RepoRegistryDeps } from './repo-registry'
 import type { SessionStore } from './store'
 import { normalizeRepoPath } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -23,7 +23,7 @@ async function singleMachineRepos(store: SessionStore): Promise<RepoRegistry> {
         ? { repositories: [], diagnostics: [] }
         : await actualQueryAsk(kind, machineId, request, options),
   )
-  return new RepoRegistry(registry, store)
+  return registry.services.repos
 }
 
 describe('RepoRegistry', () => {
@@ -95,33 +95,27 @@ describe('republishing the logical repo row', () => {
       prefix: 'POD',
       originUrl: stored,
     }
-    const registry = new RepoRegistry(
-      {
-        modules: {
-          machines: { onlineMachineIds: () => [machineId], defaultMachine: async () => machineId },
-          checkouts: { registrationsChanged: async () => {} },
-          machineSettings: { changed: async () => 'sent' },
-          machineQueries: {
-            ask: async () => ({
-              repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),
-              diagnostics: [],
-            }),
-          },
-          issues: {
-            reports: {
-              store: {
-                publishRepos: async () => void published.push(1),
-                commitRepoWrite: async <T>(_writer: unknown, write: () => Promise<T>) => {
-                  const value = await write()
-                  published.push(1)
-                  return value
-                },
-              },
-            },
-          },
+    const registry = new RepoRegistry({
+      machines: {
+        listMachines: async () => [],
+        defaultMachine: async () => machineId,
+      },
+      machineQueries: {
+        ask: async () => ({
+          repositories: scanned.map((r) => ({ ...r, kind: 'repository', worktrees: [] })),
+          diagnostics: [],
+        }),
+      } as unknown as RepoRegistryDeps['machineQueries'],
+      readRepo: async () => ({ ok: true, output: '' }),
+      repoWrites: {
+        serverWriter: {} as RepoRegistryDeps['repoWrites']['serverWriter'],
+        commitRepoWrite: async <T>(_writer: unknown, write: () => Promise<T>) => {
+          const value = await write()
+          published.push(1)
+          return value
         },
-      } as unknown as SessionRegistry,
-      {
+      },
+      store: {
         repos: {
           listRepos: async () => [row],
           listRepoPaths: async () => [root],
@@ -129,8 +123,13 @@ describe('republishing the logical repo row', () => {
             void updates.push(`${path} ${url}`),
           removeRepo: async () => {},
         },
+        checkouts: { ofMachine: async () => [], apply: async () => {} },
+        machineNudges: { raise: async () => {} },
+        transact: async <T>(fn: () => Promise<T>) => await fn(),
+        database: { wakeUps: { publishMachineNudge: async () => {} } },
+        workspaceId: 'ws',
       } as unknown as SessionStore,
-    )
+    })
     return { registry, published, updates }
   }
 

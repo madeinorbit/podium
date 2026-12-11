@@ -6,20 +6,23 @@ import {
   structuralEligibility,
 } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
-import { REGISTERED_REPOSITORIES_SETTING_KEY } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
+import type { MachineLinkPorts } from './api-ports'
 import { scanCheckouts } from './modules/checkouts/query'
-import { resolveGitMachine } from './modules/git/read'
+import { writeRegisteredCheckoutRoots } from './modules/checkouts/service'
+import { type GitReader, resolveGitMachine } from './modules/git/read'
+import type { IssueService } from './modules/issues/service'
 import type { IssueWriter } from './modules/issues/service/types'
+import { nudgeMachine } from './modules/machine-nudges'
+import type { MachineQueryService } from './modules/machine-queries/service'
+import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
 import {
   checkRepoHost,
   checkRepoPath,
   type RegisterClonedRepoOutcome,
   writeRepoRegistration,
 } from './modules/repos/register-cloned'
-import type { SessionRegistry } from './relay'
 import { normalizeRepoPath, type SessionStore } from './store'
-import { afterCommit } from './store/executor/executor'
 
 /** The longest repo root among `roots` that contains `path` (cwd → repo inference).
  *  A root `r` contains `path` iff `path === r` or `path` starts with `r + '/'`,
@@ -90,11 +93,28 @@ export interface PreparedRepoAdd {
   readonly originUrl: string | undefined
 }
 
+/**
+ * What the repository registry is built on (POD-8196): rows, the machine queries and the
+ * machines' ports, never a session registry, so every server process serves its requests.
+ */
+export interface RepoRegistryDeps {
+  readonly store: SessionStore
+  /** The issues service's repo writes: a registry write and its logical repo records commit together. */
+  readonly repoWrites: Pick<IssueService['reports']['store'], 'commitRepoWrite' | 'serverWriter'>
+  /** `checkout.scan` (an added root's origin) and `machine.refresh` (a person's rescan). */
+  readonly machineQueries: Pick<MachineQueryService, 'ask'>
+  /** The branch check of a default parent branch: the `git.read` query. */
+  readonly readRepo: GitReader
+  /** The machine a request names none of, and the fleet a rescan asks (POD-8162 reads them from rows). */
+  readonly machines: Pick<MachineLinkPorts, 'defaultMachine' | 'listMachines'>
+}
+
 export class RepoRegistry {
-  constructor(
-    private readonly sessionReg: SessionRegistry,
-    private readonly store: SessionStore,
-  ) {}
+  private readonly store: SessionStore
+
+  constructor(private readonly deps: RepoRegistryDeps) {
+    this.store = deps.store
+  }
 
   /** Flat list of registered repo paths. Optionally filtered to a machine. */
   async list(machineId?: MachineId): Promise<string[]> {
@@ -129,7 +149,7 @@ export class RepoRegistry {
 
   async prepareAdd(path: string, machineId?: MachineId): Promise<PreparedRepoAdd> {
     const p = pathOrThrow(path)
-    const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
+    const mid = machineId ?? (await this.deps.machines.defaultMachine())
     // THE GUARD THE REPO SCREEN NEEDED (POD-2700 §2.5). Every path that registers
     // a repository — `repos.add`, `repos.addMany`, `repos.createRepo`, a machine
     // command's end (`registerClonedRepo`), and whatever is written next — asks
@@ -141,7 +161,7 @@ export class RepoRegistry {
     // failing daemon leaves a path-fallback id for a later checkout scan to upgrade.
     let originUrl: string | undefined
     try {
-      const scan = await scanCheckouts(this.sessionReg.modules.machineQueries, mid, {
+      const scan = await scanCheckouts(this.deps.machineQueries, mid, {
         roots: [p],
         includeHome: false,
         maxDepth: 0,
@@ -162,17 +182,15 @@ export class RepoRegistry {
     // new 'repo' entity on the feed [POD-822].
     // The row and the checkout roots it moved, in one commit: the parts a machine command's end
     // writes too (`registerClonedRepo`, POD-8177).
-    await this.commitRepoWrite(
-      writer,
-      async () =>
-        await writeRepoRegistration(this.store, {
-          machineId: repo.machineId,
-          path: repo.path,
-          originUrl: repo.originUrl,
-          prefix: prefix?.toUpperCase(),
-        }),
-    )
-    this.registrationPushed(repo.machineId)
+    await this.commitRepoWrite(writer, async () => {
+      await writeRepoRegistration(this.store, {
+        machineId: repo.machineId,
+        path: repo.path,
+        originUrl: repo.originUrl,
+        prefix: prefix?.toUpperCase(),
+      })
+      await this.registrationPushed(repo.machineId)
+    })
   }
 
   /** The one repository-host check (`checkRepoHost`), thrown at the request's edge. */
@@ -189,7 +207,7 @@ export class RepoRegistry {
     prefix: string,
     machineId?: MachineId,
   ): Promise<void> {
-    const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
+    const mid = machineId ?? (await this.deps.machines.defaultMachine())
     await this.commitRepoWrite(
       writer,
       async () =>
@@ -232,7 +250,7 @@ export class RepoRegistry {
       // otherwise let `tf.dev~1` resolve and be stored as a branch.
       if (!isBranchName(name))
         throw new TRPCError({ code: 'BAD_REQUEST', message: `invalid branch name '${name}'` })
-      const { readRepo } = this.sessionReg.modules
+      const { readRepo } = this.deps
       const found = await readRepo('revParseVerify', p, { ref: `refs/heads/${name}` }, mid)
       if (!found.ok) {
         // A repository that cannot resolve HEAD either did not answer; say that
@@ -258,7 +276,7 @@ export class RepoRegistry {
     branch: string | null,
     machineId?: MachineId,
   ): Promise<void> {
-    const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
+    const mid = machineId ?? (await this.deps.machines.defaultMachine())
     await this.commitRepoWrite(
       writer,
       async () =>
@@ -296,45 +314,34 @@ export class RepoRegistry {
    * origin, a scan).
    */
   private async commitRepoWrite<T>(writer: RepoWriter, write: () => Promise<T>): Promise<T> {
-    return await this.sessionReg.modules.issues.reports.store.commitRepoWrite(writer, write)
+    return await this.deps.repoWrites.commitRepoWrite(writer, write)
   }
 
   /** The server's own repo writer: the issues service's (`issues.server`), for
    *  the repo facts the server records on its own account (a clone's register). */
   get serverWriter(): RepoWriter {
-    return this.sessionReg.modules.issues.reports.store.serverWriter
+    return this.deps.repoWrites.serverWriter
   }
 
   async remove(writer: RepoWriter, path: string, machineId?: MachineId): Promise<void> {
-    const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
+    const mid = machineId ?? (await this.deps.machines.defaultMachine())
     // The removed checkout may have been the repo's chosen root or the source
     // of its name (POD-6246): the logical repo row is a function of the rest.
-    await this.commitRepoWrite(
-      writer,
-      async () => await this.store.repos.removeRepo(normalizeRepoPath(path), mid),
-    )
-    await this.checkoutsMoved(mid)
+    // The row, the checkout roots it moved and the machine's nudge, in one commit.
+    await this.commitRepoWrite(writer, async () => {
+      await this.store.repos.removeRepo(normalizeRepoPath(path), mid)
+      await writeRegisteredCheckoutRoots(this.store, mid, new Date().toISOString())
+      await this.registrationPushed(mid)
+    })
   }
 
   /**
-   * A registration moved: the machine's checkout records follow it at once
-   * (the root appears or goes), then the changed setting starts or stops the daemon's watch.
+   * In the registration's transaction: a machine nudge row of topic `machine-settings`. The
+   * process holding the machine's link then sends its daemon the changed list of registered
+   * repositories (`MachineSettingsService.deliverCurrent`), which starts or stops its watch.
    */
-  private async checkoutsMoved(machineId: MachineId): Promise<void> {
-    const checkouts = this.sessionReg.modules.checkouts
-    await checkouts.registrationsChanged(machineId)
-    this.registrationPushed(machineId)
-  }
-
-  /** After the commit, the changed setting starts or stops the daemon's watch of the roots. */
-  private registrationPushed(machineId: MachineId): void {
-    afterCommit(async () => {
-      await this.sessionReg.modules.machineSettings?.changed(
-        'machine',
-        machineId,
-        REGISTERED_REPOSITORIES_SETTING_KEY,
-      )
-    }, 'registered repositories changed')
+  private async registrationPushed(machineId: MachineId): Promise<void> {
+    await nudgeMachine(this.store, machineId, MACHINE_SETTINGS_NUDGE)
   }
 
   /**
@@ -351,7 +358,7 @@ export class RepoRegistry {
   async rescanUsable(
     mayUse: (machineId: MachineId) => boolean,
   ): Promise<GitDiscoveryDiagnosticWire[]> {
-    const machineIds = (await this.sessionReg.modules.machines.listMachines())
+    const machineIds = (await this.deps.machines.listMachines())
       .filter(
         (machine) => structuralEligibility(machine, HOST_REPOS) === undefined && mayUse(machine.id),
       )
@@ -362,11 +369,9 @@ export class RepoRegistry {
     const diagnostics = await Promise.all(
       machineIds.map(async (machineId): Promise<GitDiscoveryDiagnosticWire[]> => {
         try {
-          await this.sessionReg.modules.machineQueries.ask(
-            MACHINE_QUERY_KINDS.machineRefresh,
-            machineId,
-            { what: ['checkouts'] },
-          )
+          await this.deps.machineQueries.ask(MACHINE_QUERY_KINDS.machineRefresh, machineId, {
+            what: ['checkouts'],
+          })
           return []
         } catch (error) {
           return [

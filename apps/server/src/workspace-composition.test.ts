@@ -31,6 +31,7 @@ import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
 import { InstallationChildren, startInstallation } from './installation'
 import { composeLive, type LiveComposition } from './live/live-composition'
+import { MachineRoleRequired } from './machine-role-required'
 import { createWorktreeEnsure } from './modules/issues/worktree-ensure-command'
 import { orderWorktreeRemoval } from './modules/issues/worktree-remove-command'
 import {
@@ -41,6 +42,7 @@ import {
   expireDueCommands,
   machineCommandKinds,
 } from './modules/machine-commands'
+import { MACHINE_SETTINGS_NUDGE } from './modules/machine-settings/service'
 import { type RegisterClonedRepoOutcome, registerClonedRepo } from './modules/repos/register-cloned'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import { stopSessionRows } from './modules/sessions/stop-rows'
@@ -236,6 +238,60 @@ describe('composeData and composeLive on SQLite', () => {
       ),
     ).toBe(true)
     expect(api.effectExecutors.kinds()).toEqual([])
+  })
+
+  it('registers, renames and removes a repository with the data composition alone (POD-8196)', async () => {
+    const REPO_HOST = asMachineId('m-workspace-composition-repo-host')
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    const { repos } = api.services
+    await api.store.machines.upsertMachine({
+      id: REPO_HOST,
+      name: 'repo host',
+      hostname: 'repo-host',
+      tokenHash: 'repo-host',
+      ownerUserId: null,
+      assignment: { server: false, agentExecution: true },
+    })
+    const settingsNudges = async () =>
+      (await api?.store.machineNudges.ofMachines([REPO_HOST]))?.filter(
+        (row) => row.topic === MACHINE_SETTINGS_NUDGE,
+      ) ?? []
+
+    // No link anywhere: the `checkout.scan` query is refused, and the root is registered with a
+    // path-derived id, as a combined process registers it for an offline machine.
+    // Two adds of the same folder at the same moment: one row (the insert's conflict), no error.
+    await Promise.all([
+      repos.add(repos.serverWriter, '/srv/alone', REPO_HOST),
+      repos.add(repos.serverWriter, '/srv/alone', REPO_HOST),
+    ])
+    expect(await repos.list(REPO_HOST)).toEqual(['/srv/alone'])
+    expect(await api.store.checkouts.ofMachine(REPO_HOST)).toMatchObject([
+      { path: '/srv/alone', kind: 'repository' },
+    ])
+    // The machine's registered repositories changed: a nudge row for the process with its link.
+    expect(await settingsNudges()).toHaveLength(1)
+    const added = (await settingsNudges())[0]?.version ?? 0
+
+    await repos.setPrefix(repos.serverWriter, '/srv/alone', 'alo', REPO_HOST)
+    expect(await api.store.repos.listRepos(REPO_HOST)).toMatchObject([
+      { path: '/srv/alone', prefix: 'ALO' },
+    ])
+    // The branch is asked of the machine through `git.read`; with no link, its refusal.
+    await expect(
+      repos.verifyDefaultParentBranch('/srv/alone', 'main', REPO_HOST),
+    ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
+
+    // The row, its checkout root and the nudge go in one commit.
+    await repos.remove(repos.serverWriter, '/srv/alone', REPO_HOST)
+    expect(await repos.list(REPO_HOST)).toEqual([])
+    expect(await api.store.checkouts.ofMachine(REPO_HOST)).toEqual([])
+    expect((await settingsNudges())[0]?.version).toBeGreaterThan(added)
+
+    // A write that names no machine reads the default machine: the machine process's port
+    // until POD-8162 reads it from rows.
+    await expect(repos.add(repos.serverWriter, '/srv/unnamed')).rejects.toBeInstanceOf(
+      MachineRoleRequired,
+    )
   })
 
   it('builds the registry on the data composition: one ledger, one executor registry', async () => {

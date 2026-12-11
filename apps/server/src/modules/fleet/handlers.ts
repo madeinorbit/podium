@@ -41,6 +41,7 @@ import { afterCommit } from '../../store/executor/executor'
 import type { Context } from '../../trpc'
 import { mods } from '../../trpc'
 import type { ScanReposResult } from '../checkouts/query'
+import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
 import { cloneThroughCommand } from '../repos/clone-route'
@@ -730,7 +731,7 @@ export const discoveryScanFolderHandler = async ({
   // The machine is optional here; when it is omitted the scan resolves through
   // `defaultMachine()`. The checkout query checks hosting and liveness in
   // the process that runs the effect, so api processes need no local link.
-  const machineId = input.machineId ?? (await mods(ctx).machines.defaultMachine())
+  const machineId = input.machineId ?? (await familyState(ctx).services.machines.defaultMachine())
   const row = await runMachineEffect(ctx, {
     command: 'discovery.scanFolder',
     kind: FOLDER_SCAN_KIND,

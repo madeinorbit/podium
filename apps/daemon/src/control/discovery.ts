@@ -14,7 +14,7 @@ import type {
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
 } from '@podium/model'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, machineQueryAnswerBytes } from '@podium/protocol'
 import { sampleHostDisk, sampleHostMemory } from '../host-metrics'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import type { MemoryAttribution } from '../memory-breakdown'
@@ -77,6 +77,46 @@ export async function scanRepos(
     })
   }
   return { repositories, diagnostics }
+}
+
+type CheckoutScan = Awaited<ReturnType<typeof scanRepos>>
+
+/**
+ * A SCAN TOO LARGE FOR ONE ANSWER IS CUT, AND SAYS SO (POD-8196). A `checkout.scan` answer over
+ * the kind's `maxAnswerBytes` would be refused whole; instead it keeps the repositories (then
+ * the diagnostics) that fit, in the scan's order, and a warning names how many it left out.
+ */
+export function fitCheckoutScan(scan: CheckoutScan, maxBytes: number): CheckoutScan {
+  if (machineQueryAnswerBytes(scan) <= maxBytes) return scan
+  const cut = (repositories: number, diagnostics: number): GitDiscoveryDiagnosticWire => ({
+    severity: 'warning',
+    path: '',
+    message:
+      `The scan found more than one answer can carry: ${repositories} of ` +
+      `${scan.repositories.length} repositories and ${diagnostics} of ` +
+      `${scan.diagnostics.length} diagnostics are shown.`,
+  })
+  // The longest prefix of `items` whose JSON (each with its comma) fits `budget` bytes.
+  const fitting = <T>(items: readonly T[], budget: number): number => {
+    let used = 0
+    for (let at = 0; at < items.length; at++) {
+      used += machineQueryAnswerBytes(items[at]) + 1
+      if (used > budget) return at
+    }
+    return items.length
+  }
+  // The answer with nothing in it but the warning, measured at its longest numbers.
+  const frame = machineQueryAnswerBytes({
+    repositories: [],
+    diagnostics: [cut(scan.repositories.length, scan.diagnostics.length)],
+  })
+  const repositories = fitting(scan.repositories, maxBytes - frame)
+  const kept = scan.repositories.slice(0, repositories)
+  const diagnostics = fitting(scan.diagnostics, maxBytes - frame - machineQueryAnswerBytes(kept))
+  return {
+    repositories: kept,
+    diagnostics: [...scan.diagnostics.slice(0, diagnostics), cut(repositories, diagnostics)],
+  }
 }
 
 /** The daemon's live home. Prefers $HOME over the snapshotted agent-home
@@ -208,9 +248,11 @@ export async function listDirectories(
  * browsing, not a daemon fault: it is answered `failed` with the sentence `listDirectories` wrote,
  * so the picker shows it.
  */
-registerQueryKind(
-  MACHINE_QUERY_KINDS.checkoutScan,
-  async (request, ctx) => await scanRepos(ctx, request.roots, request),
+registerQueryKind(MACHINE_QUERY_KINDS.checkoutScan, async (request, ctx) =>
+  fitCheckoutScan(
+    await scanRepos(ctx, request.roots, request),
+    MACHINE_QUERY_KINDS.checkoutScan.maxAnswerBytes,
+  ),
 )
 
 registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {

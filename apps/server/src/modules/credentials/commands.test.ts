@@ -23,7 +23,6 @@ import {
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
-import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
@@ -74,7 +73,7 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
     credentialProviderFetch: acceptingProviderFetch,
   })
   registries.push(registry)
-  const repos = new RepoRegistry(registry, registry.sessionStore)
+  const repos = registry.services.repos
 
   const store = registry.sessionStore
   for (const id of [OWNER, MANAGER, USER, STRANGER, CAROL]) {

@@ -23,7 +23,6 @@ import { appliedReply, envelope, submit } from './modules/sync-write/outbox-test
 import { UPDATE_EFFECT_KIND, updateEffectTarget } from './modules/updates/update-effect'
 import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
 import { SessionRegistry } from './relay'
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { servedEffectKinds } from './server'
@@ -210,7 +209,7 @@ describe('a registry built without the installation’s services', () => {
     const caller = appRouter.createCaller({
       serverPlacement: { kind: 'external' },
       registry,
-      repos: new RepoRegistry(registry, registry.sessionStore),
+      repos: registry.services.repos,
       capability: OPERATOR,
       principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
     } as unknown as Parameters<typeof appRouter.createCaller>[0])

@@ -18,7 +18,6 @@ import { asUserId, asWorkspaceId } from '@podium/model'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
 
-import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { type ServerHandle, startServer } from './server'
 import type { ServerMode } from './server-mode'
@@ -103,7 +102,7 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
     )
     fixture.caller = appRouter.createCaller({
       registry: fixture.server.registry,
-      repos: new RepoRegistry(fixture.server.registry.sessionStore),
+      repos: fixture.server.registry.services.repos,
 
       principal,
       capability: principal.capability,
