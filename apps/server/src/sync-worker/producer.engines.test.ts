@@ -47,7 +47,7 @@ import type { PgDriverOptions } from '../store/executor/pg-driver'
 import { createPgStoreDriver } from '../store/executor/pg-driver'
 import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { probeStatements } from '../store/executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { SessionsRepository } from '../store/sessions'
 import type { SessionRow } from '../store/types'
 import { UserLayoutRepository } from '../store/user-layout'
@@ -165,7 +165,7 @@ async function openWorld(): Promise<World> {
       mintedAt: 0,
     })
   })
-  const queries = legacyWorkspaceQueries(base, SELF_HOSTED_WORKSPACE_ID)
+  const queries = workspaceQueries(base, SELF_HOSTED_WORKSPACE_ID)
   const slice: SliceStore = { engine: ENGINE, queries, probeTarget, close }
   return {
     ...slice,
@@ -379,7 +379,7 @@ describe(`the producer's read session [${ENGINE}]`, () => {
     const reader = await openWorkerReadSession(w.location)
     try {
       await expect(
-        reader.executor.queries.rootDb.run(
+        reader.executor.queries.db.drizzle.run(
           sql`DELETE FROM sync_feed WHERE workspace_id = ${SELF_HOSTED_WORKSPACE_ID}`,
         ),
       ).rejects.toThrow()
@@ -796,8 +796,8 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
       const index = process.env.PODIUM_COLLAPSE_BENCH_NO_INDEX === '1' ? 'none' : 'changes_names'
       await w.queries.createOrJoinTransaction(async () => {
         // The arm without the covering index (POD-7980's 20,000 figure): drop it.
-        if (index === 'none') await w.queries.rootDb.run(sql.raw('DROP INDEX changes_names'))
-        await w.queries.rootDb.run(sql.raw('ANALYZE'))
+        if (index === 'none') await w.queries.db.drizzle.run(sql.raw('DROP INDEX changes_names'))
+        await w.queries.db.drizzle.run(sql.raw('ANALYZE'))
       })
       const measure = async (label: string, extra: Partial<SyncJob>) => {
         const started = performance.now()

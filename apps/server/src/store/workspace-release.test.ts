@@ -7,7 +7,8 @@
  * workspace's effects only. Both engines.
  */
 
-import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { createIdentityCore, sweepIdentityExpiry } from '@podium/identity'
+import { asMachineId, asWorkspaceId, newMemberId, type WorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type SessionStore, StoreDatabase } from '../store'
 import {
@@ -195,6 +196,82 @@ describe('StoreDatabase.releaseWorkspace', () => {
 })
 
 describe('health per workspace', () => {
+  it('refuses identity root reads and writes of the unhealthy workspace while another identity keeps working', async () => {
+    const [boot, a, b] = await threeWorkspaces()
+    const identity = async (store: SessionStore) =>
+      await createIdentityCore({
+        database: store.identityDatabase(),
+        secret: 'workspace-root-identity-test-secret-0123456789',
+        loginMethods: { password: true },
+        mail: null,
+        selfSignUp: false,
+        accounts: 'local',
+        hosts: { kind: 'self-hosted' },
+        sameMachine: null,
+        rateLimit: { storage: 'memory' },
+        newMemberId,
+      })
+    const identityA = await identity(a)
+    const identityB = await identity(b)
+    const dbA = a.identityDatabase().db
+    expect(a.identityDatabase().db).toBe(dbA)
+    expect(b.identityDatabase().db).not.toBe(dbA)
+    const account = await identityA.accounts.create({ name: 'Root statement member' })
+    const facts = { scheme: 'https' as const, sameMachine: false, clientAddress: null }
+    const signIn = await identityA.deviceSignIns.create(
+      account.id,
+      { kind: 'phone' },
+      'bearer',
+      facts,
+    )
+    // Warm both package statements before the failure: their cached prepared queries
+    // must keep A's workspace on later executions outside a transaction.
+    expect((await identityA.accounts.get(account.id))?.id).toBe(account.id)
+    expect(await identityA.deviceSignIns.revoke('missing-root-sign-in')).toMatchObject({
+      revoked: false,
+    })
+
+    await expect(
+      a.transact(async () => {
+        applyAfterCommit(() => {
+          throw new Error('the identity workspace projection broke')
+        }, 'test:identity-workspace-unhealthy')
+      }),
+    ).rejects.toBeInstanceOf(StoreUnhealthyError)
+
+    await expectUnhealthy(identityA.accounts.get(account.id))
+    await expectUnhealthy(identityA.deviceSignIns.revoke(signIn.deviceSignInId))
+    // The sign-in library's own root statement uses the same workspace-bound client.
+    await expectUnhealthy(
+      identityA.deviceSignIns.create(account.id, { kind: 'phone' }, 'bearer', facts),
+    )
+
+    expect((await identityB.accounts.get(account.id))?.id).toBe(account.id)
+    expect(
+      (await identityB.deviceSignIns.listForAccount(account.id)).map((row) => row.id),
+    ).toContain(signIn.deviceSignInId)
+    expect(await identityB.deviceSignIns.revoke(signIn.deviceSignInId)).toMatchObject({
+      revoked: true,
+    })
+    const other = await identityB.deviceSignIns.create(
+      account.id,
+      { kind: 'phone' },
+      'bearer',
+      facts,
+    )
+    expect(
+      (await identityB.deviceSignIns.listForAccount(account.id)).map((row) => row.id),
+    ).toContain(other.deviceSignInId)
+    // Account-level expiry is intentionally global, and still runs while A is sick.
+    await sweepIdentityExpiry(boot.database.identityCodesDatabase(), { now: new Date(), limit: 1 })
+    expect(boot.database.workspaceHealthy(WS_B)).toBe(true)
+
+    await boot.database.releaseWorkspace(WS_A)
+    const fresh = await boot.database.workspace(WS_A)
+    expect(fresh.identityDatabase().db).not.toBe(dbA)
+    expect((await (await identity(fresh)).accounts.get(account.id))?.id).toBe(account.id)
+  })
+
   it('refuses only the workspace whose commit application failed, until it is released', async () => {
     const [boot, a, b] = await threeWorkspaces()
     const database = boot.database

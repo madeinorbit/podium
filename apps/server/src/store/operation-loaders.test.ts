@@ -13,7 +13,7 @@ import { seedSessionRow } from '../test-support/session-row-seed'
 import { countStatements } from '../test-support/statement-count'
 import { withOperation } from './executor/operation-scope'
 import { withReadScope } from './executor/read-scope'
-import type { LegacyWorkspaceQueries } from './executor/sync-drizzle'
+import type { WorkspaceQueries } from './executor/sync-drizzle'
 import { memberFacts } from './fixtures/test-support'
 import { type GrantRow, GrantsRepository } from './grants'
 import type { SessionRow } from './types'
@@ -330,7 +330,7 @@ describe('GrantsRepository.loadForResource for a whole operation', () => {
       // Written through a SECOND repository over the same database, whose
       // invalidation does not reach the store's loader: a reused answer would
       // still say "no grants".
-      const queries = (store as unknown as { queries: LegacyWorkspaceQueries }).queries
+      const queries = (store as unknown as { queries: WorkspaceQueries }).queries
       await new GrantsRepository(queries).upsert(grant('iss_a', 'mallory'))
       await withOperation(async () =>
         expect(grantees(await store.grants.loadForResource('issue', 'iss_a'))).toEqual(['mallory']),

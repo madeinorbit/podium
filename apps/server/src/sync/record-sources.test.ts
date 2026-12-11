@@ -260,7 +260,7 @@ async function buildCorpus(): Promise<Corpus> {
   })
   // Two machine scans (POD-6941): a person's, on the feed, and the server's
   // own connect scan, which no device receives and the log never carries.
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   await seedRows(store, async () => {
     await db.run(sql`INSERT INTO automation_runs (workspace_id, id, on_behalf_of, automation_id, fired_at, session_id, outcome, detail)
       SELECT workspace_id, 'run-row-1', ${owner}, id, ${AT}, ${sessionId}, 'spawned', NULL FROM automations LIMIT 1`)
@@ -422,7 +422,7 @@ async function missedChanges(
   rowsPerTable = 3,
 ): Promise<{ missed: string[]; tried: number; unread: string[] }> {
   const { store, reads } = corpus
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   const baseline = await store.transact(async () => await snapshot(reads))
   const missed: string[] = []
   /** Kinds a column's change was captured for without changing any of their records. */
@@ -627,7 +627,7 @@ describe('record sources (POD-6920)', () => {
       // belongs to its original store. These row readers need no principal.
       primeFirstAdminMember(await firstAdminMemberId(corpus.store))
       try {
-        const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+        const db = store.database.queries.rootDb
         const tables = (
           Object.entries(frozen.tables) as [string, Record<string, string | number | null>[]][]
         ).filter(([table]) => TABLE_COLUMNS.has(replayedTable(table)))
@@ -837,7 +837,7 @@ describe('record sources (POD-6920)', () => {
     'refuses a write of a synced row that no commit drains, and keeps nothing of it',
     async () => {
       const { store } = corpus
-      const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+      const db = store.database.queries.rootDb
       const before = (await db.all(sql`SELECT title FROM issues ORDER BY seq LIMIT 1`)) as {
         title: string
       }[]
@@ -858,7 +858,7 @@ describe('record sources (POD-6920)', () => {
 
   onSqliteTriggers('a write that leaves every column as it was captures nothing', async () => {
     const { store } = corpus
-    const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+    const db = store.database.queries.rootDb
     const captured: string[] = []
     let rewritten = 0
     for (const table of MODEL_TABLES) {

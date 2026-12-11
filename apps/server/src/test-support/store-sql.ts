@@ -20,7 +20,7 @@
 
 import { type SQL, sql } from 'drizzle-orm'
 import type { SessionStore } from '../store'
-import type { LegacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import type { WorkspaceQueries } from '../store/executor/sync-drizzle'
 import { type TestStoreEngine, testStoreEngine } from './pg-test-database'
 
 /** Raw statements on one test store. */
@@ -39,14 +39,16 @@ export interface StoreSql {
 
 /** Raw SQL on `store`'s database, in its workspace's transaction. */
 export function storeSql(store: SessionStore): StoreSql {
-  const { queries } = store as unknown as { queries: LegacyWorkspaceQueries }
+  const { queries } = store as unknown as { queries: WorkspaceQueries }
   const all = async <T>(statement: SQL): Promise<T[]> =>
-    (await queries.createOrJoinTransaction(async () => await queries.rootDb.all(statement))) as T[]
+    (await queries.createOrJoinTransaction(
+      async () => await queries.db.drizzle.all(statement),
+    )) as T[]
   return {
     engine: testStoreEngine(),
     run: async (statement) => {
       await queries.createOrJoinTransaction(async () => {
-        await queries.rootDb.run(statement)
+        await queries.db.drizzle.run(statement)
       })
     },
     all,

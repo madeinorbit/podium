@@ -40,15 +40,7 @@ const label = process.argv.includes('--label')
   ? process.argv[process.argv.indexOf('--label') + 1]
   : undefined
 
-interface Queries {
-  rootDb: {
-    insert: (table: typeof users) => { values: (v: object) => { run: () => Promise<unknown> } }
-  }
-  createOrJoinTransaction: <T>(fn: () => Promise<T>) => Promise<T>
-}
-
 const store = await openTestStore(':memory:')
-const queries = (store as unknown as { queries: Queries }).queries
 
 const SESSION = asSessionId('bench-session')
 await seedSessionRow(store, {
@@ -77,16 +69,20 @@ await seedSessionRow(store, {
 })
 const userIds = Array.from({ length: USERS }, (_, i) => asUserId(`user:bench-${i}`))
 for (const id of userIds) {
-  await queries.rootDb
-    .insert(users)
-    .values({
-      id,
-      displayName: id,
-      role: 'member',
-      createdAt: '2026-10-15T00:00:00.000Z',
-      disabledAt: null,
-    })
-    .run()
+  await store.transact(
+    async () =>
+      await store.database.queries.rootDb
+        .insert(users)
+        .values({
+          workspaceId: store.workspaceId,
+          id,
+          displayName: id,
+          role: 'member',
+          createdAt: '2026-10-15T00:00:00.000Z',
+          disabledAt: null,
+        })
+        .run(),
+  )
 }
 const ISSUE = 'iss_bench'
 await store.issues.upsertIssue(
@@ -111,7 +107,7 @@ const usPerCall = async (place: 'outside' | 'inside', read: () => Promise<unknow
     return ((performance.now() - started) * 1000) / BATCH
   }
   for (let t = 0; t < TX_ROUNDS; t++) {
-    await queries.createOrJoinTransaction(async () => {
+    await store.transact(async () => {
       for (let i = 0; i < PER_TX; i++) await read()
     })
   }

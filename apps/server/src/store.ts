@@ -72,8 +72,10 @@ import type { StatementProbe } from './store/executor/statement-probe'
 import {
   fleetDb,
   type GlobalQueries,
-  type LegacyWorkspaceQueries,
-  legacyWorkspaceQueries,
+  type StoreDrizzle,
+  type WorkspaceQueries,
+  workspaceIdentityDrizzle,
+  workspaceQueries,
 } from './store/executor/sync-drizzle'
 import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
 import { FileAuditRepository } from './store/file-audit'
@@ -394,7 +396,7 @@ export class StoreDatabase {
   /**
    * The base query capability: the store's one drizzle instance with the global
    * context. Global repositories take it; each workspace's queries are made
-   * from it ({@link legacyWorkspaceQueries}), so every workspace shares its
+   * from it ({@link workspaceQueries}), so every workspace shares its
    * prepared statements.
    */
   readonly queries: GlobalQueries
@@ -1208,7 +1210,7 @@ export class StoreDatabase {
 
   /** Account-level one-time codes have no workspace. Only the cleanup worker uses this port. */
   identityCodesDatabase(): IdentityDatabase {
-    const db = this.queries.rootDb
+    const db = this.queries.db.drizzle
     if (dialectOf(db) === 'pg')
       return {
         dialect: 'pg',
@@ -1356,10 +1358,8 @@ export class StoreDatabase {
  * 2.4]. Made by `database.workspace(id)`; callers hold the aggregate repository
  * they need (`store.issues`, `store.sync`, …).
  *
- * Every repository here is handed this workspace's queries: a transaction it
- * opens is for this workspace, and joins only this workspace's work. Until a
- * repository's scoping task lands (POD-7015 to POD-7023) its statements still
- * run unbound on the legacy `rootDb` ({@link LegacyWorkspaceQueries}).
+ * Every repository here is handed this workspace's queries: its statements and
+ * transactions name this workspace, and join only this workspace's work.
  *
  * The lifecycle methods below are the database's, forwarded so a caller holding
  * the store keeps working; on a self-hosted install there is one workspace, so
@@ -1373,7 +1373,9 @@ export class SessionStore {
   /** The connection, for the tests that read rows under the repositories. */
   protected readonly db: SqlDatabase
   /** This workspace's queries; every repository below takes them. */
-  private readonly queries: LegacyWorkspaceQueries
+  private readonly queries: WorkspaceQueries
+  /** Identity builds its own statements, over this workspace-bound ambient client. */
+  private identityDrizzle: StoreDrizzle | undefined
   /** The context of this workspace's transactions. */
   private readonly context: StoreContext
   readonly repos: ReposRepository
@@ -1540,7 +1542,7 @@ export class SessionStore {
     this.db = database.db
     // ONE OBJECT PER WORKSPACE: a workspace definition's bound view is cached
     // per handle, so the handle is made once here, never per call.
-    this.queries = legacyWorkspaceQueries(database.queries, workspaceId)
+    this.queries = workspaceQueries(database.queries, workspaceId)
     this.context = workspaceContext(workspaceId)
     this.secrets = new ServerSecretsRepository(this.queries)
 
@@ -1964,13 +1966,15 @@ export class SessionStore {
 
   /**
    * The database port of the identity package (people and sign-in
-   * specification, section 2.2): the store's one drizzle instance and this
+   * specification, section 2.2): a workspace-bound drizzle instance and this
    * workspace's transaction runner. Library statements, the package's statements
    * and the server's own repository writes therefore join one transaction of
    * this workspace and roll back together.
    */
   identityDatabase(): IdentityDatabase {
-    const { rootDb, createOrJoinTransaction } = this.queries
+    this.identityDrizzle ??= workspaceIdentityDrizzle(this.database.queries, this.workspaceId)
+    const drizzle = this.identityDrizzle
+    const { createOrJoinTransaction } = this.queries
     const expiryCreated: NonNullable<IdentityDatabase['expiryCreated']> = async (expiry) => {
       if (expiry.workspaceId !== undefined && expiry.workspaceId !== this.workspaceId)
         throw new Error('identity expiry belongs to another workspace')
@@ -1986,8 +1990,8 @@ export class SessionStore {
     }
     // The drizzle instance is the engine's own (POD-6979): the package writes each
     // statement for both dialects and picks by the one named here.
-    if (dialectOf(rootDb) === 'pg') {
-      const db = rootDb as unknown as PgDb
+    if (dialectOf(drizzle) === 'pg') {
+      const db = drizzle as unknown as PgDb
       return {
         dialect: 'pg',
         expiryCreated,
@@ -1995,7 +1999,7 @@ export class SessionStore {
         transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
       }
     }
-    const db = rootDb as unknown as SqliteDb
+    const db = drizzle as unknown as SqliteDb
     return {
       dialect: 'sqlite',
       expiryCreated,

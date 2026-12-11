@@ -7,7 +7,7 @@ import { CollectionsRepository } from '../store/collections'
 import type { QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor } from '../store/executor/executor'
 import { readBatchedPages, withReadBatch } from '../store/executor/read-batch'
-import { legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { workspaceQueries } from '../store/executor/sync-drizzle'
 import { databaseRecords } from '../sync/record-source'
 import { recordReadsOf } from './record-reads'
 
@@ -66,7 +66,7 @@ export function bootstrapVisibility(
       // The collection fetch's reads (POD-7085), on the same snapshot and in
       // the job's workspace.
       collections: new CollectionsRepository(
-        legacyWorkspaceQueries(executor.queries, options.workspaceId),
+        workspaceQueries(executor.queries, options.workspaceId),
       ),
     }
   })()

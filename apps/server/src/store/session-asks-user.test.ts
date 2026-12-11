@@ -45,7 +45,7 @@ import { testStoreEngine } from '../test-support/pg-test-database'
 import { countRoundTrips } from '../test-support/round-trip-count'
 import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
-import type { LegacyWorkspaceQueries } from './executor/sync-drizzle'
+import type { WorkspaceQueries } from './executor/sync-drizzle'
 import type { SessionRow } from './types'
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z')
@@ -470,8 +470,8 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
       )
 
       // A satellite write: one session's offer renewed, as `setOffer` writes it. The store's drizzle is typed as SQLite's; on this engine it builds Postgres writes.
-      const { queries } = store as unknown as { queries: LegacyWorkspaceQueries }
-      const pg = queries.rootDb as unknown as {
+      const { queries } = store as unknown as { queries: WorkspaceQueries }
+      const pg = queries.db.drizzle as unknown as {
         update(table: unknown): {
           set(values: Record<string, unknown>): {
             where(condition: SQL | undefined): { getSQL(): SQL }

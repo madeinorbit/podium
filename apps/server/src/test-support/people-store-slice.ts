@@ -32,7 +32,7 @@ import { attachLaneIntentAudit } from '../store/executor/lane-intent-audit'
 import { createPgStoreDriver } from '../store/executor/pg-driver'
 import { pgQueryLayer } from '../store/executor/pg-drizzle'
 import { instrumentDriver, statementProbeHubFor } from '../store/executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { GrantsRepository } from '../store/grants'
 import { IdentityUpgradeRepository } from '../store/identity-upgrade'
 import { MachinesRepository } from '../store/machines'
@@ -181,13 +181,13 @@ function sliceOver(slice: SliceStore): PeopleStoreSlice {
     run: async (statement: SQL): Promise<void> => {
       await drainedWrite(slice, async () => {
         await queries.createOrJoinTransaction(async () => {
-          await queries.rootDb.run(statement)
+          await queries.db.drizzle.run(statement)
         })
       })
     },
     all: async <T>(statement: SQL): Promise<T[]> =>
       (await queries.createOrJoinTransaction(
-        async () => await queries.rootDb.all(statement),
+        async () => await queries.db.drizzle.all(statement),
       )) as T[],
     close: async () => await slice.close(),
   }
@@ -248,7 +248,7 @@ export async function openPeopleStoreSlices<const Ids extends readonly [string, 
       }
     })
     const slices = ids.map((id) => {
-      const queries = legacyWorkspaceQueries(base, asWorkspaceId(id))
+      const queries = workspaceQueries(base, asWorkspaceId(id))
       const slice: SliceStore = { engine, queries, probeTarget, close }
       return { ...sliceOver(slice), workspaceId: id }
     })

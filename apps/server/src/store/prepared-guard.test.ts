@@ -35,7 +35,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { censusScope, perCallBuilders } from '../test-support/prepared-census'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { createBunStoreExecutor, probeStatements, type StatementObservation } from './executor'
-import { legacyWorkspaceQueries, preparationsOf } from './executor/sync-drizzle'
+import { preparationsOf, workspaceQueries } from './executor/sync-drizzle'
 import { GrantsRepository } from './grants'
 import { MachinesRepository } from './machines'
 import { SessionsRepository } from './sessions'
@@ -74,7 +74,7 @@ afterEach(async () => {
 function migratedStore() {
   const database = openMigratedTestDatabase()
   // The self-hosted workspace's queries, as `SessionStore` builds them (POD-7015).
-  const queries = legacyWorkspaceQueries(
+  const queries = workspaceQueries(
     createBunStoreExecutor({ database }).queries,
     SELF_HOSTED_WORKSPACE_ID,
   )
@@ -171,7 +171,7 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
     const usersRepo = new UsersRepository(queries)
     const machines = new MachinesRepository(queries)
     const grants = new GrantsRepository(queries)
-    const db = queries.rootDb
+    const db = queries.db.drizzle
     await seedSessionRow(
       { sessions: sessions },
       fixtureWriteScope(),
@@ -205,7 +205,7 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
 
   it('counts a per-call builder, so the flat count above is not vacuous', async () => {
     const { queries } = migratedStore()
-    const db = queries.rootDb
+    const db = queries.db.drizzle
     const before = preparationsOf(db)
     await db.select().from(users).all()
     await db.select().from(users).all()
@@ -218,7 +218,7 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
     // PREPARE AT THE ROOT FIRST, so the transaction reuses the root's query
     // rather than preparing its own.
     expect(await sessions.getSession(asSessionId('sess-a'))).toBeUndefined()
-    const prepared = preparationsOf(queries.rootDb)
+    const prepared = preparationsOf(queries.db.drizzle)
 
     await expect(
       queries.createOrJoinTransaction(async () => {
@@ -237,29 +237,27 @@ describe('POD-6147 — a prepared query is reused inside and outside transaction
     // And the rollback took it away, so the write ran inside the transaction too.
     expect(await sessions.getSession(asSessionId('sess-a'))).toBeUndefined()
     // The upsert prepared once (it had not run before); the read did not again.
-    expect(preparationsOf(queries.rootDb) - prepared).toBe(1)
+    expect(preparationsOf(queries.db.drizzle) - prepared).toBe(1)
   })
 
   it('reuses the issue read across transactions on the store the server builds', async () => {
     const store = await openTestStore(':memory:')
     cleanup.push(async () => await store.close())
-    const queries = (
-      store as unknown as { queries: { rootDb: Parameters<typeof preparationsOf>[0] } }
-    ).queries
+    const queries = store.database.queries
     const transact = (
       store as unknown as {
         queries: { createOrJoinTransaction: <T>(fn: () => Promise<T>) => Promise<T> }
       }
     ).queries.createOrJoinTransaction
     await store.issues.getIssue('missing-0')
-    const warmed = preparationsOf(queries.rootDb)
+    const warmed = preparationsOf(queries.db.drizzle)
     for (let round = 1; round <= 3; round++) {
       await store.issues.getIssue(`missing-${round}`)
       await transact(async () => {
         await store.issues.getIssue(`missing-tx-${round}`)
       })
     }
-    expect(preparationsOf(queries.rootDb)).toBe(warmed)
+    expect(preparationsOf(queries.db.drizzle)).toBe(warmed)
   })
 })
 

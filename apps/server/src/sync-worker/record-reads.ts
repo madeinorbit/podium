@@ -26,7 +26,7 @@ import { ConversationsRepository } from '../store/conversations'
 import { EffectsRepository } from '../store/effects'
 import { EventsRepository } from '../store/events'
 import { createBunStoreExecutor } from '../store/executor/bun-driver'
-import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from '../store/executor/sync-drizzle'
 import { GrantsRepository } from '../store/grants'
 import { InteractionsRepository } from '../store/interactions'
 import { IssuesRepository } from '../store/issues'
@@ -62,7 +62,7 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
   // One handle for every repository: a definition's bound view is cached per handle.
   const workspaceId = options.workspaceId
   if (!workspaceId) throw new Error('record reads require an explicit workspace')
-  const q = legacyWorkspaceQueries(base, workspaceId)
+  const q = workspaceQueries(base, workspaceId)
   return {
     store: {
       issues: new IssuesRepository(q, unsupported),

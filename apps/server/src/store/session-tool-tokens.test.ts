@@ -14,7 +14,7 @@ import { type McpCaller, registerMcpRoute } from '../mcp-route'
 import { SessionToolTokens, sessionToolTokenHash } from '../modules/sessions/session-tool-tokens'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
-import { inWorkspace, legacyWorkspaceQueries, prepared } from './executor/sync-drizzle'
+import { inWorkspace, prepared, workspaceQueries } from './executor/sync-drizzle'
 
 const S1 = asSessionId('s1')
 const S2 = asSessionId('s2')
@@ -25,7 +25,7 @@ const allRows = prepared((db, t) =>
 
 /** Every stored row of the table, as the database holds it. */
 async function rowsOf(store: SessionStore) {
-  const queries = legacyWorkspaceQueries(store.database.queries, store.workspaceId)
+  const queries = workspaceQueries(store.database.queries, store.workspaceId)
   return await allRows(queries.db).all()
 }
 

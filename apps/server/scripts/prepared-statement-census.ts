@@ -22,16 +22,6 @@ import { issueRowFixture } from '../src/test-support/issue-row'
 import { openTestStore } from '../src/test-support/open-test-store'
 
 const store = await openTestStore(':memory:')
-const queries = (
-  store as unknown as {
-    queries: {
-      rootDb: {
-        insert: (t: typeof users) => { values: (v: object) => { run: () => Promise<unknown> } }
-      }
-      createOrJoinTransaction: <T>(fn: () => Promise<T>) => Promise<T>
-    }
-  }
-).queries
 
 const seen: string[] = []
 probeStatements(store as unknown as StatementProbeHolder, (observation) => {
@@ -80,16 +70,20 @@ const session = (id: string) => ({
 await op(
   'users.insert(raw seed)',
   async () =>
-    await queries.rootDb
-      .insert(users)
-      .values({
-        id: ALICE,
-        displayName: 'alice',
-        role: 'admin',
-        createdAt: '2026-10-15T00:00:00.000Z',
-        disabledAt: null,
-      })
-      .run(),
+    await store.transact(
+      async () =>
+        await store.database.queries.rootDb
+          .insert(users)
+          .values({
+            workspaceId: store.workspaceId,
+            id: ALICE,
+            displayName: 'alice',
+            role: 'admin',
+            createdAt: '2026-10-15T00:00:00.000Z',
+            disabledAt: null,
+          })
+          .run(),
+    ),
 )
 await op('users.get', async () => await store.users.get(ALICE))
 await op('users.list', async () => await store.users.list())
@@ -245,7 +239,7 @@ await op(
 await op(
   'transaction(two reads)',
   async () =>
-    await queries.createOrJoinTransaction(async () => {
+    await store.transact(async () => {
       await store.users.get(ALICE)
       await store.issues.getIssue('iss_census')
     }),

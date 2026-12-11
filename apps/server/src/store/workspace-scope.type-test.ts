@@ -21,11 +21,13 @@ import {
   preparedGlobal,
   type StoreDb,
   type WorkspaceDb,
+  type WorkspaceQueries,
 } from './executor/sync-drizzle'
 
 declare const storeDb: StoreDb
 declare const workspaceDb: WorkspaceDb
 declare const fleetDb: FleetDb
+declare const workspaceQueries: WorkspaceQueries
 
 const sessionById = prepared((db, t) =>
   db
@@ -82,6 +84,10 @@ export const globalNamingWorkspaceTable = preparedGlobal((db, t) =>
 )
 
 export async function rejected(): Promise<void> {
+  // A workspace query port cannot hand a repository an unbound root instance.
+  // @ts-expect-error -- only the global query port exposes rootDb.
+  void workspaceQueries.rootDb
+
   // A workspace definition called with a global handle: it would run unscoped.
   // @ts-expect-error -- a StoreDb is not a WorkspaceDb.
   await sessionById(storeDb).all({ id: 's1' })

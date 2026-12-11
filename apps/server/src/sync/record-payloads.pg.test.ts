@@ -46,7 +46,7 @@ import { bindingFor } from '../store/executor/binding'
 import type { QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor } from '../store/executor/executor'
 import { createPgStoreExecutor } from '../store/executor/pg-driver'
-import { legacyWorkspaceQueries, type StoreDrizzle } from '../store/executor/sync-drizzle'
+import { type StoreDrizzle, workspaceQueries } from '../store/executor/sync-drizzle'
 import { GrantsRepository } from '../store/grants'
 import { InteractionsRepository } from '../store/interactions'
 import { IssuesRepository } from '../store/issues'
@@ -202,8 +202,8 @@ async function copyInto(
   store: SessionStore,
   executor: RootStoreExecutor<QueryClient>,
 ): Promise<number> {
-  const from = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
-  const to = executor.queries.rootDb
+  const from = store.database.queries.rootDb
+  const to = executor.queries.db.drizzle
   const copies: { table: PgTable; rows: Record<string, unknown>[] }[] = []
   for (const [key, sqliteTable] of Object.entries(SQLITE_TABLES)) {
     if (!is(sqliteTable, Table)) continue
@@ -232,7 +232,7 @@ async function copyInto(
 
 /** The record builders' reads over the Postgres executor, composed as `store.ts` composes them. */
 function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
-  const queries = legacyWorkspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID)
+  const queries = workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID)
   const observationCheckpoints = new ObservationCheckpointsRepository(queries)
   const sessions = new SessionsRepository(queries, async (id) => {
     await observationCheckpoints.purge(id)

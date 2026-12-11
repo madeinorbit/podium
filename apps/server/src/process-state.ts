@@ -439,9 +439,9 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   ),
   nothing(
     `${S}store/executor/sync-drizzle.ts`,
-    'transactionsOf',
+    'querySources',
     'a query handle, weakly',
-    'the executor transaction behind a handle',
+    'the executor transaction, client and query layer behind a handle',
   ),
   nothing(
     `${S}store/executor/workspace-write-metrics.ts`,

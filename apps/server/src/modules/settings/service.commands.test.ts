@@ -32,7 +32,7 @@ import type { PodiumSettings } from '@podium/runtime'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { createBunStoreExecutor } from '../../store/executor'
-import { legacyWorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { SettingsRepository } from '../../store/settings'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { EventBus } from '../bus'
@@ -54,7 +54,7 @@ function makeStore(
 ): SettingsRepository {
   const stage = createBunStoreExecutor({ database: db }).queries
   if (!stage) throw new Error('the test database is not bun-backed')
-  return new SettingsRepository(legacyWorkspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID))
+  return new SettingsRepository(workspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID))
 }
 
 /** The settings blob's row: the self-hosted workspace's key (POD-7013). */

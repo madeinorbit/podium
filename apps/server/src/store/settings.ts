@@ -61,11 +61,7 @@ import type { workspaceMeta } from '../migrations/schema'
 import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
 import { operationLoader } from './executor/operation-loader'
-import type {
-  LegacyWorkspaceQueries,
-  TransactionRunner,
-  WorkspaceDb,
-} from './executor/sync-drizzle'
+import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
   inListOf,
   inListSize,
@@ -345,11 +341,10 @@ export class SettingsRepository {
    * raw handle — so neither branch typechecked alone. Both landed in one window
    * and this line is the join.
    *
-   * The queries are one workspace's (POD-7013); `rootDb` rides along only for the
-   * preference repository, whose own scoping task narrows it.
+   * Both repositories use this workspace's bound queries.
    */
   constructor(
-    queries: LegacyWorkspaceQueries,
+    queries: WorkspaceQueries,
     private readonly machineRecordWrites = new MachineRecordWrites(),
   ) {
     this.scope = queries.db

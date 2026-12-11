@@ -57,7 +57,7 @@ const writeLayoutRow = async (workspace: string, key: string) => {
 beforeAll(async () => {
   ;[a, b] = await openWorkspaceStores(['ws_a', 'ws_b'], { path: ':memory:' })
   await a.attachChangeLog()
-  raw = (a as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  raw = a.database.queries.rootDb
   // The image seeds its people in the self-hosted workspace (POD-7019: members are the
   // workspace's), so ws_a has none; the rows below need only an existing user id.
   const [seeded] = (await raw.all(

@@ -93,7 +93,7 @@ describe('an OOM death, durably', () => {
     // what this test believes it is.
     expect(back?.stopReason).toBe('exited')
     // The stored columns, read past the mapper, on the run's engine.
-    const db = slice.queries.rootDb
+    const db = slice.queries.db.drizzle
     const t = storeTables(db)
     const raw = await db
       .select({ stop_reason: t.sessions.stopReason, oom_killed_at: t.sessions.oomKilledAt })

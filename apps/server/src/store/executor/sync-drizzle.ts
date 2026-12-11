@@ -27,7 +27,7 @@ import { type AsyncRemoteCallback, SqliteRemoteDatabase } from 'drizzle-orm/sqli
 import { type PreparedQueryConfig, SQLiteRemoteSession } from 'drizzle-orm/sqlite-proxy/session'
 import type { InstallTableExport } from '../workspace-manifest'
 import { bindingFor, type StoreDialect, type StoreTables } from './binding'
-import { currentStoreContext, runRootStatementIn } from './context'
+import { assertJoinable, currentScope, currentStoreContext, runRootStatementIn } from './context'
 import type { QueryClient, SqlRunResult, StatementIntent } from './driver'
 import { GLOBAL_CONTEXT, type StoreContext, workspaceContext } from './transaction-context'
 
@@ -347,10 +347,7 @@ export interface GlobalQueries {
   readonly db: StoreDb
   /** Creates a root transaction or joins the enclosing transaction when nested. */
   readonly createOrJoinTransaction: TransactionRunner
-  /**
-   * LEGACY until POD-7010 moves the repositories onto handles: the bare drizzle
-   * instance, which a workspace definition's accessor still takes unbound.
-   */
+  /** The bare instance for install-wide adapters and test infrastructure. */
   readonly rootDb: StoreDrizzle
 }
 
@@ -365,34 +362,8 @@ export interface WorkspaceQueries {
   readonly createOrJoinTransaction: TransactionRunner
 }
 
-/**
- * WHAT A WORKSPACE REPOSITORY IS HANDED UNTIL ITS SCOPING TASK LANDS (POD-7015
- * to POD-7023): its workspace's queries, plus the bare drizzle instance its
- * definitions still run on unbound.
- *
- * The transaction runner is the workspace's, so every transaction such a
- * repository opens is for its workspace already. Its statements bind once the
- * repository reads `db` instead of `rootDb`; that task also narrows the
- * repository's constructor from {@link StoreQueries} to {@link WorkspaceQueries}.
- * It satisfies {@link StoreQueries} structurally, which is how the repositories
- * accept it with no change to their files.
- */
-export type LegacyWorkspaceQueries = WorkspaceQueries & Pick<GlobalQueries, 'rootDb'>
-
-/**
- * LEGACY until each repository's scoping task narrows its constructor to
- * {@link GlobalQueries} or {@link WorkspaceQueries}: the shape every repository
- * constructor names today. A {@link LegacyWorkspaceQueries} satisfies it.
- */
+/** The executor's base query capability, before a workspace is selected. */
 export type StoreQueries = GlobalQueries
-
-/** {@link workspaceQueries} with the legacy `rootDb`, for the repository set of one workspace. */
-export function legacyWorkspaceQueries(
-  base: GlobalQueries,
-  workspaceId: WorkspaceId,
-): LegacyWorkspaceQueries {
-  return Object.freeze({ ...workspaceQueries(base, workspaceId), rootDb: base.rootDb })
-}
 
 /**
  * The executor's ambient transaction: it opens a root transaction with
@@ -400,8 +371,15 @@ export function legacyWorkspaceQueries(
  */
 export type ExecutorTransaction = <T>(fn: () => Promise<T>, context?: StoreContext) => Promise<T>
 
-/** The executor transaction behind each store's queries, for {@link workspaceQueries}. */
-const transactionsOf = new WeakMap<GlobalQueries, ExecutorTransaction>()
+/** The executor wiring behind a store's query handles; no workspace data. */
+const querySources = new WeakMap<
+  GlobalQueries,
+  {
+    readonly transact: ExecutorTransaction
+    readonly client: QueryClient
+    readonly layer: QueryLayer
+  }
+>()
 
 /**
  * One workspace's queries over the store's drizzle instance: the same prepared
@@ -410,8 +388,8 @@ const transactionsOf = new WeakMap<GlobalQueries, ExecutorTransaction>()
  * view is cached per handle, so a handle made per call would rebind every call.
  */
 export function workspaceQueries(base: GlobalQueries, workspaceId: WorkspaceId): WorkspaceQueries {
-  const transact = transactionsOf.get(base)
-  if (transact === undefined) {
+  const source = querySources.get(base)
+  if (source === undefined) {
     throw new Error('workspace queries are made from the queries a store executor built')
   }
   const context = workspaceContext(workspaceId)
@@ -420,8 +398,43 @@ export function workspaceQueries(base: GlobalQueries, workspaceId: WorkspaceId):
   // and on Postgres a root write takes the workspace's lock (POD-6958 design 2.4).
   return Object.freeze({
     db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
-    createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await transact(fn, context),
+    createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),
   })
+}
+
+/**
+ * Identity's full Drizzle port, bound to one workspace at statement execution.
+ * The identity package and its sign-in library build their own statements, so they
+ * cannot use the repositories' prepared accessors. Make this once per workspace's
+ * identity, over the same ambient client: prepared statements keep their workspace
+ * both at the root and when joining that workspace's transaction.
+ */
+export function workspaceIdentityDrizzle(
+  base: GlobalQueries,
+  workspaceId: WorkspaceId,
+): StoreDrizzle {
+  const source = querySources.get(base)
+  if (source === undefined) {
+    throw new Error('workspace identity queries need the queries a store executor built')
+  }
+  const context = workspaceContext(workspaceId)
+  const run = <T>(statement: () => T): T => {
+    const scope = currentScope()
+    if (scope.kind === 'transaction') {
+      assertJoinable(scope.frame, context)
+      return statement()
+    }
+    return runRootStatementIn(context, statement)
+  }
+  const client: QueryClient = {
+    run: (sql, ...params) => run(() => source.client.run(sql, ...params)),
+    get: (sql, ...params) => run(() => source.client.get(sql, ...params)),
+    all: (sql, ...params) => run(() => source.client.all(sql, ...params)),
+    writeGet: (sql, ...params) => run(() => source.client.writeGet(sql, ...params)),
+    writeAll: (sql, ...params) => run(() => source.client.writeAll(sql, ...params)),
+    batch: (statements) => run(() => source.client.batch(statements)),
+  }
+  return source.layer.build(client)
 }
 
 /** The fleet handle over the store's drizzle instance, for cross-workspace reads. */
@@ -471,7 +484,7 @@ export function storeQueriesOver(
      */
     createOrJoinTransaction: async (fn) => await transact(fn, GLOBAL_CONTEXT),
   }
-  transactionsOf.set(queries, transact)
+  querySources.set(queries, { transact, client, layer })
   return queries
 }
 

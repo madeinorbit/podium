@@ -34,7 +34,7 @@ import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { createBunStoreExecutor } from './executor'
-import { legacyWorkspaceQueries } from './executor/sync-drizzle'
+import { workspaceQueries } from './executor/sync-drizzle'
 import { MessagesRepository } from './messages'
 import type { MessageRow } from './types'
 
@@ -42,7 +42,7 @@ const stageQueries = (database: Parameters<typeof createBunStoreExecutor>[0]['da
   const stage = createBunStoreExecutor({ database }).queries
   if (!stage) throw new Error('the synchronous query capability is absent on this handle')
   // The self-hosted workspace's queries, as `SessionStore` builds them (POD-7017).
-  return legacyWorkspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID)
+  return workspaceQueries(stage, SELF_HOSTED_WORKSPACE_ID)
 }
 
 let db: SqlDatabase

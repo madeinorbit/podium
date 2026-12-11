@@ -19,7 +19,7 @@ import {
 import type { QuestionPrompt, QuestionSelection } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { legacyWorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { workspaceQueries } from '../../store/executor/sync-drizzle'
 import { type InteractionRow, InteractionsRepository } from '../../store/interactions'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -115,7 +115,7 @@ function harness(
 ) {
   const db = openMigratedTestDatabase()
   const store = new InteractionsRepository(
-    legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+    workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
   )
   const published: InteractionRow[] = []
   const delivered: string[] = []
@@ -338,7 +338,7 @@ describe('InteractionService — synthesis', () => {
     // the badge and the inbox ride on.
     const broken = new InteractionService({
       store: new InteractionsRepository(
-        legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+        workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
       ),
       now: () => '2026-08-14T00:00:00.000Z',
       publish: async () => {},
@@ -818,7 +818,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // synthesis down and stranded a live native menu with no row at all.
     const db = openMigratedTestDatabase()
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     let clock = 0
     const service = new InteractionService({
@@ -924,7 +924,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
 
   it('an order the mechanism refuses rolls the claim back: the ask stays open', async () => {
     const db = openMigratedTestDatabase()
-    const queries = legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
+    const queries = workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID)
     const store = new InteractionsRepository(queries)
     const service = new InteractionService({
       store,
@@ -1000,7 +1000,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // behind it. The card then said "blocked" about a session that was running.
     const db = openMigratedTestDatabase()
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     const published: InteractionRow[] = []
     let releaseRead: () => void = () => {}
@@ -1050,7 +1050,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // that no longer exists — a card offering to answer a dead session.
     const db = openMigratedTestDatabase()
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     let releaseRead: () => void = () => {}
     const readGate = new Promise<void>((resolve) => {
@@ -1091,7 +1091,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // the ordering guarantee, not an incidental choice of which promise wins.
     const db = openMigratedTestDatabase()
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(db), SELF_HOSTED_WORKSPACE_ID),
     )
     const published: InteractionRow[] = []
     let releaseRead: () => void = () => {}
@@ -1455,7 +1455,7 @@ describe('InteractionsRepository', () => {
 
   it('collapses a duplicate open fingerprint and reports it as not inserted', async () => {
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     expect((await store.insert(row('a', 'fp'))).inserted).toBe(true)
     const second = await store.insert(row('b', 'fp'))
@@ -1468,7 +1468,7 @@ describe('InteractionsRepository', () => {
     // A long session hits the same permission prompt repeatedly and each one
     // needs its own answer — which is why the unique index is partial.
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('a', 'fp'))
     await store.answer({
@@ -1484,7 +1484,7 @@ describe('InteractionsRepository', () => {
 
   it('does not collapse the same fingerprint across sessions', async () => {
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('a', 'fp'))
     expect((await store.insert(row('b', 'fp', asSessionId('ses_2')))).inserted).toBe(true)
@@ -1496,7 +1496,7 @@ describe('InteractionsRepository', () => {
     // matched nothing by then, so every successfully delivered answer stayed
     // recorded as `unverified`.
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('a', 'fp'))
     await store.answer({
@@ -1512,7 +1512,7 @@ describe('InteractionsRepository', () => {
 
   it('recordDelivery does NOT resurrect an expired row', async () => {
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('a', 'fp'))
     await store.close('a', 'expired', '2026-08-14T00:01:00.000Z')
@@ -1521,7 +1521,7 @@ describe('InteractionsRepository', () => {
 
   it('answer() is the idempotency guarantee — the second conditional update loses', async () => {
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('a', 'fp'))
     const claim = async () =>
@@ -1538,7 +1538,7 @@ describe('InteractionsRepository', () => {
 
   it('prunes resolved rows and NEVER open ones', async () => {
     const store = new InteractionsRepository(
-      legacyWorkspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(stageASeam(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
     await store.insert(row('open', 'fp1'))
     await store.insert(row('done', 'fp2'))

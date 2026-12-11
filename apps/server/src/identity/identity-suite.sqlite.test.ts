@@ -19,7 +19,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createIdentityCore, type IdentityDatabase, type SqliteDb } from '@podium/identity'
+import { createIdentityCore } from '@podium/identity'
 import {
   IDENTITY_SUITE_CASES,
   identitySuite,
@@ -34,11 +34,7 @@ import { runDrizzleMigrations } from '../migrations'
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { SessionStore } from '../store'
 import { probeStatements } from '../store/executor'
-import {
-  preparationsOf,
-  type StoreDrizzle,
-  type StoreQueries,
-} from '../store/executor/sync-drizzle'
+import { preparationsOf, type StoreDrizzle } from '../store/executor/sync-drizzle'
 
 const TABLES: Record<StoredTable, string> = {
   user: 'identity_user',
@@ -68,16 +64,8 @@ const harness: SuiteHarness = {
     // No change log is wired over this store: the suite exercises the member
     // writer, not the feed, so nothing is captured (POD-6920).
     const store = await SessionStore.open(path, undefined, { changeCapture: 'whenLogAttaches' })
-    // The store's one drizzle instance and its transaction runner. Nothing in
-    // the server hands them to the identity package yet (POD-6746 does), so
-    // this leg reads them where the store keeps them.
-    const internals = store as unknown as { queries: StoreQueries; db: object }
-    const { rootDb, createOrJoinTransaction } = internals.queries
-    const database: IdentityDatabase = {
-      dialect: 'sqlite',
-      db: rootDb as unknown as SqliteDb,
-      transaction: (fn) => createOrJoinTransaction(() => fn(rootDb as unknown as SqliteDb)),
-    }
+    const database = store.identityDatabase()
+    const internals = store as unknown as { db: object }
     let statements = 0
     const detach = probeStatements(internals, (observation) => {
       statements += 1

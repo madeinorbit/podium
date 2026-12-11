@@ -46,7 +46,7 @@ import { attachLaneIntentAudit } from './executor/lane-intent-audit'
 import { createPgStoreDriver } from './executor/pg-driver'
 import { pgQueryLayer } from './executor/pg-drizzle'
 import { instrumentDriver, probeStatements, statementProbeHubFor } from './executor/statement-probe'
-import { type GlobalQueries, legacyWorkspaceQueries } from './executor/sync-drizzle'
+import { type GlobalQueries, workspaceQueries } from './executor/sync-drizzle'
 
 /** The suites' fixture over a store's engine, with what this file needs besides. */
 interface StoreSyncFixture extends SyncRepositoryFixture {
@@ -58,7 +58,7 @@ interface StoreSyncFixture extends SyncRepositoryFixture {
    * executor, whose write queue is the serialisation.
    */
   secondWriter(workspaceId?: string): Promise<{
-    readonly queries: ReturnType<typeof legacyWorkspaceQueries>
+    readonly queries: ReturnType<typeof workspaceQueries>
     close(): Promise<void>
   }>
 }
@@ -97,7 +97,7 @@ async function openStoreSyncFixture(): Promise<StoreSyncFixture> {
   }
   const probeTarget = { db: database ?? connection }
   const queries = (workspaceId: string = SUITE_WORKSPACE_ID) =>
-    legacyWorkspaceQueries(base, workspaceId as WorkspaceId)
+    workspaceQueries(base, workspaceId as WorkspaceId)
   const provision = async (over: GlobalQueries, workspaceId: string) => {
     await over.createOrJoinTransaction(async () => {
       await provisionWorkspaceFeed(over.db).run({
@@ -168,7 +168,7 @@ async function openStoreSyncFixture(): Promise<StoreSyncFixture> {
       if (url === undefined) return { queries: queries(workspaceId), close: async () => {} }
       const executor = pgExecutor(url, {})
       return {
-        queries: legacyWorkspaceQueries(executor.queries, workspaceId as WorkspaceId),
+        queries: workspaceQueries(executor.queries, workspaceId as WorkspaceId),
         close: async () => await executor.close(),
       }
     },

@@ -14,7 +14,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { openMigratedTestDatabase } from '../test-support/migrated-database'
 import { ConversationRegistryRepository } from './conversations/registry'
 import { TranscriptIndexRepository } from './conversations/transcript-index'
-import { legacyWorkspaceQueries, syncQueriesOver } from './executor/sync-drizzle'
+import { syncQueriesOver, workspaceQueries } from './executor/sync-drizzle'
 import { NotificationFactsRepository } from './notification-facts'
 import { prefixUpperBound } from './prefix-range'
 
@@ -38,7 +38,7 @@ describe('NotificationFactsRepository.retireFactKeyPrefix', () => {
 
   beforeEach(() => {
     facts = new NotificationFactsRepository(
-      legacyWorkspaceQueries(syncQueriesOver(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
+      workspaceQueries(syncQueriesOver(openMigratedTestDatabase()), SELF_HOSTED_WORKSPACE_ID),
     )
   })
 
@@ -77,7 +77,7 @@ describe('TranscriptIndexRepository keys', () => {
   beforeEach(() => {
     database = openMigratedTestDatabase()
     // The self-hosted workspace keys every FTS row, segment or not (POD-7022).
-    const queries = legacyWorkspaceQueries(syncQueriesOver(database), SELF_HOSTED_WORKSPACE_ID)
+    const queries = workspaceQueries(syncQueriesOver(database), SELF_HOSTED_WORKSPACE_ID)
     index = new TranscriptIndexRepository(queries)
     registry = new ConversationRegistryRepository(queries)
   })

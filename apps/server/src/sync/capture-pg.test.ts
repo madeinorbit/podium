@@ -593,7 +593,7 @@ async function sqliteCorpus(): Promise<{ store: SessionStore; unseeded: string[]
   } as never)
   primeFirstAdminMember(await firstAdminMemberId(store))
   await store.database.provisionWorkspace(asWorkspaceId(OTHER_WORKSPACE))
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   const rowsOf = new Map<string, Record<string, unknown>[]>()
   const unseeded: string[] = []
   let current = 0
@@ -746,7 +746,7 @@ function reordered(value: unknown): string | undefined {
 
 /** The corpus writes on the first `perTable` rows of every source table. */
 async function corpusWrites(store: SessionStore, perTable: number): Promise<CorpusWrite[]> {
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   const out: CorpusWrite[] = []
   for (const name of [...sourcesByTable().keys()].sort()) {
     const sqliteTable = SQLITE_TABLES[
@@ -856,7 +856,7 @@ async function corpusWrites(store: SessionStore, perTable: number): Promise<Corp
 
 /** A write's outcome on SQLite: the triggers' capture rows, read before the rollback. */
 async function onSqlite(store: SessionStore, write: CorpusWrite): Promise<Outcome> {
-  const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const db = store.database.queries.rootDb
   let outcome: Outcome | undefined
   try {
     await store.transact(async () => {
@@ -934,7 +934,7 @@ async function copyInto(
   executor: RootStoreExecutor<QueryClient>,
   relations: ReadonlySet<string>,
 ): Promise<void> {
-  const from = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+  const from = store.database.queries.rootDb
   const to = executor.queries.rootDb
   // Read SQLite first: a statement of the SQLite store issued inside the Postgres
   // transaction would follow that transaction (the ambient one), not its own store.
@@ -1029,7 +1029,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
   })
 
   it('holds rows of every source table, in both workspaces', async () => {
-    const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
+    const db = store.database.queries.rootDb
     const short: string[] = []
     for (const name of sourcesByTable().keys()) {
       const table = SQLITE_TABLES[
