@@ -79,9 +79,28 @@ For a server-only kind, `status.allowed` controls access to its existing records
 `ended` is optional database work before settlement; here it retires redundant shells.
 
 The daemon handler is `apps/daemon/src/runtime/worktree-free-command.ts`.
-It returns its result and named reason. It has no progress stages.
-The shared mechanism has no command progress API yet; do not add a per-kind substitute.
+It returns its result and named reason. It reports no steps.
 Authors add no client models, status strip, or command line verbs to show status.
+
+## Steps of a long command
+
+A command that runs for minutes can say which step it is at. The daemon handler calls
+`context.progress('downloading')`; the declaration names each step and its line:
+
+```ts
+  stages: {
+    downloading: 'Downloading the installer',
+    installing: 'Installing',
+  },
+```
+
+`progress` never throws and never waits. A step name is at most 64 characters. The daemon
+sends at most one step per command every 2 seconds, the newest, as the value report
+`machineCommandProgress`. The server writes it to the running record's `stage`, so each new
+step is one change-log row. The command's end drops a step that has not been sent yet. A step
+the reader does not know shows by its name after the running line.
+Steps are coarse names only. Percentages, bytes and log lines are a live value of the record,
+built with the first kind that needs one. Do not put them in a step.
 
 ## Reasons and waiting
 

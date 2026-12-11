@@ -6,6 +6,7 @@
  * it in its declared words, offers Cancel while it waits, and keeps "Remove worktree" disabled
  * until it has ended. A closed issue with a worktree and no removal offers "Remove worktree".
  */
+import { defineCommandStatus } from '@podium/protocol/command-status'
 import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { IssueViewModel } from '@/app/store'
@@ -22,6 +23,16 @@ vi.mock('@podium/client-core/react', async (original) =>
     await original<typeof import('@podium/client-core/react')>(),
   ),
 )
+
+/** A test kind with declared steps (POD-8017): no real kind declares steps yet. */
+const INSTALL = defineCommandStatus({
+  kind: 'test.install',
+  title: 'Install the tool',
+  running: 'Installing the tool',
+  cancel: 'never',
+  stages: { downloading: 'Downloading the installer', verifying: 'Checking the installed version' },
+  reasons: {},
+})
 
 const ID = 'i1'
 const WORKTREE = '/r/.worktrees/issue-i1'
@@ -61,7 +72,42 @@ function world(server: CollectionServer, removal: boolean): void {
   })
 }
 
+function runningInstall(server: CollectionServer, stage: string): void {
+  const now = new Date().toISOString()
+  world(server, false)
+  server.put('effect', 'eff_install', {
+    id: 'eff_install',
+    kind: INSTALL.kind,
+    target: { kind: 'issue', id: ID },
+    machineId: 'm1',
+    input: {},
+    cancelRequested: false,
+    effect: { status: 'running', stage },
+    createdBy: null,
+    createdAt: now,
+    updatedAt: now,
+    revision: 3,
+  })
+}
+
 describe('the machine command strip', () => {
+  it('shows the declared text of the step a running command is at (POD-8017)', async () => {
+    await mountOnEmptyDevice(<CommandStatusStrip issue={issue} />, {
+      world: (server) => runningInstall(server, 'downloading'),
+    })
+    const strip = await screen.findByTestId('command-status-strip')
+    expect(strip.textContent).toContain('Install the tool')
+    expect(strip.textContent).toContain('Downloading the installer')
+  })
+
+  it('shows a step its reader does not know by its name (POD-8017)', async () => {
+    await mountOnEmptyDevice(<CommandStatusStrip issue={issue} />, {
+      world: (server) => runningInstall(server, 'unpacking'),
+    })
+    const strip = await screen.findByTestId('command-status-strip')
+    expect(strip.textContent).toContain('Installing the tool (unpacking)')
+  })
+
   it('shows a waiting removal with Cancel; Remove worktree waits for it', async () => {
     const mounted = await mountOnEmptyDevice(<CommandStatusStrip issue={issue} />, {
       world: (server) => world(server, true),

@@ -15,6 +15,8 @@ interface FakeRecord {
   status: string
   error?: { code: string; message: string }
   result?: unknown
+  /** The step it is at while it runs (POD-8017). */
+  stage?: string
   /** The status after the next `effects.wait` with a wait. */
   next?: string
 }
@@ -35,6 +37,7 @@ function fakeServer(record: FakeRecord, opts: { refuse?: string } = {}) {
       ...(record.result === undefined ? {} : { result: record.result }),
       effect: {
         status: record.status,
+        ...(record.stage === undefined ? {} : { stage: record.stage }),
         ...(record.error === undefined ? {} : { error: record.error }),
       },
     },
@@ -101,6 +104,13 @@ describe('podium command show', () => {
     const out = await runCommandCli(['show', 'eff_1'], client)
     expect(out.exitCode).toBe(code)
     expect(out.output).toMatch(text)
+  })
+
+  it('a running command at a step its kind does not declare shows the step by its name (POD-8017)', async () => {
+    const { client } = fakeServer({ id: 'eff_1', status: 'running', stage: 'checking-locks' })
+    const out = await runCommandCli(['show', 'eff_1'], client)
+    expect(out.exitCode).toBe(75)
+    expect(out.output).toContain('Removing the worktree (checking-locks)')
   })
 
   it('--wait follows it until it ends', async () => {
